@@ -47,8 +47,13 @@ fn deduplicate<T: Message>(values: &mut Vec<T>) -> io::Result<()> {
 /// Turns the analyser's index of the graph's units into the project's: a document that
 /// carries a unit's label becomes the document of its file, by the file's real path from
 /// `root`, when the compiler read that file for the unit, and is dropped otherwise; the
-/// documents of one file are merged in the order of their labels.
-pub(super) fn restore(index: &mut Index, root: &Path, graph: &Graph) -> io::Result<()> {
+/// documents of one file are merged in the order of their labels. Returns the files for which
+/// a unit of a workspace member, build scripts apart, gave a document that was kept.
+pub(super) fn restore(
+    index: &mut Index,
+    root: &Path,
+    graph: &Graph,
+) -> io::Result<BTreeSet<String>> {
     let mut labelled = Vec::new();
     for document in std::mem::take(&mut index.documents) {
         let Some((unit, written)) = document.relative_path.split_once('/') else {
@@ -71,6 +76,11 @@ pub(super) fn restore(index: &mut Index, root: &Path, graph: &Graph) -> io::Resu
         }
     }
     labelled.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let members = labelled
+        .iter()
+        .filter(|(unit, _, _)| graph.members.contains(unit))
+        .map(|(_, original, _)| original.clone())
+        .collect();
     let mut documents = BTreeMap::<String, Document>::new();
     for (unit, original, mut document) in labelled {
         let unit = unit.as_str();
@@ -109,5 +119,5 @@ pub(super) fn restore(index: &mut Index, root: &Path, graph: &Graph) -> io::Resu
     if let Some(metadata) = index.metadata.as_mut() {
         metadata.project_root = format!("file://{}", root.display());
     }
-    Ok(())
+    Ok(members)
 }

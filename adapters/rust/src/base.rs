@@ -15,7 +15,7 @@ use protobuf::Message;
 use scip::types::Index;
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -62,7 +62,23 @@ fn metadata(project: &Project<'_>, flag: &str, code: &'static str) -> Result<Val
         .map_err(|e| Problem::new(code, e.to_string()))
 }
 
-fn check_documents(index: &Index, meta: &Value, root: &Path) -> Result<(), Problem> {
+/// What a split build whose check failed changes in what the index must hold.
+struct Recovered<'a> {
+    /// The crate roots of the units the graph held. A root none of them had could not be
+    /// analysed and is not asked for.
+    roots: &'a BTreeSet<PathBuf>,
+    /// The files a unit of a workspace member gave a document for. One of them must be
+    /// published: what only a build script or a package outside the workspace gave is not
+    /// the project's code.
+    members: &'a BTreeSet<String>,
+}
+
+fn check_documents(
+    index: &Index,
+    meta: &Value,
+    root: &Path,
+    recovered: Option<&Recovered<'_>>,
+) -> Result<(), Problem> {
     if index.documents.is_empty() {
         return Err(Problem::new(
             "index-incomplete",
@@ -120,6 +136,7 @@ fn check_documents(index: &Index, meta: &Value, root: &Path) -> Result<(), Probl
                 let resolved = src.canonicalize().unwrap_or_else(|_| src.to_owned());
                 if let Ok(relative) = resolved.strip_prefix(root)
                     && !paths.contains(relative)
+                    && recovered.is_none_or(|recovered| recovered.roots.contains(relative))
                 {
                     return Err(Problem::new(
                         "index-incomplete",
@@ -129,7 +146,43 @@ fn check_documents(index: &Index, meta: &Value, root: &Path) -> Result<(), Probl
             }
         }
     }
+    if recovered.is_some_and(|recovered| {
+        !recovered
+            .members
+            .iter()
+            .any(|file| paths.contains(Path::new(file)))
+    }) {
+        return Err(Problem::new(
+            "index-incomplete",
+            "no document of a workspace member",
+        ));
+    }
     Ok(())
+}
+
+/// Says which targets a failed check left uncompiled and what became of each, the layer being
+/// `ok` with what could be analysed.
+fn report(failures: &graph::Failures, record: &mut Record) {
+    for (what, targets) in [
+        ("did not compile and was analysed", &failures.analysed),
+        (
+            "did not compile and could not be analysed",
+            &failures.dropped,
+        ),
+        (
+            "did not compile and is not the project's",
+            &failures.outside,
+        ),
+        ("no compiler invocation was matched to", &failures.unmatched),
+    ] {
+        for target in targets {
+            eprintln!("{what}: {target}");
+        }
+    }
+    record.note(
+        "targets-not-compiled",
+        "Cargo's check of the project failed; the index holds what could be analysed",
+    );
 }
 
 /// Takes the documents of files that are not the project's out of `index`; says whether there
@@ -409,27 +462,48 @@ fn prepare(
         }
         None => program(project, graph.as_ref(), build_messages, staged)?,
     }
+    publishable(project, graph.as_ref(), &meta, staged, record)
+}
+
+/// Reads the index the indexer staged, turns it into the project's and checks that it holds
+/// what must be there.
+fn publishable(
+    project: &Project<'_>,
+    graph: Option<&graph::Graph>,
+    meta: &Value,
+    staged: &Path,
+    record: &mut Record,
+) -> Result<Index, Problem> {
     if !staged.is_file() {
         return Err(Problem::new("indexer-failed", "index file missing"));
     }
     let bytes = fs::read(staged).map_err(|e| Problem::new("index-unreadable", e.to_string()))?;
     let mut index = Index::parse_from_bytes(&bytes)
         .map_err(|e| Problem::new("index-unreadable", e.to_string()))?;
-    let restored = match &graph {
-        Some(graph) => remap::restore(&mut index, project.root, graph).map(|()| true),
-        None => Ok(false),
-    };
-    restored
-        .and_then(|restored| {
-            let narrowed = drop_stand_ins(&mut index, &Ownership::new(project.root, &meta));
-            if restored || narrowed {
+    let restored = graph
+        .map(|graph| remap::restore(&mut index, project.root, graph))
+        .transpose()
+        .and_then(|members| {
+            let narrowed = drop_stand_ins(&mut index, &Ownership::new(project.root, meta));
+            if members.is_some() || narrowed {
                 let bytes = index.write_to_bytes().map_err(io::Error::other)?;
                 fs::write(staged, bytes)?;
             }
-            Ok(())
+            Ok(members)
         })
         .map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
-    check_documents(&index, &meta, project.root)?;
+    let failures = graph.and_then(|graph| graph.failures.as_ref());
+    let recovered = match (graph, &restored, failures) {
+        (Some(graph), Some(members), Some(_)) => Some(Recovered {
+            roots: &graph.roots,
+            members,
+        }),
+        _ => None,
+    };
+    check_documents(&index, meta, project.root, recovered.as_ref())?;
+    if let Some(failures) = failures {
+        report(failures, record);
+    }
     Ok(index)
 }
 
@@ -478,6 +552,88 @@ mod tests {
         });
         let ownership = Ownership::new(&root, &metadata);
         (dir, ownership)
+    }
+
+    /// A workspace of one member whose library is a required root, and an index holding
+    /// documents for `files`.
+    fn member_with(files: &[&str]) -> (Value, Index) {
+        let metadata = json!({
+            "workspace_members": ["app"],
+            "packages": [{
+                "id": "app",
+                "targets": [{"kind": ["lib"], "src_path": "/project/src/lib.rs"}],
+            }],
+        });
+        let index = Index {
+            documents: files
+                .iter()
+                .map(|file| document(file, &[], Vec::new()))
+                .collect(),
+            ..Index::default()
+        };
+        (metadata, index)
+    }
+
+    fn incomplete(
+        index: &Index,
+        metadata: &Value,
+        recovered: Option<&Recovered<'_>>,
+    ) -> Option<String> {
+        check_documents(index, metadata, Path::new("/project"), recovered)
+            .err()
+            .map(|problem| {
+                assert_eq!(problem.code, "index-incomplete");
+                problem.detail
+            })
+    }
+
+    #[test]
+    fn after_a_failed_check_only_a_root_no_unit_had_may_be_missing() {
+        let (metadata, index) = member_with(&["src/other.rs"]);
+        let missing = Some("missing target document src/lib.rs".to_owned());
+        assert_eq!(incomplete(&index, &metadata, None), missing);
+        let members = BTreeSet::from(["src/other.rs".to_owned()]);
+        // The graph held a unit rooted there and the index has nothing of it.
+        let held = BTreeSet::from([PathBuf::from("src/lib.rs")]);
+        let recovered = Recovered {
+            roots: &held,
+            members: &members,
+        };
+        assert_eq!(incomplete(&index, &metadata, Some(&recovered)), missing);
+        // No unit was rooted there: the target could not be analysed at all.
+        let none = BTreeSet::new();
+        let recovered = Recovered {
+            roots: &none,
+            members: &members,
+        };
+        assert_eq!(incomplete(&index, &metadata, Some(&recovered)), None);
+    }
+
+    #[test]
+    fn after_a_failed_check_a_member_must_have_given_a_published_document() {
+        let (metadata, index) = member_with(&["dep/src/lib.rs", "build.rs"]);
+        let none = BTreeSet::new();
+        let silent = BTreeSet::new();
+        let nothing = Some("no document of a workspace member".to_owned());
+        // No member unit gave any document.
+        let recovered = Recovered {
+            roots: &none,
+            members: &silent,
+        };
+        assert_eq!(incomplete(&index, &metadata, Some(&recovered)), nothing);
+        // One did, for a file whose document did not stay in the index.
+        let dropped = BTreeSet::from(["vendor/copy/src/lib.rs".to_owned()]);
+        let recovered = Recovered {
+            roots: &none,
+            members: &dropped,
+        };
+        assert_eq!(incomplete(&index, &metadata, Some(&recovered)), nothing);
+        let given = BTreeSet::from(["dep/src/lib.rs".to_owned()]);
+        let recovered = Recovered {
+            roots: &none,
+            members: &given,
+        };
+        assert_eq!(incomplete(&index, &metadata, Some(&recovered)), None);
     }
 
     fn names(symbols: &[SymbolInformation]) -> Vec<&str> {

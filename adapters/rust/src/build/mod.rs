@@ -3,7 +3,7 @@
 mod dep;
 mod scripts;
 mod units;
-pub use dep::dep_info;
+pub use dep::{dep_info, dep_info_unbuilt};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

@@ -54,7 +54,8 @@ them:
   your editor do, and the calls layer's build runs them again for the targets it compiles. A
   build script can run more than once, and in the build layer's checks it finds the
   `OUT_DIR` an earlier check left. A build script that writes into its own source directory
-  will do so.
+  will do so. The check that captures the compiler's invocations goes on after a target
+  fails (`--keep-going`), so build scripts that do not depend on the failure still run.
 - **Your cargo configuration stays in force**, the project's and the one in your cargo home,
   apart from the two build directories and the compiler wrappers used to capture unit
   arguments. A compiler flag set there, for example an `--emit` path in `build.rustflags`, is applied as
@@ -91,7 +92,8 @@ by having Cargo ask its compiler for a version. The analyser was checked on the 
   crate that Cargo only checked, which has no library to load; one that nothing depends on,
   or that exports no macro; and one macro call that fails to expand.
 
-A failure wins over a diagnostic, and both diagnostics are given when both hold. A line on
+A failure wins over a diagnostic, and every diagnostic that holds is given, these and
+`targets-not-compiled` (see "A target that does not compile"). A line on
 stderr says each of them. On 1.85, 1.90 and 1.95 the standard library's own `cargo
 metadata`, which the analyser runs to read its sources, was seen to download crates when
 they were not in Cargo's cache; on 1.99.1 it was not.
@@ -201,7 +203,7 @@ marker file there.)
 | `indexer-failed` | the analyser, which runs in a child process of the adapter, failed or wrote no index; the child's message is on stderr |
 | `proc-macro-server-unavailable` | a procedural macro that a crate of the build depends on could not be loaded |
 | `index-unreadable` | the index could not be decoded |
-| `index-incomplete` | the index lists no file, or lacks the root file of a library, procedural macro or binary of the workspace (a binary with `required-features` may be absent) |
+| `index-incomplete` | the index lists no file, or lacks the root file of a library, procedural macro or binary of the workspace (a binary with `required-features` may be absent); after a failed check of split configurations, see "A target that does not compile" |
 
 These codes are what you see through `gosanja index`, which creates the output directory
 itself. Run directly, the adapter also refuses an invocation that is itself wrong (a root
@@ -264,6 +266,48 @@ symbols are retained for different feature configurations. If Cargo reports spli
 configurations and the adapter cannot reconstruct the compiler units, the base layer reports
 `indexer-failed`. Indexing split configurations requires the analysed toolchain's `rust-src`
 component.
+
+### A target that does not compile
+
+When Cargo reports split configurations and its check fails because a target does not
+compile, the target costs its own precision and not the index. The adapter records how each
+compiler invocation ended. One whose compiler rejected the code is still a unit: its
+arguments are the ones Cargo gave, its dependencies were built, and the compiler's
+dependency file says which files it read. The analyser, which indexes code with errors,
+analyses it like any other unit. The base layer is then `ok` with the diagnostic
+`targets-not-compiled`, and stderr carries Cargo's own messages and, a line for each target:
+
+| Line | The target |
+| --- | --- |
+| `did not compile and was analysed: <package> <kind> "<name>"` | is in the index, analysed from its invocation |
+| `did not compile and could not be analysed: ...` | left no usable dependency file (a syntax error stops the compiler before it writes one) and has no unit. An invocation that names no one target of its package is listed here as `rustc unit <name>`, whichever package it is of, and its target then also appears in the last list |
+| `did not compile and is not the project's: ...` | belongs to a dependency, which is not analysed either way |
+| `no compiler invocation was matched to: ...` | is a target of a workspace member, without `required-features`, that nothing compiled |
+
+The last list is an observation. Cargo does not say which units it meant to compile, so a
+target can be on it because it waited for one that failed, because a build script failed
+when it was run, or because Cargo leaves it out by design. A file that only such targets
+compile has no rows from the base layer. `as a test harness` after a name is the target
+compiled with `--test`.
+
+The layer still fails, with `index-incomplete`, when the root file of a library, procedural
+macro or binary that a unit of the graph had is missing from the index, or when no unit of a workspace member, build scripts apart,
+gave a published document: what only a build script or a package outside the workspace
+gave is not the project's code. It fails with `indexer-failed`, as before, when the capture
+does not add up: Cargo was interrupted, a compiler ended without an exit code, as after a signal, or its
+outcome was not recorded, an invocation and Cargo's artifacts do not pair one to one, or a unit names a
+dependency that no unit produced. The last can follow from a failure: a unit built for
+linking can let a dependent start before it fails, and whether the dependent had started
+depends on Cargo's scheduling, so such a tree can fail on one run and be `ok` on the next.
+A type error stops the compiler before that point.
+
+A check that fails without showing split configurations, because the failure hides them,
+takes the path of a project that has none: the analyser loads the workspace as Cargo
+describes it.
+
+The other layers judge the build themselves. With a test that does not compile, the build
+layer's own check of every target fails (`check-failed`, and files keep `test-unknown`),
+and the calls layer, which builds libraries and binaries, is unaffected.
 
 rust-analyzer runs a procedural macro from its compiled library, so a macro crate from
 outside the project reaches it without its own dependencies when the crate's root file

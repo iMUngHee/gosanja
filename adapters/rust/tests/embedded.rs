@@ -6,6 +6,9 @@
 #[expect(dead_code, reason = "these runs use part of the shared harness")]
 mod support;
 
+#[path = "embedded/failed_targets.rs"]
+mod failed_targets;
+
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;

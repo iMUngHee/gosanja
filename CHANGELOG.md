@@ -109,6 +109,18 @@ for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPU
 binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
 seven inputs under "rust-analyzer as libraries inside the adapter".
 
+### Rust adapter: a target that does not compile no longer fails the index
+
+This changes neither interface. When Cargo builds a project in more than one configuration
+and a target does not compile, the base layer failed with `indexer-failed` and nothing was
+published (https://github.com/iMUngHee/gosanja/issues/8). Now the check goes on past the
+failure, the target that failed is analysed from its compiler invocation when the compiler
+left its dependency file, and the base layer is `ok` with the new diagnostic
+`targets-not-compiled`; stderr names each target and what became of it. The layer still
+fails when nothing of the workspace's members could be analysed, and when the capture of the
+build does not add up. A project whose build succeeds is indexed as before. The rules are in
+`docs/adapters/rust.md` under "A target that does not compile".
+
 ### Rust adapter: a patched-in copy of a registry package is a dependency
 
 This changes neither interface. It changes the snapshot of a project that keeps, inside the
