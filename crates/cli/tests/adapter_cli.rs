@@ -210,16 +210,19 @@ fn read_only_input_and_refused_publication_targets_are_preserved() {
 #[test]
 fn cache_is_outside_the_project_even_when_a_missing_directory_has_a_symlink_parent() {
     let tmp = tempdir().unwrap();
-    let root = tmp.path().join("project");
+    // The engine reports the cache by its real path, and the temporary directory can lie
+    // behind a link.
+    let base = tmp.path().canonicalize().unwrap();
+    let root = base.join("project");
     fs::create_dir(&root).unwrap();
-    let alias = tmp.path().join("alias");
+    let alias = base.join("alias");
     std::os::unix::fs::symlink(&root, &alias).unwrap();
     let before = listing(&root);
-    let out = tmp.path().join("result");
+    let out = base.join("result");
     check(&cli("good", &root, &out, &alias.join("missing")), 3);
     assert_eq!(listing(&root), before);
     assert!(!out.exists());
-    let cache = tmp.path().join("new cache");
+    let cache = base.join("new cache");
     let run = cli("show-cache", &fixture().join("rust-basic"), &out, &cache);
     check(&run, 0);
     let stderr = String::from_utf8(run.stderr).unwrap();

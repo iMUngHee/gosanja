@@ -32,9 +32,10 @@ fn index() -> Index {
 }
 fn run(ir: &str, source: &str, index: &Index) -> Rows {
     let dir = tempdir().unwrap();
-    fs::create_dir(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join(FILE), source).unwrap();
-    let ir = ir.replace("@ROOT@", dir.path().to_str().unwrap()).replace(
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join(FILE), source).unwrap();
+    let ir = ir.replace("@ROOT@", root.to_str().unwrap()).replace(
         "34cb2f2a1489a93bacc40e216e394fb0",
         &checksum(source.as_bytes()),
     );
@@ -42,7 +43,7 @@ fn run(ir: &str, source: &str, index: &Index) -> Rows {
     rows(
         &[(&module, "build")],
         index,
-        &mut RootFiles::new(dir.path()),
+        &mut RootFiles::new(&root),
         &BTreeSet::from(["rows".into()]),
     )
 }
@@ -522,21 +523,22 @@ fn different_documents_and_parse_error_precedence() {
         ("\u{feff}", "\u{feff}", Some(FILE)),
     ] {
         let dir = tempdir().unwrap();
-        fs::create_dir(dir.path().join("src")).unwrap();
-        fs::write(dir.path().join(FILE), site).unwrap();
-        fs::write(dir.path().join("callee.rs"), callee).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join(FILE), site).unwrap();
+        fs::write(root.join("callee.rs"), callee).unwrap();
         let mut idx = index();
         let mut other = idx.documents[0].clone();
         other.relative_path = "callee.rs".into();
         idx.documents.push(other);
         let entry = IR.lines().find(|s| s.starts_with("!8 = ")).unwrap();
         let ir=format!("{}\n!21 = !DIFile(filename: \"callee.rs\", directory: \"@ROOT@\", checksumkind: CSK_MD5, checksum: \"{}\")\n",
-            IR.replace(entry,&entry.replace("file: !9","file: !21")).replace("34cb2f2a1489a93bacc40e216e394fb0",&checksum(site.as_bytes())),checksum(callee.as_bytes())).replace("@ROOT@",dir.path().to_str().unwrap());
+            IR.replace(entry,&entry.replace("file: !9","file: !21")).replace("34cb2f2a1489a93bacc40e216e394fb0",&checksum(site.as_bytes())),checksum(callee.as_bytes())).replace("@ROOT@",root.to_str().unwrap());
         let m = Module::read(&ir).unwrap();
         let result = rows(
             &[(&m, "z"), (&m, "a"), (&m, "a")],
             &idx,
-            &mut RootFiles::new(dir.path()),
+            &mut RootFiles::new(&root),
             &BTreeSet::new(),
         );
         if let Some(file) = expected {
@@ -951,19 +953,20 @@ fn written_checks_apply_to_the_callee_and_the_closure_scope() {
 #[test]
 fn checksummed_compile_unit_suffix_is_not_stripped() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("code/@");
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("code/@");
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("unit"), b"source").unwrap();
     let ir = IR
         .replace("src/lib.rs/@/rows.e49e8bfc74d1a7ca-cgu.0", "code/@/unit")
         .replace("file: !9, line: 1", "file: !7, line: 1")
-        .replace("@ROOT@", dir.path().to_str().unwrap());
+        .replace("@ROOT@", root.to_str().unwrap());
     let module = Module::read(&ir).unwrap();
     let (_, unit) = module
         .files()
         .find(|(_, file)| file.filename == "code/@/unit")
         .unwrap();
-    let mut files = RootFiles::new(dir.path());
+    let mut files = RootFiles::new(&root);
     assert!(files.get(unit).is_none());
     assert_eq!(
         files

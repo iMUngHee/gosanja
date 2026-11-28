@@ -59,7 +59,8 @@ pub fn listing(root: &Path) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
 }
 impl Case {
     pub fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        // The adapter reports real paths, and the temporary directory can lie behind a link.
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = temp.path().join("project");
         let out = temp.path().join("out");
         let bin = temp.path().join("bin");
