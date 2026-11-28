@@ -3,5 +3,6 @@
 
 pub mod build;
 pub mod calls;
+pub mod index;
 pub mod ownership;
 pub mod syntax;
