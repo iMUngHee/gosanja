@@ -133,8 +133,8 @@ tree with the base and syntax layers, and reports four things:
 - **Dead code.** Definitions that nothing in the snapshot refers to and that this change added
   or left unreferenced, leaving out what is reachable from outside (`pub` items, exported Go
   names, `main`, trait implementations) and test code. The list is of candidates: a use the
-  indexer does not record, inside a `macro_rules!` body, in a format string or in an attribute
-  string, leaves a used item listed. Each line is removed with the code or explained.
+  indexer does not record, inside a `macro_rules!` body or in an attribute string, leaves a
+  used item listed. Each line is removed with the code or explained.
 
 The indexer does not always give the same references on two runs of one tree (rust-analyzer on
 this workspace resolves a few references in one run and not in the next), so each side is

@@ -64,8 +64,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.358 with two patches, under `adapters/rust/analyser`), and an index and `result.json` name
-it as `rust-analyzer 0.0.358+gosanja.1`, the last number counting the patch sets. It reads the
+0.0.358 with three patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.358+gosanja.2`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.

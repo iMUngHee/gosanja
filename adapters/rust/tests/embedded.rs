@@ -14,7 +14,7 @@ use std::path::Path;
 use std::process::Output;
 use support::{Case, shipped_binary};
 
-const TOOL: &str = "0.0.358+gosanja.1";
+const TOOL: &str = "0.0.358+gosanja.2";
 
 /// One run of the analyser at a time, across the test programs of a run: each takes about half
 /// a gibibyte, and a test runner starts as many tests as the host has threads.
@@ -212,6 +212,48 @@ fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
             );
         }
     }
+}
+
+/// A constant and a local named inside a format string, beside an escaped brace.
+const FORMATTED: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[package]\nname = \"plain\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    (
+        "src/lib.rs",
+        "pub const NAME: &str = \"a\";\npub fn said() -> String {\n    let local = 2;\n    format!(\"{NAME} {{NAME}} {local}\")\n}\n",
+    ),
+];
+
+#[test]
+fn a_name_written_in_a_format_string_refers_to_its_definition() {
+    let case = project(FORMATTED);
+    let output = index(&case);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let index = published(&case);
+    // The fourth line: the name in `{NAME}` is at columns 14 to 18 and the one in `{local}`
+    // at 30 to 35; `{{NAME}}` between them is text.
+    let inside: Vec<(Vec<i32>, &str)> = index
+        .documents
+        .iter()
+        .filter(|document| document.relative_path == "src/lib.rs")
+        .flat_map(|document| &document.occurrences)
+        .filter(|occurrence| occurrence.range[0] == 3 && occurrence.range[1] > 12)
+        .filter(|occurrence| occurrence.symbol_roles == 0)
+        .map(|occurrence| (occurrence.range.clone(), occurrence.symbol.as_str()))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            (vec![3, 14, 18], "rust-analyzer cargo plain 0.1.0 NAME."),
+            (vec![3, 30, 35], "local 0"),
+        ]
+    );
 }
 
 /// The settings the analyser is loaded with, seen in what it indexes: every target, test

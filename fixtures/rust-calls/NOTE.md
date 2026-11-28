@@ -74,8 +74,8 @@ Both commands exit 0 with no warnings. `calls-app` and `calls-twin` exit 0.
 `index.scip` is made by `fixtures/regenerate.sh rust-calls`, which copies the fixture to
 `/tmp/gosanja-fixtures/rust-calls`, runs the Rust adapter's base layer there in the
 environment the script makes, and copies the index back; the same run makes `expected/`. The
-analyser was the adapter's own, `rust-analyzer 0.0.358+gosanja.1`. The index is 119 580
-bytes, with sha256 `17513cef533409726b47c0be1f189b9bf4cf8018d77b87d67705e5b8c3580e27`. A
+analyser was the adapter's own, `rust-analyzer 0.0.358+gosanja.2`. The index is 119 800
+bytes, with sha256 `f124a89db5627c404c613dd86efdbc5e09ee04c12f8da4c1081ce5e1edc4c68e`. A
 second run gave the same bytes.
 
 On stderr, rust-analyzer reports duplicate symbols for:

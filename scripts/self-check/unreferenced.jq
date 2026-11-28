@@ -6,7 +6,8 @@
 # member counts as referred to when its group is.
 #
 # These are candidates, not findings: a reference the indexer does not emit (one inside a
-# `macro_rules!` body, or a name used only inside a format string) leaves a used item listed.
+# `macro_rules!` body, or a name used only inside an attribute string) leaves a used item
+# listed.
 def in_test_path: test("(^|/)tests/|/tests\\.rs$|_test\\.go$");
 ($relations | map(select(.from != .to) | {(.to): true}) | add // {}) as $referred
 | ($syntax | map({(.["key"]): (.attributes // [])}) | add // {}) as $attributes

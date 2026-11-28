@@ -30,6 +30,7 @@ exception.
 | --- | --- | --- |
 | `ra_ap_ide-1-static-index-files.patch` | a static index for a chosen list of files, and for the files of one crate | not sent |
 | `ra_ap_hir-1-file-in-crate.patch` | a file that several crates compile is resolved in the crate asked for | not sent |
+| `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717 |
 
 ## Moving the pin
 

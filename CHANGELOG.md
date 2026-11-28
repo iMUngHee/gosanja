@@ -47,14 +47,14 @@ The snapshots and the diff checked in under `fixtures/` and `spec/examples/` do 
 ### Rust adapter: the analyser is built in
 
 The Rust adapter no longer runs the `rust-analyzer` program of the host. It is built with
-rust-analyzer's libraries at one pinned version, 0.0.358, two of them patched
+rust-analyzer's libraries at one pinned version, 0.0.358, two of them patched in three places
 (`adapters/rust/analyser`), and makes the base layer's index in a child process of its own.
 Neither interface changes. What changes for a user:
 
 - No `rust-analyzer` is needed on `PATH`, and one that is there is not run. The adapter's
   manifest requires `cargo` alone, so `gosanja adapter list` no longer shows a
   `rust-analyzer` line for it.
-- A snapshot names the indexer `rust-analyzer 0.0.358+gosanja.1` where it named the host's
+- A snapshot names the indexer `rust-analyzer 0.0.358+gosanja.2` where it named the host's
   version, and `result.json` lists that tool only when the analyser was started. The last
   number counts the patch sets applied to the libraries.
 - The standard library's sources and the procedural-macro server come from the sysroot of
@@ -86,11 +86,18 @@ things follow in a snapshot of such a project:
   `debug_assertions` on every crate) and whose file the compiler therefore never read was
   recorded as a definition of its own; it is now a reference to a module that has no rows.
 
-The index is the one `rust-analyzer scip` 0.0.358 writes, which on the fixtures and on this
-repository is the one 0.3.3049 wrote: every checked-in Rust `index.scip` changes in the
-indexer version in its header and nowhere else, and every Rust snapshot under `fixtures/`
-and `spec/examples/rust-basic` changes in the indexer version in its manifest and nowhere
-else.
+One patch changes what an index holds on purpose: a name written inside a format string,
+as `NAME` in `format!("{NAME}")`, is a reference to its definition
+(https://github.com/rust-lang/rust-analyzer/pull/23717, not merged upstream at this
+version). Snapshots gain those references and nothing else changes by it: on this
+repository 887 occurrences in 54 files, none removed. Of the fixtures only `rust-calls`
+has such names, ten of them, all of local variables in `calls-derive/src/lib.rs`, so its
+manifest's `dropped_local_references` goes from 128 to 138 and its rows stay as they were.
+
+Apart from that, the index is the one `rust-analyzer scip` 0.0.358 writes, which on the
+fixtures and on this repository is the one 0.3.3049 wrote: every checked-in Rust
+`index.scip` changes in the indexer version in its header, and every Rust snapshot under
+`fixtures/` and `spec/examples/rust-basic` in the indexer version in its manifest.
 
 ### Rust adapter: a patched-in copy of a registry package is a dependency
 
