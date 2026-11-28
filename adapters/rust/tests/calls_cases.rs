@@ -3,9 +3,11 @@ use gosanja_adapter_rust::calls::{
     debug::{File, Module, RootFiles},
     rows::{Rows, rows},
 };
+use gosanja_adapter_rust::ownership::Ownership;
 use md5::{Digest, Md5};
 use protobuf::Message;
 use scip::types::Index;
+use serde_json::json;
 use std::{collections::BTreeSet, fs};
 use tempfile::tempdir;
 
@@ -1199,4 +1201,34 @@ fn nested_attribute_owners_keep_unrelated_sites() {
         "pub fn leaf() {}\nfn blocked() {\n    let _ = |#[cfg_attr(false, my_attr)]\n        box x| ();\n}\npub fn caller() {\n    §leaf();\n}",
         true,
     );
+}
+
+#[test]
+fn a_file_of_a_package_that_stands_in_for_a_registry_package_is_not_a_root_file() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for package in ["app", "vendor/copy"] {
+        fs::create_dir_all(root.join(package).join("src")).unwrap();
+        fs::write(root.join(package).join("src/lib.rs"), b"source").unwrap();
+    }
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    let metadata = json!({
+        "packages": [
+            {"id": "app", "source": null, "manifest_path": root.join("app/Cargo.toml"),
+             "dependencies": [{"name": "copy", "source": registry, "path": null}]},
+            {"id": "copy", "source": null, "manifest_path": root.join("vendor/copy/Cargo.toml"),
+             "dependencies": []},
+        ],
+        "workspace_members": ["app"],
+        "resolve": {"nodes": [{"id": "app", "deps": [{"pkg": "copy"}]}]},
+    });
+    let file = |package: &str| File {
+        directory: root.join(package).to_str().unwrap().to_owned(),
+        filename: "src/lib.rs".into(),
+        md5: Some(checksum(b"source")),
+    };
+    let mut files = RootFiles::owned(Ownership::new(&root, &metadata));
+    assert_eq!(files.get(&file("app")).unwrap().path, "app/src/lib.rs");
+    assert!(files.get(&file("vendor/copy")).is_none());
+    assert!(RootFiles::new(&root).get(&file("vendor/copy")).is_some());
 }

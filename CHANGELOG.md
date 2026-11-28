@@ -44,6 +44,19 @@ On a 3-member workspace with 388 packages, on 4 CPUs, the medians of three runs 
 
 The snapshots and the diff checked in under `fixtures/` and `spec/examples/` do not change.
 
+### Rust adapter: a patched-in copy of a registry package is a dependency
+
+This changes neither interface. It changes the snapshot of a project that keeps, inside the
+analysed tree, a path package that Cargo resolves in place of a registry or git package
+(`[patch]`, `[replace]` or a `paths` override) and that no workspace member reaches through
+dependencies declared by `path`. Such a package was mapped as project code because it lies
+under the root. It is now what the package it stands for would be: its files have no rows,
+its definitions that project code refers to are externals, and its code compiled into a
+member gives no call facts and no `uncorroborated` gap. A workspace member that is also
+patched in, and a path dependency kept out of the workspace, are unchanged. Nothing checked
+in under `fixtures/` or `spec/examples/` changes. `docs/adapters/rust.md` has the rule under
+"Which files are the project's".
+
 ### Adapter contract 0.6
 
 Declare 0.6 in both the adapter manifest and its result. Adapters can emit tagged import

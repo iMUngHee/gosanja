@@ -6,6 +6,7 @@ mod result;
 use gosanja_adapter_rust::{
     build,
     calls::{self, Outcome, build::Failure, debug::RootFiles},
+    ownership::Ownership,
     syntax,
 };
 use gosanja_schema::contract::{LayerName, LayerRequest};
@@ -80,11 +81,13 @@ fn index(root: &Path, out: &Path, request: LayerRequest) -> Result<ExitCode, io:
     let mut metadata = None;
     let mut compiled_calls = None;
     let mut crates = BTreeSet::new();
+    let mut files = None;
     let indexed = base::build(&root, &out, &mut tools, &mut |project, meta| {
         if want_build || want_syntax {
             metadata = Some(meta.clone());
         }
         if want_calls {
+            files = Some(RootFiles::owned(Ownership::new(&root, meta)));
             crates = calls::member_crates(meta);
             compiled_calls = Some(calls::compile(&out, meta, &mut |args| {
                 project.run("cargo", args)
@@ -128,7 +131,7 @@ fn index(root: &Path, out: &Path, request: LayerRequest) -> Result<ExitCode, io:
                 .transpose()?;
             let calls = compiled_calls
                 .map(|built| {
-                    let mut files = RootFiles::new(&root);
+                    let mut files = files.expect("the calls build made the file map");
                     calls::finish(&out, built, |modules| {
                         let rows = calls::rows::rows(modules, &index, &mut files, &crates);
                         (rows.evidence, rows.skipped)

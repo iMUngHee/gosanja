@@ -6,6 +6,7 @@ pub(crate) use capture::wrapper as compiler_wrapper;
 
 use crate::project::Project;
 use crate::result::Problem;
+use gosanja_adapter_rust::ownership::Ownership;
 use gosanja_schema::snapshot::Tool;
 use protobuf::Message;
 use scip::types::Index;
@@ -105,6 +106,46 @@ fn check_documents(index: &Index, meta: &Value, root: &Path) -> Result<(), Probl
         }
     }
     Ok(())
+}
+
+/// Takes the documents of files that are not the project's out of `index`; says whether there
+/// were any. The indexer counts a path package that stands in for a registry package as local.
+/// What the remaining documents name in such a file, by an occurrence or a relationship, is
+/// kept as an external symbol, as it would be for the registry package. A local symbol means
+/// something in its own document only and is never kept.
+fn drop_stand_ins(index: &mut Index, ownership: &Ownership) -> bool {
+    let (kept, dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut index.documents)
+        .into_iter()
+        .partition(|document| !ownership.stands_in(Path::new(&document.relative_path)));
+    index.documents = kept;
+    let mut wanted: HashSet<&str> = index
+        .documents
+        .iter()
+        .flat_map(|document| {
+            let related = document
+                .symbols
+                .iter()
+                .flat_map(|symbol| &symbol.relationships)
+                .map(|relationship| relationship.symbol.as_str());
+            document
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.symbol.as_str())
+                .chain(related)
+        })
+        .filter(|symbol| !symbol.starts_with("local "))
+        .collect();
+    for known in &index.external_symbols {
+        wanted.remove(known.symbol.as_str());
+    }
+    let externals: Vec<_> = dropped
+        .iter()
+        .flat_map(|document| &document.symbols)
+        .filter(|symbol| wanted.remove(symbol.symbol.as_str()))
+        .cloned()
+        .collect();
+    index.external_symbols.extend(externals);
+    !dropped.is_empty()
 }
 
 /// The project's child environment and Cargo's locked metadata, handed to work that has to
@@ -220,14 +261,128 @@ fn prepare(
     let bytes = fs::read(staged).map_err(|e| Problem::new("index-unreadable", e.to_string()))?;
     let mut index = Index::parse_from_bytes(&bytes)
         .map_err(|e| Problem::new("index-unreadable", e.to_string()))?;
-    if let Some(graph) = graph {
-        remap::restore(&mut index, project.root, &graph)
-            .and_then(|()| {
+    let restored = match &graph {
+        Some(graph) => remap::restore(&mut index, project.root, graph).map(|()| true),
+        None => Ok(false),
+    };
+    restored
+        .and_then(|restored| {
+            let narrowed = drop_stand_ins(&mut index, &Ownership::new(project.root, &meta));
+            if restored || narrowed {
                 let bytes = index.write_to_bytes().map_err(io::Error::other)?;
-                fs::write(staged, bytes)
-            })
-            .map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
-    }
+                fs::write(staged, bytes)?;
+            }
+            Ok(())
+        })
+        .map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
     check_documents(&index, &meta, project.root)?;
     Ok(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scip::types::{Document, Occurrence, Relationship, SymbolInformation};
+    use serde_json::json;
+
+    fn information(symbol: &str) -> SymbolInformation {
+        SymbolInformation {
+            symbol: symbol.into(),
+            ..SymbolInformation::default()
+        }
+    }
+
+    fn document(path: &str, refers: &[&str], symbols: Vec<SymbolInformation>) -> Document {
+        Document {
+            relative_path: path.into(),
+            occurrences: refers
+                .iter()
+                .map(|symbol| Occurrence {
+                    symbol: (*symbol).into(),
+                    ..Occurrence::default()
+                })
+                .collect(),
+            symbols,
+            ..Document::default()
+        }
+    }
+
+    /// A root on disk with a member and a package that stands in for a registry package.
+    fn stand_in() -> (tempfile::TempDir, Ownership) {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path().canonicalize().expect("resolvable");
+        for package in ["app", "vendor/copy"] {
+            fs::create_dir_all(root.join(package).join("src")).expect("mkdir");
+            fs::write(root.join(package).join("src/lib.rs"), "").expect("write");
+        }
+        let metadata = json!({
+            "packages": [
+                {"id": "app", "source": null, "manifest_path": root.join("app/Cargo.toml")},
+                {"id": "copy", "source": null, "manifest_path": root.join("vendor/copy/Cargo.toml")},
+            ],
+            "workspace_members": ["app"],
+        });
+        let ownership = Ownership::new(&root, &metadata);
+        (dir, ownership)
+    }
+
+    fn names(symbols: &[SymbolInformation]) -> Vec<&str> {
+        symbols
+            .iter()
+            .map(|symbol| symbol.symbol.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn what_the_project_names_in_a_dropped_document_becomes_external_once() {
+        let (_dir, ownership) = stand_in();
+        let implemented = SymbolInformation {
+            relationships: vec![Relationship {
+                symbol: "copy Trait#".into(),
+                ..Relationship::default()
+            }],
+            ..information("app Impl#")
+        };
+        let mut index = Index {
+            documents: vec![
+                document(
+                    "app/src/lib.rs",
+                    &["copy used().", "copy known().", "local 0"],
+                    vec![implemented],
+                ),
+                document(
+                    "vendor/copy/src/lib.rs",
+                    &[],
+                    vec![
+                        information("copy unused()."),
+                        information("copy Trait#"),
+                        information("local 0"),
+                        information("copy known()."),
+                        information("copy used()."),
+                    ],
+                ),
+            ],
+            external_symbols: vec![information("copy known().")],
+            ..Index::default()
+        };
+        assert!(drop_stand_ins(&mut index, &ownership));
+        assert_eq!(index.documents.len(), 1);
+        assert_eq!(index.documents[0].relative_path, "app/src/lib.rs");
+        assert_eq!(
+            names(&index.external_symbols),
+            ["copy known().", "copy Trait#", "copy used()."]
+        );
+    }
+
+    #[test]
+    fn an_index_without_such_a_document_is_left_as_it_is() {
+        let (_dir, ownership) = stand_in();
+        let mut index = Index {
+            documents: vec![document("app/src/lib.rs", &["copy used()."], Vec::new())],
+            ..Index::default()
+        };
+        let before = index.clone();
+        assert!(!drop_stand_ins(&mut index, &ownership));
+        assert_eq!(index, before);
+    }
 }

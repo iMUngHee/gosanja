@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use protobuf::Message;
-use scip::types::{Document, Index, Occurrence, PositionEncoding, SymbolRole};
+use scip::types::{Document, Index, Occurrence, PositionEncoding, SymbolInformation, SymbolRole};
 use serde_json::{Value, json};
 use support::{Case, engine, listing};
 
@@ -22,6 +22,8 @@ use support::{Case, engine, listing};
 mod build_targets;
 #[path = "end_to_end/check_reuse.rs"]
 mod check_reuse;
+#[path = "end_to_end/stand_in.rs"]
+mod stand_in;
 
 const APP: &str = "app/src/main.rs";
 const KIT: &str = "kit/src/lib.rs";

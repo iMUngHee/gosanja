@@ -1,6 +1,7 @@
 use super::capture::Capture;
 use crate::project::Project;
 use gosanja_adapter_rust::build::dep_info;
+use gosanja_adapter_rust::ownership::Ownership;
 use gosanja_adapter_rust::syntax::declares_its_macros;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -275,7 +276,7 @@ fn dependencies<'a>(unit: &Unit<'a>, by_path: &BTreeMap<&Path, usize>) -> io::Re
 /// writes every macro it exports; whatever only it reached then leaves the graph.
 fn trimmed<'a>(
     units: &[Unit<'a>],
-    root: &Path,
+    ownership: &Ownership,
     by_path: &BTreeMap<&Path, usize>,
 ) -> io::Result<Vec<Option<Edges<'a>>>> {
     let mut edges = units
@@ -283,7 +284,7 @@ fn trimmed<'a>(
         .map(|unit| dependencies(unit, by_path))
         .collect::<io::Result<Vec<_>>>()?;
     for (unit, edges) in units.iter().zip(&mut edges) {
-        if !unit.source.starts_with(root)
+        if !ownership.owns(&unit.source)
             && unit.library()?.is_some()
             && fs::read_to_string(&unit.source).is_ok_and(|text| declares_its_macros(&text))
         {
@@ -292,7 +293,7 @@ fn trimmed<'a>(
     }
     let mut kept = vec![false; units.len()];
     let mut pending: Vec<usize> = (0..units.len())
-        .filter(|&index| units[index].source.starts_with(root))
+        .filter(|&index| ownership.owns(&units[index].source))
         .collect();
     while let Some(index) = pending.pop() {
         if !std::mem::replace(&mut kept[index], true) {
@@ -381,7 +382,7 @@ fn sysroot(project: &Project<'_>, capture: &Capture) -> io::Result<(PathBuf, Pat
 
 fn index_names(
     units: &[Unit<'_>],
-    workspace: &Path,
+    ownership: &Ownership,
 ) -> io::Result<(Vec<String>, BTreeMap<String, String>)> {
     let mut names = Vec::new();
     let mut published = BTreeMap::new();
@@ -396,7 +397,7 @@ fn index_names(
             .and_then(|part| part.to_str())
             .ok_or_else(|| invalid("missing compiler artifact stem"))?;
         let name = format!("{package}__gosanja_unit_{}", stem.replace('-', "_"));
-        let member = unit.source.starts_with(workspace);
+        let member = ownership.owns(&unit.source);
         let test = unit.args.contains(&"--test");
         let mut cfg = unit.cfg();
         if test {
@@ -448,14 +449,15 @@ pub(super) fn write(
     let (sysroot, sysroot_src) = sysroot(project, capture)?;
     let root = work.join("rust-project");
     fs::create_dir(&root)?;
-    let (names, package_names) = index_names(&units, project.root)?;
+    let ownership = Ownership::new(project.root, metadata);
+    let (names, package_names) = index_names(&units, &ownership)?;
     let mut graph = Graph {
         root,
         documents: BTreeSet::new(),
         package_names,
     };
     let mut crates = Vec::new();
-    let edges = trimmed(&units, project.root, &by_path)?;
+    let edges = trimmed(&units, &ownership, &by_path)?;
     let build_scripts = capture
         .messages
         .iter()
@@ -471,7 +473,7 @@ pub(super) fn write(
             .map(|(dependency, name)| json!({"crate": dependency, "name": name}))
             .collect();
         let version = text(unit.package, "version")?;
-        let workspace = unit.source.starts_with(project.root);
+        let workspace = ownership.owns(&unit.source);
         let origin = if workspace {
             project.root
         } else {

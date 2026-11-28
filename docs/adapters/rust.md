@@ -194,6 +194,23 @@ references and member declarations to corroborate those ranges. Indexing with
 `--layers base,syntax` is enough to derive import roles and impl header links even when
 the Cargo probe for test evidence is unavailable.
 
+## Which files are the project's
+
+A file under the root is the project's, with one exception. The project's packages are the
+workspace members and what they reach through dependencies declared by `path`. Any other
+path package of the build was put there by Cargo in place of a package from a registry or a
+git repository, through `[patch]`, `[replace]` or a `paths` override, and stands for that
+package: its files are a dependency's wherever the directory lies, so a patched copy of a
+crate kept inside the tree is not mapped as project code. The adapter reads this from
+`cargo metadata`. A workspace member that is also patched in stays the project's, and so does
+a path dependency kept out of the workspace; a file belongs to the nearest package directory
+around it, links resolved.
+
+Such a package's definitions are externals in the snapshot, as the registry package's would
+be: a reference from project code to one of them is kept, its files have no rows, and code
+of it that the compiler places in a member's object code gives no call facts and no
+`uncorroborated` gap.
+
 ## Cargo build configurations
 
 The base layer records the units that Cargo actually checks. If Cargo emits multiple build

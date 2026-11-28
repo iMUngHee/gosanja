@@ -5,10 +5,11 @@
 //! whole or fails.
 
 use super::ir::{self, Node, Target, Unreadable, Value};
+use crate::ownership::Ownership;
 use md5::{Digest, Md5};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 /// Why a module was refused, with the toolchain its compile unit names when it was read
@@ -429,7 +430,7 @@ impl<'a> Nodes<'a> {
 /// The files of one root that modules name, each read once.
 #[derive(Debug)]
 pub struct RootFiles {
-    root: PathBuf,
+    ownership: Ownership,
     seen: BTreeMap<File, Option<Source>>,
 }
 
@@ -441,19 +442,25 @@ pub struct Source {
 }
 
 impl RootFiles {
-    /// `root` must be resolved.
+    /// Every file under `root`, which must be resolved.
     #[must_use]
     pub fn new(root: &Path) -> Self {
+        Self::owned(Ownership::new(root, &serde_json::Value::Null))
+    }
+
+    /// The files `ownership` counts as the project's.
+    #[must_use]
+    pub fn owned(ownership: Ownership) -> Self {
         Self {
-            root: root.to_owned(),
+            ownership,
             seen: BTreeMap::new(),
         }
     }
 
     /// The file of the root that `file` names, if it names one: its directory and name
     /// joined as they stand give an absolute path that, links resolved, exists inside the
-    /// root, whose path relative to the root is one the contract can carry, and whose bytes
-    /// have the MD5 checksum the record carries.
+    /// root and is the project's, whose path relative to the root is one the contract can
+    /// carry, and whose bytes have the MD5 checksum the record carries.
     pub fn get(&mut self, file: &File) -> Option<Source> {
         if let Some(known) = self.seen.get(file) {
             return known.clone();
@@ -470,7 +477,14 @@ impl RootFiles {
             return None;
         }
         let resolved = joined.canonicalize().ok()?;
-        let path = resolved.strip_prefix(&self.root).ok()?.to_str()?.to_owned();
+        if !self.ownership.owns(&resolved) {
+            return None;
+        }
+        let path = resolved
+            .strip_prefix(self.ownership.root())
+            .ok()?
+            .to_str()?
+            .to_owned();
         if !carried(&path) {
             return None;
         }
