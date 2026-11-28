@@ -3,6 +3,7 @@ set -eu
 
 caller_cwd=$PWD
 cd "$(dirname "$0")/.."
+scripts/analyser-pin.sh check
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets

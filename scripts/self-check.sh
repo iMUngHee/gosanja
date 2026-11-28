@@ -150,6 +150,22 @@ index "$work/base" "$work/rust.old"
 index "$work/base" "$work/rust.old.again"
 index "$here" "$work/rust.new"
 index "$here" "$work/rust.new.again"
+
+# The workspace's own code is in every Rust snapshot and rust-analyzer's vendored libraries,
+# which the Rust adapter is built with, are in none: a row for a vendored file would put about
+# 3,000 foreign definitions into every section below.
+for snapshot in rust.old rust.old.again rust.new rust.new.again; do
+    for file in adapters/rust/src/base.rs crates/core/src/lib.rs; do
+        if ! jq -e --arg file "$file" 'select(.path == $file)' "$work/$snapshot/files.jsonl" >/dev/null; then
+            echo "self-check: $snapshot has no file $file" >&2
+            exit 1
+        fi
+    done
+    if grep -l 'adapters/rust/analyser/vendor/' "$work/$snapshot"/*.jsonl >&2; then
+        echo "self-check: $snapshot has rows for the vendored rust-analyzer libraries" >&2
+        exit 1
+    fi
+done
 report rust "$work/rust.old" "$work/rust.new" "$here"
 
 echo

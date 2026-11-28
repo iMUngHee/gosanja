@@ -1,0 +1,61 @@
+# The rust-analyzer libraries the adapter is built with. scripts/analyser-pin.sh reads this
+# file and README.md beside it says how to move the pin. One `key = "value"` per line.
+
+version = "0.0.358"
+# The rust-analyzer commit the crates were published from, and the SHA-256 of its Cargo.lock,
+# which is rust-analyzer.lock beside this file.
+upstream_commit = "2ad81e72b7e978cb800dffe1bcce5c9f98032acf"
+lock_sha256 = "69258e8a89f0a311810f942c7ef788167a8dc715476596d613ed488c749304a4"
+# Counts the patch sets applied to this version.
+patch_set = "1"
+# The compiler releases whose procedural-macro server these libraries were seen to expand a
+# macro with; 1.85 did not.
+toolchain_lowest = "1.90"
+toolchain_highest = "1.100"
+
+# SHA-256 of each vendored crate's file on crates.io.
+[crates]
+ra_ap_hir = "9464cf1121d47a72dffa58c31603b5f06139747b3d848c3b87f63a6da283abb5"
+ra_ap_ide = "3b1c78de41952c0874ca818aa848c9ac91034a8cab7901fe075331143fb66f32"
+
+# One hash over every file of each crate as published, before the patches.
+[vendored]
+ra_ap_hir = "74b8130a4a0834050bdd0d46d456469fc398b0ee3a770fefcc33eb95a86ccebf"
+ra_ap_ide = "4c086e07372f390a40e9f15b3534a9e259001330767333f9f4a410cc264cd047"
+
+# SHA-256 of each patch. The files a patch changes are modified from the published crate:
+# ra_ap_hir src/semantics.rs and src/semantics/source_to_def.rs, ra_ap_ide src/static_index.rs.
+[patches]
+"ra_ap_hir-1-file-in-crate.patch" = "9beb1a454007d956cff6980aeda29725956f055275726c917fd8ef281190311a"
+"ra_ap_ide-1-static-index-files.patch" = "82a474907003dadef083363973a6c160c2d5a30e5373d97338554bd867eeaf0e"
+
+# SHA-256 of the licence texts, copied from the upstream commit.
+[licences]
+LICENSE-MIT = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+LICENSE-APACHE = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+# Packages that are not at the version rust-analyzer.lock gives them, as `name@version`, each
+# with its reason. `unicode-ident` is at rust-analyzer's version, 1.0.24, which `ra_ap_hir_def`
+# requires exactly; that is older than the workspace would otherwise resolve.
+[exceptions]
+"bitflags@2.13.2" = "newer compatible version the workspace's lock already held"
+"cfg-if@1.0.5" = "newer compatible version the workspace's lock already held"
+"crossbeam-epoch@0.9.21" = "RUSTSEC-2026-0204 in 0.9.18"
+"equivalent@1.0.3" = "newer compatible version the workspace's lock already held"
+"form_urlencoded@1.2.3" = "moved by Cargo with url 2.5.9"
+"hashbrown@0.17.2" = "newer compatible version the workspace's lock already held"
+"itoa@1.0.19" = "newer compatible version the workspace's lock already held"
+"libc@0.2.191" = "newer compatible version the workspace's lock already held"
+"memchr@2.8.3" = "newer compatible version the workspace's lock already held"
+"proc-macro2@1.0.107" = "newer compatible version the workspace's lock already held"
+"quote@1.0.47" = "newer compatible version the workspace's lock already held"
+"rustversion@1.0.23" = "newer compatible version the workspace's lock already held"
+"serde@1.0.229" = "newer compatible version the workspace's lock already held"
+"serde_core@1.0.229" = "newer compatible version the workspace's lock already held"
+"serde_derive@1.0.229" = "newer compatible version the workspace's lock already held"
+"serde_json@1.0.154" = "newer compatible version the workspace's lock already held"
+"smallvec@1.16.6" = "newer compatible version the workspace's lock already held"
+"syn@2.0.119" = "newer compatible version the workspace's lock already held"
+"syn@3.0.10" = "newer compatible version the workspace's lock already held"
+"url@2.5.9" = "RUSTSEC-2026-0592 in 2.5.8"
+"zmij@1.0.23" = "newer compatible version the workspace's lock already held"

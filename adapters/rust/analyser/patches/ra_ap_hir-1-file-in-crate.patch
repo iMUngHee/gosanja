@@ -1,0 +1,69 @@
+diff -ruN a/src/semantics/source_to_def.rs b/src/semantics/source_to_def.rs
+--- a/src/semantics/source_to_def.rs
++++ b/src/semantics/source_to_def.rs
+@@ -123,10 +123,13 @@
+ pub(super) struct SourceToDefCache<'db> {
+     pub(super) dynmap_cache: FxHashMap<(ChildContainer, HirFileId), DynMap>,
+     expansion_info_cache: FxHashMap<MacroCallId, ExpansionInfo<'db>>,
+-    pub(super) file_to_def_cache: FxHashMap<FileId, SmallVec<[ModuleId; 1]>>,
++    pub(super) file_to_def_cache:
++        FxHashMap<(FileId, Option<base_db::Crate>), SmallVec<[ModuleId; 1]>>,
+     pub(super) included_file_cache: FxHashMap<EditionedFileId, Option<MacroCallId>>,
+     /// Rootnode to HirFileId cache
+     pub(super) root_to_file_cache: FxHashMap<SyntaxNode, HirFileId>,
++    /// When a file belongs to several crates, the crate whose module comes first.
++    pub(super) preferred_crate: Option<base_db::Crate>,
+ }
+ 
+ impl<'db> SourceToDefCache<'db> {
+@@ -193,7 +196,8 @@
+ impl<'db> SourceToDefCtx<'db, '_> {
+     pub(super) fn file_to_def(&mut self, file: FileId) -> &SmallVec<[ModuleId; 1]> {
+         let _p = tracing::info_span!("SourceToDefCtx::file_to_def").entered();
+-        self.cache.file_to_def_cache.entry(file).or_insert_with(|| {
++        let preferred = self.cache.preferred_crate;
++        self.cache.file_to_def_cache.entry((file, preferred)).or_insert_with(|| {
+             let mut mods = SmallVec::new();
+ 
+             for &crate_id in relevant_crates(self.db, file) {
+@@ -224,6 +228,9 @@
+             if mods.is_empty() {
+                 // FIXME: detached file
+             }
++            if let Some(preferred) = preferred {
++                mods.sort_by_key(|module: &ModuleId| module.krate(self.db) != preferred);
++            }
+             mods
+         })
+     }
+diff -ruN a/src/semantics.rs b/src/semantics.rs
+--- a/src/semantics.rs
++++ b/src/semantics.rs
+@@ -468,6 +468,11 @@
+         }
+     }
+ 
++    /// Analyse files that belong to several crates as part of `krate`. Call before any query.
++    pub fn set_preferred_crate(&self, krate: Crate) {
++        self.s2d_cache.borrow_mut().preferred_crate = Some(krate.id);
++    }
++
+     pub fn parse(&self, file_id: EditionedFileId) -> ast::SourceFile {
+         let hir_file_id = file_id.into();
+         let tree = file_id.parse(self.db).tree();
+@@ -2611,7 +2616,15 @@
+ ) -> Option<MacroId> {
+     let db = ctx.db;
+     let loc = macro_call_id.loc(db);
++    // The macro's file may belong to several crates; the definition is the one in its own.
++    let preferred = ctx.cache.preferred_crate.replace(loc.def.krate);
++    let found = macro_definition(ctx, &loc);
++    ctx.cache.preferred_crate = preferred;
++    found
++}
+ 
++fn macro_definition(ctx: &mut SourceToDefCtx<'_, '_>, loc: &hir_expand::MacroCallLoc) -> Option<MacroId> {
++    let db = ctx.db;
+     match loc.def.ast_id() {
+         Either::Left(it) => {
+             let node = match it.file_id {

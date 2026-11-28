@@ -1,0 +1,164 @@
+diff -ruN a/src/static_index.rs b/src/static_index.rs
+--- a/src/static_index.rs
++++ b/src/static_index.rs
+@@ -33,6 +33,7 @@
+     db: &'a RootDatabase,
+     include_hovers: bool,
+     def_map: FxHashMap<Definition<'a>, TokenId>,
++    krate: Option<Crate>,
+ }
+ 
+ #[derive(Debug)]
+@@ -167,10 +168,14 @@
+ 
+ impl<'a> StaticIndex<'a> {
+     fn add_file(&mut self, file_id: FileId) {
+-        let current_crate = crates_for(self.db, file_id).pop().map(Into::into);
+         let folds = self.analysis.folding_ranges(file_id, true).unwrap();
+         // hovers
+         let sema = hir::Semantics::new(self.db);
++        if let Some(krate) = self.krate {
++            sema.set_preferred_crate(krate);
++        }
++        let current_crate: Option<Crate> =
++            self.krate.or_else(|| crates_for(self.db, file_id).pop().map(Into::into));
+         let root = sema.parse_guess_edition(file_id).syntax().clone();
+         let edition = sema.attach_first_edition(file_id).edition(sema.db);
+         let display_target = match sema.first_crate(file_id) {
+@@ -272,14 +277,16 @@
+         self.files.push(result);
+     }
+ 
+-    pub fn compute(
+-        analysis: &'a Analysis,
++    /// The files `compute` indexes, in its order.
++    pub fn files_to_index(
++        analysis: &Analysis,
+         vendored_libs_config: VendoredLibrariesConfig<'_>,
+-        include_hovers: bool,
+-    ) -> StaticIndex<'a> {
++    ) -> Vec<FileId> {
+         let db = &analysis.db;
+         hir::attach_db(db, || {
+-            let work = all_modules(db).into_iter().filter(|module| {
++            let mut visited_files = FxHashSet::default();
++            let mut files = Vec::new();
++            for module in all_modules(db) {
+                 let file_id = module.definition_source_file_id(db).original_file(db);
+                 let source_root =
+                     db.file_source_root(file_id.file_id(&analysis.db)).source_root_id(db);
+@@ -290,9 +297,26 @@
+                         .is_some_and(|module_path| module_path.starts_with(workspace_root)),
+                     VendoredLibrariesConfig::Excluded => false,
+                 };
++                if source_root.is_library && !is_vendored {
++                    continue;
++                }
++                let file_id = file_id.file_id(&analysis.db);
++                if visited_files.insert(file_id) {
++                    files.push(file_id);
++                }
++            }
++            files
++        })
++    }
+ 
+-                !source_root.is_library || is_vendored
+-            });
++    /// Index only `files`.
++    pub fn compute_files(
++        analysis: &'a Analysis,
++        files: &[FileId],
++        include_hovers: bool,
++    ) -> StaticIndex<'a> {
++        let db = &analysis.db;
++        hir::attach_db(db, || {
+             let mut this = StaticIndex {
+                 files: vec![],
+                 tokens: Default::default(),
+@@ -300,20 +324,77 @@
+                 db,
+                 include_hovers,
+                 def_map: Default::default(),
++                krate: None,
+             };
+-            let mut visited_files = FxHashSet::default();
+-            for module in work {
+-                let file_id =
+-                    module.definition_source_file_id(db).original_file(db).file_id(&analysis.db);
+-                if visited_files.contains(&file_id) {
+-                    continue;
++            for file_id in files {
++                this.add_file(*file_id);
++            }
++            this
++        })
++    }
++
++    /// The local crates and the files each one's modules are defined in.
++    pub fn crate_files(
++        analysis: &Analysis,
++        vendored_libs_config: VendoredLibrariesConfig<'_>,
++    ) -> Vec<(Crate, Vec<FileId>)> {
++        let db = &analysis.db;
++        let wanted: FxHashSet<FileId> =
++            Self::files_to_index(analysis, vendored_libs_config).into_iter().collect();
++        hir::attach_db(db, || {
++            let mut out = Vec::new();
++            for krate in Crate::all(db) {
++                let mut seen = FxHashSet::default();
++                let mut files = Vec::new();
++                let mut worklist = vec![krate.root_module(db)];
++                while let Some(module) = worklist.pop() {
++                    let file_id =
++                        module.definition_source_file_id(db).original_file(db).file_id(&analysis.db);
++                    if wanted.contains(&file_id) && seen.insert(file_id) {
++                        files.push(file_id);
++                    }
++                    worklist.extend(module.children(db));
++                }
++                if !files.is_empty() {
++                    out.push((krate, files));
+                 }
+-                this.add_file(file_id);
+-                visited_files.insert(file_id);
++            }
++            out
++        })
++    }
++
++    /// Index `files` as `krate` sees them.
++    pub fn compute_files_in_crate(
++        analysis: &'a Analysis,
++        krate: Crate,
++        files: &[FileId],
++    ) -> StaticIndex<'a> {
++        let db = &analysis.db;
++        hir::attach_db(db, || {
++            let mut this = StaticIndex {
++                files: vec![],
++                tokens: Default::default(),
++                analysis,
++                db,
++                include_hovers: false,
++                def_map: Default::default(),
++                krate: Some(krate),
++            };
++            for file_id in files {
++                this.add_file(*file_id);
+             }
+             this
+         })
+     }
++
++    pub fn compute(
++        analysis: &'a Analysis,
++        vendored_libs_config: VendoredLibrariesConfig<'_>,
++        include_hovers: bool,
++    ) -> StaticIndex<'a> {
++        let files = Self::files_to_index(analysis, vendored_libs_config);
++        Self::compute_files(analysis, &files, include_hovers)
++    }
+ }
+ 
+ fn definition_range_excluding_trivia(

@@ -146,6 +146,11 @@ It exits 1 when a snapshot does not validate, a layer failed, or an edge breaks 
 The Go module under `adapters/go` is mapped the same way when the change touched it and `go`
 and `scip-go` are on `PATH`. The check needs `jq`, and writes only to a temporary directory.
 
+`scripts/check.sh` first runs `scripts/analyser-pin.sh check`, which proves that the
+rust-analyzer libraries under `adapters/rust/analyser` are the published crates plus the
+patches checked in beside them and that Cargo builds exactly those. It needs `jq`, `patch`,
+`tar` and `sha256sum` or `shasum`.
+
 ## Commits
 
 Conventional Commits: `feat(core): …`, `docs(spec): …`, `test(fixtures): …`. The subject is an

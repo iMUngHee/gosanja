@@ -10,4 +10,12 @@ allow = [
     "MIT-0",
     # foldhash, through jsonschema. Permissive; altered source must be marked as altered.
     "Zlib",
+    # inotify and inotify-sys, through rust-analyzer's file watcher, which the libraries the
+    # adapter is built with depend on. Permissive, the same terms as MIT in other words.
+    "ISC",
+    # notify, through the same watcher. A public-domain dedication with a permissive fallback.
+    "CC0-1.0",
+    # rustc_apfloat, through rust-analyzer's constant evaluation. Apache-2.0 with LLVM's
+    # exception, which only loosens it for compiled output.
+    "Apache-2.0 WITH LLVM-exception",
 ]
