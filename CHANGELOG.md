@@ -6,10 +6,26 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-### CLI
+## 0.3.0
 
-- `gosanja index` and `gosanja diff` resolve `--out` paths ending in `.` or `..` to an existing
-  directory before checking for overlap and deciding whether the output can be replaced.
+Released on 2026-11-29. What a user of 0.2.0 has to know before the sections below:
+
+- **Snapshots.** The snapshot schema is 0.7 and the diff schema 0.6. This release reads and
+  writes only those, so a snapshot made by 0.2.0 has to be made again. Beyond the schema, a
+  snapshot of a Rust project differs from 0.2.0's for the same sources: the analyser is
+  another, names written inside format strings are references, the cfgs `miri` and
+  `rust_analyzer` are no longer taken as set, and a package compiled in several
+  configurations has one name. To compare two revisions of a project, index both with this
+  release; `docs/diff.md` says why.
+- **The Rust adapter's needs.** No `rust-analyzer` on the host; `cargo`, a toolchain from
+  1.90 on, and that toolchain's `rust-src` component. `docs/adapters/rust.md`, "What it
+  needs".
+- **The command line.** `gosanja index --cache <dir>` is new. Nothing was removed.
+- **The Rust API.** `gosanja_schema::snapshot::GapKind` has a new variant,
+  `LayerDiagnostic`, so a `match` over it without a wildcard needs an arm.
+  `gosanja_core::adapter::RunOptions` and `Described::run_with_options` are new;
+  `run_with_layers` is unchanged.
+- **The adapter contract** stays 0.6. An adapter needs no change.
 
 ### A cache that the user names: `gosanja index --cache`
 
@@ -283,6 +299,13 @@ The contract's version and shapes do not change and an adapter has nothing to do
 changes is what becomes of a diagnostic on a layer whose status is `ok`: its code now
 appears in snapshots. An adapter author should give such a code only for a condition a
 reader of the snapshot should know of, keep the code stable, and document it.
+
+## 0.2.0 and earlier
+
+### CLI
+
+- `gosanja index` and `gosanja diff` resolve `--out` paths ending in `.` or `..` to an existing
+  directory before checking for overlap and deciding whether the output can be replaced.
 
 ### Adapter contract 0.6
 

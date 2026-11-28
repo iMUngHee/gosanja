@@ -7,6 +7,12 @@ in its gaps, so the manifest of a diff gives each side's gap counts per kind and
 states beside the rows. Read a row as a difference between two records of the code, and weigh
 it with those counts.
 
+Compare snapshots that one build of the engine and of the adapter made. A snapshot names the
+engine and the indexer that wrote it (`tool` and each scope's `indexers` in `manifest.json`),
+and another release can name, find or attribute the same code differently; set against each
+other, two such snapshots differ in rows that say nothing about the code. To compare two
+revisions of a project across releases of gosanja, index both revisions again with one build.
+
 The format is specified in [spec/diff.md](../spec/diff.md). This page says how to use it and
 what it does not claim.
 

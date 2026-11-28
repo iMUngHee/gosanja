@@ -122,6 +122,11 @@ source, a whole run of the adapter took 7 to 8 seconds on a 16-thread x86-64 hos
 0.75 MB. The calls build runs before the base layer's indexer, so a project whose index then
 fails has been compiled for nothing.
 
+On a large workspace the analyser and the calls build's compiler each hold a few gibibytes;
+[the research record](../research/rust-adapter-measurements.md) has measured peaks, and
+[adapters.md](../adapters.md#limiting-a-runs-memory-and-time) says how to bound a run's
+memory and time.
+
 ## Using it
 
 Put `gosanja-adapter-rust` where the engine finds adapters (see [adapters.md](../adapters.md)),
