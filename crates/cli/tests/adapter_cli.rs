@@ -659,4 +659,5 @@ fn merged_old_result_after_accepted_describe() {
 }
 
 include!("build/cli.rs");
+include!("cache/cli.rs");
 include!("tokens/protocol.rs");

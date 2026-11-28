@@ -10,9 +10,9 @@ use std::{
 use gosanja_schema::{
     compat::{self, Acceptance, RowVerdict, Version},
     contract::{
-        AdapterManifest, AdapterResult, BuildRow, CONTRACT_VERSION, CallEvidence, ImplFact,
-        ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus, RESULT_FILE, SkippedFile,
-        SyntaxFact, SyntaxLine, TestRow,
+        AdapterManifest, AdapterResult, BuildRow, CACHE_VARIABLE, CONTRACT_VERSION, CallEvidence,
+        ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus, RESULT_FILE,
+        SkippedFile, SyntaxFact, SyntaxLine, TestRow,
     },
     snapshot::{BuildContext, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
 };
@@ -450,6 +450,35 @@ impl Invocation {
     }
 }
 
+/// What a run of the adapter's `index` command is given beyond the root and scratch parent.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RunOptions {
+    /// The layers asked for; the adapter is passed those its manifest offers.
+    pub layers: LayerRequest,
+    /// The directory [`CACHE_VARIABLE`] names for the adapter. Without one the variable is
+    /// removed from the adapter's environment. The caller has judged where it lies.
+    pub cache: Option<PathBuf>,
+}
+
+impl RunOptions {
+    #[must_use]
+    pub fn new(layers: LayerRequest) -> Self {
+        Self {
+            layers,
+            cache: None,
+        }
+    }
+}
+
+/// What the adapter's environment holds for the cache variable.
+enum Cache<'a> {
+    /// Whatever the engine's own environment holds.
+    Inherited,
+    Removed,
+    Named(&'a Path),
+}
+
 /// An invocation whose manifest and protocol version have been accepted.
 #[derive(Debug)]
 pub struct Described {
@@ -517,6 +546,32 @@ impl Described {
         scratch_parent: &Path,
         request: LayerRequest,
     ) -> Result<AdapterOutput, AdapterError> {
+        self.index(root, scratch_parent, request, &Cache::Inherited)
+    }
+
+    /// Runs the adapter as `options` say, with [`CACHE_VARIABLE`] set or removed accordingly.
+    /// # Errors
+    /// Reports process, protocol and base-layer failures.
+    pub fn run_with_options(
+        self,
+        root: &Path,
+        scratch_parent: &Path,
+        options: &RunOptions,
+    ) -> Result<AdapterOutput, AdapterError> {
+        let cache = options
+            .cache
+            .as_deref()
+            .map_or(Cache::Removed, Cache::Named);
+        self.index(root, scratch_parent, options.layers, &cache)
+    }
+
+    fn index(
+        self,
+        root: &Path,
+        scratch_parent: &Path,
+        request: LayerRequest,
+        cache: &Cache<'_>,
+    ) -> Result<AdapterOutput, AdapterError> {
         let Self {
             invocation,
             manifest,
@@ -533,16 +588,21 @@ impl Described {
             return Err(io::Error::other("adapter output would be inside source tree").into());
         }
         let dir = tempfile::tempdir_in(parent)?;
-        let status = invocation
-            .command()
+        let mut command = invocation.command();
+        command
             .arg("index")
             .arg("--root")
             .arg(&root)
             .arg("--out")
             .arg(dir.path())
             .arg("--layers")
-            .arg(passed.join(","))
-            .status()?;
+            .arg(passed.join(","));
+        match cache {
+            Cache::Named(cache) => command.env(CACHE_VARIABLE, cache),
+            Cache::Removed => command.env_remove(CACHE_VARIABLE),
+            Cache::Inherited => &mut command,
+        };
+        let status = command.status()?;
         if !status.success() {
             return Err(io::Error::other(format!("index exited {status}")).into());
         }

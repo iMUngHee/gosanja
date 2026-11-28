@@ -79,6 +79,7 @@ index)
     [ "$2" = --root ] && [ "$4" = --out ] || exit 1
     out=$5
     if [ "$mode" = show-cache ]; then printf "%s\n" "$out" >&2; fi
+    if [ "$mode" = show-cache-env ]; then printf "GOSANJA_CACHE_DIR=%s\n" "${GOSANJA_CACHE_DIR-<unset>}" >&2; fi
     case "$mode" in
         incompatible|old-contract) echo "incompatible manifest reached index" >&2; exit 88 ;;
         nonzero) exit 1 ;;

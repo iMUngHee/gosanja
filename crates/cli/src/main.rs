@@ -21,8 +21,9 @@ mod discover;
 use discover::Search;
 
 const USAGE: &str = "usage:
-  gosanja index --root <dir> --out <dir> [--layers <names>]
+  gosanja index --root <dir> --out <dir> [--layers <names>] [--cache <dir>]
   gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
+                [--cache <dir>]
   gosanja index --scip <file> --root <dir> --out <dir>
   gosanja adapter list
   gosanja adapter describe <name or path>
@@ -71,7 +72,14 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
     match command.to_str() {
         Some("index") => index(&Options::parse(
             rest,
-            &["--scip", "--adapter", "--root", "--out", "--layers"],
+            &[
+                "--scip",
+                "--adapter",
+                "--root",
+                "--out",
+                "--layers",
+                "--cache",
+            ],
         )?),
         Some("adapter") => match rest {
             [subcommand] if subcommand == "list" => list(),
@@ -304,9 +312,13 @@ fn index(options: &Options) -> Result<(), Failure> {
     let out = options.require("--out")?;
     let adapter_argument = options.get("--adapter");
     let layers = options.get("--layers");
+    let named_cache = options.get("--cache");
     if let Some(scip) = options.get("--scip") {
         if layers.is_some() {
             return Err(usage("--scip and --layers cannot be combined"));
+        }
+        if named_cache.is_some() {
+            return Err(usage("--cache cannot be combined with --scip"));
         }
         if adapter_argument.is_some() {
             return Err(usage("give at most one of --scip and --adapter"));
@@ -333,15 +345,36 @@ fn index(options: &Options) -> Result<(), Failure> {
     let published = publish::publish(root, out, |stage| {
         let cache =
             adapter_cache(root, out).map_err(|e| decide(fail(INPUT_FAILED, e.to_string())))?;
+        if let Some(chosen) = named_cache {
+            outside(chosen, root, out).map_err(&mut decide)?;
+        }
         let described = match adapter_argument {
             Some(which) => named(which.as_os_str()),
             None => automatic(root),
         }
         .map_err(&mut decide)?;
+        // The adapter's own directory in the named cache, judged before and after it is made,
+        // since a link may lead it elsewhere.
+        let adapter_dir = named_cache
+            .map(|chosen| {
+                let dir = chosen.join(&described.manifest().name);
+                outside(&dir, root, out)?;
+                fs::create_dir_all(&dir).map_err(|e| {
+                    fail(
+                        INPUT_FAILED,
+                        format!("cannot create the cache {}: {e}", discover::path_line(&dir)),
+                    )
+                })?;
+                outside(&dir, root, out)
+            })
+            .transpose()
+            .map_err(&mut decide)?;
+        let mut run_options = adapter::RunOptions::new(request);
+        run_options.cache = adapter_dir;
         let sources = FsSource::new(root)?;
         fs::create_dir_all(&cache)?;
         let output = described
-            .run_with_layers(root, &cache, request)
+            .run_with_options(root, &cache, &run_options)
             .map_err(io::Error::other)?;
         let snapshot =
             sidecar::build(output, &sources, &project_name(root)).map_err(io::Error::other)?;
@@ -427,6 +460,39 @@ fn adapter_cache(root: &Path, out: &Path) -> io::Result<PathBuf> {
         )));
     }
     Ok(cache)
+}
+
+/// Where a cache the user named lies, links resolved as far as it exists. It may lie neither
+/// inside the indexed root nor at or beneath the output, which the adapter's writes there would
+/// change.
+fn outside(cache: &Path, root: &Path, out: &Path) -> Result<PathBuf, Failure> {
+    let unresolvable = |e: io::Error| {
+        fail(
+            INPUT_FAILED,
+            format!(
+                "cannot resolve the cache {}: {e}",
+                discover::path_line(cache)
+            ),
+        )
+    };
+    let place = resolved(cache).map_err(unresolvable)?;
+    let refused = |what: &str, which: &Path| {
+        Err(fail(
+            REFUSED,
+            format!(
+                "the cache {} lies in the {what} {}",
+                discover::path_line(cache),
+                discover::path_line(which)
+            ),
+        ))
+    };
+    if place.starts_with(root.canonicalize().map_err(unresolvable)?) {
+        return refused("root", root);
+    }
+    if place.starts_with(resolved(out).map_err(unresolvable)?) {
+        return refused("output", out);
+    }
+    Ok(place)
 }
 
 /// The display name of a project: the last component of its root.

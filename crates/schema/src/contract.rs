@@ -15,6 +15,10 @@ pub const CONTRACT_VERSION: crate::compat::Version = crate::compat::Version::new
 /// File name of the result an adapter writes into its output directory.
 pub const RESULT_FILE: &str = "result.json";
 
+/// The environment variable that names a directory of the adapter's own where it may keep
+/// reusable work between runs. The engine sets it only when the user names a cache.
+pub const CACHE_VARIABLE: &str = "GOSANJA_CACHE_DIR";
+
 /// A layer an adapter can produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
