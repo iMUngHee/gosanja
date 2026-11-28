@@ -20,6 +20,8 @@ use support::{Case, engine, listing};
 
 #[path = "end_to_end/build_targets.rs"]
 mod build_targets;
+#[path = "end_to_end/check_cache.rs"]
+mod check_cache;
 #[path = "end_to_end/check_reuse.rs"]
 mod check_reuse;
 #[path = "end_to_end/stand_in.rs"]

@@ -510,10 +510,12 @@ dependencies = [
  "rustc-demangle",
  "rustc-hash 2.1.2",
  "scip",
+ "serde",
  "serde_json",
  "sha2",
  "syn 2.0.119",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

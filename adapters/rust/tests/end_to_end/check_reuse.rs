@@ -6,8 +6,8 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt as _;
 
-const LAYERS: &str = "base,syntax,build";
-const LIB: &str = "cargo:probe:lib:probe";
+pub(super) const LAYERS: &str = "base,syntax,build";
+pub(super) const LIB: &str = "cargo:probe:lib:probe";
 
 /// A build script that Cargo runs again in every check and that always does the same.
 const SAME_EVERY_TIME: &str = r#"use std::{env, fs, path::Path};
@@ -18,7 +18,7 @@ fn main() {
 "#;
 
 /// One package named `probe` with a build script, and an index that names `sources`.
-fn project(build: &str, sources: &[(&str, &str)]) -> Case {
+pub(super) fn project(build: &str, sources: &[(&str, &str)]) -> Case {
     let case = Case::new();
     fs::remove_dir_all(&case.root).expect("remove the default fixture copy");
     fs::create_dir_all(case.root.join("src")).unwrap();
@@ -27,6 +27,26 @@ fn project(build: &str, sources: &[(&str, &str)]) -> Case {
         "[package]\nname = 'probe'\nversion = '0.1.0'\nedition = '2021'\n",
     )
     .unwrap();
+    fs::write(case.root.join("build.rs"), build).unwrap();
+    for (file, text) in sources {
+        fs::write(case.root.join(file), text).unwrap();
+    }
+    write_index(
+        &case,
+        &sources.iter().map(|(file, _)| *file).collect::<Vec<_>>(),
+    );
+    ok(&case
+        .command(&case.bin.join("cargo"))
+        .current_dir(&case.root)
+        .args(["generate-lockfile", "--offline"])
+        .output()
+        .unwrap());
+    case
+}
+
+/// The index the stub indexer hands over: `build.rs` and `files`, `src/lib.rs` as the crate
+/// root.
+pub(super) fn write_index(case: &Case, files: &[&str]) {
     let root = |file: &str| Document {
         relative_path: file.into(),
         language: "rust".into(),
@@ -41,9 +61,7 @@ fn project(build: &str, sources: &[(&str, &str)]) -> Case {
     let mut index =
         Index::parse_from_bytes(&fs::read(fixture().join("index.scip")).unwrap()).unwrap();
     index.documents = vec![root("build.rs")];
-    fs::write(case.root.join("build.rs"), build).unwrap();
-    for (file, text) in sources {
-        fs::write(case.root.join(file), text).unwrap();
+    for file in files {
         index.documents.push(if *file == "src/lib.rs" {
             root(file)
         } else {
@@ -58,22 +76,15 @@ fn project(build: &str, sources: &[(&str, &str)]) -> Case {
         index.write_to_bytes().unwrap(),
     )
     .unwrap();
-    ok(&case
-        .command(&case.bin.join("cargo"))
-        .current_dir(&case.root)
-        .args(["generate-lockfile", "--offline"])
-        .output()
-        .unwrap());
-    case
 }
 
-struct Published {
-    out: PathBuf,
-    log: String,
+pub(super) struct Published {
+    pub(super) out: PathBuf,
+    pub(super) log: String,
 }
 
 impl Published {
-    fn layers(&self) -> Value {
+    pub(super) fn layers(&self) -> Value {
         let result: Value =
             serde_json::from_slice(&fs::read(self.out.join("result.json")).unwrap()).unwrap();
         result["layers"].clone()
@@ -86,7 +97,7 @@ impl Published {
             .collect()
     }
 
-    fn file(&self, path: &str) -> Value {
+    pub(super) fn file(&self, path: &str) -> Value {
         table(&self.out, "build.jsonl")
             .into_iter()
             .find(|row| row["row"] == "file" && row["file"] == path)
@@ -95,10 +106,14 @@ impl Published {
 }
 
 fn publish(case: &Case, name: &str) -> Published {
+    publish_with(case, name, case.adapter())
+}
+
+/// Run `adapter` on the case's project into a new directory `name`.
+pub(super) fn publish_with(case: &Case, name: &str, mut adapter: Command) -> Published {
     let out = case.temp.path().join(name);
     fs::create_dir(&out).unwrap();
-    let output = case
-        .adapter()
+    let output = adapter
         .arg("index")
         .arg("--root")
         .arg(&case.root)

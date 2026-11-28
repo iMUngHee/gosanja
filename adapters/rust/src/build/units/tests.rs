@@ -86,6 +86,7 @@ impl Replay {
                 root: &self.root,
                 target: &self.root.join("target"),
                 build: &self.out,
+                reusing: !known.is_empty(),
             },
             known,
         )

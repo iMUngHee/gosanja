@@ -122,6 +122,11 @@ impl<'a> Project<'a> {
         Ok(Self { root, vars })
     }
 
+    /// The environment every tool runs with, before a run's own overrides.
+    pub const fn vars(&self) -> &BTreeMap<OsString, OsString> {
+        &self.vars
+    }
+
     pub fn run(&self, tool: impl AsRef<OsStr>, args: &[impl AsRef<OsStr>]) -> io::Result<Output> {
         self.run_with(tool, args, &[])
     }

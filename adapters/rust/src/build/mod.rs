@@ -1,5 +1,6 @@
 //! Build targets and the compilation evidence for their files.
 
+mod cache;
 mod dep;
 mod scripts;
 mod units;
@@ -259,20 +260,98 @@ impl Build {
 
 type Launch<'a> = dyn FnMut(&str, &[OsString], &[(&str, &OsStr)]) -> io::Result<Output> + 'a;
 
+/// The start of every note the adapter prints on standard error.
+const NOTE: &str = "gosanja-adapter-rust: ";
+
+/// The checks' own options, in the order they run.
+const CHECKS: [&[&str]; 4] = [
+    &["--all-targets"],
+    &["--all-targets", "--profile", "test"],
+    &["--all-targets", "--all-features"],
+    &["--lib", "--bins"],
+];
+
+/// Shared directories in the cache, and what this run learnt of the units there.
+struct InCache<'a> {
+    /// The generation is one an earlier run left: every check has to be explained by what
+    /// that run recorded and this one observed.
+    reused: bool,
+    /// The dep-info files of recorded invocations whose files changed and that this run has
+    /// not seen Cargo run yet.
+    changed: BTreeSet<PathBuf>,
+    hashes: cache::Hashes,
+    sources: &'a cache::Sources,
+}
+
+/// What one check came to.
+enum Step {
+    Done(Output, units::Run),
+    /// In a generation an earlier run left, the check could not be accepted.
+    Refused(String),
+}
+
+/// What the four checks came to.
+enum Sequence {
+    Done(Vec<units::Run>),
+    Refused(usize, String),
+    /// A check that the layer needs failed, with its output when it ran.
+    Failed(usize, Option<Output>),
+}
+
 /// The four checks. They run in one pair of directories, so that each compiles only what the
 /// earlier ones did not, until one cannot be explained by what the earlier ones left: that
 /// check and every later one then run in directories of their own.
 struct Checks<'a> {
     work: PathBuf,
+    shared_dir: PathBuf,
     compiler: &'a Path,
     host: &'a str,
     root: &'a Path,
     known: units::Known,
     scripts: scripts::Scripts,
     shared: bool,
+    /// Every check so far ran in the shared directories and was explained there.
+    clean: bool,
+    cached: Option<InCache<'a>>,
 }
 
-impl Checks<'_> {
+impl<'a> Checks<'a> {
+    fn new(out: &Path, compiler: &'a Path, host: &'a str, root: &'a Path) -> Self {
+        let work = out.join("work");
+        Self {
+            shared_dir: work.join("checks"),
+            work,
+            compiler,
+            host,
+            root,
+            known: units::Known::new(),
+            scripts: scripts::Scripts::default(),
+            shared: true,
+            clean: true,
+            cached: None,
+        }
+    }
+
+    /// Share the directories under `work` in the cache, starting from `reuse` when an earlier
+    /// run left them.
+    fn in_cache(&mut self, work: &Path, reuse: Option<cache::Reuse>, sources: &'a cache::Sources) {
+        self.shared_dir = work.join("checks");
+        let reused = reuse.is_some();
+        let reuse = reuse.unwrap_or_default();
+        self.known = reuse.known;
+        self.scripts = reuse.scripts;
+        self.cached = Some(InCache {
+            reused,
+            changed: reuse.changed,
+            hashes: reuse.hashes,
+            sources,
+        });
+    }
+
+    fn reused(&self) -> bool {
+        self.cached.as_ref().is_some_and(|cached| cached.reused)
+    }
+
     fn cargo(&self, dir: &Path, extra: &[&str], launch: &mut Launch<'_>) -> io::Result<Output> {
         let target = dir.join("target");
         let build = dir.join("build");
@@ -306,55 +385,150 @@ impl Checks<'_> {
                 root: self.root,
                 target: &dir.join("target"),
                 build: &dir.join("build"),
+                reusing: self.reused() || !known.is_empty(),
             },
             known,
         )
     }
 
-    /// Check `i` and the units it compiled.
-    fn run(
+    /// Whether the shared directories explain check `i`'s output: the reason when they do not.
+    fn explain(
         &mut self,
-        i: usize,
-        extra: &[&str],
-        launch: &mut Launch<'_>,
-    ) -> io::Result<(Output, units::Run)> {
+        dir: &Path,
+        output: &Output,
+        known: &mut units::Known,
+    ) -> Result<units::Run, String> {
+        self.scripts.verify(&output.stdout)?;
+        let run = self.read(dir, output, known);
+        if let Some(stale) = run.stale {
+            return Err(stale.reason().into());
+        }
+        let Some(cached) = self.cached.as_mut().filter(|cached| cached.reused) else {
+            return Ok(run);
+        };
+        for depfile in &run.live {
+            cached.changed.remove(depfile);
+        }
+        let fresh: Vec<_> = run
+            .units
+            .iter()
+            .filter(|unit| unit.fresh && cached.changed.contains(&unit.depfile))
+            .map(|unit| unit.depfile.display().to_string())
+            .chain(self.scripts.take_fresh_changed())
+            .collect();
+        if !fresh.is_empty() {
+            return Err(format!(
+                "{} changed units reported fresh: {}",
+                fresh.len(),
+                fresh.join(", ")
+            ));
+        }
+        if !run.complete {
+            return Err("the check's units are not all explained".into());
+        }
+        Ok(run)
+    }
+
+    /// Take what check `i` in the shared directories observed.
+    fn accepted(&mut self, i: usize, run: &units::Run) {
+        let observed = self.scripts.take_observed();
+        if let Some(cached) = &mut self.cached {
+            cached
+                .hashes
+                .observe(run, observed, self.scripts.first_runs(), cached.sources);
+            let reused = run.units.iter().filter(|unit| unit.fresh).count();
+            eprintln!(
+                "{NOTE}build check {i} in the cache: {reused} reused, {} compiled",
+                run.live.len()
+            );
+        }
+    }
+
+    /// Check `i` and the units it compiled.
+    fn run(&mut self, i: usize, extra: &[&str], launch: &mut Launch<'_>) -> io::Result<Step> {
+        let reused = self.reused();
         if self.shared {
-            let dir = self.work.join("checks");
+            let dir = self.shared_dir.clone();
             let attempt = self.cargo(&dir, extra, launch);
+            if reused && i < 2 && !attempt.as_ref().is_ok_and(|output| output.status.success()) {
+                return attempt.map(|output| Step::Done(output, units::Run::incomplete()));
+            }
             let mut known = std::mem::take(&mut self.known);
             let explained = match &attempt {
-                Ok(output) if output.status.success() => {
-                    self.scripts.verify(&output.stdout).and_then(|()| {
-                        let run = self.read(&dir, output, &mut known);
-                        run.stale.map_or(Ok(run), |stale| Err(stale.reason()))
-                    })
-                }
-                _ => Err("the check did not succeed"),
+                Ok(output) if output.status.success() => self.explain(&dir, output, &mut known),
+                _ => Err("the check did not succeed".into()),
             };
             match explained {
                 Ok(run) => {
                     self.known = known;
-                    return attempt.map(|output| (output, run));
+                    self.accepted(i, &run);
+                    return attempt.map(|output| Step::Done(output, run));
                 }
+                Err(reason) if reused => return Ok(Step::Refused(reason)),
                 // The first check found the directories empty: it is a check on its own.
                 Err(_) if i == 0 => {
+                    self.clean = false;
                     return attempt.map(|output| {
                         let run = self.read(&dir, &output, &mut units::Known::new());
-                        (output, run)
+                        self.accepted(i, &run);
+                        Step::Done(output, run)
                     });
                 }
                 Err(reason) => {
                     eprintln!(
-                        "gosanja-adapter-rust: build check {i} runs again in directories of its own: {reason}"
+                        "{NOTE}build check {i} runs again in directories of its own: {reason}"
                     );
                     self.shared = false;
                 }
             }
         }
+        self.clean = false;
+        self.scripts.take_observed();
         let dir = self.work.join(format!("check-{i}"));
         let output = self.cargo(&dir, extra, launch)?;
         let run = self.read(&dir, &output, &mut units::Known::new());
-        Ok((output, run))
+        Ok(Step::Done(output, run))
+    }
+
+    /// Run the four checks, and record in `unstable` every file of the root that changed
+    /// while they ran.
+    fn sequence(
+        &mut self,
+        launch: &mut Launch<'_>,
+        documents: &BTreeMap<String, PathBuf>,
+        before: &BTreeMap<PathBuf, [u8; 32]>,
+        unstable: &mut BTreeSet<PathBuf>,
+    ) -> Sequence {
+        let mut runs = Vec::new();
+        for (i, extra) in CHECKS.into_iter().enumerate() {
+            let (result, run) = match self.run(i, extra, launch) {
+                Ok(Step::Done(result, run)) => (result, run),
+                Ok(Step::Refused(reason)) => return Sequence::Refused(i, reason),
+                Err(_) if i < 2 => return Sequence::Failed(i, None),
+                Err(_) => {
+                    self.clean = false;
+                    runs.push(units::Run::incomplete());
+                    continue;
+                }
+            };
+            if !result.status.success() && i < 2 {
+                return Sequence::Failed(i, Some(result));
+            }
+            for path in run
+                .units
+                .iter()
+                .flat_map(|unit| &unit.files)
+                .map(|listing| listing.canonical.clone())
+                .filter(|path| path.starts_with(self.root))
+                .chain(documents.values().cloned())
+            {
+                if hash(&path).as_ref() != before.get(&path) || !before.contains_key(&path) {
+                    unstable.insert(path);
+                }
+            }
+            runs.push(run);
+        }
+        Sequence::Done(runs)
     }
 }
 
@@ -372,14 +546,18 @@ fn probe(launch: &mut Launch<'_>, tool: &str, args: &[&str]) -> Option<String> {
         .flatten()
 }
 
-/// Run the four checks needed by build or syntax. The launcher supplies the project
-/// environment before applying the check's overrides.
+/// Run the four checks needed by build or syntax.
+///
+/// The launcher supplies the project environment before applying the check's overrides. With
+/// `cache`, the checks share directories kept there between runs, when an earlier run's are
+/// trusted.
 pub fn collect(
     root: &Path,
     out: &Path,
     meta: &Value,
     index: &Index,
     syntax_hashes: Option<&BTreeMap<String, [u8; 32]>>,
+    cache: Option<&Path>,
     launch: &mut Launch<'_>,
 ) -> Build {
     let documents = files(index, root);
@@ -409,7 +587,7 @@ pub fn collect(
         .values()
         .filter_map(|path| hash(path).map(|sum| (path.clone(), sum)))
         .collect();
-    let mut unstable: BTreeSet<_> = documents
+    let parsed_unstable: BTreeSet<_> = documents
         .iter()
         .filter_map(|(file, path)| {
             let parsed = syntax_hashes.and_then(|hashes| hashes.get(file));
@@ -418,63 +596,70 @@ pub fn collect(
                 .map(|_| path.clone())
         })
         .collect();
-    let mut runs = Vec::new();
-    let mut checks = Checks {
-        work: out.join("work"),
-        compiler: &compiler,
-        host,
-        root,
-        known: units::Known::new(),
-        scripts: scripts::Scripts::default(),
-        shared: true,
-    };
-    for (i, extra) in [
-        &["--all-targets"][..],
-        &["--all-targets", "--profile", "test"],
-        &["--all-targets", "--all-features"],
-        &["--lib", "--bins"],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let Ok((result, run)) = checks.run(i, extra, launch) else {
-            if i < 2 {
-                return Build::failed(&documents, "check-failed");
+    let sources = cache::Sources::new(meta);
+    let mut cache = cache.and_then(|dir| {
+        cache::Cache::open(dir, root, out, || {
+            cache::identity(root, out, meta, &compiler, &version, launch)
+        })
+    });
+    let (runs, unstable) = loop {
+        // A refused sequence's runs are discarded, and so is what they found unstable.
+        let mut unstable = parsed_unstable.clone();
+        let mut checks = Checks::new(out, &compiler, host, root);
+        if let Some(open) = &mut cache {
+            checks.in_cache(&open.work(), open.take_reuse(), &sources);
+        }
+        match checks.sequence(launch, &documents, &before, &mut unstable) {
+            Sequence::Done(runs) => {
+                let Checks {
+                    known,
+                    scripts,
+                    clean,
+                    cached,
+                    ..
+                } = checks;
+                if let (Some(open), Some(mut cached), true) = (&cache, cached, clean)
+                    && let Err(e) = open.save(known, scripts, &mut cached.hashes)
+                {
+                    eprintln!("{NOTE}build cache state cannot be written: {e}");
+                }
+                break (runs, unstable);
             }
-            runs.push(units::Run {
-                complete: false,
-                units: Vec::new(),
-                stale: None,
-            });
-            continue;
-        };
-        if !result.status.success() && i < 2 {
-            for message in result
-                .stdout
-                .split(|byte| *byte == b'\n')
-                .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-            {
-                if let Some(rendered) = message["message"]["rendered"].as_str() {
-                    eprint!("{rendered}");
+            Sequence::Refused(i, reason) => {
+                eprintln!("{NOTE}build check {i} in the cache: {reason}");
+                let renewed = cache
+                    .as_mut()
+                    .map(|open| open.renew(format!("build check {i} was refused")));
+                if let Some(Err(e)) = renewed {
+                    eprintln!(
+                        "{NOTE}build cache cannot start a new generation: {e}; the checks run again without it"
+                    );
+                    cache = None;
                 }
             }
-            eprintln!("{}", String::from_utf8_lossy(&result.stderr));
-            return Build::failed(&documents, "check-failed");
-        }
-        for path in run
-            .units
-            .iter()
-            .flat_map(|unit| &unit.files)
-            .map(|listing| listing.canonical.clone())
-            .filter(|path| path.starts_with(root))
-            .chain(documents.values().cloned())
-        {
-            if hash(&path).as_ref() != before.get(&path) || !before.contains_key(&path) {
-                unstable.insert(path);
+            Sequence::Failed(i, _) if cache.is_some() => {
+                eprintln!(
+                    "{NOTE}build check {i} failed in the cache; the checks run again without it"
+                );
+                cache = None;
+            }
+            Sequence::Failed(_, result) => {
+                if let Some(result) = result {
+                    for message in result
+                        .stdout
+                        .split(|byte| *byte == b'\n')
+                        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+                    {
+                        if let Some(rendered) = message["message"]["rendered"].as_str() {
+                            eprint!("{rendered}");
+                        }
+                    }
+                    eprintln!("{}", String::from_utf8_lossy(&result.stderr));
+                }
+                return Build::failed(&documents, "check-failed");
             }
         }
-        runs.push(run);
-    }
+    };
     summarise(root, documents, targets, diagnostic, &runs, &unstable)
 }
 

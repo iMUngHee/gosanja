@@ -7,7 +7,7 @@ use crate::index::load;
 use crate::ownership::Ownership;
 use crate::result::{self, Layers};
 use crate::{build, project, syntax};
-use gosanja_schema::contract::{LayerName, LayerRequest};
+use gosanja_schema::contract::{CACHE_VARIABLE, LayerName, LayerRequest};
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -49,6 +49,10 @@ fn index_options(args: &[OsString]) -> Result<(PathBuf, PathBuf, LayerRequest), 
     ))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the layers are run and combined in the order the contract gives them"
+)]
 fn index(
     root: &Path,
     out: &Path,
@@ -108,6 +112,9 @@ fn index(
                     &meta,
                     &index,
                     syntax.as_ref().map(|layer| &layer.hashes),
+                    std::env::var_os(CACHE_VARIABLE)
+                        .map(PathBuf::from)
+                        .as_deref(),
                     &mut |tool, args, vars| project.run_with(tool, args, vars),
                 );
                 if let Some(syntax) = &mut syntax {

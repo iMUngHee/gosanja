@@ -3,11 +3,16 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Output;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::dep_info;
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts Cargo and the compiler report for one unit"
+)]
 pub(super) struct Unit {
     pub package: String,
     pub target: Value,
@@ -15,6 +20,10 @@ pub(super) struct Unit {
     pub opaque: bool,
     pub enables_test: bool,
     pub files: Vec<Listing>,
+    /// The dep-info file of the invocation that produced the unit.
+    pub depfile: PathBuf,
+    /// Cargo found the unit fresh and ran no compiler for it.
+    pub fresh: bool,
 }
 
 #[derive(Debug)]
@@ -29,6 +38,20 @@ pub(super) struct Run {
     pub units: Vec<Unit>,
     /// Why the invocations of earlier checks could not explain this one, when they could not.
     pub stale: Option<Stale>,
+    /// The dep-info files of the invocations Cargo ran in this check.
+    pub live: BTreeSet<PathBuf>,
+}
+
+impl Run {
+    /// A check that did not run, or whose units are of no use.
+    pub(super) const fn incomplete() -> Self {
+        Self {
+            complete: false,
+            units: Vec::new(),
+            stale: None,
+            live: BTreeSet::new(),
+        }
+    }
 }
 
 /// A check in a shared directory that the accumulated invocations do not explain.
@@ -60,13 +83,15 @@ pub(super) struct Check<'a> {
     pub root: &'a Path,
     pub target: &'a Path,
     pub build: &'a Path,
+    /// Earlier checks used the directories, so a fresh artifact needs an earlier invocation.
+    pub reusing: bool,
 }
 
 /// Compiler invocations by the dep-info file each one writes. Checks that share a directory
 /// accumulate them, because Cargo prints no invocation for a unit it finds fresh.
 pub(super) type Known = BTreeMap<PathBuf, Invocation>;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct Invocation {
     name: String,
     dir: PathBuf,
@@ -365,6 +390,10 @@ fn candidates<'a>(
 /// Pair the check's artifacts with compiler invocations. `known` holds the invocations of the
 /// earlier checks in the same directories and gains this check's; pass an empty one for a
 /// check in directories of its own.
+#[expect(
+    clippy::too_many_lines,
+    reason = "pairing and the completeness of the pairing are judged in one pass"
+)]
 pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
     let Check {
         output,
@@ -373,8 +402,8 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
         root,
         target,
         build,
+        reusing,
     } = *check;
-    let reusing = !known.is_empty();
     let mut complete = output.status.success() && !cfg!(windows);
     let artifacts: Vec<Value> = output
         .stdout
@@ -425,6 +454,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
             complete = false;
             continue;
         };
+        let fresh = artifact["fresh"] == true;
         let listed = listed_paths(call, artifact, root, depfile, files);
         complete &= listed.is_some();
         let files = listed
@@ -450,6 +480,8 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
             opaque: call.opaque,
             enables_test: call.enables_test,
             files,
+            depfile: depfile.clone(),
+            fresh,
         });
     }
     let depfiles: BTreeSet<_> = known.keys().cloned().collect();
@@ -463,6 +495,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
         complete,
         units,
         stale,
+        live: live.into_keys().collect(),
     }
 }
 
