@@ -552,7 +552,7 @@ pub(super) fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::Unit;
+    use super::{Capture, Project, Unit};
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
 
@@ -571,6 +571,57 @@ mod tests {
             depfile: PathBuf::from("/out/mac.d"),
             outputs: outputs.to_vec(),
             vars: json!({}),
+        }
+    }
+
+    /// A compiler that answers `--print sysroot` with `sysroot`, which holds the standard
+    /// library's sources.
+    #[cfg(unix)]
+    fn compiler(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let sysroot = dir.join("sysroot");
+        std::fs::create_dir_all(sysroot.join("lib/rustlib/src/rust/library")).unwrap();
+        let program = dir.join("rustc");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho '{}'\n", sysroot.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (program, sysroot)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_build_must_have_used_the_compiler_cargo_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let (program, sysroot) = compiler(&dir);
+        let out = dir.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let Ok(project) = Project::new(&dir, &out) else {
+            panic!("the project's environment");
+        };
+        let capture = Capture {
+            messages: Vec::new(),
+            records: vec![json!({"compiler": program})],
+        };
+
+        let other = dir.join("other-rustc");
+        std::fs::copy(&program, &other).unwrap();
+        let refused = super::sysroot(&project, &capture, Some(&other)).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "Cargo compiled with another compiler than the one it named"
+        );
+
+        // Another name for the same file is the same compiler.
+        let link = dir.join("linked-rustc");
+        std::os::unix::fs::symlink(&program, &link).unwrap();
+        for named in [Some(link.as_path()), Some(program.as_path()), None] {
+            let (found, sources) = super::sysroot(&project, &capture, named).unwrap();
+            assert_eq!(found, sysroot);
+            assert_eq!(sources, sysroot.join("lib/rustlib/src/rust/library"));
         }
     }
 
