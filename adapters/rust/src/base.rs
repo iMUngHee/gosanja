@@ -204,7 +204,7 @@ fn embedded(
             .ok_or_else(|| failed(io::Error::other("a path that is not UTF-8")))
     };
     let request = Request {
-        root: graph.map_or_else(|| project.root.to_owned(), |graph| graph.root.clone()),
+        root: project.root.to_owned(),
         manifest: graph.map_or_else(
             || project.root.join("Cargo.toml"),
             |graph| graph.root.join("rust-project.json"),
@@ -218,6 +218,7 @@ fn embedded(
             .map(|command| command.iter().map(utf8).collect())
             .transpose()?,
         set_test: graph.is_none(),
+        unit: graph.map(|_| graph::UNIT.to_owned()),
     };
     let file = work.join("index-request.json");
     fs::write(&file, request.to_json().to_string()).map_err(failed)?;
@@ -253,17 +254,18 @@ fn program(
     staged: &Path,
 ) -> Result<(), Problem> {
     let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
-    let config_value = match (graph, build_messages) {
-        (Some(_), _) => Some(serde_json::json!({"cfg":{"setTest":false}})),
-        (None, Some(command)) => {
-            Some(serde_json::json!({"cargo":{"buildScripts":{"overrideCommand": command}}}))
-        }
-        (None, None) => None,
-    };
-    let index_root = graph.map_or(OsStr::new("."), |graph| graph.root.as_os_str());
+    if graph.is_some() {
+        // A graph has one crate for each compiler invocation over shared files, which only
+        // the adapter's own analyser indexes crate by crate.
+        return Err(failed(io::Error::other(
+            "a program indexer cannot index a project built in several configurations",
+        )));
+    }
+    let config_value = build_messages
+        .map(|command| serde_json::json!({"cargo":{"buildScripts":{"overrideCommand": command}}}));
     let mut args = vec![
         OsStr::new("scip"),
-        index_root,
+        OsStr::new("."),
         OsStr::new("--output"),
         staged.as_os_str(),
     ];

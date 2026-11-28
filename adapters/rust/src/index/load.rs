@@ -1,7 +1,7 @@
 //! The adapter's own child: it loads the project a request names with rust-analyzer's
 //! libraries, as rust-analyzer's `scip` command would, and writes the index.
 
-use super::scip::{self, WORKERS};
+use super::scip::{self, Part, WORKERS};
 use ::scip::types::{Metadata, TextEncoding, ToolInfo};
 use ra_ap_cfg::{CfgAtom, CfgDiff};
 use ra_ap_ide::{AnalysisHost, StaticIndex, VendoredLibrariesConfig};
@@ -48,6 +48,10 @@ pub struct Request {
     pub build_messages: Option<Vec<String>>,
     /// Whether crates are taken as compiled with `cfg(test)` where Cargo would say so.
     pub set_test: bool,
+    /// The entry of a crate's environment that holds its unit's label, when the project is a
+    /// description of compiler invocations. A file is then indexed once for each such crate
+    /// that compiles it, as that crate sees it, and its documents carry the label.
+    pub unit: Option<String>,
 }
 
 impl Request {
@@ -60,6 +64,7 @@ impl Request {
             "sysroot": self.sysroot,
             "build_messages": self.build_messages,
             "set_test": self.set_test,
+            "unit": self.unit,
         })
     }
 
@@ -94,6 +99,7 @@ impl Request {
             set_test: value["set_test"]
                 .as_bool()
                 .ok_or("the request has no set_test")?,
+            unit: value["unit"].as_str().map(str::to_owned),
         })
     }
 }
@@ -177,15 +183,6 @@ fn index(request: &Request) -> Result<(), String> {
     let (db, vfs, _macros) = load_workspace(workspace, &config.extra_env, &load)
         .map_err(|error| format!("{error:#}"))?;
     let mut host = AnalysisHost::with_database(db);
-    let files = {
-        let analysis = host.analysis();
-        StaticIndex::files_to_index(
-            &analysis,
-            VendoredLibrariesConfig::Included {
-                workspace_root: &root.clone().into(),
-            },
-        )
-    };
     let metadata = Metadata {
         tool_info: Some(ToolInfo {
             name: TOOL.to_owned(),
@@ -197,10 +194,22 @@ fn index(request: &Request) -> Result<(), String> {
         text_document_encoding: TextEncoding::UTF8.into(),
         ..Metadata::default()
     };
-    let parts = scip::parts(None, &files);
+    let parts = match &request.unit {
+        None => {
+            let analysis = host.analysis();
+            let files = StaticIndex::files_to_index(
+                &analysis,
+                VendoredLibrariesConfig::Included {
+                    workspace_root: &root.clone().into(),
+                },
+            );
+            scip::parts(None, &files)
+        }
+        Some(entry) => units(&host, &root, entry),
+    };
     eprintln!(
         "indexing {} files with {workers} workers, {ARENAS}={}",
-        files.len(),
+        parts.iter().map(|part| part.files.len()).sum::<usize>(),
         std::env::var(ARENAS).unwrap_or_default()
     );
     let index = scip::index(
@@ -214,4 +223,28 @@ fn index(request: &Request) -> Result<(), String> {
     );
     ::scip::write_message_to_file(&request.output, index)
         .map_err(|error| format!("{}: {error}", request.output.display()))
+}
+
+/// The parts of the crates whose environment has `entry`, each crate under the label the
+/// entry holds: the crate's files among those the `scip` command would index.
+fn units(host: &AnalysisHost, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
+    let analysis = host.analysis();
+    let db = host.raw_database();
+    let crates = StaticIndex::crate_files(
+        &analysis,
+        VendoredLibrariesConfig::Included {
+            workspace_root: &root.clone().into(),
+        },
+    );
+    crates
+        .into_iter()
+        .filter_map(|(krate, files)| {
+            let label = ra_ap_hir::attach_db(db, || {
+                let base: ra_ap_ide_db::base_db::Crate = krate.into();
+                base.env(db).get(entry)
+            })?;
+            Some(scip::parts(Some(&(krate, label)), &files))
+        })
+        .flatten()
+        .collect()
 }

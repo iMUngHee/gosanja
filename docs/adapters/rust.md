@@ -226,12 +226,15 @@ gets its own configuration, and each dependency points to the unit that produced
 artifact passed to `rustc --extern`. This avoids the package-level overwrite measured in the
 [original reproduction](../research/rust-analyzer-reference-variance.md).
 
-The adapter indexes those units together in one SCIP invocation. Temporary views let
-rust-analyzer distinguish units that share a source file. The adapter restores workspace
-paths before publishing the index and retains distinct symbols for different feature
-configurations. If Cargo reports split configurations and the adapter cannot reconstruct
-the compiler units, the base layer reports `indexer-failed`. Indexing split configurations
-requires the analysed toolchain's `rust-src` component.
+The adapter indexes those units together, each as a crate of its own over the sources where
+they lie: a file that several units compile is indexed once for each of them, as that unit
+sees it, and the answers are merged into the file's one document. A unit's document for a
+file is kept only when the compiler read that file for the unit, by the unit's dependency
+file, and a file reached through a symbolic link is published under its real path. Distinct
+symbols are retained for different feature configurations. If Cargo reports split
+configurations and the adapter cannot reconstruct the compiler units, the base layer reports
+`indexer-failed`. Indexing split configurations requires the analysed toolchain's `rust-src`
+component.
 
 rust-analyzer runs a procedural macro from its compiled library, so a macro crate from
 outside the project reaches it without its own dependencies when the crate's root file

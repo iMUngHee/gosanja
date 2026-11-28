@@ -44,21 +44,36 @@ fn deduplicate<T: Message>(values: &mut Vec<T>) -> io::Result<()> {
     Ok(())
 }
 
+/// Turns the analyser's index of the graph's units into the project's: a document that
+/// carries a unit's label becomes the document of its file, by the file's real path from
+/// `root`, when the compiler read that file for the unit, and is dropped otherwise; the
+/// documents of one file are merged in the order of their labels.
 pub(super) fn restore(index: &mut Index, root: &Path, graph: &Graph) -> io::Result<()> {
-    let mut documents = BTreeMap::<String, Document>::new();
-    index
-        .documents
-        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    for mut document in std::mem::take(&mut index.documents) {
-        let Some((unit, original)) = document.relative_path.split_once('/') else {
+    let mut labelled = Vec::new();
+    for document in std::mem::take(&mut index.documents) {
+        let Some((unit, written)) = document.relative_path.split_once('/') else {
             return Err(io::Error::other(
                 "missing unit in rust-analyzer document path",
             ));
         };
-        if !graph.documents.contains(unit) {
+        let Some(compiled) = graph.documents.get(unit) else {
             return Err(io::Error::other("unmapped rust-analyzer document"));
+        };
+        let file = root
+            .join(written)
+            .canonicalize()
+            .ok()
+            .and_then(|path| Some(path.strip_prefix(root).ok()?.to_owned()));
+        if let Some(file) = file.filter(|file| compiled.contains(file))
+            && let Some(original) = file.to_str()
+        {
+            labelled.push((unit.to_owned(), original.to_owned(), document));
         }
-        let original = original.to_owned();
+    }
+    labelled.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let mut documents = BTreeMap::<String, Document>::new();
+    for (unit, original, mut document) in labelled {
+        let unit = unit.as_str();
         for occurrence in &mut document.occurrences {
             symbol(&mut occurrence.symbol, graph, Some(unit));
         }

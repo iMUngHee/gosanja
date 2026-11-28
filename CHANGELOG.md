@@ -64,6 +64,18 @@ Neither interface changes. What changes for a user:
 - Building the adapter takes rust-analyzer's libraries and their dependencies, about 190
   packages more.
 
+A project that Cargo builds in more than one configuration (see "Cargo build configurations"
+in `docs/adapters/rust.md`) is no longer copied, unit by unit, into the output directory:
+each compiler unit is analysed as a crate of its own over the sources where they lie. Two
+things follow in a snapshot of such a project:
+
+- A source directory reached through a symbolic link is indexed. The copies were laid out
+  by real path, so a module declared through the link found no file there, and its whole
+  tree was missing; `serde_derive_internals/src` in serde is such a link.
+- A `mod` item that only rust-analyzer's own configuration enables (it sets `miri` and
+  `debug_assertions` on every crate) and whose file the compiler therefore never read was
+  recorded as a definition of its own; it is now a reference to a module that has no rows.
+
 The index is the one `rust-analyzer scip` 0.0.358 writes, which on the fixtures and on this
 repository is the one 0.3.3049 wrote: every checked-in Rust `index.scip` changes in the
 indexer version in its header and nowhere else, and every Rust snapshot under `fixtures/`

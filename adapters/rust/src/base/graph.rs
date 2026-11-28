@@ -9,11 +9,22 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The crate graph written for the analyser: one crate for each compiler invocation, over
+/// the sources where they lie.
 pub(super) struct Graph {
+    /// The directory that holds the graph's file.
     pub root: PathBuf,
-    pub documents: BTreeSet<String>,
+    /// The project's units by label, each with the files the compiler read for it, by their
+    /// real paths from the project's root. The analyser's documents for a unit carry its
+    /// label, and only these files are the unit's.
+    pub documents: BTreeMap<String, BTreeSet<PathBuf>>,
     pub package_names: BTreeMap<String, String>,
 }
+
+/// The entry of a unit's crate environment that carries the unit's label. A unit's name does
+/// not tell it apart from the others, and the analyser takes two crates that are equal in
+/// everything it reads for one; the label does both.
+pub(super) const UNIT: &str = "GOSANJA_UNIT";
 
 struct Unit<'a> {
     artifact: &'a Value,
@@ -221,7 +232,9 @@ fn cargo_units<'a>(capture: &'a Capture, metadata: &'a Value) -> io::Result<Vec<
     Ok(units)
 }
 
-fn copy_sources(unit: &Unit<'_>, origin: &Path, view: &Path) -> io::Result<()> {
+/// The files of the project that the compiler read for `unit`, by their real paths from
+/// `origin`: what the unit's dependency file lists.
+fn sources(unit: &Unit<'_>, origin: &Path) -> io::Result<BTreeSet<PathBuf>> {
     let input = fs::read_to_string(&unit.depfile)?;
     let mut outputs = vec![unit.depfile.clone()];
     if unit.artifact["target"]["kind"][0] == "custom-build" {
@@ -235,19 +248,14 @@ fn copy_sources(unit: &Unit<'_>, origin: &Path, view: &Path) -> io::Result<()> {
             unit.source.display()
         ))
     })?;
+    let mut read = BTreeSet::new();
     for path in prerequisites {
         let original = unit.cwd.join(path).canonicalize()?;
         if let Ok(relative) = original.strip_prefix(origin) {
-            let destination = view.join(relative);
-            fs::create_dir_all(
-                destination
-                    .parent()
-                    .ok_or_else(|| invalid("missing source parent"))?,
-            )?;
-            fs::copy(&original, destination)?;
+            read.insert(relative.to_owned());
         }
     }
-    Ok(())
+    Ok(read)
 }
 
 /// A unit's dependency edges: the depended-on unit and the name the unit knows it by.
@@ -453,7 +461,7 @@ pub(super) fn write(
     let (names, package_names) = index_names(&units, &ownership)?;
     let mut graph = Graph {
         root,
-        documents: BTreeSet::new(),
+        documents: BTreeMap::new(),
         package_names,
     };
     let mut crates = Vec::new();
@@ -481,31 +489,38 @@ pub(super) fn write(
                 .parent()
                 .ok_or_else(|| invalid("missing Cargo package directory"))?
         };
-        let dir = format!("unit-{index}");
-        let view = if workspace { &graph.root } else { work }.join(&dir);
-        let root_module = view.join(unit.source.strip_prefix(origin).map_err(io::Error::other)?);
-        copy_sources(unit, origin, &view)?;
-        if !root_module.is_file() {
-            return Err(invalid("compiled crate root missing from source view"));
+        let label = format!("unit-{index}");
+        if !unit.source.is_file() || !unit.source.starts_with(origin) {
+            return Err(invalid("compiled crate root missing from its package"));
         }
         let name = &names[index];
-        if workspace {
-            graph.documents.insert(dir);
-        }
         let cfg = unit.cfg();
-        let vars = crate_vars(unit, &cfg, &build_scripts)?;
-        let mut dirs = vec![view];
+        let mut vars = crate_vars(unit, &cfg, &build_scripts)?;
+        let mut dirs = vec![origin.to_owned()];
         if let Some(out_dir) = vars["OUT_DIR"].as_str() {
             dirs.push(out_dir.into());
         }
+        if workspace {
+            let compiled = sources(unit, origin)?;
+            if !unit.source.canonicalize().is_ok_and(|root| {
+                root.strip_prefix(origin)
+                    .is_ok_and(|path| compiled.contains(path))
+            }) {
+                return Err(invalid(
+                    "compiled crate root missing from its dependency file",
+                ));
+            }
+            vars[UNIT] = json!(label);
+            graph.documents.insert(label, compiled);
+        }
         let library = unit.library()?;
         crates.push(json!({
-            "root_module": root_module, "edition": text(&unit.artifact["target"], "edition")?,
+            "root_module": unit.source, "edition": text(&unit.artifact["target"], "edition")?,
             "display_name": name, "version": version, "deps": deps,
             "cfg": cfg, "env": vars, "target": flag(&unit.args, "--target").next(),
             "is_workspace_member": workspace, "is_proc_macro": unit.is_proc_macro(),
             "proc_macro_dylib_path": library, "proc_macro_cwd": unit.cwd,
-            "source": {"include_dirs": dirs, "exclude_dirs": []}
+            "source": {"include_dirs": dirs, "exclude_dirs": [origin.join("target"), origin.join(".git")]}
         }));
     }
     serde_json::to_writer(
