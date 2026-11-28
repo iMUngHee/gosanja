@@ -14,6 +14,7 @@ use ra_ap_project_model::{
 use ra_ap_vfs::AbsPathBuf;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The analyser's name in an index and in the adapter's result.
@@ -147,6 +148,11 @@ fn absolute(path: &Path) -> Result<AbsPathBuf, String> {
         .map_err(|path| format!("{path} is not an absolute UTF-8 path"))
 }
 
+/// The cfgs the dev profile sets and the library's query of the compiler does not report.
+fn dev_profile_cfgs() -> Vec<CfgAtom> {
+    vec![CfgAtom::Flag(Symbol::intern("debug_assertions"))]
+}
+
 /// The settings of rust-analyzer's `scip` command, which are its defaults: every target,
 /// `cfg(test)` set, and the cfg `debug_assertions` set on every crate. Two defaults are left
 /// out. The command also sets `miri` on every crate, which the compiler does not in the
@@ -167,15 +173,76 @@ fn cargo_config(request: &Request) -> Result<CargoConfig, String> {
         run_build_script_command: request.build_messages.clone(),
         set_test: request.set_test,
         cfg_overrides: CfgOverrides {
-            global: CfgDiff::new(
-                vec![CfgAtom::Flag(Symbol::intern("debug_assertions"))],
-                Vec::new(),
-            ),
+            global: CfgDiff::new(dev_profile_cfgs(), Vec::new()),
             selective: FxHashMap::default(),
         },
         extra_env: [(ARENAS.to_owned(), None)].into_iter().collect(),
         ..CargoConfig::default()
     })
+}
+
+/// The cfg the analyser's library sets by itself on the project's crates, for code that wants
+/// to know it is being analysed and not compiled.
+const ANALYSED: &str = "rust_analyzer";
+
+/// Whether a `--cfg` argument sets [`ANALYSED`], read as the compiler reads it.
+fn sets_analysed(argument: &str) -> bool {
+    let name = argument.trim();
+    name.strip_prefix("r#").unwrap_or(name) == ANALYSED
+}
+
+/// The crates of the graph `text`, by the names the library knows them by, whose compiler
+/// invocation did not set [`ANALYSED`].
+fn not_given_analysed(text: &str) -> Result<Vec<String>, String> {
+    let graph: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let mut given = BTreeMap::new();
+    for unit in graph["crates"].as_array().ok_or("no crates")? {
+        let name = unit["display_name"]
+            .as_str()
+            .ok_or("a crate without a name")?;
+        let set = unit["cfg"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|cfg| cfg.as_str().is_some_and(sets_analysed));
+        if given.insert(name, set).is_some_and(|other| other != set) {
+            return Err(format!("two crates named {name} with different cfgs"));
+        }
+    }
+    Ok(given
+        .into_iter()
+        .filter(|(_, set)| !set)
+        .map(|(name, _)| name.to_owned())
+        .collect())
+}
+
+/// Takes [`ANALYSED`] off again where the compiler was not given it, so that what is indexed
+/// is what is compiled. The compiler was given it for every crate when its own account of
+/// its cfgs holds it, and for one crate of a graph of compiler invocations when that
+/// invocation's cfgs do. The library applies these overrides after it has set the cfg, and
+/// before it adds what a build script printed.
+fn unset_analysers_own_cfg(
+    workspace: &mut ProjectWorkspace,
+    request: &Request,
+) -> Result<(), String> {
+    let analysed = CfgAtom::Flag(Symbol::intern(ANALYSED));
+    if workspace.rustc_cfg.contains(&analysed) {
+        return Ok(());
+    }
+    if request.unit.is_none() {
+        workspace.cfg_overrides.global = CfgDiff::new(dev_profile_cfgs(), vec![analysed]);
+        return Ok(());
+    }
+    let graph = &request.manifest;
+    let named = |error: String| format!("{}: {error}", graph.display());
+    let text = std::fs::read_to_string(graph).map_err(|error| named(error.to_string()))?;
+    for name in not_given_analysed(&text).map_err(named)? {
+        workspace
+            .cfg_overrides
+            .selective
+            .insert(name, CfgDiff::new(Vec::new(), vec![analysed.clone()]));
+    }
+    Ok(())
 }
 
 fn index(request: &Request) -> Result<(), Failure> {
@@ -188,6 +255,7 @@ fn index(request: &Request) -> Result<(), Failure> {
         .map_err(|error| format!("{error:#}"))?;
     let mut workspace =
         ProjectWorkspace::load(manifest, &config, &|_| ()).map_err(|error| format!("{error:#}"))?;
+    unset_analysers_own_cfg(&mut workspace, request)?;
     let scripts = workspace
         .run_build_scripts(&config, &|_| ())
         .map_err(|error| format!("{error:#}"))?;
@@ -326,6 +394,53 @@ fn unloaded_macros(db: &RootDatabase) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_analysers_cfg_is_recognised_as_the_compiler_reads_a_cfg_argument() {
+        for given in ["rust_analyzer", " rust_analyzer ", "r#rust_analyzer"] {
+            assert!(sets_analysed(given), "{given:?}");
+        }
+        for other in [
+            "rust_analyzer=\"x\"",
+            "feature=\"rust_analyzer\"",
+            "rust_analyzer_x",
+            "not_rust_analyzer",
+        ] {
+            assert!(!sets_analysed(other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_crates_the_compiler_did_not_give_the_cfg_are_named() {
+        let graph = json!({"crates": [
+            {"display_name": "given-dep__unit_1", "cfg": ["feature=\"a\"", "rust_analyzer"]},
+            {"display_name": "user__unit_2", "cfg": ["feature=\"rust_analyzer\""]},
+            {"display_name": "user__unit_3", "cfg": []},
+            {"display_name": "user__unit_3", "cfg": []},
+        ]});
+        assert_eq!(
+            not_given_analysed(&graph.to_string()),
+            Ok(vec!["user__unit_2".to_owned(), "user__unit_3".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_graph_the_rule_cannot_be_applied_to_is_refused() {
+        let twice = json!({"crates": [
+            {"display_name": "user", "cfg": ["rust_analyzer"]},
+            {"display_name": "user", "cfg": []},
+        ]});
+        assert_eq!(
+            not_given_analysed(&twice.to_string()),
+            Err("two crates named user with different cfgs".to_owned())
+        );
+        let unnamed = json!({"crates": [{"cfg": []}]});
+        assert_eq!(
+            not_given_analysed(&unnamed.to_string()),
+            Err("a crate without a name".to_owned())
+        );
+        assert_eq!(not_given_analysed("{}"), Err("no crates".to_owned()));
+    }
 
     #[test]
     fn a_crate_without_a_library_or_without_macros_may_stay_unloaded() {

@@ -285,9 +285,15 @@ close to the compiler's and not the same:
   not in any build the adapter observes, so a module under `#[cfg(miri)]` is not part of the
   index and one under `#[cfg(not(miri))]` is. A `miri` the compiler really was given, by a
   `--cfg` among its arguments, stays.
-- `rust_analyzer` is set on the project's own crates, by the analyser's library. An item
-  under `#[cfg(rust_analyzer)]` is indexed although the compiler does not compile it, and
-  one under `#[cfg(not(rust_analyzer))]` is not.
+- `rust_analyzer` is not set. The analyser's library sets it on the project's own crates,
+  for code that wants to know it is being analysed, and the adapter takes it off again, so
+  that an item under `#[cfg(not(rust_analyzer))]`, which is compiled, is indexed, and one
+  under `#[cfg(rust_analyzer)]` is not. It stays where the compiler was given it: for every
+  crate when the compiler's own account of its cfgs holds it (`--cfg rust_analyzer` in
+  `build.rustflags`, for one, as far as Cargo's query of the compiler's cfgs reports it), for a package whose build script prints it, and in split
+  configurations for each invocation that has it among its `--cfg` arguments. Code that a
+  project hides from an editor's analyser in this way, because it is slow or does not
+  resolve there, is therefore indexed.
 - `test`: when the build is in one configuration, it is set on the project's crates, with
   every target analysed; in split configurations each unit has it exactly when the compiler
   was given `--test`.

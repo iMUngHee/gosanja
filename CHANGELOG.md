@@ -87,8 +87,8 @@ things follow in a snapshot of such a project:
   `serde_derive_internals` where one unresolved module was, 672 `overlapping-bodies` gaps, and the two test functions of `internals/case.rs` lose
   their 23 reference rows and their outlines.
 - A `mod` item that the analyser's configuration enables and the compiler's does not (the
-  analyser sets `rust_analyzer` on the project's crates) and whose file the compiler
-  therefore never read was recorded as a definition of its own; it is now a reference to a
+  analyser sets `debug_assertions` on every crate, also where a project's dev profile turns
+  it off) and whose file the compiler therefore never read was recorded as a definition of its own; it is now a reference to a
   module that is an external.
 
 One patch changes what an index holds on purpose: a name written inside a format string,
@@ -109,6 +109,16 @@ On a 3-member workspace with 388 packages, on 4 CPUs, the medians of three runs 
 for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPUs, and its
 binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
 seven inputs under "rust-analyzer as libraries inside the adapter".
+
+### Rust adapter: the cfg `rust_analyzer` is no longer taken as set
+
+This changes neither interface. rust-analyzer's libraries set the cfg `rust_analyzer` on the
+project's own crates, so an item under `#[cfg(rust_analyzer)]` was indexed although it is
+not compiled, and one under `#[cfg(not(rust_analyzer))]`, which is compiled, was not. The
+adapter now takes the cfg off again wherever the compiler was not given it. A snapshot
+changes where the project's code names `rust_analyzer` in a cfg; nothing checked in under
+`fixtures/` or `spec/examples/` does. The rule is in `docs/adapters/rust.md` under "Which
+cfgs the analyser takes as set".
 
 ### Limiting a run
 
