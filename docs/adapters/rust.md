@@ -69,13 +69,40 @@ it as `rust-analyzer 0.0.358+gosanja.1`, the last number counting the patch sets
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
+
+The compiler that counts is the one Cargo runs for the project, by its configuration, the
+environment and the toolchain files, not the first `rustc` on `PATH`; the adapter learns it
+by having Cargo ask its compiler for a version. The analyser was checked on the releases
+1.90 to 1.100, and what the base layer does depends on where that compiler stands:
+
+- older than 1.90: the layer fails with `toolchain-unsupported`. That release's macro server
+  does not answer the analyser, and an index made without expanding the project's
+  procedural macros would look whole.
+- newer than 1.100, or a nightly, a beta or a version that cannot be read: the layer is
+  `ok` and `result.json` carries the diagnostic `toolchain-untested`.
+- the sysroot has no standard library sources: the layer is `ok` with the diagnostic
+  `sysroot-sources-missing`, and what refers to the standard library is not resolved. A
+  project built in several configurations (see "Cargo build configurations") fails instead,
+  with `indexer-failed`.
+- a procedural macro that some crate of the build depends on cannot be loaded, because the
+  toolchain has no macro server, the server does not start or does not answer as the
+  analyser expects, or the macro's library was not built: the layer fails with
+  `proc-macro-server-unavailable` and no index is published. Not such a failure are a macro
+  crate that Cargo only checked, which has no library to load; one that nothing depends on,
+  or that exports no macro; and one macro call that fails to expand.
+
+A failure wins over a diagnostic, and both diagnostics are given when both hold. A line on
+stderr says each of them. On 1.85, 1.90 and 1.95 the standard library's own `cargo
+metadata`, which the analyser runs to read its sources, was seen to download crates when
+they were not in Cargo's cache; on 1.99.1 it was not.
 The calls layer also needs the compiler that `cargo` runs and a linker on `PATH`, since it
 links the binaries it builds, and that compiler must be a stable release: with a nightly or
 beta toolchain the calls layer fails (see "What the calls layer builds"). The project must be
 a workspace root with a `Cargo.lock` that matches its manifests.
 
-The adapter was developed and tested with rustc and cargo 1.99.1, on `x86_64-unknown-linux-gnu`. The snapshots checked in under `fixtures/` are those of
-that toolchain. Other platforms and toolchains have not been verified for the calls layer.
+The adapter was developed and tested with rustc and cargo 1.99.1, on
+`x86_64-unknown-linux-gnu`. The snapshots checked in under `fixtures/` are those of that
+toolchain. Other platforms and toolchains have not been verified for the calls layer.
 The IR is read as text, so another LLVM version may write lines the reader does not know.
 The reader then fails the layer rather than guess, and `result.json` names the compiler that
 wrote each module.
@@ -165,12 +192,14 @@ marker file there.)
 | `manifest-missing` | no `Cargo.toml` in the root (seen only when the adapter was named with `--adapter`) |
 | `tool-home-inside-root` | cargo's or rustup's home, or cargo's `registry` or `git`, is in the project, or its path holds a `.` or `..` in a part that does not exist yet and so cannot be placed |
 | `tool-home-unresolvable` | such a home could not be resolved |
-| `toolchain-missing` | `cargo --version` could not be started or failed |
+| `toolchain-missing` | `cargo --version` could not be started or failed, or Cargo did not name the compiler it runs, or that compiler does not print its sysroot |
+| `toolchain-unsupported` | the compiler Cargo runs is older than 1.90 |
 | `manifest-invalid` | `cargo metadata` rejects the manifests |
 | `not-workspace-root` | the root is not the root of its workspace |
 | `lockfile-missing` | no `Cargo.lock`; create one with `cargo generate-lockfile` |
 | `locked-metadata-failed` | the lockfile is out of date, or a dependency cannot be fetched |
 | `indexer-failed` | the analyser, which runs in a child process of the adapter, failed or wrote no index; the child's message is on stderr |
+| `proc-macro-server-unavailable` | a procedural macro that a crate of the build depends on could not be loaded |
 | `index-unreadable` | the index could not be decoded |
 | `index-incomplete` | the index lists no file, or lacks the root file of a library, procedural macro or binary of the workspace (a binary with `required-features` may be absent) |
 

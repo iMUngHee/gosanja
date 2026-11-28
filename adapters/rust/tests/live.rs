@@ -1635,3 +1635,62 @@ fn an_outside_proc_macro_loses_only_the_dependencies_it_cannot_use() {
         );
     }
 }
+
+/// A member whose only function comes from a procedural macro's expansion of the tokens it is
+/// given, so that the reference inside exists only when the macro was expanded.
+const EXPANDED: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"mac\"]\nresolver = \"2\"\n[package]\nname = \"user\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nmac = { path = \"mac\" }\n",
+    ),
+    (
+        "src/lib.rs",
+        "pub fn helper() {}\nmac::same! {\n    pub fn caller() {\n        helper();\n    }\n}\n",
+    ),
+    (
+        "mac/Cargo.toml",
+        "[package]\nname = \"mac\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+    ),
+    (
+        "mac/src/lib.rs",
+        "use proc_macro::TokenStream;\n\n#[proc_macro]\npub fn same(input: TokenStream) -> TokenStream {\n    input\n}\n",
+    ),
+];
+
+/// The oldest and the newest release the analyser is said to be checked on, which must both
+/// be installed toolchains: their macro servers expand a macro for it.
+#[test]
+#[ignore = "needs the toolchains 1.90.0 and 1.100.0; run by scripts/check-live.sh"]
+fn a_macro_is_expanded_at_both_ends_of_the_checked_releases() {
+    use protobuf::Message as _;
+    use scip::types::Index;
+
+    for toolchain in ["1.90.0", "1.100.0"] {
+        let root = scratch();
+        write(root.path(), EXPANDED);
+        lock(root.path());
+        let (result, out) = adapter(root.path(), &[("RUSTUP_TOOLCHAIN", OsStr::new(toolchain))]);
+        assert_eq!(base(&result)["status"], "ok", "{toolchain}: {result}");
+        let untested = base(&result)["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|diagnostic| diagnostic["code"] == "toolchain-untested");
+        assert!(!untested, "{toolchain}: {result}");
+        let index =
+            Index::parse_from_bytes(&fs::read(out.path().join("index.scip")).expect("an index"))
+                .expect("SCIP");
+        let helper = "rust-analyzer cargo user 0.1.0 helper().";
+        let called = index.documents.iter().any(|document| {
+            document.relative_path == "src/lib.rs"
+                && document
+                    .occurrences
+                    .iter()
+                    .any(|occurrence| occurrence.symbol == helper && occurrence.range == [3, 8, 14])
+        });
+        assert!(
+            called,
+            "{toolchain}: no reference to helper inside the macro's input"
+        );
+    }
+}

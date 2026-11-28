@@ -21,6 +21,13 @@ done
 echo "cargo: $(cargo --version)"
 echo "rustc: $(rustc --version)"
 echo "rustup: $(rustup --version 2>/dev/null)"
+# The oldest and the newest compiler release the Rust adapter's analyser is checked on.
+for toolchain in 1.90.0 1.100.0; do
+    if ! rustup run "$toolchain" rustc --version >/dev/null 2>&1; then
+        echo "check-live: the toolchain $toolchain is not installed; this check needs it and installs nothing" >&2
+        exit 1
+    fi
+done
 echo "inotifywait: $(inotifywait --help 2>&1 | head -n 1)"
 scip_go=$(scip-go --version 2>/dev/null)
 go_word=$(go version | awk '{ print $3 }')

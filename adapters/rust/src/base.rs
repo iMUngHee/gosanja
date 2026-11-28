@@ -1,6 +1,7 @@
 mod capture;
 mod graph;
 mod remap;
+mod toolchain;
 
 pub(crate) use capture::wrapper as compiler_wrapper;
 
@@ -8,7 +9,7 @@ use crate::index::Indexer;
 use crate::index::load::{self, Request};
 use crate::ownership::Ownership;
 use crate::project::Project;
-use crate::result::Problem;
+use crate::result::{Problem, Record};
 use gosanja_schema::snapshot::Tool;
 use protobuf::Message;
 use scip::types::Index;
@@ -19,6 +20,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use toolchain::Standing;
 
 fn command(
     project: &Project<'_>,
@@ -52,21 +54,6 @@ fn version(project: &Project<'_>, name: &str) -> Result<Tool, Problem> {
             .unwrap_or(line)
             .into(),
     })
-}
-
-/// The sysroot of the compiler Cargo runs for the project.
-fn sysroot(project: &Project<'_>, work: &Path) -> io::Result<PathBuf> {
-    let compiler = capture::compiler(project, work)?;
-    let output = project.run(&compiler, &["--print", "sysroot"])?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "{} does not print its sysroot",
-            compiler.display()
-        )));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&output.stdout).trim(),
-    ))
 }
 
 fn metadata(project: &Project<'_>, flag: &str, code: &'static str) -> Result<Value, Problem> {
@@ -185,14 +172,45 @@ fn drop_stand_ins(index: &mut Index, ownership: &Ownership) -> bool {
     !dropped.is_empty()
 }
 
-/// Has the adapter's own child index the project, and names the analyser among `tools` once
-/// the child is started.
+/// Notes what the index lacks or may lack because of the toolchain, the layer being `ok`:
+/// a compiler outside the releases checked, and, when the project is Cargo's to describe, a
+/// sysroot without the standard library's sources.
+fn remark(found: &toolchain::Toolchain, cargo_project: bool, record: &mut Record) {
+    if found.standing == Standing::Untested {
+        record.note(
+            "toolchain-untested",
+            &format!(
+                "the compiler, {}, is not among the releases the analyser was checked on, \
+                 {}.{} to {}.{}",
+                found.release,
+                toolchain::LOWEST.0,
+                toolchain::LOWEST.1,
+                toolchain::HIGHEST.0,
+                toolchain::HIGHEST.1
+            ),
+        );
+    }
+    if cargo_project && !found.sources {
+        record.note(
+            "sysroot-sources-missing",
+            &format!(
+                "{} has no standard library sources (the rust-src component); what refers \
+                 to the standard library is not resolved",
+                found.sysroot.display()
+            ),
+        );
+    }
+}
+
+/// Has the adapter's own child index the project, with `sysroot` when the project is Cargo's
+/// to describe, and names the analyser among the record's tools once the child is started.
 fn embedded(
     project: &Project<'_>,
     graph: Option<&graph::Graph>,
+    sysroot: Option<PathBuf>,
     build_messages: Option<Vec<OsString>>,
     staged: &Path,
-    tools: &mut Vec<Tool>,
+    record: &mut Record,
 ) -> Result<(), Problem> {
     let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
     let work = staged
@@ -210,10 +228,7 @@ fn embedded(
             |graph| graph.root.join("rust-project.json"),
         ),
         output: staged.to_owned(),
-        sysroot: match graph {
-            Some(_) => None,
-            None => Some(sysroot(project, work).map_err(failed)?),
-        },
+        sysroot,
         build_messages: build_messages
             .map(|command| command.iter().map(utf8).collect())
             .transpose()?,
@@ -230,7 +245,7 @@ fn embedded(
             &[(load::ARENAS, OsStr::new("1"))],
         )
         .map_err(failed)?;
-    tools.push(Tool {
+    record.tools.push(Tool {
         name: load::TOOL.into(),
         version: load::VERSION.into(),
     });
@@ -238,6 +253,9 @@ fn embedded(
     if output.status.success() {
         eprint!("{said}");
         Ok(())
+    } else if output.status.code() == Some(i32::from(load::MACROS_UNAVAILABLE)) {
+        // An index made without the project's procedural macros would look whole.
+        Err(Problem::new("proc-macro-server-unavailable", said))
     } else {
         Err(Problem::new(
             "indexer-failed",
@@ -286,10 +304,12 @@ fn program(
 /// run once the base layer's preconditions hold and before its indexer.
 pub type BeforeIndex<'f> = dyn FnMut(&Project<'_>, &Value) + 'f;
 
+/// The base layer's index of the project at `root`, published in `out` when it is whole.
+/// `record` gains the tools that were run and what there is to say about a layer that is `ok`.
 pub fn build(
     root: &Path,
     out: &Path,
-    tools: &mut Vec<Tool>,
+    record: &mut Record,
     indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
 ) -> io::Result<Result<Index, Problem>> {
@@ -304,7 +324,7 @@ pub fn build(
         fs::create_dir_all(out.join("work").join(dir))?;
     }
     let staged = out.join("work/index.scip");
-    let index = prepare(&project, &staged, tools, indexer, before_index);
+    let index = prepare(&project, &staged, record, indexer, before_index);
     if index.is_ok() {
         fs::rename(staged, out.join("index.scip"))?;
     }
@@ -313,13 +333,13 @@ pub fn build(
 fn prepare(
     project: &Project<'_>,
     staged: &Path,
-    tools: &mut Vec<Tool>,
+    record: &mut Record,
     indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
 ) -> Result<Index, Problem> {
-    tools.push(version(project, "cargo")?);
+    record.tools.push(version(project, "cargo")?);
     if matches!(indexer, Indexer::Program) {
-        tools.push(version(project, "rust-analyzer")?);
+        record.tools.push(version(project, "rust-analyzer")?);
     }
     let unloaded = metadata(project, "--no-deps", "manifest-invalid")?;
     let workspace = unloaded["workspace_root"]
@@ -332,16 +352,37 @@ fn prepare(
         return Err(Problem::new("lockfile-missing", ""));
     }
     let meta = metadata(project, "--locked", "locked-metadata-failed")?;
-    before_index(project, &meta);
     let work = staged
         .parent()
         .expect("the staged SCIP file has a work directory");
+    // The embedded analyser depends on the compiler's release; a program indexer brings its
+    // own judgement.
+    let toolchain = match indexer {
+        Indexer::Embedded => Some(toolchain::find(project, work)?),
+        Indexer::Program => None,
+    };
+    if let Some(found) = &toolchain
+        && found.standing == Standing::Unsupported
+    {
+        return Err(Problem::new(
+            "toolchain-unsupported",
+            format!(
+                "{} is {}; the analyser needs {}.{} or newer",
+                found.compiler.display(),
+                found.release,
+                toolchain::LOWEST.0,
+                toolchain::LOWEST.1
+            ),
+        ));
+    }
+    before_index(project, &meta);
     let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
     let adapter = std::env::current_exe().map_err(failed)?;
     let built = capture::collect(project, work, &meta).map_err(failed)?;
     let graph = match &built {
         capture::Build::Split(capture) => {
-            Some(graph::write(project, work, &meta, capture).map_err(failed)?)
+            let compiler = toolchain.as_ref().map(|found| found.compiler.as_path());
+            Some(graph::write(project, work, &meta, capture, compiler).map_err(failed)?)
         }
         capture::Build::Native | capture::Build::Replay(_) => None,
     };
@@ -353,9 +394,20 @@ fn prepare(
         ]),
         capture::Build::Native | capture::Build::Split(_) => None,
     };
-    match indexer {
-        Indexer::Embedded => embedded(project, graph.as_ref(), build_messages, staged, tools)?,
-        Indexer::Program => program(project, graph.as_ref(), build_messages, staged)?,
+    match &toolchain {
+        Some(found) => {
+            let sysroot = graph.is_none().then(|| found.sysroot.clone());
+            embedded(
+                project,
+                graph.as_ref(),
+                sysroot,
+                build_messages,
+                staged,
+                record,
+            )?;
+            remark(found, graph.is_none(), record);
+        }
+        None => program(project, graph.as_ref(), build_messages, staged)?,
     }
     if !staged.is_file() {
         return Err(Problem::new("indexer-failed", "index file missing"));

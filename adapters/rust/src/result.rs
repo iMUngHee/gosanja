@@ -57,6 +57,27 @@ pub fn failed(code: &str) -> LayerResult {
         merged: None,
     }
 }
+/// What a run has to report beside its layers' outcomes.
+#[derive(Debug, Default)]
+pub struct Record {
+    /// The tools that were run.
+    pub tools: Vec<Tool>,
+    /// What is to be said about the base layer when it is `ok`.
+    pub notes: Vec<Diagnostic>,
+}
+
+impl Record {
+    /// Adds a note by its code, and says it on stderr with `message`. The result holds the
+    /// code alone, as it does for a layer that failed.
+    pub fn note(&mut self, code: &str, message: &str) {
+        eprintln!("{code}: {message}");
+        self.notes.push(Diagnostic {
+            code: code.into(),
+            message: None,
+        });
+    }
+}
+
 /// What the requested layers gave.
 pub struct Layers {
     pub base: Result<(), Problem>,
@@ -65,7 +86,8 @@ pub struct Layers {
     pub build: Option<LayerResult>,
 }
 
-pub fn publish(out: &Path, layers: Layers, mut tools: Vec<Tool>) -> io::Result<()> {
+pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
+    let Record { mut tools, notes } = record;
     let Layers {
         base,
         syntax,
@@ -75,7 +97,7 @@ pub fn publish(out: &Path, layers: Layers, mut tools: Vec<Tool>) -> io::Result<(
     let base = match base {
         Ok(()) => LayerResult {
             status: LayerStatus::Ok,
-            diagnostics: None,
+            diagnostics: (!notes.is_empty()).then_some(notes),
             skipped: None,
             merged: None,
         },

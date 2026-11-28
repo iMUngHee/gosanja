@@ -75,7 +75,7 @@ fn index(
         return Ok(ExitCode::from(2));
     }
     let out = resolved_out;
-    let mut tools = Vec::new();
+    let mut record = result::Record::default();
     let want_calls = request.contains(LayerName::Calls);
     let want_syntax = request.contains(LayerName::Syntax);
     let want_build = request.contains(LayerName::Build);
@@ -83,7 +83,7 @@ fn index(
     let mut compiled_calls = None;
     let mut crates = BTreeSet::new();
     let mut files = None;
-    let outcome = base::build(&root, &out, &mut tools, indexer, &mut |project, meta| {
+    let outcome = base::build(&root, &out, &mut record, indexer, &mut |project, meta| {
         if want_build || want_syntax {
             metadata = Some(meta.clone());
         }
@@ -153,7 +153,7 @@ fn index(
             build: want_build.then(|| result::failed("base-failed")),
         },
     };
-    result::publish(&out, layers, tools)?;
+    result::publish(&out, layers, record)?;
     Ok(ExitCode::SUCCESS)
 }
 /// Runs the adapter as its command line `args` says, the program's own name left out, with
@@ -179,7 +179,11 @@ fn command(args: &[OsString], indexer: Indexer) -> io::Result<ExitCode> {
         // The adapter's own child, which makes the base layer's index.
         [cmd, request] if cmd == "index-base" => match load::run(Path::new(request)) {
             Ok(()) => Ok(ExitCode::SUCCESS),
-            Err(error) => {
+            Err(load::Failure::Macros(error)) => {
+                eprintln!("{error}");
+                Ok(ExitCode::from(load::MACROS_UNAVAILABLE))
+            }
+            Err(load::Failure::Other(error)) => {
                 eprintln!("{error}");
                 Ok(ExitCode::FAILURE)
             }

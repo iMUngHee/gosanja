@@ -118,6 +118,13 @@ check() {
     stated=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' adapters/rust/src/index/load.rs)
     [ "$stated" = "$version+gosanja.$(value patch_set)" ] ||
         fail "adapters/rust/src/index/load.rs names the analyser $stated, not $version+gosanja.$(value patch_set)"
+    for bound in lowest highest; do
+        name=$(echo "$bound" | tr '[:lower:]' '[:upper:]')
+        stated=$(sed -n "s/^pub(super) const $name: (u32, u32) = (\\([0-9]*\\), \\([0-9]*\\));\$/\\1.\\2/p" \
+            adapters/rust/src/base/toolchain.rs)
+        [ "$stated" = "$(value "toolchain_$bound")" ] ||
+            fail "adapters/rust/src/base/toolchain.rs has $stated as the $bound release, $pin $(value "toolchain_$bound")"
+    done
     [ "$(sha256 "$dir/rust-analyzer.lock")" = "$(value lock_sha256)" ] ||
         fail "$dir/rust-analyzer.lock is not the pinned commit's Cargo.lock"
 

@@ -51,11 +51,12 @@ fn probed(record: &Path) -> io::Result<ExitCode> {
     ))
 }
 
-/// The compiler Cargo runs for this project: the one it resolved from its configuration, the
-/// environment and the toolchain files, not the first `rustc` on `PATH`. Cargo asks its
-/// compiler for its version before anything else, through the wrapper, when the target
-/// directory is one it has not used; `cargo tree` makes it ask and builds nothing.
-pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<PathBuf> {
+/// The compiler Cargo runs for this project and what it answers `-vV` with: the one it
+/// resolved from its configuration, the environment and the toolchain files, not the first
+/// `rustc` on `PATH`. Cargo asks its compiler for its version before anything else, through
+/// the wrapper, when the target directory is one it has not used; `cargo tree` makes it ask
+/// and builds nothing.
+pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<(PathBuf, String)> {
     let record = work.join("compiler.json");
     let wrapper = env::current_exe()?;
     let output = project.run_with(
@@ -81,10 +82,14 @@ pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<PathBuf
                 String::from_utf8_lossy(&output.stderr).trim()
             ))
         })?;
-    recorded["compiler"]
+    let compiler = recorded["compiler"]
         .as_str()
         .map(PathBuf::from)
-        .ok_or_else(|| io::Error::other("the compiler's path is not UTF-8"))
+        .ok_or_else(|| io::Error::other("the compiler's path is not UTF-8"))?;
+    Ok((
+        compiler,
+        recorded["version"].as_str().unwrap_or_default().to_owned(),
+    ))
 }
 
 fn record_and_run(records: &Path) -> io::Result<ExitCode> {

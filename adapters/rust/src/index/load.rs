@@ -4,7 +4,8 @@
 use super::scip::{self, Part, WORKERS};
 use ::scip::types::{Metadata, TextEncoding, ToolInfo};
 use ra_ap_cfg::{CfgAtom, CfgDiff};
-use ra_ap_ide::{AnalysisHost, StaticIndex, VendoredLibrariesConfig};
+use ra_ap_ide::{AnalysisHost, RootDatabase, StaticIndex, VendoredLibrariesConfig};
+use ra_ap_ide_db::base_db::{CrateOrigin, ProcMacroLoadingError};
 use ra_ap_intern::Symbol;
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace};
 use ra_ap_project_model::{
@@ -28,6 +29,25 @@ pub const VERSION: &str = "0.0.358+gosanja.1";
 /// starts this child with one. The child does not pass that on: rust-analyzer removes the
 /// variable for the programs it starts, and leaves it empty for `cargo metadata`.
 pub const ARENAS: &str = "MALLOC_ARENA_MAX";
+
+/// The child's exit status when the project has procedural macros that could not be loaded.
+pub const MACROS_UNAVAILABLE: u8 = 3;
+
+/// Why the child wrote no index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// A procedural macro that a crate of the project uses could not be loaded: the
+    /// toolchain's macro server is absent, does not start or speaks another protocol, or the
+    /// macro's library was not built.
+    Macros(String),
+    Other(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
 
 /// The stack rust-analyzer gives the thread its own commands run on.
 const STACK: usize = 16 * 1024 * 1024;
@@ -108,9 +128,9 @@ impl Request {
 ///
 /// # Errors
 /// What went wrong, for the adapter that started the child to report.
-pub fn run(path: &Path) -> Result<(), String> {
+pub fn run(path: &Path) -> Result<(), Failure> {
     let text = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let value = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
+    let value: Value = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
     let request = Request::from_json(&value)?;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -156,7 +176,7 @@ fn cargo_config(request: &Request) -> Result<CargoConfig, String> {
     })
 }
 
-fn index(request: &Request) -> Result<(), String> {
+fn index(request: &Request) -> Result<(), Failure> {
     let root = absolute(&request.root)?;
     let config = cargo_config(request)?;
     let workers = std::thread::available_parallelism()
@@ -182,6 +202,13 @@ fn index(request: &Request) -> Result<(), String> {
     };
     let (db, vfs, _macros) = load_workspace(workspace, &config.extra_env, &load)
         .map_err(|error| format!("{error:#}"))?;
+    let unloaded = unloaded_macros(&db);
+    if !unloaded.is_empty() {
+        return Err(Failure::Macros(format!(
+            "procedural macros could not be loaded: {}",
+            unloaded.join("; ")
+        )));
+    }
     let mut host = AnalysisHost::with_database(db);
     let metadata = Metadata {
         tool_info: Some(ToolInfo {
@@ -222,7 +249,8 @@ fn index(request: &Request) -> Result<(), String> {
         &mut |_| (),
     );
     ::scip::write_message_to_file(&request.output, index)
-        .map_err(|error| format!("{}: {error}", request.output.display()))
+        .map_err(|error| format!("{}: {error}", request.output.display()))?;
+    Ok(())
 }
 
 /// The parts of the crates whose environment has `entry`, each crate under the label the
@@ -247,4 +275,89 @@ fn units(host: &AnalysisHost, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
         })
         .flatten()
         .collect()
+}
+
+/// Whether a macro crate's load result means macros are missing from the index. A crate that
+/// the build gave no library, because Cargo only checked it, has none to load, and the units
+/// that expand its macros use the unit that linked one; a library that exports no macro has
+/// nothing to miss.
+fn unusable(error: &ProcMacroLoadingError) -> bool {
+    !matches!(
+        error,
+        ProcMacroLoadingError::MissingDylibPath | ProcMacroLoadingError::NoProcMacros
+    )
+}
+
+/// The project's procedural-macro crates that another crate depends on and whose macros
+/// could not be loaded, each with the reason. A macro crate nothing depends on is not built
+/// before the analysis, and one of the toolchain's own is not the project's to load.
+fn unloaded_macros(db: &RootDatabase) -> Vec<String> {
+    let mut unloaded: Vec<String> = ra_ap_hir::ProcMacros::get(db)
+        .by_crate(db)
+        .iter()
+        .filter_map(|(krate, macros)| {
+            let error = macros.get_error().filter(|error| unusable(error))?;
+            let data = krate.data(db);
+            let toolchains = matches!(
+                data.origin,
+                CrateOrigin::Lang(_) | CrateOrigin::Rustc { .. }
+            );
+            let used = !krate
+                .transitive_rev_deps(db)
+                .iter()
+                .all(|other| other == krate);
+            if toolchains || !used {
+                return None;
+            }
+            let name = krate
+                .extra_data(db)
+                .display_name
+                .as_ref()
+                .map_or_else(String::new, ToString::to_string);
+            Some(format!("{name}: {error}"))
+        })
+        .collect();
+    unloaded.sort();
+    unloaded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crate_without_a_library_or_without_macros_may_stay_unloaded() {
+        assert!(!unusable(&ProcMacroLoadingError::MissingDylibPath));
+        assert!(!unusable(&ProcMacroLoadingError::NoProcMacros));
+        for error in [
+            ProcMacroLoadingError::Disabled,
+            ProcMacroLoadingError::FailedToBuild,
+            ProcMacroLoadingError::ExpectedProcMacroArtifact,
+            ProcMacroLoadingError::NotYetBuilt,
+            ProcMacroLoadingError::ProcMacroSrvError("the server said no".into()),
+        ] {
+            assert!(unusable(&error), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_request_reads_back_as_it_was_written() {
+        let request = Request {
+            root: "/project".into(),
+            manifest: "/out/work/rust-project/rust-project.json".into(),
+            output: "/out/work/index.scip".into(),
+            sysroot: Some("/toolchain".into()),
+            build_messages: Some(vec!["adapter".into(), "cargo-build-messages".into()]),
+            set_test: false,
+            unit: Some("GOSANJA_UNIT".into()),
+        };
+        assert_eq!(Request::from_json(&request.to_json()), Ok(request.clone()));
+        let bare = Request {
+            sysroot: None,
+            build_messages: None,
+            unit: None,
+            ..request
+        };
+        assert_eq!(Request::from_json(&bare.to_json()), Ok(bare));
+    }
 }

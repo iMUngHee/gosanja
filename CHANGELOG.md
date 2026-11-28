@@ -59,6 +59,16 @@ Neither interface changes. What changes for a user:
   number counts the patch sets applied to the libraries.
 - The standard library's sources and the procedural-macro server come from the sysroot of
   the compiler Cargo runs for the project, not of the first `rustc` on `PATH`.
+- The base layer judges the compiler Cargo runs for the project. Older than 1.90, it fails
+  with the new code `toolchain-unsupported`. Newer than 1.100, a nightly or a beta, it is
+  `ok` with the new diagnostic `toolchain-untested`. When the sysroot lacks the standard
+  library's sources it is `ok` with the new diagnostic `sysroot-sources-missing`, where
+  `rust-analyzer scip` asked rustup to install them. A layer that is `ok` can now carry
+  diagnostics, which the adapter contract already allowed.
+- A procedural macro that a crate of the build depends on and that cannot be loaded fails
+  the base layer with the new code `proc-macro-server-unavailable`. `rust-analyzer scip` went on
+  without the macro's expansions and gave an index that looked whole; this is stricter on
+  purpose.
 - A `rust-project.json` in the analysed root, or above it, is no longer read: the project is
   the root's Cargo workspace. `rust-analyzer scip` preferred such a file to `Cargo.toml`.
 - Building the adapter takes rust-analyzer's libraries and their dependencies, about 190

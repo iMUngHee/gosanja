@@ -360,7 +360,13 @@ fn crate_vars(
     Ok(vars)
 }
 
-fn sysroot(project: &Project<'_>, capture: &Capture) -> io::Result<(PathBuf, PathBuf)> {
+/// The sysroot of the compiler the captured invocations ran and its standard library
+/// sources. `probed` is the compiler Cargo named when asked; the build must have used it.
+fn sysroot(
+    project: &Project<'_>,
+    capture: &Capture,
+    probed: Option<&Path>,
+) -> io::Result<(PathBuf, PathBuf)> {
     let compilers = capture
         .records
         .iter()
@@ -374,6 +380,17 @@ fn sysroot(project: &Project<'_>, capture: &Capture) -> io::Result<(PathBuf, Pat
     let compiler = compilers
         .first()
         .ok_or_else(|| invalid("Cargo did not report a compiler"))?;
+    let same = |one: &Path, other: &Path| {
+        one == other
+            || one
+                .canonicalize()
+                .is_ok_and(|one| other.canonicalize().is_ok_and(|other| other == one))
+    };
+    if probed.is_some_and(|probed| !same(probed, Path::new(compiler))) {
+        return Err(invalid(
+            "Cargo compiled with another compiler than the one it named",
+        ));
+    }
     let output = project.run(compiler, &["--print", "sysroot"])?;
     if !output.status.success() {
         return Err(invalid("could not read the Cargo toolchain sysroot"));
@@ -444,6 +461,7 @@ pub(super) fn write(
     work: &Path,
     metadata: &Value,
     capture: &Capture,
+    compiler: Option<&Path>,
 ) -> io::Result<Graph> {
     let units = cargo_units(capture, metadata)?;
     let mut by_path = BTreeMap::new();
@@ -454,7 +472,7 @@ pub(super) fn write(
             }
         }
     }
-    let (sysroot, sysroot_src) = sysroot(project, capture)?;
+    let (sysroot, sysroot_src) = sysroot(project, capture, compiler)?;
     let root = work.join("rust-project");
     fs::create_dir(&root)?;
     let ownership = Ownership::new(project.root, metadata);
@@ -501,17 +519,17 @@ pub(super) fn write(
             dirs.push(out_dir.into());
         }
         if workspace {
-            let compiled = sources(unit, origin)?;
+            let listed = sources(unit, origin)?;
             if !unit.source.canonicalize().is_ok_and(|root| {
                 root.strip_prefix(origin)
-                    .is_ok_and(|path| compiled.contains(path))
+                    .is_ok_and(|path| listed.contains(path))
             }) {
                 return Err(invalid(
                     "compiled crate root missing from its dependency file",
                 ));
             }
             vars[UNIT] = json!(label);
-            graph.documents.insert(label, compiled);
+            graph.documents.insert(label, listed);
         }
         let library = unit.library()?;
         crates.push(json!({
