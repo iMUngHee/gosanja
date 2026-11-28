@@ -1,7 +1,9 @@
 //! The adapter's commands.
 
-use crate::base::{self, Indexer};
+use crate::base;
 use crate::calls::{self, Outcome, build::Failure, debug::RootFiles};
+use crate::index::Indexer;
+use crate::index::load;
 use crate::ownership::Ownership;
 use crate::result::{self, Layers};
 use crate::{build, project, syntax};
@@ -174,8 +176,16 @@ fn command(args: &[OsString], indexer: Indexer) -> io::Result<ExitCode> {
             io::copy(&mut fs::File::open(path)?, &mut io::stdout().lock())?;
             Ok(ExitCode::SUCCESS)
         }
+        // The adapter's own child, which makes the base layer's index.
+        [cmd, request] if cmd == "index-base" => match load::run(Path::new(request)) {
+            Ok(()) => Ok(ExitCode::SUCCESS),
+            Err(error) => {
+                eprintln!("{error}");
+                Ok(ExitCode::FAILURE)
+            }
+        },
         [cmd] if cmd == "describe" => {
-            serde_json::to_writer(io::stdout().lock(), &result::manifest())?;
+            serde_json::to_writer(io::stdout().lock(), &result::manifest(indexer))?;
             Ok(ExitCode::SUCCESS)
         }
         [cmd, opts @ ..] if cmd == "index" => match index_options(opts) {

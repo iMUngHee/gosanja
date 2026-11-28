@@ -1,7 +1,8 @@
 # rust-analyzer's libraries
 
-The Rust adapter is built with rust-analyzer's libraries (`ra_ap_*` on crates.io) at one pinned
-version, two of them patched.
+The Rust adapter makes the base layer's index with rust-analyzer's libraries (`ra_ap_*` on
+crates.io) at one pinned version, two of them patched. It is built with them and runs no
+`rust-analyzer` of the host.
 
 - `pin.toml`: the version, the upstream commit it was published from, checksums, the patch set
   and the compiler releases it was checked on.
@@ -14,7 +15,8 @@ version, two of them patched.
 - `patches/`: the changes, one file per change and crate.
 - `LICENSE-MIT`, `LICENSE-APACHE`: rust-analyzer's licence texts.
 
-`vendor/` derives from rust-analyzer, which is licensed under MIT OR Apache-2.0. The files the
+`vendor/` and `../src/index/scip.rs`, which follows the emitter of rust-analyzer's `scip`
+command, derive from rust-analyzer, which is licensed under MIT OR Apache-2.0. The files the
 patches modify are listed in `pin.toml`.
 
 `scripts/analyser-pin.sh check`, which the gate runs, fails when `vendor/` is not the published
@@ -50,4 +52,7 @@ exception.
    libraries move with the pin. A Rust fixture that changes is explained in the commit.
 6. Check procedural-macro expansion on the lowest and highest compiler releases to be
    supported and update `toolchain_lowest` and `toolchain_highest`.
-7. Record the change in `CHANGELOG.md`.
+7. Set `VERSION` in `../src/index/load.rs`, which `scripts/analyser-pin.sh check` compares
+   with `pin.toml`, regenerate the Rust fixtures (`fixtures/regenerate.sh`), whose indexes and
+   manifests carry it, and record the change in `CHANGELOG.md`: the tool version every Rust
+   snapshot reports changes.

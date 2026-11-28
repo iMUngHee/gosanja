@@ -44,6 +44,32 @@ On a 3-member workspace with 388 packages, on 4 CPUs, the medians of three runs 
 
 The snapshots and the diff checked in under `fixtures/` and `spec/examples/` do not change.
 
+### Rust adapter: the analyser is built in
+
+The Rust adapter no longer runs the `rust-analyzer` program of the host. It is built with
+rust-analyzer's libraries at one pinned version, 0.0.358, two of them patched
+(`adapters/rust/analyser`), and makes the base layer's index in a child process of its own.
+Neither interface changes. What changes for a user:
+
+- No `rust-analyzer` is needed on `PATH`, and one that is there is not run. The adapter's
+  manifest requires `cargo` alone, so `gosanja adapter list` no longer shows a
+  `rust-analyzer` line for it.
+- A snapshot names the indexer `rust-analyzer 0.0.358+gosanja.1` where it named the host's
+  version, and `result.json` lists that tool only when the analyser was started. The last
+  number counts the patch sets applied to the libraries.
+- The standard library's sources and the procedural-macro server come from the sysroot of
+  the compiler Cargo runs for the project, not of the first `rustc` on `PATH`.
+- A `rust-project.json` in the analysed root, or above it, is no longer read: the project is
+  the root's Cargo workspace. `rust-analyzer scip` preferred such a file to `Cargo.toml`.
+- Building the adapter takes rust-analyzer's libraries and their dependencies, about 190
+  packages more.
+
+The index is the one `rust-analyzer scip` 0.0.358 writes, which on the fixtures and on this
+repository is the one 0.3.3049 wrote: every checked-in Rust `index.scip` changes in the
+indexer version in its header and nowhere else, and every Rust snapshot under `fixtures/`
+and `spec/examples/rust-basic` changes in the indexer version in its manifest and nowhere
+else.
+
 ### Rust adapter: a patched-in copy of a registry package is a dependency
 
 This changes neither interface. It changes the snapshot of a project that keeps, inside the

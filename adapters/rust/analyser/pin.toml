@@ -6,7 +6,8 @@ version = "0.0.358"
 # which is rust-analyzer.lock beside this file.
 upstream_commit = "2ad81e72b7e978cb800dffe1bcce5c9f98032acf"
 lock_sha256 = "69258e8a89f0a311810f942c7ef788167a8dc715476596d613ed488c749304a4"
-# Counts the patch sets applied to this version.
+# Counts the patch sets applied to this version; an index names the analyser as
+# `rust-analyzer <version>+gosanja.<patch_set>`.
 patch_set = "1"
 # The compiler releases whose procedural-macro server these libraries were seen to expand a
 # macro with; 1.85 did not.

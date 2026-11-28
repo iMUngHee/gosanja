@@ -56,3 +56,10 @@ multiple_crate_versions = "allow"
 [patch.crates-io]
 ra_ap_hir = { path = "adapters/rust/analyser/vendor/ra_ap_hir" }
 ra_ap_ide = { path = "adapters/rust/analyser/vendor/ra_ap_ide" }
+
+# Dependencies are optimised in dev builds too. The adapter's tests run the adapter, which
+# analyses with rust-analyzer's libraries; unoptimised, one small project takes them about 20 s
+# instead of 2.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -2,7 +2,8 @@
 
 `gosanja-adapter-rust` gives the engine four layers for a Cargo workspace:
 
-- the base layer, an index made by `rust-analyzer scip`;
+- the base layer, an index made with rust-analyzer's libraries, which the adapter is built
+  with at one pinned version;
 - the syntax layer, read from the source with `syn`;
 - the calls layer, read from the LLVM IR the compiler emits when the adapter builds the
   project's library and binary targets;
@@ -48,8 +49,8 @@ read-only.
 Two things are outside these measures, as the adapter contract allows, and you should know
 them:
 
-- **Your build scripts and procedural macros run.** The adapter's Cargo checks and
-  `rust-analyzer scip` build and run them to see the code they generate, as `cargo build` and
+- **Your build scripts and procedural macros run.** The adapter's Cargo checks and its
+  analyser build and run them to see the code they generate, as `cargo build` and
   your editor do, and the calls layer's build runs them again for the targets it compiles. A
   build script can run more than once, and in the build layer's checks it finds the
   `OUT_DIR` an earlier check left. A build script that writes into its own source directory
@@ -61,14 +62,19 @@ them:
 
 ## What it needs
 
-`rust-analyzer` and `cargo` on `PATH`; `gosanja adapter list` shows whether they are found.
+`cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
+host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
+0.0.358 with two patches, under `adapters/rust/analyser`), and an index and `result.json` name
+it as `rust-analyzer 0.0.358+gosanja.1`, the last number counting the patch sets. It reads the
+standard library's sources and runs the procedural-macro server from the sysroot of the
+compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
+nothing is installed for you.
 The calls layer also needs the compiler that `cargo` runs and a linker on `PATH`, since it
 links the binaries it builds, and that compiler must be a stable release: with a nightly or
 beta toolchain the calls layer fails (see "What the calls layer builds"). The project must be
 a workspace root with a `Cargo.lock` that matches its manifests.
 
-The adapter was developed and tested with rust-analyzer 0.3.3049 and with rustc and cargo
-1.99.1, on `x86_64-unknown-linux-gnu`. The snapshots checked in under `fixtures/` are those of
+The adapter was developed and tested with rustc and cargo 1.99.1, on `x86_64-unknown-linux-gnu`. The snapshots checked in under `fixtures/` are those of
 that toolchain. Other platforms and toolchains have not been verified for the calls layer.
 The IR is read as text, so another LLVM version may write lines the reader does not know.
 The reader then fails the layer rather than guess, and `result.json` names the compiler that
@@ -159,12 +165,12 @@ marker file there.)
 | `manifest-missing` | no `Cargo.toml` in the root (seen only when the adapter was named with `--adapter`) |
 | `tool-home-inside-root` | cargo's or rustup's home, or cargo's `registry` or `git`, is in the project, or its path holds a `.` or `..` in a part that does not exist yet and so cannot be placed |
 | `tool-home-unresolvable` | such a home could not be resolved |
-| `toolchain-missing` | `cargo --version` or `rust-analyzer --version` could not be started or failed |
+| `toolchain-missing` | `cargo --version` could not be started or failed |
 | `manifest-invalid` | `cargo metadata` rejects the manifests |
 | `not-workspace-root` | the root is not the root of its workspace |
 | `lockfile-missing` | no `Cargo.lock`; create one with `cargo generate-lockfile` |
 | `locked-metadata-failed` | the lockfile is out of date, or a dependency cannot be fetched |
-| `indexer-failed` | `rust-analyzer scip` failed or wrote no index |
+| `indexer-failed` | the analyser, which runs in a child process of the adapter, failed or wrote no index; the child's message is on stderr |
 | `index-unreadable` | the index could not be decoded |
 | `index-incomplete` | the index lists no file, or lacks the root file of a library, procedural macro or binary of the workspace (a binary with `required-features` may be absent) |
 

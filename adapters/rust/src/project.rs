@@ -122,13 +122,13 @@ impl<'a> Project<'a> {
         Ok(Self { root, vars })
     }
 
-    pub fn run(&self, tool: &str, args: &[impl AsRef<OsStr>]) -> io::Result<Output> {
+    pub fn run(&self, tool: impl AsRef<OsStr>, args: &[impl AsRef<OsStr>]) -> io::Result<Output> {
         self.run_with(tool, args, &[])
     }
 
     pub fn run_with(
         &self,
-        tool: &str,
+        tool: impl AsRef<OsStr>,
         args: &[impl AsRef<OsStr>],
         vars: &[(&str, &OsStr)],
     ) -> io::Result<Output> {

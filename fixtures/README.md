@@ -8,16 +8,16 @@ stored here. What each indexer writes for these fixtures is recorded in
 
 | Fixture | Known fact (zero-based, end exclusive, in the document's unit) | Checked-in index produced by |
 | --- | --- | --- |
-| `rust-basic` | `render` is defined at `src/views.rs` [2,7,13] with body [2,0,8,1]; the reference to `empty` at [4,8,13] lies in that body | `rust-analyzer 0.3.3049-standalone`, rustc 1.100.0 |
-| `rust-flow` | a workspace of two path-linked crates; `flow` is defined at `app/src/main.rs` [16,9,13] and holds every construct of the syntax layer's outline; its hand-derived outline and the item facts of both crates are the literals of `adapters/rust/tests/syntax_cases.rs` | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1 |
-| `rust-recall` | every identifier token in `src/lib.rs` that names a definition of the crate, other than that definition's own name, is a row of `expected-refs.tsv`: file, line, start byte column, then the file, line and column of the name token it names | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1 |
-| `rust-calls` | a workspace of a library, three binaries (one never built) and a procedural macro, holding the constructs the calls layer has to publish or withhold; `NOTE.md` records, per call, the reference the index holds on its line, the definition the call may reach and the rows that follow | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1 |
-| `rust-calls-variants` | three copies of the package `calls-variant`: `v0.1.0`, `v0.2.0` (only the version differs) and `no-default` (version 0.1.0, `default` enables no feature); each copy has its own `Cargo.lock` and `index.scip`, and its library's `direct` calls `leaf` | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1 |
-| `rust-targets` | a Cargo workspace with ordinary and test targets, conditional items, and shared source files. Its library's `control_caller` calls `control_callee` | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1 |
+| `rust-basic` | `render` is defined at `src/views.rs` [2,7,13] with body [2,0,8,1]; the reference to `empty` at [4,8,13] lies in that body | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
+| `rust-flow` | a workspace of two path-linked crates; `flow` is defined at `app/src/main.rs` [16,9,13] and holds every construct of the syntax layer's outline; its hand-derived outline and the item facts of both crates are the literals of `adapters/rust/tests/syntax_cases.rs` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
+| `rust-recall` | every identifier token in `src/lib.rs` that names a definition of the crate, other than that definition's own name, is a row of `expected-refs.tsv`: file, line, start byte column, then the file, line and column of the name token it names | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
+| `rust-calls` | a workspace of a library, three binaries (one never built) and a procedural macro, holding the constructs the calls layer has to publish or withhold; `NOTE.md` records, per call, the reference the index holds on its line, the definition the call may reach and the rows that follow | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
+| `rust-calls-variants` | three copies of the package `calls-variant`: `v0.1.0`, `v0.2.0` (only the version differs) and `no-default` (version 0.1.0, `default` enables no feature); each copy has its own `Cargo.lock` and `index.scip`, and its library's `direct` calls `leaf` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
+| `rust-targets` | a Cargo workspace with ordinary and test targets, conditional items, and shared source files. Its library's `control_caller` calls `control_callee` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1 |
 | `go-basic` | `greet` is defined at `main.go` [2,5,10]; the reference to it at [7,5,10] lies in `main`'s body [6,0,8,1] | `scip-go` 0.2.10 built with Go 1.27.3 |
 | `go-flow` | a module with ordinary, internal-test and external-test documents, generic and promoted calls, value and pointer interface implementations, build constraints and physical positions after `//line`, with its snapshot in `expected/`. `NOTE.md` gives the source and index controls | `scip-go` 0.2.10 built with Go 1.27.3; snapshot by this workspace's engine and Go adapter |
 | `ts-basic` | `greet` is defined at `src/index.ts` [0,16,21]; the reference to it at [5,9,14] lies in `run`'s body [4,0,6,1] (UTF-16 columns) | `@sourcegraph/scip-typescript` 0.6.2 on Node 26.13.1 with TypeScript 6.0.3 |
-| `diff-basic` | two versions of one crate, `old/` and `new/`, each with its index and with its snapshot in `expected/`; one case of every kind of change a diff reports, the three candidate scores worked by hand in `NOTE.md`; the diff of the two snapshots is `expected/`, equal to `spec/examples/diff-basic` | `rust-analyzer 0.3.3049-standalone`, rustc 1.99.1; snapshots by this workspace's engine and Rust adapter |
+| `diff-basic` | two versions of one crate, `old/` and `new/`, each with its index and with its snapshot in `expected/`; one case of every kind of change a diff reports, the three candidate scores worked by hand in `NOTE.md`; the diff of the two snapshots is `expected/`, equal to `spec/examples/diff-basic` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.1`, rustc 1.99.1; snapshots by this workspace's engine and Rust adapter |
 | `diff-public` | a frozen pair of public snapshots, base64 v0.20.0 and v0.21.0, with `truth.tsv`, the pairs listed before any matcher ran; provenance and licence in `NOTICE.md`; no index, and not rebuilt; at snapshot schema 0.2, which the reader refuses, so the matcher's test reads copies re-stamped to the current schema | gosanja 0.2.0 from `rust-analyzer 0.3.3049-standalone` indexes, rustc 1.99.1 (see `NOTICE.md`) |
 
 The raw SCIP `rust-basic` golden records base references only. The Rust adapter integration
@@ -27,9 +27,9 @@ snapshot exercises grouped targets, external traits and aliases.
 
 ## Regenerating the indexes
 
-The tests read the checked-in indexes and need none of the indexers. To rebuild them, put
-the indexers on `PATH` or name them in `RUST_ANALYZER`, `SCIP_GO` and `SCIP_TYPESCRIPT`,
-then run:
+The tests read the checked-in indexes and need none of the indexers. The Rust indexes are
+made by this workspace's Rust adapter with the analyser it is built with. For the others, put
+the indexers on `PATH` or name them in `SCIP_GO` and `SCIP_TYPESCRIPT`. Then run:
 
 ```sh
 fixtures/regenerate.sh                          # every fixture
@@ -109,9 +109,10 @@ file in the given target. Regeneration checks these facts before installing a sn
 
 ### Indexers that do not repeat themselves
 
-Repeated runs of rust-analyzer and scip-typescript gave identical bytes on the small
-`rust-basic` and `ts-basic` fixtures, respectively. With rust-analyzer 0.3.3049, references
-can vary between runs when Cargo builds the same package in more than one feature context.
+Repeated runs of the Rust adapter's analyser and of scip-typescript gave identical bytes on
+the small `rust-basic` and `ts-basic` fixtures, respectively. With rust-analyzer, seen with
+0.3.3049, references can vary between runs when Cargo builds the same package in more than
+one feature context.
 See the [Rust adapter guide](../docs/adapters/rust.md#what-it-cannot-see).
 
 In scip-go 0.2.10, the order of `Document.symbols` changes between runs, so regenerated

@@ -16,13 +16,14 @@
 # indexed at the same fixed path, so the bytes are those of a normal run. --indexes-only
 # makes no snapshot.
 #
-# The Rust indexer and the snapshots run in an environment the script makes: nothing of the
+# The Rust indexes and the snapshots run in an environment the script makes: nothing of the
 # caller's environment but PATH, the toolchain named in rust-toolchain.toml, and a home and a
 # Cargo home made for the run that hold no configuration. Only a fixture's own Cargo
 # configuration is in force, and the script stops if any directory above the copies, up to
-# the file system's root, holds one. Override the indexer programs with RUST_ANALYZER,
-# SCIP_GO and SCIP_TYPESCRIPT, and record the versions this prints in fixtures/README.md
-# when you commit new indexes.
+# the file system's root, holds one. A Rust index is the base layer of this workspace's Rust
+# adapter, which analyses with the rust-analyzer libraries it is built with; no rust-analyzer
+# of the host is run. Override the other indexer programs with SCIP_GO and SCIP_TYPESCRIPT,
+# and record the versions this prints in fixtures/README.md when you commit new indexes.
 # go-flow indexes with the host build context, cgo disabled, and a warm Go module cache.
 #
 # The snapshots are those of rust-flow, rust-calls, rust-targets and both sides of diff-basic, written
@@ -115,10 +116,8 @@ while :; do
     dir=$(dirname "$dir")
 done
 
-rust_analyzer=${RUST_ANALYZER:-rust-analyzer}
 scip_go=${SCIP_GO:-scip-go}
 scip_typescript=${SCIP_TYPESCRIPT:-scip-typescript}
-indexer_dir=$(dirname "$(command -v "$rust_analyzer")")
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
 [ -n "$toolchain" ] || die "no channel in $repo/rust-toolchain.toml"
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
@@ -127,7 +126,7 @@ stage=$work/stage
 
 # rust_env <command...>: runs a command in the environment made for the Rust fixtures.
 rust_env() {
-    env -i PATH="$indexer_dir:$PATH" HOME="$work/home" CARGO_HOME="$work/cargo-home" \
+    env -i PATH="$PATH" HOME="$work/home" CARGO_HOME="$work/cargo-home" \
         RUSTUP_HOME="$rustup_home" RUSTUP_TOOLCHAIN="$toolchain" CARGO_TARGET_DIR="$work/target" \
         XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/config" "$@"
 }
@@ -143,13 +142,6 @@ copy() {
     chmod -R u+w "$root/$1"
 }
 
-# rust_index <copy directory> <staged index>
-rust_index() {
-    (cd "$1" && rust_env "$rust_analyzer" scip . >&2)
-    mkdir -p "$(dirname "$2")"
-    mv "$1/index.scip" "$2"
-}
-
 bin=
 tools() {
     [ -z "$bin" ] || return 0
@@ -162,6 +154,24 @@ tools() {
         (cd "$repo/adapters/go" && CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local \
             go build -o "$bin/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
     fi
+}
+
+# rust_index <copy directory> <staged index>: the base layer's index, by the Rust adapter with
+# the analyser it is built with. The adapter indexes a locked project only; a fixture without a
+# lockfile gets one in the copy, and the copy is all that holds it.
+analyser=
+rust_index() {
+    tools
+    [ -f "$1/Cargo.lock" ] || (cd "$1" && rust_env cargo generate-lockfile --offline >&2)
+    rm -rf "$work/base"
+    mkdir "$work/base"
+    rust_env "$bin/gosanja-adapter-rust" index --root "$1" --out "$work/base" --layers base >&2
+    status=$(grep -o '"base":{"status":"[a-z]*"' "$work/base/result.json" || true)
+    [ "$status" = '"base":{"status":"ok"' ] || die "$1: the base layer is $status; nothing replaced"
+    analyser=$(grep -o '"name":"rust-analyzer","version":"[^"]*"' "$work/base/result.json" |
+        sed 's/.*"version":"\(.*\)"/rust-analyzer \1/')
+    mkdir -p "$(dirname "$2")"
+    mv "$work/base/index.scip" "$2"
 }
 
 # control <table name> <snapshot path relative to fixtures/>: the row's two keys.
@@ -245,7 +255,25 @@ rust_fixture() {
         snapshot "$root/$fixture" "$stage/$fixture/expected" "$fixture/expected"
     fi
     install "$fixture"
-    echo "$fixture: $(rust_env "$rust_analyzer" --version)"
+    echo "$fixture: $analyser"
+}
+
+# rust-basic has no layers of the adapter's: its snapshot is what the engine makes of the index
+# alone, and spec/examples/rust-basic is that snapshot again.
+rust_basic() {
+    copy rust-basic
+    rust_index "$root/rust-basic" "$stage/rust-basic/index.scip"
+    if [ -z "$indexes_only" ]; then
+        rust_env "$bin/gosanja" index --scip "$stage/rust-basic/index.scip" \
+            --root "$root/rust-basic" --out "$stage/rust-basic/expected" >&2
+        rust_env "$bin/gosanja" validate "$stage/rust-basic/expected" --root "$root/rust-basic" >&2
+    fi
+    install rust-basic
+    if [ -z "$indexes_only" ] && [ "$dest" = "$here" ]; then
+        rm -rf "$repo/spec/examples/rust-basic"
+        cp -R "$here/rust-basic/expected" "$repo/spec/examples/rust-basic"
+    fi
+    echo "rust-basic: $analyser"
 }
 
 # Copies of one package, each indexed in its own directory.
@@ -256,7 +284,7 @@ rust_variants() {
         rust_index "$root/rust-calls-variants/$name" "$stage/rust-calls-variants/$name/index.scip"
     done
     install rust-calls-variants
-    echo "rust-calls-variants: $(rust_env "$rust_analyzer" --version)"
+    echo "rust-calls-variants: $analyser"
 }
 
 # The two sides share the path dependencies under deps/, so the whole fixture is copied, and
@@ -270,7 +298,7 @@ diff_basic() {
         fi
     done
     install diff-basic
-    echo "diff-basic: $(rust_env "$rust_analyzer" --version)"
+    echo "diff-basic: $analyser"
 }
 
 # other_index <fixture> <indexer command...>: the Go and TypeScript fixtures, in the
@@ -289,7 +317,8 @@ other_index() {
 [ "$#" -gt 0 ] || set -- rust-basic rust-flow rust-recall rust-calls rust-calls-variants rust-targets go-basic go-flow ts-basic diff-basic
 for fixture in "$@"; do
     case $fixture in
-    rust-basic | rust-recall) rust_fixture "$fixture" ;;
+    rust-basic) rust_basic ;;
+    rust-recall) rust_fixture "$fixture" ;;
     rust-flow | rust-calls | rust-targets) rust_fixture "$fixture" snapshot ;;
     rust-calls-variants) rust_variants ;;
     diff-basic) diff_basic ;;

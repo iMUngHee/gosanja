@@ -1,24 +1,23 @@
 #!/bin/sh
-# The live check: the Rust adapter against the real rust-analyzer, and the Go adapter against
-# the real scip-go and go. The fixtures are regenerated in the environment
-# fixtures/regenerate.sh makes; the live tests run in the caller's own. It needs the indexers
-# and the Go version named in fixtures/README.md, cargo with a working compiler and linker,
-# rustup with its proxies, and inotifywait (inotify-tools); it installs nothing. Build and
-# output directories go under /var/tmp.
+# The live check: what the gate does not run. The Rust fixtures are regenerated, by this
+# workspace's Rust adapter with the analyser it is built with, in the environment
+# fixtures/regenerate.sh makes, and compared with what is checked in; the adapter's ignored
+# tests run in the caller's own environment; and the Go adapter runs against the real scip-go
+# and go. It needs the Go indexer and Go version named in fixtures/README.md, cargo with a
+# working compiler and linker, rustup with its proxies, and inotifywait (inotify-tools); it
+# installs nothing. Build and output directories go under /var/tmp.
 #
 # Usage: scripts/check-live.sh
 set -eu
 cd "$(dirname "$0")/.."
 
-for tool in rust-analyzer cargo rustc rustup inotifywait go scip-go; do
+for tool in cargo rustc rustup inotifywait go scip-go; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "check-live: $tool is not on PATH; this check needs it and installs nothing" >&2
         exit 1
     fi
 done
 
-indexer=$(rust-analyzer --version 2>/dev/null)
-echo "rust-analyzer: $indexer"
 echo "cargo: $(cargo --version)"
 echo "rustc: $(rustc --version)"
 echo "rustup: $(rustup --version 2>/dev/null)"
@@ -27,12 +26,6 @@ scip_go=$(scip-go --version 2>/dev/null)
 go_word=$(go version | awk '{ print $3 }')
 echo "scip-go: $scip_go"
 echo "go: $(go version)"
-
-pinned=$(sed -n 's/.*`\(rust-analyzer [^`]*\)`.*/\1/p' fixtures/README.md | sort -u)
-if [ "$indexer" != "$pinned" ]; then
-    echo "check-live: the indexer is '$indexer'; fixtures/README.md names '$pinned'" >&2
-    exit 1
-fi
 
 # fixtures/README.md names scip-go 0.2.10 built with Go 1.27.3; a version word may carry an
 # -X:<experiments> suffix.

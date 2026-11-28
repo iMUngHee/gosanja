@@ -1,4 +1,5 @@
 use crate::calls::Outcome;
+use crate::index::Indexer;
 use gosanja_schema::contract::{
     AdapterManifest, AdapterResult, CONTRACT_VERSION, Diagnostic, LayerRequest, LayerResult,
     LayerStatus, RESULT_FILE, Requirement,
@@ -7,7 +8,13 @@ use gosanja_schema::position::PositionEncoding;
 use gosanja_schema::snapshot::Tool;
 use std::{collections::BTreeMap, fs::File, io, path::Path};
 
-pub fn manifest() -> AdapterManifest {
+/// What the adapter says about itself. It needs `cargo` on the host, and the indexer too when
+/// that is a program of the host's.
+pub fn manifest(indexer: Indexer) -> AdapterManifest {
+    let tools: &[&str] = match indexer {
+        Indexer::Embedded => &["cargo"],
+        Indexer::Program => &["rust-analyzer", "cargo"],
+    };
     AdapterManifest {
         contract: CONTRACT_VERSION.to_string(),
         name: "rust".into(),
@@ -16,12 +23,13 @@ pub fn manifest() -> AdapterManifest {
         position_encoding: PositionEncoding::Utf32,
         layers: LayerRequest::ALL.iter().collect(),
         requires: Some(
-            ["rust-analyzer", "cargo"]
+            tools
+                .iter()
                 .map(|name| Requirement {
-                    tool: name.into(),
+                    tool: (*name).into(),
                     version: None,
                 })
-                .to_vec(),
+                .collect(),
         ),
         markers: Some(vec!["Cargo.toml".into()]),
     }

@@ -4,6 +4,8 @@ mod remap;
 
 pub(crate) use capture::wrapper as compiler_wrapper;
 
+use crate::index::Indexer;
+use crate::index::load::{self, Request};
 use crate::ownership::Ownership;
 use crate::project::Project;
 use crate::result::Problem;
@@ -13,7 +15,7 @@ use scip::types::Index;
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -32,6 +34,41 @@ fn command(
     }
     Ok(output.stdout)
 }
+/// The tool record of the program `name`, which answers `--version` with its name and version.
+fn version(project: &Project<'_>, name: &str) -> Result<Tool, Problem> {
+    let bytes = command(
+        project,
+        name,
+        &[OsStr::new("--version")],
+        "toolchain-missing",
+    )?;
+    let line = String::from_utf8_lossy(&bytes);
+    let line = line.trim();
+    Ok(Tool {
+        name: name.into(),
+        version: line
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .unwrap_or(line)
+            .into(),
+    })
+}
+
+/// The sysroot of the compiler Cargo runs for the project.
+fn sysroot(project: &Project<'_>, work: &Path) -> io::Result<PathBuf> {
+    let compiler = capture::compiler(project, work)?;
+    let output = project.run(&compiler, &["--print", "sysroot"])?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "{} does not print its sysroot",
+            compiler.display()
+        )));
+    }
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&output.stdout).trim(),
+    ))
+}
+
 fn metadata(project: &Project<'_>, flag: &str, code: &'static str) -> Result<Value, Problem> {
     let args = ["metadata", flag, "--format-version", "1"].map(OsStr::new);
     serde_json::from_slice(&command(project, "cargo", &args, code)?)
@@ -148,25 +185,104 @@ fn drop_stand_ins(index: &mut Index, ownership: &Ownership) -> bool {
     !dropped.is_empty()
 }
 
+/// Has the adapter's own child index the project, and names the analyser among `tools` once
+/// the child is started.
+fn embedded(
+    project: &Project<'_>,
+    graph: Option<&graph::Graph>,
+    build_messages: Option<Vec<OsString>>,
+    staged: &Path,
+    tools: &mut Vec<Tool>,
+) -> Result<(), Problem> {
+    let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
+    let work = staged
+        .parent()
+        .expect("the staged SCIP file has a work directory");
+    let utf8 = |text: &OsString| {
+        text.to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| failed(io::Error::other("a path that is not UTF-8")))
+    };
+    let request = Request {
+        root: graph.map_or_else(|| project.root.to_owned(), |graph| graph.root.clone()),
+        manifest: graph.map_or_else(
+            || project.root.join("Cargo.toml"),
+            |graph| graph.root.join("rust-project.json"),
+        ),
+        output: staged.to_owned(),
+        sysroot: match graph {
+            Some(_) => None,
+            None => Some(sysroot(project, work).map_err(failed)?),
+        },
+        build_messages: build_messages
+            .map(|command| command.iter().map(utf8).collect())
+            .transpose()?,
+        set_test: graph.is_none(),
+    };
+    let file = work.join("index-request.json");
+    fs::write(&file, request.to_json().to_string()).map_err(failed)?;
+    let adapter = std::env::current_exe().map_err(failed)?;
+    let output = project
+        .run_with(
+            &adapter,
+            &[OsStr::new("index-base"), file.as_os_str()],
+            &[(load::ARENAS, OsStr::new("1"))],
+        )
+        .map_err(failed)?;
+    tools.push(Tool {
+        name: load::TOOL.into(),
+        version: load::VERSION.into(),
+    });
+    let said = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        eprint!("{said}");
+        Ok(())
+    } else {
+        Err(Problem::new(
+            "indexer-failed",
+            format!("the analyser ended with {}: {said}", output.status),
+        ))
+    }
+}
+
+/// Has the program named `rust-analyzer` on `PATH` index the project.
+fn program(
+    project: &Project<'_>,
+    graph: Option<&graph::Graph>,
+    build_messages: Option<Vec<OsString>>,
+    staged: &Path,
+) -> Result<(), Problem> {
+    let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
+    let config_value = match (graph, build_messages) {
+        (Some(_), _) => Some(serde_json::json!({"cfg":{"setTest":false}})),
+        (None, Some(command)) => {
+            Some(serde_json::json!({"cargo":{"buildScripts":{"overrideCommand": command}}}))
+        }
+        (None, None) => None,
+    };
+    let index_root = graph.map_or(OsStr::new("."), |graph| graph.root.as_os_str());
+    let mut args = vec![
+        OsStr::new("scip"),
+        index_root,
+        OsStr::new("--output"),
+        staged.as_os_str(),
+    ];
+    let config = staged.with_file_name("rust-analyzer-config.json");
+    if let Some(value) = config_value {
+        let write_config = || -> io::Result<()> {
+            serde_json::to_writer(fs::File::create(&config)?, &value)?;
+            Ok(())
+        };
+        write_config().map_err(failed)?;
+        args.extend([OsStr::new("--config-path"), config.as_os_str()]);
+    }
+    command(project, "rust-analyzer", &args, "indexer-failed")?;
+    Ok(())
+}
+
 /// The project's child environment and Cargo's locked metadata, handed to work that has to
 /// run once the base layer's preconditions hold and before its indexer.
 pub type BeforeIndex<'f> = dyn FnMut(&Project<'_>, &Value) + 'f;
-
-/// What makes the base layer's index.
-#[derive(Debug, Clone, Copy)]
-pub enum Indexer {
-    /// The program named `rust-analyzer` on `PATH`, run as its `scip` command is.
-    Program,
-}
-
-impl Indexer {
-    /// The program run through the project's environment.
-    fn program(self) -> &'static str {
-        match self {
-            Self::Program => "rust-analyzer",
-        }
-    }
-}
 
 pub fn build(
     root: &Path,
@@ -199,23 +315,9 @@ fn prepare(
     indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
 ) -> Result<Index, Problem> {
-    for name in ["cargo", indexer.program()] {
-        let bytes = command(
-            project,
-            name,
-            &[OsStr::new("--version")],
-            "toolchain-missing",
-        )?;
-        let line = String::from_utf8_lossy(&bytes);
-        let line = line.trim();
-        let version = line
-            .strip_prefix(name)
-            .and_then(|s| s.strip_prefix(' '))
-            .unwrap_or(line);
-        tools.push(Tool {
-            name: name.into(),
-            version: version.into(),
-        });
+    tools.push(version(project, "cargo")?);
+    if matches!(indexer, Indexer::Program) {
+        tools.push(version(project, "rust-analyzer")?);
     }
     let unloaded = metadata(project, "--no-deps", "manifest-invalid")?;
     let workspace = unloaded["workspace_root"]
@@ -232,47 +334,27 @@ fn prepare(
     let work = staged
         .parent()
         .expect("the staged SCIP file has a work directory");
-    let mut graph = None;
-    let config_value = match capture::collect(project, work, &meta)
-        .map_err(|error| Problem::new("indexer-failed", error.to_string()))?
-    {
-        capture::Build::Native => None,
-        capture::Build::Replay(path) => {
-            let adapter = std::env::current_exe()
-                .map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
-            Some(
-                serde_json::json!({"cargo":{"buildScripts":{"overrideCommand":[
-                    adapter, "cargo-build-messages", path
-                ]}}}),
-            )
-        }
+    let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
+    let adapter = std::env::current_exe().map_err(failed)?;
+    let built = capture::collect(project, work, &meta).map_err(failed)?;
+    let graph = match &built {
         capture::Build::Split(capture) => {
-            graph = Some(
-                graph::write(project, work, &meta, &capture)
-                    .map_err(|error| Problem::new("indexer-failed", error.to_string()))?,
-            );
-            Some(serde_json::json!({"cfg":{"setTest":false}}))
+            Some(graph::write(project, work, &meta, capture).map_err(failed)?)
         }
+        capture::Build::Native | capture::Build::Replay(_) => None,
     };
-    let index_root = graph
-        .as_ref()
-        .map_or(OsStr::new("."), |graph| graph.root.as_os_str());
-    let mut args = vec![
-        OsStr::new("scip"),
-        index_root,
-        OsStr::new("--output"),
-        staged.as_os_str(),
-    ];
-    let config = work.join("rust-analyzer-config.json");
-    if let Some(value) = config_value {
-        let write_config = || -> io::Result<()> {
-            serde_json::to_writer(fs::File::create(&config)?, &value)?;
-            Ok(())
-        };
-        write_config().map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
-        args.extend([OsStr::new("--config-path"), config.as_os_str()]);
+    let build_messages = match &built {
+        capture::Build::Replay(path) => Some(vec![
+            adapter.clone().into_os_string(),
+            "cargo-build-messages".into(),
+            path.clone().into_os_string(),
+        ]),
+        capture::Build::Native | capture::Build::Split(_) => None,
+    };
+    match indexer {
+        Indexer::Embedded => embedded(project, graph.as_ref(), build_messages, staged, tools)?,
+        Indexer::Program => program(project, graph.as_ref(), build_messages, staged)?,
     }
-    command(project, indexer.program(), &args, "indexer-failed")?;
     if !staged.is_file() {
         return Err(Problem::new("indexer-failed", "index file missing"));
     }

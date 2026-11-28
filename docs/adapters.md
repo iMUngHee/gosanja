@@ -6,7 +6,7 @@ from an adapter: a separate program that knows one language ecosystem and speaks
 not built into it, so a language can be added without rebuilding the engine.
 
 Two adapters are in this repository. [The Rust adapter](adapters/rust.md) gives all three
-layers of the contract: the base layer from rust-analyzer's index, the syntax layer from the
+layers of the contract: the base layer from an index it makes with rust-analyzer's libraries, the syntax layer from the
 source, and the calls layer from the LLVM IR of a build of the project. [The Go
 adapter](adapters/go.md), a Go program under `adapters/go`, gives the base layer from
 scip-go's index and the syntax layer from `go/packages`; it has no calls layer yet. An

@@ -9,10 +9,82 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const RECORDS: &str = "GOSANJA_RUSTC_RECORDS";
+const PROBE: &str = "GOSANJA_RUSTC_PROBE";
 
 pub(crate) fn wrapper() -> Option<io::Result<ExitCode>> {
+    if let Some(record) = env::var_os(PROBE) {
+        return Some(probed(Path::new(&record)));
+    }
     let records = PathBuf::from(env::var_os(RECORDS)?);
     Some(record_and_run(&records))
+}
+
+/// Runs the compiler as Cargo asked and, when Cargo asked for its version, writes which
+/// compiler that is and what it answered to `record`.
+fn probed(record: &Path) -> io::Result<ExitCode> {
+    let mut invocation = env::args_os().skip(1);
+    let compiler = invocation
+        .next()
+        .ok_or_else(|| io::Error::other("missing compiler path"))?;
+    let args: Vec<OsString> = invocation.collect();
+    let output = Command::new(&compiler)
+        .args(&args)
+        .env_remove(PROBE)
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    if args == ["-vV"] && output.status.success() {
+        fs::write(
+            record,
+            serde_json::to_vec(&json!({
+                "compiler": compiler.to_str(),
+                "version": String::from_utf8_lossy(&output.stdout),
+            }))?,
+        )?;
+    }
+    io::Write::write_all(&mut io::stdout().lock(), &output.stdout)?;
+    Ok(ExitCode::from(
+        output
+            .status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(1),
+    ))
+}
+
+/// The compiler Cargo runs for this project: the one it resolved from its configuration, the
+/// environment and the toolchain files, not the first `rustc` on `PATH`. Cargo asks its
+/// compiler for its version before anything else, through the wrapper, when the target
+/// directory is one it has not used; `cargo tree` makes it ask and builds nothing.
+pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<PathBuf> {
+    let record = work.join("compiler.json");
+    let wrapper = env::current_exe()?;
+    let output = project.run_with(
+        "cargo",
+        &["tree", "--locked"],
+        &[
+            (PROBE, record.as_os_str()),
+            ("CARGO_TARGET_DIR", work.join("probe-target").as_os_str()),
+            (
+                "CARGO_BUILD_BUILD_DIR",
+                work.join("probe-build").as_os_str(),
+            ),
+            ("RUSTC_WRAPPER", wrapper.as_os_str()),
+            ("RUSTC_WORKSPACE_WRAPPER", OsStr::new("")),
+        ],
+    )?;
+    let recorded: Value = fs::read(&record)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "Cargo did not ask its compiler for a version: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        })?;
+    recorded["compiler"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("the compiler's path is not UTF-8"))
 }
 
 fn record_and_run(records: &Path) -> io::Result<ExitCode> {

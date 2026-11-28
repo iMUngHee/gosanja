@@ -1,7 +1,7 @@
-//! The adapter against the real `rust-analyzer`, in the caller's own environment. Every test
-//! here is ignored in the gate and run by `scripts/check-live.sh`, which first checks that
-//! the indexer is the version the fixtures were made with. Build and output directories lie
-//! under `/var/tmp`; the workspaces are written by the tests.
+//! The adapter as installed, in the caller's own environment, with rustup and whatever the
+//! caller has configured. Every test here is ignored in the gate and run by
+//! `scripts/check-live.sh`. Build and output directories lie under `/var/tmp`; the workspaces
+//! are written by the tests.
 #![cfg(unix)]
 
 #[expect(dead_code, reason = "these runs use part of the shared harness")]
