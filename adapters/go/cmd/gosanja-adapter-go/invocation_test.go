@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -176,5 +177,40 @@ func TestTrailingOptionWithoutValue(t *testing.T) {
 	code, stderr := w.run(w.caller(nil), runtime.GOOS, "index", "--root", w.dir, "--out")
 	if code != 2 || !strings.Contains(stderr, "--out needs a value") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+// A root and an output directory named through links give what their real paths give.
+func TestIndexThroughLinks(t *testing.T) {
+	w := newWorld(t)
+	root := w.flow("go-flow")
+	linkedRoot := filepath.Join(w.dir, "linked-root")
+	link(t, root, linkedRoot)
+	real, code, stderr := w.index(w.caller(nil), root)
+	if code != 0 || baseEntry(t, real).Status != "ok" {
+		t.Fatalf("exit %d, base %+v: %s", code, baseEntry(t, real), stderr)
+	}
+	target, err := os.MkdirTemp(w.dir, "out-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedOut := filepath.Join(w.dir, "linked-out")
+	link(t, target, linkedOut)
+	code, stderr = w.run(w.caller(nil), runtime.GOOS, "index", "--root", linkedRoot, "--out", linkedOut)
+	if code != 0 {
+		t.Fatalf("through links: exit %d: %s", code, stderr)
+	}
+	for _, name := range []string{"result.json", "index.scip", "syntax.jsonl", "build.jsonl"} {
+		want, err := os.ReadFile(filepath.Join(real, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(target, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(want, got) {
+			t.Errorf("%s through links differs from the one made by the real paths", name)
+		}
 	}
 }

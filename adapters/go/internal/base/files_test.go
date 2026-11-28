@@ -205,7 +205,13 @@ func TestFallbackUsesSelectedGoToolTags(t *testing.T) {
 	if !slices.Contains(build.Default.ToolTags, arch.tag) {
 		t.Fatalf("adapter process tags: %v, want %s among them", build.Default.ToolTags, arch.tag)
 	}
-	root, bin := t.TempDir(), t.TempDir()
+	// Run takes a root whose links are resolved, as the command gives it one; TMPDIR may
+	// lie behind a link, as on macOS.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "v3only"), 0o700); err != nil {
 		t.Fatal(err)
 	}

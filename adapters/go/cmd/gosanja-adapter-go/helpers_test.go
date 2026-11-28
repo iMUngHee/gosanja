@@ -176,7 +176,12 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	dir := t.TempDir()
+	// The adapter reports real paths, and the tests compare them with paths under this
+	// directory, so it is named by its real path: TMPDIR may lie behind a link, as on macOS.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := &world{t: t, dir: dir, bin: filepath.Join(dir, "bin"), home: filepath.Join(dir, "home"),
 		record: filepath.Join(dir, "scip-go.record")}
 	for _, d := range []string{w.bin, w.home} {
