@@ -715,3 +715,22 @@ The peak is the kernel's count for the unit and includes file cache, which the k
 - The smallest limit under which P or typst still finishes was not looked for.
 - Not tried: a host without a systemd user session, cgroup v1, a container, macOS, Windows, and a limit set through `MemoryHigh`.
 - A run stopped between the engine's two renames of a snapshot was not provoked.
+
+## The build layer's checks in a cache kept between runs
+
+Local measurement on 2026-11-29 on the host of the sections above, for `gosanja index --cache`, which lets the adapter keep its build layer's four `cargo check` directories and what they recorded in a directory the user names, and use them again when the next run's identity and file contents match. The adapter and `gosanja` were built `cargo build --release` from `853d21c`, whose adapter code is that of the commit that adds the cache apart from its unit tests. Each run was the adapter alone, `gosanja-adapter-rust index --root "$ROOT" --out "$OUT"` (every layer), under `taskset -c 0-3`, with `GOSANJA_CACHE_DIR` absent or naming one directory per input; the cache was warmed by one run before the first measured one. Without and with the cache alternated, three times each. Inputs: this repository at `9b4b5bc` with Rust 1.99.1, and typst v0.15.1 with the host's Rust 1.100.0.
+
+| Input | Build-layer checks, without | with a warm cache | Whole run, without | with |
+| --- | --- | --- | --- | --- |
+| this repository | 7.1, 10.9, 10.5 s (median 10.5) | 0.1, 0.2, 0.2 s (median 0.2) | 55.2, 67.1, 64.5 s | 50.8, 53.0, 57.7 s |
+| typst | 111.2, 120.3, 94.5 s (median 111.2) | 0.3, 0.4, 0.3 s (median 0.3) | 761.9, 867.0, 595.8 s | 597.9, 742.9, 551.1 s |
+
+The checks' time is the sum of the four `cargo check` processes' lifetimes. In every run with the cache all four checks were accepted in the cache and Cargo compiled nothing: on typst `511, 503, 519, 474` units reused, on this repository `140, 138, 140, 114`. In each of the six pairs, `build.jsonl`, `syntax.jsonl`, the sorted `calls.jsonl`, and `layers` and `builds` of `result.json` were byte for byte equal. Through the engine, `gosanja index --root "$ROOT" --out "$OUT"` without `--cache`, then twice with `--cache "$CACHE"` (the first starting the cache empty, the second reusing it, all four checks accepted), each under `taskset -c 4-15`: `gosanja validate` passed on all six snapshots, and on each input the three agreed in every table, compared as sets of lines, and in every manifest field.
+
+A first series on typst found the cache never reused there. `lzma-sys`, which only `--all-features` brings in, is not among the packages of `cargo metadata`, so the inputs of its build script were never recorded; every warm run refused check 2 for it and ran the four checks again in a new generation. The adapter now reads the source of a package missing from the metadata from its package id. The numbers above are of the series after that change.
+
+### Known gaps
+
+- The whole run includes the calls build, whose time varied by more than the checks' saving between runs of one build (typst: 381.6 to 621.9 s), while other work ran on the host's other CPUs; only the checks' time is a measurement of the change.
+- The time the adapter spends hashing what the cache recorded is inside the whole run and was not measured apart.
+- One warm state per input: a run after an edit, which rebuilds some units in the cache, was measured only in the adapter's tests.
