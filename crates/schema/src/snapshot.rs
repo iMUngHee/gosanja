@@ -10,7 +10,7 @@ use crate::position::{Range, Site};
 pub const FORMAT: &str = "gosanja-snapshot";
 
 /// Snapshot schema version this crate reads and writes.
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 6);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 7);
 
 /// `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -591,7 +591,7 @@ pub enum Layer {
     Unknown,
 }
 
-/// What could not be established.
+/// What could not be established, or what an adapter noted about a layer it completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GapKind {
@@ -631,6 +631,9 @@ pub enum GapKind {
     UnknownFile,
     /// Written impl tokens gave conflicting evidence about a container or target.
     AmbiguousImpl,
+    /// An adapter reported a diagnostic about a layer that it completed; the code may name
+    /// facts that are absent or be a warning under which nothing is missing.
+    LayerDiagnostic,
     /// A value from a newer minor.
     #[serde(other)]
     Unrecognised,
@@ -673,7 +676,7 @@ pub struct GapRow {
     /// Layer the gap concerns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<Layer>,
-    /// The scope a build-layer outcome gap belongs to.
+    /// The scope a build-layer outcome gap or a layer diagnostic belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     /// The target the gap concerns.

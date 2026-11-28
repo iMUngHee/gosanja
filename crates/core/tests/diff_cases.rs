@@ -1236,14 +1236,14 @@ fn token_sites_refuse_old_snapshot_and_publish_new_diff() {
     let mut old = read_dir(&current);
     let mut manifest: serde_json::Value =
         serde_json::from_slice(old.manifest.as_ref().unwrap()).unwrap();
-    manifest["schema"] = "0.5".into();
+    manifest["schema"] = "0.6".into();
     old.manifest = Some(serde_json::to_vec(&manifest).unwrap());
     let old = materialize(&old);
     assert!(matches!(
         compare(old.path(), &current),
         Err(CompareError::SchemaVersion(_))
     ));
-    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.5");
+    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.6");
 }
 
 include!("build/diff.rs");

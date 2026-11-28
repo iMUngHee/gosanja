@@ -256,8 +256,8 @@ fn build_layer_root_anchor_must_identify_one_folded_site() {
 
 #[test]
 fn build_layer_unresolved_roots() {
-    use support::{DEF, doc, occ};
     use build_run::{ALPHA, CRATE, LIB, root, run, standard, target};
+    use support::{DEF, doc, occ};
     let mut spec = standard();
     // Two definitions of `dup()` named on one line: a name-only anchor matches both.
     spec.documents.push(doc(
@@ -297,8 +297,8 @@ fn build_layer_unresolved_roots() {
 
 #[test]
 fn build_layer_root_anchor_utf16() {
-    use support::{DEF, doc, occ};
     use build_run::{root, run, standard, target};
+    use support::{DEF, doc, occ};
     const GAMMA: &str = "s m p 1 gamma().";
     let mut spec = standard();
     // `gamma` follows `é` (one UTF-16 unit, two bytes) and the crab (two units, four bytes).
@@ -591,6 +591,40 @@ fn build_layer_test_rows_are_not_syntax_rows() {
     let unanchored = after.gaps("unanchored");
     assert_eq!(unanchored.len(), 1);
     assert_eq!(unanchored[0]["anchor"]["line"], 9);
+}
+
+/// A build layer the engine discards after reading it leaves no diagnostic of its own; the
+/// same rows without the conflicting skip keep it.
+#[test]
+fn build_layer_diagnostic_follows_the_layer() {
+    use build_run::{file, run, standard, target};
+    use serde_json::json;
+    let noted = json!({"gap": "layer-diagnostic", "layer": "build", "scope": ".", "code": "build-note", "src": "adapter:fake/build"});
+    for (skips, state, kept) in [
+        (
+            json!([{"file": "src/lib.rs", "code": "target-unknown"}]),
+            "failed",
+            vec![],
+        ),
+        (json!([]), "present", vec![noted]),
+    ] {
+        let mut spec = standard();
+        spec.build = vec![
+            target("k", None),
+            file("src/lib.rs", json!({"targets": ["k"]})),
+        ];
+        spec.build_entry = Some(
+            json!({"status": "ok", "skipped": skips, "diagnostics": [{"code": "build-note", "message": "a note"}]})
+                .to_string(),
+        );
+        let out = run(&spec).unwrap();
+        assert_eq!(out.layer("build"), state);
+        assert_eq!(out.gaps("layer-diagnostic"), kept, "{state}");
+        assert_eq!(
+            out.gaps("failed-layer").len(),
+            usize::from(state == "failed")
+        );
+    }
 }
 
 #[test]

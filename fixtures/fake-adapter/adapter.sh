@@ -17,6 +17,7 @@ index_file=''
 syntax_file=''
 calls_file=''
 merged=''
+notes=${GOSANJA_FAKE_NOTES:-}
 while [ "$#" -ge 2 ]; do
     case "$1" in
         --mode) mode=$2 ;;
@@ -33,6 +34,7 @@ while [ "$#" -ge 2 ]; do
         --syntax-file) syntax_file=$2 ;;
         --calls-file) calls_file=$2 ;;
         --merged) merged=$2 ;;
+        --notes) notes=$2 ;;
         --contract) contract_version=$2 ;;
         --build-file) build_file=$2 ;;
         --build-entry) build_entry=$2 ;;
@@ -93,7 +95,7 @@ index)
     parse_error='{"file":"src/views.rs","code":"parse-error"}'
     case "$mode" in
         malformed-calls) calls='"calls":false' ;;
-        failing-calls) builds='[{"id":"dev"}]'; calls='"calls":{"status":"failed","diagnostics":[{"code":"probe-calls-error","message":"the calls probe reported a failure"}]}' ;;
+        failing-calls) builds='[{"id":"dev"}]'; calls='"calls":{"status":"failed","diagnostics":[{"code":"probe-calls-error","message":"the calls probe reported a failure"},{"code":"probe-calls-later"}]}' ;;
         no-calls-status) builds='[{"id":"dev"}]'; syntax=${syntax%,}; calls='' ;;
         duplicate-builds|merged-not-global-duplicate-builds) builds='[{"id":"dev"},{"id":"dev"}]' ;;
         duplicate-builds-failed-base)
@@ -147,6 +149,14 @@ index)
         build-no-status) build='' ;;
         build-malformed) build='"build":{"status":"ok","skipped":[{"file":"../escape","code":"bad"}]}' ;;
     esac
+    # Every entry that is `ok` notes something; the value only varies the messages.
+    if [ -n "$notes" ]; then
+        note() { printf '%s' "$1" | sed 's/"status":"ok"/"status":"ok","diagnostics":'"$2"'/'; }
+        base=$(note "$base" '[{"code":"note-a","message":"first '"$notes"'"},{"code":"note-b"},{"code":"note-a","message":"again '"$notes"'"}]')
+        syntax=$(note "$syntax" '[{"code":"syntax-note","message":"syntax '"$notes"'"}]')
+        calls=$(note "$calls" '[{"code":"calls-note","message":"calls '"$notes"'"}]')
+        build=$(note "$build" '[{"code":"build-note","message":"build '"$notes"'"}]')
+    fi
     entries="$base$syntax$calls"
     if [ -n "$build" ]; then
         case "$entries" in

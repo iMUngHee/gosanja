@@ -372,6 +372,148 @@ fn skipped_files_survive_in_order_only_on_retained_layers() {
     check(&cli("skip-invalid", &root, &first, &cache), 3);
 }
 
+fn noted(mode: &str, notes: &str, layers: Option<&str>, root: &Path, out: &Path) -> Output {
+    let mut cmd = binary();
+    cmd.args(["index", "--adapter"])
+        .arg(fixture().join("fake-adapter/adapter.sh"))
+        .arg("--root")
+        .arg(root)
+        .arg("--out")
+        .arg(out);
+    if let Some(layers) = layers {
+        cmd.args(["--layers", layers]);
+    }
+    configure(&mut cmd, mode, &out.parent().unwrap().join("cache"));
+    Command::env(&mut cmd, "GOSANJA_FAKE_NOTES", notes);
+    cmd.output().unwrap()
+}
+fn gap_rows(out: &Path, kind: &str) -> Vec<Value> {
+    fs::read_to_string(out.join("gaps.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .filter(|v| v["gap"] == kind)
+        .collect()
+}
+fn note(layer: &str, code: &str) -> Value {
+    json!({"gap":"layer-diagnostic","layer":layer,"scope":".","code":code,"src":format!("adapter:fake/{layer}")})
+}
+
+#[test]
+fn diagnostics_of_kept_layers_are_stored_by_code_without_their_messages() {
+    let temp = tempdir().unwrap();
+    let root = fixture().join("rust-basic");
+    let (one, two) = (temp.path().join("one"), temp.path().join("two"));
+    for (notes, out) in [("one", &one), ("two", &two)] {
+        let output = noted("good", notes, None, &root, out);
+        check(&output, 0);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for message in ["first", "again", "syntax", "calls", "build"] {
+            assert!(stderr.contains(&format!("{message} {notes}")), "{stderr}");
+        }
+        assert_eq!(
+            gap_rows(out, "layer-diagnostic"),
+            [
+                note("base", "note-a"),
+                note("base", "note-b"),
+                note("build", "build-note"),
+                note("calls", "calls-note"),
+                note("syntax", "syntax-note"),
+            ]
+        );
+        check(
+            &binary()
+                .arg("validate")
+                .arg(out)
+                .arg("--root")
+                .arg(&root)
+                .output()
+                .unwrap(),
+            0,
+        );
+    }
+    assert_eq!(listing(&one), listing(&two));
+}
+
+#[test]
+fn a_layer_that_is_not_kept_stores_no_diagnostic() {
+    let temp = tempdir().unwrap();
+    let root = fixture().join("rust-basic");
+    let out = temp.path().join("snapshot");
+    for (mode, layers, layer, state, detail, code) in [
+        (
+            "failing-calls",
+            None,
+            "calls",
+            "failed",
+            Some("reported-failed"),
+            Some("probe-calls-error"),
+        ),
+        (
+            "no-file",
+            None,
+            "syntax",
+            "failed",
+            Some("file-missing"),
+            None,
+        ),
+        (
+            "bad-row",
+            None,
+            "syntax",
+            "failed",
+            Some("row-invalid"),
+            None,
+        ),
+        (
+            "skip-extent",
+            None,
+            "syntax",
+            "failed",
+            Some("row-invalid"),
+            None,
+        ),
+        (
+            "good",
+            Some("base,calls"),
+            "syntax",
+            "not-requested",
+            None,
+            None,
+        ),
+    ] {
+        check(&noted(mode, "one", layers, &root, &out), 0);
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["scopes"][0]["layers"][layer], state, "{mode}");
+        let notes = gap_rows(&out, "layer-diagnostic");
+        assert!(notes.contains(&note("base", "note-a")), "{mode}: {notes:?}");
+        assert!(
+            notes.iter().all(|row| row["layer"] != layer),
+            "{mode}: {notes:?}"
+        );
+        let failed: Vec<Value> = gap_rows(&out, "failed-layer")
+            .into_iter()
+            .filter(|row| row["layer"] == layer)
+            .collect();
+        assert_eq!(failed.len(), usize::from(detail.is_some()), "{mode}");
+        for row in failed {
+            assert_eq!(row["detail"].as_str(), detail, "{mode}");
+            assert_eq!(row["code"].as_str(), code, "{mode}");
+        }
+        check(
+            &binary()
+                .arg("validate")
+                .arg(&out)
+                .arg("--root")
+                .arg(&root)
+                .output()
+                .unwrap(),
+            0,
+        );
+    }
+}
+
 #[test]
 fn unrequested_adapter_diagnostics_do_not_escape() {
     let temp = tempdir().unwrap();

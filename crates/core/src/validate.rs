@@ -422,6 +422,7 @@ pub(crate) fn checked(
     v.identities(&snap);
     v.relations(&snap, &lines);
     v.gaps(&snap, &lines);
+    v.layer_diagnostics(&snap);
     token_sites::check(&mut v, &snap);
     v.build(&snap, files, &lines);
     let entity_keys: BTreeSet<&str> = snap.entities.iter().map(|(_, e)| e.key.as_str()).collect();
@@ -934,6 +935,80 @@ impl Checks {
         }
     }
 
+    /// A `layer-diagnostic` gap against the one scope entry it names: made by the adapter in
+    /// its `src`, with the layer present, and written once for a scope, layer and code.
+    fn layer_diagnostics(&mut self, snap: &ReadSnapshot) {
+        let Some(manifest) = &snap.manifest else {
+            return;
+        };
+        let mut seen = BTreeMap::new();
+        for (line, g) in &snap.gaps {
+            let (GapKind::LayerDiagnostic, Some(layer), Some(path)) = (g.gap, g.layer, &g.scope)
+            else {
+                continue;
+            };
+            let first = *seen.entry((path, layer, &g.code)).or_insert(*line);
+            if first != *line {
+                self.diag(
+                    "gaps.jsonl",
+                    *line,
+                    "duplicate-row",
+                    format!("the layer diagnostic of line {first} again"),
+                );
+            }
+            let mut named = manifest.scopes.iter().filter(|s| s.path == *path);
+            let scope = match (named.next(), named.next()) {
+                (Some(scope), None) => scope,
+                (found, _) => {
+                    let (code, count) = match found {
+                        None => ("unknown-scope", "no"),
+                        Some(_) => ("ambiguous-scope", "more than one"),
+                    };
+                    self.diag(
+                        "gaps.jsonl",
+                        *line,
+                        code,
+                        format!("`scope` {path} names {count} scope of the manifest"),
+                    );
+                    continue;
+                }
+            };
+            let adapter = scope.adapter.as_ref().map(|a| a.name.as_str());
+            let reported_by = g
+                .src
+                .strip_prefix("adapter:")
+                .and_then(|rest| rest.split_once('/'))
+                .map(|(name, _)| name);
+            if adapter.is_none() || adapter != reported_by {
+                self.diag(
+                    "gaps.jsonl",
+                    *line,
+                    "diagnostic-of-another-adapter",
+                    format!("`src` {} is not the adapter of scope {path}", g.src),
+                );
+            }
+            let state = match layer {
+                Layer::Base => scope.layers.base,
+                Layer::Syntax => scope.layers.syntax,
+                Layer::Calls => scope.layers.calls,
+                Layer::Build => scope.layers.build,
+                Layer::Unknown => continue,
+            };
+            if state != LayerState::Present {
+                self.diag(
+                    "gaps.jsonl",
+                    *line,
+                    "diagnostic-outside-its-state",
+                    format!(
+                        "a diagnostic of layer `{}`, which is {} in scope {path}",
+                        write::enum_name(&layer),
+                        write::enum_name(&state)
+                    ),
+                );
+            }
+        }
+    }
+
     /// The facts of the build layer, per scope, as `spec/snapshot.md` ("Build facts in a valid
     /// snapshot") requires: every state a writer cannot emit is rejected.
     fn build(&mut self, snap: &ReadSnapshot, files: &SnapshotFiles, lines: &FileLines) {
@@ -1108,7 +1183,8 @@ impl Checks {
     fn build_gaps(&mut self, snap: &ReadSnapshot, view: &BuildView<'_>) {
         let mut outcome: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for (line, g) in &snap.gaps {
-            if g.layer != Some(Layer::Build) {
+            // A layer diagnostic names its scope itself and is checked with the other layers'.
+            if g.layer != Some(Layer::Build) || g.gap == GapKind::LayerDiagnostic {
                 continue;
             }
             let scope = match g.gap {

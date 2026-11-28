@@ -248,6 +248,23 @@ fn skipped_files(entry: &LayerResult, layer: Layer, src: &str) -> impl Iterator<
     })
 }
 
+/// One gap for each distinct code an adapter reported about a layer the engine keeps.
+fn layer_diagnostics(entry: &LayerResult, layer: Layer, src: &str) -> impl Iterator<Item = GapRow> {
+    let codes: std::collections::BTreeSet<_> = entry
+        .diagnostics
+        .iter()
+        .flatten()
+        .map(|diagnostic| &diagnostic.code)
+        .collect();
+    codes.into_iter().map(move |code| {
+        let mut gap = GapRow::new(GapKind::LayerDiagnostic, src);
+        gap.layer = Some(layer);
+        gap.scope = Some(crate::graph::SCOPE.to_owned());
+        gap.code = Some(code.clone());
+        gap
+    })
+}
+
 struct OptionalLayer<'a> {
     adapter: &'a str,
     acceptance: Acceptance,
@@ -305,6 +322,7 @@ impl OptionalLayer<'_> {
                             }
                             None => gaps.extend(skipped_files(entry, self.layer, &gap.src)),
                         }
+                        gaps.extend(layer_diagnostics(entry, self.layer, &gap.src));
                         gap.scope = None;
                         if skipped > 0 {
                             gap.gap = GapKind::UnknownValue;
@@ -546,12 +564,10 @@ impl Described {
             return Err(io::Error::other(reason).into());
         };
         let index = regular(&dir.path().join("index.scip"))?;
-        let mut gaps = skipped_files(
-            base,
-            Layer::Base,
-            &format!("adapter:{}/base", manifest.name),
-        )
-        .collect();
+        let src = format!("adapter:{}/base", manifest.name);
+        let mut gaps: Vec<_> = skipped_files(base, Layer::Base, &src)
+            .chain(layer_diagnostics(base, Layer::Base, &src))
+            .collect();
         let optional = read_optional(
             &manifest,
             acceptance,

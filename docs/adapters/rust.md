@@ -94,7 +94,11 @@ by having Cargo ask its compiler for a version. The analyser was checked on the 
 
 A failure wins over a diagnostic, and every diagnostic that holds is given, these and
 `targets-not-compiled` (see "A target that does not compile"). A line on
-stderr says each of them. On 1.85, 1.90 and 1.95 the standard library's own `cargo
+stderr says each of them, and the engine records each code of the `ok` layer in the snapshot
+as a `layer-diagnostic` gap of layer `base`, so a snapshot made without the standard
+library's sources says so itself. The build layer has one such code of its own,
+`target-kind-unknown`: Cargo reported a target of a kind the adapter does not know, and that
+target has no row. On 1.85, 1.90 and 1.95 the standard library's own `cargo
 metadata`, which the analyser runs to read its sources, was seen to download crates when
 they were not in Cargo's cache; on 1.99.1 it was not.
 The calls layer also needs the compiler that `cargo` runs and a linker on `PATH`, since it

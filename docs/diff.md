@@ -17,7 +17,7 @@ gosanja diff <old> <new> --out <dir>
 ```
 
 `<old>` and `<new>` are snapshot directories, as `gosanja index` writes them. Both must be of
-the engine's snapshot schema (0.6), each with exactly one scope, and each must pass
+the engine's snapshot schema (0.7), each with exactly one scope, and each must pass
 `gosanja validate`; the diff checks this itself, without the sources, before it writes
 anything.
 

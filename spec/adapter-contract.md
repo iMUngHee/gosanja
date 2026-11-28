@@ -132,8 +132,13 @@ A layer entry:
 
 `code` matches `^[a-z][a-z0-9-]{0,63}$` and names a kind of problem, for example
 `toolchain-missing`. `message` is free text for a human and may hold paths, process ids or
-timings. Only the first `code` of a failed layer is stored in the snapshot; a `message` never
-is, so two equivalent failures give identical snapshots.
+timings. Of a failed optional layer the first `code` is stored in the snapshot, on its
+`failed-layer` gap. Of a layer whose status is `ok` and which the engine keeps, every distinct
+`code` is stored, each as a `layer-diagnostic` gap; a layer that is missing, failed, discarded
+or not requested contributes none. A `message` never is stored, so two equivalent runs give
+identical snapshots. A code on an `ok` layer therefore becomes part of what a snapshot says:
+give one for a condition a reader of the snapshot should know of, keep it stable, and
+document what it means.
 
 `skipped` lets a layer succeed without hiding what it left out: a source file that does not
 parse, a file that is not valid text, or a file for which the layer reports some facts and had
@@ -238,6 +243,7 @@ A problem with the project is data, not a crash: the adapter reports a failed la
 | Optional layer requested but not named in the manifest | snapshot published; layer `absent`; `missing-layer` gap |
 | Optional layer `failed` | snapshot published; `failed-layer` gap, detail `reported-failed`, with the first diagnostic code |
 | Optional layer passed to the adapter but without an entry in `result.json` | snapshot published; `failed-layer` gap, detail `no-status` |
+| A layer `ok` and kept, with diagnostics | snapshot published; one `layer-diagnostic` gap for each distinct code |
 | Optional layer `ok` but its file is absent | snapshot published; `failed-layer` gap, detail `file-missing` |
 | Optional layer `ok` but a row fails its schema | the whole layer is discarded; `failed-layer` gap, detail `row-invalid` |
 

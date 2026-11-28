@@ -22,8 +22,8 @@ installed adapter, and writes a snapshot; it compares two snapshots and writes w
 between them. A Rust adapter gives the base graph, syntactic facts and compiler-backed call
 evidence: calls that a build of the project emitted and that a reference in the source on the
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
-and test evidence. A TypeScript adapter is planned. The snapshot and adapter contract are
-at version 0.5, and the diff is at 0.4.
+and test evidence. A TypeScript adapter is planned. The snapshot is at version 0.7, the
+adapter contract at 0.6 and the diff at 0.6.
 
 ## Try it
 

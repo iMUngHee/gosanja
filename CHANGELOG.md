@@ -158,6 +158,41 @@ patched in, and a path dependency kept out of the workspace, are unchanged. Noth
 in under `fixtures/` or `spec/examples/` changes. `docs/adapters/rust.md` has the rule under
 "Which files are the project's".
 
+### Snapshot schema 0.7
+
+This breaks readers: a 0.7 reader requires a 0.7 snapshot, and `gosanja validate` and
+`gosanja diff` refuse a 0.6 one. Index again with this engine.
+
+An adapter can report a layer as `ok` and still give diagnostics in `result.json`; the Rust
+adapter's base layer does with `toolchain-untested`, `sysroot-sources-missing` and
+`targets-not-compiled`. The engine printed them and stored nothing, so a snapshot made
+without the standard library's sources looked like any other. Each distinct code of a layer
+the engine keeps is now a row of `gaps.jsonl` of the new kind `layer-diagnostic`, with
+`layer`, `scope`, `code` and a `src` naming the adapter and the layer. The message is not
+stored. A layer that failed, was discarded or was not requested gives none; a failed layer's
+first code stays on its `failed-layer` gap.
+
+A reader of gaps should know that this kind holds every code an adapter gave, including
+warnings under which nothing is missing; the adapter's documentation says what a code means.
+`validate` refuses such a row whose `scope` does not name exactly one scope entry, whose
+entry was not made by the adapter in `src`, or whose layer is not `present` there.
+
+In the Rust API, `gosanja_schema::snapshot::GapKind` gains the variant `LayerDiagnostic`; an
+exhaustive `match` needs a new arm.
+
+### Diff schema 0.6
+
+A diff reads snapshot 0.7 inputs only and records `0.7` as each side's `schema`; a side's
+`gaps` counts `layer-diagnostic` rows like any other kind. A 0.6 reader refuses a 0.5 diff.
+The files are otherwise as in 0.5.
+
+### Adapter contract 0.6: codes of an `ok` layer are stored
+
+The contract's version and shapes do not change and an adapter has nothing to do. What
+changes is what becomes of a diagnostic on a layer whose status is `ok`: its code now
+appears in snapshots. An adapter author should give such a code only for a condition a
+reader of the snapshot should know of, keep the code stable, and document it.
+
 ### Adapter contract 0.6
 
 Declare 0.6 in both the adapter manifest and its result. Adapters can emit tagged import

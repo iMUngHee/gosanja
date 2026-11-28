@@ -1,4 +1,4 @@
-# Diff, schema 0.5
+# Diff, schema 0.6
 
 A row of a diff says that one snapshot holds a statement and the other does not. It never says
 that the code changed. A snapshot that observed less, because a file was skipped, an anchor did
@@ -7,7 +7,7 @@ say so; the diff shows the same absence a reader of the two snapshots would see.
 gives each side's gap counts per kind and its layer states, so that a reader can weigh a row.
 
 A diff is what `gosanja diff <old> <new>` writes: the differences between two snapshots of one
-project, schema 0.6 (see [snapshot.md](snapshot.md)). It is a directory of five files. The same
+project, schema 0.7 (see [snapshot.md](snapshot.md)). It is a directory of five files. The same
 two inputs always produce the same bytes.
 
 | File | Holds | Schema |
@@ -50,7 +50,7 @@ Each input is a snapshot directory. It is read under the reader rules of
 [README.md](README.md) and checked with the validator without sources. A snapshot of another
 schema version, one with no scope or several, or one with any diagnostic is refused before
 anything is written. That includes the snapshots kept frozen in `fixtures/diff-public`, which
-stay at schema 0.2, the schema they were measured at. A snapshot reader of 0.6 refuses them. Only
+stay at schema 0.2, the schema they were measured at. A snapshot reader of 0.7 refuses them. Only
 scratch copies whose `schema` is re-stamped are compared in the repository's tests.
 
 A diff reader of schema 0.3 refuses a diff written with schema 0.2.
@@ -99,7 +99,7 @@ An unpaired row never equals a row of the other side that has the same key text.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-diff"` | marks the directory as a diff; see Publication |
-| `schema` | version | diff schema version, `0.5` |
+| `schema` | version | diff schema version, `0.6` |
 | `tool` | `{name, version}` | the engine that wrote the diff |
 | `weights` | object | the weights and the threshold of candidates, below |
 | `old` | side | the old snapshot |
@@ -116,7 +116,7 @@ A side:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema` | version | the snapshot's `schema`, `0.6` |
+| `schema` | version | the snapshot's `schema`, `0.7` |
 | `project` | `{name}` | the snapshot's `project` |
 | `adapter` | `{name, version, contract}`, optional | the scope's `adapter`, absent when the snapshot's scope has none |
 | `layers` | `{base, syntax, calls, build}` | the scope's `layers` |

@@ -367,6 +367,10 @@ fn the_engine_publishes_the_project_with_the_target_that_does_not_compile() {
         serde_json::json!({"base": "present", "syntax": "present", "calls": "present", "build": "failed"})
     );
     let gaps = table(&snapshot, "gaps.jsonl");
+    assert!(
+        gaps.contains(&serde_json::json!({"gap": "layer-diagnostic", "layer": "base", "scope": ".", "code": "targets-not-compiled", "src": "adapter:rust/base"})),
+        "{gaps:?}"
+    );
     for code in ["check-failed", "test-unknown"] {
         assert!(
             gaps.iter().any(|gap| gap["code"] == code),

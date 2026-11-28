@@ -1,4 +1,4 @@
-# Snapshot, schema 0.6
+# Snapshot, schema 0.7
 
 A snapshot is what `gosanja index` writes: the facts established about one source tree at one
 moment. It is a directory of eight files. The same input always produces the same bytes.
@@ -12,7 +12,7 @@ moment. It is a directory of eight files. The same input always produces the sam
 | `relations.jsonl` | references, calls and implementation relations between rows | `relation.schema.json` |
 | `syntax.jsonl` | syntactic facts about entities | `syntax.schema.json` |
 | `targets.jsonl` | build targets and the entities that are their roots | `target.schema.json` |
-| `gaps.jsonl` | what could not be established | `gap.schema.json` |
+| `gaps.jsonl` | what could not be established, and what an adapter noted about a layer it completed | `gap.schema.json` |
 
 Every file is always present. The conventions for paths, ranges and versions are in
 [README.md](README.md). A snapshot holds no timestamp, no absolute path and no source text.
@@ -36,8 +36,8 @@ Every file is always present. The conventions for paths, ranges and versions are
   `syntax.jsonl`, `targets.jsonl` and `gaps.jsonl` has `src`, one of:
   - `scip:<tool name>`, taken from an index produced by that tool;
   - `adapter:<adapter name>/<layer>`, taken from an adapter's `syntax`, `calls` or `build` layer; a
-    `skipped-file` gap, which records what an adapter reported about one of its layers, may
-    also name `base`;
+    `skipped-file` or `layer-diagnostic` gap, which records what an adapter reported about
+    one of its layers, may also name `base`;
   - `core:<pass>`, derived by the engine. The passes are `containment`, `identity` and
     `reference-in-body`.
 
@@ -142,7 +142,7 @@ manager, package and version as what it contains and is qualified by the same ru
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-snapshot"` | marks the directory as a snapshot; see Publication |
-| `schema` | version | snapshot schema version, `0.6` |
+| `schema` | version | snapshot schema version, `0.7` |
 | `tool` | `{name, version}` | the engine that wrote the snapshot |
 | `project` | `{name}` | a display name; it carries no identity |
 | `scopes` | array | one entry per indexed scope, in path order |
@@ -482,7 +482,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `count` | integer, optional | how many items the gap stands for |
 | `keys` | array of keys, optional | rows the gap concerns, sorted |
 | `layer` | `base`, `syntax`, `calls` or `build`, optional | |
-| `scope` | path or `"."`, optional | the scope entry a build-layer outcome gap belongs to |
+| `scope` | path or `"."`, optional | the scope entry a build-layer outcome gap or a `layer-diagnostic` gap belongs to |
 | `target` | target key, optional | the target a gap concerns |
 | `anchor` | anchor, optional | as the adapter gave it |
 | `code` | string, optional | an adapter's diagnostic code |
@@ -509,12 +509,13 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `unresolved-root` | a target's root did not resolve to an entity | `layer`, `target`, and `anchor` in snapshot coordinates when the root kept one |
 | `unknown-file` | build facts, a build skip or syntax token facts named a file omitted from the base index | `layer`, `file`; one row per file and layer |
 | `ambiguous-impl` | impl member sites disagreed on the virtual source or a header kind had conflicting target evidence | `layer: "syntax"`, `file`, nonempty `range` of the block |
+| `layer-diagnostic` | an adapter reported a diagnostic about a layer whose state is `present` | `layer`, `scope`, `code`; one row per distinct code of a layer in a scope |
 
 The `src` of a gap names what the gap is about:
 
 | `src` | Gaps |
 | --- | --- |
-| `adapter:<name>/<layer>` | `missing-layer`, `failed-layer`, `unanchored`, `open-call`, `opaque-region`, `skipped-file`, `unknown-build-context`, `unknown-value`, `unresolved-root`, `unknown-file`, `ambiguous-impl`, and `position-out-of-range` for a side-car row |
+| `adapter:<name>/<layer>` | `missing-layer`, `failed-layer`, `unanchored`, `open-call`, `opaque-region`, `skipped-file`, `unknown-build-context`, `unknown-value`, `unresolved-root`, `unknown-file`, `ambiguous-impl`, `layer-diagnostic`, and `position-out-of-range` for a side-car row |
 | `scip:<tool>` | `undecodable-document`, `document-outside-root`, `source-unavailable`, and `position-out-of-range` for an occurrence |
 | `core:identity` | `symbol-collision` |
 | `core:reference-in-body` | `unattributed-references`, `overlapping-bodies` |
@@ -529,15 +530,29 @@ single gap: location (`document-outside-root`), availability (`source-unavailabl
 A `skipped-file` gap has `file`, `layer`, `code` and `src`, and none of `range`, `count`,
 `keys`, `anchor` and `detail`. The file need not be listed in `files.jsonl`: the engine records
 what the adapter reported and does not open the file. The layer named in `src` is the field
-`layer`, and it may be `base`: this is the only row whose provenance names the base layer of
-an adapter. Every other `adapter:` provenance names `syntax`, `calls` or `build`.
+`layer`, and it may be `base`.
+
+A `layer-diagnostic` gap has `layer`, `scope`, `code` and `src`, and none of `file`, `range`,
+`count`, `keys`, `target`, `anchor` and `detail`. It records a code the adapter gave in
+`result.json` for a layer it completed and the engine kept, as
+[adapter-contract.md](adapter-contract.md#resultjson) says; the message that came with the
+code is not stored. The engine stores every such code and does not judge it: some say that
+facts are absent, such as references the indexer could not resolve under the condition the
+code names, and some are warnings under which nothing is missing. What a code means is for
+the adapter's documentation to say, and a count of this kind counts both. The row belongs to
+the one scope entry its `scope` names; that entry has an `adapter` whose `name` is the one in
+`src`, and its state for the row's `layer` is `present`. The layer named in `src` is the
+field `layer`, and it may be `base`.
+
+These two are the only rows whose provenance names the base layer of an adapter. Every other
+`adapter:` provenance names `syntax`, `calls` or `build`.
 
 ## Build facts in a valid snapshot
 
 A snapshot holds only states the engine can write. A validator checks, per scope:
 
-- **Association.** A `targets.jsonl` row belongs to its `scope`; a `missing-layer` or
-  `failed-layer` gap of layer `build` to its `scope`; an `unresolved-root` gap to its target's
+- **Association.** A `targets.jsonl` row belongs to its `scope`; a `missing-layer`,
+  `failed-layer` or `layer-diagnostic` gap of layer `build` to its `scope`; an `unresolved-root` gap to its target's
   scope; a `files.jsonl` row and a `skipped-file` or `unknown-file` gap of layer `build` to the
   deepest scope whose `path` contains its file.
 - **Layer state.** Where `build` is not `present`, the scope has no target row, and no file row

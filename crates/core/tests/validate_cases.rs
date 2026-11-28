@@ -574,6 +574,103 @@ fn unknown_gap_layers_and_nested_outline_kinds_are_unknown_values() {
     }
 }
 
+/// The golden with its one scope replaced by `scopes` and `rows` as its gaps.
+fn noted(scopes: &[&str], rows: &[&str]) -> SnapshotFiles {
+    let files = appended(golden(), "gaps.jsonl", rows);
+    with(files, "manifest.json", |t| {
+        let (head, rest) = t.split_once(r#""scopes":["#).expect("scopes");
+        let (_, tail) = rest.split_once(r#"],"counts""#).expect("counts");
+        format!(r#"{head}"scopes":[{}],"counts"{tail}"#, scopes.join(","))
+            .replace(r#""gaps":0"#, &format!(r#""gaps":{}"#, rows.len()))
+    })
+}
+
+/// A scope entry made by adapter `name`, with the given states of base and syntax.
+fn scope_of(path: &str, name: Option<&str>, base: &str, syntax: &str) -> String {
+    let adapter = name.map_or_else(String::new, |name| {
+        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.6"}},"#)
+    });
+    format!(
+        r#"{{"path":"{path}",{adapter}"indexers":[],"layers":{{"base":"{base}","syntax":"{syntax}","calls":"not-requested","build":"not-requested"}},"builds":[]}}"#
+    )
+}
+
+fn diagnostic(scope: &str, layer: &str, code: &str) -> String {
+    format!(
+        r#"{{"gap":"layer-diagnostic","layer":"{layer}","scope":"{scope}","code":"{code}","src":"adapter:x/{layer}"}}"#
+    )
+}
+
+fn of_gaps(files: &SnapshotFiles) -> Vec<&'static str> {
+    check(files)
+        .into_iter()
+        .filter(|(file, _)| *file == "gaps.jsonl")
+        .map(|(_, code)| code)
+        .collect()
+}
+
+#[test]
+fn a_layer_diagnostic_belongs_to_one_scope_of_its_adapter_with_the_layer_present() {
+    let own = scope_of(".", Some("x"), "present", "present");
+    let base = diagnostic(".", "base", "note");
+    let syntax = diagnostic(".", "syntax", "note");
+    assert_eq!(check(&noted(&[&own], &[&base, &syntax])), []);
+
+    let elsewhere = diagnostic("other", "base", "note");
+    assert_eq!(of_gaps(&noted(&[&own], &[&elsewhere])), ["unknown-scope"]);
+    assert_eq!(
+        of_gaps(&noted(&[&own, &own], &[&base])),
+        ["ambiguous-scope"]
+    );
+    for stranger in [None, Some("y")] {
+        let scope = scope_of(".", stranger, "present", "present");
+        assert_eq!(
+            of_gaps(&noted(&[&scope], &[&base])),
+            ["diagnostic-of-another-adapter"],
+            "{stranger:?}"
+        );
+    }
+    for (layer, scope) in [
+        ("base", scope_of(".", Some("x"), "failed", "present")),
+        ("syntax", scope_of(".", Some("x"), "present", "failed")),
+        ("syntax", scope_of(".", Some("x"), "present", "absent")),
+        (
+            "syntax",
+            scope_of(".", Some("x"), "present", "not-requested"),
+        ),
+        ("calls", own.clone()),
+        ("build", own.clone()),
+    ] {
+        let row = diagnostic(".", layer, "note");
+        assert!(
+            of_gaps(&noted(&[&scope], &[&row])).contains(&"diagnostic-outside-its-state"),
+            "{layer} in {scope}"
+        );
+    }
+}
+
+#[test]
+fn a_layer_diagnostic_is_one_row_for_each_scope_layer_and_code() {
+    let dot = scope_of(".", Some("x"), "present", "present");
+    let sub = scope_of("sub", Some("x"), "present", "not-requested");
+    let base = diagnostic(".", "base", "note");
+    assert_eq!(of_gaps(&noted(&[&dot], &[&base, &base])), ["duplicate-row"]);
+    let other_code = diagnostic(".", "base", "other");
+    let other_scope = diagnostic("sub", "base", "note");
+    assert_eq!(
+        of_gaps(&noted(&[&dot, &sub], &[&base, &other_code, &other_scope])),
+        Vec::<&str>::new()
+    );
+    // The scope a row names decides the state it is held to.
+    let here = diagnostic(".", "syntax", "note");
+    let there = diagnostic("sub", "syntax", "note");
+    assert_eq!(of_gaps(&noted(&[&dot, &sub], &[&here])), Vec::<&str>::new());
+    assert_eq!(
+        of_gaps(&noted(&[&dot, &sub], &[&there])),
+        ["diagnostic-outside-its-state"]
+    );
+}
+
 #[test]
 fn a_newer_gap_kind_may_name_the_base_layer() {
     let gap = r#"{"gap":"future","file":"a.rs","layer":"base","src":"adapter:x/base"}"#;

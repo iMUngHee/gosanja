@@ -669,7 +669,13 @@ fn gap_of_every_kind() -> Vec<GapRow> {
             ..GapRow::new(GapKind::UnknownValue, "adapter:fake/calls")
         },
         skipped_file("base"),
+        layer_diagnostic("base"),
     ]
+}
+
+fn layer_diagnostic(layer: &str) -> GapRow {
+    serde_json::from_value(json!({"gap": "layer-diagnostic", "layer": layer, "scope": ".", "code": "sources-missing", "src": format!("adapter:fake/{layer}")}))
+        .expect("a layer-diagnostic gap")
 }
 
 fn skipped_file(layer: &str) -> GapRow {
@@ -688,12 +694,16 @@ fn every_gap_kind_passes_its_schema() {
 #[test]
 fn the_interfaces_are_at_their_current_versions() {
     assert_eq!(CONTRACT_VERSION.to_string(), "0.6");
-    assert_eq!(SCHEMA_VERSION.to_string(), "0.6");
+    assert_eq!(SCHEMA_VERSION.to_string(), "0.7");
     assert_eq!(
         gosanja_schema::diff::SCHEMA_VERSION.to_string(),
         DIFF_SCHEMA
     );
     assert_eq!(to_value(&GapKind::SkippedFile), json!("skipped-file"));
+    assert_eq!(
+        to_value(&GapKind::LayerDiagnostic),
+        json!("layer-diagnostic")
+    );
     assert_eq!(to_value(&LayerState::NotRequested), json!("not-requested"));
 }
 
@@ -1045,7 +1055,45 @@ fn a_skipped_file_gap_has_exactly_its_fields() {
 }
 
 #[test]
-fn only_a_skipped_file_gap_names_the_base_layer() {
+fn a_layer_diagnostic_gap_has_exactly_its_fields() {
+    let schemas = Schemas::load();
+    let layers = ["base", "syntax", "calls", "build"];
+    for layer in layers {
+        let gap = to_value(&layer_diagnostic(layer));
+        schemas.assert_valid("gap", &gap);
+        for (field, value) in [
+            ("file", json!("src/a.rs")),
+            ("range", json!([0, 0, 0, 1])),
+            ("count", json!(1)),
+            ("keys", json!(["cargo:demo:a/f()."])),
+            ("target", json!("cargo:demo:lib:demo")),
+            ("anchor", json!({"file": "a.rs", "line": 0, "col": 0})),
+            ("detail", json!("reported-failed")),
+        ] {
+            let mut forbidden = gap.clone();
+            forbidden[field] = value;
+            schemas.assert_invalid("gap", &forbidden);
+        }
+        for field in ["layer", "scope", "code"] {
+            let mut missing = gap.clone();
+            missing.as_object_mut().expect("an object").remove(field);
+            schemas.assert_invalid("gap", &missing);
+        }
+        for other in layers.into_iter().filter(|o| *o != layer) {
+            let mut disagreeing = gap.clone();
+            disagreeing["layer"] = json!(other);
+            schemas.assert_invalid("gap", &disagreeing);
+        }
+        for src in ["core:identity", "scip:rust-analyzer"] {
+            let mut derived = gap.clone();
+            derived["src"] = json!(src);
+            schemas.assert_invalid("gap", &derived);
+        }
+    }
+}
+
+#[test]
+fn only_what_an_adapter_reported_about_a_layer_names_the_base_layer() {
     let schemas = Schemas::load();
     for gap in gap_of_every_kind() {
         let mut row = to_value(&gap);
@@ -1054,7 +1102,7 @@ fn only_a_skipped_file_gap_names_the_base_layer() {
         if row.get("layer").is_some() {
             row["layer"] = json!("base");
         }
-        if kind == json!("skipped-file") {
+        if kind == json!("skipped-file") || kind == json!("layer-diagnostic") {
             schemas.assert_valid("gap", &row);
         } else {
             schemas.assert_invalid("gap", &row);
@@ -1089,16 +1137,16 @@ fn only_a_call_node_names_a_callee_and_it_may_omit_it() {
 
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
-const DIFF_SCHEMA: &str = "0.5";
+const DIFF_SCHEMA: &str = "0.6";
 
 #[test]
-fn diff_schema_version_accepts_0_5_and_refuses_0_4() {
+fn diff_schema_version_accepts_0_6_and_refuses_0_5() {
     use gosanja_schema::diff::SCHEMA_VERSION as DIFF_VERSION;
     let path = repository().join("spec/examples/diff-basic/manifest.json");
     let current: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(current["schema"], "0.5");
-    assert_eq!(current["old"]["schema"], "0.6");
-    assert_eq!(current["new"]["schema"], "0.6");
+    assert_eq!(current["schema"], "0.6");
+    assert_eq!(current["old"]["schema"], "0.7");
+    assert_eq!(current["new"]["schema"], "0.7");
     let writer = |manifest: &Value| {
         manifest["schema"]
             .as_str()
@@ -1111,7 +1159,7 @@ fn diff_schema_version_accepts_0_5_and_refuses_0_4() {
         Ok(compat::Acceptance::Full)
     );
     let mut previous = current;
-    previous["schema"] = json!("0.4");
+    previous["schema"] = json!("0.5");
     let writer = writer(&previous);
     assert_eq!(
         compat::accept(DIFF_VERSION, writer),

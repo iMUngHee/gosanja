@@ -22,7 +22,8 @@
         "skipped-file",
         "unresolved-root",
         "unknown-file",
-        "ambiguous-impl"
+        "ambiguous-impl",
+        "layer-diagnostic"
       ]
     },
     "file": {
@@ -521,6 +522,37 @@
       "if": {
         "properties": {
           "gap": {
+            "const": "layer-diagnostic"
+          }
+        },
+        "required": [
+          "gap"
+        ]
+      },
+      "then": {
+        "required": [
+          "layer",
+          "scope",
+          "code"
+        ],
+        "properties": {
+          "file": false,
+          "range": false,
+          "count": false,
+          "keys": false,
+          "target": false,
+          "anchor": false,
+          "detail": false,
+          "src": {
+            "pattern": "^adapter:[a-z0-9-]+/(?:base|syntax|calls|build)$"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gap": {
             "const": "unresolved-root"
           }
         },
@@ -615,7 +647,10 @@
       "then": {
         "properties": {
           "gap": {
-            "const": "skipped-file"
+            "enum": [
+              "skipped-file",
+              "layer-diagnostic"
+            ]
           },
           "layer": {
             "const": "base"

@@ -196,13 +196,86 @@ fn a_snapshot_compared_with_itself_gives_five_files_and_no_row() {
 #[test]
 fn another_schema_version_is_refused_before_anything_is_written() {
     let input = edited("version", "manifest.json", |m| {
-        m.replace(r#""schema":"0.6""#, r#""schema":"0.1""#)
+        m.replace(r#""schema":"0.7""#, r#""schema":"0.1""#)
     });
     for (a, b) in [(&input, &new()), (&old(), &input)] {
         let out = scratch("refused");
         let output = gosanja(&[&"diff", a, b, &"--out", &out]);
         assert_refused(&output, "another schema");
         assert!(!out.exists(), "nothing is written");
+    }
+}
+
+#[test]
+fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
+    let out = scratch("current");
+    let output = gosanja(&[&"diff", &old(), &new(), &"--out", &out]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let input = edited("previous", "manifest.json", |m| {
+        m.replace(r#""schema":"0.7""#, r#""schema":"0.6""#)
+    });
+    for (a, b) in [(&input, &new()), (&old(), &input)] {
+        let out = scratch("refused-previous");
+        let output = gosanja(&[&"diff", a, b, &"--out", &out]);
+        assert_refused(&output, "the previous schema");
+        assert!(
+            stderr(&output).contains("unsupported snapshot schema 0.6"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!out.exists(), "nothing is written");
+    }
+    let output = gosanja(&[&"validate", &input]);
+    assert_refused(&output, "the previous schema");
+    assert!(
+        stderr(&output).contains("written with version 0.6, this reader implements 0.7"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// A snapshot of the basic Rust fixture made through the fake adapter, whose layers each
+/// report a diagnostic.
+#[cfg(unix)]
+fn noted_snapshot(name: &str, layers: &str) -> PathBuf {
+    let home = scratch(&format!("{name}-home"));
+    fs::create_dir_all(&home).expect("mkdir");
+    let out = scratch(name);
+    let output = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+        .args(["index", "--adapter"])
+        .arg(repo("fixtures/fake-adapter/adapter.sh"))
+        .arg("--root")
+        .arg(repo("fixtures/rust-basic"))
+        .arg("--out")
+        .arg(&out)
+        .args(["--layers", layers])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("GOSANJA_FAKE_NOTES", "one")
+        .output()
+        .expect("runs");
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn a_diff_counts_the_layer_diagnostics_of_each_side() {
+    let (old, new) = (
+        noted_snapshot("noted-old", "base"),
+        noted_snapshot("noted-new", "base,syntax"),
+    );
+    let out = scratch("noted-diff");
+    let output = gosanja(&[&"diff", &old, &new, &"--out", &out]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("manifest.json")).expect("read")).expect("JSON");
+    assert_eq!(manifest["schema"], "0.6");
+    for (side, count) in [("old", 2), ("new", 3)] {
+        assert_eq!(manifest[side]["schema"], "0.7", "{side}");
+        assert_eq!(manifest[side]["gaps"]["layer-diagnostic"], count, "{side}");
     }
 }
 
@@ -457,7 +530,7 @@ fn another_schema_version_is_refused_whatever_its_tables_hold() {
         ),
     ] {
         let input = edited(name, "manifest.json", |m| {
-            m.replace(r#""schema":"0.6""#, r#""schema":"9.9""#)
+            m.replace(r#""schema":"0.7""#, r#""schema":"9.9""#)
         });
         damage(&input);
         for (a, b) in [(&input, &new()), (&old(), &input)] {
@@ -502,7 +575,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_refused(&result, side);
         let message = stderr(&result);
         assert!(
-            message.contains("written with version 0.2, this reader implements 0.6"),
+            message.contains("written with version 0.2, this reader implements 0.7"),
             "{side}: {message}"
         );
     }
@@ -518,17 +591,12 @@ fn a_diff_of_the_previous_schema_at_the_output_is_replaced() {
     copy(&repo("fixtures/diff-basic/expected"), &out);
     let manifest = out.join("manifest.json");
     let text = fs::read_to_string(&manifest).expect("read");
-    // A diff written before this schema: diff 0.4 over snapshot 0.5 sides from contract 0.5.
+    // A diff written before this schema: diff 0.5 over snapshot 0.6 sides.
     let previous = text
-        .replacen(r#""schema":"0.5""#, r#""schema":"0.4""#, 1)
-        .replace(r#""schema":"0.6""#, r#""schema":"0.5""#)
-        .replace(r#""contract":"0.6""#, r#""contract":"0.5""#);
-    for stamp in [
-        r#""schema":"0.4""#,
-        r#""schema":"0.5""#,
-        r#""contract":"0.5""#,
-    ] {
-        let expected = if stamp.contains("0.4") { 1 } else { 2 };
+        .replacen(r#""schema":"0.6""#, r#""schema":"0.5""#, 1)
+        .replace(r#""schema":"0.7""#, r#""schema":"0.6""#);
+    for stamp in [r#""schema":"0.5""#, r#""schema":"0.6""#] {
+        let expected = if stamp.contains("0.5") { 1 } else { 2 };
         assert_eq!(previous.matches(stamp).count(), expected, "{stamp}");
     }
     fs::write(&manifest, previous).expect("write");
