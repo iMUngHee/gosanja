@@ -685,3 +685,33 @@ The 22 left over were read one by one and are two consequences. Fourteen are the
 - Only the inputs' own sources were searched for `miri`; a dependency's item under such a cfg that project code refers to would change a snapshot too, and none did here.
 - The snapshot rows were not attributed one by one; the occurrences they are built from were.
 - A `miri` given to the compiler through `build.rustflags` was tried only in the adapter's own test.
+
+## A run under a cgroup memory limit
+
+Local trial on 2026-11-29 on the host of the sections above (Linux 7.2.15, systemd 262, cgroup v2), for the third request of https://github.com/iMUngHee/gosanja/issues/10, a run that fails clearly where it would swap. `gosanja` and the adapter were built `--release` from the tree that became `fccbb01`, with the adapter's own analyser, `rust-analyzer 0.0.358+gosanja.2`. Each run was a transient user unit:
+
+```sh
+systemd-run --user --wait --collect --pipe --same-dir \
+    -E PATH -E HOME -E GOSANJA_ADAPTER_PATH="$BIN" -p CPUAffinity=12-15 \
+    -p MemoryMax=5G -p MemorySwapMax=0 -p OOMPolicy=kill -p RuntimeMaxSec=3600s \
+    -- "$BIN/gosanja" index --root "$ROOT" --out "$OUT"
+```
+
+| Input | Limits (only these) | CPUs | Outcome as `systemd-run` printed it | Published |
+| --- | --- | --- | --- | --- |
+| `fixtures/rust-calls` | `MemoryMax=300M`, `MemorySwapMax=0`, `OOMPolicy=kill` | 16 | exit 1; `Finished with result: oom-kill`; `Main processes terminated with: code=killed, status=9/KILL`; `Service runtime: 2.675s`; `Memory peak: 300M (swap: 0B)` | nothing |
+| `fixtures/rust-calls` | `RuntimeMaxSec=3s` | 16 | exit 1; `Finished with result: timeout`; `Main processes terminated with: code=killed, status=15/TERM`; `Service runtime: 3.068s`; `Memory peak: 506.7M (swap: 0B)` | nothing |
+| `fixtures/rust-calls` | `MemoryMax=4G`, `MemorySwapMax=0`, `OOMPolicy=kill`, `RuntimeMaxSec=600s` | 16 | exit 0; `Finished with result: success`; `Service runtime: 5.260s`; `Memory peak: 523.7M (swap: 0B)` | the snapshot, 8 files |
+| private workspace P | as in the command above | 4 | exit 0; `Finished with result: success`; `Service runtime: 6min 55.311s`; `Memory peak: 5G (swap: 0B)` | the snapshot |
+| typst v0.15.1 | as in the command above | 4 | exit 0; `Finished with result: success`; `Service runtime: 12min 54.414s`; `Memory peak: 5G (swap: 0B)` | the snapshot |
+
+The three small runs were started as `taskset -c 12-15 systemd-run …` without `CPUAffinity`, and so were a first run of P and of typst. `taskset` binds the `systemd-run` program and not the unit, which the user's service manager starts: `taskset -c 12-15 systemd-run --user --wait --pipe -- nproc` printed 16, and `systemd-run --user --wait --pipe -p CPUAffinity=12-15 -- nproc` printed 4. Those first runs of P and typst, on 16 CPUs under the same limits, also succeeded, in 6 min 24 s and 8 min 25 s.
+
+The peak is the kernel's count for the unit and includes file cache, which the kernel gives back under the limit: P and typst reached the limit and finished. `-E NAME` without a value passed the caller's variable (`-E PROBE -- sh -c 'echo $PROBE'` printed its value). Each stopped run left two directories: its scratch directory, `.tmp…` under `~/.cache/gosanja`, and an empty `.tmp…` beside `--out`.
+
+### Known gaps
+
+- One run of each; other work ran on the host's other CPUs, so the times say only that the runs ended.
+- The smallest limit under which P or typst still finishes was not looked for.
+- Not tried: a host without a systemd user session, cgroup v1, a container, macOS, Windows, and a limit set through `MemoryHigh`.
+- A run stopped between the engine's two renames of a snapshot was not provoked.

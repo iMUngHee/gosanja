@@ -110,6 +110,14 @@ for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPU
 binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
 seven inputs under "rust-analyzer as libraries inside the adapter".
 
+### Limiting a run
+
+No interface changes. `docs/adapters.md` has a section, "Limiting a run's memory and time",
+with a tested way to stop a run that would take a host into swap or run without end: the
+run is started as a transient systemd unit with a memory limit, no swap and a deadline, the
+kernel stops every process of it, and `systemd-run` says which limit ended it
+(https://github.com/iMUngHee/gosanja/issues/10). The engine itself still has no limit.
+
 ### Rust adapter: code is no longer indexed as if built under Miri
 
 This changes neither interface. The adapter's analyser set the cfg `miri` on every crate,

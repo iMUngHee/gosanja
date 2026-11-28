@@ -160,6 +160,70 @@ A 0.6 engine requires `0.6` in the manifest and in `result.json`. In the syntax 
 an adapter can write tagged import and impl rows containing token ranges. An adapter
 without those facts can keep writing the existing definition and test rows.
 
+## Limiting a run's memory and time
+
+The engine has no limit of its own. A run is stopped by the operating system, which can
+bound a whole group of processes exactly where the engine could only sample them. On Linux
+with systemd and a user session, start the run as a transient unit:
+
+```sh
+systemd-run --user --wait --collect --pipe --same-dir -E PATH -E HOME \
+    -p MemoryMax=5G -p MemorySwapMax=0 -p OOMPolicy=kill -p RuntimeMaxSec=3600 \
+    -p CPUAffinity=0-3 \
+    -- gosanja index --root "$ROOT" --out "$OUT"
+```
+
+`MemoryMax` is the kernel's hard limit on everything the unit's processes hold, the
+adapter and the tools it starts included; `MemorySwapMax=0` keeps the unit from swapping
+instead of failing, which is what makes an oversized run end quickly; `OOMPolicy=kill` ends
+the whole unit when the limit kills one process; `RuntimeMaxSec` ends it at a deadline.
+`MemoryHigh` is not a substitute: it slows the unit down inside its limit and does not stop
+it. `CPUAffinity` is there only to hold the run to some of the host's CPUs: the unit is
+started by the user's service manager, so `taskset` or `nice` in front of `systemd-run` do
+not reach it. For the same reason the unit has the manager's environment and not the
+shell's: `-E NAME` passes one variable of the shell, and `GOSANJA_ADAPTER_PATH`,
+`XDG_CACHE_HOME`, `CARGO_HOME`, `RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` each need it when the
+run depends on them.
+
+What a stopped run looks like: `systemd-run` exits with 1 for either cause, so the exit
+status does not tell them apart; read the line it prints. With systemd 262, among other
+lines:
+
+```text
+Finished with result: oom-kill
+Main processes terminated with: code=killed, status=9/KILL
+Memory peak: 300M (swap: 0B)
+```
+
+```text
+Finished with result: timeout
+Main processes terminated with: code=killed, status=15/TERM
+```
+
+A run that stays inside its limits ends with `Finished with result: success` and its own
+exit status. The memory peak the unit reports is the kernel's count for the unit, file
+cache included, so a run can show a peak equal to its limit and still succeed.
+
+A stopped run has published nothing: a snapshot already at `--out` is as it was, because
+the engine replaces it only at the end, by two renames. A run killed in the instant
+between them leaves `--out` missing and the previous snapshot in a directory `.tmp…/previous`
+beside it. A stopped run leaves two directories behind, which can be removed when no run is
+in progress: its scratch directory, named `.tmp…`, under `gosanja` in the user's cache
+directory (`$XDG_CACHE_HOME` or `~/.cache`), and an empty `.tmp…` beside `--out`.
+
+Choosing the limit. For the Rust adapter the largest processes of a run are measured in
+[the research record](research/rust-adapter-measurements.md): on a workspace of 388
+packages the analyser held 2,488 MiB and the largest compiler of the calls build
+2,660 MiB, one after the other. With `MemoryMax=5G`, no swap and 4 CPUs, that workspace and
+typst v0.15.1 both ran to the end. More CPUs mean more compilers at once and more memory.
+The limit has to leave the rest of the host its memory.
+
+Where this does not apply: without systemd or without a user session (`systemd-run --user`
+fails to connect), use what manages the host's control groups instead, a system unit or the
+memory and time limits of the container or CI job; on a host with cgroup v1, on macOS and on
+Windows this recipe was not tried. `timeout` from coreutils alone stops the engine and not
+necessarily the tools the adapter started.
+
 ## Trying it without a real adapter
 
 The repository has a fake adapter for its tests, a shell script that serves the checked-in
@@ -203,6 +267,8 @@ with `--adapter demo`.
 - One project root is indexed by one adapter. A root that several adapters recognise needs
   `--adapter`.
 - The engine does not check the version of a required tool.
+- The engine does not limit a run's memory or time and does not clean up the scratch
+  directory of a run that was killed; see "Limiting a run's memory and time".
 
 ## Writing an adapter
 

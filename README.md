@@ -68,7 +68,7 @@ says how to read it.
 | [docs/diff.md](docs/diff.md) | Comparing two snapshots: the command, what a row claims, candidates |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Rules for changing the code |
 | [docs/research/](docs/research/README.md) | The papers, tools and measurements behind the design |
-| [docs/adapters.md](docs/adapters.md) | How the engine finds and chooses installed adapters |
+| [docs/adapters.md](docs/adapters.md) | How the engine finds and chooses installed adapters, and how to limit a run's memory and time |
 | [docs/adapters/rust.md](docs/adapters/rust.md) | The Rust adapter: what it needs, builds, reports and cannot see |
 | [docs/adapters/go.md](docs/adapters/go.md) | The Go adapter: what it does to a module, needs, reports and cannot see |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, including writing an adapter |
