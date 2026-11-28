@@ -635,3 +635,53 @@ A procedural macro that returns its input around a function calling a helper was
 - The build cost and gate times are single runs.
 - `scripts/check-live.sh` could not run whole on this host, which has scip-go 0.2.9 where the script requires 0.2.10; its Rust tests ran by themselves.
 - Nothing was measured under a memory limit or on a host with less memory.
+
+## The analyser without the cfg `miri`
+
+Local measurement on 2026-11-29 on the host of the two sections above, for the change that stops the adapter's analyser from setting `miri` on every crate. rust-analyzer's `scip` command sets `miri` and `debug_assertions` as global cfg overrides, the default of its setting `cargo.cfgs` (https://github.com/rust-lang/rust-analyzer/blob/2ad81e72b7e978cb800dffe1bcce5c9f98032acf/crates/rust-analyzer/src/config.rs, `cargo_cfgs`); the compiler sets no `miri` in any build the adapter observes. The analyser is the adapter's own, `rust-analyzer 0.0.358+gosanja.2`, in both builds. Two builds of `gosanja` and the adapter, `cargo build --release`: before, `af95c10`; after, the same tree with the override reduced to `debug_assertions`. The seven inputs are those of the section above, at the same commits, with the same toolchains.
+
+Why `debug_assertions` stays: the library asks the compiler for its cfgs with `-O` (https://github.com/rust-lang/rust-analyzer/blob/2ad81e72b7e978cb800dffe1bcce5c9f98032acf/crates/project-model/src/toolchain_info/rustc_cfg.rs), and with rustc 1.99.1
+
+```sh
+rustc --print cfg --target x86_64-unknown-linux-gnu | grep -c '^debug_assertions$'      # 1
+rustc --print cfg -O --target x86_64-unknown-linux-gnu | grep -c '^debug_assertions$'   # 0
+```
+
+while the dev profile the adapter's builds use sets it.
+
+### Snapshot rows
+
+Each build ran `gosanja index --root "$ROOT" --out "$OUT"` (every layer) twice on every input, and `gosanja validate "$OUT" --root "$ROOT"` passed on all 28 snapshots. Snapshots were compared as in the section above: each of the seven tables as a set of lines, and the manifests field by field without the tool and indexer versions. The two runs of each build agreed in every row and manifest field on every input. Before against after:
+
+| Input | Differing rows |
+| --- | --- |
+| this repository, serde, ripgrep, clap, typst, P | 0 |
+| tokio | files 0 against 3; entities 35 against 464; externals 10 against 78; relations 934 against 5,622; gaps 305 against 582; syntax 29 against 270 |
+
+tokio's manifest counts went from 20,073 to 20,502 entities, 66,665 to 71,353 relations, 699 to 702 files and 70,744 to 72,613 `dropped_local_references`. The three files that gain rows are `tokio/src/loom/std/parking_lot.rs` (its `mod` is under `all(feature = "parking_lot", not(miri))`), `tokio/src/runtime/tests/task_combinations.rs` (under `not(miri)`) and `tokio/tests/support/signal.rs` (declared only by test files that are under `#![cfg(not(miri))]`). The module `runtime/tests/task`, which exists only under `#[cfg(miri)]`, is no longer referred to: its external row and the relation to it are gone.
+
+serde has one such cfg, `#[cfg_attr(miri, ignore)]` on a test, which changes whether the test runs and nothing the analyser records; it has no differing row.
+
+### Every difference traced
+
+A tool outside the repository parsed the inputs' sources with `syn` 2.0.119 and listed every region under a `cfg` or `cfg_attr` whose predicate names `miri` and whose value differs between `miri` set and unset, the other atoms being those `rustc --print cfg` prints for the host plus `debug_assertions`, with features and `test` unknown; a gated `mod name;` also gives the module's files. It read macro bodies that parse as items. tokio has such regions in 81 files; serde has the one named above; this repository at `fed22d8`, ripgrep, clap, typst and P have none.
+
+The two builds' base-layer indexes of tokio (`gosanja-adapter-rust index --root "$ROOT" --out "$OUT" --layers base`) were then compared occurrence by occurrence, local symbols apart: 174,985 before, 180,462 after; 595 only before and 6,072 only after. Each was attributed by the first rule that holds:
+
+| Rule | Only before | Only after |
+| --- | --- | --- |
+| the occurrence lies in such a region | 62 | 5,460 |
+| its symbol is defined in such a region | 0 | 594 |
+| at the same place the other index names a symbol defined in such a region | 529 | 0 |
+| none of the three | 4 | 18 |
+
+The 22 left over were read one by one and are two consequences. Fourteen are the whole of `tokio/tests/support/signal.rs`: the tool gives a module's files only for a gated `mod` item, and this module is declared, ungated, inside ten test files that are gated as wholes. Eight are four calls of `timed_out()` on the result of a condition variable's wait, in `loom/std/barrier.rs`, `runtime/blocking/pool.rs`, `runtime/blocking/sharded.rs` and `runtime/scheduler/multi_thread/park.rs`: before, the method of `std`'s `WaitTimeoutResult`; after, that of `parking_lot`'s, because `loom::std::Condvar` is the wrapper in the gated `parking_lot` module once `miri` is unset. Both symbols are outside the project, so neither is defined in a region.
+
+### Known gaps
+
+- Only tokio among the seven inputs has code that the change touches.
+- The regions are found by a parser that does not expand macros; a predicate built by a macro is not seen. Nothing was left unexplained here.
+- The region tool and the occurrence comparison are not in the repository, so the 81 files and the table of rules cannot be reproduced from it.
+- Only the inputs' own sources were searched for `miri`; a dependency's item under such a cfg that project code refers to would change a snapshot too, and none did here.
+- The snapshot rows were not attributed one by one; the occurrences they are built from were.
+- A `miri` given to the compiler through `build.rustflags` was tried only in the adapter's own test.

@@ -103,7 +103,7 @@ const NATIVE: &[(&str, &str)] = &[
     ),
     (
         "src/lib.rs",
-        "pub fn made() -> String {\n    String::new()\n}\n#[cfg(test)]\nfn in_tests() {}\n#[cfg(miri)]\npub fn under_miri() {}\n",
+        "pub fn made() -> String {\n    String::new()\n}\n#[cfg(test)]\nfn in_tests() {}\n",
     ),
     (
         "tests/it.rs",
@@ -259,8 +259,8 @@ fn a_name_written_in_a_format_string_refers_to_its_definition() {
     );
 }
 
-/// The settings the analyser is loaded with, seen in what it indexes: every target, test
-/// configuration, and rust-analyzer's own `miri` and `debug_assertions`.
+/// The settings the analyser is loaded with, seen in what it indexes: every target and the
+/// test configuration.
 #[test]
 fn the_analyser_is_loaded_as_rust_analyzers_scip_command_loads_it() {
     let case = project(NATIVE);
@@ -273,12 +273,101 @@ fn the_analyser_is_loaded_as_rust_analyzers_scip_command_loads_it() {
         "tests/it.rs",
         "rust-analyzer cargo plain 0.1.0 made()."
     ));
-    for function in ["in_tests", "under_miri"] {
-        let symbol = format!("rust-analyzer cargo plain 0.1.0 {function}().");
-        assert!(defines(&index, "src/lib.rs", &symbol), "{function}");
-    }
+    assert!(defines(
+        &index,
+        "src/lib.rs",
+        "rust-analyzer cargo plain 0.1.0 in_tests()."
+    ));
     // The child had the one allocator arena the adapter gives it.
     assert!(log.contains("MALLOC_ARENA_MAX=1\n"), "{log}");
+}
+
+/// Functions under the two cfgs rust-analyzer's defaults set on every crate, and under their
+/// negations.
+const GATED: &str = "#[cfg(miri)]\npub fn under_miri() {}\n#[cfg(not(miri))]\npub fn without_miri() {}\n#[cfg(debug_assertions)]\npub fn asserting() {}\n#[cfg(not(debug_assertions))]\npub fn unasserting() {}\n";
+
+/// The path the base layer took, by the request the analyser's process was given.
+fn path_taken(case: &Case) -> &'static str {
+    let request: Value = serde_json::from_slice(
+        &fs::read(case.out.join("work/index-request.json")).expect("a request"),
+    )
+    .expect("JSON");
+    if request["unit"].is_string() {
+        "split"
+    } else if request["build_messages"].is_array() {
+        "replay"
+    } else {
+        "native"
+    }
+}
+
+/// Indexes `files` with [`GATED`] added to the library of `package` and says which of its
+/// functions are defined, after checking that the run took `path`.
+fn gated(files: &[(&str, &str)], package: &str, path: &str, more: &[(&str, &str)]) -> Vec<String> {
+    let library = files
+        .iter()
+        .find(|(file, _)| *file == "src/lib.rs")
+        .map(|(_, text)| format!("{text}{GATED}"))
+        .expect("a library");
+    let mut files: Vec<(&str, &str)> = files
+        .iter()
+        .filter(|(file, _)| *file != "src/lib.rs")
+        .copied()
+        .collect();
+    files.push(("src/lib.rs", &library));
+    files.extend_from_slice(more);
+    let case = project(&files);
+    let output = index(&case);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(base(&case)["status"], "ok", "{log}");
+    assert_eq!(path_taken(&case), path, "{log}");
+    let index = published(&case);
+    ["under_miri", "without_miri", "asserting", "unasserting"]
+        .into_iter()
+        .filter(|function| {
+            let symbol = format!("rust-analyzer cargo {package} 0.1.0 {function}().");
+            defines(&index, "src/lib.rs", &symbol)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What the compiler compiles in the builds the adapter observes: no `miri`, and the dev
+/// profile's `debug_assertions`.
+const COMPILED: [&str; 2] = ["without_miri", "asserting"];
+
+#[test]
+fn a_package_analysed_as_cargo_describes_it_is_not_taken_as_built_under_miri() {
+    assert_eq!(gated(NATIVE, "plain", "native", &[]), COMPILED);
+}
+
+#[test]
+fn a_replayed_build_is_not_taken_as_built_under_miri() {
+    assert_eq!(gated(REPLAY, "user", "replay", &[]), COMPILED);
+}
+
+#[test]
+fn a_build_in_several_configurations_is_not_taken_as_built_under_miri() {
+    assert_eq!(gated(SPLIT, "user", "split", &[]), COMPILED);
+}
+
+#[test]
+fn a_miri_the_compiler_was_given_is_kept() {
+    let flags = [(
+        ".cargo/config.toml",
+        "[build]\nrustflags = [\"--cfg\", \"miri\"]\n",
+    )];
+    for (files, package, path) in [
+        (NATIVE, "plain", "native"),
+        (REPLAY, "user", "replay"),
+        (SPLIT, "user", "split"),
+    ] {
+        assert_eq!(
+            gated(files, package, path, &flags),
+            ["under_miri", "asserting"],
+            "{path}"
+        );
+    }
 }
 
 /// A build script that adds a line to the file at the path written into it.
@@ -395,8 +484,9 @@ fn the_child_refuses_a_request_it_cannot_carry_out_and_writes_nothing() {
 }
 
 /// A split build whose dependency resolves one name two ways, by the features each build of
-/// it has; a module the member reaches through a linked directory; and a module only
-/// rust-analyzer's own `miri` configuration enables, which the compiler never reads.
+/// it has; a module the member reaches through a linked directory; a module only the cfg the
+/// analyser sets on local crates, `rust_analyzer`, enables, which the compiler never reads;
+/// and a module under `miri`, which neither sets.
 const VIEWS: &[(&str, &str)] = &[
     (
         "Cargo.toml",
@@ -404,8 +494,9 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "src/lib.rs",
-        "#[path = \"via/inner.rs\"]\nmod inner;\n#[cfg(miri)]\nmod only_miri;\npub fn made() {\n    dep::given();\n    inner::inside();\n}\n",
+        "#[path = \"via/inner.rs\"]\nmod inner;\n#[cfg(rust_analyzer)]\nmod only_analyser;\n#[cfg(miri)]\nmod only_miri;\npub fn made() {\n    dep::given();\n    inner::inside();\n}\n",
     ),
+    ("src/only_analyser.rs", "pub fn unseen() {}\n"),
     ("src/only_miri.rs", "pub fn unseen() {}\n"),
     ("real/inner.rs", "pub fn inside() {}\n"),
     ("build.rs", "fn main() {\n    dep::given();\n}\n"),
@@ -513,11 +604,14 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
         "{paths:?}"
     );
     // The file the compiler never read has no document, and its `mod` item only refers.
-    assert!(!paths.contains(&"src/only_miri.rs"), "{paths:?}");
+    assert!(!paths.contains(&"src/only_analyser.rs"), "{paths:?}");
     assert_eq!(
         symbols_at("src/lib.rs", 3),
-        ["rust-analyzer cargo user 0.1.0 only_miri/"]
+        ["rust-analyzer cargo user 0.1.0 only_analyser/"]
     );
+    // A module under a cfg nothing sets is not declared at all.
+    assert!(!paths.contains(&"src/only_miri.rs"), "{paths:?}");
+    assert_eq!(symbols_at("src/lib.rs", 5), Vec::<&str>::new());
 }
 
 #[test]

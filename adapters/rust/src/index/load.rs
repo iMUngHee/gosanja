@@ -148,9 +148,13 @@ fn absolute(path: &Path) -> Result<AbsPathBuf, String> {
 }
 
 /// The settings of rust-analyzer's `scip` command, which are its defaults: every target,
-/// `cfg(test)` set, and the cfgs `debug_assertions` and `miri` set on every crate. One default
-/// is left out: with a Cargo older than 1.89 rust-analyzer builds the build scripts through
-/// itself as the compiler's wrapper, which this program is not.
+/// `cfg(test)` set, and the cfg `debug_assertions` set on every crate. Two defaults are left
+/// out. The command also sets `miri` on every crate, which the compiler does not in the
+/// builds the adapter observes; `debug_assertions` it does set there, in the dev profile, and
+/// the library asks the compiler for its cfgs as for an optimised build, which does not list
+/// it.
+/// And with a Cargo older than 1.89 rust-analyzer builds the build scripts through itself as
+/// the compiler's wrapper, which this program is not.
 fn cargo_config(request: &Request) -> Result<CargoConfig, String> {
     Ok(CargoConfig {
         all_targets: true,
@@ -164,9 +168,7 @@ fn cargo_config(request: &Request) -> Result<CargoConfig, String> {
         set_test: request.set_test,
         cfg_overrides: CfgOverrides {
             global: CfgDiff::new(
-                ["debug_assertions", "miri"]
-                    .map(|flag| CfgAtom::Flag(Symbol::intern(flag)))
-                    .to_vec(),
+                vec![CfgAtom::Flag(Symbol::intern("debug_assertions"))],
                 Vec::new(),
             ),
             selective: FxHashMap::default(),

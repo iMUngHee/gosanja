@@ -86,9 +86,10 @@ things follow in a snapshot of such a project:
   two packages compile. In serde 1.0.229 that is 379 definitions and 260 externals of
   `serde_derive_internals` where one unresolved module was, 672 `overlapping-bodies` gaps, and the two test functions of `internals/case.rs` lose
   their 23 reference rows and their outlines.
-- A `mod` item that only rust-analyzer's own configuration enables (it sets `miri` and
-  `debug_assertions` on every crate) and whose file the compiler therefore never read was
-  recorded as a definition of its own; it is now a reference to a module that is an external.
+- A `mod` item that the analyser's configuration enables and the compiler's does not (the
+  analyser sets `rust_analyzer` on the project's crates) and whose file the compiler
+  therefore never read was recorded as a definition of its own; it is now a reference to a
+  module that is an external.
 
 One patch changes what an index holds on purpose: a name written inside a format string,
 as `NAME` in `format!("{NAME}")`, is a reference to its definition
@@ -108,6 +109,21 @@ On a 3-member workspace with 388 packages, on 4 CPUs, the medians of three runs 
 for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPUs, and its
 binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
 seven inputs under "rust-analyzer as libraries inside the adapter".
+
+### Rust adapter: code is no longer indexed as if built under Miri
+
+This changes neither interface. The adapter's analyser set the cfg `miri` on every crate,
+as rust-analyzer's own defaults do, although the compiler sets none in the builds the
+adapter observes. A module under `#[cfg(miri)]` was therefore part of the index and one
+under `#[cfg(not(miri))]` was not. `miri` is now set only where the compiler was given it.
+A snapshot changes where the project's code, or code of a dependency that it refers to,
+names `miri` in a cfg: of
+seven inputs only tokio 1.54.1 changed, gaining three files, 429 entities and 4,688
+relations (tests and the `parking_lot` wrappers that are compiled and were hidden), and
+losing the reference to a module that exists only under Miri. `debug_assertions` stays set,
+as in the dev profile. `docs/adapters/rust.md` lists, under "Which cfgs the analyser takes
+as set", how the analyser's cfgs still differ from the compiler's; the measurement is in
+`docs/research/rust-adapter-measurements.md`.
 
 ### Rust adapter: a target that does not compile no longer fails the index
 

@@ -267,6 +267,33 @@ configurations and the adapter cannot reconstruct the compiler units, the base l
 `indexer-failed`. Indexing split configurations requires the analysed toolchain's `rust-src`
 component.
 
+### Which cfgs the analyser takes as set
+
+The base layer's analyser decides which items exist by a set of cfgs for each crate. It is
+close to the compiler's and not the same:
+
+- The cfgs of the target come from the compiler (`rustc --print cfg`), asked as for an
+  optimised build: once for the workspace when the build is in one configuration, and once
+  for each `--target` the compiler was given in split configurations. That query lists no `debug_assertions`, which the
+  dev profile of the adapter's own builds does set, so the adapter sets it on every crate. A
+  project whose dev profile turns debug assertions off is indexed with them on.
+- `miri` is not set. rust-analyzer's own defaults set it on every crate; the compiler does
+  not in any build the adapter observes, so a module under `#[cfg(miri)]` is not part of the
+  index and one under `#[cfg(not(miri))]` is. A `miri` the compiler really was given, by a
+  `--cfg` among its arguments, stays.
+- `rust_analyzer` is set on the project's own crates, by the analyser's library. An item
+  under `#[cfg(rust_analyzer)]` is indexed although the compiler does not compile it, and
+  one under `#[cfg(not(rust_analyzer))]` is not.
+- `test`: when the build is in one configuration, it is set on the project's crates, with
+  every target analysed; in split configurations each unit has it exactly when the compiler
+  was given `--test`.
+- Features and the cfgs a build script prints are taken for each package when the build is
+  in one configuration, and for each compiler invocation, from its `--cfg` arguments, in
+  split configurations. Other per-invocation settings that change cfgs, `-C target-feature`
+  for one, are not followed.
+- The standard library's own crates keep the cfgs the analyser's library gives them, which
+  include `miri` and `debug_assertions`.
+
 ### A target that does not compile
 
 When Cargo reports split configurations and its check fails because a target does not
