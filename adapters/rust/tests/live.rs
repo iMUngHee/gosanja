@@ -166,7 +166,7 @@ fn table(dir: &Path, name: &str) -> Vec<Value> {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn the_real_indexer_gives_the_golden_snapshot_on_a_relocated_read_only_copy() {
     let temp = scratch();
     let root = temp.path().join("rust-flow");
@@ -218,7 +218,7 @@ fn copy(fixture: &Path, root: &Path) {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_build_script_that_writes_into_its_source_is_the_only_change() {
     let temp = scratch();
     let root = temp.path().join("ws");
@@ -268,7 +268,7 @@ fn plain_workspace(root: &Path, config: Option<&str>) {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn build_directories_configured_in_the_tree_stay_out_of_it() {
     let temp = scratch();
     let root = temp.path().join("ws");
@@ -324,7 +324,7 @@ impl Watch {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn destinations_in_the_callers_environment_stay_out_of_the_tree() {
     let temp = scratch();
     let root = temp.path().join("ws");
@@ -364,7 +364,7 @@ fn destinations_in_the_callers_environment_stay_out_of_the_tree() {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn compiler_flags_from_the_projects_configuration_stay_in_force() {
     let temp = scratch();
     let root = temp.path().join("ws");
@@ -402,20 +402,17 @@ fn compiler_flags_from_the_projects_configuration_stay_in_force() {
         )],
     );
     lock(&root);
-    // A control: the pinned indexer run directly, with fresh redirected build directories,
-    // creates the file.
+    // A control: Cargo run directly, with fresh redirected build directories, creates the
+    // file.
     let control = scratch();
-    let status = Command::new("rust-analyzer")
-        .arg("scip")
-        .arg(".")
-        .arg("--output")
-        .arg(control.path().join("index.scip"))
+    let status = Command::new("cargo")
+        .args(["check", "--locked", "--offline"])
         .current_dir(&root)
         .env("CARGO_TARGET_DIR", control.path().join("target"))
         .env("CARGO_BUILD_BUILD_DIR", control.path().join("build"))
         .stderr(Stdio::null())
         .status()
-        .expect("rust-analyzer runs");
+        .expect("cargo runs");
     assert!(status.success());
     assert!(
         emitted.is_file(),
@@ -434,7 +431,7 @@ fn compiler_flags_from_the_projects_configuration_stay_in_force() {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_path_dependency_outside_the_root_is_an_external() {
     let temp = scratch();
     write(
@@ -588,7 +585,7 @@ fn assert_the_copy_is_a_dependency(snap: &Path) {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_patched_in_copy_of_a_registry_package_is_an_external() {
     let root = scratch();
     write(root.path(), PATCHED_IN_COPY);
@@ -605,7 +602,7 @@ fn a_patched_in_copy_of_a_registry_package_is_an_external() {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_patched_in_copy_is_an_external_in_the_split_graph_too() {
     let root = scratch();
     write(root.path(), PATCHED_IN_COPY);
@@ -686,7 +683,7 @@ fn toolchains() -> String {
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_pinned_toolchain_that_is_not_installed_is_not_installed() {
     let temp = scratch();
     let root = temp.path().join("ws");
@@ -1154,7 +1151,7 @@ fn snapshot_summary(
 }
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_public_crate_keeps_its_counts() {
     let temp = scratch();
     let (root, cargo_home, copied, absent) = unpacked_ryu(temp.path());
@@ -1303,7 +1300,7 @@ pub fn common() {}
 ];
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn one_index_preserves_normal_and_build_dependency_contexts() {
     use protobuf::Message as _;
     use scip::types::{Index, SymbolRole};
@@ -1420,7 +1417,7 @@ build = []"#,
 ];
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn a_proc_macro_member_checked_on_its_own_keeps_the_split_index() {
     use protobuf::Message as _;
     use scip::types::{Index, SymbolRole};
@@ -1575,7 +1572,7 @@ decl-helper = { path = "../decl-helper" }"#,
 ];
 
 #[test]
-#[ignore = "needs the real rust-analyzer; run by scripts/check-live.sh"]
+#[ignore = "runs real builds; run by scripts/check-live.sh"]
 fn an_outside_proc_macro_loses_only_the_dependencies_it_cannot_use() {
     use protobuf::Message as _;
     use scip::types::{Index, SymbolRole};

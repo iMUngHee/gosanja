@@ -41,10 +41,12 @@ gosanja adapter list
 ```
 
 ```text
+go 1.2.3 contract=0.6 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
+  requires go: found /usr/bin/go
+  requires scip-go: missing
 old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.5, this reader implements 0.6; 0.x versions are only compatible with themselves
 rust 1.2.3 contract=0.6 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
-  requires rust-analyzer: found /usr/bin/rust-analyzer
-  requires cargo: missing
+  requires cargo: found /usr/bin/cargo
 ```
 
 Adapters are listed in name order, usable or not. Each adapter says which external tools it

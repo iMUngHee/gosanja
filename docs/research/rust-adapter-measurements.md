@@ -521,3 +521,117 @@ The gate ran on T2's tree: `scripts/check.sh` and `scripts/self-check.sh` agains
 - A shared view assumes that a file shared by several units resolves the same way in each. On P all 65 copies of every shared path agreed. Where a shared module's `crate::` paths reach items that differ between crates, this has not been tested.
 - The graph variants have no typst measurement: at `35a8843` its base layer failed (issue 11). B1 and T index it.
 - rust-analyzer releases after 2026-09-14 were not measured.
+
+## rust-analyzer as libraries inside the adapter
+
+Local measurements on 2026-11-28 on the host of the section above, for the change that builds rust-analyzer's libraries into the adapter (`adapters/rust/analyser`): `ra_ap_*` 0.0.358, published from https://github.com/rust-lang/rust-analyzer/commit/2ad81e72b7e978cb800dffe1bcce5c9f98032acf, with `ra_ap_hir` and `ra_ap_ide` patched in three places. Three builds of `gosanja` and the adapter, each `cargo build --release`:
+
+| Name | Commit | Analyser |
+| --- | --- | --- |
+| baseline | `8093bfb`, whose adapter and engine are those of `fed22d8` | the host's `rust-analyzer scip`, 0.3.3049-standalone |
+| before the third patch | `9cba188` | the libraries with patches 1 and 2, `rust-analyzer 0.0.358+gosanja.1` |
+| final | `edfe701` | the libraries with all three patches, `rust-analyzer 0.0.358+gosanja.2` |
+
+The third patch is https://github.com/rust-lang/rust-analyzer/pull/23717, open on the observation date, which makes a name written inside a format string a reference. It changes the index on purpose, so equality with the baseline was judged on the build before it and its own effect was judged separately.
+
+### Inputs
+
+| Input | Source | Path the base layer took |
+| --- | --- | --- |
+| this repository | an archive of `fed22d8` | split |
+| serde | https://github.com/serde-rs/serde/tree/v1.0.229, `7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8` | split |
+| ripgrep | https://github.com/BurntSushi/ripgrep/tree/16.0.0, `669cb4c755db20b26c3af3d923c042ae224c7496` | native |
+| clap | https://github.com/clap-rs/clap/tree/v4.6.10, `54fac10c7b2287eed9eff478105f86dc69aaf0a4` | split |
+| tokio | https://github.com/tokio-rs/tokio/tree/tokio-1.54.1, `b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8` | split |
+| typst | https://github.com/typst/typst/tree/v0.15.1, `9dfd3a08500b7896045f907433cf7b4b02434fad` | split |
+| private workspace P | the tree of the section above | split |
+
+"Split" is the path for a build Cargo makes in more than one configuration; "native" loads the Cargo workspace as rust-analyzer does by itself. No public input takes the third path, replay; the fixtures `rust-calls`, `rust-flow` and `rust-targets` do, and their checked-in indexes are reproduced by the gate. This repository and P pin Cargo 1.99.1; the others ran with the host's Cargo 1.100.0.
+
+### Snapshot rows
+
+Each build ran `gosanja index` with all layers and then `gosanja validate`, which passed on every run. Two snapshots were compared table by table as sets of lines, and their manifests field by field without the tool and indexer versions:
+
+```sh
+for t in files entities externals relations gaps syntax targets; do
+    LC_ALL=C comm -3 <(LC_ALL=C sort "$A/$t.jsonl") <(LC_ALL=C sort "$B/$t.jsonl")
+done
+diff <(jq -S 'del(.tool.version) | del(.scopes[].indexers)' "$A/manifest.json") \
+     <(jq -S 'del(.tool.version) | del(.scopes[].indexers)' "$B/manifest.json")
+```
+
+The baseline ran twice on every input, and its two snapshots agreed in every row and manifest field. Baseline against the build before the third patch:
+
+| Input | Rows in the baseline's seven tables | Differing rows |
+| --- | --- | --- |
+| this repository | 59,398 | 0 |
+| ripgrep | 62,752 | 0 |
+| clap | 60,124 | 0 |
+| typst | 202,284 | 0 |
+| P | 197,605 | 0 |
+| tokio | 117,786 | 1 entity only in the baseline, 1 external only in the new one, 3 relations against 4 |
+| serde | 29,359 | entities 1 against 379, externals 0 against 260, relations 23 against 1, gaps 27 against 684, syntax 2 against 0 |
+
+tokio's rows are one item. `tokio/src/runtime/tests/mod.rs` has `#[cfg(miri)] mod task;`. rust-analyzer sets `miri` on every crate and the compiler does not, so the compiler never read `task.rs`. The baseline indexes copies of the files the compiler read, where the module has no file and was recorded as a definition; over the real sources the file exists, the adapter keeps a unit's document only for files the compiler read for it, and the `mod` item is a reference to a module that is an external. The three relations that started at that module start at its parent, and the fourth is that reference.
+
+serde's rows are one item too. `serde_derive_internals/src` is a symbolic link to `serde_derive/src/internals`. The baseline's copies are laid out by real path, so `#[path = "src/mod.rs"] mod internals;` found no file there and the crate's module tree was missing. Over the real sources it resolves: 379 entities and 260 externals of `serde_derive_internals`, and one reference from the `mod` item where the unresolved module's entity was. The ten files then belong to two packages, and the engine applies its rule for bodies that coincide: 672 `overlapping-bodies` gaps, and the two test functions of `internals/case.rs`, `rename_variants` and `rename_fields`, lose their 23 reference rows and their two outline rows (two `unanchored` gaps instead; 17 `opaque-region` gaps go with the outlines, and 10 `unattributed-references` gaps change their counts).
+
+The build before the third patch against the final build:
+
+| Input | Relation rows added | Sites gained, new rows included | `dropped_local_references` | Other rows |
+| --- | --- | --- | --- | --- |
+| this repository | 10 | 19 | 28,218 to 29,086 | none |
+| serde | 0 | 0 | unchanged | none |
+| ripgrep | 0 | 11 | 17,344 to 17,567 | none |
+| clap | 0 | 0 | 35,557 to 37,057 | 5 `unattributed-references` gaps count 26 more |
+| tokio | 0 | 13 | 70,453 to 70,744 | 2 `unattributed-references` gaps count 8 more |
+| typst | 13 | 26 | 113,486 to 115,130 | none |
+| P | 61 | 158 | 197,755 to 209,554 | none |
+
+No relation row was removed and none lost a site. Every gained site starts directly after a `{` and is an identifier followed by `}` or `:`, read from the source at the site's position. The two builds' SCIP indexes of this repository and of typst were also compared per document: this repository's gained 887 occurrences in 54 documents and typst's 1,670, none removed and every one inside a string literal; 887 is the 19 sites plus the 868 local references, and 1,670 the 26 plus the 1,644.
+
+After the split run of P with the final build, the graph the analyser read held 339 crates: 79 roots under the analysed tree, 260 under Cargo's registry, none under the output directory. The only directories it named under the output directory were 31 build-script `OUT_DIR`s, and the work directory held no copy of a unit's sources.
+
+### Peak memory and time
+
+The sampler and the method are those of the section above. The adapter ran directly with all four layers and a fresh output directory, on `taskset -c 0-3`, three times for the baseline and three for the final build, alternating. Medians:
+
+| Input | Build | Whole run | Analyser stage | Analyser process | Tree during the stage | Adapter process |
+| --- | --- | --- | --- | --- | --- | --- |
+| P | baseline | 282.6 s | 136.2 s | 5,661 MiB | 5,814 MiB | 882 MiB |
+| P | final | 234.9 s | 88.1 s | 2,488 MiB | 2,642 MiB | 894 MiB |
+| typst | baseline | 511.0 s | 26.4 s | 5,186 MiB | 5,375 MiB | 793 MiB |
+| typst | final | 508.9 s | 25.5 s | 2,350 MiB | 2,505 MiB | 798 MiB |
+
+The analyser stage is the lifetime of `rust-analyzer scip` in the baseline and of the adapter's own child process in the final build, which indexes in parts of at most 25 files on at most 4 threads with one allocator arena. On P the three runs of each build were within 0.6 s of each other in both times and within 7 MiB in the analyser's peak. Nothing else ran on the host during the runs in the table. Three of typst's first runs, one of the baseline and two of the final build, ran while a build and the gate used the other CPUs; they took 588.0 s, 637.7 s and 521.7 s, are not in the table, and were run again.
+
+The settings were chosen earlier on the analyser stage alone, with a prototype of the emitter outside the repository (4 CPUs, medians of three, the index byte-identical in every variant). These are other runs than the table above, and the prototype's figures are not the final build's:
+
+| Variant | typst | P |
+| --- | --- | --- |
+| baseline, `rust-analyzer scip` over copies | 26.4 s, 5,192 MiB | 129.9 s, 5,664 MiB |
+| one thread, parts of 25 files | 40.4 s, 2,289 MiB | 197.3 s, 2,258 MiB (one run) |
+| 4 threads, parts of 25, mimalloc | 16.6 s, 2,694 MiB | 70.8 s, 2,744 MiB |
+| 4 threads, parts of 25, glibc with two arenas | 21.4 s, 2,770 MiB | 79.5 s, 2,714 MiB (2,390 to 2,953) |
+| 4 threads, parts of 25, glibc with one arena | 25.3 s, 2,367 MiB | 86.2 s, 2,303 MiB |
+
+With glibc's default arenas the peak grew with the threads (typst, parts of 50: 2,500 MiB on one thread, 3,553 MiB on four). Without a collection between parts, one thread took 28 s at 3,662 MiB on typst.
+
+### Build and gate cost
+
+Cold `cargo build --locked --release -p gosanja-adapter-rust` with a warm registry on 12 CPUs (`taskset -c 4-15`), one run each: 9 s, 31 crates and a 6.2 MiB binary at `fed22d8`; 47 s, 211 crates and a 33.1 MiB binary at `edfe701`. `Cargo.lock` went from 104 to 294 packages. On 16 CPUs with a target directory of the run's own, one run each at `fed22d8` and at the commit that pinned the libraries: `scripts/check.sh` cold 111 s and 150 s, warm 82 s and 78 s; `scripts/self-check.sh` 291 s and 352 s; regenerating the Rust fixtures 23 s and 66 s.
+
+Tests use the dev profile. Unoptimised, the prototype took 21.6 s on the fixture `rust-calls`; with the dependencies at `opt-level = 2` it took 2.0 s, against 1.4 s in release.
+
+### Toolchains
+
+A procedural macro that returns its input around a function calling a helper was indexed under five toolchains, each selected through rustup, with the libraries at 0.0.358; the reference to the helper exists only when the macro was expanded. 1.90.0, 1.95.0, 1.99.1 and 1.100.0 expanded it. 1.85.1 did not, exited 0 and printed nothing: the macro crate's load result was `NotYetBuilt`.
+
+### Known gaps
+
+- The serde and tokio differences were found on those two inputs. Other projects with linked source directories or modules behind `miri` or `debug_assertions` were not searched for.
+- The replay path was compared on fixtures only.
+- The site check for the third patch reads one line of source and does not parse it.
+- The build cost and gate times are single runs.
+- `scripts/check-live.sh` could not run whole on this host, which has scip-go 0.2.9 where the script requires 0.2.10; its Rust tests ran by themselves.
+- Nothing was measured under a memory limit or on a host with less memory.

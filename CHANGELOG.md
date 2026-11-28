@@ -72,7 +72,7 @@ Neither interface changes. What changes for a user:
 - A `rust-project.json` in the analysed root, or above it, is no longer read: the project is
   the root's Cargo workspace. `rust-analyzer scip` preferred such a file to `Cargo.toml`.
 - Building the adapter takes rust-analyzer's libraries and their dependencies, about 190
-  packages more.
+  packages more in `Cargo.lock`.
 
 A project that Cargo builds in more than one configuration (see "Cargo build configurations"
 in `docs/adapters/rust.md`) is no longer copied, unit by unit, into the output directory:
@@ -81,10 +81,14 @@ things follow in a snapshot of such a project:
 
 - A source directory reached through a symbolic link is indexed. The copies were laid out
   by real path, so a module declared through the link found no file there, and its whole
-  tree was missing; `serde_derive_internals/src` in serde is such a link.
+  tree was missing; `serde_derive_internals/src` in serde is such a link. The files behind
+  the link then belong to two packages, and the engine treats them as it treats any file
+  two packages compile. In serde 1.0.229 that is 379 definitions and 260 externals of
+  `serde_derive_internals` where one unresolved module was, 672 `overlapping-bodies` gaps, and the two test functions of `internals/case.rs` lose
+  their 23 reference rows and their outlines.
 - A `mod` item that only rust-analyzer's own configuration enables (it sets `miri` and
   `debug_assertions` on every crate) and whose file the compiler therefore never read was
-  recorded as a definition of its own; it is now a reference to a module that has no rows.
+  recorded as a definition of its own; it is now a reference to a module that is an external.
 
 One patch changes what an index holds on purpose: a name written inside a format string,
 as `NAME` in `format!("{NAME}")`, is a reference to its definition
@@ -98,6 +102,12 @@ Apart from that, the index is the one `rust-analyzer scip` 0.0.358 writes, which
 fixtures and on this repository is the one 0.3.3049 wrote: every checked-in Rust
 `index.scip` changes in the indexer version in its header, and every Rust snapshot under
 `fixtures/` and `spec/examples/rust-basic` in the indexer version in its manifest.
+
+On a 3-member workspace with 388 packages, on 4 CPUs, the medians of three runs went from
+5,661 to 2,488 MiB for the analyser, from 136 to 88 s for its stage and from 283 to 235 s
+for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPUs, and its
+binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
+seven inputs under "rust-analyzer as libraries inside the adapter".
 
 ### Rust adapter: a patched-in copy of a registry package is a dependency
 

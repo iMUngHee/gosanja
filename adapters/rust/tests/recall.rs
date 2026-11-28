@@ -1,4 +1,4 @@
-//! Reference recall of `rust-analyzer scip` on `fixtures/rust-recall`, whose
+//! Reference recall of the base layer's index on `fixtures/rust-recall`, whose
 //! `expected-refs.tsv` lists by hand every identifier token that names a definition, other
 //! than the definition's own name token: file, line, start byte column, then the file, line
 //! and column of the name token it names.
