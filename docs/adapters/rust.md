@@ -32,7 +32,8 @@ project, and each is tested:
   the project has no effect.
 - Build output, intermediate build output and temporary files go to the adapter's own output
   directory, whatever the cargo configuration of the project or of your cargo home says about
-  `build.target-dir` and `build.build-dir`.
+  `build.target-dir` and `build.build-dir`. With a cache you name, the build layer's checks
+  build in it instead (see "Keeping the checks' directories between runs").
 - It refuses to run when cargo's home, its `registry` or `git` directory, or rustup's home lies
   inside the project.
 - It never lets rustup install a toolchain.
@@ -164,6 +165,95 @@ build scripts and wrappers can cause the reported build to diverge from the file
 adapter reads. The adapter withholds facts where it detects a divergence, such as an opaque
 compiler invocation or unverified dependency file. A project crafted to defeat the checks
 can make it publish a wrong mark.
+
+### Keeping the checks' directories between runs
+
+With `gosanja index --cache <dir>`, or with `GOSANJA_CACHE_DIR` set to an absolute directory
+when you run the adapter yourself, the four checks share build directories kept there between
+runs, so that a check compiles only what changed since an earlier run. For each project root
+the adapter keeps the checks' Cargo directories as Cargo left them and a record of what the
+checks saw: the command line of every compiler invocation, the first run of every build
+script in those directories, and digests of what each read. The base layer's capture and the
+calls layer's build keep their own directories under `--out`, as without a cache.
+
+A run uses what an earlier run left only when that run ended with every check accepted and
+nothing that decides what Cargo builds has changed since: the adapter's executable, the root,
+`Cargo.lock`, the compiler's path and its `-vV`, `cargo -V`, every Cargo configuration file
+read for the root (`.cargo/config.toml` and `.cargo/config` in the root and each ancestor,
+`config.toml` and `config` in Cargo's home, and the files their `include` keys name, by name
+and content) and the checks' environment. Otherwise, and when the record is missing,
+unreadable or of another format, the directories start empty, and stderr says why:
+
+```text
+gosanja-adapter-rust: build cache at <dir> starts empty: <reason>
+```
+
+The adapter does not trust modification times, on which Cargo's own freshness rests. It
+compares the content of every file that the dependency file of a recorded compiler invocation
+lists, and, for each recorded build script, what the script declared with `rerun-if-changed`
+in either spelling (a file's type, permission bits and content; a directory's entries, files
+and directories, the same way) or, when it declared nothing, every entry under its package's
+directory except `.git` and directories that hold a `CACHEDIR.TAG`. Only files inside the
+sources Cargo unpacked for a registry or git package are left out, since the lock and their
+checksums fix them; a path package is compared wherever it lies, Cargo's home included. A unit
+whose inputs changed may not be reported fresh: Cargo has to compile it, or run the script,
+again in this run, and from then on a later check may find it fresh. A check that cannot be
+explained this way, or whose units are not all explained, is refused, and the run starts the
+directories empty and runs the four checks from the first, as a run without a cache does:
+
+```text
+gosanja-adapter-rust: build check <i> in the cache: <reason>
+```
+
+for example `1 changed units reported fresh: <dependency file>`. Every check that ran in the
+kept directories prints how many units Cargo found fresh and how many compiler invocations it
+ran:
+
+```text
+gosanja-adapter-rust: build check <i> in the cache: <r> reused, <c> compiled
+```
+
+When the first or the second check fails there, which the cache's place on disk can cause,
+the adapter runs the four checks again in its output directory, without the cache, before it
+reports anything, and says so; a project that fails there too fails as without a cache.
+
+What the cache promises: with it, the build layer and the test marks are those of a run
+without it, as long as what Cargo's own incremental builds rest on holds. That is, what a
+build script prints and writes and what a procedural macro expands to depend only on inputs
+declared to Cargo (the compiler's dependency file, `rerun-if-changed`, `rerun-if-env-changed`,
+or by default the script's package), not on what a script's earlier run left in its `OUT_DIR`
+and not on the paths of the build directories; and the sources Cargo unpacked into its home
+are not edited. Two examples outside it: a build script that reads `settings.json` but
+declares only `rerun-if-changed=build.rs` keeps printing the `cfg` of the old `settings.json`
+after it is edited, since Cargo finds the script fresh and nothing it declared changed; and a
+script that writes a generated file only when its `OUT_DIR` holds none yet keeps the old file.
+A procedural macro that reads a file the compiler does not track is the same. The result is
+then what `cargo check` in a target directory it used before would give.
+
+Also:
+
+- One run at a time uses a root's directories. A run takes a lock on them and never waits: a
+  run that finds them in use runs its checks in its output directory and says so.
+- The record is written only when every check ran in the kept directories and was accepted,
+  and it is removed before the first check, so a run that is interrupted leaves none and the
+  next one starts empty. A workspace whose `--all-features` check always fails, as some do,
+  never keeps a record and gains nothing.
+- A value that is not absolute, that holds `:` or a control character, which a compiler's
+  dependency file cannot carry, or that lies inside the root or the output directory is
+  ignored with `build cache ignored: <reason>` on stderr, and the run goes on without it. Every
+  absolute path on Windows holds `:`, so there the cache is never used.
+- Cargo runs the build scripts and loads the procedural macros it finds fresh in the cache,
+  so whoever can write there can run code as the user. The adapter ignores the cache, with
+  `build cache ignored: … can be written by another user`, when the directory or the one
+  that holds it belongs to another user, can be written by anyone, or can be written by a
+  group other than the one the user's own files get.
+- A root package whose build script declares no input makes every file under the root part
+  of the comparison, which costs time and starts the directories empty after any change,
+  including to a file Cargo ignores.
+- The directory grows with every unit Cargo builds for a new identity, and a change of
+  `Cargo.lock` starts it empty. Directories that a crashed run left are removed at the next
+  run's start; nothing else is evicted. The directory is the adapter's own, and another tool
+  writing there is not detected. Delete it at any time no run is using it.
 
 ### Without the calls layer
 

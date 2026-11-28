@@ -86,7 +86,15 @@ Options may come in any order.
   project's or the user's own configuration gives a tool. An adapter may run such code and
   leave such configuration in force, and its documentation says which.
 - `--out` is an existing empty directory, an absolute path outside `--root`. The adapter writes
-  its files there and nowhere else. It may create a subdirectory for its own temporary files.
+  its files there and nowhere else, apart from the cache below. It may create a subdirectory
+  for its own temporary files.
+- `GOSANJA_CACHE_DIR`, in the adapter's environment, names a directory of that adapter's own
+  where it may keep work it can use again in a later run. The engine sets it only when the
+  user named a cache, to a directory for that adapter alone that lies outside `--root` and
+  `--out`, and removes it from the adapter's environment otherwise. It is the one place
+  outside `--out` where an adapter may write, and an adapter run without it writes nothing
+  outside `--out`. An adapter may ignore it; what one keeps there and when it trusts it, the
+  adapter's documentation says.
 - `--layers` names the layers the run is asked for. `<names>` is a comma-separated list of
   layer names, each at most once, with no space and no empty element; it holds `base` and only
   layers the manifest lists, in any order. Without `--layers` the run is asked for every layer

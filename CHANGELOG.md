@@ -11,6 +11,52 @@ change may break compatibility, and an entry here says so when it does.
 - `gosanja index` and `gosanja diff` resolve `--out` paths ending in `.` or `..` to an existing
   directory before checking for overlap and deciding whether the output can be replaced.
 
+### A cache that the user names: `gosanja index --cache`
+
+`gosanja index --cache <dir>` lets the adapter keep work between runs in `<dir>/<adapter
+name>`, which the engine names to it in the environment variable `GOSANJA_CACHE_DIR`. The
+engine refuses, with exit code 2 and before anything is written, a cache that lies inside the
+root or at or beneath `--out`, links followed, and `--cache` together with `--scip`. Without
+`--cache` it removes `GOSANJA_CACHE_DIR` from the adapter's environment, so a value set in the
+user's does not change what the command does.
+
+- **Adapter contract**, still 0.6. Under `index` the contract gains `GOSANJA_CACHE_DIR`: set
+  only when the user named a cache, to a directory of that adapter's own outside `--root` and
+  `--out`, it is the one place outside `--out` an adapter may write; without it an adapter
+  writes nothing outside `--out`. No file the engine or an adapter writes or reads changes,
+  an adapter that ignores the variable conforms as it is, and the engine reads results as
+  before, so the version does not change. Adapter authors have nothing to change; the Go
+  adapter ignores the variable.
+- **Rust API.** `adapter::RunOptions` and `Described::run_with_options` are new: they run the
+  adapter with the variable set to `RunOptions::cache` or removed. The variable's name is
+  `gosanja_schema::contract::CACHE_VARIABLE`. `run_with_layers` keeps its
+  signature and still passes the engine's environment to the adapter, the variable included.
+- **A mixed install.** An engine of an earlier release passes its environment to the adapter,
+  so with it a user who sets `GOSANJA_CACHE_DIR` by hand makes this release's Rust adapter use
+  that cache without `--cache`. The adapter refuses a value inside the root or its scratch
+  output, but it cannot see the snapshot destination: a value equal to it fills the
+  destination, and the engine's publication then refuses that directory, visibly, with
+  nothing under the root touched. Engine and adapter ship together and the engine looks
+  beside itself first, so this needs an adapter of this release found before the engine's own
+  and a variable set by hand.
+
+The Rust adapter keeps its build layer's four `cargo check` runs' directories there, with
+what the checks recorded, and uses them again in a later run only for the same adapter, root,
+`Cargo.lock`, compiler, Cargo, Cargo configuration and environment, after checking the
+content of every file a recorded unit read and of every input a recorded build script
+declared; times are not trusted. A unit whose inputs changed has to be built again in the run;
+a check that cannot be explained starts the directories empty and runs the four checks from
+the first, and stderr says why. Without the cache its checks run as before, byte for byte.
+With it, the build layer equals a run without it under the condition Cargo's own incremental
+builds rest on: build scripts and procedural macros depend only on inputs declared to Cargo,
+not on what a script's earlier run left in its `OUT_DIR` or on the build directories' paths,
+and the sources Cargo unpacked are not edited. Since Cargo runs the build scripts and
+loads the procedural macros it finds fresh there, the adapter ignores a cache that another
+user, anyone, or a group other than the user's own can write. A build script that reads `settings.json` but
+declares only `rerun-if-changed=build.rs` keeps the `cfg` it printed for the old file, and a
+script that writes a generated file only when its `OUT_DIR` holds none keeps the old file;
+`docs/adapters/rust.md` says what else to know.
+
 ### Rust adapter: build units, procedural macros and peak memory
 
 This changes neither interface. It changes what a snapshot of some Rust projects holds and

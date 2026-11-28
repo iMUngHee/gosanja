@@ -131,6 +131,24 @@ anyway is outside that. An adapter that ignores `--layers` still spends the time
 fail or crash the run, and the project code it runs, such as build scripts, can still change
 what the requested layers see.
 
+### Keeping work between runs
+
+```sh
+gosanja index --root <project> --out <dir> --cache <dir>
+```
+
+`--cache` names a directory where the adapter may keep work it can use again in a later run.
+The engine gives the adapter a directory of its own there, `<dir>/<adapter name>`, in the
+environment variable `GOSANJA_CACHE_DIR`. Neither the directory nor the adapter's directory
+in it, with links followed as far as the path exists, may lie inside the root or at or beneath
+`--out`: either is refused with exit code 2 before anything is written, and so is `--cache`
+together with `--scip`. Without `--cache` the engine removes `GOSANJA_CACHE_DIR` from the
+adapter's environment, so a value set in yours does not change what `gosanja index` does.
+What an adapter keeps there and when it trusts it is the adapter's to say: the Rust adapter
+keeps its build layer's Cargo directories (see
+[adapters/rust.md](adapters/rust.md#keeping-the-checks-directories-between-runs)), and the
+Go adapter keeps nothing.
+
 ### Upgrading to adapter contract 0.3
 
 An engine of contract 0.3 refuses an adapter of 0.2, and `gosanja adapter list` reports it as
@@ -278,7 +296,8 @@ language. Name it `gosanja-adapter-<name>`, make `describe` print the same `name
 your ecosystem's marker files under `markers` if the engine should choose it by itself.
 `index` takes `--layers`, the layers it is asked for: produce only those, write a
 `result.json` entry for each of them and none for another, and report build contexts only
-when `calls` is among them.
+when `calls` is among them. An adapter may keep work between runs in the directory
+`GOSANJA_CACHE_DIR` names when it is set, and writes nothing outside `--out` when it is not.
 
 When your language declares one thing at several sites without a body there, such as a Go
 package in each of its files, list the symbol in the base entry's `merged` (global SCIP
