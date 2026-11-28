@@ -134,29 +134,27 @@ impl Case {
 }
 pub fn engine() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| {
-        let o = Command::new(env!("CARGO"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args([
-                "build",
-                "--locked",
-                "-p",
-                "gosanja",
-                "--bin",
-                "gosanja",
-                "--message-format=json",
-            ])
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let exe = String::from_utf8(o.stdout)
-            .unwrap()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .find_map(|v| v["executable"].as_str().map(PathBuf::from))
-            .unwrap();
-        linked_program(&exe)
-    })
+    BIN.get_or_init(|| built(&["-p", "gosanja", "--bin", "gosanja"]))
+}
+
+/// A link of its own to the program that `cargo build` with `target` gives.
+fn built(target: &[&str]) -> PathBuf {
+    let o = Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["build", "--locked", "--message-format=json"])
+        // The profile of the tests themselves, so that one build serves both.
+        .args((!cfg!(debug_assertions)).then_some("--release"))
+        .args(target)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let exe = String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find_map(|v| v["executable"].as_str().map(PathBuf::from))
+        .unwrap();
+    linked_program(&exe)
 }
 
 fn linked_program(executable: &Path) -> PathBuf {
@@ -167,7 +165,23 @@ fn linked_program(executable: &Path) -> PathBuf {
     fs::hard_link(executable, &p).unwrap();
     p
 }
+/// The adapter whose indexer is the program named `rust-analyzer` on `PATH`, where a case
+/// puts an indexer of its own. It is an example of the package, which Cargo gives tests no
+/// path for, so it is built here as the engine is.
 pub fn adapter_binary() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        built(&[
+            "-p",
+            "gosanja-adapter-rust",
+            "--example",
+            "adapter_with_program_indexer",
+        ])
+    })
+}
+
+/// The adapter as it is installed.
+pub fn shipped_binary() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| linked_program(Path::new(env!("CARGO_BIN_EXE_gosanja-adapter-rust"))))
 }

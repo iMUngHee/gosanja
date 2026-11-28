@@ -1,8 +1,8 @@
 use super::capture::Capture;
+use crate::build::dep_info;
+use crate::ownership::Ownership;
 use crate::project::Project;
-use gosanja_adapter_rust::build::dep_info;
-use gosanja_adapter_rust::ownership::Ownership;
-use gosanja_adapter_rust::syntax::declares_its_macros;
+use crate::syntax::declares_its_macros;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

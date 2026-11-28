@@ -4,9 +4,9 @@ mod remap;
 
 pub(crate) use capture::wrapper as compiler_wrapper;
 
+use crate::ownership::Ownership;
 use crate::project::Project;
 use crate::result::Problem;
-use gosanja_adapter_rust::ownership::Ownership;
 use gosanja_schema::snapshot::Tool;
 use protobuf::Message;
 use scip::types::Index;
@@ -152,10 +152,27 @@ fn drop_stand_ins(index: &mut Index, ownership: &Ownership) -> bool {
 /// run once the base layer's preconditions hold and before its indexer.
 pub type BeforeIndex<'f> = dyn FnMut(&Project<'_>, &Value) + 'f;
 
+/// What makes the base layer's index.
+#[derive(Debug, Clone, Copy)]
+pub enum Indexer {
+    /// The program named `rust-analyzer` on `PATH`, run as its `scip` command is.
+    Program,
+}
+
+impl Indexer {
+    /// The program run through the project's environment.
+    fn program(self) -> &'static str {
+        match self {
+            Self::Program => "rust-analyzer",
+        }
+    }
+}
+
 pub fn build(
     root: &Path,
     out: &Path,
     tools: &mut Vec<Tool>,
+    indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
 ) -> io::Result<Result<Index, Problem>> {
     if !root.join("Cargo.toml").is_file() {
@@ -169,19 +186,20 @@ pub fn build(
         fs::create_dir_all(out.join("work").join(dir))?;
     }
     let staged = out.join("work/index.scip");
-    let indexed = prepare(&project, &staged, tools, before_index);
-    if indexed.is_ok() {
+    let index = prepare(&project, &staged, tools, indexer, before_index);
+    if index.is_ok() {
         fs::rename(staged, out.join("index.scip"))?;
     }
-    Ok(indexed)
+    Ok(index)
 }
 fn prepare(
     project: &Project<'_>,
     staged: &Path,
     tools: &mut Vec<Tool>,
+    indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
 ) -> Result<Index, Problem> {
-    for name in ["cargo", "rust-analyzer"] {
+    for name in ["cargo", indexer.program()] {
         let bytes = command(
             project,
             name,
@@ -254,7 +272,7 @@ fn prepare(
         write_config().map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
         args.extend([OsStr::new("--config-path"), config.as_os_str()]);
     }
-    command(project, "rust-analyzer", &args, "indexer-failed")?;
+    command(project, indexer.program(), &args, "indexer-failed")?;
     if !staged.is_file() {
         return Err(Problem::new("indexer-failed", "index file missing"));
     }

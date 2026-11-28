@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use support::{adapter_binary, engine, listing};
+use support::{engine, listing, shipped_binary};
 
 fn scratch() -> tempfile::TempDir {
     tempfile::tempdir_in("/var/tmp").expect("a directory under /var/tmp")
@@ -100,7 +100,7 @@ fn difference(
 /// Runs the adapter on `root` into a fresh output directory; the result and the output.
 fn adapter(root: &Path, env: &[(&str, &OsStr)]) -> (Value, tempfile::TempDir) {
     let out = scratch();
-    let mut command = Command::new(adapter_binary());
+    let mut command = Command::new(shipped_binary());
     command
         .arg("index")
         .arg("--root")
@@ -135,7 +135,7 @@ fn snapshot(root: &Path, cache: &Path) -> PathBuf {
     let output = Command::new(engine())
         .arg("index")
         .arg("--adapter")
-        .arg(adapter_binary())
+        .arg(shipped_binary())
         .arg("--root")
         .arg(root)
         .arg("--out")
@@ -724,7 +724,7 @@ fn a_pinned_toolchain_that_is_not_installed_is_not_installed() {
     assert!(reached > 0, "the control made no request");
 
     let out = scratch();
-    let output = Command::new(adapter_binary())
+    let output = Command::new(shipped_binary())
         .arg("index")
         .arg("--root")
         .arg(&root)
@@ -1049,7 +1049,7 @@ struct Observed {
 /// Runs the adapter on `root` into `out`, measured, and reads what it wrote.
 fn observed(root: &Path, out: &Path, cargo_home: &Path, toolchain: &str) -> Observed {
     let (status, elapsed, peak) = measured(
-        live_command(adapter_binary(), cargo_home, toolchain)
+        live_command(shipped_binary(), cargo_home, toolchain)
             .arg("index")
             .arg("--root")
             .arg(root)
@@ -1109,7 +1109,7 @@ fn snapshot_summary(
         .env("XDG_CACHE_HOME", cache.join("cache"))
         .arg("index")
         .arg("--adapter")
-        .arg(adapter_binary())
+        .arg(shipped_binary())
         .arg("--root")
         .arg(root)
         .arg("--out")

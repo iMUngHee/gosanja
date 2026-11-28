@@ -594,8 +594,7 @@ fn successful_result_bytes_match_between_output_directories() {
 #[test]
 fn isolated_adapter_binary() {
     use std::os::unix::fs::MetadataExt;
-    let cmd = Case::new().adapter();
-    let path = std::path::Path::new(cmd.get_program());
+    let path = support::shipped_binary();
     assert!(path.starts_with(env!("CARGO_TARGET_TMPDIR")));
     assert_eq!(
         fs::metadata(path).unwrap().ino(),
@@ -603,6 +602,9 @@ fn isolated_adapter_binary() {
             .unwrap()
             .ino()
     );
+    // The adapter the cases run is a link of its own too.
+    let cmd = Case::new().adapter();
+    assert!(std::path::Path::new(cmd.get_program()).starts_with(env!("CARGO_TARGET_TMPDIR")));
 }
 
 // The calls layer. A probe package replaces the fixture: a library whose `caller` calls

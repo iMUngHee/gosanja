@@ -1,4 +1,4 @@
-use gosanja_adapter_rust::calls::Outcome;
+use crate::calls::Outcome;
 use gosanja_schema::contract::{
     AdapterManifest, AdapterResult, CONTRACT_VERSION, Diagnostic, LayerRequest, LayerResult,
     LayerStatus, RESULT_FILE, Requirement,
