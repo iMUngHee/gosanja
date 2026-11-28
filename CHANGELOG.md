@@ -156,6 +156,31 @@ for the whole run. Building the adapter in release went from 9 to 47 s on 12 CPU
 binary from 6.2 to 33.1 MiB. `docs/research/rust-adapter-measurements.md` has the runs on
 seven inputs under "rust-analyzer as libraries inside the adapter".
 
+### Rust adapter: one name for a package in every configuration
+
+This changes neither interface. It changes the snapshot of a project that Cargo builds in
+more than one configuration (see "Cargo build configurations" in `docs/adapters/rust.md`),
+and for such a project a snapshot made before this change cannot be compared with one made
+after it.
+
+A package compiled twice, with other features for a build script or as the dependency of
+another target, used to give its second and later units a package name of their own in the
+index. Every item of such a package was then two entities over one piece of source, and the
+engine, which cannot say which of two bodies over one range a reference belongs to,
+attributed the references in them to neither: in three of four such projects measured, more
+references were missing from the snapshot than were in it. Every unit now publishes its symbols under the package's name. An item
+that is the same in two configurations is one entity with the references of both; a name the
+configurations define at different places is a `symbol-collision` group; and a snapshot no
+longer says which configuration a definition or a reference comes from. Entity keys that held
+`__gosanja_unit_` are gone.
+
+On four public projects built in several configurations, snapshots before and after: serde
+1.0.229 went from 10,075 to 25,441 relations and from 38,066 to 6,004 references the engine
+could attribute to nothing; clap 4.6.10 from 37,256 to 62,688 and from 43,282 to 606; tokio
+1.54.1 from 71,353 to 118,232 and from 78,311 to 0; typst 0.15.1 from 151,197 to 155,032 and
+from 7,018 to 0. No definition, reference site or call of the earlier snapshots is missing
+from the later ones. `docs/research/rust-adapter-measurements.md` has the comparison.
+
 ### Rust adapter: the cfg `rust_analyzer` is no longer taken as set
 
 This changes neither interface. rust-analyzer's libraries set the cfg `rust_analyzer` on the

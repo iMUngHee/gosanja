@@ -1343,13 +1343,12 @@ fn one_index_preserves_normal_and_build_dependency_contexts() {
     };
     let normal = reference("src/lib.rs", "normal_only");
     let build = reference("build.rs", "build_only");
+    // What both configurations have is one symbol, whichever of them refers to it.
     let normal_common = reference("src/lib.rs", "common");
     let build_common = reference("build.rs", "common");
-    assert_ne!(normal_common, build_common);
-    assert_ne!(
-        reference("shared/src/lib.rs", "generated_normal"),
-        reference("shared/src/lib.rs", "generated_build")
-    );
+    assert_eq!(normal_common, build_common);
+    reference("shared/src/lib.rs", "generated_normal");
+    reference("shared/src/lib.rs", "generated_build");
     for symbol in [normal, build, normal_common, build_common] {
         assert!(
             document("shared/src/lib.rs").occurrences.iter().any(|occ| {

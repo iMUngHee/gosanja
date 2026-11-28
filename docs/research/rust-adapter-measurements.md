@@ -734,3 +734,52 @@ A first series on typst found the cache never reused there. `lzma-sys`, which on
 - The whole run includes the calls build, whose time varied by more than the checks' saving between runs of one build (typst: 381.6 to 621.9 s), while other work ran on the host's other CPUs; only the checks' time is a measurement of the change.
 - The time the adapter spends hashing what the cache recorded is inside the whole run and was not measured apart.
 - One warm state per input: a run after an edit, which rebuilds some units in the cache, was measured only in the adapter's tests.
+
+## One name for a package in every configuration
+
+Local measurement on 2026-11-29 on the host of the sections above, for the change that publishes every compiler unit of a package under the package's name. Before it, the second and later unit of a package in a build of several configurations had a name of its own in the index (`<package>__gosanja_unit_<stem>`), so that every item of a package compiled twice was two entities over one range of source, and the engine attributed the references inside to neither (`overlapping-bodies`). Two builds of `gosanja` and the adapter, `cargo build --release`: before, `c0606d1`; after, the same tree with the change. The analyser is the adapter's own, `rust-analyzer 0.0.358+gosanja.2`, in both. The seven inputs, their commits and toolchains are those of the section "rust-analyzer as libraries inside the adapter".
+
+Each build ran `gosanja index --root "$ROOT" --out "$OUT"` (every layer) twice on every input, and `gosanja validate` passed on all 28 snapshots. The two runs of each build agreed in every row and manifest field on every input.
+
+### What a snapshot gains
+
+| Input | Entities | Relations | References attributed to nothing | `overlapping-bodies` gaps | `symbol-collision` gaps |
+| --- | --- | --- | --- | --- | --- |
+| serde | 8,270 to 5,288 | 10,075 to 25,441 | 38,066 to 6,004 | 6,145 to 1,110 | 237 to 196 |
+| clap | 9,096 to 6,190 | 37,256 to 62,688 | 43,282 to 606 | 2,360 to 16 | 194 to 191 |
+| tokio | 20,502 to 13,681 | 71,353 to 118,232 | 78,311 to 0 | 9,709 to 1,333 | 299 to 298 |
+| typst | 17,956 to 17,306 | 151,197 to 155,032 | 7,018 to 0 | 10,936 to 10,424 | 17 to 16 |
+| this repository | 3,166 | 45,400 | 0 | 3,933 | 26 |
+| ripgrep | 6,249 | 47,241 | 0 | 0 | 13 |
+| P | 10,376 | 163,509 | 0 | 7 | 103 |
+
+"References attributed to nothing" is the sum of the counts of the `unattributed-references` gaps. ripgrep's snapshots are equal row for row. This repository's and P's differ only in the name of dependencies compiled twice: 413 and 75 external rows and the 905 and 3,492 relations that end at them carry the package's name where they carried a unit's, and no count changes. What remains of `overlapping-bodies` is items a macro makes at one range and, in serde, a directory two packages compile through a link.
+
+### What must not be lost
+
+A script outside the repository compared each input's earlier snapshot with its later one, reading a unit's name as its package's and matching definitions by their anchor (file and name range), package and path:
+
+| Input | Definitions missing | Reference sites missing | Reference sites gained | Calls missing | References that named one entity and name a group | Other gaps new | Other gaps gone |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| serde | 0 | 0 | 16,604 | 0 | 0 | 728 | 1,869 |
+| clap | 0 | 0 | 27,410 | 0 | 732 | 1,130 | 2,243 |
+| tokio | 0 | 0 | 53,192 | 0 | 3,505 | 1,433 | 4,801 |
+| typst | 0 | 0 | 4,631 | 0 | 253 | 267 | 446 |
+| this repository, ripgrep, P | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+`files.jsonl` rows were equal on every input, and no `targets.jsonl` row lost a field. A reference site is a site of a relation with the package and path of its target; a call is a `call` relation between the same anchors.
+
+The references that now name a group: in tokio 3,347 of the 3,505 name `tokio`'s crate root and 158 its module `fs`; in clap all 732 name the crate roots of `clap`, `clap_complete` and `clap_complete_nushell` (644, 79 and 9); in typst all 253 name the crate root of `typst-utils`. A package's crate root is one symbol with a definition in every target's root file (tokio's has 188, before and after), and `fs` is defined in the library and again in one test file. These groups existed before; the references are from a second configuration, whose unit had a root symbol of its own.
+
+"Other gaps" are the kinds besides `overlapping-bodies`, `unattributed-references` and `symbol-collision`. The ones gone are `unanchored`, `ambiguous-impl` and `skipped-file` rows of the syntax and calls layers for items that had no entity to attach to; the new ones are `opaque-region` and `open-call` rows inside the outlines that those items now have (serde: 720 and 8; clap: 1,077 and 53; tokio: 1,008 and 425; typst: 251 and 16).
+
+The comparison was checked on a small fixture before the adapter was changed: a snapshot against itself reported nothing; against a copy with one reference site removed it reported that site; against a copy with one relation's target changed it reported the site as missing.
+
+### Known gaps
+
+- The comparison script is not in the repository.
+- A reference whose target changed to another definition of the same package and path at another place would not be reported as missing; the group column is the only view of that.
+- Whether an item that two configurations give different signatures is described well by one entity was not judged on real code; the adapter's test holds the shape.
+- One build of each side; the two runs of a side differ in nothing, so run-to-run variance was not seen.
+- Both sides were built from `c0606d1`. The change was then placed on a later commit, which adds a cache for the build layer's checks and does not touch the base layer; the figures were not taken again there.
+

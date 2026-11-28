@@ -355,11 +355,27 @@ The adapter indexes those units together, each as a crate of its own over the so
 they lie: a file that several units compile is indexed once for each of them, as that unit
 sees it, and the answers are merged into the file's one document. A unit's document for a
 file is kept only when the compiler read that file for the unit, by the unit's dependency
-file, and a file reached through a symbolic link is published under its real path. Distinct
-symbols are retained for different feature configurations. If Cargo reports split
-configurations and the adapter cannot reconstruct the compiler units, the base layer reports
-`indexer-failed`. Indexing split configurations requires the analysed toolchain's `rust-src`
-component.
+file, and a file reached through a symbolic link is published under its real path. If Cargo
+reports split configurations and the adapter cannot reconstruct the compiler units, the base
+layer reports `indexer-failed`. Indexing split configurations requires the analysed
+toolchain's `rust-src` component.
+
+Every unit publishes its symbols under its package's name, as a build in one configuration
+does: a symbol names its package, version and path and has no part for the configuration or
+the target. What the snapshot then holds for code that is compiled more than once:
+
+- an item that is the same in two configurations is one entity, with the references both
+  configurations make from it;
+- a reference that the configurations resolve differently is there twice at one place, once
+  for each thing it names;
+- a name that the configurations define at different places is one symbol with two
+  definitions, which the engine reports as a `symbol-collision` group with a member for
+  each place, and a reference to it from elsewhere names the group;
+- an item at one place whose signature differs between configurations is one entity.
+
+So a snapshot does not say which configuration a definition or a reference comes from. And
+as in any build, two targets of one package that define the same path, two binaries' `main`
+or a module file that a library and a binary both declare, share its symbols.
 
 ### Which cfgs the analyser takes as set
 

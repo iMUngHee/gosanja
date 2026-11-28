@@ -315,48 +315,10 @@ fn a_build_script_that_fails_when_run_is_said_in_cargos_words() {
     assert!(!documents(&index).contains("made/src/lib.rs"));
 }
 
-fn table(snapshot: &Path, name: &str) -> Vec<Value> {
-    fs::read_to_string(snapshot.join(name))
-        .expect("a table")
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("JSON"))
-        .collect()
-}
-
 #[test]
 fn the_engine_publishes_the_project_with_the_target_that_does_not_compile() {
     let case = workspace(MISTYPED, &[]);
-    let snapshot = case.temp.path().join("snapshot");
-    let _turn = analyser_turn();
-    let run = |args: &[&std::ffi::OsStr]| {
-        let output = case
-            .command(support::engine())
-            .args(args)
-            .output()
-            .expect("gosanja runs");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
-    run(&[
-        "index".as_ref(),
-        "--adapter".as_ref(),
-        shipped_binary().as_os_str(),
-        "--root".as_ref(),
-        case.root.as_os_str(),
-        "--layers".as_ref(),
-        "base,syntax,calls,build".as_ref(),
-        "--out".as_ref(),
-        snapshot.as_os_str(),
-    ]);
-    run(&[
-        "validate".as_ref(),
-        snapshot.as_os_str(),
-        "--root".as_ref(),
-        case.root.as_os_str(),
-    ]);
+    let snapshot = snapshot(&case);
     let manifest: Value =
         serde_json::from_slice(&fs::read(snapshot.join("manifest.json")).expect("a manifest"))
             .expect("JSON");

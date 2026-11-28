@@ -18,6 +18,8 @@ pub(super) struct Graph {
     /// real paths from the project's root. The analyser's documents for a unit carry its
     /// label, and only these files are the unit's.
     pub documents: BTreeMap<String, BTreeSet<PathBuf>>,
+    /// Each unit's name in the graph with the name its symbols are published under, its
+    /// package's: one item compiled in several configurations is one symbol in the index.
     pub package_names: BTreeMap<String, String>,
     /// The labels of the units of workspace members, their build scripts apart.
     pub members: BTreeSet<String>,
@@ -666,52 +668,20 @@ fn sysroot(
     Ok((sysroot, sysroot_src))
 }
 
-fn index_names(
-    units: &[Unit<'_>],
-    ownership: &Ownership,
-) -> io::Result<(Vec<String>, BTreeMap<String, String>)> {
+/// A name for each unit that no other unit of the graph has, and the package name each
+/// stands for.
+fn index_names(units: &[Unit<'_>]) -> io::Result<(Vec<String>, BTreeMap<String, String>)> {
     let mut names = Vec::new();
     let mut published = BTreeMap::new();
-    let mut primary = BTreeSet::new();
-    let mut regular = BTreeMap::<_, String>::new();
     for unit in units {
         let package = text(unit.package, "name")?;
-        let version = text(unit.package, "version")?;
         let stem = unit
             .depfile
             .file_stem()
             .and_then(|part| part.to_str())
             .ok_or_else(|| invalid("missing compiler artifact stem"))?;
         let name = format!("{package}__gosanja_unit_{}", stem.replace('-', "_"));
-        let member = ownership.owns(&unit.source);
-        let test = unit.args.contains(&"--test");
-        let mut cfg = unit.cfg();
-        if test {
-            cfg.remove("test");
-        }
-        let config = (
-            text(unit.package, "id")?,
-            &unit.source,
-            cfg,
-            flag(&unit.args, "--target").next(),
-            unit.vars["OUT_DIR"].as_str(),
-        );
-        let public_name = if test
-            && member
-            && let Some(other) = regular.get(&config)
-        {
-            other.clone()
-        } else if primary.insert((package, version, member.then_some(&unit.source))) {
-            package.to_owned()
-        } else {
-            name.clone()
-        };
-        if !test && member {
-            regular.entry(config).or_insert_with(|| public_name.clone());
-        }
-        if public_name != name {
-            published.insert(name.clone(), public_name);
-        }
+        published.insert(name.clone(), package.to_owned());
         names.push(name);
     }
     Ok((names, published))
@@ -753,7 +723,7 @@ pub(super) fn write(
     let (sysroot, sysroot_src) = sysroot(project, capture, compiler)?;
     let root = work.join("rust-project");
     fs::create_dir(&root)?;
-    let (names, package_names) = index_names(&units, &ownership)?;
+    let (names, package_names) = index_names(&units)?;
     let mut graph = Graph {
         root,
         documents: BTreeMap::new(),

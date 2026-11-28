@@ -9,6 +9,9 @@ mod support;
 #[path = "embedded/failed_targets.rs"]
 mod failed_targets;
 
+#[path = "embedded/unit_names.rs"]
+mod unit_names;
+
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;
@@ -63,6 +66,50 @@ fn index(case: &Case) -> Output {
         .arg(&case.out)
         .args(["--layers", "base"]);
     command.output().expect("the adapter runs")
+}
+
+/// The snapshot the engine publishes for the case's project with the installed adapter and
+/// every layer, validated.
+fn snapshot(case: &Case) -> std::path::PathBuf {
+    let snapshot = case.temp.path().join("snapshot");
+    let _turn = analyser_turn();
+    let run = |args: &[&std::ffi::OsStr]| {
+        let output = case
+            .command(support::engine())
+            .args(args)
+            .output()
+            .expect("gosanja runs");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&[
+        "index".as_ref(),
+        "--adapter".as_ref(),
+        shipped_binary().as_os_str(),
+        "--root".as_ref(),
+        case.root.as_os_str(),
+        "--out".as_ref(),
+        snapshot.as_os_str(),
+    ]);
+    run(&[
+        "validate".as_ref(),
+        snapshot.as_os_str(),
+        "--root".as_ref(),
+        case.root.as_os_str(),
+    ]);
+    snapshot
+}
+
+/// The rows of one of a snapshot's tables.
+fn table(snapshot: &Path, name: &str) -> Vec<Value> {
+    fs::read_to_string(snapshot.join(name))
+        .expect("a table")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect()
 }
 
 fn result(case: &Case) -> Value {
