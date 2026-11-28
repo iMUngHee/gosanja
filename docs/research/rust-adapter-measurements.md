@@ -783,3 +783,83 @@ The comparison was checked on a small fixture before the adapter was changed: a 
 - One build of each side; the two runs of a side differ in nothing, so run-to-run variance was not seen.
 - Both sides were built from `c0606d1`. The change was then placed on a later commit, which adds a cache for the build layer's checks and does not touch the base layer; the figures were not taken again there.
 
+## Bodies of one extent in the engine's gaps
+
+Local measurement, 2026-11-29, on the host of the sections above. It asks what the engine's `overlapping-bodies` rows are made of, and what writing one row for each set of entities, where the engine wrote one for each pair, changes.
+
+### What the pairs are
+
+Counted on snapshots kept from "rust-analyzer as libraries inside the adapter" (adapter and engine of that section's final build, every layer, each input at the commit that section names; this repository's count is the same on the capture of `c0606d1` below). Every pair of every input had two bodies of one and the same extent; none overlapped with different extents. By the keys of the two entities:
+
+| Input | The same item in another unit of its package | The same item in another package | Items of one package at one extent |
+| --- | --- | --- | --- |
+| serde 1.0.229 | 2,382 pairs, 4,764 entities | 672 pairs, 1,009 entities | 1,544 pairs, 320 entities |
+| clap | 2,334 pairs, 4,668 entities | 0 | 16 pairs, 32 entities |
+| tokio | 5,491 pairs, 10,982 entities | 0 | 2,280 pairs, 807 entities |
+| typst | 504 pairs, 1,008 entities | 0 | 10,424 pairs, 1,122 entities |
+| this repository | 0 | 0 | 3,933 pairs, 152 entities |
+
+serde and tokio have 1,547 and 1,906 further pairs between an item of one unit and a different item of another. The first column is the adapter's naming of units (`<package>__gosanja_unit_<stem>`), the second serde's `serde_derive_internals/src`, a link to `serde_derive/src/internals`, and the third items a macro call produces at its own extent. A body in such a pair owns no reference: serde had 5,111 of 6,781 bodies left out and 38,066 unattributed references beside 8,097 `ref` rows.
+
+### One row for each set
+
+Engine before: `c0606d1`. Engine after: the commit that adds this section. Both read one captured index for each input, made once by the Rust adapter built at `c0606d1` and run directly so that the index is kept:
+
+```sh
+gosanja-adapter-rust index --root "$ROOT" --out "$CAPTURE" --layers base   # result.json: base ok
+gosanja index --scip "$CAPTURE/index.scip" --root "$ROOT" --out "$SNAPSHOT"
+gosanja validate "$SNAPSHOT" --root "$ROOT"                                 # with the engine that wrote it
+```
+
+| Input | `index.scip` SHA-256 | Compiler Cargo ran | `overlapping-bodies` rows before | After | `counts.gaps` before | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| this repository at `c0606d1` | `342a9999ec1a196a7e925a37b30279f0802a36933a90783992eedc7cb642b263` | 1.99.1 | 3,933 | 5 | 3,960 | 32 |
+| serde 1.0.229, `7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8` | `8d324cbfcd7341573a9b4fbd6e6fb4a3a975b2a8114ad5df8c15d8edc23fd7dc` | 1.100.0 | 6,145 | 2,246 | 6,430 | 2,531 |
+
+On both inputs `files.jsonl`, `entities.jsonl`, `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`, `targets.jsonl` and every gap row of another kind were byte-identical between the two engines, the manifests were equal but for `counts.gaps`, and all four snapshots validated. The rows after were compared, repeats counted, with the rows this script computes from the snapshot's own `entities.jsonl`, and were equal on both inputs; the rows before were not (3,933 and 6,145 against 5 and 2,246).
+
+```python
+import json, sys, collections
+def contains(a, b):
+    return (a[0], a[1]) <= (b[0], b[1]) and (b[2], b[3]) <= (a[2], a[3])
+def crossing(a, b):
+    disjoint = (a[2], a[3]) <= (b[0], b[1]) or (b[2], b[3]) <= (a[0], a[1])
+    return not disjoint and not contains(a, b) and not contains(b, a)
+def expected(snapshot):
+    by_file = collections.defaultdict(list)
+    for line in open(snapshot + "/entities.jsonl"):
+        e = json.loads(line)
+        d = e.get("def")
+        if d and d.get("body"):
+            by_file[d["file"]].append((tuple(d["body"]), e["key"]))
+    rows = []
+    for file, entries in by_file.items():
+        sets, sharing = set(), collections.defaultdict(set)
+        for i, (a, ka) in enumerate(entries):
+            for b, kb in entries[i + 1:]:
+                if ka == kb:
+                    continue
+                if a == b:
+                    sharing[a] |= {ka, kb}
+                elif crossing(a, b):
+                    sets.add(frozenset((ka, kb)))
+        sets |= {frozenset(v) for v in sharing.values()}
+        rows += [[file, sorted(s)] for s in sets]
+    return sorted(rows)
+def written(snapshot):
+    rows = [json.loads(line) for line in open(snapshot + "/gaps.jsonl")]
+    return sorted([g["file"], g["keys"]] for g in rows if g["gap"] == "overlapping-bodies")
+sys.exit(0 if expected(sys.argv[1]) == written(sys.argv[1]) else 1)
+```
+
+### A proposed design that was not adopted
+
+Proposed and measured, not adopted: let bodies of one extent whose symbols differ only in the package stay owners, and give a reference to the body of the target's package. A throwaway change of the engine at `c0606d1`, on a serde index made by an adapter prototype that gives every unit of a package the package's name, moved `ref` rows from 19,877 to 21,907, unattributed references in the ten files of the linked directory from 6,004 to 2,282, and the `ref` rows starting at each of the two packages' entities in those files from 9 to 1,024; `gosanja validate` passed. The rule can write a false row: when package `b` depends on `a`, both compile a function, and a call `a::g()` in it stands under a `cfg` only `b` sets, the merged document holds one reference to `a`'s `g` that only `b`'s build made, and the rule gives it to `a`'s function. A merged document says what a reference names and not which build made it.
+
+### Known gaps
+
+- One run of each engine on each capture; the engine has no input but the index and the sources, and two runs of one engine were not compared here.
+- The captures hold the base layer only. Bodies the syntax layer supplies go through the same function and are covered by a test, not by this measurement.
+- clap, tokio and typst were counted on the earlier snapshots and not captured again.
+- serde's capture is from an adapter that names units, so its rows after are mostly sets of two for the same item in two units; what remains once a package has one name was not measured with this engine.
+- The design of the last subsection was run on one input.

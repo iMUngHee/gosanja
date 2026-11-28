@@ -165,8 +165,8 @@ them. Three of them read differently from what a Go programmer may expect:
   methods: in `fixtures/go-flow`, `Gauge implements Loader` although `Load` has a pointer
   receiver. Read it as "`T` or `*T` implements `I`".
 - **The names of one declaration share an enclosing range.** scip-go gives `var A, B = f(), g()`
-  one extent for both names, so the engine reports an `overlapping-bodies` gap for each such
-  pair and leaves both extents out of reference ownership: a reference inside the initializers
+  one extent for both names, so the engine reports one `overlapping-bodies` gap that names
+  them and leaves their extents out of reference ownership: a reference inside the initializers
   belongs to neither name, and is counted with the file's `unattributed-references`.
 - **A package is one entity, declared in each of its files.** scip-go defines the package's
   symbol at the `package` clause of every file. The adapter lists, in `result.json`'s `merged`,

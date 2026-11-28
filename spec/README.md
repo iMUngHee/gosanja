@@ -54,8 +54,10 @@ The current versions were classified this way:
 - **Adapter contract 0.6.** Unchanged in shape. The engine now stores the diagnostic codes
   of a layer that is `ok`; an adapter has nothing to change.
 - **Snapshot schema 0.7.** `layer-diagnostic` is a value added to the closed enumeration of
-  gap kinds (minor), and `scope` and a `src` naming `base` may appear on it. A 0.7 reader
-  requires a 0.7 snapshot, so under major 0 this is breaking.
+  gap kinds (minor), and `scope` and a `src` naming `base` may appear on it. The `keys` of an
+  `overlapping-bodies` gap held exactly two entities and now hold two or more, a change of
+  the field's meaning for that kind. A 0.7 reader requires a 0.7 snapshot, so under major 0
+  this is breaking.
 - **Diff schema 0.6.** A side's `schema` is `0.7` and its `gaps` may count the new kind. It
   reads snapshot 0.7 inputs only, so a 0.6 reader refuses a 0.5 diff.
 

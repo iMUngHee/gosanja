@@ -345,7 +345,7 @@ A `ref` row says that the body of `from` contains a reference to `to`. Which bod
 belongs to is decided by containment: the innermost `def.body` that contains the reference,
 that is, the containing body that every other containing body strictly contains. Two bodies of
 different entities that overlap without one strictly containing the other, identical extents
-included, are both left out of this decision and reported once as `overlapping-bodies`; a
+included, are both left out of this decision and reported as `overlapping-bodies`; a
 reference inside them then belongs to the innermost remaining body. A reference that no
 remaining body contains produces no row (see `unattributed-references`).
 
@@ -497,7 +497,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `source-unavailable` | a document's file is missing or unreadable | `file` |
 | `position-out-of-range` | positions fall outside their line or inside a multi-byte character, or a call site names a file that cannot be read inside the root; the occurrences, or the side-car rows that hold them, are dropped | `file`, `count`, and `layer` for a side-car |
 | `unattributed-references` | references in a file lie in no body | `file`, `count` |
-| `overlapping-bodies` | two bodies overlap without nesting; neither owns references; one row per pair | `file`, `keys`: the two entities |
+| `overlapping-bodies` | bodies of different entities overlap without nesting; none of them owns references; one row for each distinct set of entities in a file | `file`, `keys`: the entities whose bodies share one extent, two or more, or the two entities of a pair whose extents differ |
 | `missing-layer` | the adapter does not offer an optional layer that was requested | `layer`, and `scope` when the layer is `build` |
 | `failed-layer` | an optional layer failed, was reported without a status, or was malformed | `layer`, `code`, `detail`, and `scope` when the layer is `build` |
 | `unanchored` | an anchor matched no definition or several | `layer`, `anchor` |
@@ -523,6 +523,13 @@ The `src` of a gap names what the gap is about:
 A document goes through three checks in a fixed order and the first that fails decides its
 single gap: location (`document-outside-root`), availability (`source-unavailable`), encoding
 (`undecodable-document`).
+
+An `overlapping-bodies` row names a set of entities, and a file has one row for each distinct
+set. The entities whose bodies have one and the same extent are one set, however many they
+are: a macro call that produces several items at its own extent gives one row. Two bodies
+that overlap with different extents are a set of two. An entity can be in several rows: three
+bodies of one extent and a fourth that crosses them give one row of three and three rows of
+two. A set that arises more than once is written once.
 
 `detail` for `failed-layer` is one of `reported-failed`, `no-status`, `file-missing`,
 `row-invalid`.

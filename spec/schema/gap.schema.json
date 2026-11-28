@@ -274,7 +274,6 @@
         "properties": {
           "keys": {
             "minItems": 2,
-            "maxItems": 2,
             "uniqueItems": true
           },
           "src": {

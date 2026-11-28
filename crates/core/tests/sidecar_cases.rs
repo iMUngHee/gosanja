@@ -196,6 +196,30 @@ fn observation() -> Value {
 }
 
 #[test]
+fn bodies_the_syntax_layer_gives_at_one_extent_are_reported_in_one_row() {
+    let at = |name: &str| json!({"anchor":{"file":"x","line":3,"name":name},"body":[3,0,3,13]});
+    let snapshot = run(&[at("foo"), at("bar"), at("empty")], &[]);
+    assert_eq!(
+        snapshot.scope.layers.syntax,
+        gosanja_schema::snapshot::LayerState::Present
+    );
+    let rows: Vec<_> = snapshot
+        .gaps
+        .iter()
+        .filter(|gap| gap.gap == GapKind::OverlappingBodies)
+        .map(|gap| gap.keys.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        rows,
+        [[
+            "cargo:test:Interface#foo().",
+            "cargo:test:bar.",
+            "cargo:test:empty()."
+        ]]
+    );
+}
+
+#[test]
 fn compiler_evidence_stays_with_its_classification_site_and_build() {
     let first = observation();
     let mut second = first.clone();

@@ -146,6 +146,12 @@ snapshots comes from the index, and leaving out its syntax layer changes syntax 
 declared calls, which are then not compared, and the gaps the syntax layer reports, such as
 `open-call` and `opaque-region`, which changes that side's gap counts in the diff's manifest.
 
+A gap count also depends on the engine that wrote the snapshot. An engine from before
+`overlapping-bodies` became one row for each set of entities wrote one row for each pair, so
+two snapshots of one source by the two engines differ in that count and in nothing the diff
+compares. A snapshot with a row of three or more entities is read only by an engine that
+writes such rows, since `diff` validates its inputs.
+
 ## Inputs and the output
 
 Both inputs must stay unchanged while the command runs. The diff reads each of them table by

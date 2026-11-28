@@ -261,6 +261,16 @@ entry was not made by the adapter in `src`, or whose layer is not `present` ther
 In the Rust API, `gosanja_schema::snapshot::GapKind` gains the variant `LayerDiagnostic`; an
 exhaustive `match` needs a new arm.
 
+An `overlapping-bodies` gap named exactly two entities, one row for each pair of bodies that
+overlap without nesting. A macro call that produces n items at its own extent gave
+n(n-1)/2 rows for one fact. The engine now writes one row for each distinct set of entities
+in a file: all the entities whose bodies share an extent in one row, and a row of two for a
+pair whose extents differ. A reader has to take every key of `keys`, which holds two or
+more. Which bodies own references does not change, so no other row of a snapshot does; the
+count of the kind falls wherever several bodies share an extent, in snapshots of unchanged
+code as well. A snapshot written by a build of `main` from before this change is still a
+0.7 snapshot with rows of two; a `validate` or `diff` of that build refuses a row of three.
+
 ### Diff schema 0.6
 
 A diff reads snapshot 0.7 inputs only and records `0.7` as each side's `schema`; a side's

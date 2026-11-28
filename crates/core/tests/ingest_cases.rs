@@ -560,6 +560,201 @@ fn overlapping_bodies_own_nothing() {
     assert_eq!(unattributed[0].count, Some(2));
 }
 
+/// Builds one file's documents in both orders, each with its occurrences as given and
+/// reversed; every snapshot must be identical.
+fn every_order(documents: &[Document], sources: &MemSource) -> Snapshot {
+    let forward = both_orders(documents, sources);
+    let mut turned = documents.to_vec();
+    for document in &mut turned {
+        document.occurrences.reverse();
+    }
+    assert_eq!(
+        text(&forward),
+        text(&both_orders(&turned, sources)),
+        "output depends on occurrence order"
+    );
+    forward
+}
+
+/// The key sets of the `overlapping-bodies` rows, in the order the snapshot holds them.
+fn overlap_sets(snapshot: &Snapshot) -> Vec<Vec<&str>> {
+    gaps(snapshot, GapKind::OverlappingBodies)
+        .iter()
+        .map(|g| g.keys.iter().flatten().map(String::as_str).collect())
+        .collect()
+}
+
+/// A definition named at column `at` of line `line` whose body is `body`.
+fn body(symbol: &str, line: i32, at: i32, body: &[i32]) -> scip::types::Occurrence {
+    occ(
+        &format!("s m p 1 {symbol}()."),
+        DEF,
+        &[line, at, at + 1],
+        body,
+    )
+}
+
+const SHARED: [i32; 4] = [2, 0, 4, 0];
+const CROSSING: [i32; 4] = [3, 0, 6, 0];
+
+#[test]
+fn bodies_of_one_extent_are_reported_in_one_row() {
+    let sources = MemSource::with(&[("a.rs", &blank()), ("b.rs", &blank())]);
+    let snapshot = every_order(
+        &[
+            doc(
+                "a.rs",
+                vec![
+                    body("around", 0, 0, &[0, 0, 9, 0]),
+                    body("w", 2, 0, &SHARED),
+                    occ("s m p 1 t().", REF, &[3, 0, 1], &[]),
+                ],
+            ),
+            doc(
+                "a.rs",
+                vec![
+                    body("y", 2, 4, &SHARED),
+                    body("x", 2, 2, &SHARED),
+                    occ("s m p 1 u().", REF, &[6, 0, 1], &[]),
+                ],
+            ),
+            doc(
+                "b.rs",
+                vec![
+                    body("i", 2, 0, &SHARED),
+                    body("j", 2, 2, &SHARED),
+                    body("k", 2, 4, &SHARED),
+                    occ("s m p 1 t().", REF, &[3, 0, 1], &[]),
+                ],
+            ),
+        ],
+        &sources,
+    );
+    assert_eq!(
+        overlap_sets(&snapshot),
+        [
+            vec!["m:p:w().", "m:p:x().", "m:p:y()."],
+            vec!["m:p:i().", "m:p:j().", "m:p:k()."],
+        ]
+    );
+    // The body around the three owns what lies in them and what lies beside them.
+    let inside = relations(&snapshot, "m:p:around().", "m:p:t().");
+    assert_eq!(
+        inside[0].sites.as_deref(),
+        Some(&[site("a.rs", 3, 0, 3, 1)][..])
+    );
+    let beside = relations(&snapshot, "m:p:around().", "m:p:u().");
+    assert_eq!(
+        beside[0].sites.as_deref(),
+        Some(&[site("a.rs", 6, 0, 6, 1)][..])
+    );
+    assert_eq!(
+        snapshot
+            .relations
+            .iter()
+            .filter(|r| r.rel == Rel::Ref)
+            .count(),
+        2
+    );
+    // With nothing around them the reference inside is counted.
+    let unattributed = gaps(&snapshot, GapKind::UnattributedReferences);
+    assert_eq!(unattributed.len(), 1);
+    assert_eq!(unattributed[0].file.as_deref(), Some("b.rs"));
+    assert_eq!(unattributed[0].count, Some(1));
+}
+
+#[test]
+fn a_body_crossing_an_extent_is_reported_with_each_body_of_it() {
+    let sources = MemSource::with(&[("a.rs", &blank())]);
+    let snapshot = every_order(
+        &[
+            doc(
+                "a.rs",
+                vec![body("w", 2, 0, &SHARED), body("z", 3, 0, &CROSSING)],
+            ),
+            doc(
+                "a.rs",
+                vec![body("x", 2, 2, &SHARED), body("y", 2, 4, &SHARED)],
+            ),
+        ],
+        &sources,
+    );
+    assert_eq!(
+        overlap_sets(&snapshot),
+        [
+            vec!["m:p:w().", "m:p:x().", "m:p:y()."],
+            vec!["m:p:w().", "m:p:z()."],
+            vec!["m:p:x().", "m:p:z()."],
+            vec!["m:p:y().", "m:p:z()."],
+        ]
+    );
+}
+
+#[test]
+fn two_extents_that_cross_give_a_row_each_and_one_for_each_crossing_pair() {
+    let sources = MemSource::with(&[("a.rs", &blank()), ("b.rs", &blank())]);
+    let snapshot = every_order(
+        &[
+            doc(
+                "a.rs",
+                vec![
+                    body("a", 2, 0, &SHARED),
+                    body("b", 2, 2, &SHARED),
+                    body("d", 3, 0, &CROSSING),
+                ],
+            ),
+            doc(
+                "a.rs",
+                vec![body("c", 2, 4, &SHARED), body("e", 3, 2, &CROSSING)],
+            ),
+            doc(
+                "b.rs",
+                vec![
+                    body("p", 2, 0, &SHARED),
+                    body("q", 2, 2, &SHARED),
+                    body("r", 3, 0, &CROSSING),
+                    body("s", 3, 2, &CROSSING),
+                ],
+            ),
+        ],
+        &sources,
+    );
+    let sets = overlap_sets(&snapshot);
+    let of = |file: &str| -> Vec<Vec<&str>> {
+        gaps(&snapshot, GapKind::OverlappingBodies)
+            .iter()
+            .zip(&sets)
+            .filter(|(g, _)| g.file.as_deref() == Some(file))
+            .map(|(_, keys)| keys.clone())
+            .collect()
+    };
+    assert_eq!(
+        of("a.rs"),
+        [
+            vec!["m:p:a().", "m:p:b().", "m:p:c()."],
+            vec!["m:p:a().", "m:p:d()."],
+            vec!["m:p:a().", "m:p:e()."],
+            vec!["m:p:b().", "m:p:d()."],
+            vec!["m:p:b().", "m:p:e()."],
+            vec!["m:p:c().", "m:p:d()."],
+            vec!["m:p:c().", "m:p:e()."],
+            vec!["m:p:d().", "m:p:e()."],
+        ]
+    );
+    // Two and two: the rows a pair for each overlap gives as well.
+    assert_eq!(
+        of("b.rs"),
+        [
+            vec!["m:p:p().", "m:p:q()."],
+            vec!["m:p:p().", "m:p:r()."],
+            vec!["m:p:p().", "m:p:s()."],
+            vec!["m:p:q().", "m:p:r()."],
+            vec!["m:p:q().", "m:p:s()."],
+            vec!["m:p:r().", "m:p:s()."],
+        ]
+    );
+}
+
 #[test]
 fn without_bodies_references_are_counted_not_guessed() {
     let sources = MemSource::with(&[("a.rs", &blank())]);

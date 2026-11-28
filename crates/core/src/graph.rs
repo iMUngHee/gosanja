@@ -1068,30 +1068,42 @@ impl<'a> Graph<'a> {
 
 /// Bodies of one file that take part in ownership. Two bodies of different entities that
 /// overlap without one strictly containing the other, identical extents included, are left
-/// out and reported once per pair as `overlapping-bodies`.
+/// out. They are reported as `overlapping-bodies`, one row for each distinct set of keys:
+/// the keys that share an extent, and the two keys of a pair whose extents differ.
 fn remaining_bodies(
     file: &str,
     bodies: &[(Range, String)],
     gaps: &mut Vec<GapRow>,
 ) -> Vec<(Range, String)> {
     let mut excluded = BTreeSet::new();
+    let mut sharing: BTreeMap<Range, BTreeSet<&str>> = BTreeMap::new();
+    let mut sets: BTreeSet<BTreeSet<&str>> = BTreeSet::new();
     for (i, (a, ka)) in bodies.iter().enumerate() {
         for (b, kb) in &bodies[i + 1..] {
-            if ka != kb && (a == b || a.overlaps_without_nesting(*b)) {
-                excluded.insert(ka.clone());
-                excluded.insert(kb.clone());
-                let mut keys = vec![ka.clone(), kb.clone()];
-                keys.sort();
-                let mut gap = GapRow::new(GapKind::OverlappingBodies, REFERENCE_IN_BODY);
-                gap.file = Some(file.to_owned());
-                gap.keys = Some(keys);
-                gaps.push(gap);
+            if ka == kb {
+                continue;
             }
+            let pair = [ka.as_str(), kb.as_str()];
+            if a == b {
+                sharing.entry(*a).or_default().extend(pair);
+            } else if a.overlaps_without_nesting(*b) {
+                sets.insert(BTreeSet::from(pair));
+            } else {
+                continue;
+            }
+            excluded.extend(pair);
         }
     }
+    sets.extend(sharing.into_values());
+    gaps.extend(sets.into_iter().map(|keys| {
+        let mut gap = GapRow::new(GapKind::OverlappingBodies, REFERENCE_IN_BODY);
+        gap.file = Some(file.to_owned());
+        gap.keys = Some(keys.into_iter().map(str::to_owned).collect());
+        gap
+    }));
     bodies
         .iter()
-        .filter(|(_, key)| !excluded.contains(key))
+        .filter(|(_, key)| !excluded.contains(key.as_str()))
         .cloned()
         .collect()
 }
@@ -1099,6 +1111,25 @@ fn remaining_bodies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_set_is_reported_once_and_every_body_of_a_left_out_key_is_filtered() {
+        let (first, second) = (Range::new(2, 0, 4, 0), Range::new(3, 0, 6, 0));
+        let entry = |range, key: &str| (range, key.to_owned());
+        let bodies = [
+            entry(first, "a"),
+            entry(first, "b"),
+            entry(second, "a"),
+            entry(second, "b"),
+            entry(Range::new(8, 0, 8, 5), "a"),
+            entry(Range::new(9, 0, 9, 5), "c"),
+        ];
+        let mut gaps = Vec::new();
+        let remaining = remaining_bodies("f", &bodies, &mut gaps);
+        assert_eq!(remaining, [entry(Range::new(9, 0, 9, 5), "c")]);
+        let keys: Vec<_> = gaps.iter().map(|gap| gap.keys.clone()).collect();
+        assert_eq!(keys, [Some(vec!["a".to_owned(), "b".to_owned()])]);
+    }
 
     #[test]
     fn an_undecodable_index_says_so_and_keeps_its_cause() {

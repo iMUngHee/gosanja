@@ -684,6 +684,20 @@ fn skipped_file(layer: &str) -> GapRow {
 }
 
 #[test]
+fn overlapping_bodies_name_two_keys_or_more() {
+    let schemas = Schemas::load();
+    for keys in [
+        json!(["cargo:d:f().", "cargo:d:g()."]),
+        json!(["cargo:d:f().", "cargo:d:g().", "cargo:d:h()."]),
+    ] {
+        schemas.assert_valid(
+            "gap",
+            &json!({"gap": "overlapping-bodies", "file": "a.rs", "keys": keys, "src": "core:reference-in-body"}),
+        );
+    }
+}
+
+#[test]
 fn every_gap_kind_passes_its_schema() {
     let schemas = Schemas::load();
     for gap in &gap_of_every_kind() {

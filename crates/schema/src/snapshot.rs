@@ -607,7 +607,7 @@ pub enum GapKind {
     PositionOutOfRange,
     /// References in a file lie in no body.
     UnattributedReferences,
-    /// Two bodies overlap without nesting.
+    /// Bodies of different entities overlap without nesting: those of one extent, or a pair.
     OverlappingBodies,
     /// The adapter does not offer an optional layer.
     MissingLayer,
