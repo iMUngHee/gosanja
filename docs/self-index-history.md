@@ -57,3 +57,40 @@ The diff added 2,114 entities, removed 24, changed 90, and rekeyed one. It added
 33,195 relations and removed 1,138. The largest new gap kind was
 `overlapping-bodies` with 3,933 rows. The larger source tree includes the Rust
 adapter, which was absent in the 0.1.0 checkpoint.
+
+## diff (0.2.0 -> 0.3.0, tool-version: 0.3.0)
+
+Measured on 2026-11-29 on Linux x86-64. The old source is the tag `v0.2.0`,
+`fb521ab281dd9d6300b019cae837ddd1766ec7de`. The new source is
+`2f7d93d6de1efdd6b83a981a0041c702e84f03b7`, the commit that prepares 0.3.0 and the
+source of both measurement binaries; the release commit adds this record to it and
+nothing else.
+
+Cargo and rustc were 1.99.1, and the indexer was the adapter's own analyser,
+`rust-analyzer 0.0.358+gosanja.2`. Both snapshots validated with schema 0.7 and had
+the base and syntax layers present. Each source was indexed twice, and the two runs
+of each agreed in every relation and gap row. The comparison covers the Rust
+workspace. The diff manifest lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.2.0 | 0.3.0 |
+| --- | ---: | ---: |
+| Indexed files | 77 | 97 |
+| Entities | 3,036 | 3,819 |
+| Relations | 42,682 | 54,846 |
+| Source module pairs | 126 | 145 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 4 | 4 |
+| Gaps | 3,267 | 4,155 |
+| Open calls | 361 | 429 |
+
+The diff added 849 entities, removed 66, changed 93, and rekeyed two. It added
+14,220 relations and removed 2,056. The largest gap kind on both sides is
+`opaque-region`, 2,874 rows and 3,691; `overlapping-bodies` has 5 on each.
+
+The 0.2.0 column differs from the one the entry above gives for the same source,
+because the tool is another. Relations are 42,682 where 0.2.0's own tool gave
+42,672, and unreferenced definition candidates 4 where they were 6: names written
+inside format strings are references, as `USAGE` is in the command line's
+`format!("{problem}\n{USAGE}")`. Gaps are 3,267 where they were 7,195: bodies that
+share one extent are reported once for each set of keys and no longer once for
+each pair, which took `overlapping-bodies` from 3,933 rows to 5.
