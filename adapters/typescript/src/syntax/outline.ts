@@ -1,0 +1,191 @@
+// The control-flow outline of one definition (spec/snapshot.md, syntax.jsonl).
+
+import ts from "typescript";
+import { nodeRange, type IndexedDocument, type Range } from "./positions.ts";
+
+export interface OutlineNode {
+  k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call";
+  detail?: string;
+  range: Range;
+  callee?: Range;
+  children?: OutlineNode[];
+}
+
+const CONSTRUCTOR_SUFFIX = "#`<constructor>`().";
+
+export interface OutlineInput {
+  sf: ts.SourceFile;
+  index: IndexedDocument;
+  /** Nodes the outline stops at: nested declarations with a definition of their own. */
+  owners: ReadonlySet<ts.Node>;
+}
+
+/** The outline of `executable`, the body or initialiser of a definition. A function or arrow
+ * given as the executable is the definition's own body, not a closure inside it. */
+export function outlineOf(executable: ts.Node, input: OutlineInput): OutlineNode[] {
+  if (ts.isFunctionLike(executable) || ts.isClassStaticBlockDeclaration(executable)) {
+    return functionOutline(executable, input);
+  }
+  return nodes(executable, input);
+}
+
+// functionOutline reads a function's parameters' default values, in source order, and then
+// its body: both lie in the function's extent, so a call in a default value is the function's.
+function functionOutline(
+  fn: ts.SignatureDeclaration | ts.ClassStaticBlockDeclaration,
+  input: OutlineInput,
+): OutlineNode[] {
+  const out: OutlineNode[] = [];
+  if (!ts.isClassStaticBlockDeclaration(fn)) {
+    for (const parameter of fn.parameters) {
+      if (parameter.initializer !== undefined) out.push(...nodes(parameter.initializer, input));
+    }
+  }
+  const body = "body" in fn ? fn.body : undefined;
+  if (body !== undefined)
+    out.push(...(ts.isBlock(body) ? children(body, input) : nodes(body, input)));
+  return out;
+}
+
+// nodes gives the outline nodes for `node` itself and, through it, for what it holds.
+function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
+  if (input.owners.has(node)) return [];
+  const { sf } = input;
+  const at = (
+    k: OutlineNode["k"],
+    detail: string | undefined,
+    kids: OutlineNode[],
+    of: ts.Node = node,
+  ): OutlineNode => make(k, detail, nodeRange(sf, of), kids);
+
+  if (ts.isIfStatement(node)) {
+    const arms = [at("arm", "then", nodes(node.thenStatement, input), node.thenStatement)];
+    if (node.elseStatement !== undefined) {
+      arms.push(at("arm", "else", nodes(node.elseStatement, input), node.elseStatement));
+    }
+    return [at("branch", "if", [...nodes(node.expression, input), ...arms])];
+  }
+  if (ts.isSwitchStatement(node)) {
+    const arms = node.caseBlock.clauses.map((clause) =>
+      at("arm", ts.isCaseClause(clause) ? "case" : "default", children(clause, input), clause),
+    );
+    return [at("branch", "switch", [...nodes(node.expression, input), ...arms])];
+  }
+  if (ts.isTryStatement(node)) {
+    const arms = [at("arm", "try", nodes(node.tryBlock, input), node.tryBlock)];
+    if (node.catchClause !== undefined)
+      arms.push(at("arm", "catch", children(node.catchClause, input), node.catchClause));
+    if (node.finallyBlock !== undefined)
+      arms.push(at("arm", "finally", nodes(node.finallyBlock, input), node.finallyBlock));
+    return [at("branch", "try", arms)];
+  }
+  if (ts.isConditionalExpression(node)) {
+    return [
+      at("branch", "conditional", [
+        ...nodes(node.condition, input),
+        at("arm", "then", nodes(node.whenTrue, input), node.whenTrue),
+        at("arm", "else", nodes(node.whenFalse, input), node.whenFalse),
+      ]),
+    ];
+  }
+  const loop = loopDetail(node);
+  if (loop !== undefined) return [at("loop", loop, children(node, input))];
+  const exit = exitDetail(node);
+  if (exit !== undefined) return [at("exit", exit, children(node, input))];
+  if (ts.isAwaitExpression(node)) return [at("await", "await", children(node, input))];
+  if (ts.isYieldExpression(node)) {
+    return [
+      at("await", node.asteriskToken !== undefined ? "yield*" : "yield", children(node, input)),
+    ];
+  }
+  if (isFunctionLike(node)) return [at("closure", undefined, children(node, input))];
+  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    return children(node, input);
+  }
+  if (
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isTaggedTemplateExpression(node)
+  ) {
+    const call = at("call", undefined, children(node, input));
+    const callee = calleeOf(node, input);
+    if (callee !== undefined) call.callee = callee;
+    return [call];
+  }
+  return children(node, input);
+}
+
+function children(node: ts.Node, input: OutlineInput): OutlineNode[] {
+  const out: OutlineNode[] = [];
+  ts.forEachChild(node, (child) => {
+    out.push(...nodes(child, input));
+  });
+  return out;
+}
+
+function make(
+  k: OutlineNode["k"],
+  detail: string | undefined,
+  range: Range,
+  kids: OutlineNode[],
+): OutlineNode {
+  const node: OutlineNode = detail === undefined ? { k, range } : { k, detail, range };
+  if (kids.length > 0) node.children = kids;
+  return node;
+}
+
+function loopDetail(node: ts.Node): string | undefined {
+  if (ts.isForStatement(node)) return "for";
+  if (ts.isForInStatement(node)) return "for-in";
+  if (ts.isForOfStatement(node)) return node.awaitModifier !== undefined ? "for-await" : "for-of";
+  if (ts.isWhileStatement(node)) return "while";
+  if (ts.isDoStatement(node)) return "do";
+  return undefined;
+}
+
+function exitDetail(node: ts.Node): string | undefined {
+  if (ts.isReturnStatement(node)) return "return";
+  if (ts.isThrowStatement(node)) return "throw";
+  if (ts.isBreakStatement(node)) return "break";
+  if (ts.isContinueStatement(node)) return "continue";
+  return undefined;
+}
+
+function isFunctionLike(node: ts.Node): boolean {
+  return (
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    ts.isConstructorDeclaration(node) ||
+    ts.isClassStaticBlockDeclaration(node)
+  );
+}
+
+// calleeOf gives the callee name token of a call, or nothing when the callee is not a name or
+// the index cannot tell which declaration the name is.
+function calleeOf(
+  node: ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression,
+  input: OutlineInput,
+): Range | undefined {
+  const target = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression;
+  let name: ts.Node | undefined;
+  if (ts.isIdentifier(target)) {
+    name = target;
+  } else if (ts.isPropertyAccessExpression(target)) {
+    name = target.name;
+  }
+  if (name === undefined) return undefined;
+  const range = nodeRange(input.sf, name);
+  const symbols = input.index.referencesAt(range);
+  if (symbols.size > 1) return undefined;
+  if (ts.isNewExpression(node)) {
+    // `new X()` calls X's constructor only where the class declares one; the index then refers
+    // to that constructor at X (scip-typescript FileIndexer.js, 228-233).
+    const [symbol] = symbols;
+    if (symbol === undefined || !symbol.endsWith(CONSTRUCTOR_SUFFIX)) return undefined;
+  }
+  return range;
+}

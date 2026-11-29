@@ -16,7 +16,8 @@ stored here. What each indexer writes for these fixtures is recorded in
 | `rust-targets` | a Cargo workspace with ordinary and test targets, conditional items, and shared source files. Its library's `control_caller` calls `control_callee` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1 |
 | `go-basic` | `greet` is defined at `main.go` [2,5,10]; the reference to it at [7,5,10] lies in `main`'s body [6,0,8,1] | `scip-go` 0.2.10 built with Go 1.27.3 |
 | `go-flow` | a module with ordinary, internal-test and external-test documents, generic and promoted calls, value and pointer interface implementations, build constraints and physical positions after `//line`, with its snapshot in `expected/`. `NOTE.md` gives the source and index controls | `scip-go` 0.2.10 built with Go 1.27.3; snapshot by this workspace's engine and Go adapter |
-| `ts-basic` | `greet` is defined at `src/index.ts` [0,16,21]; the reference to it at [5,9,14] lies in `run`'s body [4,0,6,1] (UTF-16 columns) | `@sourcegraph/scip-typescript` 0.6.2 on Node 26.13.1 with TypeScript 6.0.3 |
+| `ts-basic` | `greet` is defined at `src/index.ts` [0,16,21]; the reference to it at [5,9,14] lies in `run`'s body [4,0,6,1] (UTF-16 columns) | `@sourcegraph/scip-typescript` 0.6.2 with TypeScript 6.0.3, as the TypeScript adapter pins them, on Node 26 |
+| `ts-flow` | two tsconfig projects, one referencing the other, with TypeScript, TSX, JavaScript, JSX and a Svelte component, holding every case of the TypeScript adapter's syntax layer, with its snapshot in `expected/`; `NOTE.md` derives the expected definitions, outlines, calls and memberships from the source by hand | the TypeScript adapter's base layer (the pinned scip-typescript 0.6.2, less the Svelte document); snapshot by this workspace's engine and TypeScript adapter |
 | `diff-basic` | two versions of one crate, `old/` and `new/`, each with its index and with its snapshot in `expected/`; one case of every kind of change a diff reports, the three candidate scores worked by hand in `NOTE.md`; the diff of the two snapshots is `expected/`, equal to `spec/examples/diff-basic` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1; snapshots by this workspace's engine and Rust adapter |
 | `diff-public` | a frozen pair of public snapshots, base64 v0.20.0 and v0.21.0, with `truth.tsv`, the pairs listed before any matcher ran; provenance and licence in `NOTICE.md`; no index, and not rebuilt; at snapshot schema 0.2, which the reader refuses, so the matcher's test reads copies re-stamped to the current schema | gosanja 0.2.0 from `rust-analyzer 0.3.3049-standalone` indexes, rustc 1.99.1 (see `NOTICE.md`) |
 
@@ -28,8 +29,9 @@ snapshot exercises grouped targets, external traits and aliases.
 ## Regenerating the indexes
 
 The tests read the checked-in indexes and need none of the indexers. The Rust indexes are
-made by this workspace's Rust adapter with the analyser it is built with. For the others, put
-the indexers on `PATH` or name them in `SCIP_GO` and `SCIP_TYPESCRIPT`. Then run:
+made by this workspace's Rust adapter with the analyser it is built with, and the TypeScript
+indexes by the scip-typescript the TypeScript adapter pins, after `npm ci` in
+`adapters/typescript`. For Go, put `scip-go` on `PATH` or name it in `SCIP_GO`. Then run:
 
 ```sh
 fixtures/regenerate.sh                          # every fixture
@@ -106,6 +108,7 @@ file in the given target. Regeneration checks these facts before installing a sn
 | `diff-basic/old/expected` | `src/lib.rs` | `cargo:diff-basic:lib:diff_basic` |
 | `diff-basic/new/expected` | `src/lib.rs` | `cargo:diff-basic:lib:diff_basic` |
 | `go-flow/expected` | `flow.go` | `gomod:example.com/goflow:example.com/goflow:package` |
+| `ts-flow/expected` | `src/flow.ts` | `tsconfig:tsconfig.json` |
 
 ### Indexers that do not repeat themselves
 

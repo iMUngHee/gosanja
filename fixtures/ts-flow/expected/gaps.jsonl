@@ -1,0 +1,17 @@
+{"gap":"missing-layer","layer":"calls","src":"adapter:typescript/calls"}
+{"gap":"open-call","file":"src/flow.ts","range":[72,57,72,68],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[73,11,73,15],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[84,11,84,16],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[84,22,84,27],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[84,40,84,43],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[85,11,85,20],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[85,23,85,38],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[85,41,85,52],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[86,11,86,49],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[87,11,87,57],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/flow.ts","range":[88,11,88,30],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/shapes.ts","range":[58,4,58,16],"src":"adapter:typescript/syntax"}
+{"gap":"open-call","file":"src/shapes.ts","range":[88,9,88,20],"src":"adapter:typescript/syntax"}
+{"gap":"skipped-file","file":"src/Badge.svelte","layer":"base","code":"unsupported-document","src":"adapter:typescript/base"}
+{"gap":"symbol-collision","keys":["npm:ts-flow:src/`shapes.ts`/Shape#","npm:ts-flow:src/`shapes.ts`/Shape#~1","npm:ts-flow:src/`shapes.ts`/Shape#~2"],"src":"core:identity"}
+{"gap":"symbol-collision","keys":["npm:ts-flow:src/`shapes.ts`/tally().","npm:ts-flow:src/`shapes.ts`/tally().~1","npm:ts-flow:src/`shapes.ts`/tally().~2","npm:ts-flow:src/`shapes.ts`/tally().~3"],"src":"core:identity"}

@@ -1,0 +1,188 @@
+# TypeScript flow fixture
+
+The project has two tsconfig projects. The root `tsconfig.json` includes `src` with
+`allowJs` and references `packages/lib`, whose own `tsconfig.json` includes
+`packages/lib/src`. The root `package.json` names the package `ts-flow` 0.1.0 and
+`packages/lib/package.json` names `ts-flow-lib` 0.2.0, so the definitions of both projects
+and the references between them use one identity per package. `src` holds TypeScript
+(`shapes.ts`, `flow.ts`), TSX (`view.tsx`), JavaScript (`legacy.js`), JSX (`widget.jsx`)
+and a Svelte component (`Badge.svelte`). `extra/only-imported.ts` lies outside both
+`include` lists and is reached only through an import from `flow.ts`.
+
+Every position below was counted from the source text, not read from an index. Lines are
+zero-based physical lines. A range is `[line,start,end]` on one line; `u16` columns count
+UTF-16 code units, which is what the TypeScript parser and the indexer report, and `u8`
+columns count UTF-8 bytes, which is what a snapshot holds. The two differ only on
+`flow.ts` line 11.
+
+## Documents and configuration
+
+| File | Fact |
+| --- | --- |
+| `src/shapes.ts`, `src/flow.ts`, `src/view.tsx`, `src/widget.jsx`, `src/legacy.js` | Configured by the root project only. Each is a document. |
+| `packages/lib/src/index.ts` | Configured by `packages/lib/tsconfig.json` only. It is a document. |
+| `src/Badge.svelte` | Configured by the root project through its `.svelte` extension. It is not a TypeScript or JavaScript source, so it is absent from `files.jsonl`. |
+| `extra/only-imported.ts` | Configured by neither project. It has no document and is absent from `files.jsonl`. The symbol of `onlyImported` has no definition, and the reference at `flow.ts [47,13,25]` reaches it as an external. |
+
+Build targets are the two configs, keyed `tsconfig:tsconfig.json` and
+`tsconfig:packages/lib/tsconfig.json`, each of kind `project` and named by its path. The
+five `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
+lists `tsconfig:packages/lib/tsconfig.json` alone.
+
+## Positions after an astral character
+
+`flow.ts` line 11 is `  return count("🦀🦀") + count("ok");`. Each crab is two UTF-16
+code units and four UTF-8 bytes.
+
+| Token | u16 | u8 |
+| --- | --- | --- |
+| first `count` | `[11,9,14]` | `[11,9,14]` |
+| second `count` | `[11,25,30]` | `[11,29,34]` |
+
+Both are calls from `emoji` to `count`.
+
+## Definitions and their syntax facts
+
+The anchor of each row is its name token. A constructor's is the `constructor` keyword.
+
+| File and anchor | Definition | Visibility | Qualifiers | Attributes |
+| --- | --- | --- | --- | --- |
+| `flow.ts [6,16,21]` | `count` | `export` | | |
+| `flow.ts [10,16,21]` | `emoji` | `export` | | |
+| `flow.ts [14,13,21]` | `twiceTop` | `export` | `const` | |
+| `flow.ts [16,13,18]` | `table` | `export` | `const` | |
+| `flow.ts [18,9,12]` | `tag` | | | |
+| `flow.ts [22,9,13]` | `make` | | | |
+| `flow.ts [26,16,22]` | `source` | | `async`, `*` | |
+| `flow.ts [31,22,26]` | `flow` | `export` | `async` | |
+| `flow.ts [94,15,20]` | `later` | | `async` | |
+| `shapes.ts [0,16,18]` | `ns`, the function | `export` | | |
+| `shapes.ts [4,17,19]` | `ns`, the namespace | `export` | | |
+| `shapes.ts [5,15,16]` | `ns.k` | `export` | `const` | |
+| `shapes.ts [8,16,21]`, `[9,16,21]`, `[10,16,21]` | `tally`, two overload signatures and the implementation | `export` | | |
+| `shapes.ts [14,17,22]`, `[18,17,22]` | `Shape`, two merged interface declarations | `export` | | |
+| `shapes.ts [15,2,6]` | `Shape.area`, a method signature | | | |
+| `shapes.ts [19,2,6]` | `Shape.name`, a property signature | | | |
+| `shapes.ts [22,14,19]` | `BUILD` | | `declare`, `const` | |
+| `shapes.ts [24,11,18]` | `counter` | `export` | `let` | |
+| `shapes.ts [26,9,13]` | `memo` | | | |
+| `shapes.ts [30,6,14]` | `registry` | | `const` | |
+| `shapes.ts [36,22,26]` | `Base` | `export` | `abstract` | |
+| `shapes.ts [37,12,17]` | `Base.level` | `protected` | | |
+| `shapes.ts [39,2,13]` | `Base` constructor | | | |
+| `shapes.ts [43,2,10]` | `Base.describe` | | | |
+| `shapes.ts [47,11,15]` | `Base.area` | | `abstract` | |
+| `shapes.ts [51,13,18]` | `Gauge` | `export` | | `registry.tag` |
+| `shapes.ts [52,2,9]` | `Gauge.#secret` | | | |
+| `shapes.ts [53,18,22]` | `Gauge.unit` | | `static`, `readonly` | |
+| `shapes.ts [54,11,16]` | `Gauge.label` | | `accessor` | |
+| `shapes.ts [55,2,6]` | `Gauge.name` | | | |
+| `shapes.ts [57,2,13]` | `Gauge` constructor | | | |
+| `shapes.ts [62,2,6]` | `Gauge.read` | | | `memo` |
+| `shapes.ts [66,11,19]` | `Gauge.describe` | | `override` | |
+| `shapes.ts [70,2,6]` | `Gauge.area` | | | |
+| `shapes.ts [74,6,12]` | `Gauge.double`, the getter | | `get` | |
+| `shapes.ts [78,6,12]` | `Gauge.double`, the setter | | `set` | |
+| `shapes.ts [83,13,18]` | `Plain` | `export` | | |
+| `shapes.ts [84,2,6]` | `Plain.size`, a class property with an initialiser | | | |
+| `shapes.ts [87,24,33]` | `makePlain` | `export` | `default` | |
+| `index.ts [0,16,21]` | `scale` in `packages/lib/src` | `export` | | |
+| `index.ts [4,13,18]` | `Meter` in `packages/lib/src` | `export` | | |
+| `index.ts [5,2,7]` | `Meter.value` | | | |
+| `index.ts [7,2,13]` | `Meter` constructor | | | |
+| `view.tsx [2,16,21]` | `Panel` | `export` | | |
+| `view.tsx [6,16,20]` | `View` | `export` | | |
+| `widget.jsx [2,16,22]` | `Widget` | `export` | | |
+| `widget.jsx [6,9,14]` | `label` | | | |
+| `legacy.js [0,4,8]` | `seed` | | `var` | |
+| `legacy.js [2,16,27]` | `legacyTotal` | `export` | | |
+
+`Gauge`'s body starts at its decorator, `shapes.ts` line 50, and `Gauge.read`'s at `@memo`,
+line 61. The function exported by `export default function ()` in `legacy.js` line 10 has
+no name, so it has no row; the call to `legacyTotal` on line 11 is in no outline. Object-literal
+members get no row: the property `table.first` (`flow.ts [16,23,28]`), the method
+`registry.tag` (`shapes.ts` line 31) and the method `helper.run` (`flow.ts` line 80). A member of
+an anonymous type literal gets none for the same reason: `children` in `Panel`'s parameter
+type (`view.tsx [2,31,39]`). The arrow `registry.tag` returns, parameters and type
+parameters get none either.
+
+## Outlines
+
+`flow` (`flow.ts` lines 31 to 92) holds, in source order:
+
+- the `if` at line 33, whose `else` holds the `if` at line 35 with its own `else` at line 37
+  (lines 33 to 39);
+- a `switch` branch with a `case` arm holding a `break` exit and a `default` arm (lines 40
+  to 45), whose conditional `total > 1 ? count("many") : count("few")` is a branch with
+  arms `then` and `else` (line 44);
+- a `try` branch with arms `try`, `catch` and `finally` (lines 46 to 52), with a `throw`
+  exit in `catch`;
+- loops `for` (line 53, holding an `if` with a `continue` exit), `for-in` (line 56), `for-of` (line 59),
+  `for-await` (line 62), `while` (line 65) and `do` (line 68);
+- an `await` at line 89 and one at line 90; `return` exits at lines 34 and 91;
+- closures for the arrow bound to `twice` (line 75), the local function `local` (lines 76
+  to 78) and the object-literal method `helper.run` (lines 80 to 82), each holding a call
+  to `count`.
+
+`source` (`flow.ts` lines 26 to 29) holds `yield` at `[27,2,7]` and `yield*` at
+`[28,2,8]`. `make` holds a closure for the arrow it returns (line 23). `twiceTop`'s outline
+is the arrow's own body, with no closure around it, holding the call at `[14,47,52]`.
+`table`'s outline is its initialiser `{ first: count("a") }`, holding the call at
+`[16,30,35]`. The index defines `first` as a global (`first0:`) with no extent, but an
+object-literal member gets no row, so the outline of `table` goes into it. `registry`'s
+outline (`shapes.ts` lines 30 to 34) is a closure for the object-literal method `tag` with a
+closure for the arrow it returns, and no call. The class property `Plain.size` (`shapes.ts`
+line 84) has the outline of its initialiser `tally("abc")`, holding the call at
+`[84,9,14]`; it has no extent in the index, so its row's body decides that the call belongs
+to it.
+`legacyTotal` holds a `for-of` loop (line 4) and a `return` exit (line 7).
+
+## Calls
+
+Ranges are callee tokens unless marked as a whole call. All are on one line.
+
+| Site | Written | Caller | Outcome |
+| --- | --- | --- | --- |
+| `flow.ts [11,9,14]`, `[11,29,34]` (u8) | `count(…)` twice | `emoji` | declared calls to `count` |
+| `flow.ts [14,47,52]` | `count("t")` | `twiceTop` | declared call to `count` |
+| `flow.ts [16,30,35]` | `count("a")` | `table` | declared call to `count` |
+| `flow.ts [34,11,16]` | `scale(0)` | `flow` | declared call to `scale` in `packages/lib`, across the two projects |
+| `flow.ts [36,12,17]` | `count("one")` | `flow` | declared call to `count` |
+| `flow.ts [38,12,17]` | `tally(items.length)` | `flow` | declared call to the overloaded `tally` |
+| `flow.ts [44,26,31]`, `[44,42,47]` | `count` in both conditional arms | `flow` | declared calls to `count` |
+| `flow.ts [47,13,25]` | `onlyImported()` | `flow` | call to the external `onlyImported`, which has no definition |
+| `flow.ts [62,27,33]` | `source()` in the `for await` head | `flow` | declared call to `source` |
+| `flow.ts [71,14,18]` | `x?.read()` | `flow` | declared call to `Gauge.read` |
+| `flow.ts [72,15,20]` | `new Meter(2)` | `flow` | declared call to the `Meter` constructor |
+| `flow.ts [72,40,45]` | `new lib.Meter(3)` | `flow` | declared call to the `Meter` constructor |
+| `flow.ts [72,57,68]`, whole call | `new Plain()`, a class without a constructor | `flow` | `open-call` gap, no call |
+| `flow.ts [73,11,15]`, whole call | `ns()`, the function and namespace pair | `flow` | one `open-call` gap, no call to either |
+| `flow.ts [73,18,21]` | `` tag`x` `` | `flow` | declared call to `tag` |
+| `flow.ts [74,11,22]` | `legacyTotal([1, 2])` | `flow` | declared call to `legacyTotal` in `legacy.js` |
+| `flow.ts [75,31,36]`, `[77,11,16]`, `[81,13,18]` | `count` inside the three closures | `flow` | declared calls to `count` |
+| `flow.ts [84,11,16]`, `[84,22,27]`, `[84,40,43]` | `twice(1)`, `local(2)`, `helper.run(3)` | `flow` | callees whose references are local symbols: three `open-call` gaps at these tokens, no call |
+| `flow.ts [85,11,15]` | `make` inside `make()(4)` | `flow` | declared call to `make` |
+| `flow.ts [85,11,20]`, whole call | `make()(4)` | `flow` | `open-call` gap |
+| `flow.ts [85,23,38]`, whole call | `[count][0]("e")` | `flow` | `open-call` gap; the reference to `count` at `[85,24,29]` stays a reference |
+| `flow.ts [85,41,52]`, whole call | `count!("n")` | `flow` | `open-call` gap |
+| `flow.ts [86,11,49]`, whole call | `(count as (t: string) => number)("as")` | `flow` | `open-call` gap |
+| `flow.ts [87,11,57]`, whole call | `(count satisfies (t: string) => number)("sat")` | `flow` | `open-call` gap |
+| `flow.ts [88,11,30]`, whole call | `(0, count)("comma")` | `flow` | `open-call` gap |
+| `flow.ts [89,20,41]` | `import("./shapes.js")` | `flow` | no node and no gap |
+| `flow.ts [90,15,20]` | `mod.tally(1)` | `flow` | declared call to the overloaded `tally` |
+| `flow.ts [90,34,39]` | `later()` under `await` | `flow` | declared call to `later` |
+| `shapes.ts [58,4,16]`, whole call | `super(level)` | `Gauge` constructor | `open-call` gap |
+| `shapes.ts [63,17,25]` | `super.describe()` | `Gauge.read` | declared call to `Base.describe` |
+| `shapes.ts [75,16,20]` | `this.read()` | `Gauge.double` getter | declared call to `Gauge.read` |
+| `shapes.ts [84,9,14]` | `tally("abc")` | `Plain.size` | declared call to the overloaded `tally`; none from `Plain` |
+| `shapes.ts [88,9,20]`, whole call | `new Plain()` | `makePlain` | `open-call` gap |
+| `index.ts [8,17,22]` | `scale(start)` | `Meter` constructor | declared call to `scale` |
+| `view.tsx [7,17,22]` | `count("view")` in a JSX child | `View` | declared call to `count` in `flow.ts` |
+| `view.tsx [7,10,15]`, `[7,33,38]` | the `Panel` tags | `View` | references to `Panel`, no call node |
+| `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |
+| `widget.jsx [3,10,15]`, `[3,27,32]` | the `Panel` tags | `Widget` | references to `Panel` in `view.tsx`, no call node |
+
+The function `ns` and the namespace `ns` are two definitions with two symbols, which is why
+the index has two references on the one callee token at `[73,11,13]`. `tally`'s three sites
+share one symbol, each with its own extent, and stay a collision group; so do `Shape`'s two
+interface declarations. The getter and setter of `Gauge.double` have a symbol each.

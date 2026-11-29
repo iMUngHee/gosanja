@@ -10,6 +10,83 @@ cargo test --locked --workspace --all-targets
 cargo test --locked --workspace --doc
 cargo deny --locked check
 
+# The TypeScript adapter, in a subshell of its own. Nothing here downloads: a package missing
+# from npm's cache fails the gate. Its tests run the adapter in-process, so the launcher's
+# empty environment does not protect them; every command below gets an environment of the
+# gate's own instead, with npm's cache the one thing read from the caller.
+(
+    node_floor=22.23.4
+
+    # node_version_ok VERSION: whether VERSION, major.minor.patch without its v, is the floor
+    # or later.
+    node_version_ok() {
+        case $1 in *[!0-9.]* | "" | .* | *. | *..*) return 1 ;; esac
+        set -- "$1" "$node_floor"
+        for _ in 1 2 3; do
+            a=${1%%.*} b=${2%%.*}
+            if [ "$a" -ne "$b" ]; then [ "$a" -gt "$b" ]; return; fi
+            case $1 in *.*) set -- "${1#*.}" "$2" ;; *) set -- 0 "$2" ;; esac
+            case $2 in *.*) set -- "$1" "${2#*.}" ;; *) set -- "$1" 0 ;; esac
+        done
+    }
+    for word in 22.23.4 22.24.0 26.12.0; do
+        node_version_ok "$word" || { echo "check.sh: the node version check refuses $word" >&2; exit 1; }
+    done
+    for word in 22.23.3 21.99.99 v22.23.4 22.23. ""; do
+        if node_version_ok "$word"; then
+            echo "check.sh: the node version check accepts '$word'" >&2
+            exit 1
+        fi
+    done
+    echo "node version check: accepts 22.23.4, 22.24.0 and 26.12.0, refuses 22.23.3, 21.99.99, v22.23.4, 22.23. and ''"
+
+    if ! ts_node=$(command -v node) || ! ts_npm=$(command -v npm) || ! ts_cargo=$(command -v cargo); then
+        echo "check.sh: adapters/typescript needs node $node_floor or later, npm and cargo on PATH" >&2
+        exit 1
+    fi
+    word=$("$ts_node" --version)
+    if ! node_version_ok "${word#v}"; then
+        echo "check.sh: adapters/typescript needs node $node_floor or later, and node --version reports ${word:-nothing}" >&2
+        exit 1
+    fi
+    echo "node version: $word"
+
+    ts_scratch=$(mktemp -d)
+    trap 'rm -rf "$ts_scratch"' EXIT
+    npm_cache=$("$ts_npm" config get cache)
+    ts_home=$ts_scratch/home
+    mkdir "$ts_home"
+    # Two empty files: npm refuses one file as both its user and its global configuration.
+    : >"$ts_scratch/user-npmrc"
+    : >"$ts_scratch/global-npmrc"
+    ts_path=$(dirname "$ts_node"):$(dirname "$ts_npm"):$(dirname "$ts_cargo"):/usr/bin:/bin
+    # ts_run COMMAND...: COMMAND with the gate's environment alone. A function, so that a value
+    # with a space stays one word.
+    ts_run() {
+        env -i PATH="$ts_path" HOME="$ts_home" LANG=C LC_ALL=C TZ=UTC \
+            CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
+            npm_config_cache="$npm_cache" npm_config_userconfig="$ts_scratch/user-npmrc" \
+            npm_config_globalconfig="$ts_scratch/global-npmrc" "$@"
+    }
+    if ! NODE_OPTIONS=--gate-must-not-see-this ts_run "$ts_node" -e \
+        'process.exit(Object.keys(process.env).some((k) => k.startsWith("NODE_")) ? 1 : 0)'; then
+        echo "check.sh: a Node setting of the caller reaches the gate's node commands" >&2
+        exit 1
+    fi
+    echo "node isolation check: no NODE_ variable of the caller reaches the gate's node commands"
+
+    if ! ts_run "$ts_npm" --prefix adapters/typescript ci --offline --ignore-scripts --no-audit --no-fund; then
+        echo "check.sh: npm's cache lacks part of the adapter's lock; fill it once with" \
+            "'npm --prefix adapters/typescript ci', which needs the network" >&2
+        exit 1
+    fi
+    cd adapters/typescript
+    ts_run node_modules/.bin/prettier --check .
+    ts_run node_modules/.bin/tsc --noEmit -p .
+    ts_run "$ts_node" --test --test-reporter=spec 'test/**/*.test.ts'
+)
+
 # The Go adapter. Nothing here downloads: a module missing from the cache fails the gate.
 go_needed=go1.27.3
 

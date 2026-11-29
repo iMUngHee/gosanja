@@ -1,0 +1,374 @@
+// The facts of fixtures/ts-flow that NOTE.md derives by hand from the source, checked against
+// the snapshot the engine publishes with this adapter. Rows are found by file, name and line,
+// never by key. Positions are the snapshot's, UTF-8 bytes; NOTE.md gives both units.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, before, test } from "node:test";
+import { copyFixture, engine, FIXTURES, LAUNCHER, readJson, readJsonl } from "./support/world.ts";
+
+type Row = Record<string, unknown>;
+interface Def {
+  file: string;
+  name: number[];
+}
+
+let dir: string;
+let snapshot: string;
+let entities: Row[];
+let relations: Row[];
+let gaps: Row[];
+let syntax: Row[];
+
+before(() => {
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gosanja-ts-flow-")));
+  const root = path.join(dir, "ts-flow");
+  copyFixture("ts-flow", root);
+  fs.mkdirSync(path.join(dir, "adapters"));
+  fs.symlinkSync(LAUNCHER, path.join(dir, "adapters", "gosanja-adapter-typescript"));
+  fs.mkdirSync(path.join(dir, "home"));
+  snapshot = path.join(dir, "snapshot");
+  const env = {
+    PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+    HOME: path.join(dir, "home"),
+    GOSANJA_ADAPTER_PATH: path.join(dir, "adapters"),
+  };
+  for (const args of [
+    ["index", "--root", root, "--out", snapshot],
+    ["validate", snapshot, "--root", root],
+  ]) {
+    const run = spawnSync(engine(), args, { encoding: "utf8", env });
+    assert.equal(run.status, 0, run.stderr);
+  }
+  entities = readJsonl(path.join(snapshot, "entities.jsonl"));
+  relations = readJsonl(path.join(snapshot, "relations.jsonl"));
+  gaps = readJsonl(path.join(snapshot, "gaps.jsonl"));
+  syntax = readJsonl(path.join(snapshot, "syntax.jsonl"));
+});
+
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+/** The key of the entity defined in `file` with `name` whose name token is on `line`. */
+function at(file: string, name: string, line: number): string {
+  const found = entities.filter((row) => {
+    const def = row.def as Def | undefined;
+    return row.name === name && def?.file === file && def.name[0] === line;
+  });
+  assert.equal(found.length, 1, `${file}:${line} ${name}: ${found.length} entities`);
+  return found[0]!.key as string;
+}
+
+/** The key of the collision group `name` whose members are defined in `file`. */
+function group(file: string, name: string): string {
+  const members = entities.filter(
+    (row) =>
+      row.name === name &&
+      (row.def as Def | undefined)?.file === file &&
+      row.member_of !== undefined,
+  );
+  assert.ok(members.length > 1, `${file} ${name} is no collision group`);
+  return members[0]!.member_of as string;
+}
+
+function calls(from: string, to: string): number[][] {
+  const row = relations.find((r) => r.rel === "call" && r.from === from && r.to === to);
+  assert.ok(row !== undefined, `no call ${from} -> ${to}`);
+  assert.equal(row.resolution, "declared");
+  assert.equal(row.mechanism, "unknown");
+  return (row.evidence as { line: number; col: number }[]).map((e) => [e.line, e.col]);
+}
+
+const F = "src/flow.ts";
+const S = "src/shapes.ts";
+const L = "packages/lib/src/index.ts";
+
+test("the snapshot equals the checked-in golden byte for byte", () => {
+  const expected = path.join(FIXTURES, "ts-flow", "expected");
+  assert.deepEqual(fs.readdirSync(snapshot).sort(), fs.readdirSync(expected).sort());
+  for (const file of fs.readdirSync(expected)) {
+    assert.equal(
+      fs.readFileSync(path.join(snapshot, file), "utf8"),
+      fs.readFileSync(path.join(expected, file), "utf8"),
+      `${file} differs from fixtures/ts-flow/expected; regenerate with fixtures/regenerate.sh ts-flow`,
+    );
+  }
+});
+
+test("the manifest has base, syntax and build present and calls absent", () => {
+  const manifest = readJson(path.join(snapshot, "manifest.json")) as {
+    scopes: { layers: Record<string, string> }[];
+  };
+  assert.deepEqual(manifest.scopes[0]!.layers, {
+    base: "present",
+    syntax: "present",
+    calls: "absent",
+    build: "present",
+  });
+});
+
+test("targets are the two configs, and each document is in its own project's", () => {
+  const targets = readJsonl(path.join(snapshot, "targets.jsonl"));
+  assert.deepEqual(
+    targets.map((row) => [row.name, row.kind]),
+    [
+      ["packages/lib/tsconfig.json", "project"],
+      ["tsconfig.json", "project"],
+    ],
+  );
+  const nameOf = new Map(targets.map((row) => [row["key"] as string, row.name]));
+  const files = readJsonl(path.join(snapshot, "files.jsonl")).map((row) => [
+    row.path,
+    (row.targets as string[]).map((target) => nameOf.get(target)),
+  ]);
+  assert.deepEqual(files, [
+    [L, ["packages/lib/tsconfig.json"]],
+    [F, ["tsconfig.json"]],
+    ["src/legacy.js", ["tsconfig.json"]],
+    [S, ["tsconfig.json"]],
+    ["src/view.tsx", ["tsconfig.json"]],
+    ["src/widget.jsx", ["tsconfig.json"]],
+  ]);
+});
+
+test("documents: the five src files and the lib file, no Svelte and no import-only file", () => {
+  const files = readJsonl(path.join(snapshot, "files.jsonl")).map((row) => row.path);
+  assert.deepEqual(files, [L, F, "src/legacy.js", S, "src/view.tsx", "src/widget.jsx"]);
+  assert.ok(
+    gaps.some(
+      (g) =>
+        g.gap === "skipped-file" &&
+        g.file === "src/Badge.svelte" &&
+        g.code === "unsupported-document",
+    ),
+  );
+  assert.ok(!entities.some((row) => row.name === "onlyImported"));
+  const externals = readJsonl(path.join(snapshot, "externals.jsonl"));
+  assert.ok(
+    externals.some((row) =>
+      (row.symbol as string).endsWith("extra/`only-imported.ts`/onlyImported()."),
+    ),
+  );
+});
+
+test("calls after an astral character are at their UTF-8 byte columns", () => {
+  assert.deepEqual(calls(at(F, "emoji", 10), at(F, "count", 6)), [
+    [11, 9],
+    [11, 29],
+  ]);
+});
+
+test("the declared calls NOTE.md lists, with their sites", () => {
+  const flow = at(F, "flow", 31);
+  const count = at(F, "count", 6);
+  assert.deepEqual(calls(at(F, "twiceTop", 14), count), [[14, 47]]);
+  assert.deepEqual(calls(at(F, "table", 16), count), [[16, 30]]);
+  assert.deepEqual(calls(flow, at(L, "scale", 0)), [[34, 11]]);
+  assert.deepEqual(calls(flow, count), [
+    [36, 12],
+    [44, 26],
+    [44, 42],
+    [75, 31],
+    [77, 11],
+    [81, 13],
+  ]);
+  assert.deepEqual(calls(flow, group(S, "tally")), [
+    [38, 12],
+    [90, 15],
+  ]);
+  assert.deepEqual(calls(flow, at(S, "read", 62)), [[71, 14]]);
+  assert.deepEqual(calls(flow, at(L, "<constructor>", 7)), [
+    [72, 15],
+    [72, 40],
+  ]);
+  assert.deepEqual(calls(flow, at(F, "tag", 18)), [[73, 18]]);
+  assert.deepEqual(calls(flow, at("src/legacy.js", "legacyTotal", 2)), [[74, 11]]);
+  assert.deepEqual(calls(flow, at(F, "make", 22)), [[85, 11]]);
+  assert.deepEqual(calls(flow, at(F, "later", 94)), [[90, 34]]);
+  assert.deepEqual(calls(flow, at(F, "source", 26)), [[62, 27]]);
+  assert.deepEqual(calls(at(S, "read", 62), at(S, "describe", 43)), [[63, 17]]);
+  assert.deepEqual(calls(at(S, "<get>double", 74), at(S, "read", 62)), [[75, 16]]);
+  assert.deepEqual(calls(at(S, "size", 84), group(S, "tally")), [[84, 9]]);
+  assert.deepEqual(calls(at(L, "<constructor>", 7), at(L, "scale", 0)), [[8, 17]]);
+  assert.deepEqual(calls(at("src/view.tsx", "View", 6), count), [[7, 17]]);
+  assert.deepEqual(calls(at("src/widget.jsx", "Widget", 2), at("src/widget.jsx", "label", 6)), [
+    [3, 17],
+  ]);
+});
+
+test("a call to a definition the index does not hold reaches the external", () => {
+  const flow = at(F, "flow", 31);
+  const row = relations.find(
+    (r) => r.rel === "call" && r.from === flow && (r.to as string).endsWith("onlyImported()."),
+  );
+  assert.deepEqual(
+    (row?.evidence as { line: number; col: number }[]).map((e) => [e.line, e.col]),
+    [[47, 13]],
+  );
+});
+
+test("no call where NOTE.md says none: JSX tags, the class without a constructor, the merged ns, an import()", () => {
+  const panel = at("src/view.tsx", "Panel", 2);
+  assert.ok(!relations.some((r) => r.rel === "call" && r.to === panel), "a JSX tag became a call");
+  assert.ok(!relations.some((r) => r.rel === "call" && r.to === at(S, "Plain", 83)));
+  assert.ok(
+    !relations.some(
+      (r) => r.rel === "call" && (r.to === at(S, "ns", 0) || r.to === at(S, "ns", 4)),
+    ),
+  );
+  assert.ok(!relations.some((r) => r.rel === "call" && r.from === at(S, "Plain", 83)));
+  assert.ok(
+    !relations.some(
+      (r) => r.rel === "call" && r.from === at(F, "flow", 31) && r.to === at(S, "Gauge", 51),
+    ),
+  );
+});
+
+test("the open-call gaps NOTE.md lists, and no other", () => {
+  const open = gaps
+    .filter((g) => g.gap === "open-call")
+    .map((g) => `${g.file as string} ${JSON.stringify(g.range)}`)
+    .sort();
+  assert.deepEqual(
+    open,
+    [
+      `${F} [72,57,72,68]`,
+      `${F} [73,11,73,15]`,
+      `${F} [84,11,84,16]`,
+      `${F} [84,22,84,27]`,
+      `${F} [84,40,84,43]`,
+      `${F} [85,11,85,20]`,
+      `${F} [85,23,85,38]`,
+      `${F} [85,41,85,52]`,
+      `${F} [86,11,86,49]`,
+      `${F} [87,11,87,57]`,
+      `${F} [88,11,88,30]`,
+      `${S} [58,4,58,16]`,
+      `${S} [88,9,88,20]`,
+    ].sort(),
+  );
+});
+
+function facts(key: string): Row {
+  const row = syntax.find((r) => r.key === key);
+  assert.ok(row !== undefined, `no syntax row for ${key}`);
+  const { key: _key, src: _src, outline: _outline, ...rest } = row;
+  return rest;
+}
+
+test("written facts of the definitions in NOTE.md", () => {
+  assert.deepEqual(facts(at(F, "twiceTop", 14)), { visibility: "export", qualifiers: ["const"] });
+  assert.deepEqual(facts(at(F, "source", 26)), { qualifiers: ["async", "*"] });
+  assert.deepEqual(facts(at(F, "flow", 31)), { visibility: "export", qualifiers: ["async"] });
+  assert.deepEqual(facts(at(S, "BUILD", 22)), { qualifiers: ["declare", "const"] });
+  assert.deepEqual(facts(at(S, "counter", 24)), { visibility: "export", qualifiers: ["let"] });
+  assert.deepEqual(facts(at(S, "Base", 36)), { visibility: "export", qualifiers: ["abstract"] });
+  assert.deepEqual(facts(at(S, "level", 37)), { visibility: "protected" });
+  assert.deepEqual(facts(at(S, "area", 47)), { qualifiers: ["abstract"] });
+  assert.deepEqual(facts(at(S, "Gauge", 51)), {
+    visibility: "export",
+    attributes: ["registry.tag"],
+  });
+  assert.deepEqual(facts(at(S, "#secret", 52)), {});
+  assert.deepEqual(facts(at(S, "unit", 53)), { qualifiers: ["static", "readonly"] });
+  assert.deepEqual(facts(at(S, "label", 54)), { qualifiers: ["accessor"] });
+  assert.deepEqual(facts(at(S, "read", 62)), { attributes: ["memo"] });
+  assert.deepEqual(facts(at(S, "describe", 66)), { qualifiers: ["override"] });
+  assert.deepEqual(facts(at(S, "<get>double", 74)), { qualifiers: ["get"] });
+  assert.deepEqual(facts(at(S, "<set>double", 78)), { qualifiers: ["set"] });
+  assert.deepEqual(facts(at(S, "makePlain", 87)), {
+    visibility: "export",
+    qualifiers: ["default"],
+  });
+  assert.deepEqual(facts(at("src/legacy.js", "seed", 0)), { qualifiers: ["var"] });
+  assert.deepEqual(facts(at(L, "<constructor>", 7)), {});
+});
+
+test("bodies start at decorators, and constructors are anchored at their keyword", () => {
+  const gauge = entities.find((row) => row.key === at(S, "Gauge", 51))!;
+  assert.deepEqual((gauge.def as { body: number[] }).body.slice(0, 2), [50, 0]);
+  const read = entities.find((row) => row.key === at(S, "read", 62))!;
+  assert.deepEqual((read.def as { body: number[] }).body.slice(0, 2), [61, 2]);
+  for (const [file, line] of [
+    [S, 39],
+    [S, 57],
+    [L, 7],
+  ] as const) {
+    const ctor = entities.find((row) => row.key === at(file, "<constructor>", line))!;
+    assert.deepEqual((ctor.def as Def).name, [line, 2, line, 13]);
+  }
+});
+
+test("no rows for object-literal members, type-literal members, parameters or the nameless default", () => {
+  const named = (name: string) =>
+    entities.filter((row) => row.name === name).map((row) => row.key as string);
+  for (const key of [...named("first"), ...named("run"), ...named("children")]) {
+    assert.ok(!syntax.some((row) => row.key === key), `${key} has a syntax row`);
+  }
+  // The nameless default export of legacy.js has no definition, so no row can name it.
+  assert.ok(
+    !entities.some(
+      (row) =>
+        (row.def as Def | undefined)?.file === "src/legacy.js" && (row.def as Def).name[0] === 10,
+    ),
+  );
+});
+
+interface Node {
+  k: string;
+  detail?: string;
+  range: number[];
+  children?: Node[];
+}
+
+function outline(key: string): Node[] {
+  return (syntax.find((row) => row.key === key)?.outline as Node[] | undefined) ?? [];
+}
+
+function shape(nodes: Node[]): string[] {
+  return nodes.map((node) => `${node.k}${node.detail ? `:${node.detail}` : ""}@${node.range[0]}`);
+}
+
+test("the outline of flow in source order", () => {
+  const nodes = outline(at(F, "flow", 31));
+  const top = shape(nodes).filter(
+    (entry) => !entry.startsWith("call") && !entry.startsWith("await"),
+  );
+  assert.deepEqual(top.slice(0, 11), [
+    "branch:if@33",
+    "branch:switch@40",
+    "branch:try@46",
+    "loop:for@53",
+    "loop:for-in@56",
+    "loop:for-of@59",
+    "loop:for-await@62",
+    "loop:while@65",
+    "loop:do@68",
+    "closure@75",
+    "closure@76",
+  ]);
+  const ifs = nodes.find((node) => node.detail === "if")!;
+  assert.deepEqual(shape(ifs.children!).slice(-2), ["arm:then@33", "arm:else@35"]);
+  const tries = nodes.find((node) => node.detail === "try")!;
+  assert.deepEqual(shape(tries.children!), ["arm:try@46", "arm:catch@48", "arm:finally@50"]);
+  const conditional = JSON.stringify(nodes.find((node) => node.detail === "switch"));
+  assert.match(conditional, /"k":"branch","detail":"conditional"/);
+  assert.match(JSON.stringify(nodes), /"k":"exit","detail":"throw"/);
+  assert.match(JSON.stringify(nodes), /"k":"exit","detail":"continue"/);
+  assert.match(JSON.stringify(nodes), /"k":"exit","detail":"break"/);
+});
+
+test("yield and yield* are suspension points of source", () => {
+  assert.deepEqual(shape(outline(at(F, "source", 26))), ["await:yield@27", "await:yield*@28"]);
+});
+
+test("twiceTop's outline is its arrow's body, table's its initialiser, Plain.size's its initialiser", () => {
+  assert.deepEqual(shape(outline(at(F, "twiceTop", 14))), ["call@14"]);
+  assert.deepEqual(shape(outline(at(F, "table", 16))), ["call@16"]);
+  assert.deepEqual(shape(outline(at(S, "size", 84))), ["call@84"]);
+  assert.deepEqual(shape(outline(at(F, "make", 22))), ["exit:return@23"]);
+  assert.deepEqual(shape(outline(at(F, "make", 22))[0]!.children!), ["closure@23"]);
+  assert.deepEqual(shape(outline(at(S, "registry", 30))), ["closure@31"]);
+});

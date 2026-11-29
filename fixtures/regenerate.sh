@@ -4,7 +4,7 @@
 #
 # Usage: fixtures/regenerate.sh [--out <dir>] [--indexes-only] [fixture...]
 #   fixtures: rust-basic rust-flow rust-recall rust-calls rust-calls-variants rust-targets go-basic
-#             go-flow ts-basic diff-basic; with none given every fixture is rebuilt.
+#             go-flow ts-basic ts-flow diff-basic; with none given every fixture is rebuilt.
 #
 # Indexers record the absolute directory they ran in, so each fixture is copied to the fixed
 # path /tmp/gosanja-fixtures/<fixture> and indexed there; build output never lands in the
@@ -22,19 +22,22 @@
 # configuration is in force, and the script stops if any directory above the copies, up to
 # the file system's root, holds one. A Rust index is the base layer of this workspace's Rust
 # adapter, which analyses with the rust-analyzer libraries it is built with; no rust-analyzer
-# of the host is run. Override the other indexer programs with SCIP_GO and SCIP_TYPESCRIPT,
-# and record the versions this prints in fixtures/README.md when you commit new indexes.
+# of the host is run. The TypeScript indexes are made by the scip-typescript the TypeScript
+# adapter pins, which `npm ci` in adapters/typescript installs; no scip-typescript of the host
+# is run. Override the Go indexer with SCIP_GO, and record the versions this prints in
+# fixtures/README.md when you commit new indexes.
 # go-flow indexes with the host build context, cgo disabled, and a warm Go module cache.
 #
 # The snapshots are those of rust-flow, rust-calls, rust-targets and both sides of diff-basic, written
 # by this workspace's engine with its Rust adapter, which runs the indexer itself, and that
-# of go-flow, written by the engine with the Go adapter, which runs scip-go itself. The
+# of go-flow and ts-flow, written by the engine with the Go and the TypeScript adapter, which
+# run their indexers themselves. The
 # engine and the adapters are built into a temporary directory; GOSANJA_BIN names a
 # directory holding gosanja, gosanja-adapter-rust and gosanja-adapter-go to use instead. A
 # staged Rust snapshot replaces nothing unless every scope of its manifest has the calls
 # layer present and its relations hold the call relation from the Rust adapter's calls layer
-# that fixtures/README.md names as the fixture's control. The go-flow snapshot requires
-# base and syntax present. Each snapshot also requires build present in every scope and
+# that fixtures/README.md names as the fixture's control. The go-flow and ts-flow snapshots
+# require base and syntax present. Each snapshot also requires build present in every scope and
 # the control file membership documented in fixtures/README.md. A fixture's files are put in place
 # only once all of them are staged and checked, so a failed run leaves it as it was.
 set -eu
@@ -117,7 +120,8 @@ while :; do
 done
 
 scip_go=${SCIP_GO:-scip-go}
-scip_typescript=${SCIP_TYPESCRIPT:-scip-typescript}
+ts_package=$repo/adapters/typescript
+ts_indexer=$ts_package/node_modules/@sourcegraph/scip-typescript/dist/src/main.js
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
 [ -n "$toolchain" ] || die "no channel in $repo/rust-toolchain.toml"
 rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
@@ -246,6 +250,24 @@ go_snapshot() {
     require_build "$2" go-flow/expected
 }
 
+# ts_env <command...>: runs a command with PATH, a home of the run's and a fixed locale alone,
+# as the TypeScript adapter runs its indexer.
+ts_env() {
+    [ -f "$ts_indexer" ] || die "adapters/typescript has no installed dependencies; run 'npm ci' there first"
+    env -i PATH="$PATH" HOME="$work/home" LANG=C LC_ALL=C TZ=UTC "$@"
+}
+
+# ts_snapshot <copy directory> <staged snapshot>: the TypeScript adapter's snapshot, with its
+# base, syntax and build layers present and the control membership of fixtures/README.md.
+ts_snapshot() {
+    tools
+    ts_env "$bin/gosanja" index --adapter "$ts_package/bin/gosanja-adapter-typescript" \
+        --root "$1" --out "$2" >&2
+    require_layer "$2" ts-flow/expected base
+    require_layer "$2" ts-flow/expected syntax
+    require_build "$2" ts-flow/expected
+}
+
 # One Rust fixture: index, and with a snapshot path its snapshot.
 rust_fixture() {
     fixture=$1
@@ -314,7 +336,7 @@ other_index() {
     echo "$fixture: $("$1" --version)"
 }
 
-[ "$#" -gt 0 ] || set -- rust-basic rust-flow rust-recall rust-calls rust-calls-variants rust-targets go-basic go-flow ts-basic diff-basic
+[ "$#" -gt 0 ] || set -- rust-basic rust-flow rust-recall rust-calls rust-calls-variants rust-targets go-basic go-flow ts-basic ts-flow diff-basic
 for fixture in "$@"; do
     case $fixture in
     rust-basic) rust_basic ;;
@@ -342,7 +364,29 @@ for fixture in "$@"; do
         install go-flow
         echo "go-flow: $("$scip_go" --version)"
         ;;
-    ts-basic) other_index ts-basic "$scip_typescript" index --no-progress-bar ;;
+    ts-basic)
+        copy ts-basic
+        (cd "$root/ts-basic" && ts_env node "$ts_indexer" index --no-progress-bar >&2)
+        mkdir -p "$stage/ts-basic"
+        mv "$root/ts-basic/index.scip" "$stage/ts-basic/index.scip"
+        install ts-basic
+        echo "ts-basic: scip-typescript $(ts_env node "$ts_indexer" --version)"
+        ;;
+    ts-flow)
+        # The index is the adapter's base layer: the indexer's, less the Svelte document.
+        copy ts-flow
+        rm -rf "$work/ts-base"
+        mkdir "$work/ts-base"
+        ts_env "$ts_package/bin/gosanja-adapter-typescript" index --root "$root/ts-flow" \
+            --out "$work/ts-base" --layers base >&2
+        mkdir -p "$stage/ts-flow"
+        mv "$work/ts-base/index.scip" "$stage/ts-flow/index.scip"
+        if [ -z "$indexes_only" ]; then
+            ts_snapshot "$root/ts-flow" "$stage/ts-flow/expected"
+        fi
+        install ts-flow
+        echo "ts-flow: scip-typescript $(ts_env node "$ts_indexer" --version)"
+        ;;
     *) die "unknown fixture: $fixture" ;;
     esac
 done
