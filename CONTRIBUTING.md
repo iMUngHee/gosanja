@@ -7,13 +7,16 @@ and holds the rules the code cannot show.
 ## Getting started
 
 You need the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on first use),
-[`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), and Go 1.27.3 for the Go adapter
-in `adapters/go`. The gate never downloads a Go module: it keeps your module cache and
-`GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and `GONOPROXY` included. So
-fill the module cache once, the one step that needs the network:
+[`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), Go 1.27.3 for the Go adapter
+in `adapters/go`, and Node 22.23.4 or later with npm for the TypeScript adapter in
+`adapters/typescript`. The gate never downloads a Go module or an npm package: it keeps your
+module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
+`GONOPROXY` included, and it reads npm's cache and no other npm or Node setting of yours. So
+fill both caches once, the one step that needs the network:
 
 ```sh
 (cd adapters/go && go mod download)
+npm --prefix adapters/typescript ci
 scripts/check.sh
 ```
 

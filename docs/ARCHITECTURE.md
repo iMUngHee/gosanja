@@ -89,6 +89,13 @@ evidence they were ranked by. See [diff.md](diff.md) and
 Build the command line with `cargo build -p gosanja` and the Rust adapter with
 `cargo build -p gosanja-adapter-rust`. Both builds use the root workspace's `Cargo.lock`.
 
+The TypeScript adapter, `gosanja-adapter-typescript`, is a Node package of its own in
+`adapters/typescript`, written in TypeScript and run by Node without a build step. It runs the
+scip-typescript its lock pins for the base layer and reads source with the same TypeScript's
+parser for the syntax layer; its build layer is the tsconfig projects. It shares no code with
+the workspace, and its tests check every file it writes against `spec/schema` and run the
+engine as a process.
+
 The Go adapter, `gosanja-adapter-go`, is a Go module of its own in `adapters/go`, not a crate
 of the workspace: it runs `scip-go` for the base layer and reads source with `go/packages` and
 `go/types` for the syntax layer. It shares no code with the workspace. Its contract types are
@@ -122,8 +129,9 @@ Dependencies point one way: `cli` → `core` → `schema`.
 - No viewer. A viewer is a consumer of the snapshot.
 - No source text in a snapshot, only paths, sizes and digests.
 - No incremental indexing. Every row is tied to a file, which keeps that possible later.
-- No adapter for a language other than Rust and Go, and no calls layer for Go (see
-  [adapters/go.md](adapters/go.md)). The Rust adapter's calls layer covers direct
+- No adapter for a language other than Rust, Go, TypeScript and JavaScript, and no calls layer
+  for Go or TypeScript (see [adapters/go.md](adapters/go.md) and
+  [adapters/typescript.md](adapters/typescript.md)). The Rust adapter's calls layer covers direct
   calls between definitions of the project that the calling target's own build defines;
   destructor calls, dynamic dispatch and calls into another target's build are not recorded
   (see [adapters/rust.md](adapters/rust.md)).

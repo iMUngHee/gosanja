@@ -51,8 +51,9 @@ Rules that the code does not show by itself. The reasons behind the larger ones 
   adapter's output (`rust-flow`, `rust-calls`, both sides of `diff-basic`), in an environment
   it makes and with the toolchain `rust-toolchain.toml` names. It replaces such a snapshot only
   when its calls layer is present and holds the control relation `fixtures/README.md` names.
-  It also rebuilds `go-flow/expected` with the Go adapter, which it replaces only when the base
-  and syntax layers are present.
+  It also rebuilds `go-flow/expected` with the Go adapter and `ts-flow/expected` with the
+  TypeScript adapter, which it replaces only when the base, syntax and build layers are
+  present.
   With `--out` it writes elsewhere and touches nothing under `fixtures/`. The tests need no
   indexer.
 - `fixtures/diff-public` is the exception: a frozen pair of snapshots of a public crate, kept as
@@ -94,6 +95,21 @@ The Go adapter in `adapters/go` is a Go module of its own.
   not memory. A new module in the build list needs its licence recorded in
   `docs/research/go-adapter-measurements.md`; there is no Go counterpart of `cargo deny`.
 
+## TypeScript
+
+The TypeScript adapter in `adapters/typescript` is a Node package of its own, written in
+TypeScript and run by Node's type stripping.
+
+- `prettier --check` formats it, and `tsc --noEmit` type-checks it with the settings in its
+  `tsconfig.json`, which refuse syntax Node cannot strip.
+- Its tests that run the adapter or the engine build the environment of every process they
+  start. They run the pinned scip-typescript itself, and a stub indexer only for an index
+  that has to be fabricated, malformed or missing.
+- Every dependency is an exact version in `package.json`, locked in `package-lock.json`, and
+  no install script runs. Before using a dependency's API, read the installed version's
+  declarations, not memory. A new package in the lock needs its licence recorded in
+  `docs/research/typescript-adapter-measurements.md`.
+
 ## The gate
 
 ```sh
@@ -101,7 +117,11 @@ scripts/check.sh
 ```
 
 It runs the format check, clippy with `-D warnings`, the tests, the doctests and `cargo deny`.
-Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
+Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
+other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
+directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
+installs the lock offline with `npm ci --offline --ignore-scripts`, and runs `prettier
+--check`, `tsc --noEmit` and the tests. Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
 GOWORK=off`, it checks that `go version` is Go 1.27.3, that `gofmt -l` prints nothing, and
 runs `go vet`, `go test -count=1 -v` and `go mod verify`. The only tests it may skip are the
 case-alias cases, which need a case-insensitive volume, and the tool-tag case on an

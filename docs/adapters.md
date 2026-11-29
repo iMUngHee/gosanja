@@ -5,13 +5,15 @@ from an adapter: a separate program that knows one language ecosystem and speaks
 [adapter contract](../spec/adapter-contract.md). Adapters are installed next to the engine,
 not built into it, so a language can be added without rebuilding the engine.
 
-Two adapters are in this repository. [The Rust adapter](adapters/rust.md) gives all three
+Three adapters are in this repository. [The Rust adapter](adapters/rust.md) gives all three
 layers of the contract: the base layer from an index it makes with rust-analyzer's libraries, the syntax layer from the
 source, and the calls layer from the LLVM IR of a build of the project. [The Go
 adapter](adapters/go.md), a Go program under `adapters/go`, gives the base layer from
-scip-go's index and the syntax layer from `go/packages`; it has no calls layer yet. An
-adapter for TypeScript is planned. This page describes how the engine finds and uses
-whatever is installed.
+scip-go's index and the syntax layer from `go/packages`; it has no calls layer yet. [The
+TypeScript adapter](adapters/typescript.md), a Node program under `adapters/typescript`,
+gives the base layer from scip-typescript's index, the syntax layer from the TypeScript
+parser and the build layer from the tsconfig projects; it has no calls layer. This page
+describes how the engine finds and uses whatever is installed.
 
 ## What an installed adapter is
 

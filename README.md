@@ -22,7 +22,8 @@ installed adapter, and writes a snapshot; it compares two snapshots and writes w
 between them. A Rust adapter gives the base graph, syntactic facts and compiler-backed call
 evidence: calls that a build of the project emitted and that a reference in the source on the
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
-and test evidence. A TypeScript adapter is planned. The snapshot is at version 0.7, the
+and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
+projects of TypeScript and JavaScript code. The snapshot is at version 0.7, the
 adapter contract at 0.6 and the diff at 0.6.
 
 ## Try it
@@ -71,6 +72,7 @@ says how to read it.
 | [docs/adapters.md](docs/adapters.md) | How the engine finds and chooses installed adapters, and how to limit a run's memory and time |
 | [docs/adapters/rust.md](docs/adapters/rust.md) | The Rust adapter: what it needs, builds, reports and cannot see |
 | [docs/adapters/go.md](docs/adapters/go.md) | The Go adapter: what it does to a module, needs, reports and cannot see |
+| [docs/adapters/typescript.md](docs/adapters/typescript.md) | The TypeScript adapter: what it does to a project, needs, reports and cannot see |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, including writing an adapter |
 
 ## Licence

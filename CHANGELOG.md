@@ -6,6 +6,27 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### A TypeScript adapter
+
+`gosanja-adapter-typescript`, in `adapters/typescript`, indexes TypeScript and JavaScript
+projects (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) whose root holds a
+`tsconfig.json`, which is its marker. It gives three layers: the base layer from the
+scip-typescript 0.6.2 its lock pins, run in an environment of its own; the syntax layer from
+TypeScript 6.0.3's parser, in UTF-16 columns, with rows, decorators, qualifiers and an outline
+whose calls the engine closes over the index's references as `declared`; and the build layer,
+one `project` target per tsconfig of the root's reference graph. It has no calls layer. It
+needs Node 22.23.4 or later and `npm ci` in its directory, and is installed by linking its
+launcher, `bin/gosanja-adapter-typescript`, where the engine finds adapters.
+`docs/adapters/typescript.md` says what it does to a project, what it reports and what it
+cannot see; Svelte, Vue and Astro components are not indexed.
+
+- **Adapter contract**, still 0.6; the adapter uses it as it stands.
+- **Fixtures.** `fixtures/ts-flow` is new, with its snapshot. `fixtures/regenerate.sh` makes
+  the TypeScript indexes with the adapter's pinned scip-typescript, so `SCIP_TYPESCRIPT` is
+  gone; `ts-basic`'s index is unchanged.
+- **The gate.** `scripts/check.sh` runs the adapter's checks offline and needs Node, npm and
+  a primed npm cache; `CONTRIBUTING.md` gives the one command that fills it.
+
 ## 0.3.0
 
 Released on 2026-11-29. What a user of 0.2.0 has to know before the sections below:
