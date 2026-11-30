@@ -40,8 +40,8 @@ project, and each is tested:
 These stay in force, outside the measures, and you should know them:
 
 - **The tools compile your project.** scip-typescript builds a TypeScript program of every
-  configured project and resolves its names with the type checker. No code of the project runs: there are no build
-  scripts and no compiler plug-ins, and nothing is emitted.
+  configured project and resolves its names with the type checker. No code of the project
+  runs: there are no build scripts and no compiler plug-ins, and nothing is emitted.
 - **An `extends` target outside the root is read**, as the compiler reads it, so a package
   can be indexed on its own with its repository's shared `tsconfig.base.json`.
 - **Installed type declarations are read** wherever the compiler's module resolution finds
@@ -54,11 +54,22 @@ package's dependencies installed once with `npm ci` in `adapters/typescript`. Th
 hold a `tsconfig.json`; a project with only a `jsconfig.json`, or a package-manager workspace
 without a root `tsconfig.json`, is not supported. A JavaScript project needs `allowJs`.
 
+Install the project's own dependencies before indexing it. Without them the compiler cannot
+resolve names into packages: a call on a value of a package's type has no reference in the
+index and is an `open-call` gap, an object literal that an installed type would type becomes
+property definitions of its own, and an `extends` that names a package (`"extends":
+"@tsconfig/node20/tsconfig.json"`) is a `config-invalid` failure. Two snapshots of one
+project are comparable only when both were made in the same install state. With the
+dependencies installed the indexer also reads their declarations, which takes more time and
+memory; `docs/research/typescript-adapter-measurements.md` has the figures of two projects.
+The callbacks passed to top-level `test()` and `describe()` are in the module's outline, so
+without the dependencies most calls in test files are `open-call` gaps.
+
 The analysis uses TypeScript 6.0's semantics and defaults whatever `typescript` the project
 installs. A configuration option that TypeScript 6.0 does not know, such as one that only
 TypeScript 7 accepts, is an error of the configuration (see below). The adapter runs on Linux
-and macOS; Windows is not supported. It was developed and tested with Node 26.12 on
-`linux/amd64`; macOS and the minimum Node version have not been run.
+and macOS; Windows is not supported. It was developed and tested on `linux/amd64` with Node
+26.12, and its tests pass there with Node 22.23.4, the minimum; macOS has not been run.
 
 ## Using it
 
@@ -96,6 +107,16 @@ the files its `files`, `include` and `exclude` select. A file that is only impor
 type declaration in `node_modules`, is read for its types and is no document. A file two
 projects configure is indexed by the first.
 
+These follow from TypeScript's own rules and may surprise:
+
+- A project referenced under two spellings, such as a directory and a link to it inside the
+  root, is indexed twice: its files are published under both paths, as two targets, and their
+  definitions collide.
+- Once a config gives `exclude`, TypeScript no longer leaves out the `outDir` by default, so
+  emitted `.js` and `.d.ts` files under an `include` such as `**/*` become documents.
+- A configured file that TypeScript cannot open is neither a document nor a gap: a link to
+  nothing, or, on Linux, a name with a backslash, which TypeScript reads as a separator.
+
 ## When it cannot index
 
 Once the adapter runs, a problem with the project is reported as a failed base layer with a
@@ -113,7 +134,7 @@ the order of the table, and the first that fails decides the code.
 | `index-unreadable` | scip-typescript exited 0 and wrote no index |
 | `index-invalid` | the index does not decode, or its metadata is missing, repeated or not that of scip-typescript 0.6.2 |
 | `index-empty` | the index holds no document |
-| `index-invalid-document` | a document's path is not a relative path the snapshot can hold, or its file cannot be read |
+| `index-invalid-document` | a document's path is not spelled relative to the root (a `..` or `.` segment, a backslash, a drive), or its file is not in the root |
 | `identity-has-path` | a symbol's package or version is a path of the machine (a rooted path, a drive, a `file:` URI or a home-relative path), which would put the machine's paths into the snapshot's keys |
 
 A referenced config that has an error of its content, such as an unknown option, or that does
@@ -136,7 +157,8 @@ written back byte for byte, in their order. Each dropped or partly trusted docum
 
 | Code | Document |
 | --- | --- |
-| `unsupported-document` | a document of another language than TypeScript and JavaScript, which is dropped: a `.json` file a project includes, or a `.svelte` component, which scip-typescript indexes through svelte2tsx and maps back to the component's positions, a mapping not checked yet |
+| `unsupported-document` | a document of another language than TypeScript and JavaScript, which is dropped: a `.json` file a project includes, whose names the references into it then reach as externals of the project's own package, or a `.svelte` component, which scip-typescript indexes through svelte2tsx and maps back to the component's positions, a mapping not checked yet |
+| `path-unsupported` | a file whose path holds a control character, such as a tab. It is dropped |
 | `source-unsupported` | a file that starts with a byte order mark or holds a carriage return not followed by a line feed, U+2028 or U+2029. TypeScript ends a line or counts a column there differently from the engine, so the index's positions would name the wrong text. It is dropped |
 | `source-not-utf8` | a file that is not UTF-8. It is dropped |
 | `identity-split` | a file of a referenced project with no `package.json` naming a package between the file and the project's directory. The document is kept; see below |
@@ -161,16 +183,23 @@ Other readings of the index:
 
 - **Overloads and merged declarations are collision groups.** The signatures and the
   implementation of an overloaded function share one symbol, and so do the declarations of
-  one interface written twice; each is a member of a collision group with its own extent, and
-  a call to one is a call to the group. A function and a namespace of one name are two
+  one interface written twice and a static and an instance member of one name in one class;
+  each is a member of a collision group with its own extent, and a call to one is a call to
+  the group. A function and a namespace of one name are two
   symbols, and a reference to the name refers to both.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
   the methods of an object literal, are `local` symbols, which the engine drops; a call of one
-  of them is an `open-call` gap.
+  of them is an `open-call` gap. A parameter has a global symbol, but the engine makes no
+  entity for a parameter, so a call of one is an `open-call` gap too.
 - **The members of an object literal are numbered.** scip-typescript names a property of an
   object literal by its name and the number of properties of that name before it in the file
   (`id0:`, `id1:`), so an earlier property of the same name shifts it; the adapter gives them
   no syntax row, so no reference is attributed to such a name.
+- **A file that is a single declaration with no final newline loses its references.**
+  scip-typescript gives the module an extent from its first token to the end of the file; when
+  the file's one top-level statement starts at that token and nothing follows it, the module
+  and the declaration have the same extent. The engine reports the pair as
+  `overlapping-bodies` and every reference in the file as `unattributed-references`.
 
 ## What the build layer reports
 
@@ -189,12 +218,16 @@ stand. When the base layer fails, the build layer fails with `base-failed`.
 
 ## What the syntax layer reports
 
-One row for each declaration that the base layer defines at a single site starting at its
+One row for each file's module, anchored at the file's start, where the index defines the
+file, and one for each declaration that the base layer defines at a single site starting at its
 name: functions, classes, interfaces and their members, type aliases, enums and their members,
 namespaces, the methods, constructors, accessors and properties of a class, and each variable
 with a name. A constructor is anchored at its `constructor` keyword, where the index defines
 it. No row is written for a parameter or type parameter, for a member of an object literal or
 of a type literal, or for a declaration without a name such as `export default function ()`.
+scip-typescript gives no definition, and so no row, to a constructor written after a modifier
+(`public constructor()`), whose symbol it looks up at the modifier and does not find, or to a
+class member named by a number or a computed name (`42() {}`, `[Symbol.iterator]() {}`).
 
 A row's `body` runs from the declaration's first token, its decorators included, to its last;
 a variable's runs over its statement when the statement declares it alone. The engine uses it
@@ -212,9 +245,15 @@ written:
   `@ns.memo(1)` gives `ns.memo`. A decorator of any other form gives nothing.
 
 Every function, method, constructor and accessor with a body has an outline, and so does the
-value of a variable or of a class property. A function's outline holds its parameters' default
-values, then its body. When a variable's value is a function, the outline is that function's,
-with no `closure` around it.
+value of a variable, of a class property or of an enum member. A function's outline holds its
+parameters' default values, those inside a destructuring pattern included, then its body.
+When a variable's value is a function, the outline is that function's, with no `closure`
+around it. The module's outline is the file's top-level
+code: statements, `export default` and `export =` expressions, nameless functions and classes,
+and declarations without a row of their own, such as `const { a } = f()`. A class's outline is
+what runs in it outside its members' rows: its `extends` expression and, each as a `closure`,
+its static blocks and the members that have no row. An enum's holds the initialisers of members
+without a row, and a namespace's its statements.
 
 | TypeScript and JavaScript | Node |
 | --- | --- |
@@ -225,20 +264,22 @@ with no `closure` around it.
 | `for`, `for … in`, `for … of`, `for await … of`, `while`, `do` | `loop` `for`, `for-in`, `for-of`, `for-await`, `while` or `do` |
 | `return`, `throw`, `break`, `continue` | `exit`, the keyword as detail |
 | `await`, `yield`, `yield*` | `await`, the keyword as detail |
-| a function, arrow, method, accessor, constructor or class static block that has no definition of its own in the index | `closure` |
+| a function, arrow, method, accessor, constructor or class static block that has no row of its own | `closure` |
 | a call named by an identifier or a property (`f(x)`, `x.m()`, `x?.m()`, `super.m()`), and a tagged template (`` tag`x` ``) | `call`, its callee the name |
-| `new X()` where `X` declares a constructor | `call`, its callee `X`, which the index binds to the constructor |
-| `new X()` for a class without a constructor, `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
-| a call whose callee name the index binds to two declarations, such as a function and a namespace of one name | `call` without a callee, one `open-call` gap instead of two declared calls |
-| a call of a local: a function, class or variable declared in a function body, a parameter, or a method of an object literal | `call`, its callee the name; the index names a local with a `local` symbol, which the engine drops, so the call is an `open-call` gap at the callee |
-| a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration |
+| `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
+| `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
+| a call whose callee name the index binds to two declarations, such as a function and a namespace of one name, a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
+| a call of a local: a function, class or variable declared in a function body, a parameter, or a method of an object literal | `call`, its callee the name; the engine has no entity for a local or a parameter, so the call is an `open-call` gap at the callee |
+| a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
 | `import(…)`, `&&`, `\|\|`, `??` | no node; what they hold is reported |
 | a JSX element | no node: whether a component is called is the runtime's business. Calls in its attributes and children are reported |
+| a node at the 32nd level of an outline that holds more | `opaque` over its range (see below) |
 
 The outline does not go into a nested declaration that has a row of its own. It does go into
-the members of an object literal: they have no row and no extent, so the references inside
-them belong to the enclosing definition, as the outline says. Columns count UTF-16 code units,
-as TypeScript does, and the engine converts them.
+the members of an object literal, and into the members of a class that have no row: they have
+no extent of their own, so the references inside them belong to the enclosing definition, as
+the outline says. Columns count UTF-16 code units, as TypeScript does, and the engine converts
+them.
 
 ## What it cannot see
 
@@ -249,8 +290,12 @@ files are unaffected:
   in a JavaScript file, such as a type annotation, counts as not parsing.
 - **An outline that would mislead** is withheld and the row keeps its other facts: one whose
   nodes fall outside the extent the index gives the definition
-  (`outline-outside-definition`), and one nested more than 32 levels deep
-  (`outline-too-deep`).
+  (`outline-outside-definition`).
+
+An outline is written at most 32 levels deep. A node at the 32nd level that holds more is
+written as an `opaque` node over its range, which the engine reports as an `opaque-region`
+gap, and the rest of the outline is kept. Each `if` is a `branch` and an `arm`, so a chain of
+about sixteen `else if` reaches the limit, and what lies past it is marked unknown.
 
 When the base layer fails, the syntax layer fails with `base-failed`. Before it writes, the
 adapter checks every row against the contract's range rules (no range ends before it starts, a
@@ -260,6 +305,23 @@ rather than have the engine discard it, so the base and build layers stand.
 
 Limits that leave no gap:
 
+- **JavaScript without `allowJs`.** In a project that does not set `allowJs`, the `.js`,
+  `.jsx`, `.mjs` and `.cjs` files its `include` matches are not selected: they are no documents
+  and no gap, and a call from TypeScript into one is an `open-call` gap. A project that selects
+  only JavaScript fails with `config-empty`.
+- **CommonJS exports by assignment have no definitions.** scip-typescript defines nothing for
+  `exports.f = function () {}`, `module.exports.g = () => {}` or `module.exports = class {}`,
+  whose methods are locals, and a property assigned to a function (`Ctor.make = …`) is a local:
+  a call of one from another file has no reference and is an `open-call` gap.
+  `module.exports = { helper }` makes a call `lib.helper()` a declared call to the property
+  `helper0:`, not to the function. A declaration exported by name, `class Compiler {}` then
+  `module.exports = Compiler`, is resolved.
+- **JSDoc types are not in the index.** Under `checkJs` too, `@typedef`, `@callback` and
+  `@property` define nothing, and a type named in `@param`, `@type` or `@returns` is no
+  reference, so a JavaScript project's coupling through its JSDoc types is not seen.
+- **A module whose anchor is shared.** When another global is also defined at the file's start,
+  the module's anchor names two definitions; it has no row, and the calls of the top-level code
+  are in no outline. No such file has been seen: the adapter guards against the case.
 - **A file that scip-typescript indexed only in part**, because its visitor failed on one
   file, is published as the indexer wrote it: the indexer reports this only in its log.
 - **A file outside the root or outside a referenced project's directory with no named

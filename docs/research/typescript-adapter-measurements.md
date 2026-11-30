@@ -1,7 +1,7 @@
 # TypeScript adapter measurements
 
-Local observations on 2026-11-25 and 2026-11-30, Linux x86_64, Node 26.12.0 and 26.13.1, npm
-11.20.0. The adapter pins `@sourcegraph/scip-typescript` 0.6.2
+Local observations on 2026-11-25 and 2026-11-30, Linux x86_64, Node 26.12.0, 26.13.1 and
+22.23.4, npm 11.20.0. The adapter pins `@sourcegraph/scip-typescript` 0.6.2
 (https://www.npmjs.com/package/@sourcegraph/scip-typescript/v/0.6.2, published 2026-11-10)
 and `typescript` 6.0.3; every probe below used those versions, installed with
 `npm install --ignore-scripts` into a scratch directory outside the repository. The probe
@@ -18,7 +18,9 @@ the adapter, the test is named, and it holds the input.
   both the indexer and the adapter's parser can share. npm lists no SCIP indexer built on
   TypeScript 7 (`npm search scip typescript`, 2026-11-30).
 - scip-typescript 0.6.2's `engines` is `node >=22.23.4`; the adapter's launcher refuses an
-  older Node. Only Node 26 was run.
+  older Node. With Node 22.23.4, the official `linux-x64` tarball checked against its
+  `SHASUMS256.txt`, the adapter's tests pass and `fixtures/regenerate.sh --out <dir> ts-basic
+  ts-flow` gives indexes and a snapshot equal byte for byte to the checked-in ones.
 - The pinned indexer indexes `fixtures/ts-basic`, copied to `/tmp/gosanja-fixtures/ts-basic`,
   to bytes equal to the checked-in `index.scip`, which was made with Node 26.13.1; with Node
   26.12.0, in the caller's environment and under `env -i` with a home and temporary directory
@@ -149,22 +151,132 @@ names the copy's directory, and the five `syntax.jsonl` and `build.jsonl` files 
 for byte.
 
 `gosanja index` with the adapter installed, then `gosanja validate`, on the first copy: both
-exit 0. The snapshot (made again after the last change to the syntax layer, which added the
-calls in parameters' default values; the timed runs predate it):
+exit 0. The snapshot was made again after the last change to the syntax layer, which gave the
+module, classes, enums and namespaces outlines; the timed runs predate it, and the base layer
+did not change:
 
 | Fact | Count |
 | --- | --- |
 | documents published (`files`) | 1,425 |
-| base skips | 18 `unsupported-document`, the `.json` files; no `identity-split`, `source-unsupported`, `source-not-utf8` or omission |
+| base skips | 18 `unsupported-document`, the `.json` files; no other skip |
 | entities, externals | 114,828, 450 |
-| syntax rows sent and joined | 7,244 and 7,244 |
-| relations, of which `call` | 29,809, 3,064 |
-| `open-call` gaps | 4,229 |
+| syntax rows sent and joined | 8,669 and 8,669, of which 1,425 the files' modules |
+| relations, of which `call` | 31,073, 4,328 with 8,187 sites |
+| `open-call` gaps | 18,213 |
 | `symbol-collision` gaps | 25 |
 | targets, build file rows | 56, 1,425 |
 | `dropped_local_references` | 57,323 |
 | layers | base, syntax and build `present`, calls `absent` |
 
-Known gaps of this measurement: the open calls were not classified. Unverified: that most of
-them are calls of locals, which the index names with `local` symbols. One project only, without
-its dependencies installed; Node 22 and macOS were not run.
+Every call, `new` and tagged template the TypeScript parser finds in the 1,425 published files,
+26,400 of them, is a `call` node of some row's outline at its exact range. (Before the module and
+the class rows had outlines, 17,509 were in none: 12,034 in top-level statements, most of them
+tests, and 5,316 in `export default` expressions, such as every rule of the ESLint plugin,
+`export default createRule({ … })`.) The `open-call` gaps, classified from the index:
+
+| Count | What the call is |
+| --- | --- |
+| 13,153 | a callee name with no reference in the index: methods of values whose type comes from an uninstalled package, and globals of uninstalled type packages (`describe`, `it`, `expect`, `require`) |
+| 3,735 | a callee that is a `local` symbol |
+| 693 | `new X()` for a class without a declared constructor (`Map`, `URL`, `Error`) |
+| 226 | a callee the index binds to several symbols, mostly names TypeScript's library files declare more than once (`Object.keys`, `Boolean(x)`) |
+| 223 | a call of a call's result (`describe.for(x)(…)`) |
+| 54 | `super(…)` |
+| 41 | a callee that is a parameter |
+| 35 | a parenthesised function called at once |
+| 35 | `new a.B()` for a class without a declared constructor |
+| 18 | other forms (element access, `new this()`) |
+
+Most of the gaps come from measuring without the project's dependencies.
+
+## Install state
+
+Local measurement, 2026-11-30, Linux x86_64, Node 26.12.0 for the engine and the adapter, all
+layers, one run each. Each project was copied without `.git` and indexed once without its
+dependencies and once with them installed, in a scratch copy with `env -i` and the home and
+package cache in scratch:
+
+- nest (https://github.com/nestjs/nest, MIT) at commit `50e2c192`, installed with
+  `npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps` (npm 11.20.0; plain
+  `npm ci` stops with ERESOLVE on a peer dependency), 1,552 packages.
+- trpc (https://github.com/trpc/trpc, MIT) at commit `07180f3a`, installed with
+  `pnpm install --frozen-lockfile --ignore-scripts`, pnpm 12.4.1 as its `packageManager`
+  field names, through Corepack on Node 22.23.4.
+
+| | nest, no deps | nest, deps | trpc, no deps | trpc, deps |
+| --- | --- | --- | --- | --- |
+| files | 1,200 | 1,200 | 1,096 | 1,096 |
+| entities | 14,781 | 13,939 | 23,273 | 20,763 |
+| externals | 474 | 1,404 | 573 | 3,194 |
+| relations | 40,829 | 60,788 | 53,953 | 82,344 |
+| of which `call` | 6,281 | 9,229 | 8,216 | 13,260 |
+| syntax rows | 10,245 | 10,245 | 8,151 | 8,151 |
+| `open-call` gaps | 6,257 | 2,766 | 28,519 | 7,445 |
+| wall time | 9.9 s | 13.8 s | 17.7 s | 30.7 s |
+| peak resident memory | 479 MiB | 771 MiB | 758 MiB | 2,416 MiB |
+
+Wall time moves by several seconds between single runs. The tree outside `node_modules` was
+unchanged after each run.
+
+The keys differ with the install state. In nest, 1,856 entity keys are only in the snapshot
+without the dependencies and 1,014 only in the one with them; in trpc, 3,217 and 707. Of these,
+1,008 in nest and 707 in trpc on each side are type-literal names whose per-file counter shifts
+(`typeLiteral73:` becomes `typeLiteral72:`). The rest, 848 in nest and 2,510 in trpc, are
+object-literal properties that are definitions only while no installed type types their
+literal; 6 keys of nest are only in the snapshot with the dependencies.
+
+In trpc, most `open-call` gaps are in the callbacks passed to top-level `test()` and
+`describe()`, which are in the module's outline: with the dependencies, 3,538 of the 3,655 gaps
+that the module and class outlines added are in `packages/*/test` files, calls of locals and of
+names such as `new FormData()` and `new Date(0)`, whose constructors the library declares as a
+variable.
+
+In trpc, `packages/server/src/vendor/cookie-es/set-cookie/split.ts` is a licence comment, one
+`export function` and no final newline: the module's extent and the function's are both
+`[17,0,90,3]`, and the engine reports them as `overlapping-bodies` with 26
+`unattributed-references`, in both install states.
+
+## JavaScript projects
+
+Local measurement, 2026-11-30, Linux x86_64 with 16 hardware threads, Node 26.12.0, the adapter
+with all its layers, on depth-1 clones copied without `.git`, with their dependencies:
+
+- webpack (https://github.com/webpack/webpack, MIT) at commit
+  `08c3407aaad9640f3fce0dbf3016b64183211749`. Its `tsconfig.json` sets `allowJs`, `checkJs`,
+  `module: commonjs` and an `include` list. Installed with
+  `npx yarn@1.22.22 install --frozen-lockfile --ignore-scripts`, its lock.
+- prettier (https://github.com/prettier/prettier, MIT) at commit
+  `ecd7fc5529548a6f9df4f82dce9c023d8b696fd0`. Its `tsconfig.json` sets `allowJs`, `checkJs`,
+  `module: NodeNext` and a long `exclude`. Installed with
+  `npm install --ignore-scripts --legacy-peer-deps` after removing `.yarnrc.yml`, whose yarn 4
+  runs a plug-in of the repository: versions resolved on the day, not its lock.
+
+| | webpack | prettier |
+| --- | --- | --- |
+| documents published | 996 | 570 |
+| base skips | 43 `unsupported-document` (JSON schemas), 1 `source-too-large` | none |
+| calls the parser finds, and in some row's outline | 77,010 and 76,994 | 8,183 and 8,183 |
+| `opaque-region` gaps | 2 | 0 |
+| `open-call` gaps | 15,796 | 2,157 |
+| `symbol-collision` gaps | 64 | 4 |
+| the adapter alone, three runs, before the outline limit was cut with `opaque` nodes and parameters were read whole | 39.0, 38.2, 39.2 s; peak 2,523, 2,016, 2,517 MiB | 11.8, 11.8, 19.7 s; peak 1,560, 1,561, 1,361 MiB |
+
+The 16 webpack calls in no outline are in `JavascriptParser#_initializeEvaluating`, below the
+two `opaque` nodes where a chain of `else if` on the operator passes the outline's 32 levels.
+Of webpack's 64 collisions, 4 are a static and an instance member of one name in one class
+(`CssModule#deserialize()`); 60 are object-literal properties of one name in two literals that
+both carry the counter 0, such as `contextModuleFactory0:` in `lib/Compiler.js`. Unverified:
+why the counter does not advance there; a small reproduction did advance it. The tree outside
+`node_modules` was unchanged after every run, and the three runs' syntax and build files were
+equal byte for byte.
+
+webpack's `open-call` gaps (the classes measured before the outline limit was cut with
+`opaque` nodes, 15,779 then): 7,509 callees that are `local` symbols; 4,686 `new X()` without a
+constructor symbol, about 3,890 of them TypeScript library classes (`Set`, `Map`, `Error`);
+2,073 callees bound to several symbols, library names such as `Object.keys`; 429 parameters;
+343 `super(…)`; 219 property names with no reference; and the other forms. Without the
+dependencies, 11,374 callees had no reference, since without `@types/node` neither `require`
+nor what it returns is typed.
+
+Known gaps of these measurements: five projects; Node 22 ran the adapter's tests and the
+fixtures, not these projects; macOS was not run.
