@@ -6,7 +6,8 @@ import ts from "typescript";
 /** A declaration that may get a row. */
 export interface Candidate {
   node: ts.Node;
-  /** The token the base defines the declaration at. */
+  /** The token the base defines the declaration at; for the module, the file, which the base
+   * defines at its start. */
   anchor: ts.Node;
   /** The node whose extent is the row's body. */
   extent: ts.Node;
@@ -14,11 +15,11 @@ export interface Candidate {
   executable?: ts.Node;
 }
 
-/** The declarations of `sf` that may get a row, in source order. Parameters, type parameters,
- * members of object literals and type literals, and nameless declarations are not among them
- * (docs/adapters/typescript.md). */
+/** The declarations of `sf` that may get a row, in source order, the module itself first, whose
+ * outline is the top-level code. Parameters, type parameters, members of object literals and
+ * type literals, and nameless declarations are not among them (docs/adapters/typescript.md). */
 export function candidates(sf: ts.SourceFile): Candidate[] {
-  const found: Candidate[] = [];
+  const found: Candidate[] = [{ node: sf, anchor: sf, extent: sf, executable: sf }];
   const visit = (node: ts.Node): void => {
     const candidate = candidateOf(node);
     if (candidate !== undefined) found.push(candidate);
@@ -67,11 +68,23 @@ function candidateOf(node: ts.Node): Candidate | undefined {
   if (
     ts.isClassDeclaration(node) ||
     ts.isClassExpression(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isModuleDeclaration(node)
+  ) {
+    // What runs in the declaration outside its members' rows is its own: a class's heritage,
+    // static blocks and the members the index gives no definition, a namespace's statements.
+    if (node.name === undefined || !named(node.name)) return undefined;
+    return { node, anchor: node.name, extent: node, executable: node };
+  }
+  if (ts.isEnumMember(node)) {
+    if (!named(node.name)) return undefined;
+    const candidate: Candidate = { node, anchor: node.name, extent: node };
+    if (node.initializer !== undefined) candidate.executable = node.initializer;
+    return candidate;
+  }
+  if (
     ts.isInterfaceDeclaration(node) ||
     ts.isTypeAliasDeclaration(node) ||
-    ts.isEnumDeclaration(node) ||
-    ts.isEnumMember(node) ||
-    ts.isModuleDeclaration(node) ||
     // Members of an interface; a type literal's members are anonymous, like an object
     // literal's.
     ((ts.isPropertySignature(node) || ts.isMethodSignature(node)) &&

@@ -10,8 +10,9 @@ import { type Candidate, candidates, factsOf } from "./declarations.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
 
-/** Deeper outlines are withheld, at the Go adapter's limit, well below the 128 levels of
- * nesting the engine's JSON reader accepts in a row. */
+/** The deepest outline level written, the Go adapter's limit, well below the 128 levels of
+ * nesting the engine's JSON reader accepts in a row. A node at this level that holds more is
+ * written as an `opaque` node over its range. */
 export const MAX_DEPTH = 32;
 
 export interface Row {
@@ -42,7 +43,12 @@ export function syntaxLayer(documents: Admitted[]): {
 } {
   const rows: Row[] = [];
   const skipped: Skipped[] = [];
-  for (const admitted of documents) {
+  const indexed = documents.map((admitted) => ({
+    admitted,
+    index: new IndexedDocument(admitted.document),
+  }));
+  const defined = new Set(indexed.flatMap(({ index }) => index.definedSymbols()));
+  for (const { admitted, index } of indexed) {
     const kind = KINDS[path.extname(admitted.rel)];
     if (kind === undefined) continue;
     const sf = ts.createSourceFile(admitted.abs, admitted.text, ts.ScriptTarget.Latest, true, kind);
@@ -50,7 +56,7 @@ export function syntaxLayer(documents: Admitted[]): {
       skipped.push({ file: admitted.rel, code: "parse-failed" });
       continue;
     }
-    rows.push(...fileRows(admitted.rel, sf, new IndexedDocument(admitted.document), skipped));
+    rows.push(...fileRows(admitted.rel, sf, { index, defined }, skipped));
   }
   rows.sort(
     (a, b) =>
@@ -88,12 +94,12 @@ function parseFails(sf: ts.SourceFile): boolean {
 function fileRows(
   file: string,
   sf: ts.SourceFile,
-  index: IndexedDocument,
+  { index, defined }: { index: IndexedDocument; defined: ReadonlySet<string> },
   skipped: Skipped[],
 ): Row[] {
   const anchored: { candidate: Candidate; body: Range; enclosing?: Range }[] = [];
   for (const candidate of candidates(sf)) {
-    const start = sf.getLineAndCharacterOfPosition(candidate.anchor.getStart(sf));
+    const start = anchorStart(sf, candidate);
     const definition = index.definitionAt(start.line, start.character);
     if (definition === undefined) continue;
     const entry: { candidate: Candidate; body: Range; enclosing?: Range } = {
@@ -103,30 +109,30 @@ function fileRows(
     if (definition.enclosing !== undefined) entry.enclosing = definition.enclosing;
     anchored.push(entry);
   }
-  // The outline of a definition stops at a nested declaration that has a row of its own or an
-  // extent in the index, since references there belong to it.
-  const owners = new Set<ts.Node>(
-    anchored.map(({ candidate }) => candidate.executable ?? candidate.node),
-  );
-  for (const { candidate } of anchored) owners.add(candidate.node);
+  // The outline of a definition stops at a nested declaration that has a row of its own, since
+  // references there belong to it. A declaration's executable lies within its node, so the walk
+  // meets the node first.
+  const owners = new Set<ts.Node>(anchored.map(({ candidate }) => candidate.node));
 
   const rows: Row[] = [];
   for (const { candidate, body, enclosing } of anchored) {
-    const start = sf.getLineAndCharacterOfPosition(candidate.anchor.getStart(sf));
+    const start = anchorStart(sf, candidate);
     const row: Row = {
       anchor: { file, line: start.line, col: start.character },
       body,
       ...factsOf(candidate),
     };
     if (candidate.executable !== undefined) {
+      // The executable is the declaration's own node, or one inside it that may be another
+      // row's node, as the function of `const f = function g() {}` is g's.
       const inner = new Set(owners);
-      inner.delete(candidate.node);
       inner.delete(candidate.executable);
-      const outline = outlineOf(candidate.executable, { sf, index, owners: inner });
+      const outline = cut(
+        outlineOf(candidate.executable, { sf, index, owners: inner, defined }),
+        1,
+      );
       const extent = enclosing ?? body;
-      if (depth(outline) > MAX_DEPTH) {
-        skipped.push({ file, code: "outline-too-deep" });
-      } else if (!outline.every((node) => within(node.range, extent))) {
+      if (!outline.every((node) => within(node.range, extent))) {
         skipped.push({ file, code: "outline-outside-definition" });
       } else {
         row.outline = outline;
@@ -137,16 +143,28 @@ function fileRows(
   return rows;
 }
 
-function depth(nodes: OutlineNode[]): number {
-  let deepest = 0;
-  for (const node of nodes) deepest = Math.max(deepest, 1 + depth(node.children ?? []));
-  return deepest;
+// anchorStart is where the base defines a candidate: at its name, or for the module at the
+// file's start, the [0, 0, 0] occurrence scip-typescript writes for every document.
+function anchorStart(sf: ts.SourceFile, candidate: Candidate): ts.LineAndCharacter {
+  if (ts.isSourceFile(candidate.node)) return { line: 0, character: 0 };
+  return sf.getLineAndCharacterOfPosition(candidate.anchor.getStart(sf));
+}
+
+// cut keeps an outline within MAX_DEPTH levels: a node at the last level that holds nodes is
+// replaced by an `opaque` node over its range, which the engine reports as an opaque region, so
+// that what lies below is marked unknown rather than claimed empty.
+function cut(nodes: OutlineNode[], level: number): OutlineNode[] {
+  return nodes.map((node) => {
+    if (node.children === undefined) return node;
+    if (level === MAX_DEPTH) return { k: "opaque", range: node.range };
+    return { ...node, children: cut(node.children, level + 1) };
+  });
 }
 
 // invariantBreak checks the contract's range rules on a row before it is written: no range ends
 // before it starts, a child lies within its parent, siblings are in source order, and a callee
 // lies within its call.
-function invariantBreak(row: Row): string | undefined {
+export function invariantBreak(row: Row): string | undefined {
   const ordered = (range: Range): boolean =>
     range[0] < range[2] || (range[0] === range[2] && range[1] <= range[3]);
   const check = (nodes: OutlineNode[], parent: Range): string | undefined => {

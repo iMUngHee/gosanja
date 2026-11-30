@@ -90,6 +90,11 @@ export class IndexedDocument {
     return sites !== undefined && sites.length === 1 ? sites[0] : undefined;
   }
 
+  /** The global symbols the document defines. */
+  definedSymbols(): string[] {
+    return [...this.definitions.values()].flatMap((sites) => sites.map((site) => site.symbol));
+  }
+
   /** The global symbols referred to exactly at `range`. */
   referencesAt(range: Range): ReadonlySet<string> {
     return this.references.get(range.join(":")) ?? new Set();

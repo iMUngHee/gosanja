@@ -51,6 +51,8 @@ export function copyFixture(name: string, dest: string): void {
       return rel !== "index.scip" && rel !== "expected" && !rel.startsWith(`expected${path.sep}`);
     },
   });
+  // The copy keeps a read-only checkout's modes, the copied root's own included.
+  fs.chmodSync(dest, 0o755);
   for (const entry of fs.readdirSync(dest, { recursive: true, withFileTypes: true })) {
     const target = path.join(entry.parentPath, entry.name);
     fs.chmodSync(target, entry.isDirectory() ? 0o755 : 0o644);
@@ -131,11 +133,19 @@ export function readJsonl(file: string): Record<string, unknown>[] {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-/** A stub indexer: a script that records how it was started into `record` and then copies
- * `index` to its --output and exits with `exit`. */
+/** A stub indexer: a script that records how it was started into `record`, copies
+ * `index` to its --output or writes `write`, a directory or a link to `link` there, and exits
+ * with `exit`. */
 export function stubIndexer(
   dir: string,
-  behaviour: { index?: string; exit?: number; record?: string; write?: string },
+  behaviour: {
+    index?: string;
+    exit?: number;
+    record?: string;
+    write?: string;
+    directory?: boolean;
+    link?: string;
+  },
 ): string {
   const script = path.join(dir, `stub-indexer-${Math.random().toString(36).slice(2)}.mjs`);
   fs.writeFileSync(
@@ -146,6 +156,8 @@ const out = process.argv[process.argv.indexOf("--output") + 1];
 if (behaviour.record) fs.writeFileSync(behaviour.record, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));
 if (behaviour.index) fs.copyFileSync(behaviour.index, out);
 if (behaviour.write !== undefined) fs.writeFileSync(out, behaviour.write);
+if (behaviour.directory) fs.mkdirSync(out);
+if (behaviour.link) fs.symlinkSync(behaviour.link, out);
 process.exit(behaviour.exit ?? 0);
 `,
   );

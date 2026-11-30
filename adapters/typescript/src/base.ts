@@ -10,7 +10,7 @@ import { Packages } from "@sourcegraph/scip-typescript/dist/src/Packages.js";
 import ts from "typescript";
 import { type Entry, failed, ok, type Skipped, type Tool } from "./contract.ts";
 import { childEnvironment } from "./env.ts";
-import { inside, portable } from "./paths.ts";
+import { hasControl, inside, wellFormed } from "./paths.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
 import { type Field, readStream, writeStream } from "./scip.ts";
 import { readSource } from "./source.ts";
@@ -166,7 +166,12 @@ function admit(root: string, fields: Field[]): Admission | string {
     if (document === undefined) continue;
     const rel = document.relativePath;
     const abs = path.join(root, rel);
-    if (!portable(rel)) return "index-invalid-document";
+    if (!wellFormed(rel)) return "index-invalid-document";
+    if (hasControl(rel)) {
+      dropped.add(field);
+      skipped.push({ file: rel, code: "path-unsupported" });
+      continue;
+    }
     // A document that leads out of the root through a link is published for the engine to
     // judge (its document-outside-root gap); the adapter reads nothing of it.
     if (!inside(root, abs)) continue;

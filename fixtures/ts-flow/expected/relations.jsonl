@@ -67,6 +67,7 @@
 {"from":"npm:ts-flow:src/`flow.ts`/tag().","to":"npm:typescript:lib/`lib.es5.d.ts`/TemplateStringsArray#","rel":"ref","roles":[],"sites":[["src/flow.ts",18,22,18,42]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`flow.ts`/twiceTop.","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/flow.ts","line":14,"col":47,"end":[14,52]}],"src":"adapter:typescript/syntax"}
 {"from":"npm:ts-flow:src/`flow.ts`/twiceTop.","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"ref","roles":[],"sites":[["src/flow.ts",14,47,14,52]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`legacy.js`/","to":"npm:ts-flow:src/`legacy.js`/legacyTotal().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/legacy.js","line":11,"col":9,"end":[11,20]}],"src":"adapter:typescript/syntax"}
 {"from":"npm:ts-flow:src/`legacy.js`/","to":"npm:ts-flow:src/`legacy.js`/legacyTotal().","rel":"ref","roles":[],"sites":[["src/legacy.js",11,9,11,20]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`legacy.js`/legacyTotal().","to":"npm:ts-flow:src/`legacy.js`/seed.","rel":"ref","roles":[],"sites":[["src/legacy.js",3,12,3,16]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`shapes.ts`/Base#`<constructor>`().","to":"npm:ts-flow:src/`shapes.ts`/Base#level.","rel":"ref","roles":[],"sites":[["src/shapes.ts",40,9,40,14]],"src":"core:reference-in-body"}

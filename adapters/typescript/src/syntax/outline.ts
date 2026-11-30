@@ -4,7 +4,7 @@ import ts from "typescript";
 import { nodeRange, type IndexedDocument, type Range } from "./positions.ts";
 
 export interface OutlineNode {
-  k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call";
+  k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call" | "opaque";
   detail?: string;
   range: Range;
   callee?: Range;
@@ -18,29 +18,23 @@ export interface OutlineInput {
   index: IndexedDocument;
   /** Nodes the outline stops at: nested declarations with a definition of their own. */
   owners: ReadonlySet<ts.Node>;
+  /** The global symbols some admitted document of the index defines. */
+  defined: ReadonlySet<string>;
 }
 
 /** The outline of `executable`, the body or initialiser of a definition. A function or arrow
  * given as the executable is the definition's own body, not a closure inside it. */
 export function outlineOf(executable: ts.Node, input: OutlineInput): OutlineNode[] {
-  if (ts.isFunctionLike(executable) || ts.isClassStaticBlockDeclaration(executable)) {
-    return functionOutline(executable, input);
-  }
+  if (ts.isFunctionLike(executable)) return functionOutline(executable, input);
   return nodes(executable, input);
 }
 
-// functionOutline reads a function's parameters' default values, in source order, and then
-// its body: both lie in the function's extent, so a call in a default value is the function's.
-function functionOutline(
-  fn: ts.SignatureDeclaration | ts.ClassStaticBlockDeclaration,
-  input: OutlineInput,
-): OutlineNode[] {
+// functionOutline reads a function's parameters, for their default values and those inside
+// a destructuring pattern, in source order, and then its body: both lie in the function's
+// extent, so a call in a default value is the function's.
+function functionOutline(fn: ts.SignatureDeclaration, input: OutlineInput): OutlineNode[] {
   const out: OutlineNode[] = [];
-  if (!ts.isClassStaticBlockDeclaration(fn)) {
-    for (const parameter of fn.parameters) {
-      if (parameter.initializer !== undefined) out.push(...nodes(parameter.initializer, input));
-    }
-  }
+  for (const parameter of fn.parameters) out.push(...nodes(parameter, input));
   const body = "body" in fn ? fn.body : undefined;
   if (body !== undefined)
     out.push(...(ts.isBlock(body) ? children(body, input) : nodes(body, input)));
@@ -49,7 +43,8 @@ function functionOutline(
 
 // nodes gives the outline nodes for `node` itself and, through it, for what it holds.
 function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
-  if (input.owners.has(node)) return [];
+  // A decorator is a written fact of what it decorates, an attribute, not code of its outline.
+  if (input.owners.has(node) || ts.isDecorator(node)) return [];
   const { sf } = input;
   const at = (
     k: OutlineNode["k"],
@@ -186,6 +181,12 @@ function calleeOf(
     // to that constructor at X (scip-typescript FileIndexer.js, 228-233).
     const [symbol] = symbols;
     if (symbol === undefined || !symbol.endsWith(CONSTRUCTOR_SUFFIX)) return undefined;
+    // A constructor written after a modifier (`public constructor`) gets no definition from
+    // scip-typescript, which looks its symbol up at its first token, the modifier, and finds none
+    // (FileIndexer.js, 97 and 169). Where the index defines the class but not that constructor,
+    // the call would name a key no entity has.
+    const classSymbol = `${symbol.slice(0, -CONSTRUCTOR_SUFFIX.length)}#`;
+    if (!input.defined.has(symbol) && input.defined.has(classSymbol)) return undefined;
   }
   return range;
 }

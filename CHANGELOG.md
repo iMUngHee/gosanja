@@ -12,10 +12,11 @@ change may break compatibility, and an entry here says so when it does.
 projects (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) whose root holds a
 `tsconfig.json`, which is its marker. It gives three layers: the base layer from the
 scip-typescript 0.6.2 its lock pins, run in an environment of its own; the syntax layer from
-TypeScript 6.0.3's parser, in UTF-16 columns, with rows, decorators, qualifiers and an outline
-whose calls the engine closes over the index's references as `declared`; and the build layer,
-one `project` target per tsconfig of the root's reference graph. It has no calls layer. It
-needs Node 22.23.4 or later and `npm ci` in its directory, and is installed by linking its
+TypeScript 6.0.3's parser, in UTF-16 columns, with a row for each file's module, whose outline
+is its top-level code, and one for each declaration with its decorators, qualifiers and
+outline, whose calls the engine closes over the index's references as `declared`; and the build
+layer, one `project` target per tsconfig of the root's reference graph. It has no calls layer.
+It needs Node 22.23.4 or later and `npm ci` in its directory, and is installed by linking its
 launcher, `bin/gosanja-adapter-typescript`, where the engine finds adapters.
 `docs/adapters/typescript.md` says what it does to a project, what it reports and what it
 cannot see; Svelte, Vue and Astro components are not indexed.

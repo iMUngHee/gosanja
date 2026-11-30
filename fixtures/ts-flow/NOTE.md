@@ -43,10 +43,13 @@ Both are calls from `emoji` to `count`.
 
 ## Definitions and their syntax facts
 
-The anchor of each row is its name token. A constructor's is the `constructor` keyword.
+The anchor of each row is its name token. A constructor's is the `constructor` keyword. A
+module's row is anchored at the file's own definition, which the index places at `[0,0,0]`
+whatever the file's first token is.
 
 | File and anchor | Definition | Visibility | Qualifiers | Attributes |
 | --- | --- | --- | --- | --- |
+| `flow.ts [0,0,0]`, `shapes.ts [0,0,0]`, `view.tsx [0,0,0]`, `widget.jsx [0,0,0]`, `legacy.js [0,0,0]`, `index.ts [0,0,0]` | each file's module | | | |
 | `flow.ts [6,16,21]` | `count` | `export` | | |
 | `flow.ts [10,16,21]` | `emoji` | `export` | | |
 | `flow.ts [14,13,21]` | `twiceTop` | `export` | `const` | |
@@ -99,7 +102,7 @@ The anchor of each row is its name token. A constructor's is the `constructor` k
 
 `Gauge`'s body starts at its decorator, `shapes.ts` line 50, and `Gauge.read`'s at `@memo`,
 line 61. The function exported by `export default function ()` in `legacy.js` line 10 has
-no name, so it has no row; the call to `legacyTotal` on line 11 is in no outline. Object-literal
+no name, so it has no row; it is a closure in the module's outline. Object-literal
 members get no row: the property `table.first` (`flow.ts [16,23,28]`), the method
 `registry.tag` (`shapes.ts` line 31) and the method `helper.run` (`flow.ts` line 80). A member of
 an anonymous type literal gets none for the same reason: `children` in `Panel`'s parameter
@@ -137,6 +140,18 @@ line 84) has the outline of its initialiser `tally("abc")`, holding the call at
 to it.
 `legacyTotal` holds a `for-of` loop (line 4) and a `return` exit (line 7).
 
+A module's outline is its top-level code outside the declarations that have rows. Every
+top-level statement of `flow.ts`, `shapes.ts`, `view.tsx`, `widget.jsx` and `index.ts` is an
+import or such a declaration, so their outlines are empty. `legacy.js`'s holds one closure,
+the nameless default function (`[10,0]` to `[12,1]`), with a `return` exit at `[11,2,25]`
+holding the call `legacyTotal([])` at `[11,9,24]`.
+
+A class's outline is its body outside the members that have rows, and a namespace's is its
+body outside the declarations that have rows. Every member of `Base`, `Gauge`, `Plain` and
+`Meter` has a row, and so does `ns.k`, so these outlines are empty. `Gauge`'s decorator
+`@registry.tag("gauge")` (line 50) is an attribute and gives no node, and
+`extends Base implements Shape` holds no call. The interfaces `Shape` have no outline.
+
 ## Calls
 
 Ranges are callee tokens unless marked as a whole call. All are on one line.
@@ -171,6 +186,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `flow.ts [89,20,41]` | `import("./shapes.js")` | `flow` | no node and no gap |
 | `flow.ts [90,15,20]` | `mod.tally(1)` | `flow` | declared call to the overloaded `tally` |
 | `flow.ts [90,34,39]` | `later()` under `await` | `flow` | declared call to `later` |
+| `shapes.ts [50,10,13]` | `registry.tag("gauge")`, `Gauge`'s decorator | `Gauge` | no node and no gap; the reference to `registry` at `[50,1,9]` belongs to `Gauge`, and `tag` is a local symbol |
 | `shapes.ts [58,4,16]`, whole call | `super(level)` | `Gauge` constructor | `open-call` gap |
 | `shapes.ts [63,17,25]` | `super.describe()` | `Gauge.read` | declared call to `Base.describe` |
 | `shapes.ts [75,16,20]` | `this.read()` | `Gauge.double` getter | declared call to `Gauge.read` |
@@ -181,6 +197,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `view.tsx [7,10,15]`, `[7,33,38]` | the `Panel` tags | `View` | references to `Panel`, no call node |
 | `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |
 | `widget.jsx [3,10,15]`, `[3,27,32]` | the `Panel` tags | `Widget` | references to `Panel` in `view.tsx`, no call node |
+| `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
 
 The function `ns` and the namespace `ns` are two definitions with two symbols, which is why
 the index has two references on the one callee token at `[73,11,13]`. `tally`'s three sites

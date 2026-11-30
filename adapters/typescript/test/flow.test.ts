@@ -307,7 +307,8 @@ test("no rows for object-literal members, type-literal members, parameters or th
   for (const key of [...named("first"), ...named("run"), ...named("children")]) {
     assert.ok(!syntax.some((row) => row.key === key), `${key} has a syntax row`);
   }
-  // The nameless default export of legacy.js has no definition, so no row can name it.
+  // The nameless default export of legacy.js has no definition, so no row can name it; its
+  // body is a closure in the module's outline.
   assert.ok(
     !entities.some(
       (row) =>
@@ -371,4 +372,57 @@ test("twiceTop's outline is its arrow's body, table's its initialiser, Plain.siz
   assert.deepEqual(shape(outline(at(F, "make", 22))), ["exit:return@23"]);
   assert.deepEqual(shape(outline(at(F, "make", 22))[0]!.children!), ["closure@23"]);
   assert.deepEqual(shape(outline(at(S, "registry", 30))), ["closure@31"]);
+});
+
+function rowOf(key: string): Row {
+  const row = syntax.find((candidate) => candidate.key === key);
+  assert.ok(row !== undefined, `no syntax row for ${key}`);
+  return row;
+}
+
+test("each file's module has a row whose outline is its top-level code", () => {
+  const files = [L, F, "src/legacy.js", S, "src/view.tsx", "src/widget.jsx"];
+  const modules = files.map((file) => at(file, path.basename(file), 0));
+  assert.deepEqual(
+    syntax.map((row) => row.key as string).filter((key) => key.endsWith("`/")),
+    modules,
+  );
+  const legacy = at("src/legacy.js", "legacy.js", 0);
+  for (const key of modules.filter((key) => key !== legacy)) {
+    assert.deepEqual(rowOf(key).outline, [], key);
+  }
+  assert.deepEqual(rowOf(legacy).outline, [
+    {
+      k: "closure",
+      range: [10, 0, 12, 1],
+      children: [
+        {
+          k: "exit",
+          detail: "return",
+          range: [11, 2, 11, 25],
+          children: [{ k: "call", range: [11, 9, 11, 24], callee: [11, 9, 11, 20] }],
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(calls(legacy, at("src/legacy.js", "legacyTotal", 2)), [[11, 9]]);
+});
+
+test("a class or namespace whose members all have rows has an empty outline, decorators included", () => {
+  for (const key of [
+    at(S, "Base", 36),
+    at(S, "Gauge", 51),
+    at(S, "Plain", 83),
+    at(S, "ns", 4),
+    at(L, "Meter", 4),
+  ]) {
+    assert.deepEqual(rowOf(key).outline, [], key);
+  }
+  // Gauge's decorator, `@registry.tag("gauge")` on line 50, is an attribute: no call, no gap.
+  const onLine50 = (sites: unknown) =>
+    ((sites ?? []) as { file: string; line: number }[]).some(
+      (site) => site.file === S && site.line === 50,
+    );
+  assert.ok(!relations.some((row) => row.rel === "call" && onLine50(row.evidence)));
+  assert.ok(!gaps.some((row) => row.file === S && (row.range as number[] | undefined)?.[0] === 50));
 });

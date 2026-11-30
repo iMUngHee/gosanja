@@ -41,6 +41,13 @@ function rows(out: string): Record<string, unknown>[] {
   return readJsonl(path.join(out, "syntax.jsonl"));
 }
 
+function rowAt(out: string, line: number, col: number): Record<string, unknown> | undefined {
+  return rows(out).find((row) => {
+    const anchor = row.anchor as { line: number; col: number };
+    return anchor.line === line && anchor.col === col;
+  });
+}
+
 test("every row the layer writes is valid against its schema", (t) => {
   const root = project(t, {
     "src/a.ts":
@@ -64,7 +71,7 @@ test("a file that does not parse is skipped, and the others keep their rows", (t
     skipped: [{ file: "src/broken.ts", code: "parse-failed" }],
   });
   assert.deepEqual(
-    rows(indexed.out).map((row) => (row.anchor as { file: string }).file),
+    [...new Set(rows(indexed.out).map((row) => (row.anchor as { file: string }).file))],
     ["src/good.ts"],
   );
 });
@@ -81,24 +88,42 @@ test("TypeScript-only syntax in a JavaScript file skips that file", (t) => {
   });
 });
 
-test("an outline deeper than the limit is withheld, and the row keeps its other facts", (t) => {
+test("an outline deeper than the limit is cut there with an opaque node, and the rest is kept", (t) => {
   let body = "g();";
   for (let i = 0; i <= MAX_DEPTH; i++) body = `if (x) { ${body} }`;
   const root = project(t, {
-    "src/deep.ts": `export function deep(x: boolean) { ${body} }\nfunction g() {}\nexport function shallow() { g(); }\n`,
+    "src/deep.ts": `export function deep(x: boolean) { g(); ${body} }\nfunction g() {}\n`,
   });
   const indexed = index(t, root);
-  assert.deepEqual(indexed.result.layers.syntax, {
-    status: "ok",
-    skipped: [{ file: "src/deep.ts", code: "outline-too-deep" }],
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const outline = rowAt(indexed.out, 0, 16)!.outline as {
+    k: string;
+    range: number[];
+    children?: unknown[];
+  }[];
+  assert.deepEqual(outline[0], { k: "call", range: [0, 35, 0, 38], callee: [0, 35, 0, 36] });
+  // Each `if` is a branch and its arm: the arm at the last level is written as opaque.
+  let node = outline[1]!;
+  for (let level = 1; level < MAX_DEPTH; level++) {
+    assert.equal(node.k, level % 2 === 1 ? "branch" : "arm", `level ${level}`);
+    node = node.children![0] as typeof node;
+  }
+  assert.equal(node.k, "opaque");
+  assert.equal(node.children, undefined);
+  assert.deepEqual(Object.keys(node).sort(), ["k", "range"]);
+});
+
+test("an outline at the limit is kept whole", (t) => {
+  let body = "return g();";
+  // The call sits at the last level, under its return and 15 branches and their arms.
+  for (let i = 0; i < (MAX_DEPTH - 2) / 2; i++) body = `if (x) { ${body} }`;
+  const root = project(t, {
+    "src/deep.ts": `export function deep(x: boolean) { ${body} }\nfunction g() {}\n`,
   });
-  const [deep, , shallow] = rows(indexed.out);
-  assert.deepEqual(deep, {
-    anchor: { file: "src/deep.ts", line: 0, col: 16 },
-    body: deep!.body,
-    visibility: "export",
-  });
-  assert.ok(Array.isArray(shallow!.outline), "the other row lost its outline");
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.doesNotMatch(JSON.stringify(rowAt(indexed.out, 0, 16)!.outline), /opaque/);
+  assert.match(JSON.stringify(rowAt(indexed.out, 0, 16)!.outline), /"k":"call"/);
 });
 
 test("an outline outside the extent the index gives its definition is withheld", (t) => {
@@ -147,7 +172,7 @@ test("an outline outside the extent the index gives its definition is withheld",
     status: "ok",
     skipped: [{ file: "src/a.ts", code: "outline-outside-definition" }],
   });
-  const [f] = rows(indexed.out);
+  const f = rowAt(indexed.out, 0, 16);
   assert.equal(f!.outline, undefined);
   assert.equal(f!.visibility, "export");
 });
@@ -192,13 +217,14 @@ test("an anchor resolves only where the index holds one definition site at its s
   assert.equal(indexed.definitionAt(2, 4), undefined, "a local is no definition of the base");
 });
 
-test("a call in a parameter's default value, or an arrow's expression body, is in the definition's outline", (t) => {
+test("a call in a parameter's default value, a destructuring pattern's, or an arrow's expression body, is in the definition's outline", (t) => {
   const root = project(t, {
     "src/a.ts": [
       "export function g() { return 1; }",
       "export function withDefault(a: number = g()) { return a; }",
       "export const arrowDefault = (a: number = g()) => a;",
       "export const expressionBody = () => g();",
+      "export function pattern({ a = g() } = {}, [b = g()] = [], c = g()) { return a + b + c; }",
       "",
     ].join("\n"),
   });
@@ -212,6 +238,13 @@ test("a call in a parameter's default value, or an arrow's expression body, is i
   ]);
   assert.deepEqual(outlines.get(2), [{ k: "call", range: [2, 41, 2, 44], callee: [2, 41, 2, 42] }]);
   assert.deepEqual(outlines.get(3), [{ k: "call", range: [3, 36, 3, 39], callee: [3, 36, 3, 37] }]);
+  // Defaults inside a destructuring pattern, in source order, before the pattern's own default.
+  assert.deepEqual(outlines.get(4), [
+    { k: "call", range: [4, 30, 4, 33], callee: [4, 30, 4, 31] },
+    { k: "call", range: [4, 47, 4, 50], callee: [4, 47, 4, 48] },
+    { k: "call", range: [4, 62, 4, 65], callee: [4, 62, 4, 63] },
+    { k: "exit", detail: "return", range: [4, 69, 4, 86] },
+  ]);
 });
 
 test("using and await using are a variable's qualifiers as written", (t) => {
@@ -230,4 +263,276 @@ test("using and await using are a variable's qualifiers as written", (t) => {
   );
   assert.deepEqual(qualifiers.get(1), ["using"]);
   assert.deepEqual(qualifiers.get(2), ["await using"]);
+});
+
+test("the module's outline is its top-level code, up to the declarations with rows", (t) => {
+  const root = project(t, {
+    "src/m.ts": [
+      "export function f(): number { return 1; }",
+      "f();",
+      "const a = f(), { b } = { b: f() };",
+      "export default [() => f()];",
+      "",
+    ].join("\n"),
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(rowAt(indexed.out, 0, 0), {
+    anchor: { file: "src/m.ts", line: 0, col: 0 },
+    body: [0, 0, 4, 0],
+    outline: [
+      { k: "call", range: [1, 0, 1, 3], callee: [1, 0, 1, 1] },
+      { k: "call", range: [2, 28, 2, 31], callee: [2, 28, 2, 29] },
+      {
+        k: "closure",
+        range: [3, 16, 3, 25],
+        children: [{ k: "call", range: [3, 22, 3, 25], callee: [3, 22, 3, 23] }],
+      },
+    ],
+  });
+  assert.deepEqual(rowAt(indexed.out, 2, 6)!.outline, [
+    { k: "call", range: [2, 10, 2, 13], callee: [2, 10, 2, 11] },
+  ]);
+});
+
+test("a class, an enum and a namespace outline what runs in them outside their members' rows", (t) => {
+  const root = project(t, {
+    "src/c.ts": [
+      "export function f(): number { return 1; }",
+      "function mix<T>(base: T): T { return base; }",
+      "function deco(_: unknown) { return (_t: unknown, _k: string) => {}; }",
+      "class Base { constructor() { f(); } }",
+      "export class H extends mix(Base) {",
+      "  static { f(); }",
+      "  [Symbol.iterator]() { f(); return [][Symbol.iterator](); }",
+      "  @deco(f()) m() {}",
+      "}",
+      "export enum E { A = f(), B }",
+      "export namespace N { f(); export const v = f(); }",
+      "",
+    ].join("\n"),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { experimentalDecorators: true },
+      include: ["src"],
+    }),
+  });
+  const indexed = index(t, root);
+  const f = (line: number, col: number) => ({
+    k: "call",
+    range: [line, col, line, col + 3],
+    callee: [line, col, line, col + 1],
+  });
+  assert.deepEqual(rowAt(indexed.out, 3, 6)!.outline, [], "Base's constructor has a row");
+  assert.deepEqual(rowAt(indexed.out, 4, 13)!.outline, [
+    { k: "call", range: [4, 23, 4, 32], callee: [4, 23, 4, 26] },
+    { k: "closure", range: [5, 2, 5, 17], children: [f(5, 11)] },
+    {
+      k: "closure",
+      range: [6, 2, 6, 60],
+      children: [
+        f(6, 24),
+        {
+          k: "exit",
+          detail: "return",
+          range: [6, 29, 6, 58],
+          children: [{ k: "call", range: [6, 36, 6, 57] }],
+        },
+      ],
+    },
+  ]);
+  // The decorator is the method's attribute; its call is in no outline.
+  assert.deepEqual(rowAt(indexed.out, 7, 13), {
+    anchor: { file: "src/c.ts", line: 7, col: 13 },
+    body: [7, 2, 7, 19],
+    attributes: ["deco"],
+    outline: [],
+  });
+  assert.deepEqual(rowAt(indexed.out, 9, 12)!.outline, []);
+  assert.deepEqual(rowAt(indexed.out, 9, 16)!.outline, [f(9, 20)]);
+  assert.equal(rowAt(indexed.out, 9, 25)!.outline, undefined);
+  assert.deepEqual(rowAt(indexed.out, 10, 17)!.outline, [f(10, 21)]);
+  assert.deepEqual(rowAt(indexed.out, 10, 39)!.outline, [f(10, 43)]);
+});
+
+test("new calls a constructor only where the index defines it", (t) => {
+  const root = project(t, {
+    "src/k.ts": [
+      "export function f(): number { return 1; }",
+      "class Plain { constructor() { f(); } }",
+      "class Modified { public constructor() { f(); } }",
+      "class Inherited extends Plain {}",
+      "class Empty {}",
+      "export const made = [new Plain(), new Modified(), new Inherited(), new Empty()];",
+      "export function local() { class L {} return new L(); }",
+      "",
+    ].join("\n"),
+  });
+  const indexed = index(t, root);
+  // The index refers to the class itself at `Empty`, which declares no constructor.
+  assert.deepEqual(rowAt(indexed.out, 5, 13)!.outline, [
+    { k: "call", range: [5, 21, 5, 32], callee: [5, 25, 5, 30] },
+    { k: "call", range: [5, 34, 5, 48] },
+    { k: "call", range: [5, 50, 5, 65] },
+    { k: "call", range: [5, 67, 5, 78] },
+  ]);
+  // A local class is no symbol of the base.
+  assert.deepEqual(rowAt(indexed.out, 6, 16)!.outline, [
+    {
+      k: "exit",
+      detail: "return",
+      range: [6, 37, 6, 52],
+      children: [{ k: "call", range: [6, 44, 6, 51] }],
+    },
+  ]);
+  // The modified constructor has no row; its body is the class's.
+  assert.deepEqual(rowAt(indexed.out, 2, 6)!.outline, [
+    {
+      k: "closure",
+      range: [2, 17, 2, 46],
+      children: [{ k: "call", range: [2, 40, 2, 43], callee: [2, 40, 2, 41] }],
+    },
+  ]);
+});
+
+test("rows are in the order of their file and position, whatever order the index lists documents in", (t) => {
+  const root = project(t, {
+    "tsconfig.json": JSON.stringify({ files: ["src/z.ts", "src/a.ts"] }),
+    "src/z.ts": "export const z = 1;\n",
+    "src/a.ts": "// A comment before the first token.\nexport const a = 1;\n",
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.deepEqual(
+    rows(indexed.out).map((row) => row.anchor),
+    [
+      { file: "src/a.ts", line: 0, col: 0 },
+      { file: "src/a.ts", line: 1, col: 13 },
+      { file: "src/z.ts", line: 0, col: 0 },
+      { file: "src/z.ts", line: 0, col: 13 },
+    ],
+  );
+  // The module is anchored at the file's start, where the index defines it, and its body runs
+  // from its first token, as the extent scip-typescript gives it.
+  assert.deepEqual(rowAt(indexed.out, 0, 0)!.body, [1, 0, 2, 0]);
+});
+
+test("a class without a name, an object literal's members and a constructor named by a string get no row", (t) => {
+  const root = project(t, {
+    "src/a.ts": [
+      "export function f(): number { return 1; }",
+      "export default class { m() { f(); } }",
+      "export const C = class { n() { f(); } };",
+      'class Q { "constructor"(x: number) { f(); } }',
+      "export const o = { om() { f(); }, op: () => f() };",
+      "",
+    ].join("\n"),
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.deepEqual(
+    rows(indexed.out).map((row) => {
+      const anchor = row.anchor as { line: number; col: number };
+      return [anchor.line, anchor.col];
+    }),
+    [
+      [0, 0],
+      [0, 16],
+      [2, 13],
+      [3, 6],
+      [4, 13],
+    ],
+  );
+  // What they run is in the outline around them.
+  const closure = (line: number, from: number, to: number, call: number) => ({
+    k: "closure",
+    range: [line, from, line, to],
+    children: [
+      { k: "call", range: [line, call, line, call + 3], callee: [line, call, line, call + 1] },
+    ],
+  });
+  assert.deepEqual(rowAt(indexed.out, 0, 0)!.outline, [closure(1, 23, 35, 29)]);
+  assert.deepEqual(rowAt(indexed.out, 2, 13)!.outline, [closure(2, 25, 37, 31)]);
+  assert.deepEqual(rowAt(indexed.out, 3, 6)!.outline, [closure(3, 10, 43, 37)]);
+  assert.deepEqual(rowAt(indexed.out, 4, 13)!.outline, [
+    closure(4, 19, 32, 26),
+    closure(4, 38, 47, 44),
+  ]);
+});
+
+test("each declarator of a statement has its own body, and the facts written are as written", (t) => {
+  const root = project(t, {
+    "src/a.ts": [
+      "export function f(): number { return 1; }",
+      "export const a = 1, b = f();",
+      "export const enum K { A = 1 }",
+      "function d(..._: unknown[]) { return (..._x: unknown[]) => {}; }",
+      "export class W { @(d)() x() {} @d.call y() {} }",
+      "",
+    ].join("\n"),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { experimentalDecorators: true },
+      include: ["src"],
+    }),
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.deepEqual(rowAt(indexed.out, 1, 13), {
+    anchor: { file: "src/a.ts", line: 1, col: 13 },
+    body: [1, 13, 1, 18],
+    visibility: "export",
+    qualifiers: ["const"],
+    outline: [],
+  });
+  assert.deepEqual(rowAt(indexed.out, 1, 20)!.body, [1, 20, 1, 27]);
+  assert.deepEqual(rowAt(indexed.out, 2, 18), {
+    anchor: { file: "src/a.ts", line: 2, col: 18 },
+    body: [2, 0, 2, 29],
+    visibility: "export",
+    qualifiers: ["const"],
+    outline: [],
+  });
+  // A decorator that is not a name or a property path of names gives no attribute.
+  assert.equal(rowAt(indexed.out, 4, 24)!.attributes, undefined);
+  assert.deepEqual(rowAt(indexed.out, 4, 39)!.attributes, ["d.call"]);
+});
+
+test("a try without catch or without finally has the arms it has, and a named function called where it is written has no callee", (t) => {
+  const root = project(t, {
+    "src/a.ts": [
+      "export function f(): number { return 1; }",
+      "export function t() { try { f(); } finally { f(); } try { f(); } catch { f(); } }",
+      "export const v = function g() { return 1; }();",
+      "",
+    ].join("\n"),
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const call = (col: number) => ({
+    k: "call",
+    range: [1, col, 1, col + 3],
+    callee: [1, col, 1, col + 1],
+  });
+  assert.deepEqual(rowAt(indexed.out, 1, 16)!.outline, [
+    {
+      k: "branch",
+      detail: "try",
+      range: [1, 22, 1, 51],
+      children: [
+        { k: "arm", detail: "try", range: [1, 26, 1, 34], children: [call(28)] },
+        { k: "arm", detail: "finally", range: [1, 43, 1, 51], children: [call(45)] },
+      ],
+    },
+    {
+      k: "branch",
+      detail: "try",
+      range: [1, 52, 1, 79],
+      children: [
+        { k: "arm", detail: "try", range: [1, 56, 1, 64], children: [call(58)] },
+        { k: "arm", detail: "catch", range: [1, 65, 1, 79], children: [call(73)] },
+      ],
+    },
+  ]);
+  const [iife] = rowAt(indexed.out, 2, 13)!.outline as Record<string, unknown>[];
+  assert.equal(iife!.k, "call");
+  assert.deepEqual(iife!.range, [2, 17, 2, 45]);
+  assert.equal(iife!.callee, undefined);
 });
