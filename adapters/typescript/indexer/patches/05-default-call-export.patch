@@ -1,0 +1,46 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -79,6 +79,19 @@
+         }));
+     }
+     visit(node) {
++        if (isDefaultCallExport(node)) {
++            const token = node.getChildren(this.sourceFile).find(child => child.kind === ts.SyntaxKind.DefaultKeyword);
++            const range = token && this.sourceInfo.range(token);
++            if (range) {
++                const symbol = this.scipSymbol(node);
++                this.pushOccurrence(create(OccurrenceSchema, {
++                    range, symbol: symbol.value, symbolRoles: SymbolRole.Definition,
++                }));
++                this.pushSymbolInformation(create(SymbolInformationSchema, {
++                    symbol: symbol.value, displayName: 'default', kind: SymbolInformation_Kind.Variable,
++                }));
++            }
++        }
+         if (ts.isConstructorDeclaration(node) ||
+             ts.isIdentifier(node) ||
+             ts.isPrivateIdentifier(node) ||
+@@ -549,6 +562,10 @@
+                 return this.cached(node, ScipSymbol.anonymousPackage());
+             }
+             return this.cached(node, package_);
++        }
++        if (isDefaultCallExport(node)) {
++            const module = this.scipSymbol(node.getSourceFile());
++            return this.cached(node, ScipSymbol.global(module, termDescriptor('default')));
+         }
+         const prototypeAssignment = this.prototypeAssignment(node);
+         if (prototypeAssignment) {
+@@ -866,6 +883,12 @@
+         return node.argumentExpression.text;
+     }
+     return undefined;
++}
++function isDefaultCallExport(node) {
++    if (!ts.isExportAssignment(node) || node.isExportEquals) return false;
++    let expression = node.expression;
++    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
++    return ts.isCallExpression(expression);
+ }
+ function isAssignedMember(node) {
+     return node !== undefined && ts.isPropertyAccessExpression(node) &&

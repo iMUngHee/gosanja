@@ -4,13 +4,14 @@
   "version": "0.6.2+gosanja.1",
   "files": {
     "dist/package.json": "523c560f3a902b6e4792c5d122e30cbf7968c61d71e33ef85534274db5057222",
-    "dist/src/FileIndexer.js": "5ca076346e58e41846448e31df59e0ee6d51a9f50565a7afa8a4ec0cd06875e8",
+    "dist/src/FileIndexer.js": "7ea02790b899d29bc552bacc55d5da69fb3aeae5e033bd7c68971d6d9333fb99",
     "dist/src/TypeScriptInternal.js": "f6d41ede01a59b1faf8e5b95ed9137d1dca272a659ae5363c305d727b9525ae7"
   },
   "patches": [
     "01-tool-version.patch",
     "02-type-literal-counter.patch",
     "03-expando-members.patch",
-    "04-namespace-re-export.patch"
+    "04-namespace-re-export.patch",
+    "05-default-call-export.patch"
   ]
 }

@@ -142,3 +142,50 @@ export const invoke = () => Ui.Trigger();
     "the ordinary value reference uses the same target",
   );
 });
+
+test("an exported call result is the default binding through memo, forwardRef and lazy", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    "src/memo.ts": `function memo<T>(value: T): T { return value; }
+function Item() { return null; }
+export default memo(Item);
+`,
+    "src/forward.ts": `function forwardRef<T>(value: T): T { return value; }
+function Item() { return null; }
+export default (forwardRef(Item));
+`,
+    "src/lazy.ts": `function lazy<T>(load: () => T): T { return load(); }
+function Item() { return null; }
+export default lazy(() => Item);
+`,
+    "src/named.ts": `function memo<T>(value: T): T { return value; }
+const Named = memo(() => null);
+export default Named;
+`,
+    [file]: `import Memo from "./memo.js";
+import Forward from "./forward.js";
+import Lazy from "./lazy.js";
+import Named from "./named.js";
+export const View = () => <><Memo /><Forward /><Lazy /><Named /></>;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/";
+  assert.deepEqual(renders(run.out, file), [
+    { range: [4, 29, 4, 33], symbol: prefix + "`memo.ts`/default." },
+    { range: [4, 37, 4, 44], symbol: prefix + "`forward.ts`/default." },
+    { range: [4, 48, 4, 52], symbol: prefix + "`lazy.ts`/default." },
+    { range: [4, 56, 4, 61], symbol: prefix + "`named.ts`/Named." },
+  ]);
+  for (const fixture of ["memo", "forward", "lazy"]) {
+    const symbol = prefix + "`" + fixture + ".ts`/default.";
+    const definitions = occurrences(run.out, `src/${fixture}.ts`).filter(
+      (row) => row.symbol === symbol && row.symbolRoles === SymbolRole.Definition,
+    );
+    assert.deepEqual(
+      definitions.map(({ range }) => range),
+      [[2, 7, 14]],
+    );
+  }
+});
