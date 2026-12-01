@@ -1,6 +1,10 @@
 {"path":"packages/lib/src/index.ts","language":"typescript","bytes":169,"lines":11,"sha256":"e90efef2d0929305b5d3cee3e02577eb4593a2b0aaf0be212f053cb7f2f9a4db","targets":["tsconfig:packages/lib/tsconfig.json"]}
+{"path":"src/__tests__/imports.cjs","language":"javascript","bytes":97,"lines":3,"sha256":"bc1600963a19f62c3a9f8390fa9765203ed1b16727dc046373e184b4529ed46a","targets":["tsconfig:tsconfig.json"],"test":"file"}
+{"path":"src/commonjs.cjs","language":"javascript","bytes":32,"lines":1,"sha256":"f6dc53eb218bb46bc1800488b542be9b4404e5a8dc0303ce5c6765542d079927","targets":["tsconfig:tsconfig.json"]}
 {"path":"src/flow.ts","language":"typescript","bytes":2331,"lines":97,"sha256":"c43de46e85231e95f947e3631303da895359456e31bc90b97516e64f4bc2baef","targets":["tsconfig:tsconfig.json"]}
+{"path":"src/imports.test.ts","language":"typescript","bytes":503,"lines":12,"sha256":"540f25ffd6d84f94c79c79e384c70f5e7cd85d52646e75a06eec58d85a0ba36e","targets":["tsconfig:tsconfig.json"],"test":"file"}
 {"path":"src/legacy.js","language":"javascript","bytes":191,"lines":13,"sha256":"8b926b023cde699adb6631827ad7aa589ba13aa459c27c25f723b0e81a295904","targets":["tsconfig:tsconfig.json"]}
+{"path":"src/require.spec.cts","language":"typescript","bytes":78,"lines":3,"sha256":"45150a0d8c561c00af750efad5d8044c57658fc1f3b58185527e6f3d7a58b524","targets":["tsconfig:tsconfig.json"],"test":"file"}
 {"path":"src/shapes.ts","language":"typescript","bytes":1492,"lines":90,"sha256":"7432a0c04bda55c67dc3c06f621457f7203a305f39fb90cd4d28faaab1aabe0c","targets":["tsconfig:tsconfig.json"]}
 {"path":"src/view.tsx","language":"typescriptreact","bytes":205,"lines":9,"sha256":"4f41e1d03e28cf81712ae797d4314cbeba2bfe62a16b2626bcde6b33507efe1b","targets":["tsconfig:tsconfig.json"]}
 {"path":"src/widget.jsx","language":"javascriptreact","bytes":136,"lines":9,"sha256":"b7e07383ec1e4e57d968b553ca63e7b7fcb1c6ed31550770833d3c6ae7954a6d","targets":["tsconfig:tsconfig.json"]}

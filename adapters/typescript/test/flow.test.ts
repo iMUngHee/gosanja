@@ -84,6 +84,22 @@ function calls(from: string, to: string): number[][] {
 const F = "src/flow.ts";
 const S = "src/shapes.ts";
 const L = "packages/lib/src/index.ts";
+const IMPORTS = "src/imports.test.ts";
+const REQUIRE_EQUALS = "src/require.spec.cts";
+const REQUIRE_JS = "src/__tests__/imports.cjs";
+const COMMONJS = "src/commonjs.cjs";
+const FILES = [
+  L,
+  REQUIRE_JS,
+  COMMONJS,
+  F,
+  IMPORTS,
+  "src/legacy.js",
+  REQUIRE_EQUALS,
+  S,
+  "src/view.tsx",
+  "src/widget.jsx",
+];
 
 test("the snapshot equals the checked-in golden byte for byte", () => {
   const expected = path.join(FIXTURES, "ts-flow", "expected");
@@ -123,19 +139,15 @@ test("targets are the two configs, and each document is in its own project's", (
     row.path,
     (row.targets as string[]).map((target) => nameOf.get(target)),
   ]);
-  assert.deepEqual(files, [
-    [L, ["packages/lib/tsconfig.json"]],
-    [F, ["tsconfig.json"]],
-    ["src/legacy.js", ["tsconfig.json"]],
-    [S, ["tsconfig.json"]],
-    ["src/view.tsx", ["tsconfig.json"]],
-    ["src/widget.jsx", ["tsconfig.json"]],
-  ]);
+  assert.deepEqual(
+    files,
+    FILES.map((file) => [file, [file === L ? "packages/lib/tsconfig.json" : "tsconfig.json"]]),
+  );
 });
 
-test("documents: the five src files and the lib file, no Svelte and no import-only file", () => {
+test("documents: the configured source files, no Svelte and no import-only file", () => {
   const files = readJsonl(path.join(snapshot, "files.jsonl")).map((row) => row.path);
-  assert.deepEqual(files, [L, F, "src/legacy.js", S, "src/view.tsx", "src/widget.jsx"]);
+  assert.deepEqual(files, FILES);
   assert.ok(
     gaps.some(
       (g) =>
@@ -151,6 +163,70 @@ test("documents: the five src files and the lib file, no Svelte and no import-on
       (row.symbol as string).endsWith("extra/`only-imported.ts`/onlyImported()."),
     ),
   );
+});
+
+test("the files named as tests and their definitions inherit the file mark", () => {
+  const expected = [REQUIRE_JS, IMPORTS, REQUIRE_EQUALS];
+  const files = readJsonl(path.join(snapshot, "files.jsonl"));
+  assert.deepEqual(
+    files.filter((row) => row.test === "file").map((row) => row.path),
+    expected,
+  );
+  for (const row of entities) {
+    const def = row.def as Def | undefined;
+    if (def === undefined) continue;
+    assert.equal(row.test, expected.includes(def.file) ? "file" : undefined, String(row.name));
+  }
+});
+
+test("import references cover exactly the written names, with ordinary references kept", () => {
+  const expected = [
+    [REQUIRE_JS, 0, 8, 0, 14],
+    [REQUIRE_JS, 0, 16, 0, 22],
+    [IMPORTS, 0, 7, 0, 16],
+    [IMPORTS, 0, 20, 0, 25],
+    [IMPORTS, 0, 27, 0, 34],
+    [IMPORTS, 0, 38, 0, 43],
+    [IMPORTS, 0, 50, 0, 55],
+    [IMPORTS, 1, 12, 1, 18],
+    [IMPORTS, 2, 14, 2, 19],
+    [IMPORTS, 3, 9, 3, 14],
+    [IMPORTS, 3, 16, 3, 23],
+    [IMPORTS, 3, 27, 3, 32],
+    [IMPORTS, 4, 12, 4, 21],
+    [REQUIRE_EQUALS, 0, 7, 0, 13],
+  ];
+  const files = [REQUIRE_JS, IMPORTS, REQUIRE_EQUALS];
+  const marked: typeof expected = [];
+  const plain: typeof expected = [];
+  for (const row of relations) {
+    if (row.rel !== "ref") continue;
+    const sites = (row.sites as [string, number, number, number, number][]).filter(([file]) =>
+      files.includes(file),
+    );
+    if (sites.length === 0) continue;
+    if ((row.roles as string[]).includes("import")) {
+      assert.deepEqual(row.syntax_import_sites, sites);
+      marked.push(...sites);
+    } else {
+      plain.push(...sites);
+    }
+  }
+  assert.deepEqual(marked.sort(), expected.sort());
+  for (const site of [
+    [IMPORTS, 5, 14, 5, 27], // export * module path
+    [IMPORTS, 6, 9, 6, 14], // export without a module path
+    [IMPORTS, 7, 7, 7, 20], // side-effect import
+    [IMPORTS, 9, 75, 9, 80], // use of an imported name
+    [IMPORTS, 11, 39, 11, 52], // dynamic import
+    [REQUIRE_JS, 0, 43, 0, 60], // require module path
+    [REQUIRE_JS, 2, 25, 2, 31], // use of the CommonJS alias
+  ]) {
+    assert.ok(
+      plain.some((actual) => JSON.stringify(actual) === JSON.stringify(site)),
+      String(site),
+    );
+  }
 });
 
 test("calls after an astral character are at their UTF-8 byte columns", () => {
@@ -234,6 +310,7 @@ test("the open-call gaps NOTE.md lists, and no other", () => {
   assert.deepEqual(
     open,
     [
+      `${REQUIRE_JS} [0,35,0,42]`,
       `${F} [72,57,72,68]`,
       `${F} [73,11,73,15]`,
       `${F} [84,11,84,16]`,
@@ -385,16 +462,19 @@ function rowOf(key: string): Row {
 }
 
 test("each file's module has a row whose outline is its top-level code", () => {
-  const files = [L, F, "src/legacy.js", S, "src/view.tsx", "src/widget.jsx"];
-  const modules = files.map((file) => at(file, path.basename(file), 0));
+  const modules = FILES.map((file) => at(file, path.basename(file), 0));
   assert.deepEqual(
     syntax.map((row) => row.key as string).filter((key) => key.endsWith("`/")),
     modules,
   );
   const legacy = at("src/legacy.js", "legacy.js", 0);
-  for (const key of modules.filter((key) => key !== legacy)) {
+  const requireJs = at(REQUIRE_JS, "imports.cjs", 0);
+  for (const key of modules.filter((key) => key !== legacy && key !== requireJs)) {
     assert.deepEqual(rowOf(key).outline, [], key);
   }
+  assert.deepEqual(rowOf(requireJs).outline, [
+    { k: "call", range: [0, 35, 0, 61], callee: [0, 35, 0, 42] },
+  ]);
   assert.deepEqual(rowOf(legacy).outline, [
     {
       k: "closure",

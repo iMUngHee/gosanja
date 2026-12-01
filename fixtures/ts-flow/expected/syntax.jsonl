@@ -3,6 +3,8 @@
 {"key":"npm:ts-flow-lib:src/`index.ts`/Meter#`<constructor>`().","outline":[{"k":"call","range":[8,17,8,29],"callee":[8,17,8,22]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow-lib:src/`index.ts`/Meter#value.","src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow-lib:src/`index.ts`/scale().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[1,2,1,15]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/__tests__/`imports.cjs`/","outline":[{"k":"call","range":[0,35,0,61],"callee":[0,35,0,42]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`commonjs.cjs`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/count().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[7,2,7,21]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/emoji().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[11,2,11,41],"children":[{"k":"call","range":[11,9,11,26],"callee":[11,9,11,14]},{"k":"call","range":[11,29,11,40],"callee":[11,29,11,34]}]}],"src":"adapter:typescript/syntax"}
@@ -13,9 +15,15 @@
 {"key":"npm:ts-flow:src/`flow.ts`/table.","visibility":"export","qualifiers":["const"],"outline":[{"k":"call","range":[16,30,16,40],"callee":[16,30,16,35]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/tag().","outline":[{"k":"exit","detail":"return","range":[19,2,19,24]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/twiceTop.","visibility":"export","qualifiers":["const"],"outline":[{"k":"call","range":[14,47,14,57],"callee":[14,47,14,52]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`imports.test.ts`/","outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`imports.test.ts`/current.","visibility":"export","qualifiers":["const"],"outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`imports.test.ts`/loadShapes.","visibility":"export","qualifiers":["const"],"outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`imports.test.ts`/samples.","visibility":"export","qualifiers":["const"],"outline":[{"k":"call","range":[9,48,9,59],"callee":[9,48,9,57]},{"k":"call","range":[9,61,9,73],"callee":[9,65,9,70]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`legacy.js`/","outline":[{"k":"closure","range":[10,0,12,1],"children":[{"k":"exit","detail":"return","range":[11,2,11,25],"children":[{"k":"call","range":[11,9,11,24],"callee":[11,9,11,20]}]}]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`legacy.js`/legacyTotal().","visibility":"export","outline":[{"k":"loop","detail":"for-of","range":[4,2,6,3]},{"k":"exit","detail":"return","range":[7,2,7,13]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`legacy.js`/seed.","qualifiers":["var"],"outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`require.spec.cts`/","outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`require.spec.cts`/value.","visibility":"export","qualifiers":["const"],"outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`shapes.ts`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`shapes.ts`/BUILD.","qualifiers":["declare","const"],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`shapes.ts`/Base#","visibility":"export","qualifiers":["abstract"],"outline":[],"src":"adapter:typescript/syntax"}

@@ -14,7 +14,7 @@ import {
   SymbolRole,
   ToolInfoSchema,
 } from "@scip-code/scip";
-import { MAX_DEPTH } from "../src/syntax/layer.ts";
+import { MAX_DEPTH, syntaxLayer } from "../src/syntax/layer.ts";
 import type { OutlineNode } from "../src/syntax/outline.ts";
 import { IndexedDocument } from "../src/syntax/positions.ts";
 import {
@@ -59,6 +59,124 @@ test("every row the layer writes is valid against its schema", (t) => {
   for (const row of rows(indexed.out)) {
     assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), [], JSON.stringify(row));
   }
+});
+
+test("import rows carry only exact indexed name tokens, in source order", (t) => {
+  const root = project(t, {
+    "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { allowJs: true, module: "nodenext" },
+      include: ["src"],
+    }),
+    "src/target.js": "export const a = 1;\n",
+    "src/target.cjs": "module.exports = { a: 1 };\n",
+    "src/modern.mjs": [
+      'import { a as alias } from "./target.js";',
+      'export { a as other } from "./target.js";',
+      'export * from "./target.js";',
+      'import "./target.js";',
+      "export { alias };",
+      'export const load = () => import("./target.js");',
+      'const { a: common } = require("./target.cjs");',
+      "",
+    ].join("\n"),
+    "src/common/package.json": '{"name":"probe-common","version":"1.0.0","type":"commonjs"}',
+    "src/common/legacy.js": 'const { a } = require("../target.cjs");\nexports.value = a;\n',
+    "src/legacy.cjs": [
+      'const { a: copy } = require("./target.cjs");',
+      'const { a: missing } = require("./missing.js");',
+      "function requireLike() { return { a: 0 }; }",
+      'const { a } = requireLike("./target.js");',
+      "function shadow(require = requireLike) {",
+      '  const { a } = require("./target.js");',
+      "  return a;",
+      "}",
+      "exports.value = copy + missing + a + shadow();",
+      "",
+    ].join("\n"),
+  });
+  const indexed = index(t, root, "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const imports = rows(indexed.out).filter((row) => row.row === "imports");
+  for (const row of imports)
+    assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), [], JSON.stringify(row));
+  assert.deepEqual(imports, [
+    { row: "imports", file: "src/common/legacy.js", sites: [[0, 8, 0, 9]] },
+    { row: "imports", file: "src/legacy.cjs", sites: [[0, 8, 0, 9]] },
+    {
+      row: "imports",
+      file: "src/modern.mjs",
+      sites: [
+        [0, 9, 0, 10],
+        [0, 14, 0, 19],
+        [1, 9, 1, 10],
+        [1, 14, 1, 19],
+        [6, 8, 6, 9],
+      ],
+    },
+  ]);
+});
+
+test("import rows reject unsupported syntax even when the index refers to its names", (t) => {
+  const dir = scratch(t);
+  const lines = [
+    'const { first = () => { const { inner } = require("./m.cjs"); }, last } = require("./m.cjs");',
+    'const { "literal": rename } = require("./m.cjs");',
+    'const { absent } = require("./m.cjs");',
+    'const { optional } = require?.("./m.cjs");',
+    'const { member } = loader.require("./m.cjs");',
+    'const { multiple } = require("./m.cjs", settings);',
+    "const { dynamic } = require(moduleName);",
+    'const { ...rest } = require("./m.cjs");',
+    'const [tuple] = require("./m.cjs");',
+    "const { number } = 1;",
+    'const { ["computed"]: local } = require("./m.cjs");',
+    'function shadow(require) { const { shadowed } = require("./m.cjs"); }',
+    "export { local };",
+    'const { plain } = helper("./m.cjs");',
+    "for (const { notInit } of items) {}",
+    'export { renamed as "multi\\',
+    'line" } from "./m.cjs";',
+  ];
+  const names = [
+    [0, "first"],
+    [0, "inner"],
+    [0, "last"],
+    [1, '"literal"'],
+    [3, "optional"],
+    [4, "member"],
+    [5, "multiple"],
+    [6, "dynamic"],
+    [7, "rest"],
+    [8, "tuple"],
+    [9, "number"],
+    [10, '["computed"]'],
+    [11, "shadowed"],
+    [12, "local"],
+    [13, "plain"],
+    [14, "notInit"],
+  ] as const;
+  const ranges = names.map(([line, name]) => {
+    const start = lines[line]!.indexOf(name);
+    return [line, start, line, start + name.length];
+  });
+  const symbol = "scip-typescript npm probe 1.0.0 source/value.";
+  const occurrences = [
+    ...ranges.slice().reverse(),
+    ranges[0]!,
+    [2, 8, 2, 8],
+    [15, lines[15]!.indexOf('"'), 16, 5],
+  ].map((range) => create(OccurrenceSchema, { range, symbol }));
+  const indexed = syntaxLayer(
+    ["a.ts", "b.mjs"].map((rel) => ({
+      rel,
+      abs: path.join(dir, rel),
+      text: lines.join("\n") + "\n",
+      document: create(DocumentSchema, { relativePath: rel, occurrences }),
+    })),
+  );
+  assert.deepEqual(indexed.entry, { status: "ok" });
+  assert.deepEqual(indexed.rows, [{ row: "imports", file: "b.mjs", sites: ranges.slice(0, 4) }]);
 });
 
 test("short-circuit expressions keep the parser tree and put the right operand in an arm", (t) => {

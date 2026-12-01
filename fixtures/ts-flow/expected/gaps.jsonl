@@ -1,4 +1,5 @@
 {"gap":"missing-layer","layer":"calls","src":"adapter:typescript/calls"}
+{"gap":"open-call","file":"src/__tests__/imports.cjs","range":[0,35,0,42],"src":"adapter:typescript/syntax"}
 {"gap":"open-call","file":"src/flow.ts","range":[72,57,72,68],"src":"adapter:typescript/syntax"}
 {"gap":"open-call","file":"src/flow.ts","range":[73,11,73,15],"src":"adapter:typescript/syntax"}
 {"gap":"open-call","file":"src/flow.ts","range":[84,11,84,16],"src":"adapter:typescript/syntax"}

@@ -43,6 +43,12 @@ launcher, `bin/gosanja-adapter-typescript`, where the engine finds adapters.
 `docs/adapters/typescript.md` says what it does to a project, what it reports and what it
 cannot see; Svelte, Vue and Astro components are not indexed.
 
+- **Import roles.** The syntax layer marks indexed names in static imports and named
+  re-exports, including TypeScript `import = require(…)` and JavaScript object destructuring
+  from CommonJS `require(…)`. The engine adds the `import` role at those sites.
+- **Test files.** The build layer marks indexed files with `.test` or `.spec` suffixes
+  before a TypeScript or JavaScript extension, and files under `__tests__/`. Entities inherit
+  the mark from their file. Runner configuration is outside this rule.
 - **Fixtures.** `fixtures/ts-flow` is new, with its snapshot. `fixtures/regenerate.sh` makes
   the TypeScript indexes with the adapter's pinned scip-typescript, so `SCIP_TYPESCRIPT` is
   gone; `ts-basic`'s index is unchanged.

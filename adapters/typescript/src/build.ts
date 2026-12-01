@@ -1,6 +1,6 @@
 // The build layer: each tsconfig project of the configuration graph is a target, and each
-// published document lists the projects whose configured files include it. A
-// tsconfig names no test target and no build constraint, so the layer states neither.
+// published document lists the projects whose configured files include it. Test file marks
+// come from the default runner paths.
 
 import type { Admitted } from "./base.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "./contract.ts";
@@ -17,10 +17,12 @@ export interface TargetRow {
 export interface FileRow {
   row: "file";
   file: string;
-  targets: string[];
+  targets?: string[];
+  test?: "file";
 }
 
 const MAX_KEY_BYTES = 1024;
+const TEST_FILE = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 /** A target key: `tsconfig:` and the config's path, with `%`, whitespace, control characters
  * and the byte order mark escaped as `%XX` per UTF-8 byte (spec/adapter-contract.md, build). */
@@ -67,11 +69,17 @@ export function buildLayer(
   const skipped: Skipped[] = [];
   for (const document of [...documents].sort((a, b) => compareBytes(a.rel, b.rel))) {
     const keys = members.get(document.rel);
+    const test = TEST_FILE.test(document.rel) ? "file" : undefined;
     if (keys === undefined) {
       skipped.push({ file: document.rel, code: "target-unknown" });
-      continue;
     }
-    rows.push({ row: "file", file: document.rel, targets: [...keys].sort(compareBytes) });
+    if (keys === undefined && test === undefined) continue;
+    rows.push({
+      row: "file",
+      file: document.rel,
+      ...(keys !== undefined ? { targets: [...keys].sort(compareBytes) } : {}),
+      ...(test !== undefined ? { test } : {}),
+    });
   }
   return { entry: ok(skipped), rows };
 }

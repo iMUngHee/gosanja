@@ -6,7 +6,10 @@ The project has two tsconfig projects. The root `tsconfig.json` includes `src` w
 `packages/lib/package.json` names `ts-flow-lib` 0.2.0, so the definitions of both projects
 and the references between them use one identity per package. `src` holds TypeScript
 (`shapes.ts`, `flow.ts`), TSX (`view.tsx`), JavaScript (`legacy.js`), JSX (`widget.jsx`)
-and a Svelte component (`Badge.svelte`). `extra/only-imported.ts` lies outside both
+and a Svelte component (`Badge.svelte`). The import cases also use an ECMAScript test
+module (`imports.test.ts`), a CommonJS TypeScript test module (`require.spec.cts`), and a
+CommonJS JavaScript test and its dependency (`__tests__/imports.cjs`, `commonjs.cjs`).
+`extra/only-imported.ts` lies outside both
 `include` lists and is reached only through an import from `flow.ts`.
 
 Every position below was counted from the source text, not read from an index. Lines are
@@ -20,14 +23,33 @@ columns count UTF-8 bytes, which is what a snapshot holds. The two differ only o
 | File | Fact |
 | --- | --- |
 | `src/shapes.ts`, `src/flow.ts`, `src/view.tsx`, `src/widget.jsx`, `src/legacy.js` | Configured by the root project only. Each is a document. |
+| `src/imports.test.ts`, `src/require.spec.cts`, `src/__tests__/imports.cjs` | Configured by the root project only. Their files and definitions have `test: "file"`. |
+| `src/commonjs.cjs` | Configured by the root project only. Its file and definitions have no test mark, although the fixture's test imports it. |
 | `packages/lib/src/index.ts` | Configured by `packages/lib/tsconfig.json` only. It is a document. |
 | `src/Badge.svelte` | Configured by the root project through its `.svelte` extension. It is not a TypeScript or JavaScript source, so it is absent from `files.jsonl`. |
 | `extra/only-imported.ts` | Configured by neither project. It has no document and is absent from `files.jsonl`. The symbol of `onlyImported` has no definition, and the reference at `flow.ts [47,13,25]` reaches it as an external. |
 
 Build targets are the two configs, keyed `tsconfig:tsconfig.json` and
 `tsconfig:packages/lib/tsconfig.json`, each of kind `project` and named by its path. The
-five `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
+nine `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
 lists `tsconfig:packages/lib/tsconfig.json` alone.
+
+## Import references
+
+| File and range | Names carrying the `import` role |
+| --- | --- |
+| `imports.test.ts [0,7,16]` and `[0,20,25]` | default `makePlain` and named `Gauge` |
+| `imports.test.ts [0,27,34]` and `[0,38,43]` | both `counter` and its alias `ticks` |
+| `imports.test.ts [0,50,55]` and `[2,14,19]` | inline type `Plain` and separate type-only `Shape` |
+| `imports.test.ts [1,12,18]` and `[4,12,21]` | namespace import `shapes` and namespace re-export `allShapes` |
+| `imports.test.ts [3,9,14]`, `[3,16,23]` and `[3,27,32]` | named re-exports `Gauge`, `counter` and its alias `count` |
+| `require.spec.cts [0,7,13]` | `shapes` in TypeScript's `import = require` |
+| `__tests__/imports.cjs [0,8,14]` and `[0,16,22]` | both written property names `amount` |
+
+The ordinary re-export of the local alias on line 6, the uses on lines 9 and 10, and the
+module strings, including the bare star re-export and the dynamic import, remain plain
+references. In the CommonJS destructuring the local alias `copied` is a definition site;
+its use on line 2 remains a plain reference to the imported property.
 
 ## Positions after an astral character
 
@@ -202,6 +224,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |
 | `widget.jsx [3,10,15]`, `[3,27,32]` | the `Panel` tags | `Widget` | references to `Panel` in `view.tsx`, no call node |
 | `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
+| `__tests__/imports.cjs [0,35,42]` | `require("../commonjs.cjs")` | the module `imports.cjs` | `open-call` gap at the callee, which has no indexed reference |
 
 The function `ns` and the namespace `ns` are two definitions with two symbols, which is why
 the index has two references on the one callee token at `[73,11,13]`. `tally`'s three sites

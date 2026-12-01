@@ -1,5 +1,5 @@
 // The syntax layer: one row per declaration the base defines at a unique site, with its body,
-// written facts and control-flow outline, from TypeScript's parser alone
+// written facts, control-flow outline and import tokens
 // (docs/adapters/typescript.md, "What the syntax layer reports").
 
 import * as path from "node:path";
@@ -7,6 +7,7 @@ import ts from "typescript";
 import type { Admitted } from "../base.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "../contract.ts";
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
+import { importSites } from "./imports.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
 
@@ -24,6 +25,12 @@ export interface Row {
   outline?: OutlineNode[];
 }
 
+interface ImportRow {
+  row: "imports";
+  file: string;
+  sites: Range[];
+}
+
 const KINDS: Record<string, ts.ScriptKind> = {
   ".ts": ts.ScriptKind.TS,
   ".mts": ts.ScriptKind.TS,
@@ -38,10 +45,11 @@ const KINDS: Record<string, ts.ScriptKind> = {
 /** The rows of the admitted documents and the layer's entry. */
 export function syntaxLayer(documents: Admitted[]): {
   entry: Entry;
-  rows: Row[];
+  rows: (Row | ImportRow)[];
   problem?: string;
 } {
   const rows: Row[] = [];
+  const imports: ImportRow[] = [];
   const skipped: Skipped[] = [];
   const indexed = documents.map((admitted) => ({
     admitted,
@@ -52,11 +60,14 @@ export function syntaxLayer(documents: Admitted[]): {
     const kind = KINDS[path.extname(admitted.rel)];
     if (kind === undefined) continue;
     const sf = ts.createSourceFile(admitted.abs, admitted.text, ts.ScriptTarget.Latest, true, kind);
-    if (parseFails(sf)) {
+    const program = syntaxProgram(sf);
+    if (program.getSyntacticDiagnostics(sf).length > 0) {
       skipped.push({ file: admitted.rel, code: "parse-failed" });
       continue;
     }
     rows.push(...fileRows(admitted.rel, sf, { index, defined }, skipped));
+    const sites = importSites(sf, index, program);
+    if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
   }
   rows.sort(
     (a, b) =>
@@ -70,12 +81,13 @@ export function syntaxLayer(documents: Admitted[]): {
       return { entry: failed("adapter-invariant"), rows: [], problem };
     }
   }
-  return { entry: ok(skipped), rows };
+  imports.sort((a, b) => compareBytes(a.file, b.file));
+  return { entry: ok(skipped), rows: [...rows, ...imports] };
 }
 
-// parseFails asks the public API for the file's syntactic diagnostics: a program of this one
-// file, which resolves nothing and loads no library.
-function parseFails(sf: ts.SourceFile): boolean {
+// The one-file program resolves nothing and loads no library. It supplies syntactic diagnostics
+// and can tell when a local declaration shadows the CommonJS require name.
+function syntaxProgram(sf: ts.SourceFile): ts.Program {
   const options: ts.CompilerOptions = {
     noLib: true,
     noResolve: true,
@@ -87,8 +99,7 @@ function parseFails(sf: ts.SourceFile): boolean {
   host.getSourceFile = (name) => (name === sf.fileName ? sf : undefined);
   host.fileExists = (name) => name === sf.fileName;
   host.readFile = (name) => (name === sf.fileName ? sf.text : undefined);
-  const program = ts.createProgram({ rootNames: [sf.fileName], options, host });
-  return program.getSyntacticDiagnostics(sf).length > 0;
+  return ts.createProgram({ rootNames: [sf.fileName], options, host });
 }
 
 function fileRows(

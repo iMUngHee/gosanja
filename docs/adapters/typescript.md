@@ -205,13 +205,19 @@ Other readings of the index:
 
 One target per tsconfig project of the graph, with the key `tsconfig:` and the config's path
 from the root, the kind `project` and the config's path as its name. Each published document
-lists the projects whose configured files include it. A tsconfig names no test project, so no
-target or file is marked as test code, and a TypeScript file has no build constraint. A
-tsconfig elsewhere in the tree that the root's graph does not reach is not a target of the
-scope.
+lists the projects whose configured files include it. A tsconfig elsewhere in the tree that
+the root's graph does not reach is outside the scope. The adapter reports file-level test
+marks and leaves target-level test marks and build constraints unset.
 
-A published document that no project's configured files name has no file row and is a
-`skipped-file` gap with the code `target-unknown`; scip-typescript indexes only configured
+An indexed file matching `**/*.{test,spec}.?(c|m)[jt]s?(x)` or under a `__tests__/`
+directory gets `test: "file"`. These are path conventions drawn from Vitest and Jest.
+Matching Playwright and Cypress specs get the same mark, and definitions inherit the mark
+from their file. The adapter reads no runner configuration and runs no project code. A
+custom test path can be missed, and a runner can exclude a path the adapter marks.
+In-source tests (`import.meta.vitest`) and test-only helpers get no mark of their own.
+
+A published document that no project's configured files name keeps any test mark and is a
+`skipped-file` gap with the code `target-unknown`. scip-typescript indexes only configured
 files, so this happens only when the two spell a path differently. A target key longer than
 1,024 bytes fails the build layer with `target-key-invalid`, and the base and syntax layers
 stand. When the base layer fails, the build layer fails with `base-failed`.
@@ -243,6 +249,15 @@ written:
   variable's `const`, `let`, `var`, `using` or `await using`, and `*` for a generator.
 - `attributes`: decorators written as a name or a dotted name, without their arguments:
   `@ns.memo(1)` gives `ns.memo`. A decorator of any other form gives nothing.
+
+The syntax layer also reports exact import name tokens for the engine to match against
+reference occurrences. This covers default, named, namespace and type-only imports, named
+re-exports with a module path (including `export * as ns`), and `import x = require("m")`.
+For a named alias the adapter checks both written names. In JavaScript, for object
+destructuring from a bare `require("m")` with a static string, it checks the property name
+(`b` in `{ b: c }`, `a` in `{ a }`) when the file declares no binding for the callee
+at that point. The engine adds the `import` role only where it can attribute the indexed
+reference. Type-only imports use the same role.
 
 Every function, method, constructor and accessor with a body has an outline, and so does the
 value of a variable, of a class property or of an enum member. A function's outline holds its
@@ -307,6 +322,11 @@ rather than have the engine discard it, so the base and build layers stand.
 
 Limits that leave no gap:
 
+- **Module paths and unresolved import names.** The module string in a static import,
+  side-effect import, re-export, `require("m")` or dynamic `import("m")` remains a plain
+  reference where indexed. Bare `export * from "m"` has no name token. A binding whose
+  token has no global indexed reference (including some CommonJS assignments and aliases)
+  has no `import` role.
 - **JavaScript without `allowJs`.** In a project that does not set `allowJs`, the `.js`,
   `.jsx`, `.mjs` and `.cjs` files its `include` matches are not selected: they are no documents
   and no gap, and a call from TypeScript into one is an `open-call` gap. A project that selects
