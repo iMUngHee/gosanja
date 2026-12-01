@@ -1014,7 +1014,11 @@ impl<'a> Graph<'a> {
             } else {
                 base_roles
             };
-            if tokens.renders.contains(&site) {
+            if tokens
+                .renders
+                .get(&site)
+                .is_some_and(|symbols| symbols.contains(&occ.symbol))
+            {
                 roles.push(RefRole::Render);
                 roles.sort_by_cached_key(crate::write::enum_name);
             }

@@ -8,13 +8,15 @@ change may break compatibility, and an entry here says so when it does.
 
 ### JSX component references
 
-The TypeScript adapter reports opening and self-closing JSX component names. A matching
-reference carries the `render` role, so readers can identify the component an element
-renders. The closing tag retains its ordinary reference. Intrinsic elements and fragment
+The TypeScript adapter reports the name range and exact indexed value symbol for opening
+and self-closing JSX component tags. The value reference carries the `render` role,
+including references to classes. Type-only references at the same range and closing
+tag references retain their ordinary roles. Intrinsic elements and fragment
 delimiters add no render evidence. Hand-written runtime calls keep their ordinary evidence.
 The role is available in snapshot 0.8 and diff 0.7. Adapter contract 0.7 accepts optional
-`renders` rows. Rust consumers can handle the new `RefRole::Render` and
-`SyntaxLine::Renders` variants in exhaustive matches.
+`renders` rows whose sites contain `range` and `symbol`. Rust consumers can handle the new
+`RefRole::Render` and `SyntaxLine::Renders` variants in exhaustive matches and use
+`RenderSite` when constructing those rows.
 
 ### Local calls in TypeScript outlines
 

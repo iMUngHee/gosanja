@@ -12,6 +12,7 @@ fn token_renders_join_exact_attributed_base_references() {
     use RefRole::{Import, Read, Render};
 
     const TARGET: &str = "s cargo p 1 Card().";
+    const CLASS: &str = "s cargo p 1 Class#";
     let read = SymbolRole::ReadAccess as i32;
     let source = token_src();
     let document = doc(
@@ -22,6 +23,8 @@ fn token_renders_join_exact_attributed_base_references() {
             occ(TARGET, read, &[1, 1, 2], &[]),
             occ(TARGET, read, &[1, 3, 4], &[]),
             occ(TARGET, read, &[1, 5, 6], &[]),
+            occ("s cargo p 1 Card#", read, &[1, 5, 6], &[]),
+            occ(CLASS, read, &[1, 5, 6], &[]),
             occ(TARGET, read, &[1, 7, 9], &[]),
             occ("s cargo p 1 other().", DEF, &[1, 9, 10], &[]),
             occ("local 1", REF, &[1, 10, 11], &[]),
@@ -29,8 +32,19 @@ fn token_renders_join_exact_attributed_base_references() {
         ],
     );
     let imports = json!({"row":"imports","file":"x.rs","sites":[[1,3,1,4]]});
-    let renders = json!({"row":"renders","file":"x.rs","sites":[[1,3,1,4],[1,5,1,6],
-        [1,7,1,8],[1,9,1,10],[1,10,1,11],[3,0,3,1],[4,2,4,3]]});
+    let mut sites: Vec<_> = [
+        [1, 3, 1, 4],
+        [1, 5, 1, 6],
+        [1, 7, 1, 8],
+        [1, 9, 1, 10],
+        [1, 10, 1, 11],
+        [3, 0, 3, 1],
+        [4, 2, 4, 3],
+    ]
+    .map(|range| json!({"range":range,"symbol":TARGET}))
+    .into();
+    sites.insert(2, json!({"range":[1,5,1,6],"symbol":CLASS}));
+    let renders = json!({"row":"renders","file":"x.rs","sites":sites});
     let snapshot = token_snapshot(
         &source,
         vec![document],
@@ -38,7 +52,19 @@ fn token_renders_join_exact_attributed_base_references() {
         "base,syntax",
         &[],
     );
-    assert_eq!(snapshot.relations.len(), 3, "{:?}", snapshot.relations);
+    assert_eq!(snapshot.relations.len(), 5, "{:?}", snapshot.relations);
+    let type_ref = snapshot
+        .relations
+        .iter()
+        .find(|r| r.to == "cargo:p:Card#")
+        .unwrap();
+    assert_eq!(type_ref.roles.as_deref(), Some([Read].as_slice()));
+    let class_ref = snapshot
+        .relations
+        .iter()
+        .find(|r| r.to == "cargo:p:Class#")
+        .unwrap();
+    assert_eq!(class_ref.roles.as_deref(), Some([Read, Render].as_slice()));
     let site = |start, end| Site::new("x.rs", Range::new(1, start, 1, end));
     let expected = [
         (vec![Read], vec![site(1, 2), site(7, 9)], None),
@@ -53,7 +79,7 @@ fn token_renders_join_exact_attributed_base_references() {
         let row = snapshot
             .relations
             .iter()
-            .find(|row| row.roles.as_ref() == Some(&roles))
+            .find(|row| row.to == "cargo:p:Card()." && row.roles.as_ref() == Some(&roles))
             .unwrap();
         assert_eq!(row.sites, Some(sites));
         assert_eq!(row.syntax_import_sites, marks);
@@ -80,10 +106,15 @@ fn fabricated_render_tokens_cannot_add_a_reference() {
         ],
     );
     let row = |sites: Value| json!({"row":"renders","file":"x.rs","sites":sites});
+    let site = |range: [u32; 4]| json!({"range":range,"symbol":TARGET});
+    let matched = site([1, 3, 1, 4]);
+    let mut extended = matched.clone();
+    extended["later_field"] = json!(true);
+    let wrong = json!({"range":[1,3,1,4],"symbol":"s cargo p 1 Card#"});
     let unmatched = token_snapshot(
         &source,
         vec![document.clone()],
-        &[row(json!([[1, 9, 1, 10]]))],
+        &[row(json!([wrong, site([1, 9, 1, 10])]))],
         "base,syntax",
         &[],
     );
@@ -92,18 +123,31 @@ fn fabricated_render_tokens_cannot_add_a_reference() {
     let outside = token_snapshot(
         &source,
         vec![document.clone()],
-        &[row(json!([[1, 3, 1, 4], [20, 1, 20, 2]]))],
+        &[row(json!([matched, site([20, 1, 20, 2])]))],
         "base,syntax",
         &[],
     );
     assert_eq!(outside.scope.layers.syntax, TokenLayerState::Present);
     assert_eq!(outside.relations, ordinary.relations);
-    let position = outside.gaps.iter().find(|gap| gap.gap == GapKind::PositionOutOfRange).unwrap();
+    let position = outside
+        .gaps
+        .iter()
+        .find(|gap| gap.gap == GapKind::PositionOutOfRange)
+        .unwrap();
     assert_eq!(position.count, Some(1));
     for invalid in [
-        vec![row(json!([[1, 3, 1, 3]]))],
-        vec![row(json!([[1, 4, 1, 3]]))],
-        vec![row(json!([[1, 3, 1, 4]])), row(json!([[1, 5, 1, 6]]))],
+        vec![row(json!([]))],
+        vec![row(json!([[1, 3, 1, 4]]))],
+        vec![row(json!([{"range":[1,3,1,4]}]))],
+        vec![row(json!([{"range":[1,3,1,4],"symbol":"local 1"}]))],
+        vec![row(json!([{"range":[1,3,1,4],"symbol":"invalid"}]))],
+        vec![row(json!([site([1, 3, 1, 3])]))],
+        vec![row(json!([site([1, 4, 1, 3])]))],
+        vec![row(json!([site([1, 3, 2, 4])]))],
+        vec![row(json!([matched, matched]))],
+        vec![row(json!([matched, extended]))],
+        vec![row(json!([site([1, 7, 1, 8]), matched]))],
+        vec![row(json!([matched])), row(json!([site([1, 5, 1, 6])]))],
     ] {
         let bad = token_snapshot(
             &source,

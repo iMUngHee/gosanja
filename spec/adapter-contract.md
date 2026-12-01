@@ -399,12 +399,13 @@ range has positive length and occupies one line. Coordinates precede any convers
 | `row` | Other fields | Shape |
 | --- | --- | --- |
 | `imports` | `file`, `sites` | Unique per normalized relative file path. `sites` is a nonempty list of distinct token ranges in ascending order. |
-| `renders` | `file`, `sites` | Same shape as `imports`, with its own row per file. Each site names the component in an opening or self-closing JSX tag. For a member tag, use its final name token. |
+| `renders` | `file`, `sites` | Unique per normalized relative file path. `sites` is a nonempty list of `{range, symbol}` pairs in ascending order by range then raw symbol, with no duplicate pair. The range names the component in an opening or self-closing JSX tag. For a member tag, use its final name token. The symbol is the exact global SCIP symbol of the value reference. |
 | `impl` | `file`, `extent`, `members`, `self_type?`, `trait_type?` | Unique per (`file`, `extent`). The extent runs from the impl keyword through the closing delimiter. `members` lists the exact name tokens of directly declared members, with at least one token, sorted and unique. At least one of the two optional header tokens is present. |
 
 Closing tags, intrinsic names, fragment delimiters and written runtime calls supply no
-render tokens. A valid render token without an exact attributed base reference supplies
-no role, site or gap.
+render tokens. The engine matches a render site to an attributed non-definition base
+reference by file, range and raw symbol. A valid site without that match supplies no
+role, site or gap. A type-only target at the same range retains its ordinary evidence.
 
 All impl token ranges lie within the extent. Member ranges are strictly inside it. Header
 tokens end before the first member starts and, when both are present, are disjoint.

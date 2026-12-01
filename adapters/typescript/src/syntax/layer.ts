@@ -12,7 +12,7 @@ import { importSites } from "./imports.ts";
 import { localCallTargets } from "./local-calls.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
-import { renderSites } from "./renders.ts";
+import { renderSites, type RenderSite, type RenderValues } from "./renders.ts";
 
 /** The deepest outline level written, the Go adapter's limit, well below the 128 levels of
  * nesting the engine's JSON reader accepts in a row. A node at this level that holds more is
@@ -29,9 +29,15 @@ export interface Row {
 }
 
 interface ReferenceTokenRow {
-  row: "imports" | "renders";
+  row: "imports";
   file: string;
   sites: Range[];
+}
+
+interface RenderRow {
+  row: "renders";
+  file: string;
+  sites: RenderSite[];
 }
 
 const KINDS: Record<string, ts.ScriptKind> = {
@@ -46,15 +52,18 @@ const KINDS: Record<string, ts.ScriptKind> = {
 };
 
 /** The rows of the admitted documents and the layer's entry. */
-export function syntaxLayer(documents: Admitted[]): {
+export function syntaxLayer(
+  documents: Admitted[],
+  renderValues: RenderValues = new Map(),
+): {
   entry: Entry;
-  rows: (Row | IdentityFact | ReferenceTokenRow)[];
+  rows: (Row | IdentityFact | ReferenceTokenRow | RenderRow)[];
   problem?: string;
 } {
   const rows: Row[] = [];
   const identities: IdentityFact[] = [];
   const imports: ReferenceTokenRow[] = [];
-  const renders: ReferenceTokenRow[] = [];
+  const renders: RenderRow[] = [];
   const skipped: Skipped[] = [];
   const indexed = documents.map((admitted) => ({
     admitted,
@@ -80,7 +89,7 @@ export function syntaxLayer(documents: Admitted[]): {
     identities.push(...identityFacts(admitted.rel, sf, index));
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
-    const rendered = renderSites(sf, index);
+    const rendered = renderSites(renderValues.get(admitted.rel) ?? [], index);
     if (rendered.length > 0) renders.push({ row: "renders", file: admitted.rel, sites: rendered });
   }
   const byAnchor = (a: Row | IdentityFact, b: Row | IdentityFact) =>
@@ -95,7 +104,7 @@ export function syntaxLayer(documents: Admitted[]): {
       return { entry: failed("adapter-invariant"), rows: [], problem };
     }
   }
-  const byFile = (a: ReferenceTokenRow, b: ReferenceTokenRow) => compareBytes(a.file, b.file);
+  const byFile = (a: { file: string }, b: { file: string }) => compareBytes(a.file, b.file);
   imports.sort(byFile);
   renders.sort(byFile);
   return { entry: ok(skipped), rows: [...rows, ...identities, ...imports, ...renders] };

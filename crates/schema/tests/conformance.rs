@@ -189,7 +189,11 @@ fn token_wire_and_relation_forms_pass_their_schemas() {
 
     let schemas = Schemas::load();
     let import = json!({"row":"imports","file":"src/lib.rs","sites":[[4,8,4,13]]});
-    let render = json!({"row":"renders","file":"src/view.tsx","sites":[[4,8,4,13]]});
+    let render = json!({
+        "row":"renders","file":"src/view.tsx","sites":[
+            {"range":[4,8,4,13],"symbol":"scip-typescript npm demo 1.0.0 src/`view.tsx`/Panel()."}
+        ]
+    });
     let impl_row = json!({
         "row":"impl","file":"src/lib.rs","extent":[8,0,10,1],
         "members":[[9,7,9,10]],"self_type":[8,5,8,11]
@@ -211,6 +215,9 @@ fn token_wire_and_relation_forms_pass_their_schemas() {
         json!({"row":"imports","file":"src/lib.rs","sites":[[4,8,4,13],[4,8,4,13]]}),
         json!({"row":"imports","file":"../lib.rs","sites":[[4,8,4,13]]}),
         json!({"row":"renders","file":"src/view.tsx","sites":[]}),
+        json!({"row":"renders","file":"src/view.tsx","sites":[[4,8,4,13]]}),
+        json!({"row":"renders","file":"src/view.tsx","sites":[{"range":[4,8,4,13]}]}),
+        json!({"row":"renders","file":"src/view.tsx","sites":[{"range":[4,8,4,13],"symbol":""}]}),
         json!({"row":"impl","file":"src/lib.rs","extent":[8,0,10,1],"members":[[9,7,9,10]]}),
         json!({"row":"impl","file":"src/lib.rs","extent":[8,0,10,1],"members":[],"self_type":[8,5,8,11]}),
         json!({"row":"unknown","anchor":{"file":"src/lib.rs","line":0,"col":0}}),

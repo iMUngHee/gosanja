@@ -262,10 +262,14 @@ destructuring from a bare `require("m")` with a static string, it checks the pro
 at that point. The engine adds the `import` role only where it can attribute the indexed
 reference. Type-only imports use the same role.
 
-A `renders` row carries exact indexed names of JSX components in opening and self-closing
-tags. `<Group.Card>` supplies the token for `Card`, and `<Card<T>>` supplies the token for
-`Card`. The adapter leaves closing tags, fragment delimiters, namespaced tags and
-intrinsic names such as `div` and `foo-bar` to ordinary base evidence. This also applies
+A `renders` row carries each opening or self-closing JSX component name's range and exact
+indexed value symbol. The pinned indexer's TypeScript checker identifies the value
+declaration in its compiler program. A function or constant sharing its name with a type
+gets the render evidence, and a class gets it through its class symbol. Type-only references
+retain their ordinary evidence. `<Group.Card>` supplies the token for `Card`, and
+`<Card<T>>` supplies the token for `Card`. The adapter leaves closing tags, fragment
+delimiters, namespaced tags and intrinsic names such as `div` and `foo-bar` to ordinary
+base evidence. This also applies
 to JSX in indexed JavaScript files. Written calls such as `React.createElement(Card)`
 and `jsx(Card)` keep their normal call and reference evidence.
 

@@ -1,25 +1,23 @@
-// JSX component name tokens corroborated by the base index.
+// Join the indexer's value observations to the references in each admitted document.
 
-import ts from "typescript";
-import { compareRange, type IndexedDocument, nodeRange, type Range } from "./positions.ts";
+import { compareBytes } from "../contract.ts";
+import { compareRange, type IndexedDocument, type Range } from "./positions.ts";
 
-export function renderSites(sf: ts.SourceFile, index: IndexedDocument): Range[] {
-  const sites: Range[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName;
-      const name = ts.isPropertyAccessExpression(tag)
-        ? tag.name
-        : ts.isIdentifier(tag) && !/^[a-z]|-/.test(tag.text)
-          ? tag
-          : undefined;
-      if (name !== undefined) {
-        const range = nodeRange(sf, name);
-        if (index.referencesAt(range).size > 0) sites.push(range);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return sites.sort(compareRange);
+export interface RenderSite {
+  range: Range;
+  symbol: string;
+}
+
+export type RenderValues = ReadonlyMap<string, RenderSite[]>;
+
+const compareSite = (a: RenderSite, b: RenderSite) =>
+  compareRange(a.range, b.range) || compareBytes(a.symbol, b.symbol);
+
+export function renderSites(sites: RenderSite[], index: IndexedDocument): RenderSite[] {
+  const matched = sites.filter(({ range, symbol }) => index.referencesAt(range).has(symbol));
+  matched.sort(compareSite);
+  return matched.filter((site, i) => {
+    const previous = matched[i - 1];
+    return previous === undefined || compareSite(previous, site) !== 0;
+  });
 }

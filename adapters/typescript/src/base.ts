@@ -14,6 +14,7 @@ import { hasControl, inside, wellFormed } from "./paths.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
 import { type Field, readStream, writeStream } from "./scip.ts";
 import { readSource } from "./source.ts";
+import type { RenderValues } from "./syntax/renders.ts";
 
 export const INDEXER_NAME = "scip-typescript";
 export const INDEXER_VERSION = "0.6.2";
@@ -32,6 +33,7 @@ export interface BaseInput {
   out: string;
   /** The indexer's entry script, run with this Node. */
   indexer: string;
+  collectRenderValues?: boolean;
 }
 
 /** A document the base layer publishes, with the text its positions count in. */
@@ -47,6 +49,7 @@ export interface BaseOutcome {
   tools: Tool[];
   documents: Admitted[];
   projects: Project[];
+  renderValues?: RenderValues;
 }
 
 const failure = (code: string, tools: Tool[] = []): BaseOutcome => ({
@@ -67,9 +70,16 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
   const work = path.join(out, "work");
   const staged = path.join(work, "index.scip");
   try {
+    const renderOutput = path.join(work, "render-values.json");
+    const env = childEnvironment(work);
+    const nodeArgs = input.collectRenderValues
+      ? ["--import", new URL("./syntax/render-observer.ts", import.meta.url).href]
+      : [];
+    if (input.collectRenderValues) env.GOSANJA_RENDER_VALUES = renderOutput;
     const child = spawnSync(
       process.execPath,
       [
+        ...nodeArgs,
         input.indexer,
         "index",
         "--no-progress-bar",
@@ -80,7 +90,7 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       ],
       {
         cwd: root,
-        env: childEnvironment(work),
+        env,
         stdio: ["ignore", "inherit", "inherit"],
         shell: false,
       },
@@ -132,11 +142,21 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       stream.fields.flatMap((field) => (field.document ? [field.document.relativePath] : [])),
     );
     const skipped = [...admission.skipped, ...omissions(root, graph.projects, emitted)];
+    let renderValues: RenderValues | undefined;
+    if (input.collectRenderValues) {
+      try {
+        // The pinned Node child writes this file from the adapter's own preload.
+        renderValues = new Map(JSON.parse(fs.readFileSync(renderOutput, "utf8")));
+      } catch (error) {
+        log(`gosanja-adapter-typescript: render values could not be read: ${String(error)}`);
+      }
+    }
     return {
       entry: ok(skipped, graph.diagnostics),
       tools,
       documents: admission.kept,
       projects: graph.projects,
+      ...(renderValues === undefined ? {} : { renderValues }),
     };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

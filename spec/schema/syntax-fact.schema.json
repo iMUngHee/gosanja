@@ -17,10 +17,29 @@
       "type": "object",
       "properties": {
         "row": {"enum": ["imports", "renders"]},
-        "file": {"$ref": "file.schema.json#/$defs/path"},
-        "sites": {"$ref": "#/$defs/ranges"}
+        "file": {"$ref": "file.schema.json#/$defs/path"}
       },
-      "required": ["row", "file", "sites"]
+      "required": ["row", "file", "sites"],
+      "if": {"properties": {"row": {"const": "renders"}}},
+      "then": {
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {"$ref": "#/$defs/render-site"},
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        }
+      },
+      "else": {"properties": {"sites": {"$ref": "#/$defs/ranges"}}}
+    },
+    "render-site": {
+      "type": "object",
+      "properties": {
+        "range": {"$ref": "file.schema.json#/$defs/range"},
+        "symbol": {"type": "string", "minLength": 1}
+      },
+      "required": ["range", "symbol"]
     },
     "impl": {
       "type": "object",

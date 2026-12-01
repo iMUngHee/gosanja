@@ -363,8 +363,9 @@ where syntax supplied that role. Each such site is a nonempty single-line range.
 Base import evidence at the same file, range, target and otherwise identical roles
 preserves both the native import and any corresponding ordinary base occurrence.
 
-The syntax layer supplies `render` when an attributed non-definition occurrence exactly
-matches a written opening or self-closing JSX component name. The reference still has
+The syntax layer supplies `render` when an attributed non-definition occurrence matches
+the file, range and raw value symbol of a written opening or self-closing JSX component
+name. A type-only reference at that range retains its ordinary roles. The reference still has
 `core:reference-in-body` provenance. Its existing roles are preserved and every site on a
 render row is a nonempty single-line component name. A closing tag may have a base
 reference of its own without carrying the `render` role.

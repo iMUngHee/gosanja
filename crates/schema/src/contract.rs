@@ -311,8 +311,17 @@ pub struct RenderFact {
     pub row: String,
     /// Source file.
     pub file: String,
-    /// Exact opening tag-name ranges.
-    pub sites: Vec<Range>,
+    /// Exact opening tag-name ranges and their selected value symbols.
+    pub sites: Vec<RenderSite>,
+}
+
+/// An opening tag token and the raw SCIP symbol of its value reference.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RenderSite {
+    /// Exact tag-name range in the manifest's position unit.
+    pub range: Range,
+    /// Global SCIP symbol to match at that range.
+    pub symbol: String,
 }
 
 /// Written tokens from one implementation block.

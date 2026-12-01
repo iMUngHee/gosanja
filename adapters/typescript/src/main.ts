@@ -145,14 +145,19 @@ function index(args: string[], deps: Dependencies): void {
   const options = parse(args);
   const { root, out } = locations(options, deps.cwd);
   const log = (line: string): void => deps.stderr(`${line}\n`);
-  const base = runBase({ root, out, indexer: deps.indexer }, log);
+  const base = runBase(
+    { root, out, indexer: deps.indexer, collectRenderValues: options.layers.has(SYNTAX) },
+    log,
+  );
   const result: Result = { contract: CONTRACT, layers: { [BASE]: base.entry } };
   const baseOk = base.entry.status === "ok";
   if (options.layers.has(SYNTAX)) {
     if (!baseOk) {
       result.layers[SYNTAX] = failed("base-failed");
+    } else if (base.renderValues === undefined) {
+      result.layers[SYNTAX] = failed("adapter-invariant");
     } else {
-      const syntax = syntaxLayer(base.documents);
+      const syntax = syntaxLayer(base.documents, base.renderValues);
       if (syntax.problem !== undefined) log(`gosanja-adapter-typescript: ${syntax.problem}`);
       result.layers[SYNTAX] = syntax.entry;
       if (syntax.entry.status === "ok") {

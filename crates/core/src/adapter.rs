@@ -208,7 +208,7 @@ pub fn read_syntax(
         SyntaxLine::Fact(fact) => crate::sidecar::valid_ranges(fact),
         SyntaxLine::Test(_) | SyntaxLine::Identity(_) => true,
         SyntaxLine::Imports(fact) => crate::token_sites::ordered_tokens(&fact.sites),
-        SyntaxLine::Renders(fact) => crate::token_sites::ordered_tokens(&fact.sites),
+        SyntaxLine::Renders(fact) => crate::token_sites::valid_render(&fact.sites),
         SyntaxLine::Impl(fact) => crate::token_sites::valid_impl(fact),
     })?;
     if !crate::token_sites::unique_rows(&lines) {

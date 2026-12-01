@@ -298,22 +298,38 @@ fn admit_tokens(
     };
     let reference_tokens = imports
         .iter()
-        .map(|fact| (&fact.file, &fact.sites, false))
-        .chain(renders.iter().map(|fact| (&fact.file, &fact.sites, true)));
-    for (file, ranges, render) in reference_tokens {
+        .map(|fact| (&fact.file, fact.sites.as_slice(), [].as_slice()))
+        .chain(
+            renders
+                .iter()
+                .map(|fact| (&fact.file, [].as_slice(), fact.sites.as_slice())),
+        );
+    for (file, import_sites, render_sites) in reference_tokens {
         if !admitted.contains(file.as_str()) {
             unknown.insert(file);
             continue;
         }
-        let sites = ranges
+        let sites = import_sites
             .iter()
-            .map(|&r| Some(Site::new(file, convert(r, file, column)?)))
+            .map(|&range| (range, None))
+            .chain(
+                render_sites
+                    .iter()
+                    .map(|site| (site.range, Some(&site.symbol))),
+            )
+            .map(|(range, symbol)| Some((Site::new(file, convert(range, file, column)?), symbol)))
             .collect::<Option<Vec<_>>>();
         if let Some(sites) = sites {
-            if render {
-                tokens.renders.extend(sites);
-            } else {
-                tokens.imports.extend(sites);
+            for (site, symbol) in sites {
+                if let Some(symbol) = symbol {
+                    tokens
+                        .renders
+                        .entry(site)
+                        .or_default()
+                        .insert(symbol.clone());
+                } else {
+                    tokens.imports.insert(site);
+                }
             }
         } else {
             *bad.entry(file.clone()).or_default() += 1;

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
@@ -19,9 +20,11 @@ import {
 import { identityFacts } from "../src/syntax/identities.ts";
 import { MAX_DEPTH, syntaxLayer } from "../src/syntax/layer.ts";
 import type { OutlineNode } from "../src/syntax/outline.ts";
-import { IndexedDocument } from "../src/syntax/positions.ts";
+import { IndexedDocument, type Range } from "../src/syntax/positions.ts";
+import type { RenderSite } from "../src/syntax/renders.ts";
 import {
   index,
+  PINNED_INDEXER,
   readJsonl,
   schemaErrors,
   scratch,
@@ -72,7 +75,7 @@ test("render rows carry open component tags in TSX, JSX and JavaScript", (t) => 
     }),
     "src/components.ts": [
       "export function Card<T>({ children }: { children?: T }) { return children; }",
-      "export const group = { Part: Card };",
+      "export const group = { part: Card };",
       'declare global { namespace JSX { interface IntrinsicElements { div: {}; "foo-bar": {}; "svg:path": {}; } } }',
       "",
     ].join("\n"),
@@ -83,7 +86,7 @@ test("render rows carry open component tags in TSX, JSX and JavaScript", (t) => 
       "  return <>",
       "    <Card<number> />",
       "    <Card>text</Card>",
-      "    <group.Part />",
+      "    <group.part />",
       "    <div /><foo-bar /><svg:path />",
       "  </>;",
       "}",
@@ -97,16 +100,23 @@ test("render rows carry open component tags in TSX, JSX and JavaScript", (t) => 
   const indexed = index(t, root, "base,syntax");
   assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
   const renders = rows(indexed.out).filter((row) => row.row === "renders");
+  const card = (range: Range) => ({
+    range,
+    symbol: "scip-typescript npm probe 1.0.0 src/`components.ts`/Card().",
+  });
   assert.deepEqual(renders, [
-    { row: "renders", file: "src/view-js.js", sites: [[1, 27, 1, 31]] },
-    { row: "renders", file: "src/view-jsx.jsx", sites: [[1, 27, 1, 31]] },
+    { row: "renders", file: "src/view-js.js", sites: [card([1, 27, 1, 31])] },
+    { row: "renders", file: "src/view-jsx.jsx", sites: [card([1, 27, 1, 31])] },
     {
       row: "renders",
       file: "src/view.tsx",
       sites: [
-        [4, 5, 4, 9],
-        [5, 5, 5, 9],
-        [6, 11, 6, 15],
+        card([4, 5, 4, 9]),
+        card([5, 5, 5, 9]),
+        {
+          range: [6, 11, 6, 15],
+          symbol: "scip-typescript npm probe 1.0.0 src/`components.ts`/part0:",
+        },
       ],
     },
   ]);
@@ -114,9 +124,124 @@ test("render rows carry open component tags in TSX, JSX and JavaScript", (t) => 
     assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), [], JSON.stringify(row));
 });
 
+test("render targets select the value declaration and retain classes", (t) => {
+  const root = project(t, {
+    "tsconfig.json":
+      '{"compilerOptions":{"jsx":"preserve","moduleResolution":"bundler","module":"esnext"},"include":["src"]}',
+    "src/components.ts": [
+      "export interface Twin { value: string }",
+      "export function Twin() { return null; }",
+      "export class Klass {}",
+      "export interface InterfaceOnly { value: string }",
+      "export type TypeOnly = { value: string };",
+      "export const Value = () => null;",
+    ].join("\n"),
+    "node_modules/react-probe/package.json":
+      '{"name":"react-probe","version":"2.0.0","types":"index.d.ts"}',
+    "node_modules/react-probe/index.d.ts": [
+      "export type PackageCard = { value: string };",
+      "export declare const PackageCard: () => null;",
+      "export declare class PackageClass {}",
+    ].join("\n"),
+    "src/view.tsx": [
+      'import { Twin, Klass, InterfaceOnly, TypeOnly, Value } from "./components.js";',
+      'import type { Klass as TypeClass } from "./components.js";',
+      'import type * as Types from "./components.js";',
+      'import { PackageCard, PackageClass } from "react-probe";',
+      "export const View = () => <><Twin/><Klass/><InterfaceOnly/><TypeOnly/><Value/><TypeClass/><Types.Klass/><PackageCard/><PackageClass/></>;",
+    ].join("\n"),
+  });
+  const indexed = index(t, root, "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const row = rows(indexed.out).find((row) => row.row === "renders");
+  const sites = row?.sites as RenderSite[];
+  assert.deepEqual(
+    sites.map(({ symbol }) => symbol),
+    [
+      "scip-typescript npm probe 1.0.0 src/`components.ts`/Twin().",
+      "scip-typescript npm probe 1.0.0 src/`components.ts`/Klass#",
+      "scip-typescript npm probe 1.0.0 src/`components.ts`/Value.",
+      "scip-typescript npm react-probe 2.0.0 `index.d.ts`/PackageCard.",
+      "scip-typescript npm react-probe 2.0.0 `index.d.ts`/PackageClass#",
+    ],
+  );
+  const base = index(t, root, "base");
+  assert.deepEqual(
+    fs.readFileSync(path.join(indexed.out, "index.scip")),
+    fs.readFileSync(path.join(base.out, "index.scip")),
+  );
+});
+
+test("render targets retain readable union members and callable aliases", (t) => {
+  const root = project(t, {
+    "tsconfig.json": '{"compilerOptions":{"jsx":"preserve","module":"node16"},"include":["src"]}',
+    "src/legacy.cts": "function Callable() { return null; }\nexport = Callable;",
+    "src/union.tsx": [
+      'import * as Callable from "./legacy.cjs";',
+      "type View = () => null;",
+      "class Second { get Card(): View { return () => null; } set Card(value: View) {} }",
+      "class First { set Card(value: View) {} get Card(): View { return () => null; } }",
+      "declare const group: Second | First;",
+      "declare const first: First;",
+      "export const Page = () => <><group.Card/><first.Card/><Callable/></>;",
+    ].join("\n"),
+  });
+  const indexed = index(t, root, "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.deepEqual(
+    rows(indexed.out).filter((row) => row.row === "renders"),
+    [
+      {
+        row: "renders",
+        file: "src/union.tsx",
+        sites: [
+          ...["First", "Second"].map((name) => ({
+            range: [6, 35, 6, 39],
+            symbol: `scip-typescript npm probe 1.0.0 src/\`union.tsx\`/${name}#\`<get>Card\`().`,
+          })),
+          {
+            range: [6, 48, 6, 52],
+            symbol: "scip-typescript npm probe 1.0.0 src/`union.tsx`/First#`<get>Card`().",
+          },
+          {
+            range: [6, 55, 6, 63],
+            symbol: "scip-typescript npm probe 1.0.0 src/`legacy.cts`/Callable().",
+          },
+        ],
+      },
+    ],
+  );
+});
+
+test("a render observation releases the indexer's symbol lookup after the tag", (t) => {
+  const root = project(t, {
+    "tsconfig.json": '{"compilerOptions":{"jsx":"preserve"},"include":["src"]}',
+    "src/view.tsx": "export function Card() { return null; }\nexport const View = () => <Card />;",
+  });
+  const indexer = path.join(scratch(t), "check-observer.mjs");
+  const moduleUrl = (file: string) => JSON.stringify(pathToFileURL(file).href);
+  fs.writeFileSync(
+    indexer,
+    `
+    import { FileIndexer } from ${moduleUrl(path.join(path.dirname(PINNED_INDEXER), "FileIndexer.js"))};
+    import { main } from ${moduleUrl(PINNED_INDEXER)};
+    const visit = FileIndexer.prototype.visitSymbolOccurrence;
+    FileIndexer.prototype.visitSymbolOccurrence = function (...args) {
+      visit.apply(this, args);
+      if (Object.hasOwn(this, "scipSymbol")) process.exitCode = 1;
+    };
+    main();
+  `,
+  );
+  const indexed = index(t, root, "base,syntax", indexer);
+  assert.equal(indexed.result.layers.base?.status, "ok", indexed.stderr);
+  assert.ok(rows(indexed.out).some((row) => row.row === "renders"));
+});
+
 test("render tokens require exact global non-definition occurrences", (t) => {
   const file = "view.tsx";
   const symbol = "scip-typescript npm probe 1.0.0 components/Card().";
+  const other = "scip-typescript npm probe 1.0.0 components/Other#";
   const occurrence = (range: number[], target = symbol, symbolRoles = 0) =>
     create(OccurrenceSchema, { range, symbol: target, symbolRoles });
   const root = scratch(t);
@@ -129,18 +254,17 @@ test("render tokens require exact global non-definition occurrences", (t) => {
         "<Def />",
         "<Local />",
         "<Good />",
-        "<div />",
-        "<Foo-bar />",
-        "<svg:path />",
+        "<WrongTarget />",
+        "<AlsoGood />",
       ].join(";\n"),
       occurrences: [
         occurrence([1, 1, 3]),
         occurrence([2, 1, 4], symbol, SymbolRole.Definition),
         occurrence([3, 1, 6], "local 1"),
         occurrence([4, 1, 5]),
-        occurrence([5, 1, 4]),
-        occurrence([6, 1, 8]),
-        occurrence([7, 1, 9]),
+        occurrence([5, 1, 12], other),
+        occurrence([6, 1, 9]),
+        occurrence([6, 1, 9], other),
       ],
     },
     { rel: "a.tsx", text: "<Other />", occurrences: [occurrence([0, 1, 6])] },
@@ -150,13 +274,37 @@ test("render tokens require exact global non-definition occurrences", (t) => {
     text,
     document: create(DocumentSchema, { relativePath: rel, occurrences }),
   }));
-  const output = syntaxLayer(documents);
+  const site = (range: Range, target = symbol): RenderSite => ({ range, symbol: target });
+  const output = syntaxLayer(
+    documents,
+    new Map([
+      [
+        file,
+        [
+          site([6, 1, 6, 9], other),
+          site([6, 1, 6, 9]),
+          site([4, 1, 4, 5]),
+          site([5, 1, 5, 12]),
+          site([4, 1, 4, 5]),
+          site([3, 1, 3, 6], "local 1"),
+          site([2, 1, 2, 4]),
+          site([1, 1, 1, 8]),
+          site([0, 1, 0, 5]),
+        ],
+      ],
+      ["a.tsx", [site([0, 1, 0, 6])]],
+    ]),
+  );
   assert.deepEqual(output.entry, { status: "ok" });
   assert.deepEqual(
     output.rows.filter((row) => "row" in row && row.row === "renders"),
     [
-      { row: "renders", file: "a.tsx", sites: [[0, 1, 0, 6]] },
-      { row: "renders", file, sites: [[4, 1, 4, 5]] },
+      { row: "renders", file: "a.tsx", sites: [site([0, 1, 0, 6])] },
+      {
+        row: "renders",
+        file,
+        sites: [site([4, 1, 4, 5]), site([6, 1, 6, 9]), site([6, 1, 6, 9], other)],
+      },
     ],
   );
 });

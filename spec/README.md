@@ -53,7 +53,7 @@ The current versions were classified this way:
 
 - **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range, a `call`
   can carry that range as its local `target`, and `syntax.jsonl` accepts tagged identity and
-  render rows (minor). The engine requires a 0.7 manifest and result.
+  render rows with exact value symbols (minor). The engine requires a 0.7 manifest and result.
 - **Snapshot schema 0.8.** A `closure` node can carry its binding's `name` range, a `call`
   in the same outline can record it as its local `target`, and a definition can carry
   `name_src` and `key_stability`. References can carry the `render` role (minor). An adapter

@@ -322,6 +322,20 @@ test("only the opening Panel references render the component", () => {
   }
 });
 
+test("a shared tag name renders the function and retains the interface reference", () => {
+  const file = "src/view.tsx";
+  const owner = at(file, "TwinView", 18);
+  const references = relations.filter((row) => row.rel === "ref" && row.from === owner);
+  const site = [file, 19, 10, 19, 14];
+  assert.deepEqual(
+    references.map(({ to, roles, sites }) => [to, roles, sites]),
+    [
+      [at(file, "Twin", 10), [], [site]],
+      [at(file, "Twin", 14), ["render"], [site]],
+    ],
+  );
+});
+
 test("the open-call gaps NOTE.md lists, and no other", () => {
   const open = gaps
     .filter((g) => g.gap === "open-call")

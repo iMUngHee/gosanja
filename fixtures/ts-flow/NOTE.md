@@ -117,6 +117,10 @@ whatever the file's first token is.
 | `index.ts [7,2,13]` | `Meter` constructor | | | |
 | `view.tsx [2,16,21]` | `Panel` | `export` | | |
 | `view.tsx [6,16,20]` | `View` | `export` | | |
+| `view.tsx [10,10,14]` | interface `Twin` | | | |
+| `view.tsx [11,2,7]` | `Twin.value` | | | |
+| `view.tsx [14,9,13]` | function `Twin` | | | |
+| `view.tsx [18,16,24]` | `TwinView` | `export` | | |
 | `widget.jsx [2,16,22]` | `Widget` | `export` | | |
 | `widget.jsx [6,9,14]` | `label` | | | |
 | `legacy.js [0,4,8]` | `seed` | | `var` | |
@@ -226,6 +230,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |
 | `view.tsx [7,10,15]`, `widget.jsx [3,10,15]` | opening `Panel` tags | `View`, `Widget` | references to `Panel` with the `render` role |
 | `view.tsx [7,33,38]`, `widget.jsx [3,27,32]` | closing `Panel` tags | `View`, `Widget` | ordinary references to `Panel` |
+| `view.tsx [19,10,14]` | self-closing `Twin` tag | `TwinView` | render reference to the function and ordinary reference to the interface |
 | `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
 | `__tests__/imports.cjs [0,35,42]` | `require("../commonjs.cjs")` | the module `imports.cjs` | `open-call` gap at the callee, which has no indexed reference |
 

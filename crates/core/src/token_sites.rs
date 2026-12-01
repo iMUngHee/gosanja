@@ -2,10 +2,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::{
-    contract::{ImplFact, SyntaxLine},
+    contract::{ImplFact, RenderSite, SyntaxLine},
     position::{Range, Site},
     snapshot::{EntityRow, GapKind, GapRow, Layer, Rel, RelationRow},
 };
+
+use crate::identity::{self, Parsed};
 
 pub(crate) fn is_token(range: Range) -> bool {
     let [sl, sc, el, ec] = range.0;
@@ -16,6 +18,14 @@ pub(crate) fn ordered_tokens(ranges: &[Range]) -> bool {
     !ranges.is_empty()
         && ranges.iter().copied().all(is_token)
         && ranges.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+pub(crate) fn valid_render(sites: &[RenderSite]) -> bool {
+    !sites.is_empty()
+        && sites.iter().all(|site| {
+            is_token(site.range) && matches!(identity::parse(&site.symbol), Ok(Parsed::Global(_)))
+        })
+        && sites.windows(2).all(|pair| pair[0] < pair[1])
 }
 
 pub(crate) fn valid_impl(fact: &ImplFact) -> bool {
@@ -53,7 +63,7 @@ pub(crate) fn unique_rows(lines: &[SyntaxLine]) -> bool {
 #[derive(Default)]
 pub(crate) struct Tokens {
     pub imports: BTreeSet<Site>,
-    pub renders: BTreeSet<Site>,
+    pub renders: BTreeMap<Site, BTreeSet<String>>,
     pub blocks: Vec<ImplFact>,
     pub provenance: String,
 }

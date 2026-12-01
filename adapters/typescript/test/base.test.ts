@@ -84,43 +84,72 @@ test("the indexer runs in the root with an environment of the adapter's own unde
   copyFixture("ts-basic", root);
   const recordDir = scratch(t);
   const record = path.join(recordDir, "record.json");
-  const indexed = index(
-    t,
-    root,
-    undefined,
-    stubIndexer(recordDir, { index: path.join(FIXTURES, "ts-basic", "index.scip"), record }),
-  );
-  assert.equal(base(indexed).status, "ok", indexed.stderr);
-  const seen = JSON.parse(fs.readFileSync(record, "utf8")) as {
-    argv: string[];
-    cwd: string;
-    env: Record<string, string>;
-  };
-  assert.equal(seen.cwd, root);
-  const work = path.join(indexed.out, "work");
-  assert.deepEqual(seen.argv, [
-    "index",
-    "--no-progress-bar",
-    "--max-file-byte-size",
-    "1mb",
-    "--output",
-    path.join(work, "index.scip"),
-  ]);
-  assert.deepEqual(seen.env, {
-    LANG: "C",
-    LC_ALL: "C",
-    TZ: "UTC",
-    HOME: path.join(work, "home"),
-    TMPDIR: path.join(work, "tmp"),
-    TMP: path.join(work, "tmp"),
-    TEMP: path.join(work, "tmp"),
-    XDG_CACHE_HOME: path.join(work, "cache"),
-    XDG_CONFIG_HOME: path.join(work, "config"),
-    XDG_DATA_HOME: path.join(work, "data"),
-    XDG_STATE_HOME: path.join(work, "state"),
-    XDG_RUNTIME_DIR: path.join(work, "runtime"),
+  const indexer = stubIndexer(recordDir, {
+    index: path.join(FIXTURES, "ts-basic", "index.scip"),
+    record,
   });
-  assert.equal(fs.existsSync(work), false, "the work directory is removed");
+  for (const layers of ["base", "base,syntax"]) {
+    const indexed = index(t, root, layers, indexer);
+    assert.equal(base(indexed).status, "ok", indexed.stderr);
+    assert.equal(indexed.stderr, "");
+    const seen = JSON.parse(fs.readFileSync(record, "utf8")) as {
+      argv: string[];
+      cwd: string;
+      env: Record<string, string>;
+    };
+    assert.equal(seen.cwd, root);
+    const work = path.join(indexed.out, "work");
+    assert.deepEqual(seen.argv, [
+      "index",
+      "--no-progress-bar",
+      "--max-file-byte-size",
+      "1mb",
+      "--output",
+      path.join(work, "index.scip"),
+    ]);
+    assert.deepEqual(seen.env, {
+      LANG: "C",
+      LC_ALL: "C",
+      TZ: "UTC",
+      HOME: path.join(work, "home"),
+      TMPDIR: path.join(work, "tmp"),
+      TMP: path.join(work, "tmp"),
+      TEMP: path.join(work, "tmp"),
+      XDG_CACHE_HOME: path.join(work, "cache"),
+      XDG_CONFIG_HOME: path.join(work, "config"),
+      XDG_DATA_HOME: path.join(work, "data"),
+      XDG_STATE_HOME: path.join(work, "state"),
+      XDG_RUNTIME_DIR: path.join(work, "runtime"),
+      ...(layers === "base,syntax"
+        ? { GOSANJA_RENDER_VALUES: path.join(work, "render-values.json") }
+        : {}),
+    });
+    assert.equal(fs.existsSync(work), false, "the work directory is removed");
+  }
+});
+
+test("an unreadable render observation file fails syntax and preserves base", (t) => {
+  const root = path.join(scratch(t), "ts-basic");
+  copyFixture("ts-basic", root);
+  const indexer = path.join(scratch(t), "broken-observer.mjs");
+  const given = path.join(FIXTURES, "ts-basic", "index.scip");
+  fs.writeFileSync(
+    indexer,
+    `
+    import * as fs from "node:fs";
+    fs.copyFileSync(${JSON.stringify(given)}, process.argv.at(-1));
+    process.on("exit", () => fs.writeFileSync(process.env.GOSANJA_RENDER_VALUES, "broken"));
+  `,
+  );
+  const indexed = index(t, root, "base,syntax", indexer);
+  assert.equal(base(indexed).status, "ok", indexed.stderr);
+  assert.throws(() => fs.readFileSync(path.join(indexed.out, "syntax.jsonl")), { code: "ENOENT" });
+  assert.deepEqual(indexed.result.layers.syntax, {
+    status: "failed",
+    diagnostics: [{ code: "adapter-invariant" }],
+  });
+  assert.match(indexed.stderr, /render values could not be read/);
+  assert.deepEqual(fs.readFileSync(path.join(indexed.out, "index.scip")), fs.readFileSync(given));
 });
 
 const preflight: [string, Record<string, string>, string, RegExp][] = [
