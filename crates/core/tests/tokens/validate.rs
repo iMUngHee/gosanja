@@ -75,6 +75,35 @@ fn token_validation_inputs() -> (TokenSnapshot, MemSource) {
 }
 
 #[test]
+fn rendered_reference_sites_require_tokens_in_a_scope_with_syntax() {
+    let (mut snapshot, source) = token_validation_inputs();
+    snapshot.relations.truncate(1);
+    snapshot.gaps.clear();
+    snapshot.relations[0].roles = Some(vec![RefRole::Render]);
+    snapshot.relations[0].syntax_import_sites = None;
+    let scope = token_scope(&snapshot, "pkg", "typescript", SyntaxState::Present);
+    let diagnostics = validate::validate(
+        &scoped_tokens(&snapshot, std::slice::from_ref(&scope)),
+        Some(&source),
+    )
+    .unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let absent = token_scope(&snapshot, "pkg", "typescript", SyntaxState::NotRequested);
+    assert!(
+        check(&scoped_tokens(&snapshot, &[absent]))
+            .contains(&("relations.jsonl", "syntax-relation-scope"))
+    );
+    snapshot.relations[0].sites = Some(vec![EvidenceSite::new(
+        "pkg/lib.rs",
+        gosanja_schema::position::Range::new(0, 8, 0, 8),
+    )]);
+    assert!(
+        check(&scoped_tokens(&snapshot, &[scope])).contains(&("relations.jsonl", "render-sites"))
+    );
+}
+
+#[test]
 fn token_relation_evidence_is_checked() {
     let (snapshot, source) = token_validation_inputs();
     let outer = token_scope(&snapshot, ".", "outer", SyntaxState::Failed);

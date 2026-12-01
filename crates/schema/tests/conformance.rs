@@ -189,11 +189,12 @@ fn token_wire_and_relation_forms_pass_their_schemas() {
 
     let schemas = Schemas::load();
     let import = json!({"row":"imports","file":"src/lib.rs","sites":[[4,8,4,13]]});
+    let render = json!({"row":"renders","file":"src/view.tsx","sites":[[4,8,4,13]]});
     let impl_row = json!({
         "row":"impl","file":"src/lib.rs","extent":[8,0,10,1],
         "members":[[9,7,9,10]],"self_type":[8,5,8,11]
     });
-    for value in [&import, &impl_row] {
+    for value in [&import, &render, &impl_row] {
         let typed: SyntaxLine = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(&to_value(&typed), value);
         schemas.assert_valid("syntax-fact", value);
@@ -209,6 +210,7 @@ fn token_wire_and_relation_forms_pass_their_schemas() {
         json!({"row":"imports","file":"src/lib.rs","sites":[]}),
         json!({"row":"imports","file":"src/lib.rs","sites":[[4,8,4,13],[4,8,4,13]]}),
         json!({"row":"imports","file":"../lib.rs","sites":[[4,8,4,13]]}),
+        json!({"row":"renders","file":"src/view.tsx","sites":[]}),
         json!({"row":"impl","file":"src/lib.rs","extent":[8,0,10,1],"members":[[9,7,9,10]]}),
         json!({"row":"impl","file":"src/lib.rs","extent":[8,0,10,1],"members":[],"self_type":[8,5,8,11]}),
         json!({"row":"unknown","anchor":{"file":"src/lib.rs","line":0,"col":0}}),
@@ -224,6 +226,16 @@ fn token_wire_and_relation_forms_pass_their_schemas() {
         "syntax_import_sites":[site],"src":"core:reference-in-body"
     });
     schemas.assert_valid("relation", &reference);
+    let mut rendered = json!({
+        "from":from,"to":to,"rel":"ref","roles":["read","render"],"sites":[site],
+        "src":"core:reference-in-body"
+    });
+    schemas.assert_valid("relation", &rendered);
+    rendered["sites"] = json!([]);
+    schemas.assert_invalid("relation", &rendered);
+    rendered["sites"] = json!([site]);
+    rendered["src"] = json!("adapter:typescript/syntax");
+    schemas.assert_invalid("relation", &rendered);
     for (field, invalid) in [
         ("roles", json!(["read"])),
         ("syntax_import_sites", json!([])),

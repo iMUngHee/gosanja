@@ -33,10 +33,14 @@ pub(super) fn effective<'a>(
         let key = |kind| (relation.from.as_str(), relation.to.as_str(), kind);
         let kind = match relation.rel {
             Rel::Ref => {
-                let roles = relation
+                let mut roles = relation
                     .roles
                     .as_ref()
-                    .expect("validated reference has roles");
+                    .expect("validated reference has roles")
+                    .clone();
+                if without_syntax {
+                    roles.retain(|role| *role != RefRole::Render);
+                }
                 if without_syntax && let Some(derived) = &relation.syntax_import_sites {
                     let base_roles = roles
                         .iter()
@@ -58,12 +62,7 @@ pub(super) fn effective<'a>(
                         continue;
                     }
                 }
-                rows.insert(
-                    key(RelationKind::Ref {
-                        roles: roles.clone(),
-                    }),
-                    1,
-                );
+                rows.insert(key(RelationKind::Ref { roles }), 1);
                 continue;
             }
             Rel::Call => RelationKind::Call {

@@ -1052,6 +1052,46 @@ fn token_relations_filter_by_syntax_and_restore_base_roles() {
 }
 
 #[test]
+fn render_roles_follow_syntax_exclusion_alongside_import_evidence() {
+    use gosanja_schema::diff::{Change, Excluded, RelationKind};
+    use gosanja_schema::position::{Range, Site};
+    use gosanja_schema::snapshot::LayerState;
+    use serde_json::{from_value, json};
+
+    let (mut old, _) = snapshots_with_layer_contributions();
+    let mut plain = old.relations[0].clone();
+    let opening = Site::new("lib.rs", Range::new(1, 3, 1, 4));
+    let closing = Site::new("lib.rs", Range::new(1, 6, 1, 7));
+    plain.roles = Some(vec![]);
+    plain.sites = Some(vec![opening.clone(), closing.clone()]);
+    old.relations = vec![plain.clone()];
+    let mut render = plain.clone();
+    plain.sites = Some(vec![closing]);
+    render.sites = Some(vec![opening]);
+    render.syntax_import_sites = render.sites.clone();
+    render.roles = Some(from_value(json!(["import", "render"])).unwrap());
+    let mut new = old.clone();
+    new.relations = vec![plain, render];
+    let comparison = compare_snapshots(&old, &new);
+    assert_eq!(comparison.relations.len(), 1);
+    assert_eq!(comparison.relations[0].change, Change::Added);
+    let RelationKind::Ref { roles } = &comparison.relations[0].kind else {
+        panic!("expected a reference");
+    };
+    assert_eq!(
+        serde_json::to_value(roles).unwrap(),
+        json!(["import", "render"])
+    );
+
+    old.scope.layers.syntax = LayerState::NotRequested;
+    for (left, right) in [(&old, &new), (&new, &old)] {
+        let comparison = compare_snapshots(left, right);
+        assert_eq!(comparison.manifest.not_compared, [Excluded::Syntax]);
+        assert_eq!(comparison.relations, []);
+    }
+}
+
+#[test]
 fn token_candidate_features_and_impl_only_package_follow_syntax_exclusion() {
     use gosanja_schema::snapshot::{LayerState, RefRole};
     use serde_json::{from_value, json};

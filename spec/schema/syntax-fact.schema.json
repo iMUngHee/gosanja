@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "syntax-fact.schema.json",
-  "if": {"properties": {"row": {"const": "imports"}}, "required": ["row"]},
-  "then": {"$ref": "#/$defs/imports"},
+  "if": {"properties": {"row": {"enum": ["imports", "renders"]}}, "required": ["row"]},
+  "then": {"$ref": "#/$defs/reference-tokens"},
   "else": {
     "if": {"properties": {"row": {"const": "impl"}}, "required": ["row"]},
     "then": {"$ref": "#/$defs/impl"},
@@ -13,10 +13,10 @@
     }
   },
   "$defs": {
-    "imports": {
+    "reference-tokens": {
       "type": "object",
       "properties": {
-        "row": {"const": "imports"},
+        "row": {"enum": ["imports", "renders"]},
         "file": {"$ref": "file.schema.json#/$defs/path"},
         "sites": {"$ref": "#/$defs/ranges"}
       },

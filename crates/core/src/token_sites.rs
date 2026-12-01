@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::{
-    contract::{ImplFact, ImportFact, SyntaxLine},
+    contract::{ImplFact, SyntaxLine},
     position::{Range, Site},
     snapshot::{EntityRow, GapKind, GapRow, Layer, Rel, RelationRow},
 };
@@ -12,14 +12,10 @@ pub(crate) fn is_token(range: Range) -> bool {
     sl == el && sc < ec
 }
 
-fn ordered_tokens(ranges: &[Range]) -> bool {
+pub(crate) fn ordered_tokens(ranges: &[Range]) -> bool {
     !ranges.is_empty()
         && ranges.iter().copied().all(is_token)
         && ranges.windows(2).all(|pair| pair[0] < pair[1])
-}
-
-pub(crate) fn valid_import(fact: &ImportFact) -> bool {
-    ordered_tokens(&fact.sites)
 }
 
 pub(crate) fn valid_impl(fact: &ImplFact) -> bool {
@@ -43,9 +39,11 @@ pub(crate) fn valid_impl(fact: &ImplFact) -> bool {
 
 pub(crate) fn unique_rows(lines: &[SyntaxLine]) -> bool {
     let mut imports = BTreeSet::new();
+    let mut renders = BTreeSet::new();
     let mut blocks = BTreeSet::new();
     lines.iter().all(|line| match line {
         SyntaxLine::Imports(fact) => imports.insert(fact.file.as_str()),
+        SyntaxLine::Renders(fact) => renders.insert(fact.file.as_str()),
         SyntaxLine::Impl(fact) => blocks.insert((fact.file.as_str(), fact.extent)),
         SyntaxLine::Fact(_) | SyntaxLine::Test(_) | SyntaxLine::Identity(_) => true,
     })
@@ -55,6 +53,7 @@ pub(crate) fn unique_rows(lines: &[SyntaxLine]) -> bool {
 #[derive(Default)]
 pub(crate) struct Tokens {
     pub imports: BTreeSet<Site>,
+    pub renders: BTreeSet<Site>,
     pub blocks: Vec<ImplFact>,
     pub provenance: String,
 }

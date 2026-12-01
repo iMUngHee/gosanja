@@ -1009,11 +1009,15 @@ impl<'a> Graph<'a> {
                     target.as_str(),
                     base_roles.clone(),
                 ));
-            let roles = if mark {
+            let mut roles = if mark {
                 ref_roles(occ.roles | IMPORT)
             } else {
                 base_roles
             };
+            if tokens.renders.contains(&site) {
+                roles.push(RefRole::Render);
+                roles.sort_by_cached_key(crate::write::enum_name);
+            }
             let bucket = refs
                 .entry((from.clone(), target.clone(), roles))
                 .or_default();

@@ -302,6 +302,26 @@ test("no call where NOTE.md says none: JSX tags, the class without a constructor
   );
 });
 
+test("only the opening Panel references render the component", () => {
+  const panel = at("src/view.tsx", "Panel", 2);
+  for (const [file, name, definitionLine, tagLine, open, close] of [
+    ["src/view.tsx", "View", 6, 7, 10, 33],
+    ["src/widget.jsx", "Widget", 2, 3, 10, 27],
+  ] as const) {
+    const from = at(file, name, definitionLine);
+    const references = relations.filter(
+      (row) => row.rel === "ref" && row.from === from && row.to === panel,
+    );
+    assert.deepEqual(
+      references.map((row) => [row.roles, row.sites]),
+      [
+        [["render"], [[file, tagLine, open, tagLine, open + 5]]],
+        [[], [[file, tagLine, close, tagLine, close + 5]]],
+      ],
+    );
+  }
+});
+
 test("the open-call gaps NOTE.md lists, and no other", () => {
   const open = gaps
     .filter((g) => g.gap === "open-call")

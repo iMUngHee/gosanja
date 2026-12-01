@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### JSX component references
+
+The TypeScript adapter reports opening and self-closing JSX component names. A matching
+reference carries the `render` role, so readers can identify the component an element
+renders. The closing tag retains its ordinary reference. Intrinsic elements and fragment
+delimiters add no render evidence. Hand-written runtime calls keep their ordinary evidence.
+The role is available in snapshot 0.8 and diff 0.7. Adapter contract 0.7 accepts optional
+`renders` rows. Rust consumers can handle the new `RefRole::Render` and
+`SyntaxLine::Renders` variants in exhaustive matches.
+
 ### Local calls in TypeScript outlines
 
 A call to a proven local function can carry `target`, the name range of one closure in its

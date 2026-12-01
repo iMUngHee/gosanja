@@ -305,7 +305,8 @@ contexts; in every other pair the build contexts are not looked at. A reader can
 
 What a comparison left out covers:
 
-- `syntax`: syntax properties, syntax calls and both impl header link kinds. For references
+- `syntax`: syntax properties, syntax calls and both impl header link kinds. References
+  contribute their roles with `render` removed. For references
   carrying `syntax_import_sites`, those sites contribute a role bucket with `import` removed.
   Complementary sites contribute the original roles. A reference without syntax-derived
   role evidence keeps its roles. Projected identities are deduplicated.

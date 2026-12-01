@@ -405,7 +405,7 @@ pub enum Rel {
     Unknown,
 }
 
-/// A SCIP role bit carried on a reference.
+/// A role supplied by base or syntax evidence for a reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RefRole {
@@ -415,6 +415,8 @@ pub enum RefRole {
     Write,
     /// The reference reads the target.
     Read,
+    /// The reference names the component of a written element.
+    Render,
     /// The reference is in generated code.
     Generated,
     /// The reference is in test code.

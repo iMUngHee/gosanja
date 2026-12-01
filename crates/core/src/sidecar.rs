@@ -7,7 +7,8 @@ use crate::{
 };
 use gosanja_schema::{
     contract::{
-        Anchor, CallEvidence, IdentityFact, ImplFact, ImportFact, ItemTest, SyntaxFact, TestRow,
+        Anchor, CallEvidence, IdentityFact, ImplFact, ImportFact, ItemTest, RenderFact, SyntaxFact,
+        TestRow,
     },
     position::{PositionEncoding, Range, Site},
     snapshot::{
@@ -280,11 +281,12 @@ fn convert_block(block: &ImplFact, column: &Column<'_>) -> Option<ImplFact> {
 fn admit_tokens(
     snapshot: &mut Snapshot,
     imports: &[ImportFact],
+    renders: &[RenderFact],
     blocks: &[ImplFact],
     adapter: &str,
     column: &Column<'_>,
 ) -> Tokens {
-    if imports.is_empty() && blocks.is_empty() {
+    if imports.is_empty() && renders.is_empty() && blocks.is_empty() {
         return Tokens::default();
     }
     let admitted: BTreeSet<_> = snapshot.files.iter().map(|row| row.path.as_str()).collect();
@@ -294,20 +296,27 @@ fn admit_tokens(
         provenance: format!("adapter:{adapter}/syntax"),
         ..Tokens::default()
     };
-    for fact in imports {
-        if !admitted.contains(fact.file.as_str()) {
-            unknown.insert(&fact.file);
+    let reference_tokens = imports
+        .iter()
+        .map(|fact| (&fact.file, &fact.sites, false))
+        .chain(renders.iter().map(|fact| (&fact.file, &fact.sites, true)));
+    for (file, ranges, render) in reference_tokens {
+        if !admitted.contains(file.as_str()) {
+            unknown.insert(file);
             continue;
         }
-        let sites = fact
-            .sites
+        let sites = ranges
             .iter()
-            .map(|&r| Some(Site::new(&fact.file, convert(r, &fact.file, column)?)))
+            .map(|&r| Some(Site::new(file, convert(r, file, column)?)))
             .collect::<Option<Vec<_>>>();
         if let Some(sites) = sites {
-            tokens.imports.extend(sites);
+            if render {
+                tokens.renders.extend(sites);
+            } else {
+                tokens.imports.extend(sites);
+            }
         } else {
-            *bad.entry(fact.file.clone()).or_default() += 1;
+            *bad.entry(file.clone()).or_default() += 1;
         }
     }
     for block in blocks {
@@ -571,6 +580,7 @@ pub fn build(
         tests,
         identities,
         imports,
+        renders,
         impls,
         calls,
         build,
@@ -585,6 +595,7 @@ pub fn build(
         .chain(tests.iter().map(|test| test.anchor.file.as_str()))
         .chain(identities.iter().map(|fact| fact.anchor.file.as_str()))
         .chain(imports.iter().map(|fact| fact.file.as_str()))
+        .chain(renders.iter().map(|fact| fact.file.as_str()))
         .chain(impls.iter().map(|fact| fact.file.as_str()))
         .collect();
     let root_files: Vec<String> = build
@@ -629,7 +640,8 @@ pub fn build(
                 evidence = applied.tests;
                 identity_evidence = applied.identities;
                 if !syntax_discarded(snapshot) {
-                    tokens = admit_tokens(snapshot, &imports, &impls, &manifest.name, column);
+                    tokens =
+                        admit_tokens(snapshot, &imports, &renders, &impls, &manifest.name, column);
                 }
             });
             tokens

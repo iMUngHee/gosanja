@@ -304,6 +304,17 @@ pub struct ImportFact {
     pub sites: Vec<Range>,
 }
 
+/// Written component tag tokens in one source file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderFact {
+    /// Always `renders`.
+    pub row: String,
+    /// Source file.
+    pub file: String,
+    /// Exact opening tag-name ranges.
+    pub sites: Vec<Range>,
+}
+
 /// Written tokens from one implementation block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImplFact {
@@ -334,6 +345,8 @@ pub enum SyntaxLine {
     Identity(IdentityFact),
     /// Import token candidates in one file.
     Imports(ImportFact),
+    /// Component tag token candidates in one file.
+    Renders(RenderFact),
     /// Header and member token candidates in one impl block.
     Impl(ImplFact),
 }
@@ -345,6 +358,7 @@ impl Serialize for SyntaxLine {
             Self::Test(test) => test.serialize(serializer),
             Self::Identity(fact) => fact.serialize(serializer),
             Self::Imports(imports) => imports.serialize(serializer),
+            Self::Renders(renders) => renders.serialize(serializer),
             Self::Impl(block) => block.serialize(serializer),
         }
     }
@@ -356,6 +370,7 @@ impl<'de> Deserialize<'de> for SyntaxLine {
         match value.get("row").and_then(serde_json::Value::as_str) {
             Some("identity") => serde_json::from_value(value).map(Self::Identity),
             Some("imports") => serde_json::from_value(value).map(Self::Imports),
+            Some("renders") => serde_json::from_value(value).map(Self::Renders),
             Some("impl") => serde_json::from_value(value).map(Self::Impl),
             _ if value.get("row").is_some() => serde_json::from_value(value).map(Self::Test),
             _ => serde_json::from_value(value).map(Self::Fact),

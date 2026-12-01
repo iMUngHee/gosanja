@@ -337,7 +337,7 @@ Only forward relations are stored. Sorted by (`from`, `rel`, `to`, `mechanism`, 
 | `from` | key | an entity |
 | `to` | key | an entity, a group or an external |
 | `rel` | enum | `ref`, `call`, `implements`, `impl-self-type` or `impl-trait` |
-| `roles` | array, `ref` only | subset of `import`, `write`, `read`, `generated`, `test`, `forward-definition`, sorted by name |
+| `roles` | array, `ref` only | subset of `import`, `write`, `read`, `render`, `generated`, `test`, `forward-definition`, sorted by name |
 | `mechanism` | enum, `call` only | see below |
 | `resolution` | enum, `call` only | see below |
 | `sites` | array, required except on `call` | `[file, startLine, startCol, endLine, endCol]`, sorted, each once |
@@ -363,6 +363,12 @@ where syntax supplied that role. Each such site is a nonempty single-line range.
 Base import evidence at the same file, range, target and otherwise identical roles
 preserves both the native import and any corresponding ordinary base occurrence.
 
+The syntax layer supplies `render` when an attributed non-definition occurrence exactly
+matches a written opening or self-closing JSX component name. The reference still has
+`core:reference-in-body` provenance. Its existing roles are preserved and every site on a
+render row is a nonempty single-line component name. A closing tag may have a base
+reference of its own without carrying the `render` role.
+
 ### Impl header links
 
 `impl-self-type` and `impl-trait` link a virtual non-group source entity to the entity,
@@ -380,7 +386,7 @@ There is at most one such gap per file and block extent. An unresolved token giv
 relation. The parent chain and base `implements` relations still describe their own
 containment and definition-site relationships.
 
-Every impl site and every site of a reference carrying `syntax_import_sites` names a
+Every impl site and every site of a reference carrying `syntax_import_sites` or `render` names a
 snapshot file and resolves to the same scope with present syntax. The scope is the
 deepest matching component prefix of the path, with `.` matching the whole root. A missing
 or tied match is invalid. Impl relations and impl gaps name that scope's syntax adapter.

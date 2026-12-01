@@ -291,7 +291,8 @@ column cannot be converted matches nothing and is `unanchored`.
 ## syntax.jsonl
 
 One row per definition the adapter describes, and at most one row for any definition. The
-file may also hold rows tagged `"row": "test"`, `"row": "identity"`, `"row": "imports"` or `"row": "impl"`.
+file may also hold rows tagged `"row": "test"`, `"row": "identity"`, `"row": "imports"`,
+`"row": "renders"` or `"row": "impl"`.
 An ordinary syntax row has no tag.
 
 | Field | Type | Meaning |
@@ -390,7 +391,7 @@ every published syntax row, every fold and every entity identity as they are. Th
   such a row when it folds the symbol.
 - A malformed or repeated test row discards the syntax layer like any bad row.
 
-### Import and impl tokens
+### Import, render and impl tokens
 
 These rows carry exact written token ranges in the declared position encoding. A token
 range has positive length and occupies one line. Coordinates precede any conversion.
@@ -398,7 +399,12 @@ range has positive length and occupies one line. Coordinates precede any convers
 | `row` | Other fields | Shape |
 | --- | --- | --- |
 | `imports` | `file`, `sites` | Unique per normalized relative file path. `sites` is a nonempty list of distinct token ranges in ascending order. |
+| `renders` | `file`, `sites` | Same shape as `imports`, with its own row per file. Each site names the component in an opening or self-closing JSX tag. For a member tag, use its final name token. |
 | `impl` | `file`, `extent`, `members`, `self_type?`, `trait_type?` | Unique per (`file`, `extent`). The extent runs from the impl keyword through the closing delimiter. `members` lists the exact name tokens of directly declared members, with at least one token, sorted and unique. At least one of the two optional header tokens is present. |
+
+Closing tags, intrinsic names, fragment delimiters and written runtime calls supply no
+render tokens. A valid render token without an exact attributed base reference supplies
+no role, site or gap.
 
 All impl token ranges lie within the extent. Member ranges are strictly inside it. Header
 tokens end before the first member starts and, when both are present, are disjoint.
@@ -501,7 +507,7 @@ depend on the order of the rows.
    layer gives none. A row that falls outside it discards the layer (`row-invalid`).
    A definition with no body from either source is not checked.
 
-Import and impl rows take part in phase 1, including geometry and duplicate wire key checks
+Import, render and impl rows take part in phase 1, including geometry and duplicate wire key checks
 even for files omitted from the base layer. They participate in no anchor or body check.
 After ordinary syntax validation succeeds, the engine drops token rows for files the base
 layer did not admit, with one syntax `unknown-file` gap per path. It converts every range

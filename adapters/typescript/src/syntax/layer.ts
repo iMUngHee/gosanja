@@ -1,5 +1,5 @@
 // The syntax layer: one row per declaration the base defines at a unique site, with its body,
-// written facts, control-flow outline and import tokens
+// written facts, control-flow outline and reference tokens
 // (docs/adapters/typescript.md, "What the syntax layer reports").
 
 import * as path from "node:path";
@@ -12,6 +12,7 @@ import { importSites } from "./imports.ts";
 import { localCallTargets } from "./local-calls.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
+import { renderSites } from "./renders.ts";
 
 /** The deepest outline level written, the Go adapter's limit, well below the 128 levels of
  * nesting the engine's JSON reader accepts in a row. A node at this level that holds more is
@@ -27,8 +28,8 @@ export interface Row {
   outline?: OutlineNode[];
 }
 
-interface ImportRow {
-  row: "imports";
+interface ReferenceTokenRow {
+  row: "imports" | "renders";
   file: string;
   sites: Range[];
 }
@@ -47,12 +48,13 @@ const KINDS: Record<string, ts.ScriptKind> = {
 /** The rows of the admitted documents and the layer's entry. */
 export function syntaxLayer(documents: Admitted[]): {
   entry: Entry;
-  rows: (Row | IdentityFact | ImportRow)[];
+  rows: (Row | IdentityFact | ReferenceTokenRow)[];
   problem?: string;
 } {
   const rows: Row[] = [];
   const identities: IdentityFact[] = [];
-  const imports: ImportRow[] = [];
+  const imports: ReferenceTokenRow[] = [];
+  const renders: ReferenceTokenRow[] = [];
   const skipped: Skipped[] = [];
   const indexed = documents.map((admitted) => ({
     admitted,
@@ -78,6 +80,8 @@ export function syntaxLayer(documents: Admitted[]): {
     identities.push(...identityFacts(admitted.rel, sf, index));
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
+    const rendered = renderSites(sf, index);
+    if (rendered.length > 0) renders.push({ row: "renders", file: admitted.rel, sites: rendered });
   }
   const byAnchor = (a: Row | IdentityFact, b: Row | IdentityFact) =>
     compareBytes(a.anchor.file, b.anchor.file) ||
@@ -91,8 +95,10 @@ export function syntaxLayer(documents: Admitted[]): {
       return { entry: failed("adapter-invariant"), rows: [], problem };
     }
   }
-  imports.sort((a, b) => compareBytes(a.file, b.file));
-  return { entry: ok(skipped), rows: [...rows, ...identities, ...imports] };
+  const byFile = (a: ReferenceTokenRow, b: ReferenceTokenRow) => compareBytes(a.file, b.file);
+  imports.sort(byFile);
+  renders.sort(byFile);
+  return { entry: ok(skipped), rows: [...rows, ...identities, ...imports, ...renders] };
 }
 
 // The one-file program resolves nothing and loads no library. It supplies syntactic diagnostics

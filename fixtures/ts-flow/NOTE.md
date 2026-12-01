@@ -224,7 +224,8 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `view.tsx [7,17,22]` | `count("view")` in a JSX child | `View` | declared call to `count` in `flow.ts` |
 | `view.tsx [7,10,15]`, `[7,33,38]` | the `Panel` tags | `View` | references to `Panel`, no call node |
 | `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |
-| `widget.jsx [3,10,15]`, `[3,27,32]` | the `Panel` tags | `Widget` | references to `Panel` in `view.tsx`, no call node |
+| `view.tsx [7,10,15]`, `widget.jsx [3,10,15]` | opening `Panel` tags | `View`, `Widget` | references to `Panel` with the `render` role |
+| `view.tsx [7,33,38]`, `widget.jsx [3,27,32]` | closing `Panel` tags | `View`, `Widget` | ordinary references to `Panel` |
 | `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
 | `__tests__/imports.cjs [0,35,42]` | `require("../commonjs.cjs")` | the module `imports.cjs` | `open-call` gap at the callee, which has no indexed reference |
 

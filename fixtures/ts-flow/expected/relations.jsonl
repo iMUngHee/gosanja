@@ -130,9 +130,11 @@
 {"from":"npm:ts-flow:src/`view.tsx`/Panel().","to":"npm:ts-flow:src/`view.tsx`/Panel().(props)typeLiteral0:children.","rel":"ref","roles":[],"sites":[["src/view.tsx",3,15,3,23]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/View().","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/view.tsx","line":7,"col":17,"end":[7,22]}],"src":"adapter:typescript/syntax"}
 {"from":"npm:ts-flow:src/`view.tsx`/View().","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"ref","roles":[],"sites":[["src/view.tsx",7,17,7,22]],"src":"core:reference-in-body"}
-{"from":"npm:ts-flow:src/`view.tsx`/View().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":[],"sites":[["src/view.tsx",7,10,7,15],["src/view.tsx",7,33,7,38]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`view.tsx`/View().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":["render"],"sites":[["src/view.tsx",7,10,7,15]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`view.tsx`/View().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":[],"sites":[["src/view.tsx",7,33,7,38]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`widget.jsx`/","to":"npm:ts-flow:src/`view.tsx`/","rel":"ref","roles":[],"sites":[["src/widget.jsx",0,22,0,33]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`widget.jsx`/","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":["import"],"sites":[["src/widget.jsx",0,9,0,14]],"syntax_import_sites":[["src/widget.jsx",0,9,0,14]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`widget.jsx`/Widget().","to":"npm:ts-flow:src/`widget.jsx`/label().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/widget.jsx","line":3,"col":17,"end":[3,22]}],"src":"adapter:typescript/syntax"}
-{"from":"npm:ts-flow:src/`widget.jsx`/Widget().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":[],"sites":[["src/widget.jsx",3,10,3,15],["src/widget.jsx",3,27,3,32]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`widget.jsx`/Widget().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":["render"],"sites":[["src/widget.jsx",3,10,3,15]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`widget.jsx`/Widget().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":[],"sites":[["src/widget.jsx",3,27,3,32]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`widget.jsx`/Widget().","to":"npm:ts-flow:src/`widget.jsx`/label().","rel":"ref","roles":[],"sites":[["src/widget.jsx",3,17,3,22]],"src":"core:reference-in-body"}

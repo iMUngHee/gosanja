@@ -8,7 +8,7 @@
     "rel": {"enum": ["ref", "call", "implements", "impl-self-type", "impl-trait"]},
     "roles": {
       "type": "array",
-      "items": {"enum": ["import", "write", "read", "generated", "test", "forward-definition"]},
+      "items": {"enum": ["import", "write", "read", "render", "generated", "test", "forward-definition"]},
       "uniqueItems": true
     },
     "mechanism": {"$ref": "relation.schema.json#/$defs/mechanism"},
@@ -70,6 +70,19 @@
         "properties": {
           "rel": {"const": "ref"},
           "roles": {"contains": {"const": "import"}},
+          "src": {"const": "core:reference-in-body"}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"roles": {"contains": {"const": "render"}}},
+        "required": ["roles"]
+      },
+      "then": {
+        "properties": {
+          "rel": {"const": "ref"},
+          "sites": {"minItems": 1},
           "src": {"const": "core:reference-in-body"}
         }
       }

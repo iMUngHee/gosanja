@@ -1,10 +1,124 @@
 use gosanja_schema::position::Site;
-use gosanja_schema::snapshot::RefRole;
+use gosanja_schema::snapshot::{LayerState as TokenLayerState, RefRole};
 use scip::types::SymbolRole;
 use support::{DEF, MemSource, REF, baseline_token_snapshot, doc, occ, token_snapshot};
 
 fn token_src() -> MemSource {
     MemSource::with(&[("x.rs", &"abcdefghijklmnopqrst\n".repeat(16))])
+}
+
+#[test]
+fn token_renders_join_exact_attributed_base_references() {
+    use RefRole::{Import, Read, Render};
+
+    const TARGET: &str = "s cargo p 1 Card().";
+    let read = SymbolRole::ReadAccess as i32;
+    let source = token_src();
+    let document = doc(
+        "x.rs",
+        vec![
+            occ("s cargo p 1 owner().", DEF, &[0, 0, 5], &[0, 0, 4, 0]),
+            occ(TARGET, DEF, &[5, 0, 4], &[]),
+            occ(TARGET, read, &[1, 1, 2], &[]),
+            occ(TARGET, read, &[1, 3, 4], &[]),
+            occ(TARGET, read, &[1, 5, 6], &[]),
+            occ(TARGET, read, &[1, 7, 9], &[]),
+            occ("s cargo p 1 other().", DEF, &[1, 9, 10], &[]),
+            occ("local 1", REF, &[1, 10, 11], &[]),
+            occ(TARGET, read, &[4, 2, 3], &[]),
+        ],
+    );
+    let imports = json!({"row":"imports","file":"x.rs","sites":[[1,3,1,4]]});
+    let renders = json!({"row":"renders","file":"x.rs","sites":[[1,3,1,4],[1,5,1,6],
+        [1,7,1,8],[1,9,1,10],[1,10,1,11],[3,0,3,1],[4,2,4,3]]});
+    let snapshot = token_snapshot(
+        &source,
+        vec![document],
+        &[imports, renders],
+        "base,syntax",
+        &[],
+    );
+    assert_eq!(snapshot.relations.len(), 3, "{:?}", snapshot.relations);
+    let site = |start, end| Site::new("x.rs", Range::new(1, start, 1, end));
+    let expected = [
+        (vec![Read], vec![site(1, 2), site(7, 9)], None),
+        (vec![Read, Render], vec![site(5, 6)], None),
+        (
+            vec![Import, Read, Render],
+            vec![site(3, 4)],
+            Some(vec![site(3, 4)]),
+        ),
+    ];
+    for (roles, sites, marks) in expected {
+        let row = snapshot
+            .relations
+            .iter()
+            .find(|row| row.roles.as_ref() == Some(&roles))
+            .unwrap();
+        assert_eq!(row.sites, Some(sites));
+        assert_eq!(row.syntax_import_sites, marks);
+    }
+    assert_eq!(snapshot.dropped_local_references, 1);
+    assert_eq!(snapshot.gaps.len(), 1);
+    assert_eq!(snapshot.gaps[0].gap, GapKind::UnattributedReferences);
+    assert_eq!(
+        gosanja_core::validate::validate(&serialise(&snapshot), Some(&source)).unwrap(),
+        []
+    );
+}
+
+#[test]
+fn fabricated_render_tokens_cannot_add_a_reference() {
+    const TARGET: &str = "s cargo p 1 Card().";
+    let source = token_src();
+    let document = doc(
+        "x.rs",
+        vec![
+            occ("s cargo p 1 owner().", DEF, &[0, 0, 5], &[0, 0, 4, 0]),
+            occ(TARGET, DEF, &[1, 9, 10], &[]),
+            occ(TARGET, REF, &[1, 3, 4], &[]),
+        ],
+    );
+    let row = |sites: Value| json!({"row":"renders","file":"x.rs","sites":sites});
+    let unmatched = token_snapshot(
+        &source,
+        vec![document.clone()],
+        &[row(json!([[1, 9, 1, 10]]))],
+        "base,syntax",
+        &[],
+    );
+    let ordinary = token_snapshot(&source, vec![document.clone()], &[], "base,syntax", &[]);
+    assert_eq!(serialise(&unmatched), serialise(&ordinary));
+    let outside = token_snapshot(
+        &source,
+        vec![document.clone()],
+        &[row(json!([[1, 3, 1, 4], [20, 1, 20, 2]]))],
+        "base,syntax",
+        &[],
+    );
+    assert_eq!(outside.scope.layers.syntax, TokenLayerState::Present);
+    assert_eq!(outside.relations, ordinary.relations);
+    let position = outside.gaps.iter().find(|gap| gap.gap == GapKind::PositionOutOfRange).unwrap();
+    assert_eq!(position.count, Some(1));
+    for invalid in [
+        vec![row(json!([[1, 3, 1, 3]]))],
+        vec![row(json!([[1, 4, 1, 3]]))],
+        vec![row(json!([[1, 3, 1, 4]])), row(json!([[1, 5, 1, 6]]))],
+    ] {
+        let bad = token_snapshot(
+            &source,
+            vec![document.clone()],
+            &invalid,
+            "base,syntax",
+            &[],
+        );
+        assert_eq!(
+            bad.scope.layers.syntax,
+            TokenLayerState::Failed,
+            "{invalid:?}"
+        );
+        assert_eq!(bad.relations, ordinary.relations);
+    }
 }
 
 #[test]

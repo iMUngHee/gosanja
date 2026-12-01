@@ -262,6 +262,13 @@ destructuring from a bare `require("m")` with a static string, it checks the pro
 at that point. The engine adds the `import` role only where it can attribute the indexed
 reference. Type-only imports use the same role.
 
+A `renders` row carries exact indexed names of JSX components in opening and self-closing
+tags. `<Group.Card>` supplies the token for `Card`, and `<Card<T>>` supplies the token for
+`Card`. The adapter leaves closing tags, fragment delimiters, namespaced tags and
+intrinsic names such as `div` and `foo-bar` to ordinary base evidence. This also applies
+to JSX in indexed JavaScript files. Written calls such as `React.createElement(Card)`
+and `jsx(Card)` keep their normal call and reference evidence.
+
 Every function, method, constructor and accessor with a body has an outline, and so does the
 value of a variable, of a class property or of an enum member. A function's outline holds its
 parameters' default values, those inside a destructuring pattern included, then its body.
@@ -293,7 +300,7 @@ without a row, and a namespace's its statements.
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
 | `import(…)` | no node; what it holds is reported |
 | optional chaining (`?.`) | no branch node; any call and other nodes it holds are still reported |
-| a JSX element | no node: whether a component is called is the runtime's business. Calls in its attributes and children are reported |
+| a JSX element | its component may carry a `render` reference. The outline reports the calls written in its attributes and children |
 | a node at the 32nd level of an outline that holds more | `opaque` over its range (see below) |
 
 The outline does not go into a nested declaration that has a row of its own. It does go into

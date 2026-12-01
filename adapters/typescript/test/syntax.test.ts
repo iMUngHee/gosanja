@@ -64,6 +64,103 @@ test("every row the layer writes is valid against its schema", (t) => {
   }
 });
 
+test("render rows carry open component tags in TSX, JSX and JavaScript", (t) => {
+  const root = project(t, {
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { allowJs: true, jsx: "preserve" },
+      include: ["src"],
+    }),
+    "src/components.ts": [
+      "export function Card<T>({ children }: { children?: T }) { return children; }",
+      "export const group = { Part: Card };",
+      'declare global { namespace JSX { interface IntrinsicElements { div: {}; "foo-bar": {}; "svg:path": {}; } } }',
+      "",
+    ].join("\n"),
+    "src/view.tsx": [
+      'import { Card, group } from "./components.js";',
+      "export function View(React: { createElement: (component: unknown) => void }, jsx: typeof React.createElement) {",
+      "  React.createElement(Card); jsx(Card);",
+      "  return <>",
+      "    <Card<number> />",
+      "    <Card>text</Card>",
+      "    <group.Part />",
+      "    <div /><foo-bar /><svg:path />",
+      "  </>;",
+      "}",
+      "",
+    ].join("\n"),
+    "src/view-jsx.jsx":
+      'import { Card } from "./components.js";\nexport const View = () => <Card />;\n',
+    "src/view-js.js":
+      'import { Card } from "./components.js";\nexport const View = () => <Card />;\n',
+  });
+  const indexed = index(t, root, "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const renders = rows(indexed.out).filter((row) => row.row === "renders");
+  assert.deepEqual(renders, [
+    { row: "renders", file: "src/view-js.js", sites: [[1, 27, 1, 31]] },
+    { row: "renders", file: "src/view-jsx.jsx", sites: [[1, 27, 1, 31]] },
+    {
+      row: "renders",
+      file: "src/view.tsx",
+      sites: [
+        [4, 5, 4, 9],
+        [5, 5, 5, 9],
+        [6, 11, 6, 15],
+      ],
+    },
+  ]);
+  for (const row of renders)
+    assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), [], JSON.stringify(row));
+});
+
+test("render tokens require exact global non-definition occurrences", (t) => {
+  const file = "view.tsx";
+  const symbol = "scip-typescript npm probe 1.0.0 components/Card().";
+  const occurrence = (range: number[], target = symbol, symbolRoles = 0) =>
+    create(OccurrenceSchema, { range, symbol: target, symbolRoles });
+  const root = scratch(t);
+  const documents = [
+    {
+      rel: file,
+      text: [
+        "<None />",
+        "<Partial />",
+        "<Def />",
+        "<Local />",
+        "<Good />",
+        "<div />",
+        "<Foo-bar />",
+        "<svg:path />",
+      ].join(";\n"),
+      occurrences: [
+        occurrence([1, 1, 3]),
+        occurrence([2, 1, 4], symbol, SymbolRole.Definition),
+        occurrence([3, 1, 6], "local 1"),
+        occurrence([4, 1, 5]),
+        occurrence([5, 1, 4]),
+        occurrence([6, 1, 8]),
+        occurrence([7, 1, 9]),
+      ],
+    },
+    { rel: "a.tsx", text: "<Other />", occurrences: [occurrence([0, 1, 6])] },
+  ].map(({ rel, text, occurrences }) => ({
+    rel,
+    abs: path.join(root, rel),
+    text,
+    document: create(DocumentSchema, { relativePath: rel, occurrences }),
+  }));
+  const output = syntaxLayer(documents);
+  assert.deepEqual(output.entry, { status: "ok" });
+  assert.deepEqual(
+    output.rows.filter((row) => "row" in row && row.row === "renders"),
+    [
+      { row: "renders", file: "a.tsx", sites: [[0, 1, 0, 6]] },
+      { row: "renders", file, sites: [[4, 1, 4, 5]] },
+    ],
+  );
+});
+
 test("import rows carry only exact indexed name tokens, in source order", (t) => {
   const root = project(t, {
     "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',

@@ -118,6 +118,18 @@ pub(super) fn check(checks: &mut Checks, snap: &ReadSnapshot) {
             } else if !refs.insert((row.from.as_str(), row.to.as_str(), roles.as_slice())) {
                 duplicate(checks, "relations.jsonl", *line, "reference identity");
             }
+            if roles.contains(&RefRole::Render) {
+                let sites = row.sites.as_deref().unwrap_or_default();
+                if !ordered_tokens(sites) {
+                    checks.diag(
+                        "relations.jsonl",
+                        *line,
+                        "render-sites",
+                        "render sites must be nonempty single-line tokens in strictly increasing order".into(),
+                    );
+                }
+                require_syntax_scope(checks, &view, *line, sites, "render");
+            }
         }
         if let Some(marks) = &row.syntax_import_sites {
             import_marks(checks, &view, *line, row, marks);
@@ -194,12 +206,22 @@ fn import_marks(
         checks.diag("relations.jsonl", line, "syntax-import-subset",
             "`syntax_import_sites` must be a sorted nonempty subset of single-line tokens in `sites`".into());
     }
+    require_syntax_scope(checks, view, line, sites, "import");
+}
+
+fn require_syntax_scope(
+    checks: &mut Checks,
+    view: &View<'_>,
+    line: usize,
+    sites: &[Site],
+    evidence: &str,
+) {
     if view.site_scope(sites).is_none() {
         checks.diag(
             "relations.jsonl",
             line,
             "syntax-relation-scope",
-            "import evidence requires one owning scope with syntax present".into(),
+            format!("{evidence} evidence requires one owning scope with syntax present"),
         );
     }
 }
