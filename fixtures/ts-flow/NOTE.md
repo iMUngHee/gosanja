@@ -48,8 +48,8 @@ lists `tsconfig:packages/lib/tsconfig.json` alone.
 
 The ordinary re-export of the local alias on line 6, the uses on lines 9 and 10, and the
 module strings, including the bare star re-export and the dynamic import, remain plain
-references. In the CommonJS destructuring the local alias `copied` is a definition site;
-its use on line 2 remains a plain reference to the imported property.
+references. In the CommonJS destructuring, `amount` and `copied` are import aliases.
+Both uses on line 2 refer to the imported property, with no separate module entity.
 
 ## Positions after an astral character
 

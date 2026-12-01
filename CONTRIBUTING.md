@@ -16,7 +16,7 @@ fill both caches once, the one step that needs the network:
 
 ```sh
 (cd adapters/go && go mod download)
-npm --prefix adapters/typescript ci
+npm --prefix adapters/typescript ci --ignore-scripts
 scripts/check.sh
 ```
 

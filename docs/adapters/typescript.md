@@ -294,9 +294,30 @@ gets the render evidence, and a class gets it through its class symbol. Type-onl
 retain their ordinary evidence. `<Group.Card>` supplies the token for `Card`, and
 `<Card<T>>` supplies the token for `Card`. The adapter leaves closing tags, fragment
 delimiters, namespaced tags and intrinsic names such as `div` and `foo-bar` to ordinary
-base evidence. This also applies
-to JSX in indexed JavaScript files. Written calls such as `React.createElement(Card)`
-and `jsx(Card)` keep their normal call and reference evidence.
+base evidence. This also applies to JSX in indexed JavaScript files. Written calls such as
+`React.createElement(Card)` and `jsx(Card)` keep their normal call and reference evidence.
+
+The patched indexer supplies value symbols for these JSX targets when the compiler resolves
+the binding:
+
+- `<Group.Item>`, when `Group.Item = Item` declares a property of a module-level function,
+  class or `const`. The member has its own symbol. The first checker declaration defines it,
+  and later assignments to that binding are write references. Branching and reassignment
+  leave the member's identity with the receiver.
+- `<Popover.Trigger>`, when a namespace import exposes a named value re-export. The member
+  resolves to the same declaration as a named import of that export.
+- A default import of a call result such as `export default memo(Card)`, `forwardRef(…)`
+  or `lazy(…)`. The module defines the value at its `default` keyword.
+- A module-level `const` binding such as `const [Provider, useContext] = factory()`,
+  including names nested in array and object patterns. Bindings destructured from
+  CommonJS `require("…")` or a property of its result follow the existing import
+  resolution.
+
+The engine needs an indexed entity or external endpoint to attach `render`. A lexical local,
+a component parameter, an unresolved dynamic property and a property created only at
+runtime can lack that endpoint. A static assignment that would share a symbol with a class's
+instance member is left local. A write in another file can refer to a known member; it creates
+a binding only if the checker records a declaration for the member.
 
 Every function, method, constructor and accessor with a body has an outline, and so does the
 value of a variable, of a class property or of an enum member. A function's outline holds its

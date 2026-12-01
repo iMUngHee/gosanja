@@ -12,9 +12,15 @@ The TypeScript adapter records `scip-typescript 0.6.2+gosanja.1` in its SCIP met
 snapshot manifests. After installing its npm lock, apply and verify the patches with
 `node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
 and diff formats are unchanged.
-Type-literal member keys can change once because type literals and lexical locals now have
-separate counters. Re-index both revisions with the same patched indexer when comparing
-TypeScript snapshots across this upgrade.
+
+Compound property assignments, named value re-exports through namespaces, call results
+exported as default, and module-level const destructuring now have indexed value bindings
+where the TypeScript checker resolves them. CommonJS require destructuring keeps its
+existing import resolution. JSX references to the indexed value bindings can carry
+`render`.
+Type-literal member keys can change once because type literals and lexical locals now
+have separate counters. Re-index both revisions with the same patched indexer when
+comparing TypeScript snapshots across this upgrade.
 
 ### TypeScript configuration discovery
 
