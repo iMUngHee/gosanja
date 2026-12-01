@@ -8,7 +8,7 @@ export interface IdentityFact {
   key_stability: "positional";
 }
 
-/** Details of object property definitions numbered by the pinned SCIP indexer. */
+/** Positional definitions marked by the pinned SCIP indexer. */
 export function identityFacts(
   file: string,
   sf: ts.SourceFile,
@@ -19,7 +19,8 @@ export function identityFacts(
   const rows: IdentityFact[] = [];
   const visit = (node: ts.Node) => {
     ts.forEachChild(node, visit);
-    if (!(ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) {
+    const objectProperty = ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node);
+    if (!objectProperty && !(ts.isMethodSignature(node) || ts.isPropertySignature(node))) {
       return;
     }
     const token = node.name;
@@ -33,17 +34,24 @@ export function identityFacts(
     ) {
       return;
     }
-    // scip-typescript appends the file-local counter to getText() and emits a meta
-    // descriptor. Decode its backtick escaping before checking the written token.
     const descriptor = definition.symbol.slice(module.symbol.length);
-    if (!descriptor.endsWith(":")) return;
-    const encoded = descriptor.slice(0, -1);
-    const label =
-      encoded.startsWith("`") && encoded.endsWith("`")
-        ? encoded.slice(1, -1).replaceAll("``", "`")
-        : encoded;
-    const written = token.getText(sf);
-    if (!label.startsWith(written) || !/^\d+$/.test(label.slice(written.length))) return;
+    if (objectProperty) {
+      // The file-local counter follows getText() inside the escaped meta descriptor.
+      if (!descriptor.endsWith(":")) return;
+      const encoded = descriptor.slice(0, -1);
+      const label =
+        encoded.startsWith("`") && encoded.endsWith("`")
+          ? encoded.slice(1, -1).replaceAll("``", "`")
+          : encoded;
+      const written = token.getText(sf);
+      if (!label.startsWith(written) || !/^\d+$/.test(label.slice(written.length))) return;
+    } else {
+      if (!ts.isTypeLiteralNode(node.parent)) return;
+      const ordinal = ts.isMethodSignature(node)
+        ? /\(ordinal\d+\)\.$/
+        : /[.#]ordinal\d+:(?:[\w$+-]+|`(?:[^`]|``)*`)\.$/;
+      if (!ordinal.test(descriptor)) return;
+    }
     const row: IdentityFact = {
       row: "identity",
       anchor: { file, line, col },

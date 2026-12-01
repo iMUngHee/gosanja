@@ -329,13 +329,23 @@ export const View = () => <>
   const run = index(t, root, "base,syntax");
   assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
   const prefix = "scip-typescript npm probe 1.0.0 src/`view.tsx`/";
+  const definitions = occurrences(run.out, file)
+    .filter(({ symbolRoles }) => (symbolRoles & SymbolRole.Definition) !== 0)
+    .map(({ symbol }) => symbol);
+  const overload = definitions
+    .filter((symbol) => symbol.startsWith(prefix + "Overloaded#Input(signature"))
+    .at(-1);
+  const twin = definitions
+    .filter((symbol) => symbol.startsWith(prefix + "Twin#signature") && symbol.endsWith(":Input."))
+    .at(-1);
+  assert.ok(overload && twin);
   assert.deepEqual(renders(run.out, file), [
     { range: [8, 11, 8, 16], symbol: prefix + "Operand#Input." },
     { range: [9, 9, 9, 14], symbol: prefix + "Whole.Input." },
     { range: [10, 10, 10, 15], symbol: prefix + "Method#Input()." },
     { range: [11, 9, 11, 14], symbol: prefix + "Mixed#Input()." },
-    { range: [12, 14, 12, 19], symbol: prefix + "Overloaded#Input(1)." },
-    { range: [13, 8, 13, 13], symbol: prefix + "Twin#typeLiteral1:Input." },
+    { range: [12, 14, 12, 19], symbol: overload },
+    { range: [13, 8, 13, 13], symbol: twin },
   ]);
 });
 

@@ -333,6 +333,90 @@ export const cross = Cross();
   );
 });
 
+test("intersection JSX keys survive sibling edits and report ambiguous ordinals", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "root");
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": '{"compilerOptions":{"jsx":"preserve","strict":true},"include":["src"]}',
+  });
+  const adapters = installed(t);
+  const run = (...args: string[]) => {
+    const result = runEngine(t, args, adapters);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const snapshot = (name: string, modes: string[], callbackParameter = "argument") => {
+    const props = (mode: string) =>
+      `{ mode: "${mode}"; onAction?: (${callbackParameter}: number) => void }`;
+    const methods = modes.map((mode) => `Input(props: ${props(mode)}): null;`);
+    const properties = modes.map((mode) => `{ Input: (props: ${props(mode)}) => null }`);
+    const extraMethod = modes.length > 2 ? " Input(extra: number): null;" : "";
+    const extraProperty = modes.length > 2 ? ' & { Input: (extra: { mode: "same" }) => null }' : "";
+    writeTree(root, {
+      "src/view.tsx": `declare namespace JSX { interface Element {} }
+type Methods = (() => null) & { ${methods.join(" ")} };
+type Properties = (() => null) & ${properties.join(" & ")};
+const key = "Input";
+type FallbackMethods = (() => null) & { Input(left: number): null; Input(right: number): null;${extraMethod} };
+type FallbackProperties = (() => null) & { Input: (left: { mode: "same" }) => null } & {
+  [key]: (right: {
+    // The same signature written with different trivia and quotes.
+    mode: 'same';
+  }) => null
+}${extraProperty};
+declare const Methods: Methods, Properties: Properties;
+export const a = <Methods.Input mode="a" />;
+export const b = <Methods.Input mode="b" />;
+export const p = <Properties.Input mode="a" />;
+export const q = <Properties.Input mode="b" />;
+`,
+    });
+    const out = path.join(dir, name);
+    run("index", "--root", root, "--out", out, "--layers", "base,syntax");
+    run("validate", out, "--root", root);
+    return out;
+  };
+  const first = snapshot("first", ["a", "b"]);
+  const entities = readJsonl(path.join(first, "entities.jsonl"));
+  const fallbacks = entities.filter(
+    ({ key, name }) =>
+      name === "Input" && typeof key === "string" && /Fallback(?:Methods|Properties)#/.test(key),
+  );
+  assert.equal(fallbacks.length, 4);
+  assert.ok(fallbacks.every(({ key_stability }) => key_stability === "positional"));
+  const initialRender = readJsonl(path.join(first, "relations.jsonl")).filter(
+    ({ roles }) => Array.isArray(roles) && roles.includes("render"),
+  );
+  assert.equal(initialRender.length, 4);
+  for (const { to } of initialRender) {
+    const target = entities.find(({ key }) => key === to);
+    assert.ok(target);
+    assert.equal(target.key_stability, undefined);
+  }
+  for (const [label, modes, argument] of [
+    ["swap", ["b", "a"], "argument"],
+    ["insert", ["c", "a", "b"], "argument"],
+    ["rename", ["a", "b"], "renamed"],
+  ] as const) {
+    const second = snapshot(label, [...modes], argument);
+    const diff = path.join(dir, `${label}-diff`);
+    run("diff", first, second, "--out", diff);
+    assert.deepEqual(
+      readJsonl(path.join(diff, "relations.jsonl")).filter(
+        ({ roles }) => Array.isArray(roles) && roles.includes("render"),
+      ),
+      [],
+    );
+    if (label === "insert") {
+      const marked = readJsonl(path.join(diff, "entities.jsonl")).filter(
+        (row) => row.change === "added" && row.key_stability === "positional",
+      );
+      assert.equal(marked.length, 2);
+      assert.ok(marked.every(({ name }) => name === "Input"));
+    }
+  }
+});
+
 test("numbered properties keep their graph identity and flag unpaired diff rows", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");

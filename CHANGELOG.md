@@ -30,7 +30,7 @@ the fact is absent.
 
 ### Patched TypeScript indexer
 
-The TypeScript adapter records `scip-typescript 0.6.2+gosanja.7` in its SCIP metadata and
+The TypeScript adapter records `scip-typescript 0.6.2+gosanja.8` in its SCIP metadata and
 snapshot manifests. After installing its npm lock, apply and verify the patches with
 `node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
 and diff formats are unchanged.
@@ -48,6 +48,9 @@ computed name that resolves to a literal property key. Parentheses around the li
 intersection are transparent. When several declarations contribute to a JSX tag member,
 its `render` follows the declaration identified by the resolved signature. A JSX tag without
 that evidence has no `render` to any of those declarations.
+Same-name JSX-callable members use a disambiguator derived from a unique written signature.
+When the written signatures do not distinguish the declarations, their keys use an ordinal
+and the snapshot marks them as `positional`.
 
 The indexer follows explicit TypeScript project references to source, including when the
 declaration outputs are absent. In an initial measurement of unbuilt typescript-eslint,
@@ -57,8 +60,8 @@ References spelled only through symbolic links also reach the indexed source. A 
 file selected under both its link and its physical path is indexed once.
 
 Type-literal member keys can change once because type literals and lexical locals now
-have separate counters. Re-index both revisions with the same patched indexer when
-comparing TypeScript snapshots across this upgrade.
+have separate counters and JSX-callable siblings use new disambiguators. Re-index both
+revisions with the same patched indexer when comparing snapshots across this upgrade.
 
 ### Equal-score diff candidates
 

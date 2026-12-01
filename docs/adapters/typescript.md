@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.7`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.8`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -246,7 +246,12 @@ Other readings of the index:
   key resolved by the checker. Parentheses around the literal or intersection are transparent.
   When several declarations contribute to the same JSX tag member, the index references
   only the declaration identified by the JSX signature. Without that evidence the tag
-  member retains local occurrences.
+  member retains local occurrences. Same-name callable declarations under the same owner
+  use a hash of the written signature when it distinguishes them. The hash ignores ordinary
+  parameter bindings, including those in nested callback types, plus trivia and string quote
+  style. It retains explicit `this`, generic type parameter names, and identifiers referenced
+  within types. When the signature evidence is missing or shared, keys use a source-order
+  ordinal and carry `key_stability: "positional"` in the snapshot.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
   the methods of an object literal, are `local` symbols, which the engine drops; a call of one
   of a named closure may be recorded inside its outline. A parameter has a global symbol

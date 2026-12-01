@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.7",
+  "version": "0.6.2+gosanja.8",
   "files": {
-    "dist/package.json": "6bf653a5a2cd10806d803edaf23bf176171a6ced8699f89c7338992d4f05631a",
-    "dist/src/FileIndexer.js": "26741bbbb2cccf6679c4dba2e64d8da672f6c6df793345122e7355cbfb73b11d",
+    "dist/package.json": "5b64b37c055065fee91da801e61e4602d0f59ec055c28e9724bc1c1032a7131c",
+    "dist/src/FileIndexer.js": "7d143a4a0c76a4e7be8aa07ed19b92878ae0031a76f989c78778c6c4866679f4",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "72d2ac2191bea65fa6c91bcc59ced0b17fe7b4bc5ec01d75def69c9d8da96954"
   },

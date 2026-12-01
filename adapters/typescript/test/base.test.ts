@@ -161,7 +161,7 @@ test("a project indexes with the pinned indexer, leaves its tree as it was and k
     contract: "0.7",
     layers: { base: { status: "ok" } },
     tools: [
-      { name: "scip-typescript", version: "0.6.2+gosanja.7" },
+      { name: "scip-typescript", version: "0.6.2+gosanja.8" },
       { name: "typescript", version: "6.0.3" },
     ],
   });
