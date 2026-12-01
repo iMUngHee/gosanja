@@ -108,9 +108,11 @@ test("a base-only snapshot locates regular and empty unresolved modules in UTF-8
   ]);
 });
 
-for (const [route, references] of [
-  ["native", ["./packages/lib"]],
-  ["alias", ["./packages/lib", "./linked-lib"]],
+for (const [route, references, indexedLib] of [
+  ["physical", ["./packages/lib"], "packages/lib"],
+  ["physical and alias", ["./packages/lib", "./linked-lib"], "packages/lib"],
+  ["one alias", ["./other-link"], "other-link"],
+  ["two aliases", ["./other-link", "./linked-lib"], "linked-lib"],
 ] as const) {
   test(`explicit project references redirect emitted declarations to indexed sources (${route})`, (t) => {
     const dir = scratch(t);
@@ -146,15 +148,30 @@ for (const [route, references] of [
       "packages/lib/src/index.ts": "export function plain() { return 1; }\n",
     });
     fs.symlinkSync("packages/lib", path.join(root, "linked-lib"));
+    fs.symlinkSync("packages/lib", path.join(root, "other-link"));
     fs.mkdirSync(path.join(root, "node_modules"));
     fs.symlinkSync("../packages/lib", path.join(root, "node_modules/ref-lib"));
     const adapters = installed(t);
-    const calls = (name: string) => {
+    const source = [["npm:ref-lib:src/`index.ts`/plain().", "declared"]];
+    const declaration = [["npm:ref-lib:dist/`index.d.ts`/plain().", "declared"]];
+    const calls = (name: string, extraFiles: string[] = []) => {
       const out = path.join(dir, name);
       const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
       assert.equal(indexed.status, 0, indexed.stderr);
       const validated = runEngine(t, ["validate", out, "--root", root], adapters);
       assert.equal(validated.status, 0, validated.stderr);
+      assert.deepEqual(
+        readJsonl(path.join(out, "files.jsonl")).map(({ path }) => path),
+        [`${indexedLib}/src/index.ts`, ...extraFiles, "src/main.ts"],
+      );
+      assert.deepEqual(
+        readJsonl(path.join(out, "gaps.jsonl")).filter(({ gap }) => gap === "symbol-collision"),
+        [],
+      );
+      assert.equal(
+        readJsonl(path.join(out, "entities.jsonl")).filter(({ name }) => name === "plain").length,
+        1,
+      );
       return readJsonl(path.join(out, "relations.jsonl"))
         .filter(({ rel }) => rel === "call")
         .map(({ to, resolution }) => [to, resolution]);
@@ -164,6 +181,36 @@ for (const [route, references] of [
       "packages/lib/dist/index.d.ts": "export declare function plain(): number;\n",
     });
     const built = calls("built");
+    if (route === "two aliases") {
+      writeTree(root, {
+        "tsconfig.json": JSON.stringify({
+          ...config,
+          include: ["src", "packages/lib/src/index.ts"],
+        }),
+      });
+      assert.deepEqual(calls("shared source"), source);
+      writeTree(root, {
+        "tsconfig.json": '{"files":[],"references":[{"path":"./src"},{"path":"./linked-lib"}]}',
+        "src/tsconfig.json": JSON.stringify({
+          ...config,
+          include: ["main.ts"],
+          references: [{ path: "../bridge" }],
+        }),
+        "bridge/tsconfig.json":
+          '{"files":[],"references":[{"path":"../other-link/tsconfig.json"}]}',
+      });
+      assert.deepEqual(calls("transitive reference"), source);
+      writeTree(root, {
+        "tsconfig.json": JSON.stringify({
+          ...config,
+          references: [{ path: "./packages/lib/tsconfig.tools.json" }, ...config.references],
+        }),
+        "packages/lib/tsconfig.tools.json":
+          '{"compilerOptions":{"composite":true,"outDir":"tools-dist"},"files":["tools.ts"]}',
+        "packages/lib/tools.ts": "export const tool = 1;\n",
+      });
+      assert.deepEqual(calls("two configs in one directory", ["packages/lib/tools.ts"]), source);
+    }
     writeTree(root, {
       "tsconfig.json": JSON.stringify({
         ...config,
@@ -176,8 +223,6 @@ for (const [route, references] of [
     const declarationOptOut = calls("declaration-opt-out");
     writeTree(root, { "packages/lib/package.json": libPackage("./src/index.ts") });
     const sourceOptOut = calls("source-opt-out");
-    const source = [["npm:ref-lib:src/`index.ts`/plain().", "declared"]];
-    const declaration = [["npm:ref-lib:dist/`index.d.ts`/plain().", "declared"]];
     assert.deepEqual(
       { unbuilt, built, declarationOptOut, sourceOptOut },
       {

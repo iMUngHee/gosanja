@@ -1,6 +1,17 @@
 --- a/dist/src/ProjectIndexer.js
 +++ b/dist/src/ProjectIndexer.js
-@@ -27,11 +27,8 @@
+@@ -10,6 +10,10 @@
+ import { isSvelteFile, sanitizeSvelteDocumentation, svelteShimPath, SvelteSupport, } from './Svelte.js';
+ function createCompilerHost(cache, compilerOptions, projectOptions, hasSvelte, sourceInfos) {
+     const host = ts.createCompilerHost(compilerOptions);
++    // The adapter supplies the selected spellings for linked TypeScript projects.
++    if (projectOptions.configureHost) {
++        projectOptions.configureHost(host);
++    }
+     if (!hasSvelte && !projectOptions.globalCaches) {
+         return host;
+     }
+@@ -27,11 +31,8 @@
          // and keeps its own copy of the nearest package.json.
          host.getModuleResolutionCache = () => svelte.moduleResolutionCache;
      }
@@ -13,7 +24,7 @@
              const fromCache = cache.parsedCommandLines.get(fileName);
              if (fromCache !== undefined) {
                  return fromCache;
-@@ -98,7 +95,14 @@
+@@ -98,7 +99,14 @@
                  svelteShimPath(),
              ]
              : config.fileNames;

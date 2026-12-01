@@ -1,24 +1,99 @@
 // Index the adapter's selected graph with the same ProjectIndexer and SCIP output.
-// This lets the adapter fix the project order and preserve explicit jsconfig options.
+// This preserves the adapter's config paths, file paths and explicit jsconfig options.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { type Index, IndexSchema, TextEncoding } from "@scip-code/scip";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
+import ts from "typescript";
 import { INDEXER_VERSION } from "./indexer.ts";
-import { parseProject } from "./project.ts";
+import { relative, representative } from "./paths.ts";
+import { type Graph, parseProject } from "./project.ts";
 
-const [output, maxBytes, mode, ...configs] = process.argv.slice(2);
-if (
-  output === undefined ||
-  maxBytes === undefined ||
-  (mode !== "native" && mode !== "discovered")
-) {
+const [output, maxBytes, projectGraph] = process.argv.slice(2);
+if (output === undefined || maxBytes === undefined || projectGraph === undefined) {
   throw new Error("missing indexer arguments");
 }
 
 const cwd = process.cwd();
+const graph = JSON.parse(fs.readFileSync(projectGraph, "utf8")) as Extract<Graph, { ok: true }>;
+const selectedConfigs = new Map<string, string>();
+const selectedDirectories = new Map<string, string>();
+if (graph.linkedProjects) {
+  for (const { config } of graph.projects) {
+    selectedConfigs.set(fs.realpathSync(config), config);
+    const dir = path.dirname(config);
+    const real = fs.realpathSync(dir);
+    selectedDirectories.set(real, representative(real, dir, selectedDirectories.get(real)));
+  }
+}
+
+function selectReferences(parsed: ts.ParsedCommandLine): void {
+  if (parsed.projectReferences === undefined) return;
+  parsed.projectReferences = parsed.projectReferences.map((reference) => {
+    const written = ts.resolveProjectReferencePath(reference);
+    const selected = selectedConfigs.get(ts.sys.realpath?.(written) ?? written);
+    return selected === undefined || selected === written
+      ? reference
+      : { ...reference, path: selected };
+  });
+}
+
+function configureHost(host: ts.CompilerHost): void {
+  const realpath = host.realpath;
+  if (realpath !== undefined) {
+    host.realpath = (file) => {
+      const real = realpath(file);
+      // TypeScript also realpaths the installed package directory when an output does
+      // not exist yet. Its virtual declaration lookup uses this same directory spelling.
+      for (let dir = real; ; dir = path.dirname(dir)) {
+        const selected = selectedDirectories.get(dir);
+        if (selected !== undefined) return path.join(selected, path.relative(dir, real));
+        if (dir === cwd || path.dirname(dir) === dir) return real;
+      }
+    };
+  }
+  host.getParsedCommandLine = (config) => {
+    const parsed = ts.getParsedCommandLineOfConfigFile(config, undefined, {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: () => {},
+    });
+    if (parsed === undefined) return;
+    selectReferences(parsed);
+
+    // Different configs can share a package directory. Module resolution uses one
+    // spelling for that directory, including for its not-yet-emitted declarations.
+    const directory = path.dirname(config);
+    const physical = fs.realpathSync(directory);
+    const selected = selectedDirectories.get(physical);
+    if (selected === undefined) return parsed;
+    const { options } = parsed;
+    if (
+      directory !== selected &&
+      options.outDir === undefined &&
+      options.declarationDir === undefined &&
+      options.outFile === undefined &&
+      parsed.fileNames.every((file) => relative(directory, file) !== undefined)
+    ) {
+      // Adjacent declaration paths use each source's position within the package.
+      options.rootDir = directory;
+      options.declarationDir = selected;
+      return parsed;
+    }
+    for (const option of ["outDir", "declarationDir", "outFile"] as const) {
+      const output = options[option];
+      if (output === undefined) continue;
+      const rel =
+        output === directory || output === physical
+          ? ""
+          : (relative(directory, output) ?? relative(physical, output));
+      if (rel !== undefined) options[option] = path.join(selected, rel);
+    }
+    return parsed;
+  };
+}
+
 const cache = {
   sources: new Map(),
   parsedCommandLines: new Map(),
@@ -41,11 +116,16 @@ try {
       },
     }),
   );
-  for (const config of configs) {
-    const rel = path.relative(cwd, config);
-    const parsed = parseProject(config, rel, mode === "discovered");
-    if (parsed.fileNames.length === 0) continue;
-    if (parsed.fileNames.some((file) => file.endsWith(".svelte"))) {
+  for (const { config, rel, fileNames } of graph.projects) {
+    if (fileNames.length === 0) continue;
+    const parsed = parseProject(config, rel, graph.roots !== undefined);
+    parsed.fileNames = fileNames;
+    const sourceRedirect =
+      graph.linkedProjects &&
+      !!parsed.projectReferences?.length &&
+      !parsed.options.disableSourceOfProjectReferenceRedirect;
+    if (sourceRedirect) selectReferences(parsed);
+    if (fileNames.some((file) => file.endsWith(".svelte"))) {
       Object.assign(parsed.options, { allowNonTsExtensions: true, allowJs: true });
     }
     new ProjectIndexer(
@@ -56,6 +136,7 @@ try {
         projectDisplayName: rel,
         progressBar: false,
         globalCaches: true,
+        ...(sourceRedirect && { configureHost }),
         maxFileByteSizeNumber: Number(maxBytes),
         writeIndex,
       },

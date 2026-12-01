@@ -4,7 +4,7 @@
  {
      "name": "@sourcegraph/scip-typescript",
 -    "version": "0.6.2",
-+    "version": "0.6.2+gosanja.6",
++    "version": "0.6.2+gosanja.7",
      "description": "SCIP indexer for TypeScript, JavaScript, and Svelte",
      "publisher": "sourcegraph",
      "bin": "dist/src/main.js",

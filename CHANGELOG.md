@@ -30,7 +30,7 @@ the fact is absent.
 
 ### Patched TypeScript indexer
 
-The TypeScript adapter records `scip-typescript 0.6.2+gosanja.6` in its SCIP metadata and
+The TypeScript adapter records `scip-typescript 0.6.2+gosanja.7` in its SCIP metadata and
 snapshot manifests. After installing its npm lock, apply and verify the patches with
 `node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
 and diff formats are unchanged.
@@ -53,6 +53,8 @@ The indexer follows explicit TypeScript project references to source, including 
 declaration outputs are absent. In an initial measurement of unbuilt typescript-eslint,
 resolving those imports reduced property definitions from 106,284 to 24,600 and brought
 the total entity count from 114,033 to 32,349, close to the built baseline's 32,817.
+References spelled only through symbolic links also reach the indexed source. A source
+file selected under both its link and its physical path is indexed once.
 
 Type-literal member keys can change once because type literals and lexical locals now
 have separate counters. Re-index both revisions with the same patched indexer when

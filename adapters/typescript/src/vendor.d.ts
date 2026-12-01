@@ -19,6 +19,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
     Symbol,
     TypeChecker,
     CreateSourceFileOptions,
+    CompilerHost,
   } from "typescript";
 
   export class ProjectIndexer {
@@ -30,6 +31,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
         projectDisplayName: string;
         progressBar: boolean;
         globalCaches: boolean;
+        configureHost?: (host: CompilerHost) => void;
         maxFileByteSizeNumber: number;
         writeIndex: (index: Index) => void;
       },

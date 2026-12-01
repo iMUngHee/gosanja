@@ -86,25 +86,28 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       nodeArgs.push("--import", new URL("./syntax/render-observer.ts", import.meta.url).href);
       env.GOSANJA_RENDER_VALUES = renderOutput;
     }
-    const indexerArgs =
-      javascript || graph.explicitProjects
-        ? [
-            path.join(import.meta.dirname, "index-projects.ts"),
-            staged,
-            String(SIZE_LIMIT),
-            graph.roots === undefined ? "native" : "discovered",
-            ...graph.projects.map((project) => project.config),
-          ]
-        : [
-            input.indexer,
-            "index",
-            "--no-progress-bar",
-            "--max-file-byte-size",
-            SIZE_FLAG,
-            "--output",
-            staged,
-            ...(graph.roots ?? []),
-          ];
+    let indexerArgs: string[];
+    if (javascript || graph.linkedProjects) {
+      const projectGraph = path.join(work, "project-graph.json");
+      fs.writeFileSync(projectGraph, JSON.stringify(graph));
+      indexerArgs = [
+        path.join(import.meta.dirname, "index-projects.ts"),
+        staged,
+        String(SIZE_LIMIT),
+        projectGraph,
+      ];
+    } else {
+      indexerArgs = [
+        input.indexer,
+        "index",
+        "--no-progress-bar",
+        "--max-file-byte-size",
+        SIZE_FLAG,
+        "--output",
+        staged,
+        ...(graph.roots ?? []),
+      ];
+    }
     const child = spawnSync(process.execPath, [...nodeArgs, ...indexerArgs], {
       cwd: root,
       env,

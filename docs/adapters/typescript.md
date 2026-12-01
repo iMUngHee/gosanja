@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.6`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.7`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -148,13 +148,16 @@ referenced projects first. Each project selects files through `files`, `include`
 `exclude`. The compiler can read files outside that selection for their types, including
 imports and declarations in `node_modules`. The index contains documents for selected
 files. The first project that emits a shared file supplies its document.
+When configurations are reached through symbolic links, that rule also applies to
+files selected under different paths to the same source.
 
 For explicit `references` in a TypeScript configuration, the indexer enables the compiler's
 source redirect. A caller can reach a referenced project's indexed source even when the
 package exports a declaration file from its build directory or that declaration has yet to
 be built. Set `disableSourceOfProjectReferenceRedirect` in the caller's configuration to
 use ordinary module resolution. Workspace discovery selects packages for indexing.
-The compiler gets its project references from the configuration.
+The compiler gets its project references from the configuration, using the adapter's
+selected path for each linked project.
 
 These follow from TypeScript's own rules and may surprise:
 

@@ -22,7 +22,7 @@ export type Graph =
       roots?: string[];
       projects: Project[];
       diagnostics: string[];
-      explicitProjects: boolean;
+      linkedProjects: boolean;
     }
   | { ok: false; code: string; message: string };
 
@@ -56,8 +56,10 @@ export function readGraph(root: string): Graph {
   try {
     const initial = readProjects(root, roots, new Map());
     const pathsByConfig = new Map<string, string[]>();
+    let linkedProjects = false;
     for (const { config } of initial.projects) {
       const real = fs.realpathSync(config);
+      if (config !== real) linkedProjects = true;
       const paths = pathsByConfig.get(real) ?? [];
       paths.push(config);
       pathsByConfig.set(real, paths);
@@ -72,10 +74,23 @@ export function readGraph(root: string): Graph {
       }
     }
     // Traverse the selected spellings so their relative references determine the graph.
-    const explicitProjects = aliases.size > 0;
-    const { projects, diagnostics } = explicitProjects
-      ? readProjects(root, roots, aliases)
-      : initial;
+    const { projects, diagnostics } =
+      aliases.size > 0 ? readProjects(root, roots, aliases) : initial;
+    if (linkedProjects) {
+      // References precede their callers. A shared file keeps the first project's path
+      // even if the caller spells it differently.
+      const namesByFile = new Map<string, string>();
+      for (const project of projects) {
+        const names = project.fileNames.map((file) => {
+          const real = ts.sys.realpath?.(file) ?? file;
+          if (relative(root, real) === undefined) return file;
+          const chosen = namesByFile.get(real) ?? file;
+          namesByFile.set(real, chosen);
+          return chosen;
+        });
+        project.fileNames = [...new Set(names)];
+      }
+    }
     if (projects.every((project) => project.fileNames.length === 0)) {
       return {
         ok: false,
@@ -88,7 +103,7 @@ export function readGraph(root: string): Graph {
       ...(roots === undefined ? {} : { roots }),
       projects,
       diagnostics,
-      explicitProjects,
+      linkedProjects,
     };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, code: error.code, message: error.message };
