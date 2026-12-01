@@ -2,7 +2,7 @@
 use crate::validate::ReadSnapshot;
 use gosanja_schema::{
     diff::{Description, EntityRow, Properties, Sides},
-    snapshot::{self, Def, OutlineNode, SyntaxRow},
+    snapshot::{self, Def, OutlineKind, OutlineNode, SyntaxRow},
 };
 use std::collections::BTreeMap;
 
@@ -14,21 +14,33 @@ pub(super) fn lines(definition: &Def) -> Option<u64> {
         .checked_sub(u64::from(end_column == 0 && end_line > start_line))
 }
 
-fn outline(nodes: &[OutlineNode]) -> BTreeMap<String, u64> {
-    let mut counts = BTreeMap::new();
-    let mut stack: Vec<_> = nodes.iter().collect();
+#[derive(Default)]
+struct OutlineSummary {
+    counts: BTreeMap<String, u64>,
+    closure_directives: Vec<Vec<String>>,
+}
+
+fn outline(nodes: &[OutlineNode]) -> OutlineSummary {
+    let mut summary = OutlineSummary::default();
+    let mut stack: Vec<_> = nodes.iter().rev().collect();
     while let Some(node) = stack.pop() {
         let name = serde_json::to_value(node.k).expect("outline kind is a string");
-        *counts
+        *summary
+            .counts
             .entry(
                 name.as_str()
                     .expect("serialized outline kind is a JSON string")
                     .to_owned(),
             )
             .or_default() += 1;
-        stack.extend(node.children.iter().flatten());
+        if node.k == OutlineKind::Closure {
+            summary
+                .closure_directives
+                .push(node.directives.clone().unwrap_or_default());
+        }
+        stack.extend(node.children.iter().flatten().rev());
     }
-    counts
+    summary
 }
 
 fn difference<T: PartialEq>(old: Option<T>, new: Option<T>) -> Option<Sides<T>> {
@@ -67,8 +79,18 @@ fn properties(
         properties.visibility = difference(left.visibility.clone(), right.visibility.clone());
         properties.qualifiers = difference(left.qualifiers.clone(), right.qualifiers.clone());
         properties.attributes = difference(left.attributes.clone(), right.attributes.clone());
+        properties.directives = difference(left.directives.clone(), right.directives.clone());
         if let Some((old, new)) = left.outline.as_deref().zip(right.outline.as_deref()) {
-            properties.outline = difference(Some(outline(old)), Some(outline(new)));
+            let old = outline(old);
+            let new = outline(new);
+            let with_directives = |slots: Vec<Vec<String>>| {
+                slots.iter().any(|slot| !slot.is_empty()).then_some(slots)
+            };
+            properties.closure_directives = difference(
+                with_directives(old.closure_directives),
+                with_directives(new.closure_directives),
+            );
+            properties.outline = difference(Some(old.counts), Some(new.counts));
         }
     }
     properties

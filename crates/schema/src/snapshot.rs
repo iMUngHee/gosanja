@@ -541,6 +541,9 @@ pub struct SyntaxRow {
     /// Attributes directly on the definition, in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Vec<String>>,
+    /// Prologue directives, in source order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directives: Option<Vec<String>>,
     /// Control-flow outline of the body; absent means not analysed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Vec<OutlineNode>>,
@@ -594,6 +597,9 @@ pub struct OutlineNode {
     /// The name range of the local closure called within this outline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Range>,
+    /// Prologue directives of a nested function. Only closures carry this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directives: Option<Vec<String>>,
     /// Nested nodes in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<Self>>,

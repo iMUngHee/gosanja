@@ -26,6 +26,8 @@
         "visibility": {"$ref": "diff-entity.schema.json#/$defs/sides/text"},
         "qualifiers": {"$ref": "diff-entity.schema.json#/$defs/sides/texts"},
         "attributes": {"$ref": "diff-entity.schema.json#/$defs/sides/texts"},
+        "directives": {"$ref": "diff-entity.schema.json#/$defs/sides/texts"},
+        "closure_directives": {"$ref": "diff-entity.schema.json#/$defs/sides/closure-directives"},
         "outline": {"$ref": "diff-entity.schema.json#/$defs/sides/outline"}
       },
       "minProperties": 1
@@ -94,9 +96,11 @@
       "lines": {"$ref": "diff-entity.schema.json#/$defs/pair", "required": ["old", "new"], "properties": {"old": {"type": "integer", "minimum": 1}, "new": {"type": "integer", "minimum": 1}}},
       "text": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}},
       "texts": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"type": "array", "items": {"type": "string"}}, "new": {"type": "array", "items": {"type": "string"}}}},
+      "closure-directives": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "diff-entity.schema.json#/$defs/directive-lists"}, "new": {"$ref": "diff-entity.schema.json#/$defs/directive-lists"}}},
       "outline": {"$ref": "diff-entity.schema.json#/$defs/pair", "required": ["old", "new"], "properties": {"old": {"$ref": "diff-entity.schema.json#/$defs/outline-counts"}, "new": {"$ref": "diff-entity.schema.json#/$defs/outline-counts"}}}
     },
     "pair": {"type": "object", "anyOf": [{"required": ["old"]}, {"required": ["new"]}]},
+    "directive-lists": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
     "outline-counts": {
       "type": "object",
       "propertyNames": {"pattern": "^[a-z][a-z-]*$"},

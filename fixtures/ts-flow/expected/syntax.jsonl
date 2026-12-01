@@ -1,10 +1,10 @@
 {"key":"npm:ts-flow-lib:src/`index.ts`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow-lib:src/`index.ts`/Meter#","visibility":"export","outline":[],"src":"adapter:typescript/syntax"}
-{"key":"npm:ts-flow-lib:src/`index.ts`/Meter#`<constructor>`().","outline":[{"k":"call","range":[8,17,8,29],"callee":[8,17,8,22]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow-lib:src/`index.ts`/Meter#`<constructor>`().","outline":[{"k":"call","range":[9,17,9,29],"callee":[9,17,9,22]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow-lib:src/`index.ts`/Meter#value.","src":"adapter:typescript/syntax"}
-{"key":"npm:ts-flow-lib:src/`index.ts`/scale().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[1,2,1,15]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow-lib:src/`index.ts`/scale().","visibility":"export","directives":["use server"],"outline":[{"k":"exit","detail":"return","range":[2,2,2,15]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/__tests__/`imports.cjs`/","outline":[{"k":"call","range":[0,35,0,61],"callee":[0,35,0,42]}],"src":"adapter:typescript/syntax"}
-{"key":"npm:ts-flow:src/`commonjs.cjs`/","outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`commonjs.cjs`/","directives":["use strict"],"outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/count().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[7,2,7,21]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/emoji().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[11,2,11,41],"children":[{"k":"call","range":[11,9,11,26],"callee":[11,9,11,14]},{"k":"call","range":[11,29,11,40],"callee":[11,29,11,34]}]}],"src":"adapter:typescript/syntax"}

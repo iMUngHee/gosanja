@@ -65,6 +65,7 @@
         "visibility": false,
         "qualifiers": false,
         "attributes": false,
+        "directives": false,
         "outline": false,
         "test": false
       },
@@ -79,6 +80,7 @@
         "visibility": {"type": "string"},
         "qualifiers": {"type": "array", "items": {"type": "string"}},
         "attributes": {"type": "array", "items": {"type": "string"}},
+        "directives": {"type": "array", "items": {"type": "string"}},
         "outline": {"type": "array", "items": {"$ref": "syntax.schema.json#/$defs/node"}}
       },
       "required": ["anchor"],
@@ -91,6 +93,7 @@
           "visibility": false,
           "qualifiers": false,
           "attributes": false,
+          "directives": false,
           "outline": false
         },
         "required": ["row", "test"]

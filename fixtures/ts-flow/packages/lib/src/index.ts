@@ -1,4 +1,5 @@
 export function scale(n: number): number {
+  "use server";
   return n * 2;
 }
 

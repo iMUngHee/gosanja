@@ -1,7 +1,8 @@
 // The declarations that get a syntax row, the token each is anchored at, and the facts written
-// on it: visibility, qualifiers and decorators.
+// on it: visibility, qualifiers, decorators and prologue directives.
 
 import ts from "typescript";
+import { directivesOf } from "./directives.ts";
 
 /** A declaration that may get a row. */
 export interface Candidate {
@@ -134,6 +135,7 @@ export interface Facts {
   visibility?: string;
   qualifiers?: string[];
   attributes?: string[];
+  directives?: string[];
 }
 
 /** The written facts of a candidate, each in source order. */
@@ -187,6 +189,8 @@ export function factsOf(candidate: Candidate): Facts {
     return name === undefined ? [] : [name];
   });
   if (attributes.length > 0) facts.attributes = attributes;
+  const directives = directivesOf(candidate.executable ?? node);
+  if (directives !== undefined) facts.directives = directives;
   return facts;
 }
 

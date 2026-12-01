@@ -252,6 +252,9 @@ pub struct SyntaxFact {
     /// Attributes directly on the definition, in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Vec<String>>,
+    /// Prologue directives, in source order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directives: Option<Vec<String>>,
     /// Control-flow outline of the body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Vec<OutlineNode>>,

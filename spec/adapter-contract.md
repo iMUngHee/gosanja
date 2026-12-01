@@ -15,7 +15,7 @@ ecosystem. A run produces only the layers it is asked for (see [index](#index)).
 | Layer | Content | File | Required |
 | --- | --- | --- | --- |
 | `base` | definitions, references and relationships | `index.scip`, a [SCIP](https://github.com/scip-code/scip) index | yes |
-| `syntax` | bodies, visibility, qualifiers, attributes and a control-flow outline | `syntax.jsonl` | no |
+| `syntax` | bodies, visibility, qualifiers, attributes, directives and a control-flow outline | `syntax.jsonl` | no |
 | `calls` | call evidence from a compiler or an equivalent whole-program analysis | `calls.jsonl` | no |
 | `build` | build targets, which targets include each source file, file-level test code and build constraints | `build.jsonl` | no |
 
@@ -312,12 +312,19 @@ An ordinary syntax row has no tag.
 | `visibility` | string, optional | as written in the source |
 | `qualifiers` | array of strings, optional | keywords on the definition, source order |
 | `attributes` | array of strings, optional | attributes, annotations or decorators directly on it, source order |
+| `directives` | array of strings, optional | prologue directive strings of the file or function, in source order |
 | `outline` | array of nodes, optional | control-flow outline of the body |
 
 `body` matters when the base layer gives no extent for definitions: the engine uses it to
 decide which definition a reference belongs to.
 
-An outline node has `k`, `detail?`, `range`, `callee?`, `name?`, `target?` and `children?`,
+A file's directives go on its file container's row and a function's directives go on its
+definition row. An adapter can record a nested function's directives on its `closure` node
+when the function has no row of its own. Give the string contents as written between their
+quotes, including escape spelling, empty strings and repetitions.
+
+An outline node has `k`, `detail?`, `range`, `callee?`, `name?`, `target?`, `directives?`
+and `children?`,
 with the kinds and meanings given in [snapshot.md](snapshot.md#syntaxjsonl). These rules bind
 the adapter:
 

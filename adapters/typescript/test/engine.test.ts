@@ -224,3 +224,48 @@ test("a Yarn workspace marked only by package.json requires explicit adapter sel
   assert.equal(file?.path, "packages/app/src/main.js");
   assert.deepEqual(file?.targets, ["tsconfig:packages/app/jsconfig.json"]);
 });
+
+test("same-length directive edits appear in file, function and anonymous closure diffs", (t) => {
+  const root = scratch(t);
+  const adapters = installed(t);
+  const source = `'use client';
+export function action() {
+  'use server';
+  const plain = () => 0;
+  return () => { 'use server'; return plain(); };
+}
+`;
+  const take = (text: string) => {
+    writeTree(root, {
+      "package.json": '{"name":"probe","version":"1.0.0"}',
+      "tsconfig.json": '{"include":["*.ts"]}',
+      "action.ts": text,
+    });
+    const out = path.join(scratch(t), "snapshot");
+    const index = runEngine(
+      t,
+      ["index", "--root", root, "--out", out, "--layers", "base,syntax"],
+      adapters,
+    );
+    assert.equal(index.status, 0, index.stderr);
+    const validate = runEngine(t, ["validate", out, "--root", root], adapters);
+    assert.equal(validate.status, 0, validate.stderr);
+    return out;
+  };
+
+  const before = take(source);
+  const after = take(source.replace(/use client|use server/g, "use custom"));
+  const diff = path.join(scratch(t), "diff");
+  const compared = runEngine(t, ["diff", before, after, "--out", diff], adapters);
+  assert.equal(compared.status, 0, compared.stderr);
+  assert.deepEqual(
+    readJsonl(path.join(diff, "entities.jsonl")).map((row) => row.properties),
+    [
+      { directives: { old: ["use client"], new: ["use custom"] } },
+      {
+        directives: { old: ["use server"], new: ["use custom"] },
+        closure_directives: { old: [[], ["use server"]], new: [[], ["use custom"]] },
+      },
+    ],
+  );
+});

@@ -110,6 +110,7 @@ fn outline() -> Vec<OutlineNode> {
         callee: None,
         name: None,
         target: None,
+        directives: None,
         children: Some(vec![
             OutlineNode {
                 k: OutlineKind::Call,
@@ -118,6 +119,7 @@ fn outline() -> Vec<OutlineNode> {
                 callee: Some(Range::new(4, 8, 4, 13)),
                 name: None,
                 target: None,
+                directives: None,
                 children: None,
             },
             OutlineNode {
@@ -127,6 +129,7 @@ fn outline() -> Vec<OutlineNode> {
                 callee: None,
                 name: None,
                 target: None,
+                directives: None,
                 children: None,
             },
         ]),
@@ -446,6 +449,7 @@ fn syntax_rows_pass_their_schema() {
         visibility: Some("pub".into()),
         qualifiers: Some(vec!["async".into()]),
         attributes: Some(vec!["inline".into()]),
+        directives: Some(vec!["use strict".into()]),
         outline: Some(outline()),
         src: "adapter:fake/syntax".into(),
     };
@@ -885,6 +889,7 @@ fn every_adapter_file_type_passes_its_schema() {
         visibility: Some("pub".into()),
         qualifiers: Some(vec![]),
         attributes: Some(vec!["derive:Debug".into()]),
+        directives: Some(vec!["use server".into()]),
         outline: Some(outline()),
     };
     schemas.assert_valid("syntax-fact", &to_value(&fact));
@@ -896,6 +901,7 @@ fn every_adapter_file_type_passes_its_schema() {
             visibility: None,
             qualifiers: None,
             attributes: None,
+            directives: None,
             outline: None,
         }),
     );

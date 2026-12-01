@@ -255,7 +255,7 @@ test("the declared calls NOTE.md lists, with their sites", () => {
     [90, 15],
   ]);
   assert.deepEqual(calls(flow, at(S, "read", 62)), [[71, 14]]);
-  assert.deepEqual(calls(flow, at(L, "<constructor>", 7)), [
+  assert.deepEqual(calls(flow, at(L, "<constructor>", 8)), [
     [72, 15],
     [72, 40],
   ]);
@@ -267,7 +267,7 @@ test("the declared calls NOTE.md lists, with their sites", () => {
   assert.deepEqual(calls(at(S, "read", 62), at(S, "describe", 43)), [[63, 17]]);
   assert.deepEqual(calls(at(S, "<get>double", 74), at(S, "read", 62)), [[75, 16]]);
   assert.deepEqual(calls(at(S, "size", 84), group(S, "tally")), [[84, 9]]);
-  assert.deepEqual(calls(at(L, "<constructor>", 7), at(L, "scale", 0)), [[8, 17]]);
+  assert.deepEqual(calls(at(L, "<constructor>", 8), at(L, "scale", 0)), [[9, 17]]);
   assert.deepEqual(calls(at("src/view.tsx", "View", 6), count), [[7, 17]]);
   assert.deepEqual(calls(at("src/widget.jsx", "Widget", 2), at("src/widget.jsx", "label", 6)), [
     [3, 17],
@@ -392,7 +392,7 @@ test("written facts of the definitions in NOTE.md", () => {
     qualifiers: ["default"],
   });
   assert.deepEqual(facts(at("src/legacy.js", "seed", 0)), { qualifiers: ["var"] });
-  assert.deepEqual(facts(at(L, "<constructor>", 7)), {});
+  assert.deepEqual(facts(at(L, "<constructor>", 8)), {});
 });
 
 test("bodies start at decorators, and constructors are anchored at their keyword", () => {
@@ -403,7 +403,7 @@ test("bodies start at decorators, and constructors are anchored at their keyword
   for (const [file, line] of [
     [S, 39],
     [S, 57],
-    [L, 7],
+    [L, 8],
   ] as const) {
     const ctor = entities.find((row) => row.key === at(file, "<constructor>", line))!;
     assert.deepEqual((ctor.def as Def).name, [line, 2, line, 13]);
@@ -552,7 +552,7 @@ test("a class or namespace whose members all have rows has an empty outline, dec
     at(S, "Gauge", 51),
     at(S, "Plain", 83),
     at(S, "ns", 4),
-    at(L, "Meter", 4),
+    at(L, "Meter", 5),
   ]) {
     assert.deepEqual(rowOf(key).outline, [], key);
   }

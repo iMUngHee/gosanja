@@ -54,6 +54,11 @@ module strings, including the bare star re-export and the dynamic import, remain
 references. In the CommonJS destructuring, `amount` and `copied` are import aliases.
 Both uses on line 2 refer to the imported property, with no separate module entity.
 
+## Directive prologues
+
+The file container for `src/commonjs.cjs` has `directives: ["use strict"]`. The function
+`scale` in `packages/lib/src/index.ts` has `directives: ["use server"]` on its syntax row.
+
 ## Positions after an astral character
 
 `flow.ts` line 11 is `  return count("🦀🦀") + count("ok");`. Each crab is two UTF-16
@@ -115,9 +120,9 @@ whatever the file's first token is.
 | `shapes.ts [84,2,6]` | `Plain.size`, a class property with an initialiser | | | |
 | `shapes.ts [87,24,33]` | `makePlain` | `export` | `default` | |
 | `index.ts [0,16,21]` | `scale` in `packages/lib/src` | `export` | | |
-| `index.ts [4,13,18]` | `Meter` in `packages/lib/src` | `export` | | |
-| `index.ts [5,2,7]` | `Meter.value` | | | |
-| `index.ts [7,2,13]` | `Meter` constructor | | | |
+| `index.ts [5,13,18]` | `Meter` in `packages/lib/src` | `export` | | |
+| `index.ts [6,2,7]` | `Meter.value` | | | |
+| `index.ts [8,2,13]` | `Meter` constructor | | | |
 | `view.tsx [2,16,21]` | `Panel` | `export` | | |
 | `view.tsx [6,16,20]` | `View` | `export` | | |
 | `view.tsx [10,10,14]` | interface `Twin` | | | |
@@ -227,7 +232,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `shapes.ts [75,16,20]` | `this.read()` | `Gauge.double` getter | declared call to `Gauge.read` |
 | `shapes.ts [84,9,14]` | `tally("abc")` | `Plain.size` | declared call to the overloaded `tally`; none from `Plain` |
 | `shapes.ts [88,9,20]`, whole call | `new Plain()` | `makePlain` | `open-call` gap |
-| `index.ts [8,17,22]` | `scale(start)` | `Meter` constructor | declared call to `scale` |
+| `index.ts [9,17,22]` | `scale(start)` | `Meter` constructor | declared call to `scale` |
 | `view.tsx [7,17,22]` | `count("view")` in a JSX child | `View` | declared call to `count` in `flow.ts` |
 | `view.tsx [7,10,15]`, `[7,33,38]` | the `Panel` tags | `View` | references to `Panel`, no call node |
 | `widget.jsx [3,17,22]` | `label()` in a JSX child | `Widget` | declared call to `label` |

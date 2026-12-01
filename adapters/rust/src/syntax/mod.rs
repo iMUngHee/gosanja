@@ -117,6 +117,7 @@ fn fact(file: &str, item: items::Item) -> SyntaxFact {
         visibility: item.visibility,
         qualifiers: some(item.qualifiers),
         attributes: some(item.attributes),
+        directives: None,
         outline: item.outline,
     }
 }
@@ -452,6 +453,7 @@ mod tests {
             callee: callee.map(Range),
             name: None,
             target: None,
+            directives: None,
             children: (!children.is_empty()).then_some(children),
         }
     }

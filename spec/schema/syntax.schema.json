@@ -7,6 +7,7 @@
     "visibility": {"type": "string"},
     "qualifiers": {"type": "array", "items": {"type": "string"}},
     "attributes": {"type": "array", "items": {"type": "string"}},
+    "directives": {"type": "array", "items": {"type": "string"}},
     "outline": {"type": "array", "items": {"$ref": "syntax.schema.json#/$defs/node"}},
     "src": {"$ref": "entity.schema.json#/$defs/provenance"}
   },
@@ -23,6 +24,7 @@
         "callee": {"$ref": "file.schema.json#/$defs/range"},
         "name": {"$ref": "file.schema.json#/$defs/range"},
         "target": {"$ref": "file.schema.json#/$defs/range"},
+        "directives": {"type": "array", "items": {"type": "string"}},
         "children": {"type": "array", "items": {"$ref": "syntax.schema.json#/$defs/node"}}
       },
       "required": ["k", "range"],
@@ -42,7 +44,7 @@
             "required": ["k"]
           },
           "else": {
-            "properties": {"name": false}
+            "properties": {"name": false, "directives": false}
           }
         },
         {

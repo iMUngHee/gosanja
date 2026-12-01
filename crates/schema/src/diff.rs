@@ -124,6 +124,10 @@ pub struct Properties {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Sides<Vec<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub directives: Option<Sides<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closure_directives: Option<Sides<Vec<Vec<String>>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<Sides<BTreeMap<String, u64>>>,
 }
 

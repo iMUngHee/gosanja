@@ -1,6 +1,7 @@
 // The control-flow outline of one definition (spec/snapshot.md, syntax.jsonl).
 
 import ts from "typescript";
+import { directivesOf } from "./directives.ts";
 import { nodeRange, type IndexedDocument, type Range } from "./positions.ts";
 
 export interface OutlineNode {
@@ -10,6 +11,7 @@ export interface OutlineNode {
   callee?: Range;
   name?: Range;
   target?: Range;
+  directives?: string[];
   children?: OutlineNode[];
 }
 
@@ -131,6 +133,8 @@ function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
       }
     }
     if (name !== undefined) closure.name = nodeRange(sf, name);
+    const directives = directivesOf(node);
+    if (directives !== undefined) closure.directives = directives;
     return [closure];
   }
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {

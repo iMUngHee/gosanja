@@ -44,6 +44,7 @@ fn leaf(k: OutlineKind, detail: Option<String>, range: Range) -> OutlineNode {
         callee: None,
         name: None,
         target: None,
+        directives: None,
         children: None,
     }
 }
@@ -90,6 +91,7 @@ impl Outline {
             callee,
             name: None,
             target: None,
+            directives: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -107,6 +109,7 @@ impl Outline {
             callee: None,
             name,
             target: None,
+            directives: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -119,6 +122,7 @@ impl Outline {
             callee: None,
             name: None,
             target: None,
+            directives: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -256,6 +260,7 @@ impl<'a> Visit<'a> for Outline {
                         callee: None,
                         name: None,
                         target: None,
+                        directives: None,
                         children: (!inner.is_empty()).then_some(inner),
                     });
                 }

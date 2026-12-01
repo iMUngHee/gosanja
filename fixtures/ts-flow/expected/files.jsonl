@@ -1,6 +1,6 @@
-{"path":"packages/lib/src/index.ts","language":"typescript","bytes":169,"lines":11,"sha256":"e90efef2d0929305b5d3cee3e02577eb4593a2b0aaf0be212f053cb7f2f9a4db","targets":["tsconfig:packages/lib/tsconfig.json"]}
+{"path":"packages/lib/src/index.ts","language":"typescript","bytes":185,"lines":12,"sha256":"ac6ad0e70cc2784900b293a2860d3d85ee93cc35deefc00b4f503d5016acd14f","targets":["tsconfig:packages/lib/tsconfig.json"]}
 {"path":"src/__tests__/imports.cjs","language":"javascript","bytes":97,"lines":3,"sha256":"bc1600963a19f62c3a9f8390fa9765203ed1b16727dc046373e184b4529ed46a","targets":["tsconfig:tsconfig.json"],"test":"file"}
-{"path":"src/commonjs.cjs","language":"javascript","bytes":32,"lines":1,"sha256":"f6dc53eb218bb46bc1800488b542be9b4404e5a8dc0303ce5c6765542d079927","targets":["tsconfig:tsconfig.json"]}
+{"path":"src/commonjs.cjs","language":"javascript","bytes":46,"lines":2,"sha256":"7725213bc6158baf428656cef69bc466c2cf4c8c0ec41f4b5273ba86ce2407c1","targets":["tsconfig:tsconfig.json"]}
 {"path":"src/flow.ts","language":"typescript","bytes":2331,"lines":97,"sha256":"c43de46e85231e95f947e3631303da895359456e31bc90b97516e64f4bc2baef","targets":["tsconfig:tsconfig.json"]}
 {"path":"src/imports.test.ts","language":"typescript","bytes":542,"lines":14,"sha256":"5c40665ad52688916b5dd47d3a26520bd39449ea48fcaf91f9f04ff00613238d","targets":["tsconfig:tsconfig.json"],"test":"file"}
 {"path":"src/legacy.js","language":"javascript","bytes":191,"lines":13,"sha256":"8b926b023cde699adb6631827ad7aa589ba13aa459c27c25f723b0e81a295904","targets":["tsconfig:tsconfig.json"]}

@@ -18,6 +18,16 @@ admitted by their base index. Rust callers can set `AdapterResult::unresolved_mo
 to `None` when they have no sites and account for `GapKind::UnresolvedModule` in exhaustive
 matches.
 
+### TypeScript and JavaScript directive prologues
+
+The TypeScript adapter preserves the written prologue strings of files and function bodies,
+including `use client` and `use server`. Snapshot syntax rows and nested closure nodes can
+carry `directives`. Paired entity diffs report `directives` and `closure_directives` as
+ordered values. These fields describe the source and carry no framework-specific behavior.
+The Unreleased adapter, snapshot and diff versions stay 0.7, 0.8 and 0.7. Rust consumers
+constructing `SyntaxFact`, `SyntaxRow` or `OutlineNode` can set `directives: None` when
+the fact is absent.
+
 ### Patched TypeScript indexer
 
 The TypeScript adapter records `scip-typescript 0.6.2+gosanja.1` in its SCIP metadata and

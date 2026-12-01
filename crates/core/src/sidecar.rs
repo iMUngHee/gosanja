@@ -220,6 +220,7 @@ fn apply_syntax_facts<'a>(
             visibility: fact.visibility.clone(),
             qualifiers: fact.qualifiers.clone(),
             attributes: fact.attributes.clone(),
+            directives: fact.directives.clone(),
             outline,
             src: src.clone(),
         });

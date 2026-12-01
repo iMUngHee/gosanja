@@ -1099,3 +1099,32 @@ fn decls_a_syntax_row_keyed_to_them_is_reported() {
 
 include!("build/validate.rs");
 include!("tokens/validate.rs");
+
+#[test]
+fn outline_directives_are_valid_only_on_closures() {
+    let row = |node: &str| {
+        let files = appended(
+            golden(),
+            "syntax.jsonl",
+            &[&format!(
+                r#"{{"key":"cargo:demo:views/render().","outline":[{{"k":"exit","range":[6,4,6,40],"children":[{node}]}}],"src":"adapter:x/syntax"}}"#
+            )],
+        );
+        with(files, "manifest.json", |t| {
+            t.replace(r#""syntax":0"#, r#""syntax":1"#)
+        })
+    };
+    assert_eq!(
+        check(&row(
+            r#"{"k":"closure","range":[6,8,6,38],"directives":["use server"]}"#
+        )),
+        []
+    );
+    assert!(
+        check(&row(
+            r#"{"k":"call","range":[6,8,6,38],"directives":["use server"]}"#
+        ))
+        .iter()
+        .any(|(_, code)| ["schema", "invalid-closure-directives"].contains(code))
+    );
+}

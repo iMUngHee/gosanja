@@ -1433,3 +1433,61 @@ test("a try without catch or without finally has the arms it has, and a named fu
   assert.deepEqual(iife!.range, [2, 17, 2, 45]);
   assert.equal(iife!.callee, undefined);
 });
+
+test("directive prologues preserve literal spelling and belong to their own file or function", (t) => {
+  const source = [
+    "/* banner */ 'use client';",
+    String.raw`"keep \x65scapes";`,
+    "'use client';",
+    "'';",
+    "export async function action() {",
+    "  'use server';",
+    "  'another';",
+    "  return 1;",
+    "  'after return';",
+    "}",
+    "export const arrow = async () => { 'use server'; };",
+    "export const withNested = () => { return (() => { 'nested directive'; })(); };",
+    "export function stopped() { ; 'use server'; }",
+    "export function parenthesized() { ('use server'); 'second'; }",
+    "export function templated() { `use server`; 'second'; }",
+    "export function block() { { 'ordinary block'; } }",
+    "'after the declarations';",
+  ];
+  const indexed = index(
+    t,
+    project(t, { "src/directives.ts": source.join("\n") + "\n" }),
+    "base,syntax",
+  );
+  assert.equal(indexed.result.layers.syntax?.status, "ok", indexed.stderr);
+  const facts = (line: number, name: string) => {
+    const row = rowAt(indexed.out, line, source[line]!.indexOf(name));
+    assert.ok(row, name);
+    return row;
+  };
+  assert.deepEqual(rowAt(indexed.out, 0, 0)?.directives, [
+    "use client",
+    String.raw`keep \x65scapes`,
+    "use client",
+    "",
+  ]);
+  assert.deepEqual(facts(4, "action").directives, ["use server", "another"]);
+  assert.deepEqual(facts(10, "arrow").directives, ["use server"]);
+  const enclosing = facts(11, "withNested");
+  assert.ok(!Object.hasOwn(enclosing, "directives"));
+  assert.match(
+    JSON.stringify(enclosing.outline),
+    /"k":"closure"[^}]*"directives":\["nested directive"\]/,
+  );
+  for (const [line, name] of [
+    [12, "stopped"],
+    [13, "parenthesized"],
+    [14, "templated"],
+    [15, "block"],
+  ] as const) {
+    assert.ok(!Object.hasOwn(facts(line, name), "directives"), name);
+  }
+  for (const row of rows(indexed.out)) {
+    assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), []);
+  }
+});

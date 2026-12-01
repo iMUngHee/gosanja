@@ -278,6 +278,15 @@ written:
 - `attributes`: decorators written as a name or a dotted name, without their arguments:
   `@ns.memo(1)` gives `ns.memo`. A decorator of any other form gives nothing.
 
+A file or function block's directive prologue is its initial run of bare string-literal
+expression statements. The syntax layer records every directive's text between the quotes
+in `directives`, preserving order, duplicates, empty strings and escape spelling. A comment
+can precede a directive. Any other statement ends the prologue. This covers `use strict`,
+`use client`, `use server` and other strings. A file's directives go on its file container
+and an indexed function's on its definition. Local or anonymous functions that appear in an
+outline carry their directives on the corresponding `closure` node. The snapshot and diff
+record these as syntax facts.
+
 The syntax layer also reports exact import name tokens for the engine to match against
 reference occurrences. This covers default, named, namespace and type-only imports, named
 re-exports with a module path (including `export * as ns`), and `import x = require("m")`.

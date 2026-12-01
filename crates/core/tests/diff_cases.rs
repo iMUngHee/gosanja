@@ -1287,3 +1287,65 @@ fn token_sites_refuse_old_snapshot_and_publish_new_diff() {
 }
 
 include!("build/diff.rs");
+
+#[test]
+fn directives_compare_as_ordered_syntax_with_empty_closure_slots() {
+    use serde_json::{Value, json};
+    use support::{DEF, occ};
+
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot = |value: &str| {
+        let fact = json!({
+            "anchor": {"file":"lib.rs", "line":0, "col":3},
+            "directives": [value, "custom"],
+            "outline": [
+                {"k":"closure", "range":[1,0,1,5]},
+                {"k":"closure", "range":[2,0,4,1], "directives":[value], "children":[
+                    {"k":"closure", "range":[3,0,3,5], "directives":["inner"]}
+                ]}
+            ]
+        });
+        with_fake_syntax(
+            temp.path(),
+            "fn f() {\n     \n     \n     \n}\n",
+            vec![occ("s cargo sample 1 f().", DEF, &[0, 3, 4], &[0, 0, 4, 1])],
+            &format!("{fact}\n"),
+            "base,syntax",
+        )
+    };
+    let before = snapshot("use client");
+    let after = snapshot("use custom");
+    let diff = compare_snapshots(&before, &after);
+    assert_eq!(
+        to_value(diff.entities).unwrap(),
+        json!([{
+            "change":"changed", "old":"cargo:sample:f().", "new":"cargo:sample:f().",
+            "properties":{
+                "directives":{"old":["use client","custom"],"new":["use custom","custom"]},
+                "closure_directives":{"old":[[],["use client"],["inner"]],"new":[[],["use custom"],["inner"]]}
+            }
+        }])
+    );
+
+    let mut cleared = snapshot("use custom");
+    let outline = cleared.syntax[0].outline.as_mut().unwrap();
+    outline[1].directives = None;
+    outline[1].children.as_mut().unwrap()[0].directives = None;
+    assert_eq!(
+        to_value(compare_snapshots(&after, &cleared).entities).unwrap(),
+        json!([{
+            "change":"changed", "old":"cargo:sample:f().", "new":"cargo:sample:f().",
+            "properties":{
+                "closure_directives":{"old":[[],["use custom"],["inner"]]}
+            }
+        }])
+    );
+
+    let mut without = after;
+    without.scope.layers.syntax = gosanja_schema::snapshot::LayerState::NotRequested;
+    without.syntax.clear();
+    assert_eq!(
+        to_value(compare_snapshots(&before, &without).entities).unwrap(),
+        Value::Array(vec![])
+    );
+}

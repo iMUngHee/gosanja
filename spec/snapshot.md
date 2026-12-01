@@ -454,6 +454,7 @@ One row per entity that an adapter's syntax layer described. Sorted by `key`.
 | `visibility` | string, optional | as written in the source, for example `pub(crate)` or `export`; open set |
 | `qualifiers` | array of strings, optional | keywords on the definition, for example `async`; open set, source order |
 | `attributes` | array of strings, optional | attributes, annotations or decorators directly on the definition; open set, source order |
+| `directives` | array of strings, optional | prologue directive strings of this file container or function, in source order |
 | `outline` | array of nodes, optional | nested control-flow outline of the body; absent means not analysed, empty means nothing to show |
 | `src` | provenance | |
 
@@ -467,6 +468,7 @@ An outline node:
 | `callee` | range, optional, `call` only | the callee name token; absent when the callee is not a name |
 | `name` | range, optional, `closure` only | the name token of the closure's binding |
 | `target` | range, optional, `call` only | the binding name of a local closure in this outline |
+| `directives` | array of strings, optional, `closure` only | prologue directive strings of this nested function, in source order |
 | `children` | array of nodes, optional | nested nodes in source order |
 
 | `k` | Covers |
@@ -485,6 +487,10 @@ A short-circuit branch spans the expression and uses the operator as its `detail
 Its children are the left operand's nodes followed by one `arm` spanning the right operand
 and holding its nodes, even when that operand has no nodes. A chain has one branch per operator,
 nested as the language's parser groups it.
+
+Directives preserve the text between the source quote delimiters, with escapes, repetitions
+and empty strings. The engine carries the adapter's facts through. They describe source
+syntax and confer no execution or relation semantics.
 
 An outline is a description of syntax. It states neither execution order nor reachability. An
 `opaque` node means "unknown here", never "nothing here"; each one also produces an

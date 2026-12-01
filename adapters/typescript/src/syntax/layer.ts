@@ -25,6 +25,7 @@ export interface Row {
   visibility?: string;
   qualifiers?: string[];
   attributes?: string[];
+  directives?: string[];
   outline?: OutlineNode[];
 }
 

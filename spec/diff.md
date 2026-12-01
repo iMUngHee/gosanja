@@ -181,8 +181,14 @@ only when both sides have them, so they always have both.
 | `kind`, `role` | as in the snapshot |
 | `file` | `def.file`, compared only when both sides have `def` |
 | `lines` | lines of `def.body`: end line − start line + 1, minus 1 when the end column is 0 and the end line is after the start line; compared only when both sides have a body with the same `body_src` |
-| `visibility`, `qualifiers`, `attributes` | from the entity's `syntax.jsonl` row; compared only when both sides have a row and the syntax layer is compared |
+| `visibility`, `qualifiers`, `attributes`, `directives` | from the entity's `syntax.jsonl` row; compared only when both sides have a row and the syntax layer is compared |
+| `closure_directives` | prologue directive lists of the outline's closures, as described below |
 | `outline` | the number of outline nodes per `k`, counting nested nodes, as an object with one member per kind that occurs, in byte order of the kind; compared under the same condition and only when both sides have an `outline` |
+
+A change to `directives` compares the ordered lists. `closure_directives` compares nested
+functions when both syntax rows have an outline. Read the closures in source-order preorder.
+Each side is a list with one slot per closure, including an empty list for a closure with no
+directives. A side with no recorded closure directives is absent.
 
 The outline comparison counts node kinds. Changing a local call's `target` alone leaves
 that count unchanged.
