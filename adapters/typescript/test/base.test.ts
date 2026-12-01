@@ -106,6 +106,50 @@ test("only written unresolved module specifiers are reported, also in a base-onl
   );
 });
 
+test("empty written module specifiers cover their delimiters", (t) => {
+  const sources = {
+    "src/imports.ts": [
+      'import /* 🦀 */ { missing } from "";',
+      'export const ordinary = "";',
+      "export * from '';",
+      'export const dynamic = () => import("");',
+      'import alsoMissing = require("");',
+      'export type Missing = import("").Item;',
+    ].join("\n"),
+    "src/loader.cjs": [
+      "require('');",
+      'function shadowed(require) { return require(""); }',
+      "module.exports = shadowed;",
+    ].join("\n"),
+  };
+  const root = project(t, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+    ...sources,
+  });
+  const indexed = index(t, root, "base");
+  assert.equal(indexed.status, 0, indexed.stderr);
+  assert.deepEqual(base(indexed), { status: "ok" });
+  assert.deepEqual(schemaErrors("adapter-result.schema.json", indexed.result), []);
+  const lines = new Map(
+    Object.entries(sources).map(([file, source]) => [file, source.split("\n")]),
+  );
+  assert.deepEqual(
+    indexed.result.unresolved_modules?.map(([file, startLine, startCol, endLine, endCol]) => {
+      assert.equal(startLine, endLine);
+      return [file, startLine, lines.get(file)![startLine]!.slice(startCol, endCol)];
+    }),
+    [
+      ["src/imports.ts", 0, '""'],
+      ["src/imports.ts", 2, "''"],
+      ["src/imports.ts", 3, '""'],
+      ["src/imports.ts", 4, '""'],
+      ["src/imports.ts", 5, '""'],
+      ["src/loader.cjs", 0, "''"],
+    ],
+  );
+});
+
 test("a project indexes with the pinned indexer, leaves its tree as it was and keeps only the protocol files", (t) => {
   const root = path.join(scratch(t), "ts-basic");
   copyFixture("ts-basic", root);

@@ -13,6 +13,33 @@ const sites: Site[] = [];
 let observationFailed = false;
 const indexProject = ProjectIndexer.prototype.index;
 
+// TypeScript omits some empty written specifiers from SourceFile.imports.
+function emptyModuleSpecifiers(source: ts.SourceFile): ts.StringLiteralLike[] {
+  const specifiers: ts.StringLiteralLike[] = [];
+  const visit = (node: ts.Node): void => {
+    let literal: ts.Node | undefined;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      literal = node.moduleSpecifier;
+    } else if (ts.isExternalModuleReference(node)) {
+      literal = node.expression;
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      literal = node.argument.literal;
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+    ) {
+      literal = node.arguments[0];
+    }
+    if (literal !== undefined && ts.isStringLiteralLike(literal) && literal.text === "") {
+      specifiers.push(literal);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return specifiers;
+}
+
 ProjectIndexer.prototype.index = function () {
   const files = this.config.fileNames.filter((file) => !this.indexedFiles.has(file));
   indexProject.call(this);
@@ -25,7 +52,7 @@ ProjectIndexer.prototype.index = function () {
       if (source === undefined) continue;
       const rel = path.relative(this.options.cwd, file);
       const starts = new Set<number>();
-      for (const specifier of source.imports) {
+      for (const specifier of [...source.imports, ...emptyModuleSpecifiers(source)]) {
         if (specifier.pos < 0) continue;
         const { parent } = specifier;
         if (
@@ -40,9 +67,10 @@ ProjectIndexer.prototype.index = function () {
         // The cache has physical resolutions and their exact import/require modes. The
         // checker also knows ambient modules, including wildcard declarations.
         if (
-          this.program.getResolvedModuleFromModuleSpecifier(specifier, source)?.resolvedModule !==
+          specifier.text !== "" &&
+          (this.program.getResolvedModuleFromModuleSpecifier(specifier, source)?.resolvedModule !==
             undefined ||
-          this.checker.getSymbolAtLocation(specifier) !== undefined
+            this.checker.getSymbolAtLocation(specifier) !== undefined)
         )
           continue;
         const start = specifier.getStart(source);

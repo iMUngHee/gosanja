@@ -71,13 +71,14 @@ test("the engine chooses the adapter by tsconfig.json and publishes a snapshot t
   assert.equal(call?.src, "adapter:typescript/syntax");
 });
 
-test("a base-only snapshot locates an unresolved module in UTF-8 source bytes", (t) => {
+test("a base-only snapshot locates regular and empty unresolved modules in UTF-8 source bytes", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "project");
   writeTree(root, {
     "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
     "tsconfig.json": '{"include":["src"]}',
-    "src/index.ts": 'import /* 🦀 */ "unavailable";\nexport const available = 1;\n',
+    "src/index.ts":
+      'import /* 🦀 */ "unavailable";\nimport /* 🦀 */ "";\nexport const available = 1;\n',
   });
   const out = path.join(dir, "out");
   const adapters = installed(t);
@@ -94,6 +95,13 @@ test("a base-only snapshot locates an unresolved module in UTF-8 source bytes", 
       gap: "unresolved-module",
       file: "src/index.ts",
       range: [0, 18, 0, 31],
+      layer: "base",
+      src: "adapter:typescript/base",
+    },
+    {
+      gap: "unresolved-module",
+      file: "src/index.ts",
+      range: [1, 18, 1, 20],
       layer: "base",
       src: "adapter:typescript/base",
     },

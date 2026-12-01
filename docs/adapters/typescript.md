@@ -405,7 +405,8 @@ breaks one is a defect of the adapter, and the syntax layer fails with `adapter-
 rather than have the engine discard it, so the base and build layers stand.
 
 A written module specifier with no resolution in the indexer's TypeScript program is an
-`unresolved-module` gap of the base layer. Its range covers the literal as written. This
+`unresolved-module` gap of the base layer. Its range covers the literal as written,
+including both quote characters of an empty specifier. This
 also works when only the base layer is requested or JavaScript is indexed with `checkJs`
 off. The adapter uses the resolution cache and the checker's ambient modules, so missing
 type declarations for a resolved package do not make it an unresolved module. Specifiers
