@@ -9,7 +9,7 @@ use gosanja_schema::{
     diff::{CandidateRow, RelationKind, Weights},
     snapshot::{EntityRow, Rel},
 };
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 type Neighbors<'a> = BTreeMap<(Rel, &'a str), u64>;
 
@@ -19,6 +19,7 @@ struct Definition<'a> {
     name: Vec<char>,
     parents: Vec<&'a str>,
     file: &'a str,
+    line: u32,
     body: Option<(&'a str, u64)>,
     outgoing: Neighbors<'a>,
     incoming: Neighbors<'a>,
@@ -58,6 +59,7 @@ fn definitions<'a>(
                 name: entity.name.chars().collect(),
                 parents,
                 file: &def.file,
+                line: def.name.0[0],
                 body: def.body_src.as_deref().zip(lines(def)),
                 outgoing: BTreeMap::new(),
                 incoming: BTreeMap::new(),
@@ -108,7 +110,7 @@ pub(super) fn rank<'a>(
         let Some(added) = by_kind.get(left.kind) else {
             continue;
         };
-        let mut best: Vec<CandidateRow> = Vec::with_capacity(3);
+        let mut best = Vec::with_capacity(3);
         for right in added {
             let name = sequence(&left.name, &right.name);
             let file = u32::from(left.file == right.file) * 1_000_000;
@@ -134,30 +136,33 @@ pub(super) fn rank<'a>(
             if score < weights.threshold {
                 continue;
             }
-            // The added rows are in key order, so earlier equal scores win the tie.
-            let at = best.partition_point(|candidate| candidate.score >= score);
+            let order = (Reverse(score), left.line.abs_diff(right.line), right.key);
+            let at = best.partition_point(|(priority, _)| *priority < order);
             if at < 3 {
                 if best.len() == 3 {
                     best.pop();
                 }
                 best.insert(
                     at,
-                    CandidateRow {
-                        old: left.key.into(),
-                        new: right.key.into(),
-                        rank: 0,
-                        score,
-                        name,
-                        file,
-                        parents,
-                        size,
-                        outgoing,
-                        incoming,
-                    },
+                    (
+                        order,
+                        CandidateRow {
+                            old: left.key.into(),
+                            new: right.key.into(),
+                            rank: 0,
+                            score,
+                            name,
+                            file,
+                            parents,
+                            size,
+                            outgoing,
+                            incoming,
+                        },
+                    ),
                 );
             }
         }
-        for (rank, mut row) in (1..).zip(best) {
+        for (rank, (_, mut row)) in (1..).zip(best) {
             row.rank = rank;
             output.push(row);
         }
@@ -169,6 +174,70 @@ pub(super) fn rank<'a>(
 mod tests {
     use super::*;
     use crate::diff::tests::{empty, entity};
+    use gosanja_schema::position::Range;
+
+    #[test]
+    fn equal_scores_prefer_the_closest_name_line_before_key_order() {
+        let definition = |key: &str, file: &str, line: u32| {
+            let mut row = entity(key, &format!("ra m p 1 {key}."));
+            let def = row.def.as_mut().unwrap();
+            def.file = file.into();
+            def.name = Range([line, 0, line, 1]);
+            def.body = Some(Range([line, 0, line + 1, 0]));
+            row
+        };
+        let mut old = empty();
+        old.entities.push((1, definition("old", "src/old.rs", 20)));
+        let mut new = empty();
+        new.entities = [
+            ("a_left", 17),
+            ("b_right", 23),
+            ("c_near", 21),
+            ("d_same", 20),
+            ("e_far", 0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (key, line))| (i + 1, definition(key, "src/new.rs", line)))
+        .collect();
+        let no_pairs = BTreeMap::new();
+        let effective = EffectiveRelations::new();
+        let rank = |new: &ReadSnapshot| {
+            rank(
+                &old,
+                new,
+                &no_pairs,
+                &no_pairs,
+                (&effective, &effective),
+                gosanja_schema::diff::WEIGHTS,
+            )
+        };
+        let rows = rank(&new);
+        let golden = rows
+            .iter()
+            .map(|row| serde_json::to_string(row).unwrap() + "\n")
+            .collect::<String>();
+        assert_eq!(
+            golden,
+            include_str!("../../../../spec/examples/diff-candidate-ties.jsonl")
+        );
+
+        new.entities
+            .push((6, definition("z_high", "src/old.rs", 100)));
+        let rows = rank(&new);
+        let order: Vec<_> = rows
+            .iter()
+            .map(|row| (row.new.as_str(), row.score))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("z_high", 780_000),
+                ("d_same", 600_000),
+                ("c_near", 600_000)
+            ]
+        );
+    }
 
     #[test]
     fn candidate_features_use_the_outermost_parent_first_and_unicode_scalars() {

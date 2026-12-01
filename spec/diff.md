@@ -243,8 +243,14 @@ it was ranked by. It is not a claim that they are. Sorted by `old`, then `rank`.
 An eligible `removed` or `added` row comes from an entity with `def` and without `member_of`.
 The two rows must have equal, present `kind`. For every removed row the eligible added rows
 are scored. Those with a score of at least `weights.threshold` are ranked by score, highest
-first, then by `new` in byte order. The first three are written with `rank` 1 to 3. An added
-row may be a candidate of several removed rows.
+first. Equal scores are ordered by the absolute difference between the starting lines of
+the old and new `def.name` ranges, smallest first. This puts the same line first. Equal
+distances are ordered by `new` in byte order. The first three are written with `rank` 1 to 3.
+An added row may be a candidate of several removed rows.
+
+The [tie example](examples/diff-candidate-ties.jsonl) has an old definition on line 20
+(zero-based) and equal-score candidates on lines 20, 21, 17, 23, and 0. The candidate on
+line 17 has the earlier key of the two candidates three lines away and takes rank 3.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

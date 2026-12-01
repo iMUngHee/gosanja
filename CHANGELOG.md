@@ -22,6 +22,12 @@ Type-literal member keys can change once because type literals and lexical local
 have separate counters. Re-index both revisions with the same patched indexer when
 comparing TypeScript snapshots across this upgrade.
 
+### Equal-score diff candidates
+
+Candidates with equal scores prefer the closest definition name line, with byte order
+of the new key breaking remaining ties. The scores and row layout stay the same.
+The order and membership of the first three candidates can change under diff 0.7.
+
 ### TypeScript configuration discovery
 
 The TypeScript adapter indexes roots with `jsconfig.json` and configured packages in
