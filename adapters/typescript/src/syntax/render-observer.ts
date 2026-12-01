@@ -2,6 +2,7 @@
 
 import { writeFileSync } from "node:fs";
 import { FileIndexer } from "@sourcegraph/scip-typescript/dist/src/FileIndexer.js";
+import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
 import ts from "typescript";
 import { scipRange, type Range } from "./positions.ts";
 import type { RenderSite } from "./renders.ts";
@@ -10,7 +11,6 @@ const output = process.env.GOSANJA_RENDER_VALUES;
 if (output === undefined) throw new Error("the render observation output path is required");
 
 interface TagVisit {
-  checker: FileIndexer["checker"];
   file: string;
   range: Range;
   tag: ts.Node;
@@ -18,7 +18,7 @@ interface TagVisit {
   raw: Map<ts.Declaration, string>;
 }
 
-const pending: TagVisit[] = [];
+let pending: TagVisit[] = [];
 const visit = FileIndexer.prototype.visitSymbolOccurrence;
 
 FileIndexer.prototype.visitSymbolOccurrence = function (node, symbol) {
@@ -49,7 +49,6 @@ FileIndexer.prototype.visitSymbolOccurrence = function (node, symbol) {
   const range = scipRange(this.sourceInfo.range(node) ?? []);
   if (range !== undefined && raw.size > 0)
     pending.push({
-      checker: this.checker,
       file: this.document.relativePath,
       range,
       tag,
@@ -66,11 +65,24 @@ function readableDeclaration(symbol: ts.Symbol): ts.Declaration | undefined {
     : declaration;
 }
 
-// Checker queries can fill lazy caches. Run the selection after all projects have emitted SCIP.
-process.once("exit", () => {
-  const observations = new Map<string, RenderSite[]>();
+const observations = new Map<string, RenderSite[]>();
+let observationFailed = false;
+const indexProject = ProjectIndexer.prototype.index;
+
+ProjectIndexer.prototype.index = function () {
+  const visits = pending;
   try {
-    tags: for (const { checker, file, range, tag, symbol, raw } of pending) {
+    indexProject.call(this);
+  } finally {
+    pending = [];
+  }
+  if (observationFailed) return;
+
+  // The project's documents are already written. Its checker and SCIP symbol cache
+  // are project-local even when parsed source files are shared between projects.
+  const checker = this.checker;
+  try {
+    tags: for (const { file, range, tag, symbol, raw } of visits) {
       let part = tag;
       for (;;) {
         const segment = ts.isPropertyAccessExpression(part) ? part.name : part;
@@ -104,8 +116,17 @@ process.once("exit", () => {
         observations.set(file, sites);
       }
     }
+  } catch (error) {
+    observationFailed = true;
+    console.error(`gosanja-adapter-typescript: render value observation failed: ${String(error)}`);
+  }
+};
+
+process.once("exit", () => {
+  if (observationFailed) return;
+  try {
     writeFileSync(output, JSON.stringify([...observations]));
   } catch (error) {
-    console.error(`gosanja-adapter-typescript: render value observation failed: ${String(error)}`);
+    console.error(`gosanja-adapter-typescript: render value output failed: ${String(error)}`);
   }
 });

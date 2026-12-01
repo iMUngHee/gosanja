@@ -238,6 +238,98 @@ test("a render observation releases the indexer's symbol lookup after the tag", 
   assert.ok(rows(indexed.out).some((row) => row.row === "renders"));
 });
 
+test("render observations finish after each referenced project writes its index", (t) => {
+  const names = ["first", "second", "third"];
+  const root = project(t, {
+    "tsconfig.json": JSON.stringify({
+      files: [],
+      references: names.map((name) => ({ path: "./" + name })),
+    }),
+    ...Object.fromEntries(
+      names.flatMap((name) => [
+        [
+          `${name}/tsconfig.json`,
+          '{"compilerOptions":{"composite":true,"jsx":"preserve"},"files":["view.tsx"]}',
+        ],
+        [
+          `${name}/view.tsx`,
+          "interface Card {}\nfunction Card() { return null; }\nexport const View = () => <Card />;",
+        ],
+      ]),
+    ),
+  });
+  const dir = scratch(t);
+  const indexer = path.join(dir, "check-projects.mjs");
+  const record = path.join(dir, "events.json");
+  const moduleUrl = (file: string) => JSON.stringify(pathToFileURL(file).href);
+  const indexWithObservation = (fail: boolean) => {
+    fs.writeFileSync(
+      indexer,
+      `
+    import { writeFileSync } from "node:fs";
+    import { ProjectIndexer } from ${moduleUrl(path.join(path.dirname(PINNED_INDEXER), "ProjectIndexer.js"))};
+    import { main } from ${moduleUrl(PINNED_INDEXER)};
+    const events = [];
+    let projects = 0;
+    const index = ProjectIndexer.prototype.index;
+    ProjectIndexer.prototype.index = function () {
+      const project = ++projects;
+      const write = this.options.writeIndex;
+      this.options.writeIndex = (document) => {
+        write(document);
+        events.push("write");
+      };
+      const getAlias = this.checker.getTypeOnlyAliasDeclaration;
+      this.checker.getTypeOnlyAliasDeclaration = (symbol) => {
+        events.push("select");
+        if (${fail} && project === 2) throw new Error("selection probe");
+        return getAlias(symbol);
+      };
+      index.call(this);
+      events.push("return");
+    };
+    process.once("exit", () => writeFileSync(${JSON.stringify(record)}, JSON.stringify(events)));
+    main();
+  `,
+    );
+    return index(t, root, "base,syntax", indexer);
+  };
+  const indexed = indexWithObservation(false);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(record, "utf8")),
+    names.flatMap(() => ["write", "select", "return"]),
+  );
+  assert.deepEqual(
+    rows(indexed.out)
+      .filter((row) => row.row === "renders")
+      .map((row) => row.file),
+    names.map((name) => `${name}/view.tsx`),
+  );
+  const broken = indexWithObservation(true);
+  assert.equal(broken.result.layers.base?.status, "ok");
+  assert.deepEqual(broken.result.layers.base, indexed.result.layers.base);
+  assert.deepEqual(broken.result.layers.syntax, {
+    status: "failed",
+    diagnostics: [{ code: "adapter-invariant" }],
+  });
+  assert.match(broken.stderr, /render values could not be read/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(record, "utf8")), [
+    "write",
+    "select",
+    "return",
+    "write",
+    "select",
+    "return",
+    "write",
+    "return",
+  ]);
+  assert.deepEqual(
+    fs.readFileSync(path.join(indexed.out, "index.scip")),
+    fs.readFileSync(path.join(broken.out, "index.scip")),
+  );
+});
+
 test("render tokens require exact global non-definition occurrences", (t) => {
   const file = "view.tsx";
   const symbol = "scip-typescript npm probe 1.0.0 components/Card().";
