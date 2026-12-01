@@ -1,0 +1,78 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -179,8 +179,15 @@
+             sym.declarations?.some(declaration => declaration === node.parent) ===
+                 true &&
+             this.prototypeAssignment(node.parent)?.memberName !== undefined;
++        const expando = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
++            ? this.expandoMember(node.parent, sym)
++            : undefined;
++        const isExpandoDefinition = expando?.canonical === node.parent;
++        if (expando !== undefined && !isExpandoDefinition) {
++            role |= SymbolRole.WriteAccess;
++        }
+         const isDefinitionNode = declarations.length === 0 &&
+-            (isDefinition(node) || isPrototypeMemberDefinition);
++            (isDefinition(node) || isPrototypeMemberDefinition || isExpandoDefinition);
+         if (isDefinitionNode) {
+             role |= SymbolRole.Definition;
+         }
+@@ -503,6 +510,25 @@
+         const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+         return declaration ? { declaration, memberName } : undefined;
+     }
++    expandoMember(node, symbol) {
++        if (!isAssignedMember(node) || node.name.text === 'prototype') return;
++        const member = symbol ?? this.checker.getSymbolAtLocation(node.name);
++        const declarations = member?.declarations;
++        if (!declarations || (symbol === undefined && !declarations.includes(node))) return;
++        const canonical = member.valueDeclaration ?? declarations[0];
++        if (!isAssignedMember(canonical) || !ts.isIdentifier(canonical.expression)) return;
++        const receiver = this.checker.getSymbolAtLocation(canonical.expression);
++        const value = receiver && (receiver.flags & ts.SymbolFlags.Alias) !== 0
++            ? this.checker.getAliasedSymbol(receiver)
++            : receiver;
++        const declaration = value?.valueDeclaration;
++        if (!declaration || !isModuleReceiver(declaration)) return;
++        // Existing class and prototype members have the same SCIP owner as a static write.
++        if (this.checker.getDeclaredTypeOfSymbol(value).getProperty(canonical.name.text)) return;
++        const owner = this.scipSymbol(declaration);
++        if (owner.isEmpty() || owner.isLocal()) return;
++        return { owner, canonical };
++    }
+     scipSymbol(node) {
+         const fromCache = this.globalSymbolTable.get(node) || this.localSymbolTable.get(node);
+         if (fromCache) {
+@@ -539,6 +565,10 @@
+                 ? ScipSymbol.global(owner, termDescriptor(prototypeAssignment.memberName))
+                 : owner;
+             return this.cached(node, symbol);
++        }
++        const expando = this.expandoMember(node);
++        if (expando !== undefined) {
++            return this.cached(node, ScipSymbol.global(expando.owner, termDescriptor(expando.canonical.name.text)));
+         }
+         if (ts.isPropertyAssignment(node) ||
+             ts.isShorthandPropertyAssignment(node)) {
+@@ -836,6 +866,21 @@
+         return node.argumentExpression.text;
+     }
+     return undefined;
++}
++function isAssignedMember(node) {
++    return node !== undefined && ts.isPropertyAccessExpression(node) &&
++        ts.isBinaryExpression(node.parent) && node.parent.left === node &&
++        node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
++}
++function isModuleConst(node) {
++    return ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0 &&
++        ts.isVariableStatement(node.parent.parent) && ts.isSourceFile(node.parent.parent.parent) &&
++        ts.isExternalModule(node.parent.parent.parent);
++}
++function isModuleReceiver(node) {
++    return ((ts.isClassDeclaration(node) || ts.isFunctionDeclaration(node)) &&
++        ts.isSourceFile(node.parent) && ts.isExternalModule(node.parent)) ||
++        (ts.isVariableDeclaration(node) && isModuleConst(node));
+ }
+ function isAnonymousContainerOfSymbols(node) {
+     return (ts.isModuleBlock(node) ||

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SymbolRole } from "@scip-code/scip";
 import { readStream } from "../src/scip.ts";
-import { index, scratch, writeTree } from "./support/world.ts";
+import { index, readJsonl, scratch, writeTree } from "./support/world.ts";
 
 function project(t: TestContext, sources: Record<string, string>): string {
   const root = path.join(scratch(t), "root");
@@ -39,4 +39,77 @@ test("inserting a lexical local leaves the type literal member symbol unchanged"
       ["scip-typescript npm probe 1.0.0 src/`result.ts`/Result#typeLiteral0:item."],
     );
   }
+});
+
+function renders(out: string, file: string) {
+  return readJsonl(path.join(out, "syntax.jsonl")).find(
+    (row) => row.row === "renders" && row.file === file,
+  )?.sites;
+}
+
+test("checker-declared compound members have one binding, and class instances keep their own", (t) => {
+  const compound = "src/compound.tsx";
+  const statics = "src/static.js";
+  const view = "src/view.tsx";
+  const root = project(t, {
+    [compound]: `export function Item() { return null; }
+export function Group() { return null; }
+Group.Item = Item;
+Group.Item = () => null;
+if (Date.now()) Group.Branch = Item;
+else Group.Branch = () => null;
+Group.Conditional = Date.now() ? Item : () => null;
+export const Arrow = () => null;
+Arrow.Item = Item;
+`,
+    [statics]: `import { Item } from "./compound.js";
+export class Collision {
+  Item = Item;
+}
+Collision.Item = Item;
+export class Static {}
+Static.Item = Item;
+`,
+    [view]: `import { Group, Arrow, Item } from "./compound.js";
+import { Static, Collision } from "./static.js";
+Group.Item = Item;
+Group.CrossOnly = Item;
+const instance = new Collision();
+export const View = () => <><Group.Item /><Group.Branch /><Group.Conditional /><Arrow.Item /><Static.Item /><Collision.Item /><instance.Item /><Group.CrossOnly /></>;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/";
+  const group = prefix + "`compound.tsx`/Group().";
+  const arrow = prefix + "`compound.tsx`/Arrow.";
+  const class_ = prefix + "`static.js`/";
+  const assigned = (file: string, symbol: string) =>
+    occurrences(run.out, file)
+      .filter((occurrence) => occurrence.symbol === symbol)
+      .map(({ range, symbolRoles }) => [range[0], symbolRoles]);
+  assert.deepEqual(assigned(compound, group + "Item."), [
+    [2, SymbolRole.Definition],
+    [3, SymbolRole.WriteAccess],
+  ]);
+  assert.deepEqual(assigned(compound, group + "Branch."), [
+    [4, SymbolRole.Definition],
+    [5, SymbolRole.WriteAccess],
+  ]);
+  assert.deepEqual(assigned(compound, group + "Conditional."), [[6, SymbolRole.Definition]]);
+  assert.deepEqual(assigned(compound, arrow + "Item."), [[8, SymbolRole.Definition]]);
+  assert.deepEqual(assigned(statics, class_ + "Static#Item."), [[6, SymbolRole.Definition]]);
+  assert.deepEqual(assigned(statics, class_ + "Collision#Item."), [[2, SymbolRole.Definition]]);
+  assert.deepEqual(assigned(view, group + "Item."), [
+    [2, SymbolRole.WriteAccess],
+    [5, 0],
+  ]);
+  assert.deepEqual(renders(run.out, view), [
+    { range: [5, 35, 5, 39], symbol: group + "Item." },
+    { range: [5, 49, 5, 55], symbol: group + "Branch." },
+    { range: [5, 65, 5, 76], symbol: group + "Conditional." },
+    { range: [5, 86, 5, 90], symbol: arrow + "Item." },
+    { range: [5, 101, 5, 105], symbol: class_ + "Static#Item." },
+    { range: [5, 136, 5, 140], symbol: class_ + "Collision#Item." },
+  ]);
 });
