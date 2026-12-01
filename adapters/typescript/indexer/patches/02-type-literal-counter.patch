@@ -1,0 +1,19 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -20,6 +20,7 @@
+     sourceInfos;
+     transformDocumentation;
+     localCounter = new Counter();
++    typeLiteralCounter = new Counter();
+     propertyCounters = new Map();
+     localSymbolTable = new Map();
+     symbolInformation = new Map();
+@@ -672,7 +673,7 @@
+             return metaDescriptor(node.typeName.getText());
+         }
+         if (ts.isTypeLiteralNode(node)) {
+-            return metaDescriptor('typeLiteral' + this.localCounter.next().toString());
++            return metaDescriptor('typeLiteral' + this.typeLiteralCounter.next().toString());
+         }
+         return undefined;
+     }

@@ -3,7 +3,11 @@
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
   "version": "0.6.2+gosanja.1",
   "files": {
-    "dist/package.json": "523c560f3a902b6e4792c5d122e30cbf7968c61d71e33ef85534274db5057222"
+    "dist/package.json": "523c560f3a902b6e4792c5d122e30cbf7968c61d71e33ef85534274db5057222",
+    "dist/src/FileIndexer.js": "657b6750157b4b7690fca649c6ac471de572dcd81c8ab7e819861ee68f06eb55"
   },
-  "patches": ["01-tool-version.patch"]
+  "patches": [
+    "01-tool-version.patch",
+    "02-type-literal-counter.patch"
+  ]
 }
