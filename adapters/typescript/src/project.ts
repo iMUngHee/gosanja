@@ -1,12 +1,10 @@
-// The configuration graph of a scope: the root tsconfig.json and the projects it references,
-// read the way scip-typescript 0.6.2 reads them (dist/src/main.js, `indexSingleProject` and
-// `loadConfigFile`), so that the adapter knows which files the indexer was asked to index
-// before it runs.
+// The selected configurations and their references, read before the indexer runs.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import ts from "typescript";
 import { inside, portable, relative } from "./paths.ts";
+import { readWorkspace } from "./workspace.ts";
 
 /** One project the indexer indexes. */
 export interface Project {
@@ -19,7 +17,7 @@ export interface Project {
 }
 
 export type Graph =
-  | { ok: true; projects: Project[]; diagnostics: string[] }
+  | { ok: true; roots?: string[]; projects: Project[]; diagnostics: string[] }
   | { ok: false; code: string; message: string };
 
 // scip-typescript passes this to parseJsonConfigFileContent (dist/src/Svelte.js).
@@ -39,25 +37,22 @@ class Refusal extends Error {
 
 /** Reads the configuration graph of the canonical `root`. */
 export function readGraph(root: string): Graph {
-  const marker = path.join(root, "tsconfig.json");
-  let stat: fs.Stats | undefined;
-  try {
-    stat = fs.statSync(marker);
-  } catch {
-    return { ok: false, code: "config-missing", message: `no tsconfig.json in ${root}` };
-  }
-  if (!stat.isFile() || !inside(root, marker)) {
-    return {
-      ok: false,
-      code: "config-invalid",
-      message: `${marker} is not a file inside the root`,
-    };
-  }
   const projects: Project[] = [];
   const diagnostics: string[] = [];
   const visited = new Set<string>();
+  let roots: string[] | undefined;
   try {
-    visit(root, ".", true, visited, projects, diagnostics);
+    roots = selectRoots(root);
+  } catch (error) {
+    return {
+      ok: false,
+      code: error instanceof Refusal ? error.code : "config-invalid",
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const walk = { root, roots, visited, projects, diagnostics };
+  try {
+    for (const projectRoot of roots ?? ["."]) visit(walk, projectRoot);
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, code: error.code, message: error.message };
     throw error;
@@ -65,20 +60,61 @@ export function readGraph(root: string): Graph {
   if (projects.every((project) => project.fileNames.length === 0)) {
     return { ok: false, code: "config-empty", message: "the configuration graph selects no file" };
   }
-  return { ok: true, projects, diagnostics };
+  return { ok: true, ...(roots === undefined ? {} : { roots }), projects, diagnostics };
+}
+
+// Leave the invocation of the conventional root tsconfig on the indexer's native path.
+function selectRoots(root: string): string[] | undefined {
+  if (configFile(root, root, "tsconfig.json") !== undefined) return;
+  const javascript = configFile(root, root, "jsconfig.json");
+  if (javascript !== undefined) return [javascript];
+  const workspace = readWorkspace(root);
+  if (workspace === undefined) {
+    throw new Refusal(
+      "config-missing",
+      `no tsconfig.json in ${root} and no jsconfig.json or workspace`,
+    );
+  }
+  if (workspace.members.length === 0) {
+    throw new Refusal("config-missing", `${workspace.manifest} matches no workspace packages`);
+  }
+  const configs = workspace.members.flatMap((member) => {
+    const config =
+      configFile(root, member, "tsconfig.json") ?? configFile(root, member, "jsconfig.json");
+    return config === undefined ? [] : [config];
+  });
+  if (configs.length === 0) {
+    throw new Refusal(
+      "config-missing",
+      `${workspace.manifest} matches no packages with a tsconfig.json or jsconfig.json`,
+    );
+  }
+  return configs;
+}
+
+function configFile(root: string, directory: string, name: string): string | undefined {
+  const file = path.join(directory, name);
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (stat === undefined) return;
+  if (!stat.isFile() || !inside(root, file)) {
+    throw new Refusal("config-invalid", `${file} is not a file inside the root`);
+  }
+  return file;
+}
+
+interface Walk {
+  root: string;
+  roots: string[] | undefined;
+  visited: Set<string>;
+  projects: Project[];
+  diagnostics: string[];
 }
 
 // visit mirrors indexSingleProject: a project is keyed by the string it was named by, its
 // references are visited before its own files, and a config with errors is skipped together
 // with its references.
-function visit(
-  root: string,
-  projectRoot: string,
-  isRoot: boolean,
-  visited: Set<string>,
-  projects: Project[],
-  diagnostics: string[],
-): void {
+function visit(walk: Walk, projectRoot: string): void {
+  const { root, roots, visited, projects, diagnostics } = walk;
   if (visited.has(projectRoot)) return;
   visited.add(projectRoot);
   const projectPath = path.resolve(root, projectRoot);
@@ -94,35 +130,17 @@ function visit(
     diagnostics.push("reference-config-invalid");
     return;
   }
-  const read = ts.readConfigFile(config, (file) => ts.sys.readFile(file));
-  if (read.error) {
-    // The indexer throws here and exits 1, losing every project.
-    throw new Refusal("config-invalid", `${rel}: ${flatten(read.error)}`);
-  }
-  // readConfigFile types the parsed JSON as `any`; the adapter reads one property of it.
-  const raw = read.config as { compilerOptions?: Record<string, unknown> };
-  if (raw.compilerOptions !== undefined) {
-    raw.compilerOptions = { ...raw.compilerOptions, ...jsconfigDefaults(config) };
-  }
-  const parsed = ts.parseJsonConfigFileContent(
-    raw,
-    ts.sys,
-    path.dirname(config),
-    undefined,
-    undefined,
-    undefined,
-    [SVELTE],
-  );
+  const parsed = parseProject(config, rel, roots !== undefined);
   const errors = parsed.errors.filter((error) => error.code !== 18003);
   if (errors.length > 0) {
-    if (isRoot) {
+    if (projectRoot === "." || roots?.includes(config)) {
       throw new Refusal("config-invalid", `${rel}: ${errors.map(flatten).join("; ")}`);
     }
     diagnostics.push("reference-config-invalid");
     return;
   }
   for (const reference of parsed.projectReferences ?? []) {
-    visit(root, reference.path, false, visited, projects, diagnostics);
+    visit(walk, reference.path);
   }
   const fileNames: string[] = [];
   for (const file of parsed.fileNames) {
@@ -147,6 +165,44 @@ function visit(
   }
 }
 
+/** Reads a config with scip-typescript's file extensions. For the native tsconfig path,
+ * mirror its loader, including the treatment of a referenced jsconfig. Discovered JavaScript
+ * projects use TypeScript's defaults for the original config name. */
+export function parseProject(
+  config: string,
+  rel: string,
+  discovered: boolean,
+): ts.ParsedCommandLine {
+  const read = ts.readConfigFile(config, (file) => ts.sys.readFile(file));
+  if (read.error) {
+    // The indexer throws here and exits 1, losing every project.
+    throw new Refusal("config-invalid", `${rel}: ${flatten(read.error)}`);
+  }
+  const javascript = path.basename(config) === "jsconfig.json";
+  const directory = path.dirname(config);
+  if (discovered && javascript) {
+    // Use the same typed config parser as tsc. The preliminary read above also
+    // rejects malformed JSON that the source-file parser recovers from.
+    return ts.parseJsonSourceFileConfigFileContent(
+      ts.readJsonConfigFile(config, ts.sys.readFile),
+      ts.sys,
+      directory,
+      undefined,
+      config,
+      undefined,
+      [SVELTE],
+    );
+  }
+  // readConfigFile types the parsed JSON as `any`; the adapter reads one property of it.
+  const raw = read.config as { compilerOptions?: Record<string, unknown> };
+  if (raw.compilerOptions !== undefined) {
+    raw.compilerOptions = { ...raw.compilerOptions, ...(javascript ? jsconfigDefaults() : {}) };
+  }
+  return ts.parseJsonConfigFileContent(raw, ts.sys, directory, undefined, undefined, undefined, [
+    SVELTE,
+  ]);
+}
+
 // The extensions the compiler loads as program sources under a project's options, as the
 // indexer runs it: JavaScript with allowJs, which the indexer turns on when a Svelte file is
 // selected, and JSON with resolveJsonModule. (TypeScript's own list is not public API.)
@@ -161,8 +217,7 @@ function loadableExtensions(parsed: ts.ParsedCommandLine): string[] {
 
 // The defaults scip-typescript merges into a jsconfig.json's compilerOptions, and only when the
 // file has a compilerOptions object (dist/src/main.js, `defaultCompilerOptions`).
-function jsconfigDefaults(config: string): Record<string, unknown> {
-  if (path.basename(config) !== "jsconfig.json") return {};
+function jsconfigDefaults(): Record<string, unknown> {
   return {
     allowJs: true,
     maxNodeModuleJsDepth: 2,

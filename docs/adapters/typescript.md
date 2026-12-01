@@ -5,7 +5,7 @@ project:
 
 - the base layer, an index made by `scip-typescript`;
 - the syntax layer, read from the source with the TypeScript parser;
-- the build layer, the tsconfig projects and which of them configures each file.
+- the build layer, the configured projects and which of them includes each file.
 
 It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files. It has no
 calls layer. A snapshot made without `--layers`, or with `calls` among them, records the calls
@@ -31,11 +31,12 @@ project, and each is tested:
   home, temporary and XDG directories under `work/` in the adapter's output directory, which
   it removes when the run ends. It runs in the project's root with `--output` in that
   directory.
-- It never passes `--infer-tsconfig`, with which scip-typescript writes a `tsconfig.json` into
-  the project when there is none.
-- It reads `tsconfig.json` and the projects it references with the TypeScript configuration
-  API before the indexer runs, and refuses, before running it, a configuration that would make
-  the indexer index a file outside the root.
+- It reads existing configurations and workspace manifests in place. It creates no
+  configuration files and uses no package-manager commands. It never passes
+  `--infer-tsconfig`, which would write a configuration file into the project.
+- It reads the selected configurations and their references with the TypeScript
+  configuration API before the indexer runs. It refuses a configuration that selects a
+  file outside the root. Index documents keep paths relative to the analysis root.
 
 These stay in force, outside the measures, and you should know them:
 
@@ -50,9 +51,21 @@ These stay in force, outside the measures, and you should know them:
 ## What it needs
 
 `node` 22.23.4 or later on `PATH`, which is scip-typescript 0.6.2's own minimum, and the
-package's dependencies installed once with `npm ci` in `adapters/typescript`. The root must
-hold a `tsconfig.json`; a project with only a `jsconfig.json`, or a package-manager workspace
-without a root `tsconfig.json`, is not supported. A JavaScript project needs `allowJs`.
+package's dependencies installed once with `npm ci` in `adapters/typescript`. The adapter
+selects the first configuration that applies:
+
+1. A root `tsconfig.json`. It takes precedence over JavaScript and workspace configurations.
+2. A root `jsconfig.json`. TypeScript supplies the JavaScript defaults, including
+   `allowJs: true` when it is omitted. The compiler uses the config's own file selection and
+   path aliases.
+3. A pnpm workspace from `pnpm-workspace.yaml`, or a Yarn or npm workspace from
+   `package.json` when there is no pnpm manifest. The adapter reads pnpm's `packages`
+   globs (default `**`), or `workspaces` as an array or an object with a `packages` array.
+   It considers matching package directories with a `package.json`, skipping excluded
+   directories, `node_modules` and `.git`. Each member with a `tsconfig.json` or
+   `jsconfig.json` is indexed in UTF-8 byte order by directory path, with `tsconfig.json`
+   winning when both are present. Members with neither config and globs with no matches
+   contribute no targets. A workspace with no configured members fails with `config-missing`.
 
 Install the project's own dependencies before indexing it. Without them the compiler cannot
 resolve names into packages: a call on a value of a package's type has no reference in the
@@ -80,8 +93,10 @@ Install the dependencies, put a link to the launcher where the engine finds adap
 gosanja index --root <project> --out <dir>
 ```
 
-The engine chooses the adapter because the root has a `tsconfig.json`. A root that also has a
-`Cargo.toml` or a `go.mod` is ambiguous; name the adapter with `--adapter typescript`. From a
+The engine recognises `tsconfig.json`, `jsconfig.json`, `pnpm-workspace.yaml` and
+`package.json` as TypeScript adapter markers. A plain `package.json` without workspaces can
+select the adapter but is insufficient to index by itself. A root with a marker for another
+installed adapter also has to name an adapter, for example `--adapter typescript`. From a
 checkout of this repository:
 
 ```sh
@@ -101,11 +116,11 @@ no file for syntax and writes no build facts.
 
 ## Which files it indexes
 
-The adapter indexes what scip-typescript indexes from the root: the projects of the root
-`tsconfig.json` and those it references, the referenced ones first and each once, and in each
-the files its `files`, `include` and `exclude` select. A file that is only imported, or only a
-type declaration in `node_modules`, is read for its types and is no document. A file two
-projects configure is indexed by the first.
+The adapter passes the selected projects and their references to scip-typescript, with
+referenced projects first. Each project selects files through `files`, `include` and
+`exclude`. The compiler can read files outside that selection for their types, including
+imports and declarations in `node_modules`. The index contains documents for selected
+files. The first project that emits a shared file supplies its document.
 
 These follow from TypeScript's own rules and may surprise:
 
@@ -120,15 +135,14 @@ These follow from TypeScript's own rules and may surprise:
 ## When it cannot index
 
 Once the adapter runs, a problem with the project is reported as a failed base layer with a
-code, and the engine exits 3 and names the code. What the indexer printed is passed on. (When
-you name no adapter and the root has no `tsconfig.json`, the adapter is never chosen: the
-engine exits 2 and says that no installed adapter has a marker file there.) The checks run in
-the order of the table, and the first that fails decides the code.
+code, and the engine exits 3 and names the code. What the indexer printed is passed on. When
+no adapter is named and no installed adapter has a matching marker, the engine exits 2.
+The checks run in the order of the table, and the first that fails decides the code.
 
 | Code | Meaning |
 | --- | --- |
-| `config-missing` | no `tsconfig.json` in the root (seen only when the adapter was named with `--adapter`) |
-| `config-invalid` | the root `tsconfig.json` is not a file inside the root or has an error, such as an unknown option; a referenced config cannot be read as JSON or lies outside the root; a project selects a file outside the root; or a project lists files of which none exists or none the compiler loads under its options. The indexer would fail, or index a file outside the root, on each of these, so it is not run |
+| `config-missing` | no root configuration and no workspace member with a configuration |
+| `config-invalid` | a selected config or workspace manifest is malformed or lies outside the root; a referenced config cannot be read as JSON or lies outside the root; a project selects a file outside the root; or a project lists files of which none exists or none the compiler loads under its options |
 | `config-empty` | no project of the graph selects a file |
 | `indexer-failed` | scip-typescript could not be started, was ended by a signal, or exited with a status other than 0 |
 | `index-unreadable` | scip-typescript exited 0 and wrote no index |
@@ -205,11 +219,12 @@ Other readings of the index:
 
 ## What the build layer reports
 
-One target per tsconfig project of the graph, with the key `tsconfig:` and the config's path
-from the root, the kind `project` and the config's path as its name. Each published document
-lists the projects whose configured files include it. A tsconfig elsewhere in the tree that
-the root's graph does not reach is outside the scope. The adapter reports file-level test
-marks and leaves target-level test marks and build constraints unset.
+One target per selected or referenced configuration, with the key `tsconfig:` and the
+config's path from the root, the kind `project` and the original config path as its name.
+For example, the key for `packages/site/jsconfig.json` is
+`tsconfig:packages/site/jsconfig.json`. Each published document lists the projects whose
+configured files include it. The adapter reports file-level test marks and leaves
+target-level test marks and build constraints unset.
 
 An indexed file matching `**/*.{test,spec}.?(c|m)[jt]s?(x)` or under a `__tests__/`
 directory gets `test: "file"`. These are path conventions drawn from Vitest and Jest.
@@ -350,7 +365,7 @@ Limits that leave no gap:
   reference where indexed. Bare `export * from "m"` has no name token. A binding whose
   token has no global indexed reference (including some CommonJS assignments and aliases)
   has no `import` role.
-- **JavaScript without `allowJs`.** In a project that does not set `allowJs`, the `.js`,
+- **JavaScript without `allowJs`.** When the compiler's effective `allowJs` is false, the `.js`,
   `.jsx`, `.mjs` and `.cjs` files its `include` matches are not selected: they are no documents
   and no gap, and a call from TypeScript into one is an `open-call` gap. A project that selects
   only JavaScript fails with `config-empty`.

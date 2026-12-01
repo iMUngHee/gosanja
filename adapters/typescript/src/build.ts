@@ -1,4 +1,4 @@
-// The build layer: each tsconfig project of the configuration graph is a target, and each
+// The build layer: each project of the configuration graph is a target, and each
 // published document lists the projects whose configured files include it. Test file marks
 // come from the default runner paths.
 

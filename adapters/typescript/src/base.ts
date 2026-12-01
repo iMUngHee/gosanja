@@ -69,6 +69,12 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
 
   const work = path.join(out, "work");
   const staged = path.join(work, "index.scip");
+  // The native command applies the JavaScript defaults over explicit options, and only
+  // when compilerOptions is present. Use the same indexer with the compiler's config
+  // loader when the discovered graph contains JavaScript configs.
+  const javascript =
+    graph.roots !== undefined &&
+    graph.projects.some((project) => path.basename(project.config) === "jsconfig.json");
   try {
     const renderOutput = path.join(work, "render-values.json");
     const env = childEnvironment(work);
@@ -76,25 +82,29 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       ? ["--import", new URL("./syntax/render-observer.ts", import.meta.url).href]
       : [];
     if (input.collectRenderValues) env.GOSANJA_RENDER_VALUES = renderOutput;
-    const child = spawnSync(
-      process.execPath,
-      [
-        ...nodeArgs,
-        input.indexer,
-        "index",
-        "--no-progress-bar",
-        "--max-file-byte-size",
-        SIZE_FLAG,
-        "--output",
-        staged,
-      ],
-      {
-        cwd: root,
-        env,
-        stdio: ["ignore", "inherit", "inherit"],
-        shell: false,
-      },
-    );
+    const indexerArgs = javascript
+      ? [
+          path.join(import.meta.dirname, "index-jsconfig.ts"),
+          staged,
+          String(SIZE_LIMIT),
+          ...graph.projects.map((project) => project.config),
+        ]
+      : [
+          input.indexer,
+          "index",
+          "--no-progress-bar",
+          "--max-file-byte-size",
+          SIZE_FLAG,
+          "--output",
+          staged,
+          ...(graph.roots ?? []),
+        ];
+    const child = spawnSync(process.execPath, [...nodeArgs, ...indexerArgs], {
+      cwd: root,
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+      shell: false,
+    });
     if (child.error !== undefined || child.status !== 0) {
       log(
         `gosanja-adapter-typescript: the indexer ended with ${child.error?.message ?? child.signal ?? `status ${child.status}`}`,

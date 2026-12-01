@@ -21,7 +21,7 @@ test("the engine lists the installed adapter with its marker and finds node", (t
   assert.equal(run.status, 0, run.stderr);
   assert.match(
     run.stdout,
-    /^typescript 0\.1\.0 contract=0\.7 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json /m,
+    /^typescript 0\.1\.0 contract=0\.7 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json,jsconfig\.json,pnpm-workspace\.yaml,package\.json /m,
   );
   assert.match(run.stdout, /requires node >=22\.23\.4: found /);
 });
@@ -154,7 +154,7 @@ fi
   }
 });
 
-test("a root without tsconfig.json is refused by the adapter and no snapshot is published", (t) => {
+test("a root without any configuration is refused by the adapter and no snapshot is published", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");
   fs.mkdirSync(root);
@@ -168,4 +168,25 @@ test("a root without tsconfig.json is refused by the adapter and no snapshot is 
   assert.equal(run.status, 3, run.stderr);
   assert.match(run.stderr, /config-missing/);
   assert.equal(fs.existsSync(snapshot), false);
+});
+
+test("the engine discovers a Yarn workspace by package.json", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "workspace");
+  writeTree(root, {
+    "package.json":
+      '{"name":"workspace","packageManager":"yarn@4.9.1","workspaces":["packages/*"]}',
+    "packages/app/package.json": '{"name":"app"}',
+    "packages/app/jsconfig.json": '{"include":["src"]}',
+    "packages/app/src/main.js": "export const answer = 1;\n",
+  });
+  const snapshot = path.join(dir, "snapshot");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", snapshot], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", snapshot, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+  const [file] = readJsonl(path.join(snapshot, "files.jsonl"));
+  assert.equal(file?.path, "packages/app/src/main.js");
+  assert.deepEqual(file?.targets, ["tsconfig:packages/app/jsconfig.json"]);
 });

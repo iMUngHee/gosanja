@@ -8,11 +8,38 @@ declare module "@sourcegraph/scip-typescript/dist/src/Packages.js" {
 }
 
 declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
+  import type { Index } from "@scip-code/scip";
+  import type {
+    Declaration,
+    ParsedCommandLine,
+    SourceFile,
+    ScriptTarget,
+    Symbol,
+    TypeChecker,
+    CreateSourceFileOptions,
+  } from "typescript";
+
   export class ProjectIndexer {
-    readonly checker: import("typescript").TypeChecker & {
-      getTypeOnlyAliasDeclaration(
-        symbol: import("typescript").Symbol,
-      ): import("typescript").Declaration | undefined;
+    constructor(
+      config: ParsedCommandLine,
+      options: {
+        cwd: string;
+        projectRoot: string;
+        projectDisplayName: string;
+        progressBar: boolean;
+        globalCaches: boolean;
+        maxFileByteSizeNumber: number;
+        writeIndex: (index: Index) => void;
+      },
+      cache: {
+        sources: Map<string, [SourceFile | undefined, ScriptTarget | CreateSourceFileOptions]>;
+        parsedCommandLines: Map<string, ParsedCommandLine>;
+        indexedFiles: Set<string>;
+        sourceInfos: Map<SourceFile, unknown>;
+      },
+    );
+    readonly checker: TypeChecker & {
+      getTypeOnlyAliasDeclaration(symbol: Symbol): Declaration | undefined;
     };
     index(): void;
   }

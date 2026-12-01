@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript configuration discovery
+
+The TypeScript adapter indexes roots with `jsconfig.json` and configured packages in
+pnpm, Yarn and npm workspaces. It reads the original configs and names them as build
+targets. A root `tsconfig.json` still takes precedence. The adapter also advertises
+`jsconfig.json`, `pnpm-workspace.yaml` and `package.json` as discovery markers, so a
+mixed-ecosystem root can require an explicit adapter selection.
+
 ### JSX component references
 
 The TypeScript adapter reports the name range and exact indexed value symbol for opening

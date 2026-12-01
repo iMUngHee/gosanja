@@ -34,7 +34,7 @@ export function manifest(): Manifest {
     position_encoding: "utf-16",
     layers: [...OFFERED],
     requires: [{ tool: "node", version: `>=${NODE_FLOOR}` }],
-    markers: ["tsconfig.json"],
+    markers: ["tsconfig.json", "jsconfig.json", "pnpm-workspace.yaml", "package.json"],
   };
 }
 
