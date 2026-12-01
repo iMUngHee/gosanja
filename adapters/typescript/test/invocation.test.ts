@@ -28,7 +28,7 @@ test("describe prints the manifest, valid against its schema", () => {
     position_encoding: "utf-16",
     layers: ["base", "syntax", "build"],
     requires: [{ tool: "node", version: ">=22.23.4" }],
-    markers: ["tsconfig.json", "jsconfig.json", "pnpm-workspace.yaml", "package.json"],
+    markers: ["tsconfig.json", "jsconfig.json", "pnpm-workspace.yaml"],
   });
 });
 

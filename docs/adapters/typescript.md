@@ -60,7 +60,9 @@ selects the first configuration that applies:
    path aliases.
 3. A pnpm workspace from `pnpm-workspace.yaml`, or a Yarn or npm workspace from
    `package.json` when there is no pnpm manifest. The adapter reads pnpm's `packages`
-   globs (default `**`), or `workspaces` as an array or an object with a `packages` array.
+   globs, or `workspaces` as an array or an object with a `packages` array.
+   An omitted pnpm `packages` field includes only the root package, as documented in
+   [pnpm's workspace settings](https://pnpm.io/settings#packages).
    It considers matching package directories with a `package.json`, skipping excluded
    directories, `node_modules` and `.git`. Each member with a `tsconfig.json` or
    `jsconfig.json` is indexed in UTF-8 byte order by directory path, with `tsconfig.json`
@@ -93,10 +95,10 @@ Install the dependencies, put a link to the launcher where the engine finds adap
 gosanja index --root <project> --out <dir>
 ```
 
-The engine recognises `tsconfig.json`, `jsconfig.json`, `pnpm-workspace.yaml` and
-`package.json` as TypeScript adapter markers. A plain `package.json` without workspaces can
-select the adapter but is insufficient to index by itself. A root with a marker for another
-installed adapter also has to name an adapter, for example `--adapter typescript`. From a
+The engine recognises `tsconfig.json`, `jsconfig.json` and `pnpm-workspace.yaml` as
+TypeScript adapter markers. Use `gosanja index --adapter typescript --root <project> --out
+<dir>` for a Yarn or npm workspace declared only by `package.json`. A root that matches
+markers for multiple installed adapters also requires explicit adapter selection. From a
 checkout of this repository:
 
 ```sh

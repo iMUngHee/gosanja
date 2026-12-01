@@ -15,7 +15,7 @@ export function readWorkspace(root: string): Workspace | undefined {
   if (fs.statSync(path.join(root, pnpm), { throwIfNoEntry: false }) !== undefined) {
     const data = readManifest(root, pnpm, parse);
     const packages = data?.packages;
-    return discover(root, pnpm, packages === undefined ? ["**"] : packages);
+    return discover(root, pnpm, packages === undefined ? [] : packages);
   }
 
   const npm = "package.json";

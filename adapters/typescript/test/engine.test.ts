@@ -21,7 +21,7 @@ test("the engine lists the installed adapter with its marker and finds node", (t
   assert.equal(run.status, 0, run.stderr);
   assert.match(
     run.stdout,
-    /^typescript 0\.1\.0 contract=0\.7 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json,jsconfig\.json,pnpm-workspace\.yaml,package\.json /m,
+    /^typescript 0\.1\.0 contract=0\.7 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json,jsconfig\.json,pnpm-workspace\.yaml /m,
   );
   assert.match(run.stdout, /requires node >=22\.23\.4: found /);
 });
@@ -170,7 +170,7 @@ test("a root without any configuration is refused by the adapter and no snapshot
   assert.equal(fs.existsSync(snapshot), false);
 });
 
-test("the engine discovers a Yarn workspace by package.json", (t) => {
+test("a Yarn workspace marked only by package.json requires explicit adapter selection", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "workspace");
   writeTree(root, {
@@ -182,7 +182,12 @@ test("the engine discovers a Yarn workspace by package.json", (t) => {
   });
   const snapshot = path.join(dir, "snapshot");
   const adapters = installed(t);
-  const indexed = runEngine(t, ["index", "--root", root, "--out", snapshot], adapters);
+  const args = ["index", "--root", root, "--out", snapshot];
+  const automatic = runEngine(t, args, adapters);
+  assert.equal(automatic.status, 2, automatic.stderr);
+  assert.match(automatic.stderr, /no installed adapter has a marker file/);
+  assert.equal(fs.existsSync(snapshot), false);
+  const indexed = runEngine(t, [...args, "--adapter", "typescript"], adapters);
   assert.equal(indexed.status, 0, indexed.stderr);
   const validated = runEngine(t, ["validate", snapshot, "--root", root], adapters);
   assert.equal(validated.status, 0, validated.stderr);

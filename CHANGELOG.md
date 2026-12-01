@@ -11,8 +11,8 @@ change may break compatibility, and an entry here says so when it does.
 The TypeScript adapter indexes roots with `jsconfig.json` and configured packages in
 pnpm, Yarn and npm workspaces. It reads the original configs and names them as build
 targets. A root `tsconfig.json` still takes precedence. The adapter also advertises
-`jsconfig.json`, `pnpm-workspace.yaml` and `package.json` as discovery markers, so a
-mixed-ecosystem root can require an explicit adapter selection.
+`jsconfig.json` and `pnpm-workspace.yaml` as discovery markers. Use `--adapter typescript`
+for Yarn and npm workspaces declared only by `package.json`.
 
 ### JSX component references
 

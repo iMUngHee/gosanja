@@ -110,12 +110,12 @@ test("pnpm expands member directories in byte order and skips excluded or unconf
   );
 });
 
-test("pnpm defaults to nested packages, excluding dependencies and paths outside the root", (t) => {
+test("pnpm uses only the root when packages is omitted, and a recursive glob skips dependencies", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");
   writeTree(root, {
     "pnpm-workspace.yaml": "",
-    "package.json": '{"workspaces":["absent/*"]}',
+    "package.json": '{"workspaces":["nested/*"]}',
     "nested/pkg/package.json": '{"name":"pkg"}',
     "nested/pkg/tsconfig.json": '{"files":["a.ts"]}',
     "nested/pkg/a.ts": "export const a = 1;\n",
@@ -129,6 +129,16 @@ test("pnpm defaults to nested packages, excluding dependencies and paths outside
     "outside/tsconfig.json": '{"compilerOptions":{"invalid":true}}',
   });
   fs.symlinkSync(path.join(dir, "outside"), path.join(root, "linked"));
+  for (const manifest of ["", "sharedWorkspaceLockfile: false\n"]) {
+    writeTree(root, { "pnpm-workspace.yaml": manifest });
+    const rootOnly = index(t, root, "base");
+    assert.deepEqual(rootOnly.result.layers.base, {
+      status: "failed",
+      diagnostics: [{ code: "config-missing" }],
+    });
+    assert.match(rootOnly.stderr, /pnpm-workspace.yaml matches no workspace packages/);
+  }
+  writeTree(root, { "pnpm-workspace.yaml": "packages: ['**']\n" });
   check(index(t, root, "base,build"), ["nested/pkg/a.ts"], ["nested/pkg/tsconfig.json"]);
   writeTree(root, { "pnpm-workspace.yaml": "packages: [nested/*, linked]\n" });
   check(index(t, root, "base,build"), ["nested/pkg/a.ts"], ["nested/pkg/tsconfig.json"]);
