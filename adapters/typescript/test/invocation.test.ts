@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import pin from "../indexer/pin.json" with { type: "json" };
 import {
   adapter,
   copyFixture,
@@ -109,7 +110,9 @@ test("the launcher refuses a mismatched compiler or an unpatched indexer", (t) =
 
   fs.rmSync(path.join(indexer, "node_modules"), { recursive: true });
   const manifest = path.join(indexer, "dist", "package.json");
-  fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace("+gosanja.1", ""));
+  const patched = fs.readFileSync(manifest, "utf8");
+  assert.ok(patched.includes(pin.version));
+  fs.writeFileSync(manifest, patched.replace(pin.version, pin.upstream));
   const unpatched = spawnSync(path.join(pkg, "bin", "gosanja-adapter-typescript"), ["describe"], {
     encoding: "utf8",
     env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },

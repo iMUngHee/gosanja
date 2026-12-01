@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.1`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.2`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -209,8 +209,10 @@ Other readings of the index:
   implementation of an overloaded function share one symbol, and so do the declarations of
   one interface written twice and a static and an instance member of one name in one class;
   each is a member of a collision group with its own extent, and a call to one is a call to
-  the group. A function and a namespace of one name are two
-  symbols, and a reference to the name refers to both.
+  the group. A function and a namespace of one name have separate symbols. At a direct
+  call or tag with a bare or dotted name, the index records the function when the TypeScript
+  checker resolves a signature to its declaration. Other references to the merged name
+  can refer to both symbols.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
   the methods of an object literal, are `local` symbols, which the engine drops; a call of one
   of a named closure may be recorded inside its outline. A parameter has a global symbol
@@ -353,7 +355,7 @@ without a row, and a namespace's its statements.
 | a call named by an identifier or a property (`f(x)`, `x.m()`, `x?.m()`, `super.m()`), and a tagged template (`` tag`x` ``) | `call`, its callee the name |
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
 | `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
-| a call whose callee name the index binds to two declarations, such as a function and a namespace of one name, a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
+| a call whose callee name the index binds to two declarations, such as a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
 | a call or tagged template whose bare name binds to an unmodified local function in this outline | `call`, its `target` the binding name's range |
 | another call of a local or parameter, including a method of an object literal | `call` with an `open-call` gap at the callee when it has no indexed reference |
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |

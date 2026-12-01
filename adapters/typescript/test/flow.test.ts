@@ -259,6 +259,7 @@ test("the declared calls NOTE.md lists, with their sites", () => {
     [72, 15],
     [72, 40],
   ]);
+  assert.deepEqual(calls(flow, at(S, "ns", 0)), [[73, 11]]);
   assert.deepEqual(calls(flow, at(F, "tag", 18)), [[73, 18]]);
   assert.deepEqual(calls(flow, at("src/legacy.js", "legacyTotal", 2)), [[74, 11]]);
   assert.deepEqual(calls(flow, at(F, "make", 22)), [[85, 11]]);
@@ -285,15 +286,11 @@ test("a call to a definition the index does not hold reaches the external", () =
   );
 });
 
-test("no call where NOTE.md says none: JSX tags, the class without a constructor, the merged ns, an import()", () => {
+test("no call to JSX tags, the class without a constructor, or the namespace", () => {
   const panel = at("src/view.tsx", "Panel", 2);
   assert.ok(!relations.some((r) => r.rel === "call" && r.to === panel), "a JSX tag became a call");
   assert.ok(!relations.some((r) => r.rel === "call" && r.to === at(S, "Plain", 83)));
-  assert.ok(
-    !relations.some(
-      (r) => r.rel === "call" && (r.to === at(S, "ns", 0) || r.to === at(S, "ns", 4)),
-    ),
-  );
+  assert.ok(!relations.some((r) => r.rel === "call" && r.to === at(S, "ns", 4)));
   assert.ok(!relations.some((r) => r.rel === "call" && r.from === at(S, "Plain", 83)));
   assert.ok(
     !relations.some(
@@ -346,7 +343,6 @@ test("the open-call gaps NOTE.md lists, and no other", () => {
     [
       `${REQUIRE_JS} [0,35,0,42]`,
       `${F} [72,57,72,68]`,
-      `${F} [73,11,73,15]`,
       `${F} [84,40,84,43]`,
       `${F} [85,11,85,20]`,
       `${F} [85,23,85,38]`,

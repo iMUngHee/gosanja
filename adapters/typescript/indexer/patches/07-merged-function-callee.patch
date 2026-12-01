@@ -1,0 +1,44 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -218,6 +218,41 @@
+                         [node.parent]
+                     : sym?.declarations || [];
+         }
++        // A call uses the function declaration of a merged function and namespace.
++        if (!isDefinitionNode && ts.isIdentifier(node) &&
++            declarations.some(ts.isModuleDeclaration) &&
++            declarations.every(declaration => ts.isFunctionDeclaration(declaration) || ts.isModuleDeclaration(declaration))) {
++            const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
++                ? node.parent
++                : node;
++            const invocation = target.parent;
++            if ((ts.isCallExpression(invocation) && invocation.expression === target) ||
++                (ts.isTaggedTemplateExpression(invocation) && invocation.tag === target)) {
++                const resolved = this.checker.getResolvedSignature(invocation)?.declaration;
++                if (resolved !== undefined && ts.isFunctionDeclaration(resolved) && declarations.includes(resolved)) {
++                    let part = target;
++                    // TypeScript can recover a signature even when a type-only import is called.
++                    for (;;) {
++                        if (ts.isParenthesizedExpression(part)) {
++                            part = part.expression;
++                            continue;
++                        }
++                        const access = ts.isPropertyAccessExpression(part);
++                        const alias = this.checker.getSymbolAtLocation(access ? part.name : part);
++                        if (alias !== undefined && this.checker.getTypeOnlyAliasDeclaration(alias) !== undefined) {
++                            break;
++                        }
++                        if (!access) {
++                            if (ts.isIdentifier(part)) {
++                                declarations = [resolved];
++                            }
++                            break;
++                        }
++                        part = part.expression;
++                    }
++                }
++            }
++        }
+         for (const declaration of declarations) {
+             let scipSymbol = this.scipSymbol(declaration);
+             let enclosingRange;

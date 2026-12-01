@@ -210,7 +210,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `flow.ts [72,15,20]` | `new Meter(2)` | `flow` | declared call to the `Meter` constructor |
 | `flow.ts [72,40,45]` | `new lib.Meter(3)` | `flow` | declared call to the `Meter` constructor |
 | `flow.ts [72,57,68]`, whole call | `new Plain()`, a class without a constructor | `flow` | `open-call` gap, no call |
-| `flow.ts [73,11,15]`, whole call | `ns()`, the function and namespace pair | `flow` | one `open-call` gap, no call to either |
+| `flow.ts [73,11,13]` | `ns()`, the function and namespace pair | `flow` | declared call to the function `ns` |
 | `flow.ts [73,18,21]` | `` tag`x` `` | `flow` | declared call to `tag` |
 | `flow.ts [74,11,22]` | `legacyTotal([1, 2])` | `flow` | declared call to `legacyTotal` in `legacy.js` |
 | `flow.ts [75,31,36]`, `[77,11,16]`, `[81,13,18]` | `count` inside the three closures | `flow` | declared calls to `count` |
@@ -242,7 +242,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
 | `__tests__/imports.cjs [0,35,42]` | `require("../commonjs.cjs")` | the module `imports.cjs` | `open-call` gap at the callee, which has no indexed reference |
 
-The function `ns` and the namespace `ns` are two definitions with two symbols, which is why
-the index has two references on the one callee token at `[73,11,13]`. `tally`'s three sites
+The function `ns` and the namespace `ns` are two definitions with two symbols. The
+reference at the callee token `[73,11,13]` uses the function's symbol. `tally`'s three sites
 share one symbol, each with its own extent, and stay a collision group; so do `Shape`'s two
 interface declarations. The getter and setter of `Gauge.double` have a symbol each.

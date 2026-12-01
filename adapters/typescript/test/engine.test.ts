@@ -100,6 +100,102 @@ test("a base-only snapshot locates an unresolved module in UTF-8 source bytes", 
   ]);
 });
 
+test("calls use the function of a function-namespace merge", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  const file = "src/consumer.ts";
+  const definitions = "src/definitions.ts";
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": '{"include":["src"]}',
+    "src/function.d.ts": "declare function Cross(): number;\n",
+    "src/namespace.d.ts": "declare namespace Cross { const marker: number; }\n",
+    [definitions]: `export function Point(value: number): number;
+export function Point(value: string): string;
+export function Point(value: number | string) { return value; }
+export namespace Point { export const origin = 0; }
+export function Tag(parts: TemplateStringsArray) { return parts[0]; }
+export namespace Tag { export const marker = 1; }
+`,
+    [file]: `import { Point } from "./definitions";
+import * as values from "./definitions";
+import type * as types from "./definitions";
+export const direct = Point(1);
+export const qualified = values.Point(2);
+export const optional = values.Point?.(3);
+export const text = values.Tag\`value\`;
+export const member = values.Point.origin;
+export const typeOnly = types.Point(4);
+export type PointType = typeof values.Point;
+export const constructed = new values.Point(5);
+export const cross = Cross();
+`,
+  });
+  const out = path.join(dir, "snapshot");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+
+  const entities = readJsonl(path.join(out, "entities.jsonl"));
+  const point = entities.find(({ name, group }) => name === "Point" && group === true);
+  const namespace = entities.find(
+    ({ name, kind }) => name === "Point" && kind === "typescript:namespace",
+  );
+  const tag = entities.find(({ name, kind }) => name === "Tag" && kind === "typescript:function");
+  const cross = entities.find(
+    ({ name, kind }) => name === "Cross" && kind === "typescript:function",
+  );
+  assert.ok(point && namespace && tag && cross);
+  assert.deepEqual(namespace.def, {
+    file: definitions,
+    name: [3, 17, 3, 22],
+    body: [3, 0, 3, 51],
+    body_src: "adapter:typescript/syntax",
+  });
+  assert.equal(entities.find(({ name }) => name === "origin")?.parent, namespace.key);
+  const relations = readJsonl(path.join(out, "relations.jsonl"));
+  const calls = relations
+    .filter(({ rel }) => rel === "call")
+    .flatMap(({ to, resolution, evidence }) => {
+      assert.equal(resolution, "declared");
+      return (evidence as { file: string; line: number }[]).map((site) => {
+        assert.equal(site.file, file);
+        return { line: site.line, to };
+      });
+    })
+    .sort((a, b) => a.line - b.line);
+  assert.deepEqual(calls, [
+    { line: 3, to: point.key },
+    { line: 4, to: point.key },
+    { line: 5, to: point.key },
+    { line: 6, to: tag.key },
+    { line: 11, to: cross.key },
+  ]);
+  for (const line of [7, 8, 9, 10]) {
+    const refs = relations
+      .filter(
+        ({ rel, sites }) =>
+          rel === "ref" &&
+          (sites as [string, number][]).some(([site, row]) => site === file && row === line),
+      )
+      .map(({ to }) => to);
+    assert.ok(refs.includes(point.key), `function reference on line ${line}`);
+    assert.ok(refs.includes(namespace.key), `namespace reference on line ${line}`);
+  }
+  const gaps = readJsonl(path.join(out, "gaps.jsonl"));
+  assert.deepEqual(
+    gaps
+      .filter((row) => row.gap === "open-call")
+      .map((row) => [row.file, (row.range as number[])[0]]),
+    [
+      [file, 8],
+      [file, 10],
+    ],
+  );
+});
+
 test("numbered properties keep their graph identity and flag unpaired diff rows", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");

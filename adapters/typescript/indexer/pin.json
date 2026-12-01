@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.1",
+  "version": "0.6.2+gosanja.2",
   "files": {
-    "dist/package.json": "523c560f3a902b6e4792c5d122e30cbf7968c61d71e33ef85534274db5057222",
-    "dist/src/FileIndexer.js": "4f8132525969e916d5bb7cae68298ee62dc635f4c13e1d0f081c4d6fd1416257",
+    "dist/package.json": "c6eeae3ac2e053292c1520290ab09949f6779f0604d0fd86c6575ce925ca6bd2",
+    "dist/src/FileIndexer.js": "f288b0347cbec9cf8ece0fbd313c231d0895be6398936c76b96320cde46a836d",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23"
   },
   "patches": [
@@ -13,6 +13,7 @@
     "03-expando-members.patch",
     "04-namespace-re-export.patch",
     "05-default-call-export.patch",
-    "06-module-const-bindings.patch"
+    "06-module-const-bindings.patch",
+    "07-merged-function-callee.patch"
   ]
 }
