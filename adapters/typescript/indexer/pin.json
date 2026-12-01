@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.2",
+  "version": "0.6.2+gosanja.3",
   "files": {
-    "dist/package.json": "c6eeae3ac2e053292c1520290ab09949f6779f0604d0fd86c6575ce925ca6bd2",
-    "dist/src/FileIndexer.js": "f288b0347cbec9cf8ece0fbd313c231d0895be6398936c76b96320cde46a836d",
+    "dist/package.json": "50e34272172c46ab0b7544b7172643447f337af44bf2616c18aa63930158021d",
+    "dist/src/FileIndexer.js": "92ec71f8e0b45909a88b45b9181024c96c0c204ba037775ce621636074ddeef4",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23"
   },
   "patches": [
@@ -14,6 +14,7 @@
     "04-namespace-re-export.patch",
     "05-default-call-export.patch",
     "06-module-const-bindings.patch",
-    "07-merged-function-callee.patch"
+    "07-merged-function-callee.patch",
+    "08-intersection-members.patch"
   ]
 }

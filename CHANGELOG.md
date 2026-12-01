@@ -30,7 +30,7 @@ the fact is absent.
 
 ### Patched TypeScript indexer
 
-The TypeScript adapter records `scip-typescript 0.6.2+gosanja.2` in its SCIP metadata and
+The TypeScript adapter records `scip-typescript 0.6.2+gosanja.3` in its SCIP metadata and
 snapshot manifests. After installing its npm lock, apply and verify the patches with
 `node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
 and diff formats are unchanged.
@@ -43,6 +43,9 @@ existing import resolution. JSX references to the indexed value bindings can car
 Direct calls and tags at bare or dotted names shared by a function and a namespace
 refer to the function the TypeScript checker resolves. Other references to the merged
 name still retain both symbols.
+A property from an inline intersection type literal can be referenced, including in JSX,
+when the checker identifies its single declaration. Ambiguous intersection members keep
+local symbols.
 Type-literal member keys can change once because type literals and lexical locals now
 have separate counters. Re-index both revisions with the same patched indexer when
 comparing TypeScript snapshots across this upgrade.

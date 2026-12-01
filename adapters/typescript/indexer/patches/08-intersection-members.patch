@@ -1,0 +1,63 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -254,7 +254,10 @@
+             }
+         }
+         for (const declaration of declarations) {
+-            let scipSymbol = this.scipSymbol(declaration);
++            // A property assembled from several declarations has no single value target.
++            let scipSymbol = declarations.length > 1 && intersectionOfProperty(declaration) !== undefined
++                ? this.localSymbolTable.get(declaration) ?? this.newLocalSymbol(declaration)
++                : this.scipSymbol(declaration);
+             let enclosingRange;
+             if (!isDefinitionNode || scipSymbol.isEmpty() || scipSymbol.isLocal()) {
+                 // Skip enclosing ranges for these cases
+@@ -578,16 +581,27 @@
+         return { owner, canonical };
+     }
+     scipSymbol(node) {
+-        const fromCache = this.globalSymbolTable.get(node) || this.localSymbolTable.get(node);
+-        if (fromCache) {
+-            return fromCache;
+-        }
++        const global = this.globalSymbolTable.get(node);
++        if (global) return global;
++        const local = this.localSymbolTable.get(node);
++        const intersection = intersectionOfProperty(node);
++        if (local && intersection === undefined) return local;
+         // Use the declaration's source info, since references can cross files.
+         const sourceInfo = this.sourceInfos.get(node.getSourceFile());
+         const declarationSymbol = sourceInfo?.declarationSymbol(node, declaration => this.scipSymbol(declaration));
+         if (declarationSymbol !== undefined) {
+             return this.cached(node, declarationSymbol);
+         }
++        if (intersection !== undefined) {
++            const member = this.checker.getTypeAtLocation(intersection).getProperty(node.name.text);
++            if (member?.declarations?.length === 1 && member.declarations[0] === node) {
++                const owner = this.scipSymbol(intersection.parent);
++                if (!owner.isEmpty() && !owner.isLocal()) {
++                    return this.cached(node, ScipSymbol.global(owner, termDescriptor(node.name.text)));
++                }
++            }
++        }
++        if (local) return local;
+         if (ts.isBlock(node)) {
+             return ScipSymbol.empty();
+         }
+@@ -952,6 +966,16 @@
+         ts.isSourceFile(node.parent) && ts.isExternalModule(node.parent)) ||
+         (ts.isVariableDeclaration(node) && isModuleConst(node));
+ }
++function intersectionOfProperty(node) {
++    if (!ts.isPropertySignature(node) ||
++        (!ts.isIdentifier(node.name) && !ts.isStringLiteral(node.name)) ||
++        !ts.isTypeLiteralNode(node.parent)) return;
++    const intersection = node.parent.parent;
++    if (ts.isIntersectionTypeNode(intersection) &&
++        (ts.isVariableDeclaration(intersection.parent) || ts.isTypeAliasDeclaration(intersection.parent))) {
++        return intersection;
++    }
++}
+ function isAnonymousContainerOfSymbols(node) {
+     return (ts.isModuleBlock(node) ||
+         ts.isImportDeclaration(node) ||

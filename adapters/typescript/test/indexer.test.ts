@@ -262,3 +262,44 @@ ${use}
     ["accessed", prefix + "`values.cjs`/amount1:"],
   ]);
 });
+
+test("a unique property of an intersection type literal has a global value reference", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    "node_modules/qa-command/package.json":
+      '{"name":"qa-command","version":"1.0.0","types":"./index.d.ts"}',
+    "node_modules/qa-command/index.d.ts": `declare const pkg: (() => null) &
+  { Input: () => null; Shared: () => null } &
+  { List: () => null; Shared: () => null };
+export { pkg as Command };
+export declare const Joint: typeof pkg & { Input: () => null };
+`,
+    [file]: `import { Command as Primitive, Joint } from "qa-command";
+export const View = () => <>
+  <Joint.Input />
+  <Primitive.Input />
+  <Primitive.List />
+  <Primitive.Shared />
+</>;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm qa-command 1.0.0 `index.d.ts`/pkg.";
+  const uses = occurrences(run.out, file);
+  for (const [line, col, end] of [
+    [2, 9, 14],
+    [5, 13, 19],
+  ]) {
+    const references = uses.filter(
+      ({ range }) =>
+        range.length === 3 && range[0] === line && range[1] === col && range[2] === end,
+    );
+    assert.equal(references.length, 2);
+    assert.ok(references.every(({ symbol }) => symbol.startsWith("local ")));
+  }
+  assert.deepEqual(renders(run.out, file), [
+    { range: [3, 13, 3, 18], symbol: prefix + "Input." },
+    { range: [4, 13, 4, 17], symbol: prefix + "List." },
+  ]);
+});
