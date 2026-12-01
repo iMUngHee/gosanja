@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.3`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.4`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -97,6 +97,19 @@ TypeScript 7 accepts, is an error of the configuration (see below). The adapter 
 and macOS; Windows is not supported. It was developed and tested on `linux/amd64` with Node
 26.12, and its tests pass there with Node 22.23.4, the minimum; macOS has not been run.
 
+### Cost of project reference source redirects
+
+Loading source from referenced projects can increase the CPU and memory the TypeScript
+adapter uses. In a single run on the installed typescript-eslint workspace at `9049731`
+with Node 26.12 on Linux, the unbuilt checkout went from 39.75 to 41.23 CPU seconds and
+from 1,279 to 1,764 MiB peak RSS (38% higher). The built checkout went from 51.87 to
+63.82 CPU seconds and from 1,655 to 2,846 MiB peak RSS (72% higher). These timings cover
+the adapter, including the pinned indexer.
+
+In the same unbuilt checkout, resolving cross-package imports reduced property definitions
+from 106,284 to 24,600. Total entities fell from 114,033 to 32,349, close to the 32,817
+entities in the built baseline.
+
 ## Using it
 
 Install the dependencies, put a link to the launcher where the engine finds adapters (see
@@ -135,6 +148,13 @@ referenced projects first. Each project selects files through `files`, `include`
 `exclude`. The compiler can read files outside that selection for their types, including
 imports and declarations in `node_modules`. The index contains documents for selected
 files. The first project that emits a shared file supplies its document.
+
+For explicit `references` in a TypeScript configuration, the indexer enables the compiler's
+source redirect. A caller can reach a referenced project's indexed source even when the
+package exports a declaration file from its build directory or that declaration has yet to
+be built. Set `disableSourceOfProjectReferenceRedirect` in the caller's configuration to
+use ordinary module resolution. Workspace discovery selects packages for indexing.
+The compiler gets its project references from the configuration.
 
 These follow from TypeScript's own rules and may surprise:
 

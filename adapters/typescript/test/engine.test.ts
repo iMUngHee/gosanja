@@ -108,6 +108,88 @@ test("a base-only snapshot locates regular and empty unresolved modules in UTF-8
   ]);
 });
 
+for (const [route, references] of [
+  ["native", ["./packages/lib"]],
+  ["alias", ["./packages/lib", "./linked-lib"]],
+] as const) {
+  test(`explicit project references redirect emitted declarations to indexed sources (${route})`, (t) => {
+    const dir = scratch(t);
+    const root = path.join(dir, "project");
+    const config = {
+      compilerOptions: { target: "es2022", module: "nodenext", types: [], noEmit: true },
+      include: ["src"],
+      references: references.map((path) => ({ path })),
+    };
+    const libPackage = (types: string) =>
+      JSON.stringify({
+        name: "ref-lib",
+        version: "1.0.0",
+        type: "module",
+        exports: { ".": { types, default: "./dist/index.js" } },
+      });
+    writeTree(root, {
+      "package.json": '{"name":"ref-app","version":"1.0.0","type":"module"}',
+      "tsconfig.json": JSON.stringify(config),
+      "src/main.ts": 'import { plain } from "ref-lib";\nexport const usePlain = plain();\n',
+      "packages/lib/package.json": libPackage("./dist/index.d.ts"),
+      "packages/lib/tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          target: "es2022",
+          module: "nodenext",
+          types: [],
+          composite: true,
+          rootDir: "src",
+          outDir: "dist",
+        },
+        include: ["src"],
+      }),
+      "packages/lib/src/index.ts": "export function plain() { return 1; }\n",
+    });
+    fs.symlinkSync("packages/lib", path.join(root, "linked-lib"));
+    fs.mkdirSync(path.join(root, "node_modules"));
+    fs.symlinkSync("../packages/lib", path.join(root, "node_modules/ref-lib"));
+    const adapters = installed(t);
+    const calls = (name: string) => {
+      const out = path.join(dir, name);
+      const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+      assert.equal(indexed.status, 0, indexed.stderr);
+      const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+      assert.equal(validated.status, 0, validated.stderr);
+      return readJsonl(path.join(out, "relations.jsonl"))
+        .filter(({ rel }) => rel === "call")
+        .map(({ to, resolution }) => [to, resolution]);
+    };
+    const unbuilt = calls("unbuilt");
+    writeTree(root, {
+      "packages/lib/dist/index.d.ts": "export declare function plain(): number;\n",
+    });
+    const built = calls("built");
+    writeTree(root, {
+      "tsconfig.json": JSON.stringify({
+        ...config,
+        compilerOptions: {
+          ...config.compilerOptions,
+          disableSourceOfProjectReferenceRedirect: true,
+        },
+      }),
+    });
+    const declarationOptOut = calls("declaration-opt-out");
+    writeTree(root, { "packages/lib/package.json": libPackage("./src/index.ts") });
+    const sourceOptOut = calls("source-opt-out");
+    const source = [["npm:ref-lib:src/`index.ts`/plain().", "declared"]];
+    const declaration = [["npm:ref-lib:dist/`index.d.ts`/plain().", "declared"]];
+    assert.deepEqual(
+      { unbuilt, built, declarationOptOut, sourceOptOut },
+      {
+        unbuilt: source,
+        built: source,
+        declarationOptOut: declaration,
+        sourceOptOut: source,
+      },
+    );
+  });
+}
+
 test("calls use the function of a function-namespace merge", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "project");

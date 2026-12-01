@@ -1,0 +1,31 @@
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -27,11 +27,8 @@
+         // and keeps its own copy of the nearest package.json.
+         host.getModuleResolutionCache = () => svelte.moduleResolutionCache;
+     }
+-    if (projectOptions.globalCaches) {
++    if (projectOptions.globalCaches && hostCopy.getParsedCommandLine) {
+         host.getParsedCommandLine = (fileName) => {
+-            if (!hostCopy.getParsedCommandLine) {
+-                return undefined;
+-            }
+             const fromCache = cache.parsedCommandLines.get(fileName);
+             if (fromCache !== undefined) {
+                 return fromCache;
+@@ -98,7 +95,14 @@
+                 svelteShimPath(),
+             ]
+             : config.fileNames;
+-        this.program = ts.createProgram(rootNames, config.options, host);
++        const projectReferences = config.projectReferences;
++        if (projectReferences?.length && !config.options.disableSourceOfProjectReferenceRedirect) {
++            host.useSourceOfProjectReferenceRedirect = () => true;
++            this.program = ts.createProgram({ rootNames, options: config.options, host, projectReferences });
++        }
++        else {
++            this.program = ts.createProgram(rootNames, config.options, host);
++        }
+         this.checker = this.program.getTypeChecker();
+         this.packages = new Packages(options.projectRoot);
+         this.indexedFiles = cache.indexedFiles;
