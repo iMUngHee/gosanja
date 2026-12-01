@@ -18,6 +18,14 @@ const METADATA = 1;
 const DOCUMENTS = 2;
 const EXTERNAL_SYMBOLS = 3;
 
+/** A document the base layer publishes, with the text its positions count in. */
+export interface Admitted {
+  rel: string;
+  abs: string;
+  text: string;
+  document: Document;
+}
+
 /** One top-level field of the stream, with its bytes as written. */
 export interface Field {
   number: number;

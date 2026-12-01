@@ -21,9 +21,9 @@ import { childEnvironment } from "./env.ts";
 import { INDEXER_VERSION } from "./indexer.ts";
 import { hasControl, inside, wellFormed } from "./paths.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
-import { type Field, readStream, writeStream } from "./scip.ts";
+import { type Admitted, type Field, readStream, writeStream } from "./scip.ts";
 import { readSource } from "./source.ts";
-import type { RenderValues } from "./syntax/renders.ts";
+import type { RenderSite, RenderValues } from "./syntax/renders.ts";
 
 export const INDEXER_NAME = "scip-typescript";
 
@@ -42,14 +42,6 @@ export interface BaseInput {
   /** The indexer's entry script, run with this Node. */
   indexer: string;
   collectRenderValues?: boolean;
-}
-
-/** A document the base layer publishes, with the text its positions count in. */
-export interface Admitted {
-  rel: string;
-  abs: string;
-  text: string;
-  document: Document;
 }
 
 export interface BaseOutcome {
@@ -167,49 +159,59 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     );
     const skipped = [...admission.skipped, ...omissions(root, graph.projects, emitted)];
     const diagnostics = [...graph.diagnostics];
-    let unresolvedModules: Site[] = [];
-    try {
-      // The pinned indexer child writes these sites before the work directory is removed.
-      const reported: Site[] = JSON.parse(fs.readFileSync(moduleOutput, "utf8"));
-      const admitted = new Set(admission.kept.map(({ rel }) => rel));
-      unresolvedModules = reported
-        .filter(([file]) => admitted.has(file))
-        .sort(
-          (
-            [file, line, col, endLine, endCol],
-            [otherFile, otherLine, otherCol, otherEndLine, otherEndCol],
-          ) =>
-            compareBytes(file, otherFile) ||
-            line - otherLine ||
-            col - otherCol ||
-            endLine - otherEndLine ||
-            endCol - otherEndCol,
-        );
-    } catch (error) {
-      log(
-        `gosanja-adapter-typescript: unresolved module sites could not be read: ${String(error)}`,
-      );
-      diagnostics.push("module-resolution-unavailable");
-    }
-    let renderValues: RenderValues | undefined;
-    if (input.collectRenderValues) {
-      try {
-        // The pinned Node child writes this file from the adapter's own preload.
-        renderValues = new Map(JSON.parse(fs.readFileSync(renderOutput, "utf8")));
-      } catch (error) {
-        log(`gosanja-adapter-typescript: render values could not be read: ${String(error)}`);
-      }
-    }
+    const unresolvedModules = readObservation(
+      moduleOutput,
+      "unresolved module sites",
+      (reported: Site[]) => {
+        const admitted = new Set(admission.kept.map(({ rel }) => rel));
+        return reported
+          .filter(([file]) => admitted.has(file))
+          .sort(
+            (
+              [file, line, col, endLine, endCol],
+              [otherFile, otherLine, otherCol, otherEndLine, otherEndCol],
+            ) =>
+              compareBytes(file, otherFile) ||
+              line - otherLine ||
+              col - otherCol ||
+              endLine - otherEndLine ||
+              endCol - otherEndCol,
+          );
+      },
+      log,
+    );
+    if (unresolvedModules === undefined) diagnostics.push("module-resolution-unavailable");
+    const renderValues = input.collectRenderValues
+      ? readObservation(
+          renderOutput,
+          "render values",
+          (sites: [string, RenderSite[]][]) => new Map(sites),
+          log,
+        )
+      : undefined;
     return {
       entry: ok(skipped, diagnostics),
       tools,
       documents: admission.kept,
       projects: graph.projects,
       ...(renderValues === undefined ? {} : { renderValues }),
-      ...(unresolvedModules.length === 0 ? {} : { unresolvedModules }),
+      ...(unresolvedModules?.length ? { unresolvedModules } : {}),
     };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+function readObservation<Input, Output>(
+  file: string,
+  name: string,
+  decode: (input: Input) => Output,
+  log: (line: string) => void,
+): Output | undefined {
+  try {
+    return decode(JSON.parse(fs.readFileSync(file, "utf8")));
+  } catch (error) {
+    log(`gosanja-adapter-typescript: ${name} could not be read: ${String(error)}`);
   }
 }
 

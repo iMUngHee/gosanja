@@ -4,8 +4,8 @@
 
 import * as path from "node:path";
 import ts from "typescript";
-import type { Admitted } from "../base.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "../contract.ts";
+import type { Admitted } from "../scip.ts";
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
 import { type IdentityFact, identityFacts } from "./identities.ts";
 import { importSites } from "./imports.ts";

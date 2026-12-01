@@ -2,10 +2,10 @@
 // published document lists the projects whose configured files include it. Test file marks
 // come from the default runner paths.
 
-import type { Admitted } from "./base.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "./contract.ts";
 import { relative } from "./paths.ts";
 import type { Project } from "./project.ts";
+import type { Admitted } from "./scip.ts";
 
 export interface TargetRow {
   row: "target";
