@@ -109,6 +109,7 @@ fn outline() -> Vec<OutlineNode> {
         range: Range::new(3, 4, 7, 5),
         callee: None,
         name: None,
+        target: None,
         children: Some(vec![
             OutlineNode {
                 k: OutlineKind::Call,
@@ -116,6 +117,7 @@ fn outline() -> Vec<OutlineNode> {
                 range: Range::new(4, 8, 4, 15),
                 callee: Some(Range::new(4, 8, 4, 13)),
                 name: None,
+                target: None,
                 children: None,
             },
             OutlineNode {
@@ -124,6 +126,7 @@ fn outline() -> Vec<OutlineNode> {
                 range: Range::new(6, 8, 6, 30),
                 callee: None,
                 name: None,
+                target: None,
                 children: None,
             },
         ]),

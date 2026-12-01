@@ -283,10 +283,10 @@ attached. The engine never matches by nearness. An adapter that has columns shou
 
 A column is converted from the adapter's unit to UTF-8 bytes against the text of its line. A
 row of `syntax.jsonl` or `calls.jsonl` that holds a `body`, an outline range, a `callee`, a
-closure `name` or a `site` whose position lies outside its line or inside a character is dropped
-and counted in a `position-out-of-range` gap for its file; the rest of the layer is kept, as with
-an occurrence of the base layer. An anchor whose column cannot be converted matches nothing and
-is `unanchored`.
+closure `name`, a local call `target` or a `site` whose position lies outside its line or
+inside a character is dropped and counted in a `position-out-of-range` gap for its file;
+the rest of the layer is kept, as with an occurrence of the base layer. An anchor whose
+column cannot be converted matches nothing and is `unanchored`.
 
 ## syntax.jsonl
 
@@ -306,19 +306,24 @@ An ordinary syntax row has no tag.
 `body` matters when the base layer gives no extent for definitions: the engine uses it to
 decide which definition a reference belongs to.
 
-An outline node has `k`, `detail?`, `range`, `callee?`, `name?` and `children?`, with the kinds and
-meanings given in [snapshot.md](snapshot.md#syntaxjsonl). These rules bind the adapter:
+An outline node has `k`, `detail?`, `range`, `callee?`, `name?`, `target?` and `children?`,
+with the kinds and meanings given in [snapshot.md](snapshot.md#syntaxjsonl). These rules bind
+the adapter:
 
 - A `call` node gives `callee`, the range of the callee's name token alone: `foo` in
-  `foo(bar)`, `m` in `x.m()`. The engine creates a call only when a reference of the base layer
-  sits exactly on that range, and it labels the call `resolution: declared`,
-  `mechanism: unknown`. The syntax layer says nothing about dispatch.
+  `foo(bar)`, `m` in `x.m()`. Without a local `target`, the engine creates a call relation
+  only when a reference of the base layer sits exactly on that range, and it labels the
+  call `resolution: declared`, `mechanism: unknown`. The syntax layer says nothing about dispatch.
 - When the callee is not a name, as in `make()(x)` or `(self.f)(x)`, the `call` node has no
   `callee`. An adapter never widens `callee` to an expression. The engine derives no call from
   such a node and records an `open-call` gap with the node's range.
 - A `closure` node may give `name`, the non-empty range of the name token when a declaration
   directly binds the function to one name. A destructuring pattern or a reassignment carries
   no `name`. The name token may lie outside the closure's own range.
+- A `call` with a non-empty, single-line `callee` may give `target` when the adapter proved
+  that the callee binds to a local closure. The range must exactly match one closure's
+  `name` in the same outline. The engine preserves the field as local call evidence in the
+  outline, without a relation or an `open-call` gap.
 - What the adapter cannot read, it marks with an `opaque` node covering the region. Leaving the
   region out would claim that it holds nothing.
 - Nodes are nested by containment and listed in source order.
@@ -490,11 +495,11 @@ depend on the order of the rows.
 5. **Positions.** A remaining row with a position that cannot be converted, or a call site
    whose file cannot be read inside the root, is dropped and counted in
    `position-out-of-range`.
-6. **Extent**, `syntax.jsonl` only. Every node and closure `name` of a remaining row's outline
-   must lie within the body of the row's definition as the snapshot records it: the body the
-   base layer gives, and the row's own `body` only when the base layer gives none. A row with a
-   node or closure name outside it discards the layer (`row-invalid`). A definition with no
-   body from either source is not checked.
+6. **Extent**, `syntax.jsonl` only. Every node, closure `name` and local call `target` of a
+   remaining row's outline must lie within the body of the row's definition as the snapshot
+   records it: the body the base layer gives, and the row's own `body` only when the base
+   layer gives none. A row that falls outside it discards the layer (`row-invalid`).
+   A definition with no body from either source is not checked.
 
 Import and impl rows take part in phase 1, including geometry and duplicate wire key checks
 even for files omitted from the base layer. They participate in no anchor or body check.

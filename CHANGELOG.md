@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Local calls in TypeScript outlines
+
+A call to a proven local function can carry `target`, the name range of one closure in its
+own outline. The snapshot preserves the link and omits the corresponding `open-call` gap.
+The snapshot schema stays 0.8, the adapter contract 0.7 and the diff schema 0.7. Go and Rust
+leave the field unset. Rust callers constructing `gosanja_schema::snapshot::OutlineNode`
+can set `target: None` for other nodes.
+
 ### Object property names and positional keys
 
 The TypeScript adapter reports source names for numbered object-literal properties with
@@ -27,7 +35,7 @@ their keys.
 
 TypeScript, JavaScript, Go and Rust outlines include the source range of a closure's name
 when a declaration directly binds it to one name. This lets a consumer identify the closure
-from its source. Calls still use the existing reference evidence.
+from its source.
 
 - **Snapshot schema 0.7 → 0.8** and **adapter contract 0.6 → 0.7.** The optional `name` range
   appears only on `closure` nodes in `syntax.jsonl`. Rebuild older snapshots to use the new

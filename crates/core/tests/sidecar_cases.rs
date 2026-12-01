@@ -400,6 +400,68 @@ fn malformed_outline_geometry_discards_the_entire_syntax_layer() {
 }
 
 #[test]
+fn a_local_call_keeps_its_target_without_an_open_call_or_global_edge() {
+    let mut row = json!({"anchor":owner(),"body":[0,0,2,7],"outline":[
+        {"k":"call","range":[1,2,1,10],"callee":[1,2,1,5]},
+        {"k":"closure","range":[1,5,1,10],"name":[1,2,1,5]},
+        {"k":"call","range":[2,0,2,7],"callee":[2,1,2,4],"target":[1,2,1,5]}
+    ]});
+    let resolved = run(&[row.clone()], &[]);
+    let nodes = serde_json::to_value(&resolved.syntax[0]).unwrap();
+    assert_eq!(nodes["outline"][2]["target"], json!([1, 4, 1, 7]));
+    assert_eq!(
+        gosanja_core::validate::validate(&serialise(&resolved), None).unwrap(),
+        []
+    );
+    row["outline"][2].as_object_mut().unwrap().remove("target");
+    let unresolved = run(&[row], &[]);
+    assert_eq!(
+        serde_json::to_value(&resolved.relations).unwrap(),
+        serde_json::to_value(&unresolved.relations).unwrap()
+    );
+    assert!(resolved.relations.iter().any(|r| r.rel == Rel::Call));
+    assert!(
+        unresolved
+            .gaps
+            .iter()
+            .any(|gap| gap.gap == GapKind::OpenCall)
+    );
+    assert!(resolved.gaps.iter().all(|gap| gap.gap != GapKind::OpenCall));
+}
+
+#[test]
+fn invalid_local_targets_discard_the_layer() {
+    let named = json!({"k":"closure","range":[1,5,1,10],"name":[1,2,1,5]});
+    let row = |outline: Vec<Value>| json!({"anchor":owner(),"body":[0,0,2,7],"outline":outline});
+    let matching = json!({"k":"call","range":[2,0,2,7],"callee":[2,1,2,4],"target":[1,2,1,5]});
+    for outline in [
+        vec![
+            named.clone(),
+            json!({"k":"call","range":[2,0,2,7],"callee":[2,1,2,4],"target":[1,2,1,4]}),
+        ],
+        vec![
+            named.clone(),
+            json!({"k":"branch","range":[2,0,2,7],"target":[1,2,1,5]}),
+        ],
+        vec![
+            named.clone(),
+            json!({"k":"call","range":[2,0,2,7],"target":[1,2,1,5]}),
+        ],
+        vec![
+            named.clone(),
+            json!({"k":"call","range":[2,0,2,7],"callee":[2,1,2,1],"target":[1,2,1,5]}),
+        ],
+        vec![named.clone(), named.clone(), matching.clone()],
+        vec![
+            json!({"k":"closure","range":[1,5,1,10],"name":[3,0,3,3]}),
+            json!({"k":"call","range":[2,0,2,7],"callee":[2,1,2,4],"target":[3,0,3,3]}),
+        ],
+    ] {
+        assert_discarded_syntax(&run(&[row(outline)], &[]));
+    }
+}
+
+#[test]
 fn closure_names_use_the_definitions_extent_and_convert_to_bytes() {
     let mut row = json!({"anchor":owner(),"body":[0,0,1,10],"outline":[
         {"k":"branch","range":[1,5,1,10],"children":[

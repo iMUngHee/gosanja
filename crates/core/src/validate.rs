@@ -459,6 +459,15 @@ pub(crate) fn checked(
                 "invalid-closure-name",
                 format!("a closure name of {} has an invalid range", row.key),
             );
+        } else if let Some(nodes) = &row.outline
+            && !crate::sidecar::valid_outline_targets(nodes)
+        {
+            v.diag(
+                "syntax.jsonl",
+                *line,
+                "invalid-local-call-target",
+                format!("a local call in {} has an invalid closure target", row.key),
+            );
         }
     }
     snap.diagnostics = v.diagnostics;

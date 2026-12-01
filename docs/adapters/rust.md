@@ -328,6 +328,7 @@ carries the binding's `name` range. A typed or mutable identifier binding also q
 A call names its callee by the callee's name token. The engine turns it into a `declared`
 call when the index has a reference exactly there. A call whose callee is not a name, such as
 `make()(x)`, is reported without one and becomes an `open-call` gap.
+The Rust adapter leaves outline call `target` fields unset.
 
 The adapter also reports the written tokens of `use` trees, including re-exports and
 block-local uses. For a positive impl with named members, it reports the direct member

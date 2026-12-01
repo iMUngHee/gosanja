@@ -451,6 +451,7 @@ mod tests {
             range: Range(range),
             callee: callee.map(Range),
             name: None,
+            target: None,
             children: (!children.is_empty()).then_some(children),
         }
     }

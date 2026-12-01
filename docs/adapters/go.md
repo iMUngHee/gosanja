@@ -184,6 +184,7 @@ them. Three of them read differently from what a Go programmer may expect:
 References that lie in no definition's extent, such as imports, are counted in
 `unattributed-references` gaps. Local variables are `local` symbols, which the engine drops,
 so a call of a local function value has no reference to join and is an `open-call` gap.
+The Go adapter leaves outline call `target` fields unset.
 
 ## What the build layer reports
 

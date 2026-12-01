@@ -9,6 +9,7 @@ import { compareBytes, type Entry, failed, ok, type Skipped } from "../contract.
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
 import { type IdentityFact, identityFacts } from "./identities.ts";
 import { importSites } from "./imports.ts";
+import { localCallTargets } from "./local-calls.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
 
@@ -67,7 +68,13 @@ export function syntaxLayer(documents: Admitted[]): {
       skipped.push({ file: admitted.rel, code: "parse-failed" });
       continue;
     }
-    rows.push(...fileRows(admitted.rel, sf, { index, defined }, skipped));
+    const facts = fileRows(admitted.rel, sf, { index, defined }, skipped);
+    localCallTargets(
+      sf,
+      index,
+      facts.map((row) => row.outline),
+    );
+    rows.push(...facts);
     identities.push(...identityFacts(admitted.rel, sf, index));
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });

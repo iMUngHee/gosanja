@@ -189,8 +189,8 @@ Other readings of the index:
   symbols, and a reference to the name refers to both.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
   the methods of an object literal, are `local` symbols, which the engine drops; a call of one
-  of them is an `open-call` gap. A parameter has a global symbol, but the engine makes no
-  entity for a parameter, so a call of one is an `open-call` gap too.
+  of a named closure may be recorded inside its outline. A parameter has a global symbol
+  and no entity, so a call of one is an `open-call` gap.
 - **The members of an object literal are numbered.** scip-typescript names a property of an
   object literal by its name and the number of properties of that name before it in the file
   (`id0:`, `id1:`), so an earlier property of the same name shifts it. When the syntax layer
@@ -288,7 +288,8 @@ without a row, and a namespace's its statements.
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
 | `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
 | a call whose callee name the index binds to two declarations, such as a function and a namespace of one name, a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
-| a call of a local: a function, class or variable declared in a function body, a parameter, or a method of an object literal | `call`, its callee the name; the engine has no entity for a local or a parameter, so the call is an `open-call` gap at the callee |
+| a call or tagged template whose bare name binds to an unmodified local function in this outline | `call`, its `target` the binding name's range |
+| another call of a local or parameter, including a method of an object literal | `call` with an `open-call` gap at the callee when it has no indexed reference |
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
 | `import(…)` | no node; what it holds is reported |
 | optional chaining (`?.`) | no branch node; any call and other nodes it holds are still reported |
@@ -300,6 +301,14 @@ the members of an object literal, and into the members of a class that have no r
 no extent of their own, so the references inside them belong to the enclosing definition, as
 the outline says. Columns count UTF-16 code units, as TypeScript does, and the engine converts
 them.
+
+For a local target, the one-file TypeScript checker must bind the call and a named closure
+in the emitted outline to the same single declaration. Reference analysis checks for
+writes to that binding. Related references that TypeScript reports as writes, such as some
+shorthand object properties, also leave the target unset. Calls through properties and
+aliases, declarations shared between scripts, and files using `with` or direct `eval` keep
+their ordinary call treatment.
+The target records the lexical binding. The outline still describes source syntax.
 
 ## What it cannot see
 

@@ -51,10 +51,11 @@ pub(crate) fn valid_ranges(fact: &SyntaxFact) -> bool {
         })
     }
     fact.body.is_none_or(|r| r.start() <= r.end())
-        && fact
-            .outline
-            .as_deref()
-            .is_none_or(|nodes| nodes_valid(nodes, None) && valid_outline_names(nodes, None))
+        && fact.outline.as_deref().is_none_or(|nodes| {
+            nodes_valid(nodes, None)
+                && valid_outline_names(nodes, None)
+                && valid_outline_targets(nodes)
+        })
 }
 
 pub(crate) fn valid_outline_names(nodes: &[OutlineNode], extent: Option<Range>) -> bool {
@@ -70,6 +71,31 @@ pub(crate) fn valid_outline_names(nodes: &[OutlineNode], extent: Option<Range>) 
     })
 }
 
+pub(crate) fn valid_outline_targets(nodes: &[OutlineNode]) -> bool {
+    let mut names = BTreeMap::new();
+    let mut targets = BTreeSet::new();
+    let mut stack: Vec<_> = nodes.iter().collect();
+    while let Some(node) = stack.pop() {
+        if let Some(name) = node.name {
+            *names.entry(name).or_insert(0_usize) += 1;
+        }
+        if let Some(target) = node.target {
+            if node.k != OutlineKind::Call
+                || !node.callee.is_some_and(|callee| {
+                    crate::token_sites::is_token(callee) && node.range.contains(callee)
+                })
+            {
+                return false;
+            }
+            targets.insert(target);
+        }
+        stack.extend(node.children.iter().flatten());
+    }
+    targets
+        .into_iter()
+        .all(|target| names.get(&target) == Some(&1))
+}
+
 fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
     let [sl, sc, el, ec] = range.0;
     let r = Range::new(sl, col(file, sl, sc)?, el, col(file, el, ec)?);
@@ -79,7 +105,10 @@ fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
 fn convert_outline(nodes: &mut [OutlineNode], file: &str, col: &Column<'_>) -> Option<()> {
     for node in nodes {
         node.range = convert(node.range, file, col)?;
-        for token in [&mut node.callee, &mut node.name].into_iter().flatten() {
+        for token in [&mut node.callee, &mut node.name, &mut node.target]
+            .into_iter()
+            .flatten()
+        {
             *token = convert(*token, file, col)?;
         }
         if let Some(children) = &mut node.children {
@@ -380,7 +409,7 @@ fn syntax_calls(snapshot: &mut Snapshot, adapter: &str, calls: &mut Calls) {
                 gap.file = Some(file.clone());
                 gap.range = Some(node.range);
                 snapshot.gaps.push(gap);
-            } else if node.k == OutlineKind::Call {
+            } else if node.k == OutlineKind::Call && node.target.is_none() {
                 let token = node.callee.unwrap_or(node.range);
                 let site = Site::new(file, token);
                 if node.callee.is_some()

@@ -820,6 +820,141 @@ test("an unnamed class, object members and a string-named constructor get no ord
   ]);
 });
 
+test("local call targets follow lexical bindings and exclude writes and indirect calls", (t) => {
+  const source = [
+    "export function outer(callback: () => void) {",
+    "  const stable = () => {};",
+    "  stable();",
+    "  let changed = () => {};",
+    "  changed();",
+    "  [changed] = [() => {}];",
+    "  changed();",
+    "  function named() { named(); }",
+    "  named();",
+    "  function overwritten() {}",
+    "  overwritten = () => {};",
+    "  overwritten();",
+    "  { const stable = callback; stable(); }",
+    "  const alias = stable;",
+    "  alias();",
+    "  const object = { method() {} };",
+    "  object.method();",
+    "  callback();",
+    String.raw`  st\u0061ble();`,
+    "  function many(x: number): void;",
+    "  function many(x: string): void;",
+    "  function many(x: number | string) {}",
+    "  many(0);",
+    "}",
+    "",
+  ].join("\n");
+  const indexed = index(t, project(t, { "src/a.ts": source }), "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const outline = rowAt(indexed.out, 0, 16)!.outline as OutlineNode[];
+  const calls: { callee?: number[]; target?: number[] }[] = [];
+  const stack = [...outline];
+  while (stack.length > 0) {
+    const node = stack.shift()!;
+    if (node.k === "call") calls.push(node);
+    stack.unshift(...(node.children ?? []));
+  }
+  assert.deepEqual(
+    calls.filter((node) => node.target).map((node) => [node.callee, node.target]),
+    [
+      [
+        [2, 2, 2, 8],
+        [1, 8, 1, 14],
+      ],
+      [
+        [7, 21, 7, 26],
+        [7, 11, 7, 16],
+      ],
+      [
+        [8, 2, 8, 7],
+        [7, 11, 7, 16],
+      ],
+    ],
+  );
+  assert.equal(calls.length, 12);
+});
+
+test("local call targets stay within the emitted outline and exclude dynamic lookup", (t) => {
+  const root = project(t, {
+    "src/cut.ts": [
+      "export function outer(condition: boolean) {",
+      ...Array.from({ length: MAX_DEPTH }, () => "if (condition) {"),
+      "var hidden = () => {};",
+      ...Array.from({ length: MAX_DEPTH }, () => "}"),
+      "hidden();",
+      "}",
+      "",
+    ].join("\n"),
+    "src/eval.ts": 'export function outer() { let f = () => {}; (eval)("f = g"); f(); }\n',
+    "src/with.js": "function outer(object) { const f = () => {}; with (object) {} f(); }\n",
+    "src/plain.cjs": "function outer() { const f = () => {}; f(); }\n",
+    "src/plain.js": "function outer() { const f = () => {}; f(); }\n",
+    "src/tag.ts":
+      "export function outer() { const tag = () => {}; tag`hi`; }\nexport interface Empty {}\n",
+  });
+  const indexed = index(t, root, "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const byFile = new Map(
+    rows(indexed.out)
+      .filter((row) => (row.anchor as { line: number }).line === 0)
+      .map((row) => [(row.anchor as { file: string }).file, JSON.stringify(row.outline)]),
+  );
+  for (const file of ["src/cut.ts", "src/eval.ts", "src/with.js"]) {
+    const outline = byFile.get(file)!;
+    assert.match(outline, /"k":"call"/, file);
+    assert.doesNotMatch(outline, /"target"/, file);
+  }
+  assert.match(byFile.get("src/tag.ts")!, /"target":\[/);
+  assert.match(byFile.get("src/plain.cjs")!, /"target":\[/);
+  assert.match(byFile.get("src/plain.js")!, /"target":\[/);
+});
+
+test("local call targets preserve global SCIP references and script bindings stay unresolved", (t) => {
+  const root = scratch(t);
+  const closure = "const helper = () => {};\nhelper();\n";
+  const output = syntaxLayer(
+    [
+      { rel: "global.js", text: closure },
+      { rel: "module.mjs", text: "export {};\n" + closure },
+      { rel: "indexed.mjs", text: "export {};\n" + closure, indexed: true },
+    ].map(({ rel, text, indexed }) => {
+      const symbol = "scip-typescript npm probe 1.0.0 `" + rel + "`/";
+      return {
+        rel,
+        abs: path.join(root, rel),
+        text,
+        document: create(DocumentSchema, {
+          relativePath: rel,
+          occurrences: [
+            create(OccurrenceSchema, {
+              symbol,
+              range: [0, 0, 0],
+              symbolRoles: SymbolRole.Definition,
+            }),
+            ...(indexed
+              ? [create(OccurrenceSchema, { symbol: symbol + "helper().", range: [2, 0, 6] })]
+              : []),
+          ],
+        }),
+      };
+    }),
+  );
+  assert.deepEqual(output.entry, { status: "ok" });
+  assert.deepEqual(
+    output.rows.flatMap((row) => {
+      if ("row" in row) return [];
+      return (row.outline ?? [])
+        .filter((node) => node.target !== undefined)
+        .map((node) => [row.anchor.file, node.callee, node.target]);
+    }),
+    [["module.mjs", [2, 0, 2, 6], [1, 6, 1, 12]]],
+  );
+});
+
 test("only direct closure declarations contribute a name range", (t) => {
   const root = project(t, {
     "src/a.ts": [

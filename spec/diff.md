@@ -184,6 +184,9 @@ only when both sides have them, so they always have both.
 | `visibility`, `qualifiers`, `attributes` | from the entity's `syntax.jsonl` row; compared only when both sides have a row and the syntax layer is compared |
 | `outline` | the number of outline nodes per `k`, counting nested nodes, as an object with one member per kind that occurs, in byte order of the kind; compared under the same condition and only when both sides have an `outline` |
 
+The outline comparison counts node kinds. Changing a local call's `target` alone leaves
+that count unchanged.
+
 ## externals.jsonl
 
 One row per external that is added, removed or rekeyed. Sorted as `entities.jsonl`.

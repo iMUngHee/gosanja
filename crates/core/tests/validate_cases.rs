@@ -417,6 +417,40 @@ fn only_a_call_node_may_name_a_callee_and_it_may_leave_it_out() {
 }
 
 #[test]
+fn a_local_call_target_must_name_one_closure_in_its_outline() {
+    let row = |outline: &str| {
+        let files = appended(
+            golden(),
+            "syntax.jsonl",
+            &[&format!(
+                r#"{{"key":"cargo:demo:views/render().","outline":[{outline}],"src":"adapter:x/syntax"}}"#
+            )],
+        );
+        with(files, "manifest.json", |t| {
+            t.replace(r#""syntax":0"#, r#""syntax":1"#)
+        })
+    };
+    let named = r#"{"k":"closure","range":[6,16,6,20],"name":[6,12,6,15]}"#;
+    let call = r#"{"k":"call","range":[6,22,6,30],"callee":[6,22,6,25],"target":[6,12,6,15]}"#;
+    assert_eq!(check(&row(&format!("{named},{call}"))), []);
+    assert_eq!(
+        check(&row(call)),
+        [("syntax.jsonl", "invalid-local-call-target")]
+    );
+    assert_eq!(
+        check(&row(&format!("{named},{named},{call}"))),
+        [("syntax.jsonl", "invalid-local-call-target")]
+    );
+    assert!(
+        check(&row(&format!(
+            "{named},{}",
+            call.replacen("\"call\"", "\"loop\"", 1)
+        )))
+        .contains(&("syntax.jsonl", "schema"))
+    );
+}
+
+#[test]
 fn a_syntax_row_must_describe_an_entity() {
     let row = |key: &str| {
         let files = appended(

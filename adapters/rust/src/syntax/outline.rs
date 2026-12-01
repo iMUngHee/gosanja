@@ -43,6 +43,7 @@ fn leaf(k: OutlineKind, detail: Option<String>, range: Range) -> OutlineNode {
         range,
         callee: None,
         name: None,
+        target: None,
         children: None,
     }
 }
@@ -88,6 +89,7 @@ impl Outline {
             range,
             callee,
             name: None,
+            target: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -104,6 +106,7 @@ impl Outline {
             range: extent,
             callee: None,
             name,
+            target: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -115,6 +118,7 @@ impl Outline {
             range: range(else_branch.span()),
             callee: None,
             name: None,
+            target: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -251,6 +255,7 @@ impl<'a> Visit<'a> for Outline {
                         range: between(arm.pat.span(), end),
                         callee: None,
                         name: None,
+                        target: None,
                         children: (!inner.is_empty()).then_some(inner),
                     });
                 }

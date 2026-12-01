@@ -202,7 +202,8 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `flow.ts [73,18,21]` | `` tag`x` `` | `flow` | declared call to `tag` |
 | `flow.ts [74,11,22]` | `legacyTotal([1, 2])` | `flow` | declared call to `legacyTotal` in `legacy.js` |
 | `flow.ts [75,31,36]`, `[77,11,16]`, `[81,13,18]` | `count` inside the three closures | `flow` | declared calls to `count` |
-| `flow.ts [84,11,16]`, `[84,22,27]`, `[84,40,43]` | `twice(1)`, `local(2)`, `helper.run(3)` | `flow` | callees whose references are local symbols: three `open-call` gaps at these tokens, no call |
+| `flow.ts [84,11,16]`, `[84,22,27]` | `twice(1)`, `local(2)` | `flow` | local call targets `[75,8,13]` and `[76,11,16]` in the same outline |
+| `flow.ts [84,40,43]` | `helper.run(3)` | `flow` | one `open-call` gap at the member token |
 | `flow.ts [85,11,15]` | `make` inside `make()(4)` | `flow` | declared call to `make` |
 | `flow.ts [85,11,20]`, whole call | `make()(4)` | `flow` | `open-call` gap |
 | `flow.ts [85,23,38]`, whole call | `[count][0]("e")` | `flow` | `open-call` gap; the reference to `count` at `[85,24,29]` stays a reference |

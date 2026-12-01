@@ -589,6 +589,9 @@ pub struct OutlineNode {
     /// The name bound to a nested function. Only closures carry this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<Range>,
+    /// The name range of the local closure called within this outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Range>,
     /// Nested nodes in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<Self>>,

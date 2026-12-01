@@ -9,6 +9,7 @@ export interface OutlineNode {
   range: Range;
   callee?: Range;
   name?: Range;
+  target?: Range;
   children?: OutlineNode[];
 }
 

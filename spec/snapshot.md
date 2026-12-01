@@ -459,6 +459,7 @@ An outline node:
 | `range` | range | extent of the construct |
 | `callee` | range, optional, `call` only | the callee name token; absent when the callee is not a name |
 | `name` | range, optional, `closure` only | the name token of the closure's binding |
+| `target` | range, optional, `call` only | the binding name of a local closure in this outline |
 | `children` | array of nodes, optional | nested nodes in source order |
 
 | `k` | Covers |
@@ -484,8 +485,12 @@ An outline is a description of syntax. It states neither execution order nor rea
 
 A closure's `name` is a non-empty range within the definition's body, when a body is known.
 The name can precede the closure's `range`, as in `const f = () => …`. A consumer can read
-that range from the source identified by the syntax row's entity. The range does not resolve
-calls to the closure.
+that range from the source identified by the syntax row's entity.
+
+A call's `target` exactly matches the `name` of one closure anywhere in the same outline,
+in the same file as the syntax row's entity. The call also has a single-line, non-empty
+`callee` token in its range. The adapter established that the callee names this local
+binding. The call stays in the outline, with no relation row, local key or `open-call` gap.
 
 ## gaps.jsonl
 
@@ -518,7 +523,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `missing-layer` | the adapter does not offer an optional layer that was requested | `layer`, and `scope` when the layer is `build` |
 | `failed-layer` | an optional layer failed, was reported without a status, or was malformed | `layer`, `code`, `detail`, and `scope` when the layer is `build` |
 | `unanchored` | an anchor matched no definition or several | `layer`, `anchor` |
-| `open-call` | a reported call's callee token matches no reference, or the call has no callee token | `file`, `range`: the callee token in the first case, the whole call node in the second |
+| `open-call` | a reported call without a local `target` whose callee token matches no reference, or which has no callee token | `file`, `range`: the callee token in the first case, the whole call node in the second |
 | `opaque-region` | the syntax layer marked a region as unreadable | `file`, `range`, `keys`: the entity |
 | `skipped-file` | an adapter layer reported a file it was meant to cover and could not process, in whole or in part | `file`, `layer`, `code`; one row per distinct file and code of a layer |
 | `unknown-build-context` | call evidence names a build context the adapter did not report | `layer`, `count` |

@@ -313,8 +313,6 @@ test("the open-call gaps NOTE.md lists, and no other", () => {
       `${REQUIRE_JS} [0,35,0,42]`,
       `${F} [72,57,72,68]`,
       `${F} [73,11,73,15]`,
-      `${F} [84,11,84,16]`,
-      `${F} [84,22,84,27]`,
       `${F} [84,40,84,43]`,
       `${F} [85,11,85,20]`,
       `${F} [85,23,85,38]`,
@@ -398,6 +396,8 @@ interface Node {
   k: string;
   detail?: string;
   range: number[];
+  callee?: number[];
+  target?: number[];
   children?: Node[];
 }
 
@@ -408,6 +408,26 @@ function outline(key: string): Node[] {
 function shape(nodes: Node[]): string[] {
   return nodes.map((node) => `${node.k}${node.detail ? `:${node.detail}` : ""}@${node.range[0]}`);
 }
+
+test("the calls of twice and local name closures in the same outline", () => {
+  const stack = [...outline(at(F, "flow", 31))];
+  const targets: [number[], number[]][] = [];
+  while (stack.length > 0) {
+    const node = stack.shift()!;
+    if (node.target !== undefined) targets.push([node.callee!, node.target]);
+    stack.unshift(...(node.children ?? []));
+  }
+  assert.deepEqual(targets, [
+    [
+      [84, 11, 84, 16],
+      [75, 8, 75, 13],
+    ],
+    [
+      [84, 22, 84, 27],
+      [76, 11, 76, 16],
+    ],
+  ]);
+});
 
 test("the outline of flow in source order", () => {
   const nodes = outline(at(F, "flow", 31));
