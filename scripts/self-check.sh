@@ -5,8 +5,8 @@
 # pairs gained references, and which definitions are left with nothing referring to them.
 #
 # Both sides are indexed by the engine and adapters built from the working tree, so the
-# differences come from the code, not the tool. The Rust workspace is always mapped; the Go
-# module under adapters/go is mapped when it changed and `go` and `scip-go` are on PATH.
+# differences come from the code, not the tool. The Rust workspace is always mapped. Go and
+# TypeScript are mapped when their adapter trees changed and their tools are available.
 #
 # Usage: scripts/self-check.sh [<base>]   (default: the merge base of HEAD and main)
 # Needs cargo, git and jq. Exits 1 when a snapshot does not validate, a layer failed, or a
@@ -117,13 +117,14 @@ report() {
     echo "== $name: modules whose references to another module grew"
     for side in old new; do
         if [ "$side" = old ]; then snap=$old; else snap=$new; fi
-        run_jq "$work/edges.$side" -r --slurpfile entities "$snap/entities.jsonl" \
+        run_jq "$work/edges.$side" -rn --arg language "$name" \
+            --slurpfile entities "$snap/entities.jsonl" \
             -f "$jqdir/module-edges.jq" "$snap/relations.jsonl"
         sort "$work/edges.$side" | uniq -c | awk '{ print $2 "\t" $3 "\t" $1 }' | sort >"$work/modules.$side"
     done
     # Source code only: references from tests show how a module is tested, not how the code is
     # coupled. Largest growth first.
-    awk -F'\t' 'NR == FNR { old[$1 "\t" $2] = $3; next }
+    awk -F'\t' 'FILENAME == ARGV[1] { old[$1 "\t" $2] = $3; next }
         $1 !~ /tests/ && $2 !~ /tests/ {
             k = $1 "\t" $2; o = (k in old) ? old[k] : 0
             if ($3 > o) print ($3 - o) "\t" $1 " -> " $2 ": " o " -> " $3
@@ -135,11 +136,12 @@ report() {
     echo "== $name: definitions nothing refers to, new with this change"
     for side in old new; do
         if [ "$side" = old ]; then snap=$old; else snap=$new; fi
-        run_jq "$work/unref.$side" -rn --slurpfile entities "$snap/entities.jsonl" \
+        run_jq "$work/unref.$side" -rn --arg language "$name" \
+            --slurpfile entities "$snap/entities.jsonl" \
             --slurpfile syntax "$snap/syntax.jsonl" --slurpfile relations "$snap/relations.jsonl" \
             -f "$jqdir/unreferenced.jq"
     done
-    awk -F'\t' 'NR == FNR { seen[$4] = 1; next } !($4 in seen) { print $1 "\t" $2 "\t" $3 }' \
+    awk -F'\t' 'FILENAME == ARGV[1] { seen[$4] = 1; next } !($4 in seen) { print $1 "\t" $2 "\t" $3 }' \
         "$work/unref.old" "$work/unref.new" >"$work/unref.added"
     if [ -s "$work/unref.added" ]; then cat "$work/unref.added"; else echo "none"; fi
     echo "unreferenced in all: $(wc -l <"$work/unref.old" | tr -d ' ') -> $(wc -l <"$work/unref.new" | tr -d ' ')"
@@ -211,6 +213,58 @@ else
     index "$here/adapters/go" "$work/go.new" --adapter "$work/bin.new/gosanja-adapter-go"
     index "$here/adapters/go" "$work/go.new.again" --adapter "$work/bin.new/gosanja-adapter-go"
     report go "$work/go.old" "$work/go.new" "$here/adapters/go"
+fi
+
+# The TypeScript inputs keep their own dependency locks. A separate copy of the working
+# adapter gets the patched indexer, so both inputs are mapped with the same tool and their
+# imports resolve against the dependencies they declare.
+ts_base=$work/base/adapters/typescript
+ts_new=$work/new/adapters/typescript
+ts_tool=$work/tool/adapters/typescript
+if git diff --quiet "$base" -- adapters/typescript; then
+    printf '\n== typescript: adapters/typescript did not change; not mapped\n'
+elif ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    printf '\n== typescript: node or npm is not on PATH; not mapped\n'
+elif [ ! -f "$ts_base/package-lock.json" ] || [ ! -f "$here/adapters/typescript/package-lock.json" ] ||
+    [ ! -f "$here/adapters/typescript/indexer/pin.ts" ]; then
+    printf '\n== typescript: needs locks for both inputs and a working-tree indexer pin; not mapped\n'
+else
+    mkdir -p "$ts_new" "$ts_tool"
+    tar -C "$here/adapters/typescript" --exclude='./node_modules' -cf "$work/typescript.tar" .
+    tar -xf "$work/typescript.tar" -C "$ts_new"
+    tar -xf "$work/typescript.tar" -C "$ts_tool"
+    ts_ready=true
+    for tree in "$ts_base" "$ts_new" "$ts_tool"; do
+        if ! (cd "$tree" && npm_config_logs_dir="$work/npm-logs" \
+            npm ci --offline --include=dev --ignore-scripts --no-audit --no-fund) >"$work/npm-ci.log" 2>&1; then
+            if grep -q ENOTCACHED "$work/npm-ci.log"; then
+                printf '\n== typescript: npm cache is missing a locked dependency; not mapped\n'
+                ts_ready=false
+                break
+            fi
+            cat "$work/npm-ci.log" >&2
+            echo "self-check: TypeScript dependencies could not be installed" >&2
+            exit 1
+        fi
+    done
+    if [ "$ts_ready" = true ]; then
+        (cd "$ts_tool" && TMPDIR="$work" npm_config_logs_dir="$work/npm-logs" node indexer/pin.ts apply)
+        ts_adapter=$ts_tool/bin/gosanja-adapter-typescript
+        for side in old new; do
+            if [ "$side" = old ]; then src=$ts_base; else src=$ts_new; fi
+            index "$src" "$work/typescript.$side" --adapter "$ts_adapter" --cache "$work/ts-cache"
+            index "$src" "$work/typescript.$side.again" --adapter "$ts_adapter" --cache "$work/ts-cache"
+        done
+        report typescript "$work/typescript.old" "$work/typescript.new" "$ts_new"
+        printf '\n== typescript: reference cycles and largest sources\n'
+        for side in old new; do
+            snap=$work/typescript.$side
+            run_jq "$work/ts-details.$side" -rn --arg side "$side" \
+                --rawfile modules "$work/modules.$side" --slurpfile files "$snap/files.jsonl" \
+                --slurpfile entities "$snap/entities.jsonl" -f "$jqdir/typescript-details.jq"
+            cat "$work/ts-details.$side"
+        done
+    fi
 fi
 
 exit "$failed"

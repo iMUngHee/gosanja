@@ -146,15 +146,16 @@ tree with the base and syntax layers, and reports four things:
   [AGENTS.md](../AGENTS.md) allows: the command line uses the core and the schema, the core uses
   the schema, and the Rust adapter uses the schema and, in its tests only, the core. Any other
   edge fails the check.
-- **Coupling.** The pairs of source modules (a crate's top-level file or directory under
-  `src/`) whose references to each other grew, largest growth first. A new pair, or a large
-  growth between modules that had little to do with each other, is something the change has to
-  justify, or move into the module that owns the concept.
+- **Coupling.** The pairs of source modules whose references to each other grew, largest
+  growth first. Rust groups top-level files and directories under a crate's `src/`, Go
+  groups by directory, and TypeScript groups top-level files and directories under
+  `src/` and `indexer/`. A new pair or a large increase between loosely related modules needs a
+  reason. Move the references into the module that owns the concept when they belong there.
 - **Dead code.** Definitions that nothing in the snapshot refers to and that this change added
   or left unreferenced, leaving out what is reachable from outside (`pub` items, exported Go
-  names, `main`, trait implementations) and test code. The list is of candidates: a use the
-  indexer does not record, inside a `macro_rules!` body or in an attribute string, leaves a
-  used item listed. Each line is removed with the code or explained.
+  names, TypeScript exports, `main`, trait implementations) and test code. The list is of
+  candidates: a use the indexer does not record, inside a `macro_rules!` body or in an
+  attribute string, leaves a used item listed. Each line is removed with the code or explained.
 
 The indexer does not always give the same references on two runs of one tree (rust-analyzer on
 this workspace resolves a few references in one run and not in the next), so each side is
@@ -164,7 +165,13 @@ prove the indexer deterministic.
 
 It exits 1 when a snapshot does not validate, a layer failed, or an edge breaks the layering.
 The Go module under `adapters/go` is mapped the same way when the change touched it and `go`
-and `scip-go` are on `PATH`. The check needs `jq`, and writes only to a temporary directory.
+and `scip-go` are on `PATH`. When `adapters/typescript` changed, the check uses Node
+22.23.4 or later and npm to install each input's lock on a temporary copy, then applies the
+working tree's pinned TypeScript adapter to both copies. An unavailable Node or npm, a
+missing input lock or pin, or a cache miss during the offline install is reported as a skip.
+The TypeScript report also lists source reference cycles, which can include type-only
+imports, and the largest source files and callable bodies. The check needs `jq` and keeps
+its snapshots and temporary dependency installs outside the working tree.
 
 `scripts/check.sh` first runs `scripts/analyser-pin.sh check`, which proves that the
 rust-analyzer libraries under `adapters/rust/analyser` are the published crates plus the
