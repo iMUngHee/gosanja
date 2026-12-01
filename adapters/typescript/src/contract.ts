@@ -1,8 +1,8 @@
-// The adapter contract's types (spec/adapter-contract.md, version 0.6) as this adapter writes
+// The adapter contract's types (spec/adapter-contract.md, version 0.7) as this adapter writes
 // them. Field order follows the specification, and the tests check every written file against
 // spec/schema.
 
-export const CONTRACT = "0.6";
+export const CONTRACT = "0.7";
 
 export const BASE = "base";
 export const SYNTAX = "syntax";

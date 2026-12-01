@@ -2,6 +2,9 @@ package syntax
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,7 +69,7 @@ branch:select [113 1 118 2]
   arm [114 1 115 16]
   arm [116 1 117 19]
     call [117 11 117 19] callee=[117 11 117 15]
-closure [120 9 120 51]
+closure [120 9 120 51] name=[120 1 120 5]
   exit:return [120 31 120 49]
     call [120 38 120 49] callee=[120 38 120 42]
 exit:return [121 1 121 19]
@@ -147,6 +150,39 @@ func TestOutlineShortCircuitArmDepth(t *testing.T) {
 				nodes = nodes[0].Children
 			}
 		})
+	}
+}
+
+func TestOutlineClosureNames(t *testing.T) {
+	const src = `package p
+func f() {
+	first := func() {}
+	var second = func() {}
+	first = func() {}
+	_, third := func() {}, func() {}
+	var fourth, fifth = func() {}, func() {}
+	_ = func() {}
+	var _ = func() {}
+}`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walker := outline{fset: fset}
+	got := renderOutline(walker.walk(file.Decls[0].(*ast.FuncDecl).Body, 1))
+	const want = `closure [2 10 2 19] name=[2 1 2 6]
+closure [3 14 3 23] name=[3 5 3 11]
+closure [4 9 4 18]
+closure [5 13 5 22]
+closure [5 24 5 33]
+closure [6 21 6 30]
+closure [6 32 6 41]
+closure [7 5 7 14]
+closure [8 9 8 18]
+`
+	if got != want {
+		t.Fatalf("closure outline:\n%s", got)
 	}
 }
 
@@ -331,6 +367,9 @@ func renderOutline(nodes []contract.OutlineNode) string {
 			fmt.Fprintf(&out, " %v", node.Range)
 			if node.Callee != nil {
 				fmt.Fprintf(&out, " callee=%v", *node.Callee)
+			}
+			if node.Name != nil {
+				fmt.Fprintf(&out, " name=%v", *node.Name)
 			}
 			out.WriteByte('\n')
 			visit(node.Children, indent+"  ")

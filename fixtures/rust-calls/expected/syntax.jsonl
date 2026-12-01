@@ -127,7 +127,7 @@
 {"key":"cargo:calls-lib:impl#[`Slot<u8>`]run().","visibility":"pub","outline":[{"k":"call","range":[241,8,241,14],"callee":[241,8,241,12]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:impl#[`Wrapper<T>`]get().","visibility":"pub","outline":[{"k":"call","range":[127,8,127,14],"callee":[127,8,127,12]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:impl#[`Wrapper<i16>`]concrete().","visibility":"pub","outline":[{"k":"call","range":[154,8,154,14],"callee":[154,8,154,12]}],"src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:inner().","outline":[{"k":"closure","detail":"closure","range":[580,23,582,9],"children":[{"k":"opaque","detail":"saved!","range":[581,12,581,20]}]},{"k":"call","range":[583,8,583,18],"callee":[583,8,583,16]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:inner().","outline":[{"k":"closure","detail":"closure","range":[580,23,582,9],"name":[580,12,580,20],"children":[{"k":"opaque","detail":"saved!","range":[581,12,581,20]}]},{"k":"call","range":[583,8,583,18],"callee":[583,8,583,16]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:kept().","visibility":"pub","attributes":["#[calls_derive::keep]"],"outline":[{"k":"call","range":[424,4,424,10],"callee":[424,4,424,8]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:leaf().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:local_derive().","visibility":"pub","outline":[{"k":"call","range":[626,44,626,50],"callee":[626,44,626,48]},{"k":"call","range":[627,17,627,23],"callee":[627,17,627,21]}],"src":"adapter:rust/syntax"}

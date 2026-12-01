@@ -218,7 +218,7 @@ Every function and method with a body has an outline:
 | `for`, `for … range` | `loop` `for` or `range` |
 | `return`, `break`, `continue`, `goto`, `fallthrough` | `exit`, the keyword as detail |
 | `go`, `defer` | `spawn` `go` or `defer` |
-| a function literal | `closure` |
+| a function literal | `closure`, with a `name` range for a single local binding such as `f := func() {}` or `var f = func() {}` |
 | a call of a function, method or function value named by an identifier or a selector, also with type arguments (`f(x)`, `x.m()`, `pkg.F[T](x)`) | `call`, its callee the name |
 | a call of any other expression (`make2()(1)`, `fs[0]()`), or one whose callee did not type-check | `call` without a callee, an `open-call` gap |
 | a conversion (`int(c)`) or a call of a builtin (`len`, `append`) | no node |

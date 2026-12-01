@@ -22,11 +22,15 @@ type outline struct {
 // arguments remain visible.
 func (w *outline) walk(root ast.Node, depth int) []contract.OutlineNode {
 	var nodes []contract.OutlineNode
-	ast.Inspect(root, func(n ast.Node) bool {
-		if n == nil || w.tooDeep || w.invalid {
+	ast.PreorderStack(root, nil, func(n ast.Node, parents []ast.Node) bool {
+		if w.tooDeep || w.invalid {
 			return false
 		}
-		row := w.describe(n)
+		var parent ast.Node
+		if len(parents) > 0 {
+			parent = parents[len(parents)-1]
+		}
+		row := w.describe(n, parent)
 		if row.K == "" {
 			return true
 		}
@@ -83,7 +87,7 @@ func (w *outline) appendArm(nodes []contract.OutlineNode, root ast.Node, detail 
 	return append(nodes, arm)
 }
 
-func (w *outline) describe(n ast.Node) contract.OutlineNode {
+func (w *outline) describe(n, parent ast.Node) contract.OutlineNode {
 	var node contract.OutlineNode
 	switch n := n.(type) {
 	case *ast.IfStmt:
@@ -114,6 +118,21 @@ func (w *outline) describe(n ast.Node) contract.OutlineNode {
 		node.K, node.Detail = "spawn", "defer"
 	case *ast.FuncLit:
 		node.K = "closure"
+		var name *ast.Ident
+		switch bind := parent.(type) {
+		case *ast.AssignStmt:
+			if bind.Tok == token.DEFINE && len(bind.Lhs) == 1 && len(bind.Rhs) == 1 {
+				name, _ = bind.Lhs[0].(*ast.Ident)
+			}
+		case *ast.ValueSpec:
+			if len(bind.Names) == 1 && len(bind.Values) == 1 {
+				name = bind.Names[0]
+			}
+		}
+		if name != nil && name.Name != "_" {
+			span := w.span(name)
+			node.Name = &span
+		}
 	case *ast.CallExpr:
 		node.K = "call"
 		if w.info == nil {
@@ -191,7 +210,7 @@ func (w *outline) span(n ast.Node) contract.Range {
 
 func rootsInside(extent contract.Range, nodes []contract.OutlineNode) bool {
 	for _, node := range nodes {
-		if !contains(extent, node.Range) {
+		if !contains(extent, node.Range) || node.Name != nil && !contains(extent, *node.Name) {
 			return false
 		}
 	}

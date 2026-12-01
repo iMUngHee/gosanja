@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gosanja_adapter_rust::syntax;
 use gosanja_schema::contract::SyntaxFact;
+use gosanja_schema::position::Range;
 use serde_json::{Value, json};
 
 const APP: &str = "app/src/main.rs";
@@ -116,6 +117,11 @@ fn node(
 
 fn leaf(k: &str, detail: Option<&str>, line: u32, start: u32, end: u32) -> Value {
     node(k, detail, line, start, end, None, vec![])
+}
+
+fn named(mut node: Value, name: [u32; 4]) -> Value {
+    node["name"] = json!(name);
+    node
 }
 
 fn call(
@@ -387,14 +393,17 @@ fn the_function_with_every_construct_has_the_literal_outline() {
         ),
         leaf("loop", Some("for"), 26, 4, 19),
         leaf("exit", Some("?"), 27, 12, 16),
-        node(
-            "closure",
-            Some("closure"),
-            28,
-            12,
-            24,
-            None,
-            vec![call(28, 16, 24, Some((16, 21)), vec![])]
+        named(
+            node(
+                "closure",
+                Some("closure"),
+                28,
+                12,
+                24,
+                None,
+                vec![call(28, 16, 24, Some((16, 21)), vec![])]
+            ),
+            [28, 8, 28, 9]
         ),
         node(
             "await",
@@ -894,29 +903,66 @@ fn a_closure_s_parameter_and_return_types_are_part_of_its_outline() {
         outline(&only_row(
             "fn f() { let c = |v: ty!()| -> ty!() { id(v) }; }"
         )),
-        json!([node(
-            "closure",
-            Some("closure"),
-            0,
-            17,
-            46,
-            None,
-            vec![ty(21), ty(31), call(0, 39, 44, Some((39, 41)), vec![]),]
+        json!([named(
+            node(
+                "closure",
+                Some("closure"),
+                0,
+                17,
+                46,
+                None,
+                vec![ty(21), ty(31), call(0, 39, 44, Some((39, 41)), vec![]),]
+            ),
+            [0, 13, 0, 14]
         )])
     );
     assert_eq!(
         outline(&only_row(
             "fn f() { let c = async |v: ty!()| -> ty!() { id(v) }; }"
         )),
-        json!([node(
-            "closure",
-            Some("closure"),
-            0,
-            17,
-            52,
-            None,
-            vec![ty(27), ty(37), call(0, 45, 50, Some((45, 47)), vec![]),]
+        json!([named(
+            node(
+                "closure",
+                Some("closure"),
+                0,
+                17,
+                52,
+                None,
+                vec![ty(27), ty(37), call(0, 45, 50, Some((45, 47)), vec![]),]
+            ),
+            [0, 13, 0, 14]
         )])
+    );
+}
+
+#[test]
+fn only_closures_directly_bound_to_an_identifier_have_names() {
+    let row = only_row(concat!(
+        "fn f() {\n",
+        "    let plain = || {};\n",
+        "    let mut typed: fn() = || {};\n",
+        "    typed = || {};\n",
+        "    let (tuple,) = (|| {},);\n",
+        "    let _ = || {};\n",
+        "    let future = async {};\n",
+        "}",
+    ));
+    let names: Vec<_> = row
+        .outline
+        .unwrap()
+        .into_iter()
+        .map(|node| node.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Some(Range([1, 8, 1, 13])),
+            Some(Range([2, 12, 2, 17])),
+            None,
+            None,
+            None,
+            None
+        ]
     );
 }
 

@@ -10,7 +10,7 @@ use crate::position::{Range, Site};
 pub const FORMAT: &str = "gosanja-snapshot";
 
 /// Snapshot schema version this crate reads and writes.
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 7);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 8);
 
 /// `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -569,6 +569,9 @@ pub struct OutlineNode {
     /// The callee name token; `call` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callee: Option<Range>,
+    /// The name bound to a nested function. Only closures carry this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Range>,
     /// Nested nodes in source order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<Self>>,

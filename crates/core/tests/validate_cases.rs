@@ -410,6 +410,10 @@ fn only_a_call_node_may_name_a_callee_and_it_may_leave_it_out() {
         r#"{"k":"branch","range":[3,4,7,5],"callee":[3,7,3,12]}"#,
     ));
     assert!(found.contains(&("syntax.jsonl", "schema")), "{found:?}");
+    let found = check(&row(r#"{"k":"call","range":[6,8,6,38],"name":[6,8,6,12]}"#));
+    assert!(found.contains(&("syntax.jsonl", "schema")), "{found:?}");
+    let outside = row(r#"{"k":"closure","range":[6,8,6,38],"name":[0,0,0,1]}"#);
+    assert_eq!(check(&outside), [("syntax.jsonl", "invalid-closure-name")]);
 }
 
 #[test]
@@ -588,7 +592,7 @@ fn noted(scopes: &[&str], rows: &[&str]) -> SnapshotFiles {
 /// A scope entry made by adapter `name`, with the given states of base and syntax.
 fn scope_of(path: &str, name: Option<&str>, base: &str, syntax: &str) -> String {
     let adapter = name.map_or_else(String::new, |name| {
-        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.6"}},"#)
+        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.7"}},"#)
     });
     format!(
         r#"{{"path":"{path}",{adapter}"indexers":[],"layers":{{"base":"{base}","syntax":"{syntax}","calls":"not-requested","build":"not-requested"}},"builds":[]}}"#

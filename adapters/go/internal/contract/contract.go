@@ -1,4 +1,4 @@
-// Package contract holds the adapter contract's types (spec/adapter-contract.md, version 0.6)
+// Package contract holds the adapter contract's types (spec/adapter-contract.md, version 0.7)
 // as this adapter writes them. Field order follows the specification, and the tests check every
 // written file against spec/schema.
 package contract
@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the adapter contract version the adapter speaks.
-const Version = "0.6"
+const Version = "0.7"
 
 // Layer names of the contract.
 const (
@@ -141,5 +141,6 @@ type OutlineNode struct {
 	Detail   string        `json:"detail,omitempty"`
 	Range    Range         `json:"range"`
 	Callee   *Range        `json:"callee,omitempty"`
+	Name     *Range        `json:"name,omitempty"`
 	Children []OutlineNode `json:"children,omitempty"`
 }

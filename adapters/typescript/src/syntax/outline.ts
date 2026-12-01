@@ -8,6 +8,7 @@ export interface OutlineNode {
   detail?: string;
   range: Range;
   callee?: Range;
+  name?: Range;
   children?: OutlineNode[];
 }
 
@@ -109,7 +110,28 @@ function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
       at("await", node.asteriskToken !== undefined ? "yield*" : "yield", children(node, input)),
     ];
   }
-  if (isFunctionLike(node)) return [at("closure", undefined, children(node, input))];
+  if (isFunctionLike(node)) {
+    const closure = at("closure", undefined, children(node, input));
+    const parent = node.parent;
+    let name: ts.Node | undefined;
+    if (ts.isFunctionDeclaration(node) && node.body !== undefined) {
+      name = node.name;
+    } else if (
+      ts.isMethodDeclaration(node) &&
+      ts.isObjectLiteralExpression(parent) &&
+      !ts.isComputedPropertyName(node.name)
+    ) {
+      name = node.name;
+    } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+        name = parent.name;
+      } else if (ts.isPropertyAssignment(parent) && !ts.isComputedPropertyName(parent.name)) {
+        name = parent.name;
+      }
+    }
+    if (name !== undefined) closure.name = nodeRange(sf, name);
+    return [closure];
+  }
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     return children(node, input);
   }

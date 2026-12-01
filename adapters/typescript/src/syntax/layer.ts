@@ -132,7 +132,13 @@ function fileRows(
         1,
       );
       const extent = enclosing ?? body;
-      if (!outline.every((node) => within(node.range, extent))) {
+      const namesInside = (nodes: OutlineNode[]): boolean =>
+        nodes.every(
+          (node) =>
+            (node.name === undefined || within(node.name, extent)) &&
+            (node.children === undefined || namesInside(node.children)),
+        );
+      if (!outline.every((node) => within(node.range, extent)) || !namesInside(outline)) {
         skipped.push({ file, code: "outline-outside-definition" });
       } else {
         row.outline = outline;

@@ -20,7 +20,7 @@ test("the engine lists the installed adapter with its marker and finds node", (t
   assert.equal(run.status, 0, run.stderr);
   assert.match(
     run.stdout,
-    /^typescript 0\.1\.0 contract=0\.6 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json /m,
+    /^typescript 0\.1\.0 contract=0\.7 languages=typescript,javascript layers=base,syntax,build markers=tsconfig\.json /m,
   );
   assert.match(run.stdout, /requires node >=22\.23\.4: found /);
 });

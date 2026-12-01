@@ -10,7 +10,7 @@ use crate::snapshot::{
 };
 
 /// Adapter contract version this crate reads and writes.
-pub const CONTRACT_VERSION: crate::compat::Version = crate::compat::Version::new(0, 6);
+pub const CONTRACT_VERSION: crate::compat::Version = crate::compat::Version::new(0, 7);
 
 /// File name of the result an adapter writes into its output directory.
 pub const RESULT_FILE: &str = "result.json";

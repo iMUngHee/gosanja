@@ -43,11 +43,11 @@ gosanja adapter list
 ```
 
 ```text
-go 1.2.3 contract=0.6 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
+go 1.2.3 contract=0.7 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
   requires go: found /usr/bin/go
   requires scip-go: missing
-old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.5, this reader implements 0.6; 0.x versions are only compatible with themselves
-rust 1.2.3 contract=0.6 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
+old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.6, this reader implements 0.7; 0.x versions are only compatible with themselves
+rust 1.2.3 contract=0.7 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
   requires cargo: found /usr/bin/cargo
 ```
 
@@ -179,6 +179,12 @@ An adapter can offer the optional `build` layer to report targets and file membe
 A 0.6 engine requires `0.6` in the manifest and in `result.json`. In the syntax layer
 an adapter can write tagged import and impl rows containing token ranges. An adapter
 without those facts can keep writing the existing definition and test rows.
+
+### Upgrading to adapter contract 0.7
+
+A 0.7 engine requires `0.7` in the manifest and in `result.json`. Syntax adapters can write
+an optional `name` range on a `closure` node when a declaration directly binds that function
+to one name. Existing syntax rows can be written as before with the updated contract version.
 
 ## Limiting a run's memory and time
 

@@ -6,14 +6,27 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Closure names in outlines
+
+TypeScript, JavaScript, Go and Rust outlines include the source range of a closure's name
+when a declaration directly binds it to one name. This lets a consumer identify the closure
+from its source. Calls still use the existing reference evidence.
+
+- **Snapshot schema 0.7 → 0.8** and **adapter contract 0.6 → 0.7.** The optional `name` range
+  appears only on `closure` nodes in `syntax.jsonl`. Rebuild older snapshots to use the new
+  reader. Adapter authors must update the version in `describe` and `result.json`; writing the
+  field is optional.
+- **Diff schema 0.6 → 0.7.** The diff records snapshot 0.8 on each side. Regenerate older
+  diffs from snapshots rebuilt with the new engine.
+- **Rust API.** `gosanja_schema::snapshot::OutlineNode` gains `name: Option<Range>`. Set it to
+  `None` when constructing unnamed nodes.
+
 ### Short-circuit operators in outlines
 
 The Rust, Go and TypeScript adapters now record `&&` and `||` as `branch` nodes.
 TypeScript and JavaScript also get branches for `??`, `&&=`, `||=` and `??=`.
 The left operand's nodes are followed by one `arm` over the right operand, and chains nest
-as parsed. The snapshot schema stays at 0.7, the adapter contract at 0.6 and the diff schema
-at 0.6. The operators use an existing node kind and the open string `detail`, so readers
-and adapter authors need no migration.
+as parsed. Each operator uses an existing node kind and the open string `detail`.
 
 ### A TypeScript adapter
 
@@ -30,7 +43,6 @@ launcher, `bin/gosanja-adapter-typescript`, where the engine finds adapters.
 `docs/adapters/typescript.md` says what it does to a project, what it reports and what it
 cannot see; Svelte, Vue and Astro components are not indexed.
 
-- **Adapter contract**, still 0.6; the adapter uses it as it stands.
 - **Fixtures.** `fixtures/ts-flow` is new, with its snapshot. `fixtures/regenerate.sh` makes
   the TypeScript indexes with the adapter's pinned scip-typescript, so `SCIP_TYPESCRIPT` is
   gone; `ts-basic`'s index is unchanged.

@@ -425,22 +425,22 @@ pub(crate) fn checked(
     v.layer_diagnostics(&snap);
     token_sites::check(&mut v, &snap);
     v.build(&snap, files, &lines);
-    let entity_keys: BTreeSet<&str> = snap.entities.iter().map(|(_, e)| e.key.as_str()).collect();
-    let declared: BTreeSet<&str> = snap
+    let entities: BTreeMap<_, _> = snap
         .entities
         .iter()
-        .filter(|(_, e)| e.decls.is_some())
-        .map(|(_, e)| e.key.as_str())
+        .map(|(_, e)| (e.key.as_str(), e))
         .collect();
     for (line, row) in &snap.syntax {
-        if !entity_keys.contains(row.key.as_str()) {
+        let Some(entity) = entities.get(row.key.as_str()) else {
             v.diag(
                 "syntax.jsonl",
                 *line,
                 "dangling-key",
                 format!("`key` {} names no entity", row.key),
             );
-        } else if declared.contains(row.key.as_str()) {
+            continue;
+        };
+        if entity.decls.is_some() {
             v.diag(
                 "syntax.jsonl",
                 *line,
@@ -449,6 +449,15 @@ pub(crate) fn checked(
                     "`key` {} names an entity declared at several sites",
                     row.key
                 ),
+            );
+        } else if let Some(nodes) = &row.outline
+            && !crate::sidecar::valid_outline_names(nodes, entity.def.as_ref().and_then(|d| d.body))
+        {
+            v.diag(
+                "syntax.jsonl",
+                *line,
+                "invalid-closure-name",
+                format!("a closure name of {} has an invalid range", row.key),
             );
         }
     }

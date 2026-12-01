@@ -322,6 +322,9 @@ body it adds an outline: branches and their arms, loops, exits (`return`, `break
 | --- | --- |
 | `&&`, `\|\|` | `branch` with the operator as detail, the left operand's nodes followed by an `arm` over the right operand |
 
+A closure used directly as the initializer of a single local name, as in `let f = |x| x`,
+carries the binding's `name` range. A typed or mutable identifier binding also qualifies.
+
 A call names its callee by the callee's name token. The engine turns it into a `declared`
 call when the index has a reference exactly there. A call whose callee is not a name, such as
 `make()(x)`, is reported without one and becomes an `open-call` gap.

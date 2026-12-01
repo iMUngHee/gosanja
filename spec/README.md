@@ -4,9 +4,9 @@ Three interfaces of gosanja are specified here and are normative:
 
 | Document | Interface | Version |
 | --- | --- | --- |
-| [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.7 |
-| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.6 |
-| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.6 |
+| [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.8 |
+| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.7 |
+| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.7 |
 
 The JSON Schemas under [schema/](schema/) define the shape of every file. Where a document and
 a schema disagree, that is a defect in both: report it, and until it is fixed the schema decides
@@ -51,6 +51,15 @@ for each such change.
 
 The current versions were classified this way:
 
+- **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range (minor). The
+  engine requires a 0.7 manifest and result.
+- **Snapshot schema 0.8.** A `closure` node can carry its binding's `name` range (minor). A 0.8
+  reader requires a 0.8 snapshot.
+- **Diff schema 0.7.** A side's `schema` is 0.8. It reads snapshot 0.8 inputs only, so a 0.7
+  reader refuses a 0.6 diff.
+
+Previous changes:
+
 - **Adapter contract 0.6.** Unchanged in shape. The engine now stores the diagnostic codes
   of a layer that is `ok`; an adapter has nothing to change.
 - **Snapshot schema 0.7.** `layer-diagnostic` is a value added to the closed enumeration of
@@ -60,8 +69,6 @@ The current versions were classified this way:
   this is breaking.
 - **Diff schema 0.6.** A side's `schema` is `0.7` and its `gaps` may count the new kind. It
   reads snapshot 0.7 inputs only, so a 0.6 reader refuses a 0.5 diff.
-
-Previous changes:
 
 - **Adapter contract 0.6.** `syntax.jsonl` gains two optional tagged forms for import and
   impl tokens. A 0.6 engine requires a 0.6 adapter manifest and result.

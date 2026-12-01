@@ -1,5 +1,5 @@
 // The TypeScript adapter of gosanja: it answers `describe` and `index` as
-// spec/adapter-contract.md (version 0.6) defines them.
+// spec/adapter-contract.md (version 0.7) defines them.
 
 import * as fs from "node:fs";
 import * as path from "node:path";

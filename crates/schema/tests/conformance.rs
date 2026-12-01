@@ -108,12 +108,14 @@ fn outline() -> Vec<OutlineNode> {
         detail: Some("if".into()),
         range: Range::new(3, 4, 7, 5),
         callee: None,
+        name: None,
         children: Some(vec![
             OutlineNode {
                 k: OutlineKind::Call,
                 detail: None,
                 range: Range::new(4, 8, 4, 15),
                 callee: Some(Range::new(4, 8, 4, 13)),
+                name: None,
                 children: None,
             },
             OutlineNode {
@@ -121,6 +123,7 @@ fn outline() -> Vec<OutlineNode> {
                 detail: Some("macro".into()),
                 range: Range::new(6, 8, 6, 30),
                 callee: None,
+                name: None,
                 children: None,
             },
         ]),
@@ -707,8 +710,8 @@ fn every_gap_kind_passes_its_schema() {
 
 #[test]
 fn the_interfaces_are_at_their_current_versions() {
-    assert_eq!(CONTRACT_VERSION.to_string(), "0.6");
-    assert_eq!(SCHEMA_VERSION.to_string(), "0.7");
+    assert_eq!(CONTRACT_VERSION.to_string(), "0.7");
+    assert_eq!(SCHEMA_VERSION.to_string(), "0.8");
     assert_eq!(
         gosanja_schema::diff::SCHEMA_VERSION.to_string(),
         DIFF_SCHEMA
@@ -1151,16 +1154,16 @@ fn only_a_call_node_names_a_callee_and_it_may_omit_it() {
 
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
-const DIFF_SCHEMA: &str = "0.6";
+const DIFF_SCHEMA: &str = "0.7";
 
 #[test]
 fn diff_schema_version_accepts_0_6_and_refuses_0_5() {
     use gosanja_schema::diff::SCHEMA_VERSION as DIFF_VERSION;
     let path = repository().join("spec/examples/diff-basic/manifest.json");
     let current: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(current["schema"], "0.6");
-    assert_eq!(current["old"]["schema"], "0.7");
-    assert_eq!(current["new"]["schema"], "0.7");
+    assert_eq!(current["schema"], "0.7");
+    assert_eq!(current["old"]["schema"], "0.8");
+    assert_eq!(current["new"]["schema"], "0.8");
     let writer = |manifest: &Value| {
         manifest["schema"]
             .as_str()

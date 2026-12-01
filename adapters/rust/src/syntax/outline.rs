@@ -42,6 +42,7 @@ fn leaf(k: OutlineKind, detail: Option<String>, range: Range) -> OutlineNode {
         detail,
         range,
         callee: None,
+        name: None,
         children: None,
     }
 }
@@ -86,6 +87,23 @@ impl Outline {
             detail: detail.map(str::to_owned),
             range,
             callee,
+            name: None,
+            children: (!children.is_empty()).then_some(children),
+        });
+    }
+
+    fn closure(&mut self, expr: &syn::ExprClosure, extent: Range, name: Option<Range>) {
+        let children = collect(|o| {
+            expr.inputs.iter().for_each(|p| o.visit_pat(p));
+            o.visit_return_type(&expr.output);
+            o.visit_expr(&expr.body);
+        });
+        self.nodes.push(OutlineNode {
+            k: OutlineKind::Closure,
+            detail: Some("closure".into()),
+            range: extent,
+            callee: None,
+            name,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -96,6 +114,7 @@ impl Outline {
             detail: Some("else".into()),
             range: range(else_branch.span()),
             callee: None,
+            name: None,
             children: (!children.is_empty()).then_some(children),
         });
     }
@@ -115,6 +134,25 @@ impl<'a> Visit<'a> for Outline {
                     return visit::visit_local(self, local);
                 };
                 let Some((_, diverge)) = &init.diverge else {
+                    let pattern = match &local.pat {
+                        Pat::Type(typed) => &*typed.pat,
+                        pattern => pattern,
+                    };
+                    if let (Pat::Ident(binding), Expr::Closure(closure)) = (pattern, &*init.expr)
+                        && binding.subpat.is_none()
+                    {
+                        local
+                            .attrs
+                            .iter()
+                            .for_each(|attr| self.visit_attribute(attr));
+                        self.visit_pat(&local.pat);
+                        self.closure(
+                            closure,
+                            range(closure.span()),
+                            Some(range(binding.ident.span())),
+                        );
+                        return;
+                    }
                     return visit::visit_local(self, local);
                 };
                 let mut children = collect(|o| {
@@ -212,6 +250,7 @@ impl<'a> Visit<'a> for Outline {
                         detail: None,
                         range: between(arm.pat.span(), end),
                         callee: None,
+                        name: None,
                         children: (!inner.is_empty()).then_some(inner),
                     });
                 }
@@ -255,14 +294,7 @@ impl<'a> Visit<'a> for Outline {
                 let children = collect(|o| o.visit_expr(&e.base));
                 self.push(OutlineKind::Await, None, whole, None, children);
             }
-            Expr::Closure(e) => {
-                let children = collect(|o| {
-                    e.inputs.iter().for_each(|p| o.visit_pat(p));
-                    o.visit_return_type(&e.output);
-                    o.visit_expr(&e.body);
-                });
-                self.push(OutlineKind::Closure, Some("closure"), whole, None, children);
-            }
+            Expr::Closure(e) => self.closure(e, whole, None),
             Expr::Async(e) => {
                 let children = collect(|o| o.visit_block(&e.block));
                 self.push(OutlineKind::Closure, Some("async"), whole, None, children);

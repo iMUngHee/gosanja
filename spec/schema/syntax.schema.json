@@ -21,6 +21,7 @@
         "detail": {"type": "string", "examples": ["match", "for-range", "?", "&&", "||", "??"]},
         "range": {"$ref": "file.schema.json#/$defs/range"},
         "callee": {"$ref": "file.schema.json#/$defs/range"},
+        "name": {"$ref": "file.schema.json#/$defs/range"},
         "children": {"type": "array", "items": {"$ref": "syntax.schema.json#/$defs/node"}}
       },
       "required": ["k", "range"],
@@ -32,6 +33,15 @@
           },
           "else": {
             "properties": {"callee": false}
+          }
+        },
+        {
+          "if": {
+            "properties": {"k": {"const": "closure"}},
+            "required": ["k"]
+          },
+          "else": {
+            "properties": {"name": false}
           }
         }
       ]

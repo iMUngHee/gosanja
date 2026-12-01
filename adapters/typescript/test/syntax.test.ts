@@ -245,7 +245,16 @@ test("an outline at the limit is kept whole", (t) => {
 });
 
 test("an outline outside the extent the index gives its definition is withheld", (t) => {
-  const root = project(t, { "src/a.ts": "export function f() {\n  g();\n}\nfunction g() {}\n" });
+  const root = project(t, {
+    "src/a.ts": [
+      "export function f() {",
+      "  g();",
+      "}",
+      "function g() {}",
+      "export function h() { const local = () => 1; }",
+      "",
+    ].join("\n"),
+  });
   const dir = scratch(t);
   const symbol = "scip-typescript npm probe 1.0.0 src/`a.ts`/";
   const parts = [
@@ -278,6 +287,12 @@ test("an outline outside the extent the index gives its definition is withheld",
               range: [3, 9, 10],
               symbolRoles: SymbolRole.Definition,
             }),
+            create(OccurrenceSchema, {
+              symbol: `${symbol}h().`,
+              range: [4, 16, 17],
+              enclosingRange: [4, 36, 4, 43],
+              symbolRoles: SymbolRole.Definition,
+            }),
           ],
         }),
       ],
@@ -293,6 +308,9 @@ test("an outline outside the extent the index gives its definition is withheld",
   const f = rowAt(indexed.out, 0, 16);
   assert.equal(f!.outline, undefined);
   assert.equal(f!.visibility, "export");
+  const h = rowAt(indexed.out, 4, 16);
+  assert.equal(h!.outline, undefined);
+  assert.equal(h!.visibility, "export");
 });
 
 test("a failed base fails the syntax layer as base-failed and writes no syntax.jsonl", (t) => {
@@ -571,10 +589,72 @@ test("a class without a name, an object literal's members and a constructor name
   assert.deepEqual(rowAt(indexed.out, 2, 13)!.outline, [closure(2, 25, 37, 31)]);
   assert.deepEqual(rowAt(indexed.out, 3, 6)!.outline, [closure(3, 10, 43, 37)]);
   assert.deepEqual(rowAt(indexed.out, 4, 13)!.outline, [
-    closure(4, 19, 32, 26),
-    closure(4, 38, 47, 44),
+    { ...closure(4, 19, 32, 26), name: [4, 19, 4, 21] },
+    { ...closure(4, 38, 47, 44), name: [4, 34, 4, 36] },
   ]);
 });
+
+test("only direct closure declarations contribute a name range", (t) => {
+  const root = project(t, {
+    "src/a.ts": [
+      "export function outer() {",
+      "  /*🦀*/ const arrow = () => 0;",
+      "  const expr = function inside() {};",
+      "  function declared() {}",
+      '  const object = { method() {}, "prop": () => 0, ["computed"]: () => 0 };',
+      "  const { missing = () => 0 } = {};",
+      "  let assigned; assigned = () => 0;",
+      "  function signature(): number;",
+      "  function signature() { return 0; }",
+      "  return () => 0;",
+      "}",
+    ].join("\n"),
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const row = rowAt(indexed.out, 0, 16)!;
+  assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), []);
+  const outline = row.outline as { k: string; name?: number[]; children?: unknown[] }[];
+  assert.deepEqual(
+    outline.filter((node) => node.k === "closure").map((node) => node.name),
+    [
+      [1, 15, 1, 20],
+      [2, 8, 2, 12],
+      [3, 11, 3, 19],
+      [4, 19, 4, 25],
+      [4, 32, 4, 38],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [8, 11, 8, 20],
+    ],
+  );
+  assert.deepEqual(outline.at(-1)?.children, [{ k: "closure", range: [9, 9, 9, 16] }]);
+});
+
+for (const [extension, tail] of [
+  ["js", "  return f();"],
+  ["jsx", "  return <div>{f()}</div>;"],
+]) {
+  test(`local closure names are present in .${extension} outlines`, (t) => {
+    const root = project(t, {
+      [`src/a.${extension}`]: [
+        "export function outer() {",
+        "  const f = () => 1;",
+        "  function local() {}",
+        tail,
+        "}",
+      ].join("\n"),
+    });
+    const indexed = index(t, root);
+    assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+    assert.deepEqual((rowAt(indexed.out, 0, 16)!.outline as unknown[]).slice(0, 2), [
+      { k: "closure", range: [1, 12, 1, 19], name: [1, 8, 1, 9] },
+      { k: "closure", range: [2, 2, 2, 21], name: [2, 11, 2, 16] },
+    ]);
+  });
+}
 
 test("each declarator of a statement has its own body, and the facts written are as written", (t) => {
   const root = project(t, {

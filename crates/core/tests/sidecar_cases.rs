@@ -400,6 +400,55 @@ fn malformed_outline_geometry_discards_the_entire_syntax_layer() {
 }
 
 #[test]
+fn closure_names_use_the_definitions_extent_and_convert_to_bytes() {
+    let mut row = json!({"anchor":owner(),"body":[0,0,1,10],"outline":[
+        {"k":"branch","range":[1,5,1,10],"children":[
+            {"k":"closure","range":[1,6,1,10],"name":[1,2,1,5]}
+        ]}
+    ]});
+    let got = run(&[row.clone()], &[]);
+    let closure = &got.syntax[0].outline.as_ref().unwrap()[0]
+        .children
+        .as_ref()
+        .unwrap()[0];
+    assert_eq!(closure.name, Some(Range::new(1, 4, 1, 7)));
+    assert_eq!(
+        gosanja_core::validate::validate(&serialise(&got), None).unwrap(),
+        []
+    );
+
+    row["outline"][0]["children"][0]["name"] = json!([2, 0, 2, 5]);
+    assert_discarded_syntax(&run(&[row.clone()], &[]));
+    row["outline"][0]["children"][0]["name"] = json!([1, 4, 1, 4]);
+    assert_discarded_syntax(&run(&[row.clone()], &[]));
+    row["outline"][0]["children"][0]["name"] = json!([1, 5, 1, 2]);
+    assert_discarded_syntax(&run(&[row.clone()], &[]));
+
+    let wrong_kind = br#"{"anchor":{"file":"x","line":0,"name":"owner"},"outline":[{"k":"call","range":[1,6,1,10],"name":[1,2,1,5]}]}
+"#;
+    let err = gosanja_core::adapter::read_syntax(
+        wrong_kind.as_slice(),
+        gosanja_schema::compat::Acceptance::Full,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Other);
+    assert_discarded_syntax(&run(&[serde_json::from_slice(wrong_kind).unwrap()], &[]));
+
+    row["outline"][0]["children"][0]["name"] = json!([1, 1, 1, 5]);
+    let bad_position = run(&[row], &[]);
+    assert_eq!(bad_position.syntax, []);
+    assert_eq!(
+        bad_position.scope.layers.syntax,
+        gosanja_schema::snapshot::LayerState::Present
+    );
+    assert!(
+        bad_position.gaps.iter().any(|gap| {
+            gap.gap == GapKind::PositionOutOfRange && gap.layer == Some(Layer::Syntax)
+        })
+    );
+}
+
+#[test]
 fn generated_call_site_uses_the_source_boundary_and_records_file_metadata() {
     struct Checked(FsSource);
     impl gosanja_core::write::SourceReader for Checked {

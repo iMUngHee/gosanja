@@ -23,8 +23,8 @@ between them. A Rust adapter gives the base graph, syntactic facts and compiler-
 evidence: calls that a build of the project emitted and that a reference in the source on the
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
 and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
-projects of TypeScript and JavaScript code. The snapshot is at version 0.7, the
-adapter contract at 0.6 and the diff at 0.6.
+projects of TypeScript and JavaScript code. The snapshot is at version 0.8, the
+adapter contract at 0.7 and the diff at 0.7.
 
 ## Try it
 

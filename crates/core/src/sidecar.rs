@@ -52,7 +52,20 @@ pub(crate) fn valid_ranges(fact: &SyntaxFact) -> bool {
         && fact
             .outline
             .as_deref()
-            .is_none_or(|nodes| nodes_valid(nodes, None))
+            .is_none_or(|nodes| nodes_valid(nodes, None) && valid_outline_names(nodes, None))
+}
+
+pub(crate) fn valid_outline_names(nodes: &[OutlineNode], extent: Option<Range>) -> bool {
+    nodes.iter().all(|node| {
+        node.name.is_none_or(|name| {
+            node.k == OutlineKind::Closure
+                && name.start() < name.end()
+                && extent.is_none_or(|body| body.contains(name))
+        }) && node
+            .children
+            .as_deref()
+            .is_none_or(|children| valid_outline_names(children, extent))
+    })
 }
 
 fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
@@ -64,7 +77,7 @@ fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
 fn convert_outline(nodes: &mut [OutlineNode], file: &str, col: &Column<'_>) -> Option<()> {
     for node in nodes {
         node.range = convert(node.range, file, col)?;
-        if let Some(token) = &mut node.callee {
+        for token in [&mut node.callee, &mut node.name].into_iter().flatten() {
             *token = convert(*token, file, col)?;
         }
         if let Some(children) = &mut node.children {
@@ -144,12 +157,10 @@ pub fn apply_syntax_and_tests(
         }
         let entity = &entities[i];
         let base_body = entity.def.as_ref().and_then(|def| def.body);
-        // Child ranges already lie within their parents, so checking roots covers the tree.
-        if let Some(extent) = base_body.or(body)
-            && outline
-                .iter()
-                .flatten()
-                .any(|node| !extent.contains(node.range))
+        // Child ranges lie within their parents, but a closure's name may precede its range.
+        if let (Some(extent), Some(nodes)) = (base_body.or(body), &outline)
+            && (nodes.iter().any(|node| !extent.contains(node.range))
+                || !valid_outline_names(nodes, Some(extent)))
         {
             return discard(gaps);
         }

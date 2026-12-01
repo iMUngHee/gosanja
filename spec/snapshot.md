@@ -1,4 +1,4 @@
-# Snapshot, schema 0.7
+# Snapshot, schema 0.8
 
 A snapshot is what `gosanja index` writes: the facts established about one source tree at one
 moment. It is a directory of eight files. The same input always produces the same bytes.
@@ -142,7 +142,7 @@ manager, package and version as what it contains and is qualified by the same ru
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-snapshot"` | marks the directory as a snapshot; see Publication |
-| `schema` | version | snapshot schema version, `0.7` |
+| `schema` | version | snapshot schema version, `0.8` |
 | `tool` | `{name, version}` | the engine that wrote the snapshot |
 | `project` | `{name}` | a display name; it carries no identity |
 | `scopes` | array | one entry per indexed scope, in path order |
@@ -452,6 +452,7 @@ An outline node:
 | `detail` | string, optional | the construct in the language's own words, for example `match`, `for-range`, `?` |
 | `range` | range | extent of the construct |
 | `callee` | range, optional, `call` only | the callee name token; absent when the callee is not a name |
+| `name` | range, optional, `closure` only | the name token of the closure's binding |
 | `children` | array of nodes, optional | nested nodes in source order |
 
 | `k` | Covers |
@@ -474,6 +475,11 @@ nested as the language's parser groups it.
 An outline is a description of syntax. It states neither execution order nor reachability. An
 `opaque` node means "unknown here", never "nothing here"; each one also produces an
 `opaque-region` gap.
+
+A closure's `name` is a non-empty range within the definition's body, when a body is known.
+The name can precede the closure's `range`, as in `const f = () => …`. A consumer can read
+that range from the source identified by the syntax row's entity. The range does not resolve
+calls to the closure.
 
 ## gaps.jsonl
 

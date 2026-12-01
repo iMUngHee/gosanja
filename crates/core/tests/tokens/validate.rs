@@ -19,7 +19,7 @@ fn token_scope(snapshot: &TokenSnapshot, path: &str, adapter: &str, syntax: Synt
     scope.adapter = Some(AdapterInfo {
         name: adapter.into(),
         version: "1".into(),
-        contract: "0.6".into(),
+        contract: "0.7".into(),
     });
     scope.layers.syntax = syntax;
     scope.layers.build = SyntaxState::NotRequested;

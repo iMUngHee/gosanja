@@ -265,7 +265,7 @@ without a row, and a namespace's its statements.
 | `for`, `for … in`, `for … of`, `for await … of`, `while`, `do` | `loop` `for`, `for-in`, `for-of`, `for-await`, `while` or `do` |
 | `return`, `throw`, `break`, `continue` | `exit`, the keyword as detail |
 | `await`, `yield`, `yield*` | `await`, the keyword as detail |
-| a function, arrow, method, accessor, constructor or class static block that has no row of its own | `closure` |
+| a function, arrow, method, accessor, constructor or class static block that has no row of its own | `closure`, with a `name` range for a direct identifier binding, a function declaration with a body, or an object literal's method or function-valued property with a non-computed name |
 | a call named by an identifier or a property (`f(x)`, `x.m()`, `x?.m()`, `super.m()`), and a tagged template (`` tag`x` ``) | `call`, its callee the name |
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
 | `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |

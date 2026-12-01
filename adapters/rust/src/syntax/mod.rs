@@ -315,20 +315,23 @@ fn check(outline: &[OutlineNode], extent: Option<Range>) -> Option<&'static str>
         return Some("outline-too-deep");
     }
     let inside = extent.is_none_or(|e| outline.iter().all(|n| e.contains(n.range)));
-    (!inside || !nested(outline, None)).then_some("outline-outside-definition")
+    (!inside || !nested(outline, None, extent)).then_some("outline-outside-definition")
 }
 
 /// The contract's range rules: well-formed, children inside their parent, a callee inside
-/// its node.
-fn nested(nodes: &[OutlineNode], parent: Option<Range>) -> bool {
+/// its node, and a closure name inside the definition's extent.
+fn nested(nodes: &[OutlineNode], parent: Option<Range>, extent: Option<Range>) -> bool {
     nodes.iter().all(|n| {
         n.range.start() <= n.range.end()
             && parent.is_none_or(|p| p.contains(n.range))
             && n.callee
                 .is_none_or(|c| c.start() <= c.end() && n.range.contains(c))
+            && n.name.is_none_or(|name| {
+                name.start() < name.end() && extent.is_none_or(|e| e.contains(name))
+            })
             && n.children
                 .as_deref()
-                .is_none_or(|c| nested(c, Some(n.range)))
+                .is_none_or(|c| nested(c, Some(n.range), extent))
     })
 }
 
@@ -447,7 +450,24 @@ mod tests {
             detail: None,
             range: Range(range),
             callee: callee.map(Range),
+            name: None,
             children: (!children.is_empty()).then_some(children),
+        }
+    }
+
+    #[test]
+    fn a_closure_name_must_be_a_non_empty_range_in_the_extent() {
+        let mut closure = node([0, 4, 0, 9], None, vec![]);
+        closure.k = OutlineKind::Closure;
+        let extent = Some(Range([0, 2, 0, 9]));
+        closure.name = Some(Range([0, 2, 0, 3]));
+        assert_eq!(check(std::slice::from_ref(&closure), extent), None);
+        for invalid in [[0, 1, 0, 2], [0, 3, 0, 3], [0, 3, 0, 2]] {
+            closure.name = Some(Range(invalid));
+            assert_eq!(
+                check(std::slice::from_ref(&closure), extent),
+                Some("outline-outside-definition"),
+            );
         }
     }
 
