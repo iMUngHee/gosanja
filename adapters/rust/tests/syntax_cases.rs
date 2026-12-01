@@ -504,6 +504,56 @@ fn raw_token_syntax_is_one_verbatim_node_and_an_empty_statement_is_nothing() {
     );
 }
 
+#[test]
+fn short_circuit_operators_keep_the_parser_tree_and_arm_of_each_right_operand() {
+    let row = only_row("fn f() { a() & b(); a() && b() && c() || d(); }");
+    let arm = |start, end| {
+        node(
+            "arm",
+            None,
+            0,
+            start,
+            end,
+            None,
+            vec![call(0, start, end, Some((start, start + 1)), vec![])],
+        )
+    };
+    let first = node(
+        "branch",
+        Some("&&"),
+        0,
+        20,
+        30,
+        None,
+        vec![call(0, 20, 23, Some((20, 21)), vec![]), arm(27, 30)],
+    );
+    let chain = node(
+        "branch",
+        Some("&&"),
+        0,
+        20,
+        37,
+        None,
+        vec![first, arm(34, 37)],
+    );
+    assert_eq!(
+        outline(&row),
+        json!([
+            call(0, 9, 12, Some((9, 10)), vec![]),
+            call(0, 15, 18, Some((15, 16)), vec![]),
+            node(
+                "branch",
+                Some("||"),
+                0,
+                20,
+                44,
+                None,
+                vec![chain, arm(41, 44)]
+            ),
+        ])
+    );
+}
+
 // What the layer cannot process is reported, not lost.
 
 /// A definition occurrence: symbol, name range `[line, start, end]` in bytes, enclosing range.

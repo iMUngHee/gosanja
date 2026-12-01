@@ -15,6 +15,7 @@ import {
   ToolInfoSchema,
 } from "@scip-code/scip";
 import { MAX_DEPTH } from "../src/syntax/layer.ts";
+import type { OutlineNode } from "../src/syntax/outline.ts";
 import { IndexedDocument } from "../src/syntax/positions.ts";
 import {
   index,
@@ -58,6 +59,123 @@ test("every row the layer writes is valid against its schema", (t) => {
   for (const row of rows(indexed.out)) {
     assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), [], JSON.stringify(row));
   }
+});
+
+test("short-circuit expressions keep the parser tree and put the right operand in an arm", (t) => {
+  const root = project(t, {
+    "src/a.ts": `export function f(x: number | undefined) {
+  a() && b() && c();
+  a() || b();
+  x ?? b();
+  box().value &&= b();
+  box().value ||= b();
+  box().value ??= 0;
+  a() & b();
+  box()?.read();
+}
+function a() { return 1; }
+function b() { return 2; }
+function c() { return 3; }
+function box() { return { value: 1, read: a }; }
+`,
+    "src/view.jsx": `export function View(show) {
+  return show && <span>{label()}</span>;
+}
+function label() { return "ready"; }
+`,
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const outline = rowAt(indexed.out, 0, 16)!.outline as OutlineNode[];
+  assert.deepEqual(
+    outline.map(({ k, detail }) => [k, detail]),
+    [
+      ["branch", "&&"],
+      ["branch", "||"],
+      ["branch", "??"],
+      ["branch", "&&="],
+      ["branch", "||="],
+      ["branch", "??="],
+      ["call", undefined],
+      ["call", undefined],
+      ["call", undefined],
+    ],
+  );
+  const [chain, ...rest] = outline;
+  assert.deepEqual(chain, {
+    k: "branch",
+    detail: "&&",
+    range: [1, 2, 1, 19],
+    children: [
+      {
+        k: "branch",
+        detail: "&&",
+        range: [1, 2, 1, 12],
+        children: [
+          { k: "call", range: [1, 2, 1, 5], callee: [1, 2, 1, 3] },
+          {
+            k: "arm",
+            range: [1, 9, 1, 12],
+            children: [{ k: "call", range: [1, 9, 1, 12], callee: [1, 9, 1, 10] }],
+          },
+        ],
+      },
+      {
+        k: "arm",
+        range: [1, 16, 1, 19],
+        children: [{ k: "call", range: [1, 16, 1, 19], callee: [1, 16, 1, 17] }],
+      },
+    ],
+  });
+  assert.deepEqual(
+    rest
+      .slice(0, 5)
+      .map((branch) =>
+        branch.children!.map(({ k, range, children }) => [
+          k,
+          range,
+          children?.map((node) => node.k),
+        ]),
+      ),
+    [
+      [
+        ["call", [2, 2, 2, 5], undefined],
+        ["arm", [2, 9, 2, 12], ["call"]],
+      ],
+      [["arm", [3, 7, 3, 10], ["call"]]],
+      [
+        ["call", [4, 2, 4, 7], undefined],
+        ["arm", [4, 18, 4, 21], ["call"]],
+      ],
+      [
+        ["call", [5, 2, 5, 7], undefined],
+        ["arm", [5, 18, 5, 21], ["call"]],
+      ],
+      [
+        ["call", [6, 2, 6, 7], undefined],
+        ["arm", [6, 18, 6, 19], undefined],
+      ],
+    ],
+  );
+  const view = rows(indexed.out).find(({ anchor }) => {
+    const { file, line, col } = anchor as { file: string; line: number; col: number };
+    return file === "src/view.jsx" && line === 0 && col === 16;
+  });
+  const [jsxReturn] = view!.outline as OutlineNode[];
+  assert.deepEqual(jsxReturn!.children, [
+    {
+      k: "branch",
+      detail: "&&",
+      range: [1, 9, 1, 39],
+      children: [
+        {
+          k: "arm",
+          range: [1, 17, 1, 39],
+          children: [{ k: "call", range: [1, 24, 1, 31], callee: [1, 24, 1, 29] }],
+        },
+      ],
+    },
+  ]);
 });
 
 test("a file that does not parse is skipped, and the others keep their rows", (t) => {

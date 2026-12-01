@@ -18,7 +18,7 @@
         "k": {
           "enum": ["branch", "arm", "loop", "exit", "await", "spawn", "closure", "call", "opaque"]
         },
-        "detail": {"type": "string"},
+        "detail": {"type": "string", "examples": ["match", "for-range", "?", "&&", "||", "??"]},
         "range": {"$ref": "file.schema.json#/$defs/range"},
         "callee": {"$ref": "file.schema.json#/$defs/range"},
         "children": {"type": "array", "items": {"$ref": "syntax.schema.json#/$defs/node"}}

@@ -337,7 +337,7 @@ test("the outline of flow in source order", () => {
   const top = shape(nodes).filter(
     (entry) => !entry.startsWith("call") && !entry.startsWith("await"),
   );
-  assert.deepEqual(top.slice(0, 11), [
+  assert.deepEqual(top, [
     "branch:if@33",
     "branch:switch@40",
     "branch:try@46",
@@ -347,8 +347,12 @@ test("the outline of flow in source order", () => {
     "loop:for-await@62",
     "loop:while@65",
     "loop:do@68",
+    "branch:??@71",
     "closure@75",
     "closure@76",
+    "closure@80",
+    "branch:&&@90",
+    "exit:return@91",
   ]);
   const ifs = nodes.find((node) => node.detail === "if")!;
   assert.deepEqual(shape(ifs.children!).slice(-2), ["arm:then@33", "arm:else@35"]);

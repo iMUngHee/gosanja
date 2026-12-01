@@ -53,16 +53,10 @@ func (w *outline) children(root ast.Node, depth int) []contract.OutlineNode {
 		}
 		nodes = append(nodes, w.walk(branch.Cond, depth)...)
 		nodes = append(nodes, w.walk(branch.Body, depth)...)
-		if depth > maxOutlineDepth {
-			w.tooDeep = true
-			return nodes
-		}
-		arm := contract.OutlineNode{K: "arm", Detail: "else", Range: w.span(branch.Else)}
-		arm.Children = w.walk(branch.Else, depth+1)
-		if !rootsInside(arm.Range, arm.Children) {
-			w.invalid = true
-		}
-		return append(nodes, arm)
+		return w.appendArm(nodes, branch.Else, "else", depth)
+	}
+	if branch, ok := root.(*ast.BinaryExpr); ok {
+		return w.appendArm(w.walk(branch.X, depth), branch.Y, "", depth)
 	}
 	ast.Inspect(root, func(n ast.Node) bool {
 		if n == root {
@@ -76,11 +70,28 @@ func (w *outline) children(root ast.Node, depth int) []contract.OutlineNode {
 	return nodes
 }
 
+func (w *outline) appendArm(nodes []contract.OutlineNode, root ast.Node, detail string, depth int) []contract.OutlineNode {
+	if depth > maxOutlineDepth {
+		w.tooDeep = true
+		return nodes
+	}
+	arm := contract.OutlineNode{K: "arm", Detail: detail, Range: w.span(root)}
+	arm.Children = w.walk(root, depth+1)
+	if !rootsInside(arm.Range, arm.Children) {
+		w.invalid = true
+	}
+	return append(nodes, arm)
+}
+
 func (w *outline) describe(n ast.Node) contract.OutlineNode {
 	var node contract.OutlineNode
 	switch n := n.(type) {
 	case *ast.IfStmt:
 		node.K, node.Detail = "branch", "if"
+	case *ast.BinaryExpr:
+		if n.Op == token.LAND || n.Op == token.LOR {
+			node.K, node.Detail = "branch", n.Op.String()
+		}
 	case *ast.SwitchStmt:
 		node.K, node.Detail = "branch", "switch"
 	case *ast.TypeSwitchStmt:

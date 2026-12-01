@@ -261,6 +261,7 @@ without a row, and a namespace's its statements.
 | `switch` | `branch` `switch`, each clause an `arm` `case` or `default` |
 | `try`, `catch`, `finally` | `branch` `try`, arms `try`, `catch` and `finally` |
 | `a ? b : c` | `branch` `conditional`, arms `then` and `else` |
+| `&&`, `\|\|`, `??`, `&&=`, `\|\|=`, `??=` | `branch` with the operator as detail, the left operand's nodes followed by an `arm` over the right operand |
 | `for`, `for … in`, `for … of`, `for await … of`, `while`, `do` | `loop` `for`, `for-in`, `for-of`, `for-await`, `while` or `do` |
 | `return`, `throw`, `break`, `continue` | `exit`, the keyword as detail |
 | `await`, `yield`, `yield*` | `await`, the keyword as detail |
@@ -271,7 +272,8 @@ without a row, and a namespace's its statements.
 | a call whose callee name the index binds to two declarations, such as a function and a namespace of one name, a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
 | a call of a local: a function, class or variable declared in a function body, a parameter, or a method of an object literal | `call`, its callee the name; the engine has no entity for a local or a parameter, so the call is an `open-call` gap at the callee |
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
-| `import(…)`, `&&`, `\|\|`, `??` | no node; what they hold is reported |
+| `import(…)` | no node; what it holds is reported |
+| optional chaining (`?.`) | no branch node; any call and other nodes it holds are still reported |
 | a JSX element | no node: whether a component is called is the runtime's business. Calls in its attributes and children are reported |
 | a node at the 32nd level of an outline that holds more | `opaque` over its range (see below) |
 

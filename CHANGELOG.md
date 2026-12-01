@@ -6,6 +6,15 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Short-circuit operators in outlines
+
+The Rust, Go and TypeScript adapters now record `&&` and `||` as `branch` nodes.
+TypeScript and JavaScript also get branches for `??`, `&&=`, `||=` and `??=`.
+The left operand's nodes are followed by one `arm` over the right operand, and chains nest
+as parsed. The snapshot schema stays at 0.7, the adapter contract at 0.6 and the diff schema
+at 0.6. The operators use an existing node kind and the open string `detail`, so readers
+and adapter authors need no migration.
+
 ### A TypeScript adapter
 
 `gosanja-adapter-typescript`, in `adapters/typescript`, indexes TypeScript and JavaScript

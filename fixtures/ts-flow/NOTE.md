@@ -122,10 +122,14 @@ parameters get none either.
   exit in `catch`;
 - loops `for` (line 53, holding an `if` with a `continue` exit), `for-in` (line 56), `for-of` (line 59),
   `for-await` (line 62), `while` (line 65) and `do` (line 68);
-- an `await` at line 89 and one at line 90; `return` exits at lines 34 and 91;
+- a `??` branch at line 71 with the optional call `x?.read()` followed by an empty arm over
+  `0`;
 - closures for the arrow bound to `twice` (line 75), the local function `local` (lines 76
   to 78) and the object-literal method `helper.run` (lines 80 to 82), each holding a call
-  to `count`.
+  to `count`;
+- an `await` at line 89, followed by an `&&` branch at line 90 with the call to
+  `mod.tally` followed by an arm that holds `await later()`;
+- a `return` exit at line 91. The `if` also holds a `return` at line 34.
 
 `source` (`flow.ts` lines 26 to 29) holds `yield` at `[27,2,7]` and `yield*` at
 `[28,2,8]`. `make` holds a closure for the arrow it returns (line 23). `twiceTop`'s outline

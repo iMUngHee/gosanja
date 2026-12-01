@@ -175,6 +175,24 @@ impl<'a> Visit<'a> for Outline {
                 }
                 self.push(OutlineKind::Branch, Some("if"), whole, None, children);
             }
+            Expr::Binary(e) => {
+                let operator = match e.op {
+                    syn::BinOp::And(_) => "&&",
+                    syn::BinOp::Or(_) => "||",
+                    _ => return visit::visit_expr_binary(self, e),
+                };
+                let children = collect(|o| {
+                    o.visit_expr(&e.left);
+                    o.push(
+                        OutlineKind::Arm,
+                        None,
+                        range(e.right.span()),
+                        None,
+                        collect(|o| o.visit_expr(&e.right)),
+                    );
+                });
+                self.push(OutlineKind::Branch, Some(operator), whole, None, children);
+            }
             Expr::Match(e) => {
                 let mut children = collect(|o| o.visit_expr(&e.expr));
                 for arm in &e.arms {

@@ -58,6 +58,8 @@ loop:for [100 1 108 2]
   branch:if [101 2 103 3]
     exit:continue [102 3 102 11]
   branch:if [104 2 106 3]
+    branch:&& [104 5 104 27]
+      arm [104 15 104 27]
     exit:break [105 3 105 8]
 loop:range [109 1 111 2]
 branch:select [113 1 118 2]
@@ -76,6 +78,75 @@ exit:return [121 1 121 19]
 	generated := outlineAt(t, rows, "zz_generated.go", 5, 5)
 	if got := renderOutline(generated); got != "exit:return [5 23 5 38]\n  call [5 30 5 38] callee=[5 30 5 34]\n" {
 		t.Fatalf("Generated outline:\n%s", got)
+	}
+}
+
+func TestOutlineShortCircuit(t *testing.T) {
+	const filename = "p.go"
+	const body = "func F() bool { _ = a() == b(); return a() && b() && c() || a() }"
+	in := tempModule(t, map[string]string{
+		filename: "package p\nfunc a() bool { return true }\nfunc b() bool { return true }\nfunc c() bool { return true }\n" + body + "\n",
+	}, "")
+	in.Index = outlineIndex(filename,
+		testDefinition("a", []int32{1, 5, 6}, []int32{1, 0, 1, 29}),
+		testDefinition("b", []int32{2, 5, 6}, []int32{2, 0, 2, 29}),
+		testDefinition("c", []int32{3, 5, 6}, []int32{3, 0, 3, 29}),
+		testDefinition("F", []int32{4, 5, 6}, []int32{4, 0, 4, int32(len(body))}),
+	)
+	status, rows := Layer(t.Context(), in)
+	wantLayer(t, status, rows, nil, []string{filename})
+	const want = `call [4 20 4 23] callee=[4 20 4 21]
+call [4 27 4 30] callee=[4 27 4 28]
+exit:return [4 32 4 63]
+  branch:|| [4 39 4 63]
+    branch:&& [4 39 4 56]
+      branch:&& [4 39 4 49]
+        call [4 39 4 42] callee=[4 39 4 40]
+        arm [4 46 4 49]
+          call [4 46 4 49] callee=[4 46 4 47]
+      arm [4 53 4 56]
+        call [4 53 4 56] callee=[4 53 4 54]
+    arm [4 60 4 63]
+      call [4 60 4 63] callee=[4 60 4 61]
+`
+	if got := renderOutline(outlineAt(t, rows, filename, 4, 5)); got != want {
+		t.Fatalf("short-circuit outline:\n%s", got)
+	}
+}
+
+func TestOutlineShortCircuitArmDepth(t *testing.T) {
+	expression := strings.Repeat("true && (", 16) + "true" + strings.Repeat(")", 16)
+	for _, test := range []struct {
+		name, body, code string
+	}{
+		{"arm-at-limit", "_ = " + expression + "; return true", ""},
+		{"arm-over-limit", "return " + expression, "outline-too-deep"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const filename = "p.go"
+			body := "func F() bool { " + test.body + " }"
+			in := tempModule(t, map[string]string{filename: "package p\n" + body + "\n"}, "")
+			in.Index = outlineIndex(filename, testDefinition("F", []int32{1, 5, 6}, []int32{1, 0, 1, int32(len(body))}))
+			status, rows := Layer(t.Context(), in)
+			var skipped []contract.Skipped
+			if test.code != "" {
+				skipped = []contract.Skipped{{File: filename, Code: test.code}}
+			}
+			wantLayer(t, status, rows, skipped, []string{filename})
+			nodes := outlineAt(t, rows, filename, 1, 5)
+			if test.code != "" {
+				if len(nodes) != 0 {
+					t.Fatalf("outline over the limit retained: %s", renderOutline(nodes))
+				}
+				return
+			}
+			for depth := 1; depth <= maxOutlineDepth; depth++ {
+				if len(nodes) == 0 {
+					t.Fatalf("outline ends before depth %d", depth)
+				}
+				nodes = nodes[0].Children
+			}
+		})
 	}
 }
 

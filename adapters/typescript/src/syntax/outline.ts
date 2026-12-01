@@ -83,6 +83,22 @@ function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
       ]),
     ];
   }
+  if (ts.isBinaryExpression(node)) {
+    switch (node.operatorToken.kind) {
+      case ts.SyntaxKind.AmpersandAmpersandToken:
+      case ts.SyntaxKind.BarBarToken:
+      case ts.SyntaxKind.QuestionQuestionToken:
+      case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
+      case ts.SyntaxKind.BarBarEqualsToken:
+      case ts.SyntaxKind.QuestionQuestionEqualsToken:
+        return [
+          at("branch", node.operatorToken.getText(sf), [
+            ...nodes(node.left, input),
+            at("arm", undefined, nodes(node.right, input), node.right),
+          ]),
+        ];
+    }
+  }
   const loop = loopDetail(node);
   if (loop !== undefined) return [at("loop", loop, children(node, input))];
   const exit = exitDetail(node);

@@ -318,6 +318,10 @@ lists: its visibility, its qualifiers (`const`, `async`, `unsafe`, `extern "C"`,
 body it adds an outline: branches and their arms, loops, exits (`return`, `break`, `continue`,
 `?`), `.await`, closures and `async` blocks, and calls.
 
+| Rust | Node |
+| --- | --- |
+| `&&`, `\|\|` | `branch` with the operator as detail, the left operand's nodes followed by an `arm` over the right operand |
+
 A call names its callee by the callee's name token. The engine turns it into a `declared`
 call when the index has a reference exactly there. A call whose callee is not a name, such as
 `make()(x)`, is reported without one and becomes an `open-call` gap.

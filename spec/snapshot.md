@@ -456,7 +456,7 @@ An outline node:
 
 | `k` | Covers |
 | --- | --- |
-| `branch` | a construct that chooses between alternatives: `if`, `switch`, `match`, `select`, `try` |
+| `branch` | a construct that chooses between alternatives: `if`, `switch`, `match`, `select`, `try`, a short-circuit operator such as `&&`, `\|\|` or `??` |
 | `arm` | one alternative of a branch: `else`, `case`, a match arm, `catch` |
 | `loop` | any loop |
 | `exit` | leaving the current flow: `return`, `break`, `continue`, `throw`, `goto`, `?` |
@@ -465,6 +465,11 @@ An outline node:
 | `closure` | a nested function body |
 | `call` | a call expression, with `callee` when the callee is a name (`f(x)`, `x.m()`) and without it otherwise (`make()(x)`, `(self.f)(x)`) |
 | `opaque` | a region the adapter could not read, such as an unexpanded macro body |
+
+A short-circuit branch spans the expression and uses the operator as its `detail`.
+Its children are the left operand's nodes followed by one `arm` spanning the right operand
+and holding its nodes, even when that operand has no nodes. A chain has one branch per operator,
+nested as the language's parser groups it.
 
 An outline is a description of syntax. It states neither execution order nor reachability. An
 `opaque` node means "unknown here", never "nothing here"; each one also produces an

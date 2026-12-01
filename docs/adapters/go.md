@@ -214,6 +214,7 @@ Every function and method with a body has an outline:
 | --- | --- |
 | `if`, with an `else` | `branch` `if`, its `else` part an `arm` `else`; an `else if` is a `branch` inside that arm |
 | `switch`, type switch, `select` | `branch` `switch`, `type-switch` or `select`, each `case` an `arm` |
+| `&&`, `\|\|` | `branch` with the operator as detail, the left operand's nodes followed by an `arm` over the right operand |
 | `for`, `for … range` | `loop` `for` or `range` |
 | `return`, `break`, `continue`, `goto`, `fallthrough` | `exit`, the keyword as detail |
 | `go`, `defer` | `spawn` `go` or `defer` |
