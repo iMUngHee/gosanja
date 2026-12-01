@@ -82,6 +82,7 @@ cargo deny --locked check
         exit 1
     fi
     cd adapters/typescript
+    ts_run "$ts_node" indexer/pin.ts apply
     ts_run node_modules/.bin/prettier --check .
     ts_run node_modules/.bin/tsc --noEmit -p .
     ts_run "$ts_node" --test --test-reporter=spec 'test/**/*.test.ts'

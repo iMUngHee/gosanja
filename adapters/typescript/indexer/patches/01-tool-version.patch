@@ -1,0 +1,10 @@
+--- a/dist/package.json
++++ b/dist/package.json
+@@ -1,6 +1,6 @@
+ {
+     "name": "@sourcegraph/scip-typescript",
+-    "version": "0.6.2",
++    "version": "0.6.2+gosanja.1",
+     "description": "SCIP indexer for TypeScript, JavaScript, and Svelte",
+     "publisher": "sourcegraph",
+     "bin": "dist/src/main.js",

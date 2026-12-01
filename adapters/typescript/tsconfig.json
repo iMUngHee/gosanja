@@ -15,5 +15,5 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["indexer", "src", "test"]
 }

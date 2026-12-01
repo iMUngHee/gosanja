@@ -10,6 +10,7 @@ import { Packages } from "@sourcegraph/scip-typescript/dist/src/Packages.js";
 import ts from "typescript";
 import { type Entry, failed, ok, type Skipped, type Tool } from "./contract.ts";
 import { childEnvironment } from "./env.ts";
+import { INDEXER_VERSION } from "./indexer.ts";
 import { hasControl, inside, wellFormed } from "./paths.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
 import { type Field, readStream, writeStream } from "./scip.ts";
@@ -17,7 +18,6 @@ import { readSource } from "./source.ts";
 import type { RenderValues } from "./syntax/renders.ts";
 
 export const INDEXER_NAME = "scip-typescript";
-export const INDEXER_VERSION = "0.6.2";
 
 /** The size limit passed to the indexer, and the indexer's reading of it: bytes of the text
  * after a leading byte order mark, strictly more than 1,000,000 (parseHumanByteSizeIntoNumber.js,

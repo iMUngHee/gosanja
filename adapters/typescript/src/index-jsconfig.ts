@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { type Index, IndexSchema, TextEncoding } from "@scip-code/scip";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
-import pkg from "@sourcegraph/scip-typescript/package.json" with { type: "json" };
+import { INDEXER_VERSION } from "./indexer.ts";
 import { parseProject } from "./project.ts";
 
 const [output, maxBytes, ...configs] = process.argv.slice(2);
@@ -32,7 +32,7 @@ try {
       metadata: {
         projectRoot: pathToFileURL(cwd).toString(),
         textDocumentEncoding: TextEncoding.UTF8,
-        toolInfo: { name: "scip-typescript", version: pkg.version },
+        toolInfo: { name: "scip-typescript", version: INDEXER_VERSION },
       },
     }),
   );

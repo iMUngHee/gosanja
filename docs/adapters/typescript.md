@@ -14,10 +14,11 @@ records it `not-requested`, with no gap. A call of the syntax layer becomes a `d
 when the base layer holds a reference on its callee's name: the call is bound to that
 declaration, and nothing is claimed about what runs.
 
-The adapter is a Node program in `adapters/typescript`. It runs the scip-typescript and the
-TypeScript its own `package-lock.json` pins, `@sourcegraph/scip-typescript` 0.6.2 and
-`typescript` 6.0.3, never a copy installed on the host or in the project. The indexer and the
-parser are one TypeScript release, so their positions agree.
+The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
+`@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
+installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.1`. The patch set and
+installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
 
@@ -51,8 +52,9 @@ These stay in force, outside the measures, and you should know them:
 ## What it needs
 
 `node` 22.23.4 or later on `PATH`, which is scip-typescript 0.6.2's own minimum, and the
-package's dependencies installed once with `npm ci` in `adapters/typescript`. The adapter
-selects the first configuration that applies:
+package's dependencies installed with `npm ci` in `adapters/typescript`. Then run
+`node indexer/pin.ts apply` there to install the patches from npm's cache. Applying the
+patches needs npm, Git and tar. The adapter selects the first configuration that applies:
 
 1. A root `tsconfig.json`. It takes precedence over JavaScript and workspace configurations.
 2. A root `jsconfig.json`. TypeScript supplies the JavaScript defaults, including
@@ -107,7 +109,8 @@ markers for multiple installed adapters also requires explicit adapter selection
 checkout of this repository:
 
 ```sh
-npm --prefix adapters/typescript ci
+npm --prefix adapters/typescript ci --ignore-scripts
+(cd adapters/typescript && node indexer/pin.ts apply)
 cargo build -p gosanja
 mkdir -p target/ts-adapter
 ln -sf "$PWD/adapters/typescript/bin/gosanja-adapter-typescript" target/ts-adapter/

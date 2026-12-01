@@ -23,8 +23,8 @@
 # the file system's root, holds one. A Rust index is the base layer of this workspace's Rust
 # adapter, which analyses with the rust-analyzer libraries it is built with; no rust-analyzer
 # of the host is run. The TypeScript indexes are made by the scip-typescript the TypeScript
-# adapter pins, which `npm ci` in adapters/typescript installs; no scip-typescript of the host
-# is run. Override the Go indexer with SCIP_GO, and record the versions this prints in
+# adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`. No host
+# scip-typescript is run. Override the Go indexer with SCIP_GO, and record the versions this prints in
 # fixtures/README.md when you commit new indexes.
 # go-flow indexes with the host build context, cgo disabled, and a warm Go module cache.
 #
@@ -253,7 +253,6 @@ go_snapshot() {
 # ts_env <command...>: runs a command with PATH, a home of the run's and a fixed locale alone,
 # as the TypeScript adapter runs its indexer.
 ts_env() {
-    [ -f "$ts_indexer" ] || die "adapters/typescript has no installed dependencies; run 'npm ci' there first"
     env -i PATH="$PATH" HOME="$work/home" LANG=C LC_ALL=C TZ=UTC "$@"
 }
 
@@ -365,6 +364,7 @@ for fixture in "$@"; do
         echo "go-flow: $("$scip_go" --version)"
         ;;
     ts-basic)
+        ts_env node "$ts_package/indexer/pin.ts" check
         copy ts-basic
         (cd "$root/ts-basic" && ts_env node "$ts_indexer" index --no-progress-bar >&2)
         mkdir -p "$stage/ts-basic"
@@ -373,6 +373,7 @@ for fixture in "$@"; do
         echo "ts-basic: scip-typescript $(ts_env node "$ts_indexer" --version)"
         ;;
     ts-flow)
+        ts_env node "$ts_package/indexer/pin.ts" check
         # The index is the adapter's base layer: the indexer's, less the Svelte document.
         copy ts-flow
         rm -rf "$work/ts-base"

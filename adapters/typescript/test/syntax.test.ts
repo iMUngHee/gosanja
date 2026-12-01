@@ -17,6 +17,7 @@ import {
   SymbolRole,
   ToolInfoSchema,
 } from "@scip-code/scip";
+import { INDEXER_VERSION } from "../src/indexer.ts";
 import { identityFacts } from "../src/syntax/identities.ts";
 import { MAX_DEPTH, syntaxLayer } from "../src/syntax/layer.ts";
 import type { OutlineNode } from "../src/syntax/outline.ts";
@@ -809,7 +810,7 @@ test("an outline outside the extent the index gives its definition is withheld",
   const parts = [
     create(IndexSchema, {
       metadata: create(MetadataSchema, {
-        toolInfo: create(ToolInfoSchema, { name: "scip-typescript", version: "0.6.2" }),
+        toolInfo: create(ToolInfoSchema, { name: "scip-typescript", version: INDEXER_VERSION }),
       }),
     }),
     create(IndexSchema, {

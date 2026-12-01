@@ -6,6 +6,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Patched TypeScript indexer
+
+The TypeScript adapter records `scip-typescript 0.6.2+gosanja.1` in its SCIP metadata and
+snapshot manifests. After installing its npm lock, apply and verify the patches with
+`node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
+and diff formats are unchanged.
+
 ### TypeScript configuration discovery
 
 The TypeScript adapter indexes roots with `jsconfig.json` and configured packages in

@@ -70,7 +70,7 @@ test("what the indexer and the adapter print is passed on through the launcher",
   assert.match(refused.stderr, /^--root and --out are required\nusage: gosanja-adapter-typescript/);
 });
 
-test("an installation whose scip-typescript would load another TypeScript is refused", (t) => {
+test("the launcher refuses a mismatched compiler or an unpatched indexer", (t) => {
   const dir = scratch(t);
   const pkg = path.join(dir, "pkg");
   fs.mkdirSync(path.join(pkg, "bin"), { recursive: true });
@@ -78,6 +78,8 @@ test("an installation whose scip-typescript would load another TypeScript is ref
   fs.chmodSync(path.join(pkg, "bin", "gosanja-adapter-typescript"), 0o755);
   fs.cpSync(path.join(PACKAGE, "src"), path.join(pkg, "src"), { recursive: true });
   fs.copyFileSync(path.join(PACKAGE, "package.json"), path.join(pkg, "package.json"));
+  fs.mkdirSync(path.join(pkg, "indexer"));
+  fs.copyFileSync(path.join(PACKAGE, "indexer", "pin.json"), path.join(pkg, "indexer", "pin.json"));
   const modules = path.join(PACKAGE, "node_modules");
   fs.mkdirSync(path.join(pkg, "node_modules"));
   for (const entry of fs.readdirSync(modules)) {
@@ -89,7 +91,7 @@ test("an installation whose scip-typescript would load another TypeScript is ref
   const real = path.join(modules, "@sourcegraph", "scip-typescript");
   fs.mkdirSync(indexer, { recursive: true });
   fs.copyFileSync(path.join(real, "package.json"), path.join(indexer, "package.json"));
-  fs.symlinkSync(path.join(real, "dist"), path.join(indexer, "dist"));
+  fs.cpSync(path.join(real, "dist"), path.join(indexer, "dist"), { recursive: true });
   writeTree(indexer, {
     "node_modules/typescript/package.json": '{"name":"typescript","version":"5.0.0"}',
   });
@@ -104,6 +106,17 @@ test("an installation whose scip-typescript would load another TypeScript is ref
     /^gosanja-adapter-typescript: the installation is broken: scip-typescript loads \S*scip-typescript\/node_modules\/typescript\/package\.json, the adapter \S*typescript\/package\.json; run npm ci in /,
   );
   assert.ok(run.stderr.trimEnd().endsWith(` ${pkg}`), run.stderr);
+
+  fs.rmSync(path.join(indexer, "node_modules"), { recursive: true });
+  const manifest = path.join(indexer, "dist", "package.json");
+  fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace("+gosanja.1", ""));
+  const unpatched = spawnSync(path.join(pkg, "bin", "gosanja-adapter-typescript"), ["describe"], {
+    encoding: "utf8",
+    env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+  });
+  assert.equal(unpatched.status, 1, unpatched.stderr);
+  assert.equal(unpatched.stdout, "");
+  assert.match(unpatched.stderr, /unexpected dist\/package\.json; run node indexer\/pin\.ts apply/);
 });
 
 test("the launcher keeps the caller's Node options away from the adapter", (t) => {

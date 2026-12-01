@@ -14,6 +14,7 @@ import {
   SymbolRole,
   ToolInfoSchema,
 } from "@scip-code/scip";
+import { INDEXER_VERSION } from "../src/indexer.ts";
 import { readGraph } from "../src/project.ts";
 import { readStream } from "../src/scip.ts";
 import {
@@ -58,7 +59,7 @@ test("a project indexes with the pinned indexer, leaves its tree as it was and k
     contract: "0.7",
     layers: { base: { status: "ok" } },
     tools: [
-      { name: "scip-typescript", version: "0.6.2" },
+      { name: "scip-typescript", version: "0.6.2+gosanja.1" },
       { name: "typescript", version: "6.0.3" },
     ],
   });
@@ -515,7 +516,7 @@ function fabricated(
         : create(MetadataSchema, {
             toolInfo: create(ToolInfoSchema, {
               name: parts.tool ?? "scip-typescript",
-              version: parts.version ?? "0.6.2",
+              version: parts.version ?? INDEXER_VERSION,
             }),
           }),
   });

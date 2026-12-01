@@ -120,8 +120,8 @@ It runs the format check, clippy with `-D warnings`, the tests, the doctests and
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
 directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
-installs the lock offline with `npm ci --offline --ignore-scripts`, and runs `prettier
---check`, `tsc --noEmit` and the tests. Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
+installs the lock offline with `npm ci --offline --ignore-scripts`, checks and applies the
+pinned scip-typescript patches, and runs `prettier --check`, `tsc --noEmit` and the tests. Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
 GOWORK=off`, it checks that `go version` is Go 1.27.3, that `gofmt -l` prints nothing, and
 runs `go vet`, `go test -count=1 -v` and `go mod verify`. The only tests it may skip are the
 case-alias cases, which need a case-insensitive volume, and the tool-tag case on an

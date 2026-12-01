@@ -13,6 +13,7 @@ import {
   SymbolRole,
   ToolInfoSchema,
 } from "@scip-code/scip";
+import { INDEXER_VERSION } from "../src/indexer.ts";
 import { targetKey } from "../src/build.ts";
 import {
   index,
@@ -160,7 +161,7 @@ test("a document no project configures gets a target-unknown skip and keeps any 
   const stream = [
     create(IndexSchema, {
       metadata: create(MetadataSchema, {
-        toolInfo: create(ToolInfoSchema, { name: "scip-typescript", version: "0.6.2" }),
+        toolInfo: create(ToolInfoSchema, { name: "scip-typescript", version: INDEXER_VERSION }),
       }),
     }),
     create(IndexSchema, {
