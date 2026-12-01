@@ -74,6 +74,57 @@ test("a read-only jsconfig uses compiler include, exclude and alias resolution",
   }
 });
 
+for (const scope of ["jsconfig root", "mixed workspace"]) {
+  test(`a ${scope} observes JSX values and skips type-only tags`, (t) => {
+    const root = scratch(t);
+    const projects =
+      scope === "jsconfig root"
+        ? [{ dir: "", name: "site", config: "jsconfig.json" }]
+        : [
+            { dir: "packages/app/", name: "app", config: "jsconfig.json" },
+            { dir: "packages/lib/", name: "lib", config: "tsconfig.json" },
+          ];
+    if (scope === "mixed workspace") {
+      writeTree(root, { "pnpm-workspace.yaml": "packages: [packages/*]\n" });
+    }
+    const view = "export const View = () => <><Twin/><InterfaceOnly/><TypeAlias/></>;";
+    for (const { dir, name, config } of projects) {
+      writeTree(root, {
+        [`${dir}package.json`]: JSON.stringify({ name, version: "1.0.0" }),
+        [`${dir}${config}`]:
+          '{"compilerOptions":{"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"include":["src"]}',
+        [`${dir}src/components.ts`]: [
+          "export interface Twin { value: string }",
+          "export function Twin() { return null; }",
+          "export interface InterfaceOnly { value: string }",
+        ].join("\n"),
+        [`${dir}src/view.tsx`]: [
+          'import { Twin, InterfaceOnly } from "./components.js";',
+          'import type { Twin as TypeAlias } from "./components.js";',
+          view,
+        ].join("\n"),
+      });
+    }
+    const indexed = index(t, root, "base,syntax");
+    assert.equal(indexed.status, 0, indexed.stderr);
+    assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+    const column = view.indexOf("<Twin") + 1;
+    assert.deepEqual(
+      readJsonl(path.join(indexed.out, "syntax.jsonl")).filter((row) => row.row === "renders"),
+      projects.map(({ dir, name }) => ({
+        row: "renders",
+        file: `${dir}src/view.tsx`,
+        sites: [
+          {
+            range: [2, column, 2, column + "Twin".length],
+            symbol: `scip-typescript npm ${name} 1.0.0 src/\`components.ts\`/Twin().`,
+          },
+        ],
+      })),
+    );
+  });
+}
+
 test("jsconfig implies allowJs when compilerOptions is absent and respects explicit false", (t) => {
   const root = scratch(t);
   const files = {
