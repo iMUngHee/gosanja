@@ -68,6 +68,11 @@ selects the first configuration that applies:
    `jsconfig.json` is indexed in UTF-8 byte order by directory path, with `tsconfig.json`
    winning when both are present. Members with neither config and globs with no matches
    contribute no targets. A workspace with no configured members fails with `config-missing`.
+   A glob can match a directory link to a package inside the root. Exclusion globs apply to
+   each workspace path. For several paths to one package, the adapter uses the real directory
+   path if it is matched and included, or the first included alias in UTF-8 byte order.
+   Links back to the root, outside the root, or with an unresolvable target are skipped.
+   Use a literal link path as the glob prefix to search inside a linked container directory.
 
 Install the project's own dependencies before indexing it. Without them the compiler cannot
 resolve names into packages: a call on a value of a package's type has no reference in the

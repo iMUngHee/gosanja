@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse } from "yaml";
 import { compareBytes } from "./contract.ts";
-import { inside } from "./paths.ts";
+import { inside, relative } from "./paths.ts";
 
 /** The package directories selected by a root workspace manifest. */
 export interface Workspace {
@@ -64,12 +64,27 @@ function discover(root: string, manifest: string, patterns: unknown): Workspace 
       throw new Error(`${manifest}: invalid package glob ${JSON.stringify(pattern)}`);
     }
     if (negative) exclude.push(glob);
-    else include.push(`${glob}/package.json`);
+    else include.push(glob);
   }
-  const members = new Set<string>();
-  for (const entry of fs.globSync(include, { cwd: root, exclude, withFileTypes: true })) {
-    const member = entry.parentPath;
-    if (entry.isFile() && inside(root, member)) members.add(member);
+
+  // Match the directory itself so a wildcard can end at a symbolic link.
+  const candidates = fs
+    .globSync(include, { cwd: root, exclude, withFileTypes: true })
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort(compareBytes);
+  const members = new Map<string, string>();
+  for (const member of candidates) {
+    let real: string;
+    try {
+      real = fs.realpathSync(member);
+      if (relative(root, real) === undefined) continue;
+      const pkg = fs.lstatSync(path.join(real, "package.json"), { throwIfNoEntry: false });
+      if (!pkg?.isFile()) continue;
+    } catch {
+      continue;
+    }
+    if (!members.has(real) || real === member) members.set(real, member);
   }
-  return { manifest, members: [...members].sort(compareBytes) };
+  return { manifest, members: [...members.values()].sort(compareBytes) };
 }

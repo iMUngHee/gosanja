@@ -195,6 +195,62 @@ test("pnpm uses only the root when packages is omitted, and a recursive glob ski
   check(index(t, root, "base,build"), ["nested/pkg/a.ts"], ["nested/pkg/tsconfig.json"]);
 });
 
+test("pnpm discovers linked members once and applies exclusions to their workspace paths", (t) => {
+  const root = scratch(t);
+  writeTree(root, {
+    "physical/pkg/package.json": '{"name":"pkg"}',
+    "physical/pkg/tsconfig.json": '{"files":["item.ts"]}',
+    "physical/pkg/item.ts": "export const item = 1;\n",
+  });
+  fs.mkdirSync(path.join(root, "packages"));
+  for (const alias of ["z", "a"]) {
+    fs.symlinkSync("../physical/pkg", path.join(root, "packages", alias));
+  }
+  fs.symlinkSync("physical", path.join(root, "linked-container"));
+
+  for (const [globs, member] of [
+    ["packages/*", "packages/a"],
+    ["packages/**, '!packages/a'", "packages/z"],
+    ["packages/*, physical/*", "physical/pkg"],
+    ["linked-container/*", "linked-container/pkg"],
+  ] as const) {
+    writeTree(root, { "pnpm-workspace.yaml": `packages: [${globs}]\n` });
+    check(index(t, root, "base,build"), [`${member}/item.ts`], [`${member}/tsconfig.json`]);
+  }
+});
+
+test("workspace discovery skips dangling and cyclic links without hiding other packages", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "root");
+  writeTree(root, {
+    "package.json": '{"workspaces":["packages/**","packages/back","packages/outside"]}',
+    "ordinary-file": "",
+    "packages/ordinary/package.json": '{"name":"ordinary"}',
+    "packages/ordinary/tsconfig.json": '{"files":["item.ts"]}',
+    "packages/ordinary/item.ts": "export const item = 1;\n",
+  });
+  writeTree(dir, {
+    "outside/package.json": '{"name":"outside"}',
+    "outside/tsconfig.json": '{"files":["outside.ts"]}',
+    "outside/outside.ts": 'export const wrong = "outside";\n',
+  });
+  for (const [name, to] of [
+    ["a", "b"],
+    ["b", "a"],
+    ["back", ".."],
+    ["dangling", "missing"],
+    ["file", "../ordinary-file"],
+    ["outside", "../../outside"],
+  ] as const) {
+    fs.symlinkSync(to, path.join(root, "packages", name));
+  }
+  check(
+    index(t, root, "base,build"),
+    ["packages/ordinary/item.ts"],
+    ["packages/ordinary/tsconfig.json"],
+  );
+});
+
 test("a workspace manifest must be a file inside the root", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");
