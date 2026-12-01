@@ -389,9 +389,17 @@ node lies within its parent and follows its sibling, a callee lies within its ca
 breaks one is a defect of the adapter, and the syntax layer fails with `adapter-invariant`
 rather than have the engine discard it, so the base and build layers stand.
 
+A written module specifier with no resolution in the indexer's TypeScript program is an
+`unresolved-module` gap of the base layer. Its range covers the literal as written. This
+also works when only the base layer is requested or JavaScript is indexed with `checkJs`
+off. The adapter uses the resolution cache and the checker's ambient modules, so missing
+type declarations for a resolved package do not make it an unresolved module. Specifiers
+in generated Svelte code and implicit imports have no gap. If the observation cannot be
+read, the base layer reports `module-resolution-unavailable` and keeps the index.
+
 Limits that leave no gap:
 
-- **Module paths and unresolved import names.** The module string in a static import,
+- **Module paths and import names.** The module string in a static import,
   side-effect import, re-export, `require("m")` or dynamic `import("m")` remains a plain
   reference where indexed. Bare `export * from "m"` has no name token. A binding whose
   token has no global indexed reference (including some CommonJS assignments and aliases)

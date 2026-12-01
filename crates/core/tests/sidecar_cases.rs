@@ -117,6 +117,50 @@ fn run(facts: &[Value], observations: &[Value]) -> Snapshot {
         .unwrap();
     sidecar::build(output, &FsSource::new(&root).unwrap(), "fixture").unwrap()
 }
+
+#[test]
+fn unresolved_module_sites_use_admitted_source_and_the_adapters_position_units() {
+    use gosanja_schema::snapshot::GapRow;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("x"), SOURCE).unwrap();
+    fs::write(root.join("omitted"), SOURCE).unwrap();
+    let mut output = fixture(&root, dir.path(), "good");
+    let mut skipped = GapRow::new(GapKind::SkippedFile, "adapter:fake/base");
+    skipped.file = Some("omitted".into());
+    skipped.layer = Some(Layer::Base);
+    skipped.code = Some("not-indexed".into());
+    output.gaps.push(skipped);
+    output.unresolved_modules = vec![
+        Site::new("x", Range::new(1, 2, 1, 5)),
+        Site::new("x", Range::new(1, 1, 1, 5)),
+        Site::new("x", Range::new(1, 2, 1, 90)),
+        Site::new("omitted", Range::new(1, 2, 1, 5)),
+    ];
+    let snapshot = sidecar::build(output, &FsSource::new(&root).unwrap(), "fixture").unwrap();
+    let actual: Vec<_> = snapshot
+        .gaps
+        .iter()
+        .filter(|g| g.layer == Some(Layer::Base))
+        .map(|g| (g.gap, g.file.as_deref(), g.range, g.count))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (
+                GapKind::UnresolvedModule,
+                Some("x"),
+                Some(Range::new(1, 4, 1, 7)),
+                None
+            ),
+            (GapKind::PositionOutOfRange, Some("x"), None, Some(2)),
+            (GapKind::SkippedFile, Some("omitted"), None, None),
+        ],
+    );
+}
+
 fn owner() -> Value {
     json!({"file":"x","line":0,"name":"owner"})
 }

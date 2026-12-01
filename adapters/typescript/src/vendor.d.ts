@@ -14,6 +14,8 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
     ParsedCommandLine,
     SourceFile,
     ScriptTarget,
+    StringLiteralLike,
+    ResolvedModuleWithFailedLookupLocations,
     Symbol,
     TypeChecker,
     CreateSourceFileOptions,
@@ -40,6 +42,18 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
     );
     readonly checker: TypeChecker & {
       getTypeOnlyAliasDeclaration(symbol: Symbol): Declaration | undefined;
+    };
+    readonly config: ParsedCommandLine;
+    readonly options: { readonly cwd: string };
+    readonly indexedFiles: ReadonlySet<string>;
+    readonly program: {
+      getSourceFile(
+        fileName: string,
+      ): (SourceFile & { readonly imports: readonly StringLiteralLike[] }) | undefined;
+      getResolvedModuleFromModuleSpecifier(
+        specifier: StringLiteralLike,
+        sourceFile: SourceFile,
+      ): ResolvedModuleWithFailedLookupLocations | undefined;
     };
     index(): void;
   }

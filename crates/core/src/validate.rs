@@ -925,6 +925,7 @@ impl Checks {
         // One `skipped-file` row per distinct file and code of a layer; its copies need not be
         // neighbours, since unknown fields take part in the byte order.
         let mut skipped = BTreeMap::new();
+        let mut unresolved_modules = BTreeSet::new();
         for (line, g) in &snap.gaps {
             if g.gap == GapKind::SkippedFile {
                 let first = *skipped.entry((g.layer, &g.file, &g.code)).or_insert(*line);
@@ -949,6 +950,24 @@ impl Checks {
             }
             if let (Some(file), Some(range)) = (&g.file, g.range) {
                 self.position("gaps.jsonl", *line, lines, file, range);
+                if g.gap == GapKind::UnresolvedModule {
+                    if range.start() == range.end() {
+                        self.diag(
+                            "gaps.jsonl",
+                            *line,
+                            "empty-range",
+                            "an unresolved module site has an empty range".into(),
+                        );
+                    }
+                    if !unresolved_modules.insert((file, range)) {
+                        self.diag(
+                            "gaps.jsonl",
+                            *line,
+                            "duplicate-row",
+                            "the unresolved module site was already reported".into(),
+                        );
+                    }
+                }
             }
         }
     }

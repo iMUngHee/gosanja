@@ -14,3 +14,4 @@
 {"gap":"skipped-file","file":"src/Badge.svelte","layer":"base","code":"unsupported-document","src":"adapter:typescript/base"}
 {"gap":"symbol-collision","keys":["npm:ts-flow:src/`shapes.ts`/Shape#","npm:ts-flow:src/`shapes.ts`/Shape#~1","npm:ts-flow:src/`shapes.ts`/Shape#~2"],"src":"core:identity"}
 {"gap":"symbol-collision","keys":["npm:ts-flow:src/`shapes.ts`/tally().","npm:ts-flow:src/`shapes.ts`/tally().~1","npm:ts-flow:src/`shapes.ts`/tally().~2","npm:ts-flow:src/`shapes.ts`/tally().~3"],"src":"core:identity"}
+{"gap":"unresolved-module","file":"src/imports.test.ts","range":[13,18,13,36],"layer":"base","src":"adapter:typescript/base"}

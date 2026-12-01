@@ -23,7 +23,8 @@
         "unresolved-root",
         "unknown-file",
         "ambiguous-impl",
-        "layer-diagnostic"
+        "layer-diagnostic",
+        "unresolved-module"
       ]
     },
     "file": {
@@ -225,7 +226,7 @@
             ],
             "properties": {
               "src": {
-                "pattern": "^adapter:[a-z0-9-]+/(?:syntax|calls)$"
+                "pattern": "^adapter:[a-z0-9-]+/(?:base|syntax|calls)$"
               }
             }
           }
@@ -633,6 +634,23 @@
       }
     },
     {
+      "if": {"properties": {"gap": {"const": "unresolved-module"}}},
+      "then": {
+        "required": ["file", "range", "layer"],
+        "properties": {
+          "layer": {"const": "base"},
+          "src": {"pattern": "^adapter:[a-z0-9-]+/base$"},
+          "count": false,
+          "keys": false,
+          "anchor": false,
+          "code": false,
+          "detail": false,
+          "target": false,
+          "scope": false
+        }
+      }
+    },
+    {
       "if": {
         "properties": {
           "src": {
@@ -648,7 +666,9 @@
           "gap": {
             "enum": [
               "skipped-file",
-              "layer-diagnostic"
+              "layer-diagnostic",
+              "unresolved-module",
+              "position-out-of-range"
             ]
           },
           "layer": {

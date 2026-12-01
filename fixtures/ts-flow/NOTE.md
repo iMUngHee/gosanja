@@ -15,8 +15,8 @@ CommonJS JavaScript test and its dependency (`__tests__/imports.cjs`, `commonjs.
 Every position below was counted from the source text, not read from an index. Lines are
 zero-based physical lines. A range is `[line,start,end]` on one line; `u16` columns count
 UTF-16 code units, which is what the TypeScript parser and the indexer report, and `u8`
-columns count UTF-8 bytes, which is what a snapshot holds. The two differ only on
-`flow.ts` line 11.
+columns count UTF-8 bytes, which is what a snapshot holds. They differ after a
+multibyte character, for example on `flow.ts` line 11.
 
 ## Documents and configuration
 
@@ -33,6 +33,9 @@ Build targets are the two configs, keyed `tsconfig:tsconfig.json` and
 `tsconfig:packages/lib/tsconfig.json`, each of kind `project` and named by its path. The
 nine `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
 lists `tsconfig:packages/lib/tsconfig.json` alone.
+
+`src/imports.test.ts` imports the absent `./unavailable.js` on line 13. The base layer
+keeps the document and writes one `unresolved-module` gap at `[13,18,13,36]` in UTF-8.
 
 ## Import references
 

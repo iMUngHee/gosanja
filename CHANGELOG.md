@@ -6,6 +6,18 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Unresolved TypeScript and JavaScript modules
+
+An unresolved written module specifier is recorded as an `unresolved-module` gap, with
+the literal's source range. The TypeScript adapter reads the pinned indexer's existing
+resolution results; the base layer can still succeed. Adapter contract 0.7 accepts
+optional `unresolved_modules` sites and snapshot 0.8 includes the new gap kind. Diff 0.7
+counts the kind on each side. Snapshot readers can use the gap's `file` and `range` to
+locate the literal. Adapter authors can omit the field or supply distinct sites in files
+admitted by their base index. Rust callers can set `AdapterResult::unresolved_modules`
+to `None` when they have no sites and account for `GapKind::UnresolvedModule` in exhaustive
+matches.
+
 ### Patched TypeScript indexer
 
 The TypeScript adapter records `scip-typescript 0.6.2+gosanja.1` in its SCIP metadata and

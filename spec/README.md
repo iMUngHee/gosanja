@@ -53,15 +53,18 @@ The current versions were classified this way:
 
 - **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range, a `call`
   can carry that range as its local `target`, and `syntax.jsonl` accepts tagged identity and
-  render rows with exact value symbols (minor). The engine requires a 0.7 manifest and result.
+  render rows with exact value symbols. The result can carry unresolved module sites (minor).
+  The engine requires a 0.7 manifest and result.
 - **Snapshot schema 0.8.** A `closure` node can carry its binding's `name` range, a `call`
   in the same outline can record it as its local `target`, and a definition can carry
-  `name_src` and `key_stability`. References can carry the `render` role (minor). An adapter
+  `name_src` and `key_stability`. References can carry the `render` role, and gaps can be
+  `unresolved-module` (minor). An adapter
   may now supply the entity's `name`,
   which used to be the unescaped last descriptor of its symbol. This changes the field's
   meaning under major 0. A 0.8 reader requires a 0.8 snapshot.
 - **Diff schema 0.7.** A side's `schema` is 0.8, added and removed entities can carry
-  `key_stability`, and reference changes can carry `render` (minor). It reads snapshot 0.8
+  `key_stability`, reference changes can carry `render`, and the sides can count
+  `unresolved-module` gaps (minor). It reads snapshot 0.8
   inputs only, so a 0.7 reader refuses a 0.6 diff.
 
 Previous changes:

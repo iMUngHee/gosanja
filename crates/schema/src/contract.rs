@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::position::{PositionEncoding, Range};
+use crate::position::{PositionEncoding, Range, Site};
 use crate::snapshot::{
     BuildContext, FileTest, KeyStability, Mechanism, OutlineNode, Resolution, TargetRoot, Tool,
 };
@@ -166,6 +166,9 @@ pub struct AdapterResult {
     /// Tools that were run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<Tool>>,
+    /// Written module specifiers the base layer's resolver could not resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_modules: Option<Vec<Site>>,
 }
 
 /// Outcome of one layer.

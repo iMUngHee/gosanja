@@ -17,7 +17,8 @@
       }
     },
     "builds": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/build"}},
-    "tools": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/tool"}}
+    "tools": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/tool"}},
+    "unresolved_modules": {"$ref": "relation.schema.json#/$defs/sites"}
   },
   "required": ["contract", "layers"],
   "$defs": {

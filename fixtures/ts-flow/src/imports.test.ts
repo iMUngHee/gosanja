@@ -10,3 +10,5 @@ import "./shapes.js";
 export const samples: [Plain, Shape, number] = [makePlain(), new Gauge(1), ticks];
 export const current = shapes.counter;
 export const loadShapes = () => import("./shapes.js");
+
+import /* 🦀 */ "./unavailable.js";

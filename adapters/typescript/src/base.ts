@@ -8,7 +8,15 @@ import * as path from "node:path";
 import { type Document, type SymbolInformation, SymbolRole } from "@scip-code/scip";
 import { Packages } from "@sourcegraph/scip-typescript/dist/src/Packages.js";
 import ts from "typescript";
-import { type Entry, failed, ok, type Skipped, type Tool } from "./contract.ts";
+import {
+  compareBytes,
+  type Entry,
+  failed,
+  ok,
+  type Site,
+  type Skipped,
+  type Tool,
+} from "./contract.ts";
 import { childEnvironment } from "./env.ts";
 import { INDEXER_VERSION } from "./indexer.ts";
 import { hasControl, inside, wellFormed } from "./paths.ts";
@@ -50,6 +58,7 @@ export interface BaseOutcome {
   documents: Admitted[];
   projects: Project[];
   renderValues?: RenderValues;
+  unresolvedModules?: Site[];
 }
 
 const failure = (code: string, tools: Tool[] = []): BaseOutcome => ({
@@ -77,11 +86,14 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     graph.projects.some((project) => path.basename(project.config) === "jsconfig.json");
   try {
     const renderOutput = path.join(work, "render-values.json");
+    const moduleOutput = path.join(work, "unresolved-modules.json");
     const env = childEnvironment(work);
-    const nodeArgs = input.collectRenderValues
-      ? ["--import", new URL("./syntax/render-observer.ts", import.meta.url).href]
-      : [];
-    if (input.collectRenderValues) env.GOSANJA_RENDER_VALUES = renderOutput;
+    const nodeArgs = ["--import", new URL("./module-observer.ts", import.meta.url).href];
+    env.GOSANJA_UNRESOLVED_MODULES = moduleOutput;
+    if (input.collectRenderValues) {
+      nodeArgs.push("--import", new URL("./syntax/render-observer.ts", import.meta.url).href);
+      env.GOSANJA_RENDER_VALUES = renderOutput;
+    }
     const indexerArgs = javascript
       ? [
           path.join(import.meta.dirname, "index-jsconfig.ts"),
@@ -152,6 +164,31 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       stream.fields.flatMap((field) => (field.document ? [field.document.relativePath] : [])),
     );
     const skipped = [...admission.skipped, ...omissions(root, graph.projects, emitted)];
+    const diagnostics = [...graph.diagnostics];
+    let unresolvedModules: Site[] = [];
+    try {
+      // The pinned indexer child writes these sites before the work directory is removed.
+      const reported: Site[] = JSON.parse(fs.readFileSync(moduleOutput, "utf8"));
+      const admitted = new Set(admission.kept.map(({ rel }) => rel));
+      unresolvedModules = reported
+        .filter(([file]) => admitted.has(file))
+        .sort(
+          (
+            [file, line, col, endLine, endCol],
+            [otherFile, otherLine, otherCol, otherEndLine, otherEndCol],
+          ) =>
+            compareBytes(file, otherFile) ||
+            line - otherLine ||
+            col - otherCol ||
+            endLine - otherEndLine ||
+            endCol - otherEndCol,
+        );
+    } catch (error) {
+      log(
+        `gosanja-adapter-typescript: unresolved module sites could not be read: ${String(error)}`,
+      );
+      diagnostics.push("module-resolution-unavailable");
+    }
     let renderValues: RenderValues | undefined;
     if (input.collectRenderValues) {
       try {
@@ -162,11 +199,12 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       }
     }
     return {
-      entry: ok(skipped, graph.diagnostics),
+      entry: ok(skipped, diagnostics),
       tools,
       documents: admission.kept,
       projects: graph.projects,
       ...(renderValues === undefined ? {} : { renderValues }),
+      ...(unresolvedModules.length === 0 ? {} : { unresolvedModules }),
     };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

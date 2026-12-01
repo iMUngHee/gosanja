@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { TestContext } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { run } from "../../src/main.ts";
+import type { Site } from "../../src/contract.ts";
 
 export const PACKAGE = path.resolve(import.meta.dirname, "../..");
 export const REPO = path.resolve(PACKAGE, "../..");
@@ -119,6 +120,7 @@ export interface AdapterResult {
     { status: string; diagnostics?: { code: string }[]; skipped?: { file: string; code: string }[] }
   >;
   tools?: { name: string; version: string }[];
+  unresolved_modules?: Site[];
 }
 
 export function readJson(file: string): unknown {

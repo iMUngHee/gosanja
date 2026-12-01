@@ -71,6 +71,35 @@ test("the engine chooses the adapter by tsconfig.json and publishes a snapshot t
   assert.equal(call?.src, "adapter:typescript/syntax");
 });
 
+test("a base-only snapshot locates an unresolved module in UTF-8 source bytes", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
+    "tsconfig.json": '{"include":["src"]}',
+    "src/index.ts": 'import /* 🦀 */ "unavailable";\nexport const available = 1;\n',
+  });
+  const out = path.join(dir, "out");
+  const adapters = installed(t);
+  const indexed = runEngine(
+    t,
+    ["index", "--root", root, "--out", out, "--layers", "base"],
+    adapters,
+  );
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+  assert.deepEqual(readJsonl(path.join(out, "gaps.jsonl")), [
+    {
+      gap: "unresolved-module",
+      file: "src/index.ts",
+      range: [0, 18, 0, 31],
+      layer: "base",
+      src: "adapter:typescript/base",
+    },
+  ]);
+});
+
 test("numbered properties keep their graph identity and flag unpaired diff rows", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");

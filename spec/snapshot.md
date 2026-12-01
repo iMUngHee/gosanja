@@ -524,7 +524,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `undecodable-document` | a document's position encoding is unspecified | `file` |
 | `document-outside-root` | a document's path is absolute or resolves outside the root; the file is never opened | `file` when the index gave a valid relative path that escapes through a link; otherwise one row for all such documents with `count` |
 | `source-unavailable` | a document's file is missing or unreadable | `file` |
-| `position-out-of-range` | positions fall outside their line or inside a multi-byte character, or a call site names a file that cannot be read inside the root; the occurrences, or the side-car rows that hold them, are dropped | `file`, `count`, and `layer` for a side-car |
+| `position-out-of-range` | positions fall outside their line or inside a multi-byte character, or a call site names a file that cannot be read inside the root; the facts are dropped | `file`, `count`, and `layer` for an adapter-supplied position |
 | `unattributed-references` | references in a file lie in no body | `file`, `count` |
 | `overlapping-bodies` | bodies of different entities overlap without nesting; none of them owns references; one row for each distinct set of entities in a file | `file`, `keys`: the entities whose bodies share one extent, two or more, or the two entities of a pair whose extents differ |
 | `missing-layer` | the adapter does not offer an optional layer that was requested | `layer`, and `scope` when the layer is `build` |
@@ -539,12 +539,13 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `unknown-file` | build facts, a build skip or syntax token facts named a file omitted from the base index | `layer`, `file`; one row per file and layer |
 | `ambiguous-impl` | impl member sites disagreed on the virtual source or a header kind had conflicting target evidence | `layer: "syntax"`, `file`, nonempty `range` of the block |
 | `layer-diagnostic` | an adapter reported a diagnostic about a layer whose state is `present` | `layer`, `scope`, `code`; one row per distinct code of a layer in a scope |
+| `unresolved-module` | the base layer's resolver could not resolve a written module specifier | `file`, nonempty `range` of the literal, `layer: "base"`; one row per site |
 
 The `src` of a gap names what the gap is about:
 
 | `src` | Gaps |
 | --- | --- |
-| `adapter:<name>/<layer>` | `missing-layer`, `failed-layer`, `unanchored`, `open-call`, `opaque-region`, `skipped-file`, `unknown-build-context`, `unknown-value`, `unresolved-root`, `unknown-file`, `ambiguous-impl`, `layer-diagnostic`, and `position-out-of-range` for a side-car row |
+| `adapter:<name>/<layer>` | `missing-layer`, `failed-layer`, `unanchored`, `open-call`, `opaque-region`, `skipped-file`, `unknown-build-context`, `unknown-value`, `unresolved-root`, `unknown-file`, `ambiguous-impl`, `layer-diagnostic`, `unresolved-module`, and `position-out-of-range` for an adapter-supplied position |
 | `scip:<tool>` | `undecodable-document`, `document-outside-root`, `source-unavailable`, and `position-out-of-range` for an occurrence |
 | `core:identity` | `symbol-collision` |
 | `core:reference-in-body` | `unattributed-references`, `overlapping-bodies` |
@@ -580,8 +581,10 @@ the one scope entry its `scope` names; that entry has an `adapter` whose `name` 
 `src`, and its state for the row's `layer` is `present`. The layer named in `src` is the
 field `layer`, and it may be `base`.
 
-These two are the only rows whose provenance names the base layer of an adapter. Every other
-`adapter:` provenance names `syntax`, `calls` or `build`.
+An `unresolved-module` gap points into a file in `files.jsonl`. The range locates the
+specifier in the source and holds no module text. The engine discards sites for files
+omitted from the base index. `skipped-file`, `layer-diagnostic`, `unresolved-module` and
+`position-out-of-range` may name an adapter's base layer.
 
 ## Build facts in a valid snapshot
 

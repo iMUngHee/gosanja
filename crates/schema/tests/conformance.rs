@@ -874,6 +874,7 @@ fn every_adapter_file_type_passes_its_schema() {
             name: "rust-analyzer".into(),
             version: "1.99.1".into(),
         }]),
+        unresolved_modules: Some(vec![Site::new("src/generated.rs", Range::new(1, 8, 1, 12))]),
     };
     schemas.assert_valid("adapter-result", &to_value(&result));
     schemas.assert_valid("adapter-result", &json!({"contract": "0.3", "layers": {}}));

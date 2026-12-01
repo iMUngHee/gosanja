@@ -128,6 +128,16 @@ Options may come in any order.
 | `layers` | object | one entry for each layer the run was asked for, and none for another |
 | `builds` | array, optional | the build contexts actually used; reported only when the run was asked for `calls` |
 | `tools` | array of `{name, version}`, optional | tools that were run |
+| `unresolved_modules` | array of sites, optional | written module specifiers the base layer's resolver could not resolve |
+
+An `unresolved_modules` site is `[file, startLine, startCol, endLine, endCol]` in the
+adapter's coordinates. It covers the literal as written, including its delimiters. Each
+site has a nonempty range and occurs once. The engine uses the sites when the base layer
+succeeds, including in a base-only run. It discards sites for files omitted from the base
+index. For each admitted file it converts the positions against the source, counts the sites
+with unconvertible positions in the file's base `position-out-of-range` gap, and writes an
+`unresolved-module` gap for each remaining site. The base layer can succeed with unresolved
+modules.
 
 A layer entry:
 

@@ -131,6 +131,7 @@ pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
         layers: entries,
         tools: (!tools.is_empty()).then_some(tools),
         builds,
+        unresolved_modules: None,
     };
     serde_json::to_writer(File::create(out.join(RESULT_FILE))?, &result)?;
     Ok(())

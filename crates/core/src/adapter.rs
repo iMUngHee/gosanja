@@ -14,6 +14,7 @@ use gosanja_schema::{
         IdentityFact, ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus,
         RESULT_FILE, RenderFact, SkippedFile, SyntaxFact, SyntaxLine, TestRow,
     },
+    position::Site,
     snapshot::{BuildContext, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
 };
 use jsonschema::Validator;
@@ -45,6 +46,8 @@ pub struct AdapterOutput {
     pub build_skipped: Vec<SkippedFile>,
     /// Symbols the base layer states are declared at several sites (`merged`).
     pub merged: Vec<String>,
+    /// The base layer's unresolved module sites, in the adapter's coordinates.
+    pub unresolved_modules: Vec<Site>,
     pub gaps: Vec<GapRow>,
     _directory: TempDir,
 }
@@ -114,6 +117,16 @@ fn read_result(directory: &Path, contract: &str, passed: &[&str]) -> io::Result<
         object.remove("builds");
     }
     let result: AdapterResult = parse(validator(Schema::AdapterResult), value)?;
+    if result
+        .unresolved_modules
+        .iter()
+        .flatten()
+        .any(|site| site.range().start() >= site.range().end())
+    {
+        return Err(io::Error::other(
+            "empty or reversed unresolved module range",
+        ));
+    }
     if let Some(merged) = result.layers.get("base").and_then(|b| b.merged.as_deref()) {
         check_merged(merged)?;
     }
@@ -667,6 +680,7 @@ impl Described {
             build: optional.build,
             build_skipped: optional.build_skipped,
             merged,
+            unresolved_modules: result.unresolved_modules.unwrap_or_default(),
             gaps,
             _directory: dir,
         })
@@ -678,6 +692,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn unresolved_module_sites_must_be_distinct_nonempty_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(RESULT_FILE);
+        let valid = json!(["a.ts", 1, 3, 1, 8]);
+        for (sites, accepted) in [
+            (json!([valid]), true),
+            (json!([valid, valid]), false),
+            (json!([["a.ts", 1, 3, 1, 3]]), false),
+            (json!([["a.ts", 1, 3, 1, 1]]), false),
+            (json!([["../a.ts", 1, 3, 1, 8]]), false),
+        ] {
+            let result = json!({
+                "contract": "0.7", "layers": {"base": {"status":"ok"}},
+                "unresolved_modules": sites
+            });
+            fs::write(&file, result.to_string()).unwrap();
+            assert_eq!(
+                read_result(dir.path(), "0.7", &["base"]).is_ok(),
+                accepted,
+                "{result}"
+            );
+        }
+    }
 
     #[test]
     fn newer_minor_reports_a_count_only_for_a_retained_layer() {

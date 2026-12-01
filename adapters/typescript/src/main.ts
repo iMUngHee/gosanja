@@ -183,5 +183,6 @@ function index(args: string[], deps: Dependencies): void {
     }
   }
   if (base.tools.length > 0) result.tools = base.tools;
+  if (base.unresolvedModules !== undefined) result.unresolved_modules = base.unresolvedModules;
   fs.writeFileSync(path.join(out, "result.json"), `${JSON.stringify(result)}\n`);
 }

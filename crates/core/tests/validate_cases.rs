@@ -361,6 +361,27 @@ fn a_gap_must_name_listed_files_and_existing_rows() {
 }
 
 #[test]
+fn unresolved_module_gaps_name_nonempty_unique_sites() {
+    let rows = |rows: &[&str]| {
+        with(
+            appended(golden(), "gaps.jsonl", rows),
+            "manifest.json",
+            |t| t.replace(r#""gaps":0"#, &format!(r#""gaps":{}"#, rows.len())),
+        )
+    };
+    let valid = r#"{"gap":"unresolved-module","file":"src/lib.rs","range":[0,0,0,1],"layer":"base","src":"adapter:x/base"}"#;
+    assert_eq!(check_with_root(&rows(&[valid])), []);
+    assert_eq!(
+        check(&rows(&[valid, valid])),
+        [("gaps.jsonl", "duplicate-row")]
+    );
+    let empty = valid.replace("[0,0,0,1]", "[0,0,0,0]");
+    assert_eq!(check(&rows(&[&empty])), [("gaps.jsonl", "empty-range")]);
+    let wrong_layer = valid.replace("\"base\"", "\"syntax\"");
+    assert!(check(&rows(&[&wrong_layer])).contains(&("gaps.jsonl", "schema")));
+}
+
+#[test]
 fn a_skipped_file_gap_names_a_file_that_need_not_be_listed() {
     let gaps = |rows: &[&str]| {
         let files = appended(golden(), "gaps.jsonl", rows);

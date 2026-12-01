@@ -40,10 +40,19 @@ export interface Tool {
   version: string;
 }
 
+export type Site = [
+  file: string,
+  startLine: number,
+  startCol: number,
+  endLine: number,
+  endCol: number,
+];
+
 export interface Result {
   contract: string;
   layers: Partial<Record<LayerName, Entry>>;
   tools?: Tool[];
+  unresolved_modules?: Site[];
 }
 
 /** A successful entry with its diagnostics and skips, each sorted and once. */

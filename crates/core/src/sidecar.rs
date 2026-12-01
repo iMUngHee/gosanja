@@ -602,6 +602,7 @@ pub fn build(
         build,
         build_skipped,
         merged,
+        unresolved_modules,
         mut gaps,
         ..
     } = output;
@@ -613,6 +614,11 @@ pub fn build(
         .chain(imports.iter().map(|fact| fact.file.as_str()))
         .chain(renders.iter().map(|fact| fact.file.as_str()))
         .chain(impls.iter().map(|fact| fact.file.as_str()))
+        .chain(
+            unresolved_modules
+                .iter()
+                .map(gosanja_schema::position::Site::file),
+        )
         .collect();
     let root_files: Vec<String> = build
         .iter()
@@ -643,6 +649,29 @@ pub fn build(
         crate::graph::build_with_tokens(&mut index, &reader, project_name, &merged, |snapshot| {
             let mut tokens = Tokens::default();
             reader.with_columns(manifest.position_encoding, |column| {
+                if !unresolved_modules.is_empty() {
+                    let src = format!("adapter:{}/base", manifest.name);
+                    let mut bad = BTreeMap::new();
+                    for site in &unresolved_modules {
+                        if snapshot
+                            .files
+                            .binary_search_by(|row| row.path.as_str().cmp(site.file()))
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        if let Some(range) = convert(site.range(), site.file(), column) {
+                            let mut gap = GapRow::new(GapKind::UnresolvedModule, &src);
+                            gap.file = Some(site.file().into());
+                            gap.range = Some(range);
+                            gap.layer = Some(Layer::Base);
+                            snapshot.gaps.push(gap);
+                        } else {
+                            *bad.entry(site.file().to_owned()).or_default() += 1;
+                        }
+                    }
+                    snapshot.gaps.extend(position_gaps(bad, Layer::Base, &src));
+                }
                 let applied = apply_syntax_facts(
                     &mut snapshot.entities,
                     &syntax,

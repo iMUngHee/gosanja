@@ -659,6 +659,8 @@ pub enum GapKind {
     /// An adapter reported a diagnostic about a layer that it completed; the code may name
     /// facts that are absent or be a warning under which nothing is missing.
     LayerDiagnostic,
+    /// The base layer could not resolve a written module specifier.
+    UnresolvedModule,
     /// A value from a newer minor.
     #[serde(other)]
     Unrecognised,

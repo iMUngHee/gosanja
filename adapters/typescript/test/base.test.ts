@@ -48,6 +48,64 @@ function project(
 
 const base = (indexed: ReturnType<typeof index>) => indexed.result.layers.base!;
 
+test("only written unresolved module specifiers are reported, also in a base-only run", (t) => {
+  const source = [
+    'import type { Named } from "ambient";',
+    'import type { Named as Missing } from "missing-type";',
+    'import "@app/config";',
+    'import "./component.svelte";',
+    'import "conditional";',
+    'import "untyped";',
+    'export * from "missing-export";',
+    'export const load = () => import("missing-dynamic");',
+  ].join("\n");
+  const commonjs = [
+    'require("conditional");',
+    'require("missing-require");',
+    'function custom(require) { require("local-call"); }',
+  ].join("\n");
+  const root = project(t, {
+    "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { module: "NodeNext", allowJs: true, paths: { "@app/*": ["./src/*.ts"] } },
+      include: ["src"],
+    }),
+    "src/index.ts": source,
+    "src/required.cjs": commonjs,
+    "src/config.ts": "export const config = 1;",
+    "src/ambient.d.ts": [
+      'declare module "ambient" { export type Named = number; }',
+      'declare module "*.svelte" { const component: unknown; export default component; }',
+    ].join("\n"),
+    "node_modules/conditional/package.json":
+      '{"name":"conditional","version":"1.0.0","exports":{".":{"import":"./imported.d.mts","require":"./required.d.cts"}}}',
+    "node_modules/conditional/imported.d.mts": "export declare const which: number;",
+    "node_modules/conditional/required.d.cts": "export declare const which: number;",
+    "node_modules/untyped/package.json": '{"name":"untyped","version":"1.0.0","main":"index.js"}',
+    "node_modules/untyped/index.js": "module.exports = {};",
+  });
+  const indexed = index(t, root, "base");
+  assert.equal(indexed.status, 0, indexed.stderr);
+  assert.deepEqual(base(indexed), { status: "ok" });
+  assert.deepEqual(schemaErrors("adapter-result.schema.json", indexed.result), []);
+  const sources = new Map([
+    ["src/index.ts", source],
+    ["src/required.cjs", commonjs],
+  ]);
+  assert.deepEqual(
+    indexed.result.unresolved_modules?.map(([file, line, from, endLine, to]) => {
+      assert.equal(line, endLine);
+      return [file, line, sources.get(file)!.split("\n")[line]!.slice(from, to)];
+    }),
+    [
+      ["src/index.ts", 1, '"missing-type"'],
+      ["src/index.ts", 6, '"missing-export"'],
+      ["src/index.ts", 7, '"missing-dynamic"'],
+      ["src/required.cjs", 1, '"missing-require"'],
+    ],
+  );
+});
+
 test("a project indexes with the pinned indexer, leaves its tree as it was and keeps only the protocol files", (t) => {
   const root = path.join(scratch(t), "ts-basic");
   copyFixture("ts-basic", root);
@@ -121,6 +179,7 @@ test("the indexer runs in the root with an environment of the adapter's own unde
       XDG_DATA_HOME: path.join(work, "data"),
       XDG_STATE_HOME: path.join(work, "state"),
       XDG_RUNTIME_DIR: path.join(work, "runtime"),
+      GOSANJA_UNRESOLVED_MODULES: path.join(work, "unresolved-modules.json"),
       ...(layers === "base,syntax"
         ? { GOSANJA_RENDER_VALUES: path.join(work, "render-values.json") }
         : {}),
@@ -129,7 +188,7 @@ test("the indexer runs in the root with an environment of the adapter's own unde
   }
 });
 
-test("an unreadable render observation file fails syntax and preserves base", (t) => {
+test("unreadable observations preserve base and report the lost evidence", (t) => {
   const root = path.join(scratch(t), "ts-basic");
   copyFixture("ts-basic", root);
   const indexer = path.join(scratch(t), "broken-observer.mjs");
@@ -139,11 +198,15 @@ test("an unreadable render observation file fails syntax and preserves base", (t
     `
     import * as fs from "node:fs";
     fs.copyFileSync(${JSON.stringify(given)}, process.argv.at(-1));
-    process.on("exit", () => fs.writeFileSync(process.env.GOSANJA_RENDER_VALUES, "broken"));
+    process.on("exit", () => {
+      fs.writeFileSync(process.env.GOSANJA_RENDER_VALUES, "broken");
+      fs.writeFileSync(process.env.GOSANJA_UNRESOLVED_MODULES, "broken");
+    });
   `,
   );
   const indexed = index(t, root, "base,syntax", indexer);
   assert.equal(base(indexed).status, "ok", indexed.stderr);
+  assert.deepEqual(base(indexed).diagnostics, [{ code: "module-resolution-unavailable" }]);
   assert.throws(() => fs.readFileSync(path.join(indexed.out, "syntax.jsonl")), { code: "ENOENT" });
   assert.deepEqual(indexed.result.layers.syntax, {
     status: "failed",
