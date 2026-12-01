@@ -1,0 +1,11 @@
+--- a/dist/src/TypeScriptInternal.js
++++ b/dist/src/TypeScriptInternal.js
+@@ -11,6 +11,8 @@
+         case ts.SyntaxKind.ImportSpecifier: {
+             return node.parent.kind === ts.SyntaxKind.NamedImports;
+         }
++        case ts.SyntaxKind.ExportSpecifier:
++            return !node.isTypeOnly && !node.parent.parent.isTypeOnly;
+         case ts.SyntaxKind.BindingElement:
+         case ts.SyntaxKind.VariableDeclaration: {
+             // TODO: How do we test this code path?

@@ -113,3 +113,32 @@ export const View = () => <><Group.Item /><Group.Branch /><Group.Conditional /><
     { range: [5, 136, 5, 140], symbol: class_ + "Collision#Item." },
   ]);
 });
+
+test("a namespace re-export and the equivalent named import refer to one value", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    "node_modules/probe-ui/package.json":
+      '{"name":"probe-ui","version":"2.0.0","types":"index.d.ts"}',
+    "node_modules/probe-ui/index.d.ts":
+      'export { Trigger } from "./value";\nexport type { Trigger as TypeTrigger } from "./value";\n',
+    "node_modules/probe-ui/value.d.ts": "export declare function Trigger(): null;\n",
+    [file]: `import * as Ui from "probe-ui";
+import { Trigger } from "probe-ui";
+export const View = () => <><Ui.Trigger /><Trigger /><Ui.TypeTrigger /></>;
+export const invoke = () => Ui.Trigger();
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const symbol = "scip-typescript npm probe-ui 2.0.0 `value.d.ts`/Trigger().";
+  assert.deepEqual(renders(run.out, file), [
+    { range: [2, 32, 2, 39], symbol },
+    { range: [2, 43, 2, 50], symbol },
+  ]);
+  assert.ok(
+    occurrences(run.out, file).some(
+      (occurrence) => occurrence.symbol === symbol && occurrence.range[0] === 3,
+    ),
+    "the ordinary value reference uses the same target",
+  );
+});
