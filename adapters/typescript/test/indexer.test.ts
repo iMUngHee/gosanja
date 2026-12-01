@@ -303,3 +303,43 @@ export const View = () => <>
     { range: [4, 13, 4, 17], symbol: prefix + "List." },
   ]);
 });
+
+test("parenthesized intersection properties and single methods have global value references", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    [file]: `type Operand = (() => null) & (({ Input: () => null }));
+declare const Whole: (((() => null) & { Input: () => null }));
+type Method = ((() => null) & ({ Input(): null }));
+type Mixed = (() => null) & ({ Input(): null }) & ({ Input: () => null });
+type Overloaded = (() => null) & ({ Input(): null; Input(label: string): null });
+declare const Operand: Operand, Method: Method, Mixed: Mixed, Overloaded: Overloaded;
+export const View = () => <>
+  <Operand.Input />
+  <Whole.Input />
+  <Method.Input />
+  <Mixed.Input />
+  <Overloaded.Input />
+</>;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/`view.tsx`/";
+  const uses = occurrences(run.out, file);
+  for (const [line, col, end] of [
+    [10, 9, 14],
+    [11, 14, 19],
+  ]) {
+    const references = uses.filter(
+      ({ range }) =>
+        range.length === 3 && range[0] === line && range[1] === col && range[2] === end,
+    );
+    assert.equal(references.length, 2);
+    assert.ok(references.every(({ symbol }) => symbol.startsWith("local ")));
+  }
+  assert.deepEqual(renders(run.out, file), [
+    { range: [7, 11, 7, 16], symbol: prefix + "Operand#Input." },
+    { range: [8, 9, 8, 14], symbol: prefix + "Whole.Input." },
+    { range: [9, 10, 9, 15], symbol: prefix + "Method#Input()." },
+  ]);
+});

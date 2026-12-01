@@ -1,13 +1,16 @@
 --- a/dist/src/FileIndexer.js
 +++ b/dist/src/FileIndexer.js
-@@ -218,6 +218,41 @@
+@@ -218,6 +218,44 @@
                          [node.parent]
                      : sym?.declarations || [];
          }
 +        // A call uses the function declaration of a merged function and namespace.
 +        if (!isDefinitionNode && ts.isIdentifier(node) &&
 +            declarations.some(ts.isModuleDeclaration) &&
-+            declarations.every(declaration => ts.isFunctionDeclaration(declaration) || ts.isModuleDeclaration(declaration))) {
++            declarations.every(declaration => ts.isFunctionDeclaration(declaration) ||
++                ts.isModuleDeclaration(declaration) ||
++                ts.isInterfaceDeclaration(declaration) ||
++                ts.isTypeAliasDeclaration(declaration))) {
 +            const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
 +                ? node.parent
 +                : node;

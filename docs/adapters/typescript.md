@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.4`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.5`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -235,12 +235,13 @@ Other readings of the index:
   each is a member of a collision group with its own extent, and a call to one is a call to
   the group. A function and a namespace of one name have separate symbols. At a direct
   call or tag with a bare or dotted name, the index records the function when the TypeScript
-  checker resolves a signature to its declaration. Other references to the merged name
-  can refer to both symbols.
-- **Intersection members.** A property declared in an inline type literal of a named
-  variable or type alias's intersection has a symbol when the checker locates one
-  declaration and its owner has a global symbol. The index retains local occurrences
-  for an ambiguous intersection member.
+  checker resolves a signature to its declaration, even when an interface or a type alias
+  shares the name. Other references to the merged name can refer to multiple symbols.
+- **Intersection members.** A property or method declared in an inline type literal of a
+  named variable or type alias's intersection has a symbol when the checker locates one
+  declaration and its owner has a global symbol. Parentheses around the type literal or
+  around the intersection are transparent. The index retains local occurrences for an
+  ambiguous intersection member.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
   the methods of an object literal, are `local` symbols, which the engine drops; a call of one
   of a named closure may be recorded inside its outline. A parameter has a global symbol

@@ -190,7 +190,7 @@ for (const [route, references] of [
   });
 }
 
-test("calls use the function of a function-namespace merge", (t) => {
+test("calls use the function of a function-namespace merge with type declarations", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "project");
   const file = "src/consumer.ts";
@@ -206,6 +206,8 @@ export function Point(value: number | string) { return value; }
 export namespace Point { export const origin = 0; }
 export function Tag(parts: TemplateStringsArray) { return parts[0]; }
 export namespace Tag { export const marker = 1; }
+export interface Point { pointType: number; }
+export type Tag = { marker: number };
 `,
     [file]: `import { Point } from "./definitions";
 import * as values from "./definitions";
