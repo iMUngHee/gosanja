@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::position::{PositionEncoding, Range};
 use crate::snapshot::{
-    BuildContext, FileTest, Mechanism, OutlineNode, Resolution, TargetRoot, Tool,
+    BuildContext, FileTest, KeyStability, Mechanism, OutlineNode, Resolution, TargetRoot, Tool,
 };
 
 /// Adapter contract version this crate reads and writes.
@@ -278,6 +278,21 @@ pub struct TestRow {
     pub test: ItemTest,
 }
 
+/// Source name or key stability attached to an exact definition anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityFact {
+    /// Always `identity`.
+    pub row: String,
+    /// The definition the evidence is about.
+    pub anchor: Anchor,
+    /// The name the source declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Evidence about the stability of the definition's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_stability: Option<KeyStability>,
+}
+
 /// Written import tokens in one source file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportFact {
@@ -315,6 +330,8 @@ pub enum SyntaxLine {
     Fact(SyntaxFact),
     /// Test evidence about a definition.
     Test(TestRow),
+    /// Identity evidence about a definition.
+    Identity(IdentityFact),
     /// Import token candidates in one file.
     Imports(ImportFact),
     /// Header and member token candidates in one impl block.
@@ -326,6 +343,7 @@ impl Serialize for SyntaxLine {
         match self {
             Self::Fact(fact) => fact.serialize(serializer),
             Self::Test(test) => test.serialize(serializer),
+            Self::Identity(fact) => fact.serialize(serializer),
             Self::Imports(imports) => imports.serialize(serializer),
             Self::Impl(block) => block.serialize(serializer),
         }
@@ -336,6 +354,7 @@ impl<'de> Deserialize<'de> for SyntaxLine {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
         match value.get("row").and_then(serde_json::Value::as_str) {
+            Some("identity") => serde_json::from_value(value).map(Self::Identity),
             Some("imports") => serde_json::from_value(value).map(Self::Imports),
             Some("impl") => serde_json::from_value(value).map(Self::Impl),
             _ if value.get("row").is_some() => serde_json::from_value(value).map(Self::Test),

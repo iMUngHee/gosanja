@@ -2,7 +2,7 @@
 use super::{CompareError, Comparison};
 use crate::validate::{self, ReadSnapshot, read};
 use crate::write::SnapshotFiles;
-use gosanja_schema::snapshot::{EntityRow, RelationRow, SCHEMA_VERSION};
+use gosanja_schema::snapshot::{EntityRow, KeyStability, RelationRow, SCHEMA_VERSION};
 use serde_json::{json, to_value};
 use std::path::{Path, PathBuf};
 
@@ -52,6 +52,37 @@ fn reference(from: &str, to: &str) -> RelationRow {
     test_row(
         json!({"from":from,"to":to,"rel":"ref","roles":[],"sites":[],"src":"core:reference-in-body"}),
     )
+}
+
+#[test]
+fn positional_key_evidence_is_copied_to_added_and_removed_descriptions() {
+    let mut old = empty();
+    let mut new = empty();
+    let mut removed = entity("m:p:page0:", "ra m p 1 page0:");
+    removed.key_stability = Some(KeyStability::Positional);
+    let mut added = entity("m:p:page1:", "ra m p 1 page1:");
+    added.key_stability = Some(KeyStability::Positional);
+    old.entities.push((1, removed));
+    new.entities.push((1, added));
+    new.entities
+        .push((2, entity("m:p:stable.", "ra m p 1 stable.")));
+    let output = compare(&old, &new).unwrap();
+    let marks: Vec<_> = output
+        .entities
+        .iter()
+        .map(|row| {
+            let json = to_value(row).unwrap();
+            (json["change"].clone(), json["key_stability"].clone())
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (json!("removed"), json!("positional")),
+            (json!("added"), json!("positional")),
+            (json!("added"), serde_json::Value::Null),
+        ]
+    );
 }
 
 fn external(key: &str, version: &str) -> gosanja_schema::snapshot::ExternalRow {

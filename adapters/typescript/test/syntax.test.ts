@@ -1,9 +1,11 @@
 // The syntax layer's edges: files it skips, outlines it withholds, and how it follows the base.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import ts from "typescript";
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
   DocumentSchema,
@@ -14,6 +16,7 @@ import {
   SymbolRole,
   ToolInfoSchema,
 } from "@scip-code/scip";
+import { identityFacts } from "../src/syntax/identities.ts";
 import { MAX_DEPTH, syntaxLayer } from "../src/syntax/layer.ts";
 import type { OutlineNode } from "../src/syntax/outline.ts";
 import { IndexedDocument } from "../src/syntax/positions.ts";
@@ -177,6 +180,97 @@ test("import rows reject unsupported syntax even when the index refers to its na
   );
   assert.deepEqual(indexed.entry, { status: "ok" });
   assert.deepEqual(indexed.rows, [{ row: "imports", file: "b.mjs", sites: ranges.slice(0, 4) }]);
+});
+
+test("numbered object properties report exact source names while preserving the base index", (t) => {
+  const root = project(t, {
+    "src/a.ts": [
+      "export const values = {",
+      "  page: 1,",
+      "  page2: 2,",
+      '  "two words": 3,',
+      '  "has`tick": 4,',
+      "  \\u0070lain: 5,",
+      "  café: 6,",
+      '  "": 7,',
+      '  "43": 8,',
+      "  42: 9,",
+      "};",
+      "interface Typed { page2: number }",
+      "export const typed: Typed = { page2: 1 };",
+      "",
+    ].join("\n"),
+  });
+  const base = index(t, root, "base");
+  const full = index(t, root, "base,syntax");
+  assert.deepEqual(full.result.layers.syntax, { status: "ok" });
+  const hash = (out: string) =>
+    createHash("sha256")
+      .update(fs.readFileSync(path.join(out, "index.scip")))
+      .digest("hex");
+  assert.equal(hash(full.out), hash(base.out));
+  const identities = rows(full.out).filter((row) => row.row === "identity");
+  assert.deepEqual(
+    identities,
+    ["page", "page2", "two words", "has`tick", "plain", "café", "", "43"].map((name, i) => ({
+      row: "identity",
+      anchor: { file: "src/a.ts", line: i + 1, col: 2 },
+      key_stability: "positional",
+      name,
+    })),
+  );
+  for (const row of identities) assert.deepEqual(schemaErrors("syntax-fact.schema.json", row), []);
+});
+
+test("numbered object properties require an exact file-local definition", () => {
+  const file = "src/a.ts";
+  const source =
+    "const obj = { good: 1, wide: 2, foreign: 3, plain: 4, other: 5, bad: 6, [dynamic]: 7, " +
+    "left: 8, right: 9, leading: 10, trailing: 11 };";
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const module = "scip-typescript npm probe 1.0.0 src/`a.ts`/";
+  const occurrence = (written: string, symbol: string, extra = 0) => {
+    const col = source.indexOf(written);
+    return create(OccurrenceSchema, {
+      symbol,
+      symbolRoles: SymbolRole.Definition,
+      range: [0, col, col + written.length + extra],
+    });
+  };
+  const definitions = [
+    occurrence("", module),
+    occurrence("good", module + "good12:"),
+    occurrence("wide", module + "wide0:", 1),
+    occurrence("foreign", module.replace("a.ts", "b.ts") + "foreign0:"),
+    occurrence("plain", module + "plain0."),
+    occurrence("other", module + "different0:"),
+    occurrence("bad", module + "bad:"),
+    occurrence("[dynamic]", module + "`[dynamic]0`:"),
+    occurrence("left", module + "`left1x:"),
+    occurrence("right", module + "xright1`:"),
+    occurrence("leading", module + "leadingx1:"),
+    occurrence("trailing", module + "trailing1x:"),
+  ];
+  const index = (occurrences: typeof definitions) =>
+    new IndexedDocument(create(DocumentSchema, { relativePath: file, occurrences }));
+  assert.deepEqual(identityFacts(file, sf, index(definitions)), [
+    {
+      row: "identity",
+      anchor: { file, line: 0, col: source.indexOf("good") },
+      key_stability: "positional",
+      name: "good",
+    },
+    {
+      row: "identity",
+      anchor: { file, line: 0, col: source.indexOf("[dynamic]") },
+      key_stability: "positional",
+    },
+  ]);
+  assert.deepEqual(identityFacts(file, sf, index(definitions.slice(1))), []);
+  assert.deepEqual(
+    identityFacts(file, sf, index([occurrence("", module, 1), ...definitions.slice(1)])),
+    [],
+  );
 });
 
 test("short-circuit expressions keep the parser tree and put the right operand in an arm", (t) => {
@@ -669,7 +763,7 @@ test("rows are in the order of their file and position, whatever order the index
   assert.deepEqual(rowAt(indexed.out, 0, 0)!.body, [1, 0, 2, 0]);
 });
 
-test("a class without a name, an object literal's members and a constructor named by a string get no row", (t) => {
+test("an unnamed class, object members and a string-named constructor get no ordinary row", (t) => {
   const root = project(t, {
     "src/a.ts": [
       "export function f(): number { return 1; }",
@@ -682,17 +776,31 @@ test("a class without a name, an object literal's members and a constructor name
   });
   const indexed = index(t, root);
   assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const emitted = rows(indexed.out);
   assert.deepEqual(
-    rows(indexed.out).map((row) => {
-      const anchor = row.anchor as { line: number; col: number };
-      return [anchor.line, anchor.col];
-    }),
+    emitted
+      .filter((row) => row.row === undefined)
+      .map((row) => {
+        const anchor = row.anchor as { line: number; col: number };
+        return [anchor.line, anchor.col];
+      }),
     [
       [0, 0],
       [0, 16],
       [2, 13],
       [3, 6],
       [4, 13],
+    ],
+  );
+  assert.deepEqual(
+    emitted.filter((row) => row.row === "identity"),
+    [
+      {
+        row: "identity",
+        anchor: { file: "src/a.ts", line: 4, col: 34 },
+        key_stability: "positional",
+        name: "op",
+      },
     ],
   );
   // What they run is in the outline around them.

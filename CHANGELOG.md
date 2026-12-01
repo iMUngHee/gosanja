@@ -6,6 +6,23 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Object property names and positional keys
+
+The TypeScript adapter reports source names for numbered object-literal properties with
+matching indexed definitions. A snapshot can show `page` with `name_src` pointing to
+the syntax adapter, while the symbol and key retain `page0:`. Added and removed diff
+entities carry `key_stability: "positional"` when a change in declaration order can shift
+their keys.
+
+- **Adapter contract 0.7** accepts optional identity rows in `syntax.jsonl`.
+- **Snapshot schema 0.8** adds optional `name_src` and `key_stability`. Consumers that
+  need the SCIP descriptor can read `symbol`; `name` can now come from the source.
+- **Diff schema 0.7** adds the optional mark to added and removed entity rows. Pairing uses
+  the existing rules.
+- **Rust API.** Set the new optional fields on `EntityRow` and diff `Description` to
+  `None` when the evidence is absent. Exhaustive matches on `SyntaxLine` account for
+  the `Identity` variant.
+
 ### Closure names in outlines
 
 TypeScript, JavaScript, Go and Rust outlines include the source range of a closure's name

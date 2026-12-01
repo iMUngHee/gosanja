@@ -51,12 +51,15 @@ for each such change.
 
 The current versions were classified this way:
 
-- **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range (minor). The
-  engine requires a 0.7 manifest and result.
-- **Snapshot schema 0.8.** A `closure` node can carry its binding's `name` range (minor). A 0.8
-  reader requires a 0.8 snapshot.
-- **Diff schema 0.7.** A side's `schema` is 0.8. It reads snapshot 0.8 inputs only, so a 0.7
-  reader refuses a 0.6 diff.
+- **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range and
+  `syntax.jsonl` accepts tagged identity rows (minor). The engine requires a 0.7 manifest
+  and result.
+- **Snapshot schema 0.8.** A `closure` node can carry its binding's `name` range and a
+  definition can carry `name_src` and `key_stability` (minor). An adapter may now supply
+  the entity's `name`, which used to be the unescaped last descriptor of its symbol. This
+  changes the field's meaning under major 0. A 0.8 reader requires a 0.8 snapshot.
+- **Diff schema 0.7.** A side's `schema` is 0.8 and added and removed entities can carry
+  `key_stability` (minor). It reads snapshot 0.8 inputs only, so a 0.7 reader refuses a 0.6 diff.
 
 Previous changes:
 

@@ -11,8 +11,8 @@ use gosanja_schema::{
     compat::{self, Acceptance, RowVerdict, Version},
     contract::{
         AdapterManifest, AdapterResult, BuildRow, CACHE_VARIABLE, CONTRACT_VERSION, CallEvidence,
-        ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus, RESULT_FILE,
-        SkippedFile, SyntaxFact, SyntaxLine, TestRow,
+        IdentityFact, ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus,
+        RESULT_FILE, SkippedFile, SyntaxFact, SyntaxLine, TestRow,
     },
     snapshot::{BuildContext, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
 };
@@ -33,6 +33,7 @@ pub struct AdapterOutput {
     pub syntax: Vec<SyntaxFact>,
     /// Test rows of the syntax layer, apart from its syntax rows.
     pub tests: Vec<TestRow>,
+    pub(crate) identities: Vec<IdentityFact>,
     pub(crate) imports: Vec<ImportFact>,
     pub(crate) impls: Vec<ImplFact>,
     pub calls: Vec<CallEvidence>,
@@ -204,7 +205,7 @@ pub fn read_syntax(
 ) -> io::Result<(Vec<SyntaxLine>, u64)> {
     let (lines, skipped) = read_rows(reader, Schema::SyntaxFact, acceptance, |line| match line {
         SyntaxLine::Fact(fact) => crate::sidecar::valid_ranges(fact),
-        SyntaxLine::Test(_) => true,
+        SyntaxLine::Test(_) | SyntaxLine::Identity(_) => true,
         SyntaxLine::Imports(fact) => crate::token_sites::valid_import(fact),
         SyntaxLine::Impl(fact) => crate::token_sites::valid_impl(fact),
     })?;
@@ -346,6 +347,7 @@ struct Optional {
     layers: Layers,
     syntax: Vec<SyntaxFact>,
     tests: Vec<TestRow>,
+    identities: Vec<IdentityFact>,
     imports: Vec<ImportFact>,
     impls: Vec<ImplFact>,
     calls: Vec<CallEvidence>,
@@ -389,12 +391,14 @@ fn read_optional(
     .read(dir, result, gaps, regular, read_build);
     let mut syntax = Vec::new();
     let mut tests = Vec::new();
+    let mut identities = Vec::new();
     let mut imports = Vec::new();
     let mut impls = Vec::new();
     for line in lines {
         match line {
             SyntaxLine::Fact(fact) => syntax.push(fact),
             SyntaxLine::Test(test) => tests.push(test),
+            SyntaxLine::Identity(fact) => identities.push(fact),
             SyntaxLine::Imports(fact) => imports.push(fact),
             SyntaxLine::Impl(fact) => impls.push(fact),
         }
@@ -408,6 +412,7 @@ fn read_optional(
         },
         syntax,
         tests,
+        identities,
         imports,
         impls,
         calls,
@@ -648,6 +653,7 @@ impl Described {
             },
             syntax: optional.syntax,
             tests: optional.tests,
+            identities: optional.identities,
             imports: optional.imports,
             impls: optional.impls,
             calls: optional.calls,

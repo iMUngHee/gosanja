@@ -456,7 +456,9 @@ mod merged {
     use super::support::{self, DEF, REF, doc, index, occ};
     use gosanja_core::{graph::Snapshot, sidecar, write::FsSource};
     use gosanja_schema::position::Range;
-    use gosanja_schema::snapshot::{EntityRow, GapKind, LayerState, Rel};
+    use gosanja_schema::snapshot::{
+        EntityRow, FailedDetail, GapKind, KeyStability, LayerState, Rel,
+    };
     use scip::types::Document;
     use scip::types::symbol_information::Kind;
     use std::fs;
@@ -747,6 +749,75 @@ mod merged {
         );
         let snapshot = Run::new(vec![a, clause("b.go", 0)]).snapshot();
         assert_eq!(sites(entity(&snapshot, "m:p:pkg/")).len(), 2);
+    }
+
+    #[test]
+    fn identity_facts_leave_folded_declarations_and_their_name_alone() {
+        let mut run = Run::new(vec![clause("a.go", 0), clause("b.go", 0)]);
+        run.syntax = concat!(
+            r#"{"row":"identity","anchor":{"file":"a.go","line":0,"col":8},"name":"written","key_stability":"positional"}"#,
+            "\n"
+        )
+        .to_owned();
+        let snapshot = run.snapshot();
+        assert!(folded(&snapshot));
+        assert_eq!(snapshot.scope.layers.syntax, LayerState::Present);
+        assert_eq!(snapshot.syntax, []);
+        let package = entity(&snapshot, "m:p:pkg/");
+        assert_eq!(package.name, "pkg");
+        assert_eq!(
+            (package.name_src.as_deref(), package.key_stability),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn identity_facts_apply_after_name_anchors_and_conflicts_discard_syntax() {
+        let mut run = Run::new(vec![
+            doc("a.go", vec![occ("s m p 1 g().", DEF, &[0, 8, 9], &[])]),
+            user(vec![]),
+        ]);
+        run.calls = call(r#"{"file":"a.go","line":0,"name":"g"}"#);
+        run.syntax = concat!(
+            r#"{"row":"identity","anchor":{"file":"a.go","line":0,"col":8},"name":"written","key_stability":"positional"}"#,
+            "\n",
+            r#"{"row":"identity","anchor":{"file":"a.go","line":0,"col":9},"name":"unbound"}"#,
+            "\n",
+            r#"{"anchor":{"file":"c.go","line":0,"col":5},"visibility":"pub"}"#,
+            "\n"
+        )
+        .to_owned();
+        let snapshot = run.snapshot();
+        let target = entity(&snapshot, "m:p:g().");
+        assert_eq!(target.name, "written");
+        assert_eq!(target.name_src.as_deref(), Some("adapter:fake/syntax"));
+        assert_eq!(target.key_stability, Some(KeyStability::Positional));
+        assert_eq!(unanchored(&snapshot), 1);
+        assert_eq!(snapshot.syntax.len(), 1);
+        assert_eq!(snapshot.syntax[0].key, "m:q:use/f().");
+        assert!(
+            snapshot
+                .relations
+                .iter()
+                .any(|row| row.rel == Rel::Call && row.to == target.key)
+        );
+
+        run.syntax.push_str(concat!(
+            r#"{"row":"identity","anchor":{"file":"a.go","line":0,"col":8},"name":"conflict"}"#,
+            "\n"
+        ));
+        let snapshot = run.snapshot();
+        assert_eq!(snapshot.scope.layers.syntax, LayerState::Failed);
+        assert_eq!(snapshot.syntax, []);
+        assert!(snapshot.gaps.iter().any(|g| {
+            g.gap == GapKind::FailedLayer && g.detail == Some(FailedDetail::RowInvalid)
+        }));
+        let target = entity(&snapshot, "m:p:g().");
+        assert_eq!(target.name, "g");
+        assert_eq!(
+            (target.name_src.as_deref(), target.key_stability),
+            (None, None)
+        );
     }
 
     fn call(callee: &str) -> String {

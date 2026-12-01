@@ -8,6 +8,8 @@
     "kind": {"type": "string", "pattern": "^[^A-Z:]+:[^A-Z:]+$"},
     "role": {"enum": ["container", "type", "callable", "value", "member"]},
     "name": {"type": "string"},
+    "name_src": {"type": "string", "pattern": "^adapter:[a-z0-9-]+/syntax$"},
+    "key_stability": {"enum": ["positional"]},
     "parent": {"$ref": "entity.schema.json#/$defs/key"},
     "virtual": {"const": true},
     "group": {"const": true},
@@ -40,6 +42,7 @@
     "src": {"$ref": "entity.schema.json#/$defs/provenance"}
   },
   "required": ["key", "name", "src"],
+  "dependentRequired": {"name_src": ["def"], "key_stability": ["def"]},
   "allOf": [
     {
       "if": {"required": ["group"]},

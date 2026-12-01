@@ -723,6 +723,8 @@ impl<'a> Graph<'a> {
                 kind: input.kinds.get(raw).and_then(|k| k.first().cloned()),
                 role: Some(identity::role(symbol.last().suffix, parent_is_type)),
                 name: symbol.last().name.clone(),
+                name_src: None,
+                key_stability: None,
                 parent: parent_symbol.map(|p| self.keys[p].clone()),
                 r#virtual: false,
                 group: false,

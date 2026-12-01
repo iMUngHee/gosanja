@@ -263,7 +263,9 @@ Sorted by `key`.
 | `symbol` | string, optional | the full SCIP symbol; absent on a virtual container made from a prefix that no input names |
 | `kind` | string, optional | `<language>:<kind>`, lower case, from the index; open set; absent when the index gives none |
 | `role` | enum | `container`, `type`, `callable`, `value` or `member`; on a group row, present only when all members agree |
-| `name` | string | the last descriptor's name, unescaped |
+| `name` | string | the source name established by the syntax layer, if supplied, otherwise the last descriptor's name, unescaped |
+| `name_src` | provenance, optional | the syntax adapter that supplied `name` |
+| `key_stability` | `"positional"`, optional | the key depends on where the source defines this entity relative to other declarations |
 | `parent` | key, optional | the containing entity or group |
 | `virtual` | `true`, optional | a container with no definition in the inputs |
 | `group` | `true`, optional | a collision group |
@@ -272,6 +274,10 @@ Sorted by `key`.
 | `decls` | array of `{file, name}`, optional | the sites of an entity declared at several sites, written where `def` stands; see Entities declared at several sites |
 | `test` | `attribute`, `cfg`, `target` or `file`, optional | the entity is test code; see Test code |
 | `src` | provenance | |
+
+`name_src` and `key_stability` occur only on rows with a `def`. A source name is for
+presentation. The key, raw symbol, containment and relation endpoints retain base identity.
+An absent `key_stability` means the adapter supplied no stability evidence.
 
 `def`:
 

@@ -13,6 +13,7 @@ import {
   runEngine,
   scratch,
   treeHash,
+  writeTree,
 } from "./support/world.ts";
 
 test("the engine lists the installed adapter with its marker and finds node", (t) => {
@@ -68,6 +69,89 @@ test("the engine chooses the adapter by tsconfig.json and publishes a snapshot t
   const call = readJsonl(path.join(snapshot, "relations.jsonl")).find((row) => row.rel === "call");
   assert.equal(call?.resolution, "declared");
   assert.equal(call?.src, "adapter:typescript/syntax");
+});
+
+test("numbered properties keep their graph identity and flag unpaired diff rows", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "root");
+  const source =
+    "export const limits = { page: 20, page2: 30 };\n" +
+    "export const retry = { page: 3 };\n" +
+    "export const total = limits.page + retry.page;\n";
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": '{"include":["src"]}',
+    "src/config.ts": source,
+  });
+  const adapters = installed(t);
+  const baselineAdapters = scratch(t);
+  fs.symlinkSync(
+    path.join(adapters, "gosanja-adapter-typescript"),
+    path.join(baselineAdapters, "original"),
+  );
+  fs.writeFileSync(
+    path.join(baselineAdapters, "gosanja-adapter-typescript"),
+    `#!/bin/sh
+set -eu
+"$(dirname "$0")/original" "$@"
+if [ "$1" = index ]; then
+  while [ "$1" != --out ]; do shift; done
+  file=$2/syntax.jsonl
+  sed '/^{"row":"identity",/d' "$file" >"$file.filtered"
+  mv "$file.filtered" "$file"
+fi
+`,
+    { mode: 0o755 },
+  );
+  const run = (selected: string, ...args: string[]) => {
+    const result = runEngine(t, args, selected);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const snapshot = (name: string, selected: string) => {
+    const out = path.join(dir, name);
+    run(selected, "index", "--root", root, "--out", out, "--layers", "base,syntax");
+    run(selected, "validate", out, "--root", root);
+    return out;
+  };
+  const base = snapshot("base", baselineAdapters);
+  const before = snapshot("before", adapters);
+  const raw = new Map(readJsonl(path.join(base, "entities.jsonl")).map((r) => [r.key, r.name]));
+  const rows = readJsonl(path.join(before, "entities.jsonl"));
+  const properties = rows.filter((r) => r.name_src !== undefined);
+  assert.deepEqual(properties.map((r) => r.name).sort(), ["page", "page", "page2"]);
+  for (const row of properties) {
+    assert.equal(row.name_src, "adapter:typescript/syntax");
+    assert.equal(row.key_stability, "positional");
+  }
+  const projected = rows.map(({ name_src, key_stability: _stability, ...row }) => {
+    if (name_src !== undefined) row.name = raw.get(row.key);
+    return JSON.stringify(row) + "\n";
+  });
+  assert.equal(projected.join(""), fs.readFileSync(path.join(base, "entities.jsonl"), "utf8"));
+  assert.deepEqual(
+    fs.readFileSync(path.join(before, "relations.jsonl")),
+    fs.readFileSync(path.join(base, "relations.jsonl")),
+  );
+  fs.writeFileSync(
+    path.join(root, "src/config.ts"),
+    "export const first = { page: 1 };\n" + source,
+  );
+  const after = snapshot("after", adapters);
+  for (const [old, next, change] of [
+    [before, after, "added"],
+    [after, before, "removed"],
+  ] as const) {
+    const out = path.join(dir, change);
+    run(adapters, "diff", old, next, "--out", out);
+    const marked = readJsonl(path.join(out, "entities.jsonl")).filter(
+      (r) => r.key_stability !== undefined,
+    );
+    assert.equal(marked.length, 1);
+    assert.equal(marked[0]!.change, change);
+    assert.equal(marked[0]!.name, "page");
+    assert.equal(marked[0]!.key_stability, "positional");
+    assert.match(String(marked[0]![change === "added" ? "new" : "old"]), /\/page2:$/);
+  }
 });
 
 test("a root without tsconfig.json is refused by the adapter and no snapshot is published", (t) => {

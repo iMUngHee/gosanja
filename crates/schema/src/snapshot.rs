@@ -273,6 +273,17 @@ pub enum Role {
     Unknown,
 }
 
+/// Evidence that a definition's key can change when other declarations move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyStability {
+    /// The key depends on the declaration's position among other declarations.
+    Positional,
+    /// A value from a newer minor.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A row of `entities.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntityRow {
@@ -287,8 +298,14 @@ pub struct EntityRow {
     /// Role; on a group row present only when all members agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
-    /// The last descriptor's name, unescaped.
+    /// The adapter's source name when supplied, otherwise the last descriptor's name, unescaped.
     pub name: String,
+    /// Provenance of a source name supplied by an adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_src: Option<String>,
+    /// Evidence about the stability of this definition's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_stability: Option<KeyStability>,
     /// The containing entity or group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,

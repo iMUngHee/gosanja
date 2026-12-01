@@ -1,6 +1,7 @@
 //! The diff document types. Fields follow their wire order.
 use crate::snapshot::{
-    self, AdapterInfo, BuildContext, Layers, Mechanism, Project, RefRole, Resolution, Role, Tool,
+    self, AdapterInfo, BuildContext, KeyStability, Layers, Mechanism, Project, RefRole, Resolution,
+    Role, Tool,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -133,6 +134,8 @@ pub struct Description {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_stability: Option<KeyStability>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

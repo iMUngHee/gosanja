@@ -1,6 +1,6 @@
 //! Matches an adapter anchor to one declaration site at an exact position or name.
 use gosanja_schema::{contract::Anchor, snapshot::EntityRow};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Converts a producer column to a UTF-8 byte column in the given file and line.
 pub type Column<'a> = dyn Fn(&str, u32, u32) -> Option<u32> + 'a;
@@ -57,5 +57,20 @@ impl Anchors {
         });
         let first = matches.next()?.index;
         matches.next().is_none().then_some(first)
+    }
+
+    pub(crate) fn resolve_unique<'a>(
+        &self,
+        anchors: impl IntoIterator<Item = &'a Anchor>,
+        column: &Column<'_>,
+    ) -> Option<Vec<Option<usize>>> {
+        let mut seen = HashSet::new();
+        anchors
+            .into_iter()
+            .map(|anchor| {
+                let resolved = self.resolve(anchor, column);
+                resolved.is_none_or(|i| seen.insert(i)).then_some(resolved)
+            })
+            .collect()
     }
 }

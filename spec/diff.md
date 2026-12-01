@@ -149,6 +149,7 @@ absent field sorts after any value.
 | `kind` | string, optional | the snapshot row's `kind` |
 | `role` | enum, optional | the snapshot row's `role` |
 | `name` | string, optional | the snapshot row's `name` |
+| `key_stability` | `"positional"`, optional | the entity's key depends on its position among other declarations |
 | `parent` | key, optional | the snapshot row's `parent`, a key of the same side |
 | `virtual` | `true`, optional | the snapshot row's `virtual` |
 | `group` | `true`, optional | the snapshot row's `group` |
@@ -158,12 +159,14 @@ absent field sorts after any value.
 
 | `change` | Row of | Has | Has not |
 | --- | --- | --- | --- |
-| `added` | an unpaired row of the new snapshot | `new`, `name`, and of `kind`, `role`, `parent`, `virtual`, `group`, `member_of`, `file` those the snapshot row has | `old`, `properties` |
+| `added` | an unpaired row of the new snapshot | `new`, `name`, and of `kind`, `role`, `key_stability`, `parent`, `virtual`, `group`, `member_of`, `file` those the snapshot row has | `old`, `properties` |
 | `removed` | an unpaired row of the old snapshot | `old`, `name`, and the same as `added` from the old row | `new`, `properties` |
 | `changed` | a pair with at least one differing property | `old`, `new`, `properties` | the snapshot row's fields |
 | `rekeyed` | a pair whose keys differ and that has no differing property | `old`, `new` | `properties` and the snapshot row's fields |
 
 A pair with equal keys and no differing property has no row. A position alone is never a change.
+The optional `key_stability` on added and removed rows warns that inserting or deleting
+other declarations can change the key. The same pairing rules apply regardless of this field.
 An added or removed merged entity has no `file`. A collision member always carries its
 `def.file`.
 

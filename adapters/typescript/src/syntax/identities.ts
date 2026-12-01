@@ -1,0 +1,59 @@
+import ts from "typescript";
+import { compareRange, type IndexedDocument, nodeRange } from "./positions.ts";
+
+export interface IdentityFact {
+  row: "identity";
+  anchor: { file: string; line: number; col: number };
+  name?: string;
+  key_stability: "positional";
+}
+
+/** Details of object property definitions numbered by the pinned SCIP indexer. */
+export function identityFacts(
+  file: string,
+  sf: ts.SourceFile,
+  index: IndexedDocument,
+): IdentityFact[] {
+  const module = index.definitionAt(0, 0);
+  if (module === undefined || compareRange(module.name, [0, 0, 0, 0]) !== 0) return [];
+  const rows: IdentityFact[] = [];
+  const visit = (node: ts.Node) => {
+    ts.forEachChild(node, visit);
+    if (!(ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) {
+      return;
+    }
+    const token = node.name;
+    const range = nodeRange(sf, token);
+    const [line, col] = range;
+    const definition = index.definitionAt(line, col);
+    if (
+      definition === undefined ||
+      compareRange(definition.name, range) !== 0 ||
+      !definition.symbol.startsWith(module.symbol)
+    ) {
+      return;
+    }
+    // scip-typescript appends the file-local counter to getText() and emits a meta
+    // descriptor. Decode its backtick escaping before checking the written token.
+    const descriptor = definition.symbol.slice(module.symbol.length);
+    if (!descriptor.endsWith(":")) return;
+    const encoded = descriptor.slice(0, -1);
+    const label =
+      encoded.startsWith("`") && encoded.endsWith("`")
+        ? encoded.slice(1, -1).replaceAll("``", "`")
+        : encoded;
+    const written = token.getText(sf);
+    if (!label.startsWith(written) || !/^\d+$/.test(label.slice(written.length))) return;
+    const row: IdentityFact = {
+      row: "identity",
+      anchor: { file, line, col },
+      key_stability: "positional",
+    };
+    if (ts.isIdentifier(token) || ts.isStringLiteral(token)) {
+      row.name = token.text;
+    }
+    rows.push(row);
+  };
+  visit(sf);
+  return rows;
+}

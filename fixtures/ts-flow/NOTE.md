@@ -125,7 +125,7 @@ whatever the file's first token is.
 `Gauge`'s body starts at its decorator, `shapes.ts` line 50, and `Gauge.read`'s at `@memo`,
 line 61. The function exported by `export default function ()` in `legacy.js` line 10 has
 no name, so it has no row; it is a closure in the module's outline. Object-literal
-members get no row: the property `table.first` (`flow.ts [16,23,28]`), the method
+members get no body or outline row: the property `table.first` (`flow.ts [16,23,28]`), the method
 `registry.tag` (`shapes.ts` line 31) and the method `helper.run` (`flow.ts` line 80). A member of
 an anonymous type literal gets none for the same reason: `children` in `Panel`'s parameter
 type (`view.tsx [2,31,39]`). The arrow `registry.tag` returns, parameters and type
@@ -157,8 +157,9 @@ parameters get none either.
 `[28,2,8]`. `make` holds a closure for the arrow it returns (line 23). `twiceTop`'s outline
 is the arrow's own body, with no closure around it, holding the call at `[14,47,52]`.
 `table`'s outline is its initialiser `{ first: count("a") }`, holding the call at
-`[16,30,35]`. The index defines `first` as a global (`first0:`) with no extent, but an
-object-literal member gets no row, so the outline of `table` goes into it. `registry`'s
+`[16,30,35]`. The index defines `first` as a global (`first0:`) with no extent.
+Its identity row supplies the name `first` and a `positional` mark for the key, so the
+outline of `table` still goes into the member. `registry`'s
 outline (`shapes.ts` lines 30 to 34) is a closure for the object-literal method `tag` with a
 closure for the arrow it returns, and no call. The class property `Plain.size` (`shapes.ts`
 line 84) has the outline of its initialiser `tally("abc")`, holding the call at

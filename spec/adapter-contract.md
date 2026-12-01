@@ -273,7 +273,7 @@ At least one of `col` and `name` is present. The engine matches an anchor agains
 definitions of the base layer:
 
 - with `col`: the definition whose name token starts exactly at `line`, `col`;
-- without `col`: the only definition named `name` whose name token is on `line`.
+- without `col`: the only definition with the base descriptor name `name` whose name token is on `line`.
 
 No match, or several, makes the row unusable: it becomes an `unanchored` gap and nothing is
 attached. The engine never matches by nearness. An adapter that has columns should give them;
@@ -291,7 +291,7 @@ is `unanchored`.
 ## syntax.jsonl
 
 One row per definition the adapter describes, and at most one row for any definition. The
-file may also hold rows tagged `"row": "test"`, `"row": "imports"` or `"row": "impl"`.
+file may also hold rows tagged `"row": "test"`, `"row": "identity"`, `"row": "imports"` or `"row": "impl"`.
 An ordinary syntax row has no tag.
 
 | Field | Type | Meaning |
@@ -334,6 +334,24 @@ rules above, is malformed. It is discarded as a whole, like a layer with a row t
 schema (`failed-layer`, detail `row-invalid`), so that the result cannot depend on the order of
 the rows. The order in which these checks apply is given under
 [How a layer is read](#how-a-layer-is-read).
+
+### Identity rows
+
+An identity row attaches source evidence to a definition the base layer already indexed.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `row` | `"identity"` | marks this row as identity evidence |
+| `anchor` | anchor with `col` | exact start of the definition's indexed name token |
+| `name` | string, optional | the name the source declares |
+| `key_stability` | `"positional"`, optional | the key depends on the definition's position among other declarations |
+
+At least one of `name` and `key_stability` is present. Two identity rows resolving to one
+definition discard the syntax layer. An identity row can accompany an ordinary syntax row
+or a test row at the same definition. It contributes no body, outline or test evidence,
+produces no published syntax row, and leaves `merged` folding to the usual rules. If folding
+removes the definition row it resolved to, the evidence is dropped. The engine joins facts and
+relations using base identity and applies the source name to the surviving entity at publication.
 
 ### Test rows
 
@@ -460,8 +478,9 @@ The engine reads an optional layer in phases, each over all rows, so that the ou
 depend on the order of the rows.
 
 1. **Shape.** Every row must pass its schema and, in `syntax.jsonl`, the range rules. One
-   failing row discards the layer (`row-invalid`). Test rows pass this phase, phase 3, phase 4
-   among themselves and phase 5; phase 6 does not apply to them.
+   failing row discards the layer (`row-invalid`). Test and identity rows pass this phase,
+   phase 3 and phase 4 separately for each row type. Test rows also pass phase 5. Phase 6
+   applies to ordinary syntax rows.
 2. **Build contexts**, `calls.jsonl` only. A row naming a build context that `result.json`
    does not list is dropped and counted in `unknown-build-context`.
 3. **Anchors.** A row with an anchor that does not resolve is dropped and recorded as

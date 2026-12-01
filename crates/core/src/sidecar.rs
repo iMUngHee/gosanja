@@ -6,7 +6,9 @@ use crate::{
     write::{Location, SourceReader},
 };
 use gosanja_schema::{
-    contract::{Anchor, CallEvidence, ImplFact, ImportFact, ItemTest, SyntaxFact, TestRow},
+    contract::{
+        Anchor, CallEvidence, IdentityFact, ImplFact, ImportFact, ItemTest, SyntaxFact, TestRow,
+    },
     position::{PositionEncoding, Range, Site},
     snapshot::{
         AdapterInfo, EntityRow, Evidence, FailedDetail, GapKind, GapRow, Layer, LayerState,
@@ -110,31 +112,45 @@ pub fn apply_syntax_and_tests(
     column: &Column<'_>,
     gaps: &mut Vec<GapRow>,
 ) -> (Vec<SyntaxRow>, BTreeMap<String, ItemTest>) {
+    let applied = apply_syntax_facts(entities, facts, tests, &[], adapter, column, gaps);
+    (applied.rows, applied.tests)
+}
+
+#[derive(Default)]
+struct AppliedSyntax<'a> {
+    rows: Vec<SyntaxRow>,
+    tests: BTreeMap<String, ItemTest>,
+    identities: BTreeMap<String, &'a IdentityFact>,
+}
+
+fn apply_syntax_facts<'a>(
+    entities: &mut [EntityRow],
+    facts: &[SyntaxFact],
+    tests: &[TestRow],
+    identities: &'a [IdentityFact],
+    adapter: &str,
+    column: &Column<'_>,
+    gaps: &mut Vec<GapRow>,
+) -> AppliedSyntax<'a> {
     let src = format!("adapter:{adapter}/syntax");
     let index = Anchors::new(entities);
-    let resolved: Vec<_> = facts
-        .iter()
-        .map(|fact| index.resolve(&fact.anchor, column))
-        .collect();
-    let tested: Vec<_> = tests
-        .iter()
-        .map(|test| index.resolve(&test.anchor, column))
-        .collect();
     let discard = |gaps: &mut Vec<GapRow>| {
         let mut gap = GapRow::new(GapKind::FailedLayer, &src);
         gap.detail = Some(FailedDetail::RowInvalid);
         gap.layer = Some(Layer::Syntax);
         gaps.push(gap);
-        (Vec::new(), BTreeMap::new())
+        AppliedSyntax::default()
     };
-    let mut seen = BTreeSet::new();
-    let mut seen_tests = BTreeSet::new();
-    if !facts.iter().all(valid_ranges)
-        || !resolved.iter().flatten().all(|i| seen.insert(*i))
-        || !tested.iter().flatten().all(|i| seen_tests.insert(*i))
-    {
+    if !facts.iter().all(valid_ranges) {
         return discard(gaps);
     }
+    let (Some(resolved), Some(tested), Some(identified)) = (
+        index.resolve_unique(facts.iter().map(|fact| &fact.anchor), column),
+        index.resolve_unique(tests.iter().map(|test| &test.anchor), column),
+        index.resolve_unique(identities.iter().map(|fact| &fact.anchor), column),
+    ) else {
+        return discard(gaps);
+    };
     let mut bodies = Vec::new();
     let mut unmatched = Vec::new();
     let mut rows = Vec::new();
@@ -193,9 +209,22 @@ pub fn apply_syntax_and_tests(
             None => unmatched.push(unanchored(&test.anchor, Layer::Syntax, &src)),
         }
     }
+    let mut identity_evidence = BTreeMap::new();
+    for (fact, resolved) in identities.iter().zip(identified) {
+        match resolved {
+            Some(i) => {
+                identity_evidence.insert(entities[i].key.clone(), fact);
+            }
+            None => unmatched.push(unanchored(&fact.anchor, Layer::Syntax, &src)),
+        }
+    }
     gaps.extend(unmatched);
     gaps.extend(position_gaps(bad, Layer::Syntax, &src));
-    (rows, evidence)
+    AppliedSyntax {
+        rows,
+        tests: evidence,
+        identities: identity_evidence,
+    }
 }
 
 fn convert_block(block: &ImplFact, column: &Column<'_>) -> Option<ImplFact> {
@@ -495,6 +524,10 @@ fn compiler_calls(
 ///
 /// # Errors
 /// Returns the graph decoder's error if the base index cannot be read.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the ordered layer joins and final publication belong together"
+)]
 pub fn build(
     output: crate::adapter::AdapterOutput,
     sources: &dyn crate::write::SourceReader,
@@ -507,6 +540,7 @@ pub fn build(
         mut layers,
         syntax,
         tests,
+        identities,
         imports,
         impls,
         calls,
@@ -520,6 +554,7 @@ pub fn build(
         .iter()
         .map(|fact| fact.anchor.file.as_str())
         .chain(tests.iter().map(|test| test.anchor.file.as_str()))
+        .chain(identities.iter().map(|fact| fact.anchor.file.as_str()))
         .chain(imports.iter().map(|fact| fact.file.as_str()))
         .chain(impls.iter().map(|fact| fact.file.as_str()))
         .collect();
@@ -547,18 +582,23 @@ pub fn build(
     };
     let merged: BTreeSet<String> = merged.into_iter().collect();
     let mut evidence = BTreeMap::new();
+    let mut identity_evidence = BTreeMap::new();
     let mut snapshot =
         crate::graph::build_with_tokens(&mut index, &reader, project_name, &merged, |snapshot| {
             let mut tokens = Tokens::default();
             reader.with_columns(manifest.position_encoding, |column| {
-                (snapshot.syntax, evidence) = apply_syntax_and_tests(
+                let applied = apply_syntax_facts(
                     &mut snapshot.entities,
                     &syntax,
                     &tests,
+                    &identities,
                     &manifest.name,
                     column,
                     &mut snapshot.gaps,
                 );
+                snapshot.syntax = applied.rows;
+                evidence = applied.tests;
+                identity_evidence = applied.identities;
                 if !syntax_discarded(snapshot) {
                     tokens = admit_tokens(snapshot, &imports, &impls, &manifest.name, column);
                 }
@@ -594,6 +634,19 @@ pub fn build(
             Some((sources, manifest.position_encoding)),
         );
     });
+    if !identity_evidence.is_empty() {
+        let src = format!("adapter:{}/syntax", manifest.name);
+        // Lookups above still see descriptor names, and folding can remove a member's key.
+        for entity in &mut snapshot.entities {
+            if let Some(fact) = identity_evidence.get(&entity.key) {
+                if let Some(name) = &fact.name {
+                    entity.name.clone_from(name);
+                    entity.name_src = Some(src.clone());
+                }
+                entity.key_stability = fact.key_stability;
+            }
+        }
+    }
     snapshot.scope.adapter = Some(AdapterInfo {
         name: manifest.name,
         version: manifest.version,

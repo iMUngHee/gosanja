@@ -6,7 +6,11 @@
   "else": {
     "if": {"properties": {"row": {"const": "impl"}}, "required": ["row"]},
     "then": {"$ref": "#/$defs/impl"},
-    "else": {"$ref": "#/$defs/definition"}
+    "else": {
+      "if": {"properties": {"row": {"const": "identity"}}, "required": ["row"]},
+      "then": {"$ref": "#/$defs/identity"},
+      "else": {"$ref": "#/$defs/definition"}
+    }
   },
   "$defs": {
     "imports": {
@@ -30,6 +34,23 @@
       },
       "required": ["row", "file", "extent", "members"],
       "anyOf": [{"required": ["self_type"]}, {"required": ["trait_type"]}]
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "row": {"const": "identity"},
+        "anchor": {"$ref": "#/$defs/anchor", "required": ["col"]},
+        "name": {"type": "string"},
+        "key_stability": {"$ref": "entity.schema.json#/properties/key_stability"},
+        "body": false,
+        "visibility": false,
+        "qualifiers": false,
+        "attributes": false,
+        "outline": false,
+        "test": false
+      },
+      "required": ["row", "anchor"],
+      "anyOf": [{"required": ["name"]}, {"required": ["key_stability"]}]
     },
     "definition": {
       "type": "object",

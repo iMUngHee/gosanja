@@ -193,8 +193,10 @@ Other readings of the index:
   entity for a parameter, so a call of one is an `open-call` gap too.
 - **The members of an object literal are numbered.** scip-typescript names a property of an
   object literal by its name and the number of properties of that name before it in the file
-  (`id0:`, `id1:`), so an earlier property of the same name shifts it; the adapter gives them
-  no syntax row, so no reference is attributed to such a name.
+  (`id0:`, `id1:`), so an earlier property of the same name shifts it. When the syntax layer
+  matches the exact indexed name token, the snapshot marks its key `positional` and uses the
+  parser's name for identifiers and string literals. The base index still
+  supplies the raw symbol and key. The member acquires no body or reference ownership.
 - **A file that is a single declaration with no final newline loses its references.**
   scip-typescript gives the module an extent from its first token to the end of the file; when
   the file's one top-level statement starts at that token and nothing follows it, the module
@@ -229,8 +231,9 @@ file, and one for each declaration that the base layer defines at a single site 
 name: functions, classes, interfaces and their members, type aliases, enums and their members,
 namespaces, the methods, constructors, accessors and properties of a class, and each variable
 with a name. A constructor is anchored at its `constructor` keyword, where the index defines
-it. No row is written for a parameter or type parameter, for a member of an object literal or
-of a type literal, or for a declaration without a name such as `export default function ()`.
+it. Ordinary rows exclude parameters, type parameters, members of object or type literals,
+and declarations without a name such as `export default function ()`. Numbered object
+properties can have a separate identity row as described above.
 scip-typescript gives no definition, and so no row, to a constructor written after a modifier
 (`public constructor()`), whose symbol it looks up at the modifier and does not find, or to a
 class member named by a number or a computed name (`42() {}`, `[Symbol.iterator]() {}`).

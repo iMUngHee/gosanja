@@ -9,6 +9,7 @@
     "kind": {"$ref": "entity.schema.json#/properties/kind"},
     "role": {"$ref": "entity.schema.json#/properties/role"},
     "name": {"type": "string"},
+    "key_stability": {"$ref": "entity.schema.json#/properties/key_stability"},
     "parent": {"$ref": "entity.schema.json#/$defs/key"},
     "virtual": {"const": true},
     "group": {"const": true},
@@ -57,6 +58,7 @@
           "kind": false,
           "role": false,
           "name": false,
+          "key_stability": false,
           "parent": false,
           "virtual": false,
           "group": false,
@@ -82,6 +84,7 @@
       "then": {"properties": {"file": false, "member_of": false, "group": false}}
     }
   ],
+  "dependentRequired": {"key_stability": ["file"]},
   "$defs": {
     "sides": {
       "key": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "entity.schema.json#/$defs/key"}, "new": {"$ref": "entity.schema.json#/$defs/key"}}},

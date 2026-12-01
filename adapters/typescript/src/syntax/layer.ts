@@ -7,6 +7,7 @@ import ts from "typescript";
 import type { Admitted } from "../base.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "../contract.ts";
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
+import { type IdentityFact, identityFacts } from "./identities.ts";
 import { importSites } from "./imports.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
@@ -45,10 +46,11 @@ const KINDS: Record<string, ts.ScriptKind> = {
 /** The rows of the admitted documents and the layer's entry. */
 export function syntaxLayer(documents: Admitted[]): {
   entry: Entry;
-  rows: (Row | ImportRow)[];
+  rows: (Row | IdentityFact | ImportRow)[];
   problem?: string;
 } {
   const rows: Row[] = [];
+  const identities: IdentityFact[] = [];
   const imports: ImportRow[] = [];
   const skipped: Skipped[] = [];
   const indexed = documents.map((admitted) => ({
@@ -66,15 +68,16 @@ export function syntaxLayer(documents: Admitted[]): {
       continue;
     }
     rows.push(...fileRows(admitted.rel, sf, { index, defined }, skipped));
+    identities.push(...identityFacts(admitted.rel, sf, index));
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
   }
-  rows.sort(
-    (a, b) =>
-      compareBytes(a.anchor.file, b.anchor.file) ||
-      a.anchor.line - b.anchor.line ||
-      a.anchor.col - b.anchor.col,
-  );
+  const byAnchor = (a: Row | IdentityFact, b: Row | IdentityFact) =>
+    compareBytes(a.anchor.file, b.anchor.file) ||
+    a.anchor.line - b.anchor.line ||
+    a.anchor.col - b.anchor.col;
+  rows.sort(byAnchor);
+  identities.sort(byAnchor);
   for (const row of rows) {
     const problem = invariantBreak(row);
     if (problem !== undefined) {
@@ -82,7 +85,7 @@ export function syntaxLayer(documents: Admitted[]): {
     }
   }
   imports.sort((a, b) => compareBytes(a.file, b.file));
-  return { entry: ok(skipped), rows: [...rows, ...imports] };
+  return { entry: ok(skipped), rows: [...rows, ...identities, ...imports] };
 }
 
 // The one-file program resolves nothing and loads no library. It supplies syntactic diagnostics

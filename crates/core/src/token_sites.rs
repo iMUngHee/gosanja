@@ -47,7 +47,7 @@ pub(crate) fn unique_rows(lines: &[SyntaxLine]) -> bool {
     lines.iter().all(|line| match line {
         SyntaxLine::Imports(fact) => imports.insert(fact.file.as_str()),
         SyntaxLine::Impl(fact) => blocks.insert((fact.file.as_str(), fact.extent)),
-        SyntaxLine::Fact(_) | SyntaxLine::Test(_) => true,
+        SyntaxLine::Fact(_) | SyntaxLine::Test(_) | SyntaxLine::Identity(_) => true,
     })
 }
 

@@ -79,6 +79,7 @@ fn describe(entity: &snapshot::EntityRow) -> Description {
         kind: entity.kind.clone(),
         role: entity.role,
         name: entity.name.clone(),
+        key_stability: entity.key_stability,
         parent: entity.parent.clone(),
         r#virtual: entity.r#virtual.then_some(true),
         group: entity.group.then_some(true),
