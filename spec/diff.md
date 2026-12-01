@@ -16,7 +16,7 @@ two inputs always produce the same bytes.
 | `entities.jsonl` | entities added, removed, changed or rekeyed | `diff-entity.schema.json` |
 | `externals.jsonl` | externals added, removed or rekeyed | `diff-external.schema.json` |
 | `relations.jsonl` | relations added or removed | `diff-relation.schema.json` |
-| `candidates.jsonl` | removed and added entities that may be the same thing | `diff-candidate.schema.json` |
+| `candidates.jsonl` | removed and added definitions or collision groups that may be the same thing | `diff-candidate.schema.json` |
 
 Every file is always present. The conventions for paths, ranges and versions are in
 [README.md](README.md).
@@ -240,17 +240,30 @@ adds nothing.
 A candidate row says that a removed and an added entity may be the same thing, with the evidence
 it was ranked by. It is not a claim that they are. Sorted by `old`, then `rank`.
 
-An eligible `removed` or `added` row comes from an entity with `def` and without `member_of`.
-The two rows must have equal, present `kind`. For every removed row the eligible added rows
-are scored. Those with a score of at least `weights.threshold` are ranked by score, highest
-first. Equal scores are ordered by the absolute difference between the starting lines of
-the old and new `def.name` ranges, smallest first. This puts the same line first. Equal
-distances are ordered by `new` in byte order. The first three are written with `rank` 1 to 3.
-An added row may be a candidate of several removed rows.
+An eligible `removed` or `added` row comes from a standalone entity with `def` and without
+`member_of`, or from a collision group whose members all have `def` and share one present
+`kind`. A standalone definition competes with other standalone definitions of its kind.
+A collision group competes with other groups of its members' kind. Its own name and parent
+chain supply `name` and `parents`. Its members supply evidence for the other features.
+
+For every removed row the eligible added rows are scored. Those with a score of at least
+`weights.threshold` are ranked by score, highest first. Equal scores are ordered by the
+absolute difference between the old and new anchor lines, smallest first. For a standalone
+definition the anchor is the starting line of `def.name`. For a group, sort its members
+by `def.file` in byte order and then by the starting line of `def.name`. The first member's
+starting line is the group's anchor. Equal distances are ordered by `new` in byte order.
+The first three are written with `rank` 1 to 3. An added row may be a candidate of several
+removed rows.
 
 The [tie example](examples/diff-candidate-ties.jsonl) has an old definition on line 20
 (zero-based) and equal-score candidates on lines 20, 21, 17, 23, and 0. The candidate on
 line 17 has the earlier key of the two candidates three lines away and takes rank 3.
+
+The [group example](examples/diff-group-candidates.jsonl) compares groups named alike with
+empty parent chains. The groups occupy different files. Their member bodies share a source
+and total five and ten lines, respectively. Both sides contribute two outgoing observations
+to the same paired target. The old group and one of its members each receive an observation
+from a paired source, and the new group has one such incoming observation from that source.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -271,9 +284,9 @@ denominator):
 | Feature | Weight | Numerator / denominator |
 | --- | --- | --- |
 | `name` | 30 | (L − d) / L, with d the Levenshtein distance between the two `name`s over Unicode scalar values and L the length of the longer; 1 000 000 when both are empty |
-| `file` | 18 | 1 000 000 when `def.file` is equal, else 0 |
+| `file` | 18 | 1 000 000 when both supply the same file, else 0. A definition supplies `def.file`; a group supplies a file when all members have that file |
 | `parents` | 18 | (L − d) / L over the two sequences of the names of the `parent` chain, from the outermost down, one name being one element; an entity without `parent` has the empty sequence; 1 000 000 when both are empty |
-| `size` | 12 | the `lines` of the shorter body / those of the longer; 0 when either has no body or the two bodies have different `body_src` |
+| `size` | 12 | the smaller body line count / the larger; 0 when either lacks a count or the two have different `body_src`. A group with a body and the same present `body_src` for every member supplies the sum of their `lines` |
 | `outgoing` | 13 | Σ min / Σ max over the two multisets of the relations leaving the entity, an element being (`rel`, mapped target) with paired targets only; 0 when Σ max is 0 |
 | `incoming` | 9 | the same over the relations arriving at the entity, an element being (`rel`, mapped source) |
 
@@ -284,6 +297,8 @@ depends on candidates.
 Each distinct effective reference or impl header link identity counts once in the multiset.
 Each eligible raw call or definition-site `implements` row counts once. Distinct role
 buckets therefore contribute separately even when they have the same paired neighbor.
+For a group, observations at the group key and at its member keys contribute to the same
+multisets. Their counts add for the same relation and paired neighbor.
 
 A candidate is a suggestion. Two short definitions in one file can pass the threshold on
 `file`, `parents` and `size` alone, so a removed entity with no counterpart may still have

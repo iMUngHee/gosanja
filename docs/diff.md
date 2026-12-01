@@ -83,11 +83,12 @@ name. A diff of two unrelated projects is written all the same, and its pairs me
 
 ## Candidates
 
-The diff never says that something was renamed or moved. A removed and an added definition
-stay removed and added, and a row of `candidates.jsonl` says that they may be the same, with the
-evidence they were ranked by: six features (name, file, parents, size, outgoing and incoming
-relations), each a number from 0 to 1 000 000, and the weighted score. At most three candidates
-are written for a removed definition, those at or above the threshold in the manifest.
+The diff keeps removed and added definitions or collision groups as separate rows.
+A row of `candidates.jsonl` shows a possible match and its weighted score. The score
+uses six features (name, file, parents, size, outgoing and incoming relations), each
+a number from 0 to 1 000 000. At most three candidates at or above the threshold in
+the manifest are written for a removed definition or group. Groups compare with
+groups of the same member kind and combine evidence from their members.
 
 Candidates are suggestions. A removed definition with nothing corresponding to it can still have
 candidates: two short functions in one file score above the threshold on file, parents and size

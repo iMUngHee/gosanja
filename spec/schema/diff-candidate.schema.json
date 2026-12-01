@@ -3,13 +3,19 @@
   "$id": "diff-candidate.schema.json",
   "type": "object",
   "properties": {
-    "old": {"$ref": "entity.schema.json#/$defs/key"},
-    "new": {"$ref": "entity.schema.json#/$defs/key"},
+    "old": {
+      "$ref": "entity.schema.json#/$defs/key",
+      "description": "Key of the removed standalone definition or collision group."
+    },
+    "new": {
+      "$ref": "entity.schema.json#/$defs/key",
+      "description": "Key of the added standalone definition or collision group."
+    },
     "rank": {
       "type": "integer",
       "minimum": 1,
       "maximum": 3,
-      "description": "Descending score, then ascending distance between the definition name start lines, then new in byte order."
+      "description": "Descending score, then ascending distance between candidate anchor lines, then new in byte order. A group uses the earliest definition name line in its first member file by byte order."
     },
     "score": {"$ref": "diff-candidate.schema.json#/$defs/measure"},
     "name": {"$ref": "diff-candidate.schema.json#/$defs/measure"},

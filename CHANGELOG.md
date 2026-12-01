@@ -40,6 +40,14 @@ Candidates with equal scores prefer the closest definition name line, with byte 
 of the new key breaking remaining ties. The scores and row layout stay the same.
 The order and membership of the first three candidates can change under diff 0.7.
 
+### Collision-group diff candidates
+
+Removed collision groups with one member kind can now suggest added groups of the
+same kind. Their name and parents come from the group, and member definitions and
+relations contribute the remaining evidence. The six features and diff 0.7 row
+layout stay the same. Consumers can use the group keys in the old and new entity
+tables to show the member declarations.
+
 ### TypeScript configuration discovery
 
 The TypeScript adapter indexes roots with `jsconfig.json` and configured packages in
