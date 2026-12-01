@@ -62,6 +62,11 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
 declare module "@sourcegraph/scip-typescript/dist/src/FileIndexer.js" {
   type Node = import("typescript").Node;
   type Declaration = import("typescript").Declaration;
+  export function resolvedJsxIntersectionMember(
+    checker: import("typescript").TypeChecker,
+    node: Node,
+    declarations: readonly Declaration[],
+  ): Declaration | null | undefined;
   export class FileIndexer {
     readonly document: { readonly relativePath: string };
     readonly sourceInfo: { range(node: Node): number[] | undefined };

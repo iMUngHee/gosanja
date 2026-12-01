@@ -1,7 +1,10 @@
 // Loaded only in the pinned indexer process when syntax is requested.
 
 import { writeFileSync } from "node:fs";
-import { FileIndexer } from "@sourcegraph/scip-typescript/dist/src/FileIndexer.js";
+import {
+  FileIndexer,
+  resolvedJsxIntersectionMember,
+} from "@sourcegraph/scip-typescript/dist/src/FileIndexer.js";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
 import ts from "typescript";
 import { scipRange, type Range } from "./positions.ts";
@@ -97,17 +100,26 @@ ProjectIndexer.prototype.index = function () {
       const value = isAlias ? checker.getAliasedSymbol(symbol) : symbol;
       if ((value.flags & ts.SymbolFlags.Value) === 0) continue;
 
+      const member = resolvedJsxIntersectionMember(
+        checker,
+        ts.isPropertyAccessExpression(tag) ? tag.name : tag,
+        value.declarations ?? [],
+      );
+      if (member === null) continue;
       const declaration = readableDeclaration(value);
-      const selected = isAlias
-        ? symbol.declarations
-        : declaration === undefined
-          ? value.declarations?.filter((declaration) => {
-              // A union or intersection property can have several constituent value declarations.
-              const name = ts.getNameOfDeclaration(declaration);
-              const member = name === undefined ? undefined : checker.getSymbolAtLocation(name);
-              return member !== undefined && readableDeclaration(member) === declaration;
-            })
-          : [declaration];
+      const selected =
+        member !== undefined
+          ? [member]
+          : isAlias
+            ? symbol.declarations
+            : declaration === undefined
+              ? value.declarations?.filter((declaration) => {
+                  // A union or intersection property can have several constituent value declarations.
+                  const name = ts.getNameOfDeclaration(declaration);
+                  const member = name === undefined ? undefined : checker.getSymbolAtLocation(name);
+                  return member !== undefined && readableDeclaration(member) === declaration;
+                })
+              : [declaration];
       for (const declaration of selected ?? []) {
         const symbol = raw.get(declaration);
         if (symbol === undefined) continue;

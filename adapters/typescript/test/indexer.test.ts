@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SymbolRole } from "@scip-code/scip";
 import { readStream } from "../src/scip.ts";
+import type { Range } from "../src/syntax/positions.ts";
 import { index, readJsonl, scratch, writeTree } from "./support/world.ts";
 
 function project(t: TestContext, sources: Record<string, string>): string {
@@ -268,11 +269,12 @@ test("a unique property of an intersection type literal has a global value refer
   const root = project(t, {
     "node_modules/qa-command/package.json":
       '{"name":"qa-command","version":"1.0.0","types":"./index.d.ts"}',
-    "node_modules/qa-command/index.d.ts": `declare const pkg: (() => null) &
-  { Input: () => null; Shared: () => null } &
-  { List: () => null; Shared: () => null };
+    "node_modules/qa-command/index.d.ts": `type Callback = () => null;
+declare const pkg: (() => null) &
+  { Input: Callback; Shared: Callback } &
+  { List: () => null; Shared: Callback };
 export { pkg as Command };
-export declare const Joint: typeof pkg & { Input: () => null };
+export declare const Joint: typeof pkg & { Input: Callback };
 `,
     [file]: `import { Command as Primitive, Joint } from "qa-command";
 export const View = () => <>
@@ -304,42 +306,103 @@ export const View = () => <>
   ]);
 });
 
-test("parenthesized intersection properties and single methods have global value references", (t) => {
+test("parenthesized intersection properties and selected overloads have global references", (t) => {
   const file = "src/view.tsx";
   const root = project(t, {
     [file]: `type Operand = (() => null) & (({ Input: () => null }));
 declare const Whole: (((() => null) & { Input: () => null }));
 type Method = ((() => null) & ({ Input(): null }));
 type Mixed = (() => null) & ({ Input(): null }) & ({ Input: () => null });
-type Overloaded = (() => null) & ({ Input(): null; Input(label: string): null });
-declare const Operand: Operand, Method: Method, Mixed: Mixed, Overloaded: Overloaded;
+type Overloaded = (() => null) & ({ Input(value: number): null; Input(): null });
+type Twin = (() => null) & { Input: (value: number) => null } & { Input: () => null };
+declare const Operand: Operand, Method: Method, Mixed: Mixed, Overloaded: Overloaded, Twin: Twin;
 export const View = () => <>
   <Operand.Input />
   <Whole.Input />
   <Method.Input />
   <Mixed.Input />
   <Overloaded.Input />
+  <Twin.Input />
 </>;
 `,
   });
   const run = index(t, root, "base,syntax");
   assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
   const prefix = "scip-typescript npm probe 1.0.0 src/`view.tsx`/";
-  const uses = occurrences(run.out, file);
-  for (const [line, col, end] of [
-    [10, 9, 14],
-    [11, 14, 19],
-  ]) {
-    const references = uses.filter(
-      ({ range }) =>
-        range.length === 3 && range[0] === line && range[1] === col && range[2] === end,
-    );
-    assert.equal(references.length, 2);
-    assert.ok(references.every(({ symbol }) => symbol.startsWith("local ")));
-  }
   assert.deepEqual(renders(run.out, file), [
-    { range: [7, 11, 7, 16], symbol: prefix + "Operand#Input." },
-    { range: [8, 9, 8, 14], symbol: prefix + "Whole.Input." },
-    { range: [9, 10, 9, 15], symbol: prefix + "Method#Input()." },
+    { range: [8, 11, 8, 16], symbol: prefix + "Operand#Input." },
+    { range: [9, 9, 9, 14], symbol: prefix + "Whole.Input." },
+    { range: [10, 10, 10, 15], symbol: prefix + "Method#Input()." },
+    { range: [11, 9, 11, 14], symbol: prefix + "Mixed#Input()." },
+    { range: [12, 14, 12, 19], symbol: prefix + "Overloaded#Input(1)." },
+    { range: [13, 8, 13, 13], symbol: prefix + "Twin#typeLiteral1:Input." },
   ]);
+});
+
+test("intersection JSX targets the selected declaration and supports computed literal names", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    [file]: `interface Other { Input(value: number): null; }
+type Mixed = Other & { Input(): null };
+interface Favoured { Input(): null; }
+type MixedReverse = { Input(value: number): null } & Favoured;
+type Component = () => null;
+interface Unknown { Input: Component; }
+type Ambiguous = Unknown & { Input: Component };
+const key = "Input";
+type Literal = (() => null) & { ["Input"]: () => null };
+type Constant = (() => null) & { [key](): null };
+declare const Mixed: Mixed, Reverse: MixedReverse, Ambiguous: Ambiguous, Literal: Literal, Constant: Constant;
+export const View = () => <>
+  <Mixed.Input></Mixed.Input>
+  <Reverse.Input />
+  <Ambiguous.Input />
+  <Literal.Input />
+  <Constant.Input />
+</>;
+interface Shape { field: { value: number } }
+type Data = Shape & { field: { value: number } };
+type Callable = Other & { Input: { (): null } };
+declare const Callable: Callable;
+export const secondary = <Callable.Input />;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/`view.tsx`/";
+  const sites = [
+    { range: [12, 9, 12, 14], symbol: prefix + "Mixed#Input()." },
+    { range: [13, 11, 13, 16], symbol: prefix + "Favoured#Input()." },
+    { range: [15, 11, 15, 16], symbol: prefix + "Literal#Input." },
+    { range: [16, 12, 16, 17], symbol: prefix + "Constant#Input()." },
+    { range: [22, 35, 22, 40], symbol: prefix + "Callable#Input." },
+  ] satisfies { range: Range; symbol: string }[];
+  assert.deepEqual(renders(run.out, file), sites);
+  const uses = occurrences(run.out, file);
+  const symbolsAt = (line: number, col: number, end: number) =>
+    uses
+      .filter(
+        ({ range }) =>
+          range.length === 3 && range[0] === line && range[1] === col && range[2] === end,
+      )
+      .map(({ symbol }) => symbol);
+  for (const {
+    range: [line, col, , end],
+    symbol,
+  } of sites) {
+    assert.deepEqual(symbolsAt(line, col, end), [symbol]);
+  }
+  assert.deepEqual(symbolsAt(12, 23, 28), [prefix + "Mixed#Input()."]);
+  const ambiguous = symbolsAt(14, 13, 18);
+  assert.equal(ambiguous.length, 2);
+  assert.ok(ambiguous.every((symbol) => symbol.startsWith("local ")));
+  assert.match(symbolsAt(19, 22, 27)[0] ?? "", /^local /);
+  for (const symbol of [prefix + "Literal#Input.", prefix + "Constant#Input()."]) {
+    assert.ok(
+      uses.some(
+        (occurrence) =>
+          occurrence.symbol === symbol && occurrence.symbolRoles === SymbolRole.Definition,
+      ),
+    );
+  }
 });
