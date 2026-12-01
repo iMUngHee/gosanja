@@ -1,0 +1,50 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -567,6 +567,10 @@
+             const module = this.scipSymbol(node.getSourceFile());
+             return this.cached(node, ScipSymbol.global(module, termDescriptor('default')));
+         }
++        if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && isModuleConstBinding(node)) {
++            const module = this.scipSymbol(node.getSourceFile());
++            return this.cached(node, ScipSymbol.global(module, termDescriptor(node.name.text)));
++        }
+         const prototypeAssignment = this.prototypeAssignment(node);
+         if (prototypeAssignment) {
+             // Declarations attached to prototype writes and their object literals belong
+@@ -894,6 +898,14 @@
+     return node !== undefined && ts.isPropertyAccessExpression(node) &&
+         ts.isBinaryExpression(node.parent) && node.parent.left === node &&
+         node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
++}
++function isModuleConstBinding(node) {
++    let owner = node.parent;
++    while (ts.isBindingElement(owner) || ts.isArrayBindingPattern(owner) || ts.isObjectBindingPattern(owner)) {
++        owner = owner.parent;
++    }
++    return ts.isVariableDeclaration(owner) && isModuleConst(owner) &&
++        !ts_inline.isVariableDeclarationInitializedToBareOrAccessedRequire(owner);
+ }
+ function isModuleConst(node) {
+     return ts.isVariableDeclarationList(node.parent) && (node.parent.flags & ts.NodeFlags.Const) !== 0 &&
+--- a/dist/src/TypeScriptInternal.js
++++ b/dist/src/TypeScriptInternal.js
+@@ -27,16 +27,11 @@
+ function isInJSFile(node) {
+     return !!(node.flags & ts.NodeFlags.JavaScriptFile);
+ }
+-function isVariableDeclarationInitializedToBareOrAccessedRequire(node) {
+-    if (node.kind === ts.SyntaxKind.BindingElement) {
++export function isVariableDeclarationInitializedToBareOrAccessedRequire(node) {
++    if (ts.isBindingElement(node)) {
+         node = node.parent.parent;
+     }
+-    return isVariableDeclaration(node) && !!node.initializer;
+-    // FIXME: This requires inlining a bunch of more definitions.
+-    //       ts.isRequireCall(allowAccessedRequire ? ts.getLeftmostAccessExpression(node.initializer) : node.initializer, /*requireStringLiteralLikeArgument*/ true);
+-}
+-function isVariableDeclaration(node) {
+-    return node.kind === ts.SyntaxKind.VariableDeclaration;
++    return ts.isVariableDeclarationInitializedToBareOrAccessedRequire(node);
+ }
+ export function isParameter(sym) {
+     // based on isFirstDeclarationOfSymbolParameter

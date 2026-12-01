@@ -189,3 +189,76 @@ export const View = () => <><Memo /><Forward /><Lazy /><Named /></>;
     );
   }
 });
+
+test("module const destructuring gives each binding a global name", (t) => {
+  const file = "src/view.tsx";
+  const root = project(t, {
+    [file]: `function setup() { return [() => null, () => 1, { Part: () => null }] as const; }
+export const [Provider, useCtx, { Part: Nested }] = setup();
+const { Part } = { Part: () => null };
+export function View(Parameter: () => null) {
+  const [Local] = setup();
+  useCtx();
+  return <><Provider /><Nested /><Part /><Local /><Parameter /></>;
+}
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/`view.tsx`/";
+  assert.deepEqual(renders(run.out, file), [
+    { range: [6, 12, 6, 20], symbol: prefix + "Provider." },
+    { range: [6, 24, 6, 30], symbol: prefix + "Nested." },
+    { range: [6, 34, 6, 38], symbol: prefix + "Part." },
+    { range: [6, 51, 6, 60], symbol: prefix + "View().(Parameter)" },
+  ]);
+  const bindings = occurrences(run.out, file);
+  for (const [line, name] of [
+    [1, "Provider"],
+    [1, "useCtx"],
+    [1, "Nested"],
+    [2, "Part"],
+  ]) {
+    const definition = bindings.find(
+      (row) => row.symbol === prefix + name + "." && row.symbolRoles === SymbolRole.Definition,
+    );
+    assert.equal(definition?.range[0], line);
+  }
+  assert.ok(bindings.some((row) => row.symbol === prefix + "useCtx." && row.range[0] === 5));
+});
+
+test("CommonJS destructured aliases refer to the exported property without defining a module binding", (t) => {
+  const file = "src/imports.cjs";
+  const use = "exports.total = direct + accessed + fromFactory;";
+  const root = project(t, {
+    "src/values.cjs": "module.exports = { amount: 1, group: { amount: 2 } };\n",
+    [file]: `const { amount: direct } = require("./values.cjs");
+const { amount: accessed } = require("./values.cjs").group;
+const { amount: indexed } = require("./values.cjs")["group"];
+const { amount: fromFactory } = (() => ({ amount: 3 }))();
+${use}
+`,
+  });
+  const run = index(t, root, "base");
+  assert.equal(run.result.layers.base?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/";
+  const bindings = occurrences(run.out, file);
+  const binding = (name: string) => prefix + "`imports.cjs`/" + name + ".";
+  const candidates = new Set(["direct", "accessed", "indexed", "fromFactory"].map(binding));
+  assert.deepEqual(
+    bindings
+      .filter(
+        ({ symbol, symbolRoles }) =>
+          (symbolRoles & SymbolRole.Definition) !== 0 && candidates.has(symbol),
+      )
+      .map(({ symbol }) => symbol),
+    [binding("fromFactory")],
+  );
+  const imported = bindings
+    .filter(({ range, symbol }) => range[0] === 4 && symbol.startsWith(prefix + "`values.cjs`/"))
+    .map(({ range, symbol }) => [use.slice(range[1], range[2]), symbol]);
+  assert.deepEqual(imported, [
+    ["direct", prefix + "`values.cjs`/amount0:"],
+    ["accessed", prefix + "`values.cjs`/amount1:"],
+  ]);
+});
