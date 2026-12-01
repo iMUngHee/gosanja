@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import ts from "typescript";
-import { inside, portable, relative } from "./paths.ts";
+import { inside, portable, relative, representative } from "./paths.ts";
 import { readWorkspace } from "./workspace.ts";
 
 /** One project the indexer indexes. */
@@ -17,7 +17,13 @@ export interface Project {
 }
 
 export type Graph =
-  | { ok: true; roots?: string[]; projects: Project[]; diagnostics: string[] }
+  | {
+      ok: true;
+      roots?: string[];
+      projects: Project[];
+      diagnostics: string[];
+      explicitProjects: boolean;
+    }
   | { ok: false; code: string; message: string };
 
 // scip-typescript passes this to parseJsonConfigFileContent (dist/src/Svelte.js).
@@ -37,9 +43,6 @@ class Refusal extends Error {
 
 /** Reads the configuration graph of the canonical `root`. */
 export function readGraph(root: string): Graph {
-  const projects: Project[] = [];
-  const diagnostics: string[] = [];
-  const visited = new Set<string>();
   let roots: string[] | undefined;
   try {
     roots = selectRoots(root);
@@ -50,17 +53,47 @@ export function readGraph(root: string): Graph {
       message: error instanceof Error ? error.message : String(error),
     };
   }
-  const walk = { root, roots, visited, projects, diagnostics };
   try {
-    for (const projectRoot of roots ?? ["."]) visit(walk, projectRoot);
+    const initial = readProjects(root, roots, new Map());
+    const pathsByConfig = new Map<string, string[]>();
+    for (const { config } of initial.projects) {
+      const real = fs.realpathSync(config);
+      const paths = pathsByConfig.get(real) ?? [];
+      paths.push(config);
+      pathsByConfig.set(real, paths);
+    }
+    const aliases = new Map<string, string>();
+    for (const [real, paths] of pathsByConfig) {
+      const chosen = paths.reduce((previous, candidate) =>
+        representative(real, candidate, previous),
+      );
+      for (const config of paths) {
+        if (config !== chosen) aliases.set(config, chosen);
+      }
+    }
+    // Traverse the selected spellings so their relative references determine the graph.
+    const explicitProjects = aliases.size > 0;
+    const { projects, diagnostics } = explicitProjects
+      ? readProjects(root, roots, aliases)
+      : initial;
+    if (projects.every((project) => project.fileNames.length === 0)) {
+      return {
+        ok: false,
+        code: "config-empty",
+        message: "the configuration graph selects no file",
+      };
+    }
+    return {
+      ok: true,
+      ...(roots === undefined ? {} : { roots }),
+      projects,
+      diagnostics,
+      explicitProjects,
+    };
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, code: error.code, message: error.message };
     throw error;
   }
-  if (projects.every((project) => project.fileNames.length === 0)) {
-    return { ok: false, code: "config-empty", message: "the configuration graph selects no file" };
-  }
-  return { ok: true, ...(roots === undefined ? {} : { roots }), projects, diagnostics };
 }
 
 // Leave the invocation of the conventional root tsconfig on the indexer's native path.
@@ -105,22 +138,32 @@ function configFile(root: string, directory: string, name: string): string | und
 interface Walk {
   root: string;
   roots: string[] | undefined;
+  aliases: ReadonlyMap<string, string>;
   visited: Set<string>;
   projects: Project[];
   diagnostics: string[];
 }
 
-// visit mirrors indexSingleProject: a project is keyed by the string it was named by, its
-// references are visited before its own files, and a config with errors is skipped together
-// with its references.
+function readProjects(
+  root: string,
+  roots: string[] | undefined,
+  aliases: ReadonlyMap<string, string>,
+) {
+  const walk: Walk = { root, roots, aliases, visited: new Set(), projects: [], diagnostics: [] };
+  for (const projectRoot of roots ?? ["."]) visit(walk, projectRoot);
+  return { projects: walk.projects, diagnostics: walk.diagnostics };
+}
+
+// References precede the referring project. A config with errors and its references are skipped.
 function visit(walk: Walk, projectRoot: string): void {
-  const { root, roots, visited, projects, diagnostics } = walk;
-  if (visited.has(projectRoot)) return;
-  visited.add(projectRoot);
+  const { root, roots, aliases, visited, projects, diagnostics } = walk;
   const projectPath = path.resolve(root, projectRoot);
-  const config = ts.sys.directoryExists(projectPath)
+  const written = ts.sys.directoryExists(projectPath)
     ? path.join(projectPath, "tsconfig.json")
     : projectPath;
+  const config = aliases.get(written) ?? written;
+  if (visited.has(config)) return;
+  visited.add(config);
   const rel = relative(root, config);
   if (rel === undefined || !inside(root, config) || !portable(rel)) {
     throw new Refusal("config-invalid", `${config} lies outside the root`);
@@ -133,7 +176,7 @@ function visit(walk: Walk, projectRoot: string): void {
   const parsed = parseProject(config, rel, roots !== undefined);
   const errors = parsed.errors.filter((error) => error.code !== 18003);
   if (errors.length > 0) {
-    if (projectRoot === "." || roots?.includes(config)) {
+    if (projectRoot === "." || roots?.includes(written)) {
       throw new Refusal("config-invalid", `${rel}: ${errors.map(flatten).join("; ")}`);
     }
     diagnostics.push("reference-config-invalid");
@@ -158,11 +201,7 @@ function visit(walk: Walk, projectRoot: string): void {
     // The indexer throws "no indexable files in project" and exits 1, losing every project.
     throw new Refusal("config-invalid", `${rel} lists no file the compiler can load`);
   }
-  // The walk is keyed by spelling, as the indexer's; one config reached by several spellings
-  // is one project.
-  if (!projects.some((project) => project.config === config)) {
-    projects.push({ config, rel, fileNames });
-  }
+  projects.push({ config, rel, fileNames });
 }
 
 /** Reads a config with scip-typescript's file extensions. For the native tsconfig path,

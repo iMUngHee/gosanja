@@ -1,6 +1,5 @@
-// scip-typescript's command-line driver overrides explicit jsconfig options. Index the
-// validated graph with the same ProjectIndexer and SCIP output, using the compiler's
-// defaults for the original config names.
+// Index the adapter's selected graph with the same ProjectIndexer and SCIP output.
+// This lets the adapter fix the project order and preserve explicit jsconfig options.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,8 +9,14 @@ import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectInd
 import { INDEXER_VERSION } from "./indexer.ts";
 import { parseProject } from "./project.ts";
 
-const [output, maxBytes, ...configs] = process.argv.slice(2);
-if (output === undefined || maxBytes === undefined) throw new Error("missing indexer arguments");
+const [output, maxBytes, mode, ...configs] = process.argv.slice(2);
+if (
+  output === undefined ||
+  maxBytes === undefined ||
+  (mode !== "native" && mode !== "discovered")
+) {
+  throw new Error("missing indexer arguments");
+}
 
 const cwd = process.cwd();
 const cache = {
@@ -38,7 +43,7 @@ try {
   );
   for (const config of configs) {
     const rel = path.relative(cwd, config);
-    const parsed = parseProject(config, rel, true);
+    const parsed = parseProject(config, rel, mode === "discovered");
     if (parsed.fileNames.length === 0) continue;
     if (parsed.fileNames.some((file) => file.endsWith(".svelte"))) {
       Object.assign(parsed.options, { allowNonTsExtensions: true, allowJs: true });

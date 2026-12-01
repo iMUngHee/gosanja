@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse } from "yaml";
 import { compareBytes } from "./contract.ts";
-import { inside, relative } from "./paths.ts";
+import { inside, relative, representative } from "./paths.ts";
 
 /** The package directories selected by a root workspace manifest. */
 export interface Workspace {
@@ -71,8 +71,7 @@ function discover(root: string, manifest: string, patterns: unknown): Workspace 
   const candidates = fs
     .globSync(include, { cwd: root, exclude, withFileTypes: true })
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-    .map((entry) => path.join(entry.parentPath, entry.name))
-    .sort(compareBytes);
+    .map((entry) => path.join(entry.parentPath, entry.name));
   const members = new Map<string, string>();
   for (const member of candidates) {
     let real: string;
@@ -84,7 +83,7 @@ function discover(root: string, manifest: string, patterns: unknown): Workspace 
     } catch {
       continue;
     }
-    if (!members.has(real) || real === member) members.set(real, member);
+    members.set(real, representative(real, member, members.get(real)));
   }
   return { manifest, members: [...members.values()].sort(compareBytes) };
 }

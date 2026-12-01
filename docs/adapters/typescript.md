@@ -76,6 +76,10 @@ patches needs npm, Git and tar. The adapter selects the first configuration that
    Links back to the root, outside the root, or with an unresolvable target are skipped.
    Use a literal link path as the glob prefix to search inside a linked container directory.
 
+When a project reference and another reference or selected workspace member reach the same
+config file through different paths, the adapter indexes it once. It uses the physical path
+if one of those paths is physical, or the first reached alias in UTF-8 byte order.
+
 Install the project's own dependencies before indexing it. Without them the compiler cannot
 resolve names into packages: a call on a value of a package's type has no reference in the
 index and is an `open-call` gap, an object literal that an installed type would type becomes

@@ -2,6 +2,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { compareBytes } from "./contract.ts";
 
 // file.schema.json#/$defs/path: no drive prefix, no `.` or `..` segment, no empty segment, no
 // backslash. The adapter also refuses control characters, which no tool handles reliably.
@@ -32,6 +33,13 @@ export function relative(root: string, abs: string): string | undefined {
     return undefined;
   }
   return rel.split(path.sep).join("/");
+}
+
+/** Prefer a selected physical path to its aliases, otherwise the first spelling by UTF-8 bytes. */
+export function representative(real: string, candidate: string, previous?: string): string {
+  if (previous === undefined || candidate === real) return candidate;
+  if (previous === real || compareBytes(previous, candidate) <= 0) return previous;
+  return candidate;
 }
 
 /** Whether `abs`, with links followed, lies inside the canonical `root`. A path whose real

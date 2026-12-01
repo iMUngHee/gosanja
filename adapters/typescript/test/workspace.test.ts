@@ -251,6 +251,46 @@ test("workspace discovery skips dangling and cyclic links without hiding other p
   );
 });
 
+test("project references and workspace roots use one representative for a linked config", (t) => {
+  const root = scratch(t);
+  writeTree(root, {
+    "pnpm-workspace.yaml": 'packages: ["packages/*"]',
+    "packages/app/package.json": '{"name":"probe-app"}',
+    "packages/app/tsconfig.json": '{"files":["app.ts"],"references":[{"path":"../z"}]}',
+    "packages/app/app.ts": "export const app = 1;",
+    "physical/ui/package.json": '{"name":"probe-ui"}',
+    "physical/ui/tsconfig.json": '{"compilerOptions":{"composite":true},"files":["index.ts"]}',
+    "physical/ui/index.ts": "export const item = 1;",
+  });
+  for (const alias of ["a", "z"]) {
+    fs.symlinkSync("../physical/ui", path.join(root, "packages", alias));
+  }
+
+  check(
+    index(t, root, "base,build"),
+    ["packages/a/index.ts", "packages/app/app.ts"],
+    ["packages/a/tsconfig.json", "packages/app/tsconfig.json"],
+  );
+
+  writeTree(root, { "pnpm-workspace.yaml": 'packages: ["packages/*", "physical/*"]' });
+  check(
+    index(t, root, "base,build"),
+    ["physical/ui/index.ts", "packages/app/app.ts"],
+    ["packages/app/tsconfig.json", "physical/ui/tsconfig.json"],
+  );
+
+  writeTree(root, {
+    "tsconfig.json":
+      '{"files":["root.ts"],"references":[{"path":"packages/app"},{"path":"packages/a"}]}',
+    "root.ts": "export const entry = 1;",
+  });
+  check(
+    index(t, root, "base,build"),
+    ["packages/a/index.ts", "packages/app/app.ts", "root.ts"],
+    ["packages/a/tsconfig.json", "packages/app/tsconfig.json", "tsconfig.json"],
+  );
+});
+
 test("a workspace manifest must be a file inside the root", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");
