@@ -94,26 +94,36 @@ test("test marks follow the default test paths on the files the tsconfig include
   );
 });
 
-test("every row of a project with a reference is valid, and a target key longer than 1024 bytes fails only the build", (t) => {
-  const root = path.join(scratch(t), "root");
-  const deep = `${"d".repeat(200)}/`.repeat(6);
-  writeTree(root, {
-    "package.json": '{"name":"probe","version":"1.0.0"}',
-    "tsconfig.json": JSON.stringify({ include: ["src"], references: [{ path: `./${deep}` }] }),
-    "src/a.ts": "export const a = 1;\n",
-    [`${deep}package.json`]: '{"name":"deep","version":"1.0.0"}',
-    [`${deep}tsconfig.json`]: JSON.stringify({ include: ["b.ts"] }),
-    [`${deep}b.ts`]: "export const b = 2;\n",
-  });
-  const indexed = index(t, root);
-  assert.deepEqual(indexed.result.layers.build, {
-    status: "failed",
-    diagnostics: [{ code: "target-key-invalid" }],
-  });
-  assert.equal(indexed.result.layers.base!.status, "ok");
-  assert.equal(indexed.result.layers.syntax!.status, "ok");
-  assert.equal(fs.existsSync(path.join(indexed.out, "build.jsonl")), false);
+test(
+  "a target key longer than 1024 bytes fails only the build",
+  {
+    skip:
+      process.platform === "darwin" &&
+      "macOS refuses any path longer than 1024 bytes, so no file there has a longer key",
+  },
+  (t) => {
+    const root = path.join(scratch(t), "root");
+    const deep = `${"d".repeat(200)}/`.repeat(6);
+    writeTree(root, {
+      "package.json": '{"name":"probe","version":"1.0.0"}',
+      "tsconfig.json": JSON.stringify({ include: ["src"], references: [{ path: `./${deep}` }] }),
+      "src/a.ts": "export const a = 1;\n",
+      [`${deep}package.json`]: '{"name":"deep","version":"1.0.0"}',
+      [`${deep}tsconfig.json`]: JSON.stringify({ include: ["b.ts"] }),
+      [`${deep}b.ts`]: "export const b = 2;\n",
+    });
+    const indexed = index(t, root);
+    assert.deepEqual(indexed.result.layers.build, {
+      status: "failed",
+      diagnostics: [{ code: "target-key-invalid" }],
+    });
+    assert.equal(indexed.result.layers.base!.status, "ok");
+    assert.equal(indexed.result.layers.syntax!.status, "ok");
+    assert.equal(fs.existsSync(path.join(indexed.out, "build.jsonl")), false);
+  },
+);
 
+test("every row of a project with a reference is valid", (t) => {
   const short = path.join(scratch(t), "root");
   writeTree(short, {
     "package.json": '{"name":"probe","version":"1.0.0"}',

@@ -1166,7 +1166,14 @@ fn a_failed_base_under_automatic_choice_leaves_the_snapshot_alone() {
                 out.as_os_str(),
             ],
             |command| {
-                command.env("XDG_CACHE_HOME", &cache);
+                // The variable the engine reads its user cache directory from on this platform.
+                if cfg!(target_os = "macos") {
+                    command.env("HOME", &cache);
+                } else if cfg!(target_os = "windows") {
+                    command.env("LOCALAPPDATA", &cache);
+                } else {
+                    command.env("XDG_CACHE_HOME", &cache);
+                }
             },
         )
     };

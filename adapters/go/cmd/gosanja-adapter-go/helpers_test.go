@@ -35,14 +35,17 @@ func repo(t *testing.T) string {
 	return dir
 }
 
-// realGo is the go command the tests run under, found on the test's own PATH.
+// realGoPath is the go command on the test process's PATH as the process started. A run
+// later puts a world's bin, which can hold a fake go, at the front of that PATH.
+var realGoPath, realGoErr = exec.LookPath("go")
+
+// realGo is the go command the tests run under.
 func realGo(t *testing.T) string {
 	t.Helper()
-	path, err := exec.LookPath("go")
-	if err != nil {
-		t.Fatalf("the tests need the go command: %v", err)
+	if realGoErr != nil {
+		t.Fatalf("the tests need the go command: %v", realGoErr)
 	}
-	return path
+	return realGoPath
 }
 
 // The go commands a test runs itself, outside the adapter, see a home of their own with Go

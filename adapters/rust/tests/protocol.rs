@@ -707,7 +707,8 @@ fn probe_document() -> Vec<scip::types::Occurrence> {
 
 /// Replaces `name` on the case's `PATH` by a script that runs `body` with `$REAL` the
 /// program it replaces. The case's `PATH` holds few programs, so the script calls the
-/// host's `cat`, `grep`, `sed` and `rm` by their paths.
+/// host's `cat`, `grep`, `sed` and `rm` by their paths. `edit SCRIPT FILE` runs `sed` on a
+/// file in place, which `sed -i` spells differently in GNU and BSD `sed`.
 fn wrap(c: &Case, name: &str, body: &str) {
     let real = fs::canonicalize(c.bin.join(name)).unwrap();
     let script = c.bin.join(format!("{name}.wrapper"));
@@ -719,6 +720,9 @@ fn wrap(c: &Case, name: &str, body: &str) {
             .unwrap();
         writeln!(tools, "{tool}() {{ '{}' \"$@\"; }}", path.display()).unwrap();
     }
+    tools.push_str(
+        "edit() { sed \"$1\" \"$2\" > \"$2.edit\" && cat \"$2.edit\" > \"$2\" && rm \"$2.edit\"; }\n",
+    );
     fs::write(
         &script,
         format!("#!/bin/sh\n{tools}REAL='{}'\n{body}\n", real.display()),
@@ -814,7 +818,7 @@ fn the_probe_gives_its_row() {
     assert_eq!(builds.len(), 1);
     assert_eq!(builds[0]["id"], "probe-lib-probe");
     assert_eq!(builds[0]["profile"], "dev");
-    assert_eq!(builds[0]["target"], "x86_64-unknown-linux-gnu");
+    assert_eq!(builds[0]["target"], support::host_ir_triple());
     assert!(
         builds[0]["toolchain"]
             .as_str()
@@ -978,7 +982,7 @@ fn calls_outcomes_from_the_emitted_module() {
     // A `rustc` that runs the real one and then cuts or removes the file it was told to
     // write. Cut before the compile unit, the module is unreadable and names no compiler.
     for (action, code) in [
-        (r#"sed -i '/DICompileUnit/,$d' "$ir""#, "ir-unreadable"),
+        (r#"edit '/DICompileUnit/,$d' "$ir""#, "ir-unreadable"),
         (r#"rm -f "$ir""#, "ir-missing"),
     ] {
         let c = Case::new();
@@ -1153,7 +1157,7 @@ fn a_file_changed_after_the_build_gives_no_rows() {
     c.stub(&format!(
         "if [ \"$1\" = --version ]; then echo 'rust-analyzer 0.3.3049-standalone'; exit 0; fi\n\
          '{cp}' -p src/lib.rs \"$4.stamp\"\n\
-         '{sed}' -i 's/a comment/A comment/' src/lib.rs\n\
+         '{sed}' 's/a comment/A comment/' \"$4.stamp\" > src/lib.rs\n\
          '{touch}' -r \"$4.stamp\" src/lib.rs\n\
          '{rm}' \"$4.stamp\"\n\
          '{cp}' index.scip \"$4\"",
@@ -1319,7 +1323,7 @@ fn build_contexts_say_what_was_built_and_hold_no_path() {
         assert_eq!(builds[3]["features"], json!(["default", "fast"]));
         for b in builds {
             assert_eq!(b["profile"], "dev");
-            assert_eq!(b["target"], "x86_64-unknown-linux-gnu");
+            assert_eq!(b["target"], support::host_ir_triple());
             assert!(
                 b["toolchain"]
                     .as_str()
@@ -1456,8 +1460,14 @@ fn engine_run(c: &Case, cache: &std::path::Path, out: &std::path::Path) -> std::
     if !link.exists() {
         symlink(support::adapter_binary(), link).unwrap();
     }
-    c.command(support::engine())
-        .env("XDG_CACHE_HOME", cache)
+    let mut command = c.command(support::engine());
+    // The variable the engine reads its user cache directory from on this host.
+    if cfg!(target_os = "macos") {
+        command.env("HOME", cache);
+    } else {
+        command.env("XDG_CACHE_HOME", cache);
+    }
+    command
         .arg("index")
         .arg("--root")
         .arg(&c.root)
@@ -1600,7 +1610,7 @@ fn calls_refuse_prerelease_producers_after_reading_all_modules() {
         (
             "1.102.0-nightly",
             false,
-            r#"sed -i '/ = call .* !dbg !/s/!dbg ![0-9][0-9]*/!dbg !999999/' "$ir""#,
+            r#"edit '/ = call .* !dbg !/s/!dbg ![0-9][0-9]*/!dbg !999999/' "$ir""#,
             "ir-unreadable",
         ),
     ] {
@@ -1619,12 +1629,12 @@ for a in "$@"; do
     case "$a" in
         --emit=llvm-ir=*/0.ll)
             ir="${{a#--emit=llvm-ir=}}"
-            sed -i '/DICompileUnit/s/rustc version [^ ]*/rustc version {release}/' "$ir"
+            edit '/DICompileUnit/s/rustc version [^ ]*/rustc version {release}/' "$ir"
             {damage}
             ;;
         --emit=llvm-ir=*/1.ll)
             ir="${{a#--emit=llvm-ir=}}"
-            sed -i '/DICompileUnit/,$d' "$ir"
+            edit '/DICompileUnit/,$d' "$ir"
             ;;
     esac
 done

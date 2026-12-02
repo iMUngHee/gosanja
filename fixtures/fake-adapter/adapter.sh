@@ -144,7 +144,10 @@ index)
     if [ "$mode" = old-result ]; then contract=0.3; fi
     if [ "$mode" = old-build-result ]; then contract=0.4; fi
     if [ "$mode" = old-token-result ]; then contract=0.5; fi
-    build='"build":'"${build_entry:-{\"status\":\"ok\"\}}"
+    # Not a ${build_entry:-...} default: a brace escaped inside one keeps its backslash in
+    # bash, which is /bin/sh on macOS, and loses it in dash.
+    build='"build":'"$build_entry"
+    [ -n "$build_entry" ] || build='"build":{"status":"ok"}'
     case "$mode" in
         build-failed) build='"build":{"status":"failed","diagnostics":[{"code":"probe-build-error","message":"the build probe failed"}]}' ;;
         build-no-status) build='' ;;

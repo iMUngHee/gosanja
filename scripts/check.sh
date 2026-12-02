@@ -237,6 +237,13 @@ if ! go mod download; then
         "'go mod download' in adapters/go, which needs the network" >&2
     exit 1
 fi
+# The adapter's tests run go on fixtures/go-flow, whose module graph reaches past the
+# adapter's build list.
+if ! (cd ../../fixtures/go-flow && go list -m all >/dev/null); then
+    echo "check.sh: the module cache lacks part of fixtures/go-flow's module graph; fill it once" \
+        "with 'go list -m all' in fixtures/go-flow, which needs the network" >&2
+    exit 1
+fi
 go vet ./...
 go test -count=1 -v ./...
 go mod verify

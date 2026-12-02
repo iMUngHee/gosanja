@@ -133,6 +133,36 @@ impl Case {
         fs::rename(script, self.bin.join("rust-analyzer")).unwrap();
     }
 }
+/// The target triple that the cases' `rustc` writes into an LLVM module for the host, which a
+/// build without `--target` records. It differs between hosts: the goldens hold an `x86_64`
+/// Linux one.
+pub fn host_ir_triple() -> &'static str {
+    static TRIPLE: OnceLock<String> = OnceLock::new();
+    TRIPLE.get_or_init(|| {
+        let rustc = Path::new(env!("CARGO")).with_file_name("rustc");
+        let o = Command::new(rustc)
+            .env_clear()
+            .args([
+                "--crate-type=lib",
+                "--crate-name=probe",
+                "--emit=llvm-ir",
+                "-o",
+                "-",
+                "-",
+            ])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("target triple = \"")?.strip_suffix('"'))
+            .expect("a target triple")
+            .to_owned()
+    })
+}
+
 pub fn engine() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| built(&["-p", "gosanja", "--bin", "gosanja"]))

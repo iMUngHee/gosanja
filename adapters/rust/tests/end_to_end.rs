@@ -85,6 +85,20 @@ fn index(case: &Case, root: &Path, out: &Path) -> Output {
 }
 
 /// Every file of a snapshot directory, by name.
+/// A snapshot made on this host as the goldens' `x86_64` Linux host makes it: a build without
+/// `--target` takes its target from the host, and the manifest records it.
+fn on_golden_host(mut files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+    let host = format!("\"target\":\"{}\"", support::host_ir_triple());
+    for (name, bytes) in &mut files {
+        if name == "manifest.json" {
+            *bytes = String::from_utf8_lossy(bytes)
+                .replace(&host, "\"target\":\"x86_64-unknown-linux-gnu\"")
+                .into_bytes();
+        }
+    }
+    files
+}
+
 fn snapshot_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<_> = fs::read_dir(dir)
         .expect("a snapshot")
@@ -333,7 +347,7 @@ fn the_engine_finds_and_runs_the_adapter_and_gives_the_golden_snapshot() {
         .output()
         .expect("gosanja runs"));
     assert_eq!(
-        snapshot_bytes(&out),
+        on_golden_host(snapshot_bytes(&out)),
         snapshot_bytes(&fixture().join("expected"))
     );
     let manifest: Value =
@@ -1187,7 +1201,10 @@ fn the_calls_of_the_fixture_reach_the_snapshot() {
     let out = case.temp.path().join("snapshot");
     ok(&index(&case, &root, &out));
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-calls/expected");
-    assert_eq!(snapshot_bytes(&out), snapshot_bytes(&golden));
+    assert_eq!(
+        on_golden_host(snapshot_bytes(&out)),
+        snapshot_bytes(&golden)
+    );
 
     let relations = table(&out, "relations.jsonl");
     let compiled: Vec<&Value> = relations

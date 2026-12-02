@@ -12,10 +12,12 @@ in `adapters/go`, and Node 22.23.4 or later with npm for the TypeScript adapter 
 `adapters/typescript`. The gate never downloads a Go module or an npm package: it keeps your
 module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
 `GONOPROXY` included, and it reads npm's cache and no other npm or Node setting of yours. So
-fill both caches once, the one step that needs the network:
+fill both caches once, the one step that needs the network. The Go adapter's tests also read
+the module graph of `fixtures/go-flow`, which reaches past the adapter's build list:
 
 ```sh
 (cd adapters/go && go mod download)
+(cd fixtures/go-flow && go list -m all)
 npm --prefix adapters/typescript ci --ignore-scripts
 scripts/check.sh
 ```

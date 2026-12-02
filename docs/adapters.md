@@ -235,7 +235,8 @@ the engine replaces it only at the end, by two renames. A run killed in the inst
 between them leaves `--out` missing and the previous snapshot in a directory `.tmp…/previous`
 beside it. A stopped run leaves two directories behind, which can be removed when no run is
 in progress: its scratch directory, named `.tmp…`, under `gosanja` in the user's cache
-directory (`$XDG_CACHE_HOME` or `~/.cache`), and an empty `.tmp…` beside `--out`.
+directory (`$XDG_CACHE_HOME` or `~/.cache`; `~/Library/Caches` on macOS and
+`%LOCALAPPDATA%` on Windows), and an empty `.tmp…` beside `--out`.
 
 Choosing the limit. For the Rust adapter the largest processes of a run are measured in
 [the research record](research/rust-adapter-measurements.md): on a workspace of 388

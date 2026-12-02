@@ -210,7 +210,9 @@ test("the indexer runs in the root with an environment of the adapter's own unde
       "--output",
       path.join(work, "index.scip"),
     ]);
-    assert.deepEqual(seen.env, {
+    // macOS adds __CF_USER_TEXT_ENCODING to every process, even one started with no environment.
+    const { __CF_USER_TEXT_ENCODING: _, ...env } = seen.env;
+    assert.deepEqual(process.platform === "darwin" ? env : seen.env, {
       LANG: "C",
       LC_ALL: "C",
       TZ: "UTC",
