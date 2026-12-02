@@ -416,3 +416,86 @@ export const secondary = <Callable.Input />;
     );
   }
 });
+
+test("a value read of an import merged with a local value refers to the local declaration", (t) => {
+  const root = project(t, {
+    "src/types.ts": "export interface Option { label: string }\n",
+    "src/tag.tsx": `import type { Option } from "./types";
+export const View = (props: Option) => <Option label={props.label}></Option>;
+const Option = (props: Option) => null;
+`,
+    "src/sub.tsx": `import type { Option } from "./types";
+const Option = { Sub: (props: Option) => null };
+export const view = <Option.Sub label="s" />;
+`,
+    "src/call.ts": `import { type Option } from "./types";
+const Option = (label: string): Option => ({ label });
+export const made = Option("c");
+export const bag = { Option };
+export type Shape = typeof Option;
+`,
+    "src/value.ts": `import { Option } from "./types";
+const Option = { make: (label: string): Option => ({ label }) };
+export const made = Option.make("m");
+`,
+    "src/default.ts": `import { type Option } from "./types";
+const Option = (props: Option) => null;
+export default Option;
+`,
+  });
+  const run = index(t, root, "base,syntax");
+  assert.equal(run.result.layers.syntax?.status, "ok", run.stderr);
+  const prefix = "scip-typescript npm probe 1.0.0 src/";
+  const imported = prefix + "`types.ts`/Option#";
+  // Every use of either Option, as [line, column, symbol], definitions excluded.
+  const uses = (file: string) => {
+    const local = `${prefix}\`${path.basename(file)}\`/Option.`;
+    return occurrences(run.out, file)
+      .filter(
+        ({ symbol, symbolRoles }) =>
+          (symbol === local || symbol === imported) && (symbolRoles & SymbolRole.Definition) === 0,
+      )
+      .map(({ range, symbol }) => [range[0], range[1], symbol === local ? "local" : "imported"]);
+  };
+  assert.deepEqual(uses("src/tag.tsx"), [
+    [0, 14, "imported"],
+    [1, 28, "imported"],
+    [1, 40, "local"],
+    [1, 69, "local"],
+    [2, 23, "imported"],
+  ]);
+  assert.deepEqual(uses("src/sub.tsx"), [
+    [0, 14, "imported"],
+    [1, 30, "imported"],
+    [2, 21, "local"],
+  ]);
+  assert.deepEqual(uses("src/call.ts"), [
+    [0, 14, "imported"],
+    [1, 32, "imported"],
+    [2, 20, "local"],
+    [3, 21, "local"],
+    [4, 27, "local"],
+  ]);
+  assert.deepEqual(uses("src/value.ts"), [
+    [0, 9, "imported"],
+    [1, 40, "imported"],
+    [2, 20, "local"],
+  ]);
+  // A default export exports both meanings of the merged name.
+  assert.deepEqual(uses("src/default.ts"), [
+    [0, 14, "imported"],
+    [1, 23, "imported"],
+    [2, 15, "local"],
+    [2, 15, "imported"],
+  ]);
+
+  assert.deepEqual(renders(run.out, "src/tag.tsx"), [
+    { range: [1, 40, 1, 46], symbol: prefix + "`tag.tsx`/Option." },
+  ]);
+  const sub = occurrences(run.out, "src/sub.tsx").find(
+    ({ range, symbolRoles }) =>
+      range[0] === 1 && range[1] === 17 && (symbolRoles & SymbolRole.Definition) !== 0,
+  )?.symbol;
+  assert.ok(sub !== undefined && !sub.startsWith("local "), sub);
+  assert.deepEqual(renders(run.out, "src/sub.tsx"), [{ range: [2, 28, 2, 31], symbol: sub }]);
+});

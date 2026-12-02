@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.8`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.9`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -240,6 +240,12 @@ Other readings of the index:
   call or tag with a bare or dotted name, the index records the function when the TypeScript
   checker resolves a signature to its declaration, even when an interface or a type alias
   shares the name. Other references to the merged name can refer to multiple symbols.
+- **A local value can share its name with an import.** TypeScript accepts a local value
+  declared under the name of an import that brings no value, such as an interface imported
+  with or without `type`, and the checker holds both as one symbol. A value read of the
+  name (a call, a JSX tag, a property access, `typeof` or a shorthand property) refers to
+  the local declaration, and a type position refers to the imported declaration. An
+  `export default` or `export =` of the name refers to both, since it exports both meanings.
 - **Intersection members.** A property or method declared in an inline type literal of a
   named variable or type alias's intersection has a symbol when the checker locates its
   declaration and its owner has a global symbol. A computed property name can use a literal
@@ -339,8 +345,9 @@ reference. Type-only imports use the same role.
 
 A `renders` row carries each opening or self-closing JSX component name's range and exact
 indexed value symbol. The pinned indexer's TypeScript checker identifies the value
-declaration in its compiler program. A function or constant sharing its name with a type
-gets the render evidence, and a class gets it through its class symbol. Type-only references
+declaration in its compiler program. A function or constant sharing its name with a type,
+including an imported one, gets the render evidence, and a class gets it through its class
+symbol. Type-only references
 retain their ordinary evidence. `<Group.Card>` supplies the token for `Card`, and
 `<Card<T>>` supplies the token for `Card`. The adapter leaves closing tags, fragment
 delimiters, namespaced tags and intrinsic names such as `div` and `foo-bar` to ordinary

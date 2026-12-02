@@ -30,7 +30,7 @@ the fact is absent.
 
 ### Patched TypeScript indexer
 
-The TypeScript adapter records `scip-typescript 0.6.2+gosanja.8` in its SCIP metadata and
+The TypeScript adapter records `scip-typescript 0.6.2+gosanja.9` in its SCIP metadata and
 snapshot manifests. After installing its npm lock, apply and verify the patches with
 `node indexer/pin.ts apply` from `adapters/typescript`. The adapter contract and snapshot
 and diff formats are unchanged.
@@ -43,6 +43,11 @@ existing import resolution. JSX references to the indexed value bindings can car
 Direct calls and tags at bare or dotted names shared by a function and a namespace
 refer to the function the TypeScript checker resolves, including when an interface or a
 type alias shares the name. Other references to the merged name can retain multiple symbols.
+A local value that shares its name with an import bringing no value, such as a type-only
+import of an interface, is read as itself: calls, JSX tags, property accesses, `typeof` and
+shorthand properties refer to the local declaration instead of the imported type, and its
+JSX tags carry `render`. Type positions still refer to the import, and a default export of
+the name refers to both.
 A property or method from an inline intersection type literal has a symbol, including a
 computed name that resolves to a literal property key. Parentheses around the literal or
 intersection are transparent. When several declarations contribute to a JSX tag member,

@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.8",
+  "version": "0.6.2+gosanja.9",
   "files": {
-    "dist/package.json": "5b64b37c055065fee91da801e61e4602d0f59ec055c28e9724bc1c1032a7131c",
-    "dist/src/FileIndexer.js": "7d143a4a0c76a4e7be8aa07ed19b92878ae0031a76f989c78778c6c4866679f4",
+    "dist/package.json": "409224c745fc73f34a0efe7d8112038531362865e2bebdb5f52e8ad7ad570b21",
+    "dist/src/FileIndexer.js": "25f10771a921755c5447ce9943e3313d194d4152977ce3897143707537341ed2",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "72d2ac2191bea65fa6c91bcc59ced0b17fe7b4bc5ec01d75def69c9d8da96954"
   },
@@ -17,6 +17,7 @@
     "06-module-const-bindings.patch",
     "07-merged-function-callee.patch",
     "08-intersection-members.patch",
-    "09-project-reference-source.patch"
+    "09-project-reference-source.patch",
+    "10-merged-local-value.patch"
   ]
 }

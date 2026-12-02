@@ -333,6 +333,54 @@ export const cross = Cross();
   );
 });
 
+test("renders and calls of a local value use it, not a same-name type-only import", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  const file = "src/card.tsx";
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": '{"compilerOptions":{"jsx":"preserve"},"include":["src"]}',
+    "src/types.ts": "export interface Option { label: string }\n",
+    [file]: `import { type Option } from "./types";
+const Option = (props: Option) => null;
+export const Card = () => <Option label="c" />;
+export const invoke = () => Option({ label: "i" });
+`,
+  });
+  const out = path.join(dir, "snapshot");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+
+  const entities = readJsonl(path.join(out, "entities.jsonl"));
+  const named = (name: string, kind: string) =>
+    entities.find((entity) => entity.name === name && entity.kind === kind)?.key as
+      string | undefined;
+  const local = named("Option", "typescriptreact:constant");
+  const imported = named("Option", "typescript:interface");
+  const label = named("label", "typescript:property");
+  const card = named("Card", "typescriptreact:constant");
+  const invoke = named("invoke", "typescriptreact:constant");
+  assert.ok(local && imported && label && card && invoke);
+  const relations = readJsonl(path.join(out, "relations.jsonl"));
+  const from = (key: string) =>
+    relations
+      .filter((relation) => relation.from === key)
+      .map(({ rel, to, roles }) => ({ rel, to, roles }));
+  assert.deepEqual(from(card), [
+    { rel: "ref", to: local, roles: ["render"] },
+    { rel: "ref", to: label, roles: [] },
+  ]);
+  assert.deepEqual(from(invoke), [
+    { rel: "call", to: local, roles: undefined },
+    { rel: "ref", to: local, roles: [] },
+    { rel: "ref", to: label, roles: [] },
+  ]);
+  assert.deepEqual(from(local), [{ rel: "ref", to: imported, roles: [] }]);
+});
+
 test("intersection JSX keys survive sibling edits and report ambiguous ordinals", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "root");

@@ -1,0 +1,55 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -221,6 +221,12 @@
+                         [node.parent]
+                     : sym?.declarations || [];
+         }
++        const localValue = isDefinitionNode ? undefined : mergedLocalValue(this.checker, node);
++        if (localValue !== undefined) {
++            declarations = ts.isExportAssignment(node.parent)
++                ? [localValue.valueDeclaration, ...declarations]
++                : [localValue.valueDeclaration];
++        }
+         // A call uses the function declaration of a merged function and namespace.
+         if (!isDefinitionNode && ts.isIdentifier(node) &&
+             declarations.some(ts.isModuleDeclaration) &&
+@@ -366,14 +372,18 @@
+         if (!ts.isShorthandPropertyAssignment(declaration)) {
+             return;
+         }
+-        let valueSymbol = this.checker.getShorthandAssignmentValueSymbol(declaration);
++        const valueSymbol = this.checker.getShorthandAssignmentValueSymbol(declaration);
+         if (!valueSymbol) {
+             return;
+         }
++        // A shorthand reads the local value of an import merged with one, as mergedLocalValue does.
++        let values = valueSymbol.declarations;
+         if (valueSymbol.flags & ts.SymbolFlags.Alias) {
+-            valueSymbol = this.checker.getAliasedSymbol(valueSymbol);
++            values = valueSymbol.flags & ts.SymbolFlags.Value && valueSymbol.valueDeclaration !== undefined
++                ? [valueSymbol.valueDeclaration]
++                : this.checker.getAliasedSymbol(valueSymbol).declarations;
+         }
+-        for (const symbol of valueSymbol.declarations || []) {
++        for (const symbol of values || []) {
+             const scipSymbol = this.scipSymbol(symbol);
+             if (scipSymbol.isEmpty()) {
+                 continue;
+@@ -1051,6 +1061,17 @@
+         signatureSyntax(signature.type),
+     ]));
+ }
++// An import merged with a same-name local value is one symbol. TypeScript accepts the merge
++// only when the import brings no value, so a value read of the name reads the local value.
++// An export assignment exports every meaning of the name, the local value among them; an
++// import specifier, whose meaning is also every meaning, names only the import.
++export function mergedLocalValue(checker, node) {
++    if (!ts.isIdentifier(node) ||
++        (ts.getMeaningFromLocation(node) !== ts.SemanticMeaning.Value && !ts.isExportAssignment(node.parent))) return;
++    const symbol = checker.getSymbolAtLocation(node);
++    return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0 &&
++        (symbol.flags & ts.SymbolFlags.Value) !== 0 && symbol.valueDeclaration !== undefined ? symbol : undefined;
++}
+ // undefined leaves other references to the caller; null marks a JSX tag without a unique target.
+ export function resolvedJsxIntersectionMember(checker, node, declarations) {
+     const tag = node.parent;

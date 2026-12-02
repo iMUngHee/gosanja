@@ -3,6 +3,7 @@
 import { writeFileSync } from "node:fs";
 import {
   FileIndexer,
+  mergedLocalValue,
   resolvedJsxIntersectionMember,
 } from "@sourcegraph/scip-typescript/dist/src/FileIndexer.js";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
@@ -90,14 +91,20 @@ ProjectIndexer.prototype.index = function () {
       for (;;) {
         const segment = ts.isPropertyAccessExpression(part) ? part.name : part;
         const alias = checker.getSymbolAtLocation(segment);
-        if (alias !== undefined && checker.getTypeOnlyAliasDeclaration(alias) !== undefined)
+        if (
+          alias !== undefined &&
+          checker.getTypeOnlyAliasDeclaration(alias) !== undefined &&
+          mergedLocalValue(checker, segment) === undefined
+        )
           continue tags;
         if (!ts.isPropertyAccessExpression(part)) break;
         part = part.expression;
       }
 
-      const isAlias = (symbol.flags & ts.SymbolFlags.Alias) !== 0;
-      const value = isAlias ? checker.getAliasedSymbol(symbol) : symbol;
+      // The indexer hands over the import's type for a local value merged with it.
+      const local = mergedLocalValue(checker, tag);
+      const isAlias = local === undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
+      const value = local ?? (isAlias ? checker.getAliasedSymbol(symbol) : symbol);
       if ((value.flags & ts.SymbolFlags.Value) === 0) continue;
 
       const member = resolvedJsxIntersectionMember(

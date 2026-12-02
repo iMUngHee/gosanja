@@ -64,6 +64,10 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
 declare module "@sourcegraph/scip-typescript/dist/src/FileIndexer.js" {
   type Node = import("typescript").Node;
   type Declaration = import("typescript").Declaration;
+  export function mergedLocalValue(
+    checker: import("typescript").TypeChecker,
+    node: Node,
+  ): import("typescript").Symbol | undefined;
   export function resolvedJsxIntersectionMember(
     checker: import("typescript").TypeChecker,
     node: Node,
