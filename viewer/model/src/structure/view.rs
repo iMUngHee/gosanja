@@ -235,6 +235,7 @@ impl<'a> ScopeProjection<'a> {
 
     fn tally(&mut self, model: &'a StructureModel<'_>, tests: TestView) {
         for edge in &model.projection.edges {
+            // Each file is under the scope or under another child of one of its ancestors.
             let from = self.endpoints[edge.from.0].expect("every file has a scope endpoint");
             let to = self.endpoints[edge.to.0].expect("every file has a scope endpoint");
             let count = SelectionCount::from_counts(edge.counts, tests);
@@ -282,6 +283,7 @@ impl<'a> ScopeProjection<'a> {
             let totals = self.children[child.0];
             if totals.files.shown > 0 {
                 layout_ids[child.0] = Some(visible.len());
+                // Tree::push links each child to its allocated tree entry.
                 let info = tree
                     .info(child)
                     .expect("a scope's child is a recorded node");
@@ -296,6 +298,7 @@ impl<'a> ScopeProjection<'a> {
                 continue;
             }
             if let (Endpoint::Child(from), Endpoint::Child(to)) = (from, to) {
+                // Hiding a test file also hides its references, so shown edges have shown endpoints.
                 layout_edges.push(LayoutEdge {
                     from: layout_ids[from.0].expect("a visible edge has a visible source"),
                     to: layout_ids[to.0].expect("a visible edge has a visible destination"),
@@ -326,6 +329,7 @@ impl<'a> ScopeProjection<'a> {
             .collect();
         View {
             query,
+            // Tree::scope validates the requested handle before the view is built.
             scope: tree
                 .info(scope)
                 .expect("the viewed scope is a recorded node"),

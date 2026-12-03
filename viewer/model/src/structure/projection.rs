@@ -126,6 +126,7 @@ impl<'a> FileProjection<'a> {
         }
         for index in (1..limits.len()).rev() {
             let counts = limits[index];
+            // This traversal skips the root, and Tree::push assigns every other parent.
             let parent = tree.nodes[index]
                 .parent
                 .expect("non-root nodes have a parent");

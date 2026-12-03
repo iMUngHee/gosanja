@@ -85,6 +85,7 @@ impl<'a> Tree<'a> {
         }
         for index in (1..tree.nodes.len()).rev() {
             let file_count = tree.nodes[index].files;
+            // Only the synthetic root is built without a parent.
             let parent = tree.nodes[index]
                 .parent
                 .expect("non-root nodes have a parent");
