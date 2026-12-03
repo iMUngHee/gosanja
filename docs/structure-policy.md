@@ -98,6 +98,15 @@ rule reports `coverage`, `violations` and, for cycle rules, `comparison`. A
 release script can keep the machine-readable report alongside its decision on an
 indeterminate result.
 
+An allowed-dependencies rule grouped by `workspace-package` also reports `workspace`.
+`internal` and `unresolved-external` list counts by direction and test or production
+scope, with a representative site. An external target contributes to this report
+when its recorded SCIP manager and package match a declaration. The report also
+lists `undeclared-packages` with a representative definition and `holds` with
+their source locations or the snapshot record that reports the missing evidence.
+The repository's self-check fails on a forbidden internal or unresolved direction,
+an undeclared package, or an indeterminate policy result.
+
 The dependency result's `coverage.held.count` counts distinct ordered directions.
 `scope` holds all directions between different groups. `incident` holds directions
 touching any listed group and `outgoing` holds directions from the listed groups.

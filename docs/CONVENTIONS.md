@@ -191,10 +191,11 @@ root Cargo workspace. The separate viewer workspace is exercised by `viewer/chec
 - **Function.** Both snapshots validate, no layer failed, and the row counts, the gap counts
   by kind and a `gosanja diff` of the two are printed. A gap kind that grows without a reason
   is a defect of the change or a finding about the engine.
-- **Layering.** The references between workspace packages, checked against the dependencies
-  [AGENTS.md](../AGENTS.md) allows. The command line may use the core, schema and structure
-  graph. The core and structure graph each use the schema. The Rust adapter uses the schema
-  and may use the core in tests. Any other edge fails the check.
+- **Layering.** `gosanja structure check` evaluates the workspace package directions in
+  [gosanja.toml](../gosanja.toml). The package section counts internal relations and references
+  to unresolved targets in declared packages separately. A forbidden direction, a held judgment,
+  or an undeclared scoped package fails the section with a file and line for each finding.
+  For missing source evidence the location identifies the snapshot record.
 - **Coupling.** The pairs of source modules whose references to each other grew, largest
   growth first. Rust groups top-level files and directories under a crate's `src/`, Go
   groups by directory, and TypeScript groups top-level files and directories under
@@ -212,7 +213,7 @@ indexed twice and the report says how many rows each pair of runs differs in. A 
 that size in the other sections is the indexer's, not the change's; two runs that agree do not
 prove the indexer deterministic.
 
-It exits 1 when a snapshot does not validate, a layer failed, or an edge breaks the layering.
+It exits 1 when a snapshot does not validate, a layer fails, or the package section fails.
 The Go module under `adapters/go` is mapped the same way when the change touched it and `go`
 is on `PATH`. The working tree's embedded indexer maps both inputs. When
 `adapters/typescript` changed, the check uses Node

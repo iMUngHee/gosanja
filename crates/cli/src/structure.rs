@@ -12,6 +12,7 @@ use crate::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
 mod policy;
 mod projection;
 mod report;
+mod workspace;
 
 use policy::{GroupBy, Kind, Policy};
 use report::{Coverage, Inputs, ModuleView, Report, RuleReport};
@@ -196,7 +197,7 @@ fn evaluate<'a>(
 fn evaluate_rule<'a>(
     policy: &'a Policy,
     rule: &'a policy::Rule,
-    graph: projection::Graph<'a>,
+    mut graph: projection::Graph<'a>,
     previous: Option<&'a ReadSnapshot>,
     tool_matches: bool,
     chosen: Option<&BTreeSet<&str>>,
@@ -247,6 +248,14 @@ fn evaluate_rule<'a>(
         })
         .count();
     let gap_rows = graph.gap_counts(chosen.zip(files.as_ref()), policy, rule.group_by);
+    let workspace = graph.workspace.take().map(|workspace| {
+        workspace.report(
+            &graph,
+            rule,
+            chosen,
+            held.count != 0 || status == report::Status::Indeterminate,
+        )
+    });
     let relevant = |note: &projection::Notice<'_>| {
         chosen.is_none_or(|names| {
             note.groups.iter().any(|group| names.contains(group))
@@ -279,5 +288,6 @@ fn evaluate_rule<'a>(
         allowed,
         violations,
         comparison,
+        workspace,
     }
 }

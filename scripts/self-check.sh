@@ -172,29 +172,9 @@ report rust "$work/rust.old" "$work/rust.new" "$here"
 
 echo
 echo "== rust: dependencies between workspace packages"
-run_jq "$work/packages.all" -r '.["key"] | split(":")[1]' "$work/rust.new/entities.jsonl"
-workspace=$(sort -u "$work/packages.all" | tr '\n' ' ')
-run_jq "$work/package-edges" -r --arg ws "$workspace" -f "$jqdir/package-edges.jq" \
-    "$work/rust.new/relations.jsonl"
-sort "$work/package-edges" | uniq -c | awk '{ print $2 " -> " $3 " (" $4 "): " $1 }' >"$work/packages"
-cat "$work/packages"
-# Package boundaries declared in AGENTS.md.
-allowed='gosanja -> gosanja-core
-gosanja -> gosanja-schema
-gosanja -> gosanja-structure-graph
-gosanja-core -> gosanja-schema
-gosanja-structure-graph -> gosanja-schema
-gosanja-adapter-rust -> gosanja-schema
-gosanja-adapter-rust -> gosanja-core (test)'
-while IFS= read -r line; do
-    edge=${line%%:*}
-    pair=${edge% (*}
-    if printf '%s\n' "$allowed" | grep -qxF "$pair" || printf '%s\n' "$allowed" | grep -qxF "$edge"; then
-        continue
-    fi
-    echo "self-check: $edge runs against the layering in AGENTS.md" >&2
+if ! sh "$jqdir/check-packages.sh" "$gosanja" "$work/rust.new" "$here/gosanja.toml" "$work/packages.json"; then
     failed=1
-done <"$work/packages"
+fi
 
 # The Go module, when the change touched it.
 if git diff --quiet "$base" -- adapters/go; then

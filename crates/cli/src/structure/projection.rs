@@ -2,11 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::identity::{Parsed, escape_component, parse};
 use gosanja_core::validate::ReadSnapshot;
-use gosanja_schema::snapshot::{EntityRow, GapKind, GapRow, Layer, LayerState, Scope};
+use gosanja_schema::position::Site;
+use gosanja_schema::snapshot::{EntityRow, GapKind, GapRow, Layer, LayerState, RelationRow, Scope};
 use gosanja_structure_graph::{Edge, Reference, SiteBasis, project};
 use serde::Serialize;
 
-use super::policy::{GroupBy, Policy, Rule, TargetPlacement, matches_path};
+use super::policy::{GroupBy, Kind, Policy, Rule, TargetPlacement, matches_path};
+use super::report::Location;
+use super::workspace::Observations;
 
 pub(super) type Pair = (usize, usize);
 
@@ -47,6 +50,10 @@ pub(super) struct Notice<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occurrences: Option<u64>,
     pub groups: Vec<&'a str>,
+    #[serde(skip)]
+    pub held: bool,
+    #[serde(skip)]
+    pub record: Option<(&'static str, usize)>,
 }
 
 #[derive(Debug)]
@@ -60,10 +67,17 @@ pub(super) struct Graph<'a> {
     pub notices: Vec<Notice<'a>>,
     gap_rows: BTreeMap<(Option<&'a str>, Option<&'a str>, GapKind), usize>,
     pub excluded_files: usize,
+    pub workspace: Option<Observations<'a>>,
 }
 
 impl<'a> Graph<'a> {
-    fn notice(&mut self, reason: &'a str, path: Option<&'a str>, groups: &[usize]) {
+    fn notice(
+        &mut self,
+        reason: &'a str,
+        path: Option<&'a str>,
+        groups: &[usize],
+        record: Option<(&'static str, usize)>,
+    ) {
         self.notices.push(Notice {
             reason,
             path,
@@ -73,6 +87,8 @@ impl<'a> Graph<'a> {
             code: None,
             occurrences: None,
             groups: groups.iter().map(|&id| self.nodes[id]).collect(),
+            held: record.is_some(),
+            record,
         });
     }
 
@@ -113,6 +129,32 @@ impl<'a> Graph<'a> {
             self.impact.outgoing.extend(groups);
         } else {
             self.impact.incident.extend(groups);
+        }
+    }
+
+    pub fn test_classification_missing(&self, pair: Pair, rule: &Rule, test: bool) -> bool {
+        pair.0 != pair.1
+            && !test
+            && self.test_classification.contains(pair)
+            && (rule.exclude_tests
+                || rule.permits(self.nodes[pair.0], self.nodes[pair.1], true)
+                    && !rule.permits(self.nodes[pair.0], self.nodes[pair.1], false))
+    }
+
+    pub fn hold_test_classification(&mut self, pair: Pair, site: Location<'a>) {
+        if self.impact.pairs.insert(pair) {
+            self.notices.push(Notice {
+                reason: "test-classification-unavailable",
+                path: Some(site.file),
+                line: Some(site.line),
+                gap: None,
+                layer: None,
+                code: None,
+                occurrences: None,
+                groups: vec![self.nodes[pair.0], self.nodes[pair.1]],
+                held: true,
+                record: None,
+            });
         }
     }
 }
@@ -244,41 +286,16 @@ pub(super) fn build<'a>(
         notices: Vec::new(),
         gap_rows: BTreeMap::new(),
         excluded_files,
+        workspace: None,
     };
-    let files: Vec<_> = graph
-        .files
-        .iter()
-        .map(|(&file, ids)| (file, ids.clone()))
-        .collect();
-    let mut assigned = BTreeSet::new();
-    for (file, ids) in files {
-        assigned.extend(ids.iter().copied());
-        if ids.len() != 1 && !(rule.exclude_tests && rule.test_site(file)) {
-            let reason = if ids.is_empty() {
-                "unassigned-file"
-            } else {
-                "overlapping-groups"
-            };
-            graph.impact.incident.extend(&ids);
-            graph.notice(reason, Some(file), &ids);
-        }
+    add_coverage(&mut graph, snapshot, policy, rule, current);
+    let index = index_entities(&graph, snapshot, policy, rule);
+    add_edges(&mut graph, snapshot, policy, rule, &index);
+    if rule.group_by == GroupBy::WorkspacePackage && rule.kind == Kind::AllowedDependencies {
+        graph.workspace = Some(Observations::collect(
+            &mut graph, snapshot, policy, rule, &index,
+        ));
     }
-    if rule.group_by != GroupBy::File {
-        for id in 0..graph.nodes.len() {
-            if !assigned.contains(&id) {
-                if current {
-                    graph.impact.incident.insert(id);
-                }
-                graph.notice("empty-group", None, &[id]);
-            }
-        }
-    }
-    if graph.files.is_empty() || graph.scopes.is_empty() {
-        graph.impact.scope_unavailable = true;
-        graph.notice("no-observed-files-in-scope", None, &[]);
-    }
-    add_coverage(&mut graph, snapshot, policy, rule);
-    add_edges(&mut graph, snapshot, policy, rule);
     graph
 }
 
@@ -287,7 +304,51 @@ fn add_coverage<'a>(
     snapshot: &'a ReadSnapshot,
     policy: &Policy,
     rule: &Rule,
+    current: bool,
 ) {
+    let mut assigned = BTreeSet::new();
+    for (line, file) in &snapshot.files {
+        let file = file.path.as_str();
+        let Some(ids) = graph.files.get(file) else {
+            continue;
+        };
+        assigned.extend(ids.iter().copied());
+        if ids.len() != 1 && !(rule.exclude_tests && rule.test_site(file)) {
+            let reason = if ids.is_empty() {
+                "unassigned-file"
+            } else {
+                "overlapping-groups"
+            };
+            let ids = ids.clone();
+            graph.impact.incident.extend(&ids);
+            let record = (!ids.is_empty()).then_some(("files.jsonl", *line));
+            graph.notice(reason, Some(file), &ids, record);
+        }
+    }
+    if rule.group_by != GroupBy::File {
+        for id in 0..graph.nodes.len() {
+            if !assigned.contains(&id) {
+                if current {
+                    graph.impact.incident.insert(id);
+                }
+                graph.notice(
+                    "empty-group",
+                    None,
+                    &[id],
+                    current.then_some(("manifest.json", 1)),
+                );
+            }
+        }
+    }
+    if graph.files.is_empty() || graph.scopes.is_empty() {
+        graph.impact.scope_unavailable = true;
+        graph.notice(
+            "no-observed-files-in-scope",
+            None,
+            &[],
+            Some(("manifest.json", 1)),
+        );
+    }
     let syntax_required = rule.test_attribute_pattern.is_some();
     for scope in graph.scopes.clone() {
         if scope.layers.base == LayerState::Present
@@ -301,11 +362,21 @@ fn add_coverage<'a>(
             graph.test_classification.incident.extend(&groups);
             graph.test_classification.scope_unavailable |= groups.is_empty();
         }
-        graph.notice("required-layer-unavailable", Some(&scope.path), &groups);
+        graph.notice(
+            "required-layer-unavailable",
+            Some(&scope.path),
+            &groups,
+            Some(("manifest.json", 1)),
+        );
     }
     if snapshot.skipped > 0 {
         graph.impact.scope_unavailable = true;
-        graph.notice("snapshot-rows-skipped", None, &[]);
+        graph.notice(
+            "snapshot-rows-skipped",
+            None,
+            &[],
+            Some(("manifest.json", 1)),
+        );
     }
     add_gap_coverage(graph, snapshot, policy, rule);
 }
@@ -318,7 +389,7 @@ fn add_gap_coverage<'a>(
 ) {
     let syntax_required = rule.test_attribute_pattern.is_some();
     let mut advisories = BTreeMap::new();
-    for (_, gap) in &snapshot.gaps {
+    for (row, gap) in &snapshot.gaps {
         let file = gap
             .file
             .as_deref()
@@ -368,12 +439,22 @@ fn add_gap_coverage<'a>(
                 "observation-note"
             },
             path: file.or(gap.scope.as_deref()),
-            line: gap.range.map(|range| u64::from(range.start().0) + 1),
+            line: gap
+                .range
+                .map(|range| u64::from(range.start().0) + 1)
+                .or_else(|| {
+                    gap.anchor
+                        .as_ref()
+                        .filter(|anchor| file == Some(anchor.file.as_str()))
+                        .map(|anchor| u64::from(anchor.line) + 1)
+                }),
             gap: Some(gap.gap),
             layer: gap.layer,
             code: gap.code.as_deref(),
             groups: groups.iter().map(|&id| graph.nodes[id]).collect(),
             occurrences: None,
+            held: prevents_judgment,
+            record: prevents_judgment.then_some(("gaps.jsonl", *row)),
         };
         if prevents_judgment {
             graph.notices.push(note);
@@ -407,16 +488,16 @@ fn definition_paths(entity: &EntityRow) -> impl Iterator<Item = &str> {
         .chain(entity.decls.iter().flatten().map(|decl| decl.file.as_str()))
 }
 
+pub(super) fn package_key(manager: &str, name: &str) -> String {
+    format!("{}:{}", escape_component(manager), escape_component(name))
+}
+
 fn package_id(entity: &EntityRow, packages: &BTreeMap<String, usize>) -> Option<usize> {
     if let Some(raw) = entity.symbol.as_deref() {
         let Ok(Parsed::Global(symbol)) = parse(raw) else {
             return None;
         };
-        let prefix = format!(
-            "{}:{}",
-            escape_component(&symbol.manager),
-            escape_component(&symbol.package)
-        );
+        let prefix = package_key(&symbol.manager, &symbol.package);
         return packages.get(&prefix).copied();
     }
     let (manager, rest) = entity.key.split_once(':')?;
@@ -466,10 +547,11 @@ fn test_entities<'a>(
         .collect()
 }
 
-struct EntityIndex<'a> {
+pub(super) struct EntityIndex<'a> {
     entities: BTreeMap<&'a str, &'a EntityRow>,
-    tests: BTreeSet<&'a str>,
-    packages_by_entity: BTreeMap<&'a str, usize>,
+    pub tests: BTreeSet<&'a str>,
+    pub packages: BTreeMap<String, usize>,
+    pub packages_by_entity: BTreeMap<&'a str, usize>,
     members: BTreeMap<&'a str, Vec<&'a EntityRow>>,
     virtual_paths: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
@@ -492,14 +574,7 @@ fn index_entities<'a>(
         .filter_map(|module| {
             let package = module.package.as_ref()?;
             let id = graph.nodes.binary_search(&module.name.as_str()).ok()?;
-            Some((
-                format!(
-                    "{}:{}",
-                    escape_component(&package.manager),
-                    escape_component(&package.name)
-                ),
-                id,
-            ))
+            Some((package_key(&package.manager, &package.name), id))
         })
         .collect();
     let packages_by_entity: BTreeMap<_, _> = if rule.group_by == GroupBy::WorkspacePackage {
@@ -538,21 +613,50 @@ fn index_entities<'a>(
     EntityIndex {
         entities,
         tests,
+        packages,
         packages_by_entity,
         members,
         virtual_paths,
     }
 }
 
-fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Policy, rule: &Rule) {
-    let index = index_entities(graph, snapshot, policy, rule);
-    let mut notices = BTreeMap::new();
-    let mut discarded = BTreeSet::new();
-    let mut references: BTreeMap<Option<usize>, Vec<Reference<'a>>> = BTreeMap::new();
-    let site_limit = match SiteBasis::from(rule.reference_site) {
+pub(super) fn selected_sites<'a>(
+    rule: &Rule,
+    relation: &'a RelationRow,
+) -> impl Iterator<Item = &'a Site> + use<'a> {
+    let limit = match SiteBasis::from(rule.reference_site) {
         SiteBasis::First => 1,
         SiteBasis::All => usize::MAX,
     };
+    relation.sites.iter().flatten().take(limit)
+}
+
+type SiteNotices<'a> = BTreeMap<(&'a str, &'a str, BTreeSet<usize>), (u64, u64)>;
+
+fn record_notice<'a>(
+    notices: &mut SiteNotices<'a>,
+    reason: &'a str,
+    site: &'a Site,
+    groups: BTreeSet<usize>,
+) {
+    let line = u64::from(site.range().start().0) + 1;
+    let (first, count) = notices
+        .entry((reason, site.file(), groups))
+        .or_insert((line, 0));
+    *first = (*first).min(line);
+    *count += 1;
+}
+
+fn add_edges<'a>(
+    graph: &mut Graph<'a>,
+    snapshot: &'a ReadSnapshot,
+    policy: &Policy,
+    rule: &Rule,
+    index: &EntityIndex<'a>,
+) {
+    let mut notices = BTreeMap::new();
+    let mut discarded = BTreeSet::new();
+    let mut references: BTreeMap<Option<usize>, Vec<Reference<'a>>> = BTreeMap::new();
     for (_, relation) in &snapshot.relations {
         if !rule.relations.contains(&relation.rel) {
             continue;
@@ -574,10 +678,10 @@ fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Pol
             .packages_by_entity
             .get(relation.from.as_str())
             .copied();
-        let Some(targets) = target_groups(graph, policy, rule, target, &index) else {
+        let Some(targets) = target_groups(graph, policy, rule, target, index) else {
             continue;
         };
-        for site in relation.sites.iter().flatten().take(site_limit) {
+        for site in selected_sites(rule, relation) {
             let file = site.file();
             if !policy.scope.contains(file) || rule.exclude_tests && rule.test_site(file) {
                 continue;
@@ -588,13 +692,12 @@ fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Pol
             }
             if rule.target_placement == TargetPlacement::DirectDefinition && target.def.is_none() {
                 if discarded.insert((file, target.key.as_str())) {
-                    *notices
-                        .entry((
-                            "no-direct-definition",
-                            file,
-                            matches.iter().copied().collect(),
-                        ))
-                        .or_default() += 1;
+                    record_notice(
+                        &mut notices,
+                        "no-direct-definition",
+                        site,
+                        matches.iter().copied().collect(),
+                    );
                 }
                 continue;
             }
@@ -608,28 +711,24 @@ fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Pol
                     .as_ref()
                     .map_or(matches.as_slice(), std::slice::from_ref);
                 let groups = unavailable_edge(&mut graph.impact, candidates, &targets);
-                *notices
-                    .entry(("reference-placement-unavailable", file, groups))
-                    .or_default() += 1;
+                record_notice(
+                    &mut notices,
+                    "reference-placement-unavailable",
+                    site,
+                    groups,
+                );
                 continue;
             };
             let pair = (from, *to);
-            if from != *to
-                && !endpoint_test
-                && !rule.test_site(file)
-                && graph.test_classification.contains(pair)
-                && (rule.exclude_tests
-                    || rule.permits(graph.nodes[pair.0], graph.nodes[pair.1], true)
-                        && !rule.permits(graph.nodes[pair.0], graph.nodes[pair.1], false))
+            if graph.test_classification_missing(pair, rule, endpoint_test || rule.test_site(file))
             {
                 graph.impact.pairs.insert(pair);
-                *notices
-                    .entry((
-                        "test-classification-unavailable",
-                        file,
-                        BTreeSet::from([from, *to]),
-                    ))
-                    .or_default() += 1;
+                record_notice(
+                    &mut notices,
+                    "test-classification-unavailable",
+                    site,
+                    BTreeSet::from([from, *to]),
+                );
                 continue;
             }
             references
@@ -666,18 +765,20 @@ fn project_edges<'a>(
     graph: &mut Graph<'a>,
     rule: &Rule,
     references: BTreeMap<Option<usize>, Vec<Reference<'a>>>,
-    notices: BTreeMap<(&'a str, &'a str, BTreeSet<usize>), u64>,
+    notices: SiteNotices<'a>,
 ) {
-    for ((reason, path, groups), occurrences) in notices {
+    for ((reason, path, groups), (line, occurrences)) in notices {
         graph.notices.push(Notice {
             reason,
             path: Some(path),
-            line: None,
+            line: (rule.group_by == GroupBy::WorkspacePackage).then_some(line),
             gap: None,
             layer: None,
             code: None,
             occurrences: Some(occurrences),
             groups: groups.into_iter().map(|id| graph.nodes[id]).collect(),
+            held: reason != "no-direct-definition",
+            record: None,
         });
     }
     for (package_source, references) in references {

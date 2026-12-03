@@ -40,6 +40,27 @@ target-placement = "direct-definition"
 non-increasing = ["nodes-in-cycles", "edges-in-cycles"]
 "#;
 
+const WORKSPACE: &str = r#"
+format-version = 1
+[scope]
+include = ["."]
+[[module]]
+name = "alpha"
+paths = ["alpha/"]
+package = { manager = "cargo", name = "alpha" }
+[[module]]
+name = "beta"
+paths = ["beta/"]
+package = { manager = "cargo", name = "beta" }
+[[rule]]
+name = "workspace"
+kind = "allowed-dependencies"
+group-by = "workspace-package"
+reference-site = "first"
+test-site-pattern = '(^|/)tests/'
+allowed = [{ from = "alpha", to = "beta" }]
+"#;
+
 const FILES: &[(&str, &str)] = &[
     ("alpha", "alpha/lib.rs"),
     ("beta", "beta/lib.rs"),
@@ -167,6 +188,103 @@ fn check(root: &Path, current: &Path, previous: Option<&Path>, code: i32) -> Val
     let output = gosanja(root, &args);
     assert_status(&output, code);
     serde_json::from_slice(&output.stdout).expect("JSON result")
+}
+
+#[test]
+fn workspace_report_separates_internal_and_unresolved_package_evidence() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), WORKSPACE).expect("workspace policy");
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1], ("tests", "alpha/tests/use.rs")],
+        vec![reference("alpha", "beta", "alpha/lib.rs", &[1, 2])],
+        &[],
+    );
+    let external = |manager: &str, package: &str| {
+        json!({"key":format!("{manager}:{package}:pending()."),
+               "symbol":format!("fixture {manager} {package} 1.0.0 pending()."),
+               "package":{"manager":manager,"name":package,"version":"1.0.0"},
+               "src":"scip:fixture"})
+    };
+    write_rows(
+        &current,
+        "externals",
+        &[external("cargo", "beta"), external("npm", "beta")],
+    );
+    let mut relations = read_rows(&current, "relations");
+    for (manager, file) in [("cargo", "alpha/tests/use.rs"), ("npm", "alpha/lib.rs")] {
+        let mut relation = reference("alpha", "beta", file, &[3, 4]);
+        relation["to"] = json!(format!("{manager}:beta:pending()."));
+        relations.push(relation);
+    }
+    write_rows(&current, "relations", &relations);
+    update_manifest(&current, |m| {
+        m["counts"]["relations"] = json!(3);
+        m["counts"]["externals"] = json!(2);
+    });
+    let report = check(root, &current, None, 0);
+    let workspace = &report["rules"][0]["workspace"];
+    assert_eq!(
+        workspace["internal"],
+        json!([{"from":"alpha","to":"beta","scope":"production",
+        "count":1,"site":{"file":"alpha/lib.rs","line":2},"forbidden":false}])
+    );
+    assert_eq!(
+        workspace["unresolved-external"],
+        json!([{"from":"alpha","to":"beta","scope":"test",
+        "count":1,"site":{"file":"alpha/tests/use.rs","line":4},"forbidden":false}])
+    );
+
+    let deny = WORKSPACE.replace(
+        "allowed = [{ from = \"alpha\", to = \"beta\" }]",
+        "allowed = []",
+    );
+    fs::write(root.join("gosanja.toml"), deny).expect("deny all");
+    let report = check(root, &current, None, 1);
+    assert_eq!(
+        report["rules"][0]["workspace"]["unresolved-external"][0]["forbidden"],
+        true
+    );
+    relations.remove(0);
+    write_rows(&current, "relations", &relations);
+    update_manifest(&current, |m| {
+        m["counts"]["relations"] = json!(2);
+    });
+    let report = check(root, &current, None, 0);
+    assert_eq!(report["rules"][0]["workspace"]["internal"], json!([]));
+    assert_eq!(
+        report["rules"][0]["workspace"]["unresolved-external"][0]["forbidden"],
+        true
+    );
+}
+
+#[test]
+fn workspace_report_locates_omitted_packages_and_held_observations() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), WORKSPACE).expect("workspace policy");
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1], ("omitted", "alpha/nested/lib.rs")],
+        vec![],
+        &[json!({"gap":"source-unavailable","file":"beta/missing.rs","src":"scip:fixture"})],
+    );
+    let report = check(root, &current, None, 4);
+    let workspace = &report["rules"][0]["workspace"];
+    assert_eq!(
+        workspace["undeclared-packages"],
+        json!([{"manager":"cargo","name":"omitted",
+        "site":{"file":"alpha/nested/lib.rs","line":1}}])
+    );
+    assert_eq!(
+        workspace["holds"],
+        json!([{"reason":"missing-observation",
+        "path":"beta/missing.rs","record":{"file":"gaps.jsonl","line":1},
+        "gap":"source-unavailable"}])
+    );
 }
 
 #[test]

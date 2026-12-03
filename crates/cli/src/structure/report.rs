@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
 
+use gosanja_schema::position::Site;
 use gosanja_schema::snapshot::{GapKind, LayerState, Manifest, Scope, Tool};
 use gosanja_structure_graph::{Edge, LayoutEdge, order};
 use serde::Serialize;
@@ -92,6 +93,8 @@ pub(super) struct RuleReport<'a> {
     pub violations: Vec<Violation<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<super::workspace::Report<'a>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,7 +116,7 @@ pub(super) struct Coverage<'a> {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) struct Held<'a> {
-    count: u64,
+    pub count: u64,
     scope: bool,
     only_production: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -132,9 +135,9 @@ pub(super) struct Held<'a> {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(super) struct Direction<'a> {
-    from: &'a str,
-    to: &'a str,
-    scope: &'static str,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub scope: &'static str,
 }
 
 impl Direction<'_> {
@@ -163,10 +166,19 @@ pub(super) struct Evidence<'a> {
     remaining_sites: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Location<'a> {
-    file: &'a str,
-    line: u64,
+    pub file: &'a str,
+    pub line: u64,
+}
+
+impl<'a> From<&'a Site> for Location<'a> {
+    fn from(site: &'a Site) -> Self {
+        Self {
+            file: site.file(),
+            line: u64::from(site.range().start().0) + 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -230,14 +242,7 @@ fn evidence<'a>(
         .map(|site| site.site)
         .collect();
     let remaining_sites = sites.len().saturating_sub(3);
-    let sites = sites
-        .into_iter()
-        .take(3)
-        .map(|site| Location {
-            file: site.file(),
-            line: u64::from(site.range().start().0) + 1,
-        })
-        .collect();
+    let sites = sites.into_iter().take(3).map(Location::from).collect();
     Evidence {
         direction: Direction {
             from: graph.nodes[from],

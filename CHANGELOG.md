@@ -10,6 +10,8 @@ change may break compatibility, and an entry here says so when it does.
   The commands read validated snapshots and a `gosanja.toml` policy to report permitted
   dependency directions, cycle regression, and the scope of observed evidence.
   The policy and report formats start at experimental version 1.
+- Report internal and unresolved workspace package direction counts with source evidence.
+  The repository's self-check now uses that report and its `gosanja.toml` package policy.
 - Add `gosanja_core::validate::read_checked` to return parsed snapshot rows with
   their validation diagnostics.
 - Add a repository-internal Rust viewer model for native and WebAssembly with snapshot

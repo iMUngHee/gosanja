@@ -1,0 +1,226 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use gosanja_core::identity::{Parsed, parse};
+use gosanja_core::validate::ReadSnapshot;
+use gosanja_schema::snapshot::GapKind;
+use serde::Serialize;
+
+use super::policy::{Policy, Rule, TargetPlacement};
+use super::projection::{EntityIndex, Graph, Pair, package_key, selected_sites};
+use super::report::{Direction, Location};
+
+#[derive(Debug)]
+pub(super) struct Observations<'a> {
+    external: BTreeMap<(Pair, bool), (usize, Location<'a>)>,
+    undeclared: Vec<UndeclaredPackage<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Report<'a> {
+    internal: Vec<DirectionCount<'a>>,
+    unresolved_external: Vec<DirectionCount<'a>>,
+    undeclared_packages: Vec<UndeclaredPackage<'a>>,
+    holds: Vec<Hold<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct DirectionCount<'a> {
+    #[serde(flatten)]
+    direction: Direction<'a>,
+    count: usize,
+    site: Location<'a>,
+    forbidden: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct UndeclaredPackage<'a> {
+    manager: String,
+    name: String,
+    site: Location<'a>,
+}
+
+#[derive(Debug, Serialize)]
+struct Hold<'a> {
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<Location<'static>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gap: Option<GapKind>,
+}
+
+impl<'a> Observations<'a> {
+    pub fn collect(
+        graph: &mut Graph<'a>,
+        snapshot: &'a ReadSnapshot,
+        policy: &Policy,
+        rule: &Rule,
+        index: &EntityIndex<'a>,
+    ) -> Self {
+        let targets: BTreeMap<_, _> = snapshot
+            .externals
+            .iter()
+            .filter_map(|(_, row)| {
+                let package = index
+                    .packages
+                    .get(&package_key(&row.package.manager, &row.package.name))?;
+                Some((row.key.as_str(), *package))
+            })
+            .collect();
+        let mut external = BTreeMap::new();
+        if rule.target_placement != TargetPlacement::DirectDefinition && !targets.is_empty() {
+            for (_, relation) in &snapshot.relations {
+                if !rule.relations.contains(&relation.rel) {
+                    continue;
+                }
+                let (Some(&from), Some(&to)) = (
+                    index.packages_by_entity.get(relation.from.as_str()),
+                    targets.get(relation.to.as_str()),
+                ) else {
+                    continue;
+                };
+                if from == to {
+                    continue;
+                }
+                let endpoint_test = index.tests.contains(relation.from.as_str());
+                for site in
+                    selected_sites(rule, relation).filter(|site| policy.scope.contains(site.file()))
+                {
+                    let test = endpoint_test || rule.test_site(site.file());
+                    if rule.exclude_tests && test {
+                        continue;
+                    }
+                    let location = Location::from(site);
+                    if graph.test_classification_missing((from, to), rule, test) {
+                        graph.hold_test_classification((from, to), location);
+                        continue;
+                    }
+                    let (count, first) =
+                        external.entry(((from, to), test)).or_insert((0, location));
+                    *count += 1;
+                    *first = (*first).min(location);
+                }
+            }
+        }
+        let mut packages: BTreeMap<_, Location<'_>> = BTreeMap::new();
+        for (_, entity) in &snapshot.entities {
+            if index.packages_by_entity.contains_key(entity.key.as_str()) {
+                continue;
+            }
+            let Some(Parsed::Global(symbol)) =
+                entity.symbol.as_deref().and_then(|raw| parse(raw).ok())
+            else {
+                continue;
+            };
+            let sites = entity.def.iter().map(|def| (&def.file, def.name)).chain(
+                entity
+                    .decls
+                    .iter()
+                    .flatten()
+                    .map(|decl| (&decl.file, decl.name)),
+            );
+            let location = sites
+                .filter(|(file, _)| policy.scope.contains(file))
+                .map(|(file, name)| Location {
+                    file,
+                    line: u64::from(name.start().0) + 1,
+                })
+                .min();
+            if let Some(location) = location {
+                let first = packages
+                    .entry((symbol.manager, symbol.package))
+                    .or_insert(location);
+                *first = (*first).min(location);
+            }
+        }
+        Self {
+            external,
+            undeclared: packages
+                .into_iter()
+                .map(|((manager, name), site)| UndeclaredPackage {
+                    manager,
+                    name,
+                    site,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn report(
+        self,
+        graph: &Graph<'a>,
+        rule: &Rule,
+        chosen: Option<&BTreeSet<&str>>,
+        coverage_held: bool,
+    ) -> Report<'a> {
+        let direction = |(from, to): Pair, test, count, site| DirectionCount {
+            direction: Direction {
+                from: graph.nodes[from],
+                to: graph.nodes[to],
+                scope: if test { "test" } else { "production" },
+            },
+            count,
+            site,
+            forbidden: !rule.permits(graph.nodes[from], graph.nodes[to], test),
+        };
+        let relevant =
+            |row: &DirectionCount<'a>| chosen.is_none_or(|names| row.direction.includes(names));
+        let internal = graph
+            .edges
+            .iter()
+            .flat_map(|(&pair, edge)| {
+                [false, true].into_iter().filter_map(move |test| {
+                    let site = edge.sites.iter().find(|site| site.test == test)?.site;
+                    let count = if test {
+                        edge.counts.recorded - edge.counts.production
+                    } else {
+                        edge.counts.production
+                    };
+                    Some(direction(pair, test, count, Location::from(site)))
+                })
+            })
+            .filter(&relevant)
+            .collect();
+        let unresolved_external = self
+            .external
+            .into_iter()
+            .map(|((pair, test), (count, site))| direction(pair, test, count, site))
+            .filter(relevant)
+            .collect();
+        let holds = graph
+            .notices
+            .iter()
+            .filter(|note| {
+                coverage_held
+                    && note.held
+                    && chosen.is_none_or(|names| {
+                        note.groups.is_empty()
+                            || note.groups.iter().any(|name| names.contains(name))
+                    })
+            })
+            .map(|note| Hold {
+                reason: note.reason,
+                path: note.path,
+                line: note.line,
+                record: note
+                    .record
+                    .filter(|_| note.line.is_none())
+                    .map(|(file, line)| Location {
+                        file,
+                        line: line as u64,
+                    }),
+                gap: note.gap,
+            })
+            .collect();
+        Report {
+            internal,
+            unresolved_external,
+            undeclared_packages: self.undeclared,
+            holds,
+        }
+    }
+}
