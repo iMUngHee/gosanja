@@ -29,5 +29,5 @@ Measure release compatibility against the previous release's documented CLI, pub
 
 Record each incompatible change and the migration steps in `CHANGELOG.md`. The workspace release follows SemVer 2.0.0. https://semver.org/
 
-- For every workspace release, including patch releases, add a `diff (old -> new, tool-version: new)` entry to `docs/self-index-history.md`. Build Gosanja and its Rust adapter from the new release, use them to index both releases with the same toolchain and layers, validate both snapshots, and record the structural diff before tagging.
+- For every workspace release, including patch releases, add a `diff (old -> new, tool-version: new)` entry following the procedure in `docs/self-index-history.md`. Record the Rust workspace, the Go adapter module, and the TypeScript adapter package. Use the new release's engine and adapters with the same toolchains and layers for both sources. Validate the snapshots and record each structural diff before tagging. Record a validated baseline when an adapter first appears.
 - Tag the final release commit on `main` with an annotated `vX.Y.Z` tag matching the workspace package version. Push the tag with the release and verify it resolves to that commit on the remote.

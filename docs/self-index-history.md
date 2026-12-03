@@ -1,31 +1,104 @@
 # Release self-index history
 
-For each workspace release, build Gosanja and the Rust adapter from the newer release.
-Index both source revisions with those binaries, the same compiler and indexer, and
-`--layers base,syntax`. Validate both snapshots and compare them with the newer
-release's `gosanja diff`. Record the source revisions, measurement tool versions,
-counts, and any gaps that affect the comparison before creating the new release tag.
-Use the previous release tag as the old source ref. When reconstructing an untagged
-checkpoint, record its commit and how it was selected.
+For each workspace release, measure the Rust workspace and each released adapter's
+source tree. Use the previous release tag and the new release's source commit.
+Build Gosanja and use adapters from the new source for every measurement of the
+pair. Use the same toolchain and request `base,syntax` on both sides. Validate
+the snapshots and record the diff before creating the new release tag.
 
-Use separate source and output directories. Build the binaries from the newer
-source with `cargo build --locked -p gosanja -p gosanja-adapter-rust`. With `gosanja`
-and `adapter` set to their absolute paths, archive each source ref into a directory
-named `source` beneath its own scratch directory:
+When an adapter first appears, record a validated introduction baseline. Start
+comparing that adapter once both release sources contain its project. For an
+untagged checkpoint, record its commit and how it was selected.
+
+## Reproducing a measurement
+
+Set `old_source_ref` to the previous tag and `new_source_ref` to the release
+source commit. Run these commands from a repository checkout with Git, tar, jq
+and the pinned Rust toolchain:
 
 ```sh
-mkdir -p "$scratch/source"
-git archive "$source_ref" | tar -x -C "$scratch/source"
-"$gosanja" index --adapter "$adapter" --root "$scratch/source" \
-  --out "$scratch/snapshot" --layers base,syntax
-"$gosanja" validate "$scratch/snapshot" --root "$scratch/source"
-# After repeating the above for both source refs:
-"$gosanja" diff "$old_snapshot" "$new_snapshot" --out "$diff_output"
+scratch=$(mktemp -d)
+old_source=$scratch/old-source
+new_source=$scratch/new-source
+mkdir -p "$old_source" "$new_source" "$scratch/bin"
+git archive "$old_source_ref" | tar -x -C "$old_source"
+git archive "$new_source_ref" | tar -x -C "$new_source"
+(cd "$new_source" && cargo build --locked --target-dir "$scratch/target" \
+  -p gosanja -p gosanja-adapter-rust)
+gosanja=$scratch/target/debug/gosanja
+rust_adapter=$scratch/target/debug/gosanja-adapter-rust
 ```
 
-Read the index and diff manifests for counts and layer coverage. Use the module,
-package, and unreferenced-definition checks described in the
+Measure the Rust workspace from each archive's root. For Go, measure
+`adapters/go` as one module using the same Go version for the build and both
+measurements. Releases with an embedded indexer verify its pin and build the
+adapter from the new source:
+
+```sh
+(cd "$new_source/adapters/go" && GOWORK=off GOTOOLCHAIN=local \
+  go build -mod=readonly -o "$scratch/bin/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
+(cd "$new_source" && scripts/scip-go-pin.sh check)
+go_adapter=$scratch/bin/gosanja-adapter-go
+```
+
+For a release with an external indexer, use the `scip-go` source version
+recorded in its measurement and put the resulting binary on `PATH`.
+
+For TypeScript, measure `adapters/typescript` as one package. Use Node and npm
+versions that satisfy the new release's adapter requirements. Install each
+input's own lock and use a separate copy of the new adapter, with its exact
+compiler and indexer pin, as the common tool:
+
+```sh
+ts_tool=$scratch/typescript-tool
+cp -R "$new_source/adapters/typescript" "$ts_tool"
+(cd "$ts_tool" && npm ci --ignore-scripts && node indexer/pin.ts apply)
+for source in "$old_source" "$new_source"; do
+    if [ -d "$source/adapters/typescript" ]; then
+        npm --prefix "$source/adapters/typescript" ci --ignore-scripts
+    fi
+done
+ts_adapter=$ts_tool/bin/gosanja-adapter-typescript
+```
+
+Use an explicit adapter path for every snapshot. Compare scopes that are
+present in both releases. Require base and syntax coverage before comparing,
+and record the diff's `not_compared` layers.
+
+```sh
+measure() {
+    "$gosanja" index --adapter "$1" --root "$2" --out "$3" \
+        --cache "$scratch/cache" --layers base,syntax &&
+        "$gosanja" validate "$3" --root "$2" &&
+        jq -e '.scopes | length > 0 and all(.[];
+            .layers.base == "present" and .layers.syntax == "present")' \
+            "$3/manifest.json" >/dev/null
+}
+compare() {
+    measure "$2" "$3" "$scratch/$1.old" &&
+        measure "$2" "$4" "$scratch/$1.new" &&
+        "$gosanja" diff "$scratch/$1.old" "$scratch/$1.new" --out "$scratch/$1.diff"
+}
+
+compare rust "$rust_adapter" "$old_source" "$new_source"
+compare go "$go_adapter" "$old_source/adapters/go" "$new_source/adapters/go"
+compare typescript "$ts_adapter" "$old_source/adapters/typescript" "$new_source/adapters/typescript"
+```
+
+For an introduction baseline, run `measure` on the one available source.
+Repeat each measurement into a fresh output directory and compare its
+`relations.jsonl` and `gaps.jsonl` with the first run. Record any differences.
+
+Read the snapshot and diff manifests for counts, scope and tools. Read
+`files.jsonl` for counts by source directory, and check whether dependency
+trees or other files outside the adapter sources were indexed. Report such
+files separately so their size does not obscure changes to the adapter.
+Read `gaps.jsonl` for coverage changes by kind and file. Use the module,
+package, and unreferenced-definition checks in the
 [self-check conventions](CONVENTIONS.md#the-engines-map-of-its-own-code).
+The package-layering row applies to the Rust workspace, which defines the
+rules between its workspace packages.
+Record the measurement platform and tool versions alongside the results.
 The numbers describe observed structure and evidence coverage. Read changes in
 counts alongside the gap kinds and the scope of the two inputs.
 
@@ -95,6 +168,49 @@ inside format strings are references, as `USAGE` is in the command line's
 share one extent are reported once for each set of keys and no longer once for
 each pair, which took `overlapping-bodies` from 3,933 rows to 5.
 
+### Go adapter (0.2.0 to 0.3.0)
+
+Reproduced on 2026-12-04 on Linux x86-64. The sources were `v0.2.0`
+(`fb521ab281dd9d6300b019cae837ddd1766ec7de`) and `v0.3.0`
+(`d360cfebada36b1368d5f0510dcb63157a7ff44f`). Gosanja 0.3.0 and Go adapter
+0.2.0 (contract 0.6) were built from the latter tag. This reproduces the
+historical external indexer setup. The `scip-go` binary was built from the Go
+module `github.com/scip-code/scip-go@v0.2.10`, commit
+`aedacd940b9c42a4885b5ff4c068598dddbb9c1d`, and used for both sources.
+Cargo and rustc were 1.99.1, and Go reported `go1.27.3-X:nodwarf5`.
+
+Both snapshots cover the `adapters/go` module and validated with schema 0.7.
+Base and syntax were present, and the schema 0.6 diff lists `calls` under
+`not_compared`. Two runs per source agreed in every relation and gap row.
+The 0.2.0 source is the first released Go adapter tree.
+
+| Measure | 0.2.0 | 0.3.0 |
+| --- | ---: | ---: |
+| Indexed files | 36 | 36 |
+| Entities | 533 | 534 |
+| Relations | 6,392 | 6,433 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 145 | 145 |
+| Open calls | 98 | 98 |
+
+The diff added one entity, changed two and added 41 relations. Removals and
+rekeys were zero. `open-call` was the largest gap kind at 98 on both sides.
+The maximum per-file gap increase was zero.
+
+| Directory in `files.jsonl` | Indexed files per source |
+| --- | ---: |
+| Module root | 1 |
+| `cmd/gosanja-adapter-go` | 11 |
+| `internal/base` | 5 |
+| `internal/build` | 2 |
+| `internal/contract` | 1 |
+| `internal/env` | 2 |
+| `internal/paths` | 2 |
+| `internal/scipindex` | 2 |
+| `internal/syntax` | 10 |
+
+
 ## diff (0.3.0 -> 0.4.0, tool-version: 0.4.0)
 
 Measured on 2026-12-03 on Linux x86-64. The old source is the tag `v0.3.0`,
@@ -123,3 +239,68 @@ The diff added 143 entities, removed 64, changed 84, and rekeyed zero. It added
 2,610 relations and removed 1,081. The largest gap kind was `opaque-region`, which
 grew from 3,691 to 3,847 rows. Its largest per-file increase was 36 rows in
 `crates/core/tests/sidecar_cases.rs`.
+
+### Go adapter (0.3.0 to 0.4.0)
+
+Measured on 2026-12-04 on Linux x86-64. The sources were `v0.3.0`
+(`d360cfebada36b1368d5f0510dcb63157a7ff44f`) and the 0.4.0 preparation commit
+`345108321b3b1b81ced424716dde63512c14a6ea`, matching the Rust comparison.
+Gosanja 0.4.0 and Go adapter 0.2.0 (contract 0.8) were built from the latter
+commit. Cargo and rustc were 1.99.1, and Go reported `go1.27.3-X:nodwarf5`.
+All runs used the adapter's embedded `scip-go 0.2.10+gosanja.1`.
+
+Both `adapters/go` snapshots validated with schema 0.9 and had base and syntax
+present. The schema 0.8 diff lists `calls` under `not_compared`. Two runs per
+source agreed in every relation and gap row. The `files.jsonl` directory counts
+match the preceding Go table in both sources. In 0.4.0, the embedded indexer's
+nested module at `indexer/scip-go` contributed zero indexed files.
+
+| Measure | 0.3.0 | 0.4.0 |
+| --- | ---: | ---: |
+| Indexed files | 36 | 36 |
+| Entities | 534 | 548 |
+| Relations | 6,433 | 6,711 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 145 | 149 |
+| Open calls | 98 | 101 |
+
+The diff added 16 entities, removed two, changed 18 and rekeyed zero. It added
+371 relations and removed 93. `open-call` was the largest gap kind and had the
+largest per-file increase, three in `internal/base/base.go`.
+`overlapping-bodies` grew by one in `cmd/gosanja-adapter-go/helpers_test.go`.
+
+### TypeScript adapter introduction (0.4.0)
+
+Measured on 2026-12-04 on Linux x86-64. The first released TypeScript adapter
+is in 0.4.0. The baseline source and tool source were the 0.4.0 preparation
+commit `345108321b3b1b81ced424716dde63512c14a6ea`. The measurement used
+Gosanja 0.4.0, TypeScript adapter 0.1.0 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.9`.
+The older tag `v0.3.0` predates the TypeScript package.
+
+The `adapters/typescript` snapshot validated with schema 0.9 and had base and
+syntax present. Both runs agreed in every relation and gap row. This
+introduction baseline supplies the first observed counts for later release
+comparisons. All 141 gaps were `open-call`. The largest concentration was
+17 rows in `src/main.ts`.
+
+| Measure | 0.4.0 |
+| --- | ---: |
+| Indexed files | 38 |
+| Entities | 1,754 |
+| Relations | 5,486 |
+| Source module pairs | 35 |
+| Unreferenced definition candidates | 62 |
+| Gaps | 141 |
+| Open calls | 141 |
+
+| Directory in `files.jsonl` | Indexed files |
+| --- | ---: |
+| `indexer` (`pin.ts`) | 1 |
+| `src` | 15 |
+| `src/syntax` | 10 |
+| `test` | 10 |
+| `test/support` | 2 |
+| `indexer/patches` | 0 |
+| `node_modules` | 0 |
