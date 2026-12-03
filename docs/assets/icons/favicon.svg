@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    svg { color: #243b4a; --gosanja-icon-accent: #a53625; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f7d6a1; --gosanja-icon-accent: #ff9279; }
+    }
+  </style>
+  <path d="M6 6h9v5H9v7h9" stroke="var(--gosanja-icon-accent, currentColor)"/>
+  <rect x="2" y="4" width="4" height="4" rx=".35" fill="currentColor" stroke="none"/>
+  <rect x="13" y="9" width="4" height="4" rx=".35" fill="currentColor" stroke="none"/>
+  <rect x="18" y="16" width="4" height="4" rx=".35" fill="currentColor" stroke="none"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 4v6m0 6v4"/>
+  <path d="M5 16h2l7-4h1"/>
+  <rect x="3" y="14" width="4" height="4" rx=".35" fill="currentColor" stroke="none"/>
+  <path d="M19 6v7m0 3.5v1" stroke="var(--gosanja-icon-accent, currentColor)"/>
+</svg>
