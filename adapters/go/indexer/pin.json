@@ -1,0 +1,12 @@
+{
+  "module": "github.com/scip-code/scip-go",
+  "version": "v0.2.10",
+  "commit": "aedacd940b9c42a4885b5ff4c068598dddbb9c1d",
+  "sum": "h1:8C9teuWnKs1+0hHkO/cssGLYnotcHD8AYuep4H0pH1Y=",
+  "patch_set": 1,
+  "pristine_sha256": "d46ca00aad8f39bba0d0b55a42b507c0bcbe529d3a59d4b78fd492888c76d127",
+  "fingerprint_licence_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+  "patches": {
+    "0001-embed-indexer.patch": "34c4f5cd00ab849e882c8a0b64c421670bbf0789430148f5ee8c2be6d1674973"
+  }
+}

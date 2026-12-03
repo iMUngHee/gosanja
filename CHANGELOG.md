@@ -187,6 +187,14 @@ cannot see; Svelte, Vue and Astro components are not indexed.
 - **The gate.** `scripts/check.sh` runs the adapter's checks offline and needs Node, npm and
   a primed npm cache; `CONTRIBUTING.md` gives the one command that fills it.
 
+### The Go indexer is built in
+
+`gosanja-adapter-go` embeds scip-go and reports it as `0.2.10+gosanja.1` in
+index metadata. A host installation of scip-go is no longer needed. Go
+still needs to be on `PATH` and is the sole requirement shown by
+`gosanja adapter list` for the Go adapter. Go fixture regeneration uses the
+adapter's embedded indexer and drops the `SCIP_GO` override.
+
 ## 0.3.0
 
 Released on 2026-11-29. What a user of 0.2.0 has to know before the sections below:

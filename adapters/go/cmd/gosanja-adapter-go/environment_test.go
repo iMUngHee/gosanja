@@ -490,7 +490,7 @@ func TestEnvironmentGit(t *testing.T) {
 }
 
 func TestEnvironmentVendor(t *testing.T) {
-	w := newWorld(t)
+	w := newEmbeddedWorld(t)
 	w.recordingGo()
 	root := w.flow("go-flow")
 	w.goIn(root, nil, "mod", "vendor")
@@ -504,12 +504,8 @@ func TestEnvironmentVendor(t *testing.T) {
 		t.Fatalf("record %+v", record)
 	}
 	checkGo(t, record[1:], root, out, true)
-	for _, inv := range readRecord(t, w.record) {
-		checkChild(t, inv, root, out, true, stubAdded)
-	}
 	// Through the engine: a snapshot is published, with the external row of the x/mod function
-	// the fixture calls. The stub serves the checked-in index, so the row's attribution is the
-	// real indexer's; the live check runs that.
+	// the fixture calls. The embedded loader must get its version from the vendor inventory.
 	snap := filepath.Join(w.dir, "snapshot")
 	if code, stderr := w.engineWith(map[string]string{"GOMODCACHE": empty}, "index", "--root", root, "--out", snap); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, stderr)

@@ -43,7 +43,8 @@ case ${1:-} in
             ;;
         adapters/rust/tests/*) sections="$sections rust-live" ;;
         adapters/rust/*) sections="$sections rust-repeat rust-fixtures rust-live" ;;
-        adapters/go/* | fixtures/go-flow/*) sections="$sections go-fixtures go-live" ;;
+        adapters/go/* | fixtures/go-flow/* | scripts/scip-go-pin.sh) sections="$sections go-fixtures go-live" ;;
+        fixtures/go-basic/*) sections="$sections go-fixtures" ;;
         adapters/typescript/* | fixtures/ts-flow/*)
             sections="$sections ts-fixtures ts-live"
             ;;
@@ -57,7 +58,7 @@ case ${1:-} in
         fixtures/regenerate.sh | fixtures/README.md)
             sections="$sections rust-repeat rust-fixtures go-fixtures ts-fixtures"
             ;;
-        "" | fixtures/go-basic/*) ;;
+        "") ;;
         CHANGELOG.md | README.md | docs/* | .ai/* | AGENTS.md | CLAUDE.md | .claude/* | \
             scripts/check.sh | scripts/self-check.sh) ;;
         *)
@@ -104,7 +105,7 @@ done
 tools="cargo rustc"
 if selected rust-repeat rust-fixtures rust-live; then tools="$tools rustup"; fi
 if selected rust-live go-live ts-live; then tools="$tools inotifywait"; fi
-if selected go-fixtures go-live; then tools="$tools go scip-go"; fi
+if selected go-fixtures go-live; then tools="$tools go"; fi
 if selected ts-fixtures ts-live; then tools="$tools node npm git"; fi
 for tool in $tools; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH; this check needs it and installs nothing"
@@ -126,15 +127,11 @@ if selected rust-live go-live ts-live; then
     echo "inotifywait: $(inotifywait --help 2>&1 | head -n 1)"
 fi
 if selected go-fixtures go-live; then
-    scip_go=$(scip-go --version 2>/dev/null)
     go_version=$(go version)
     go_word=$(printf '%s\n' "$go_version" | awk '{ print $3 }')
-    echo "scip-go: $scip_go"
     echo "go: $go_version"
 
-    # fixtures/README.md names scip-go 0.2.10 built with Go 1.27.3; a version word may carry an
-    # -X:<experiments> suffix.
-    [ "$scip_go" = 0.2.10 ] || die "scip-go is '$scip_go'; fixtures/README.md names 0.2.10"
+    # The Go version word can carry an -X:<experiments> suffix.
     case $go_word in
     go1.27.3 | go1.27.3-X:?*) ;;
     *) die "go is '$go_word'; fixtures/README.md names Go 1.27.3" ;;
@@ -173,7 +170,7 @@ if selected rust-repeat rust-fixtures go-fixtures ts-fixtures ts-live; then
     CARGO_TARGET_DIR="$fresh/tools" cargo build --locked --quiet "$@"
     bin=$fresh/tools/debug
     if selected go-fixtures; then
-        (cd adapters/go && CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local \
+        (cd adapters/go && CGO_ENABLED=0 GOFLAGS=-mod=readonly GOPROXY=off GOWORK=off GOTOOLCHAIN=local \
             go build -o "$bin/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
     fi
 fi
@@ -224,13 +221,26 @@ fi
 
 if selected go-fixtures; then
     echo "== go-fixtures"
-    regenerate "$fresh/go" go-flow
+    regenerate "$fresh/go" go-basic go-flow
     # scip-go's index bytes vary between runs. Compare the engine snapshot.
-    if ! diff -r "$fresh/go/go-flow/expected" fixtures/go-flow/expected >"$fresh/diff" 2>&1; then
+    for fixture in go-basic go-flow; do
+        if ! diff -r "$fresh/go/$fixture/expected" "fixtures/$fixture/expected" >"$fresh/diff" 2>&1; then
+            head -n 20 "$fresh/diff" >&2
+            die "a fresh run gives another fixtures/$fixture/expected"
+        fi
+        echo "$fixture: the checked-in snapshot reproduced byte for byte"
+    done
+    # go-flow's adapter snapshot has sidecars. Also compare the base facts
+    # read directly from its checked-in and regenerated SCIP indexes.
+    "$bin/gosanja" index --scip fixtures/go-flow/index.scip --root fixtures/go-flow \
+        --out "$fresh/go/base-checked"
+    "$bin/gosanja" index --scip "$fresh/go/go-flow/index.scip" --root fixtures/go-flow \
+        --out "$fresh/go/base-fresh"
+    if ! diff -r "$fresh/go/base-checked" "$fresh/go/base-fresh" >"$fresh/diff" 2>&1; then
         head -n 20 "$fresh/diff" >&2
-        die "a fresh run gives another fixtures/go-flow/expected"
+        die "a fresh run gives different base facts for fixtures/go-flow/index.scip"
     fi
-    echo "go-flow: the checked-in snapshot reproduced byte for byte"
+    echo "go-flow: the checked-in SCIP index and the fresh index have equal base snapshots"
 fi
 
 if selected go-live; then

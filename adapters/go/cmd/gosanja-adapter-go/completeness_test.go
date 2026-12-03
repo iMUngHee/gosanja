@@ -1,16 +1,57 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	scipgo "github.com/scip-code/scip-go"
 	"github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 
 	"gosanja/adapters/go/internal/scipindex"
 )
+
+func TestIndexerFailure(t *testing.T) {
+	for _, mode := range []string{"error", "panic", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newWorld(t)
+			w.writer = func(_ context.Context, req scipgo.Request) error {
+				if mode == "missing" {
+					return nil
+				}
+				if err := os.WriteFile(req.Output, []byte("partial"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "panic" {
+					panic("fixture panic")
+				}
+				return errors.New("fixture failure")
+			}
+			out, code, stderr := w.index(w.caller(nil), w.simple("m", nil))
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			if mode == "panic" && !strings.Contains(stderr, "indexer panic: fixture panic") {
+				t.Errorf("panic diagnostic = %q", stderr)
+			}
+			result := result(t, out)
+			for layer, reason := range map[string]string{"base": "indexer-failed", "syntax": "base-failed", "build": "base-failed"} {
+				entry := result.Layers[layer]
+				if entry.Status != "failed" || len(entry.Diagnostics) != 1 || entry.Diagnostics[0].Code != reason {
+					t.Errorf("%s = %+v, want failure %s", layer, entry, reason)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(out, "index.scip")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the failed staged index was published: %v", err)
+			}
+		})
+	}
+}
 
 // flowIndex is the go-flow fixture's checked-in index, decoded.
 func flowIndex(t *testing.T) *scip.Index {

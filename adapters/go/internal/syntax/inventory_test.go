@@ -1,12 +1,14 @@
 package syntax
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	scipgo "github.com/scip-code/scip-go"
 	"github.com/scip-code/scip/bindings/go/scip"
 	"golang.org/x/tools/go/packages"
 	"google.golang.org/protobuf/proto"
@@ -98,28 +100,16 @@ func runInventoryFixture(t *testing.T, root string, files ...string) base.Outcom
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, root, "recorded.scip", string(encoded))
-	bin := t.TempDir()
-	tool := filepath.Join(bin, "scip-go")
-	const stub = `#!/bin/sh
-set -eu
-case "$1" in
-    --version) printf '0.2.10\n' ;;
-    index) test "$4" = --output && cp recorded.scip "$5" ;;
-    *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(tool, []byte(stub), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	vars := map[string]string{
-		"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME": t.TempDir(),
+		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(),
 		"GOENV": "off", "GOPROXY": "off", "GONOPROXY": "none", "GOSUMDB": "off",
 	}
 	var stderr strings.Builder
 	out, err := base.Run(t.Context(), base.Config{
 		Root: root, Out: t.TempDir(), GOOS: runtime.GOOS,
 		Caller: adapterenv.Caller{Cwd: root, Vars: vars}, Stderr: &stderr,
+	}, func(_ context.Context, req scipgo.Request) error {
+		return os.WriteFile(req.Output, encoded, 0o600)
 	})
 	if err != nil {
 		t.Fatalf("adapter base: %v, stderr: %s", err, stderr.String())

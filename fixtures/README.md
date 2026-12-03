@@ -14,8 +14,8 @@ stored here. What each indexer writes for these fixtures is recorded in
 | `rust-calls` | a workspace of a library, three binaries (one never built) and a procedural macro, holding the constructs the calls layer has to publish or withhold; `NOTE.md` records, per call, the reference the index holds on its line, the definition the call may reach and the rows that follow | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1 |
 | `rust-calls-variants` | three copies of the package `calls-variant`: `v0.1.0`, `v0.2.0` (only the version differs) and `no-default` (version 0.1.0, `default` enables no feature); each copy has its own `Cargo.lock` and `index.scip`, and its library's `direct` calls `leaf` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1 |
 | `rust-targets` | a Cargo workspace with ordinary and test targets, conditional items, and shared source files. Its library's `control_caller` calls `control_callee` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1 |
-| `go-basic` | `greet` is defined at `main.go` [2,5,10]; the reference to it at [7,5,10] lies in `main`'s body [6,0,8,1] | `scip-go` 0.2.10 built with Go 1.27.3 |
-| `go-flow` | a module with ordinary, internal-test and external-test documents, generic and promoted calls, value and pointer interface implementations, build constraints and physical positions after `//line`, with its snapshot in `expected/`. `NOTE.md` gives the source and index controls | `scip-go` 0.2.10 built with Go 1.27.3; snapshot by this workspace's engine and Go adapter |
+| `go-basic` | `greet` is defined at `main.go` [2,5,10]; the reference to it at [7,5,10] lies in `main`'s body [6,0,8,1] | the Go adapter's embedded scip-go 0.2.10+gosanja.1 with Go 1.27.3 |
+| `go-flow` | a module with ordinary, internal-test and external-test documents, generic and promoted calls, value and pointer interface implementations, build constraints and physical positions after `//line`, with its snapshot in `expected/`. `NOTE.md` gives the source and index controls | the Go adapter's embedded scip-go 0.2.10+gosanja.1 with Go 1.27.3; snapshot by this workspace's engine and Go adapter |
 | `ts-basic` | `greet` is defined at `src/index.ts` [0,16,21]; the reference to it at [5,9,14] lies in `run`'s body [4,0,6,1] (UTF-16 columns) | `@sourcegraph/scip-typescript` 0.6.2+gosanja.9 with TypeScript 6.0.3, as the TypeScript adapter pins them, on Node 26 |
 | `ts-flow` | two tsconfig projects, one referencing the other, with TypeScript, TSX, JavaScript, JSX and a Svelte component, holding every case of the TypeScript adapter's syntax layer, with its snapshot in `expected/`; `NOTE.md` derives the expected definitions, outlines, calls and memberships from the source by hand | the TypeScript adapter's base layer (the pinned scip-typescript 0.6.2+gosanja.9, less the Svelte document); snapshot by this workspace's engine and TypeScript adapter |
 | `diff-basic` | two versions of one crate, `old/` and `new/`, each with its index and with its snapshot in `expected/`; one case of every kind of change a diff reports, the three candidate scores worked by hand in `NOTE.md`; the diff of the two snapshots is `expected/`, equal to `spec/examples/diff-basic` | the Rust adapter's analyser, `rust-analyzer 0.0.358+gosanja.2`, rustc 1.99.1; snapshots by this workspace's engine and Rust adapter |
@@ -31,7 +31,8 @@ snapshot exercises grouped targets, external traits and aliases.
 The tests read the checked-in indexes and need none of the indexers. The Rust indexes are
 made by this workspace's Rust adapter with the analyser it is built with, and the TypeScript
 indexes by the scip-typescript the TypeScript adapter pins, after `npm ci` and
-`node indexer/pin.ts apply` in `adapters/typescript`. For Go, put `scip-go` on `PATH` or name it in `SCIP_GO`. Then run:
+`node indexer/pin.ts apply` in `adapters/typescript`. Go indexes are made by
+the embedded indexer of this workspace's Go adapter. To regenerate the indexes and snapshots, run:
 
 ```sh
 fixtures/regenerate.sh                          # every fixture
@@ -118,17 +119,19 @@ the small `rust-basic` and `ts-basic` fixtures, respectively. With rust-analyzer
 one feature context.
 See the [Rust adapter guide](../docs/adapters/rust.md#what-it-cannot-see).
 
-In scip-go 0.2.10, the order of `Document.symbols` changes between runs, so regenerated
+In the embedded scip-go, the order of `Document.symbols` can change between runs, so regenerated
 `go-basic/index.scip` and `go-flow/index.scip` can differ from the checked-in files without
 any change in their facts. The indexes are kept as the indexers wrote them. For the Go
 fixtures, compare decoded facts or the snapshot built from a fresh index.
 
-To regenerate `go-flow`, put Go 1.27.3 and scip-go 0.2.10 on PATH and have
-`golang.org/x/mod` v0.43.0 in the Go module cache. The fixture runs offline with the native
-build context and cgo disabled. The fixed source root is `/tmp/gosanja-fixtures/go-flow`.
-`fixtures/regenerate.sh --out <dir> go-flow` stages the index and the snapshot outside the
-checkout. The snapshot is written by this workspace's engine with its Go adapter, and it is
-what a regeneration is checked by, since the index bytes vary.
+To regenerate both Go fixtures, put Go 1.27.3 on PATH and have
+`golang.org/x/mod` v0.43.0 in the Go module cache for `go-flow`. Both run offline
+with the native build context and cgo disabled.
+`fixtures/regenerate.sh --out <dir> go-basic go-flow` stages the indexes and
+snapshots outside the checkout. The `go-basic` snapshot is made from the raw
+index. Its raw project symbols carry the adapter's fixed `v0.0.0` module
+version. The `go-flow` snapshot is made through the adapter with all supported
+layers. The live check compares both snapshots.
 
 ## The fake adapter
 

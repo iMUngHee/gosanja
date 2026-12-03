@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,9 +19,11 @@ import (
 
 	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	scipgo "github.com/scip-code/scip-go"
 	"github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 
+	"gosanja/adapters/go/internal/base"
 	"gosanja/adapters/go/internal/contract"
 	"gosanja/adapters/go/internal/env"
 )
@@ -169,12 +172,14 @@ func moduleCache(t *testing.T) string {
 // world is one test's temporary directories: a bin directory first on PATH, a caller home, and
 // the tools the adapter finds there.
 type world struct {
-	t      *testing.T
-	dir    string
-	bin    string
-	home   string
-	record string // the stub scip-go's record
-	gorec  string // the recording go's record, when installed
+	t        *testing.T
+	dir      string
+	bin      string
+	home     string
+	record   string // the stub scip-go's record
+	gorec    string // the recording go's record, when installed
+	writer   base.Indexer
+	adapters string
 }
 
 func newWorld(t *testing.T) *world {
@@ -186,7 +191,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w := &world{t: t, dir: dir, bin: filepath.Join(dir, "bin"), home: filepath.Join(dir, "home"),
-		record: filepath.Join(dir, "scip-go.record")}
+		record: filepath.Join(dir, "scip-go.record"), writer: stubIndex, adapters: adapterDir}
 	for _, d := range []string{w.bin, w.home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -196,6 +201,17 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.stub("")
+	return w
+}
+
+func newEmbeddedWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	if err := os.Remove(filepath.Join(w.bin, "scip-go")); err != nil {
+		t.Fatal(err)
+	}
+	w.adapters = installedAdapterDir
+	w.writer = scipgo.Write
 	return w
 }
 
@@ -210,6 +226,15 @@ func (w *world) stub(index string) {
 	text := strings.Replace(string(src), "index_file=''", "index_file='"+index+"'", 1)
 	text = strings.Replace(text, "record_file=''", "record_file='"+w.record+"'", 1)
 	w.write(filepath.Join(w.bin, "scip-go"), text, 0o755)
+}
+
+func stubIndex(ctx context.Context, req scipgo.Request) error {
+	cmd := exec.CommandContext(ctx, "scip-go", "index", "--module-version", "v0.0.0", "--output", req.Output)
+	cmd.Dir, cmd.Env = req.Root, req.ChildEnv
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // recorderSource is a program that logs its arguments, working directory and exact
@@ -423,13 +448,12 @@ func readOnly(t *testing.T, dir string) {
 	})
 }
 
-// run starts the adapter in process and returns its exit status and standard error.
 // run runs the command in process. go/packages finds go through the process's own PATH, as
 // it does when the caller starts the adapter, so the process takes the caller's PATH here.
 func (w *world) run(caller env.Caller, goos string, args ...string) (int, string) {
 	w.t.Setenv("PATH", caller.Vars["PATH"])
 	var stdout, stderr bytes.Buffer
-	code := run(args, caller, goos, &stdout, &stderr)
+	code := run(args, caller, goos, &stdout, &stderr, w.writer)
 	return code, stderr.String()
 }
 

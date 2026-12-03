@@ -244,6 +244,16 @@ if ! (cd ../../fixtures/go-flow && go list -m all >/dev/null); then
         "with 'go list -m all' in fixtures/go-flow, which needs the network" >&2
     exit 1
 fi
-go vet ./...
+../../scripts/scip-go-pin.sh check
+embedded_go=github.com/scip-code/scip-go
+go vet ./... "$embedded_go/..."
 go test -count=1 -v ./...
+if ! CGO_ENABLED=1 go test -race -count=1 -v -run '^TestConcurrentIndex$' "$embedded_go" >"$go_scratch/scip-go-race.log" 2>&1; then
+    cat "$go_scratch/scip-go-race.log" >&2
+    echo "check.sh: the embedded Go indexer's race test failed; the race detector needs a C compiler" >&2
+    exit 1
+fi
+cat "$go_scratch/scip-go-race.log"
+grep -q '^--- PASS: TestConcurrentIndex ' "$go_scratch/scip-go-race.log" ||
+    { echo "check.sh: the embedded Go indexer's race test did not run" >&2; exit 1; }
 go mod verify

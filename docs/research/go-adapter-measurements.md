@@ -1,5 +1,13 @@
 # Go adapter measurements
 
+The embedded Go adapter later pinned the same scip-go release as a local module.
+Release v0.2.10 at commit `aedacd940b9c42a4885b5ff4c068598dddbb9c1d` is
+Apache-2.0 (https://github.com/scip-code/scip-go/blob/v0.2.10/LICENSE). Its
+fingerprint source is identical to the copy in gopls v0.23.0 in the local module
+cache, checked with `cmp`, and retains the Go Authors' BSD licence
+(https://go.googlesource.com/tools/+/refs/tags/gopls/v0.23.0/LICENSE). The
+patch and licences live under `adapters/go/indexer`.
+
 Local observations on 2026-11-24 and 2026-11-25, Linux x86_64. The probes used
 go1.27.3 (`go version go1.27.3-X:nodwarf5 linux/amd64`) and scip-go 0.2.10. scip-go was built
 from the release's module in the local module cache (`github.com/scip-code/scip-go@v0.2.10`,

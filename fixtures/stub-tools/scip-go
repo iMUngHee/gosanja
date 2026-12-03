@@ -16,11 +16,6 @@ if [ -n "$record_file" ]; then
     } >> "$record_file"
 fi
 
-if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
-    echo '0.2.10'
-    exit 0
-fi
-
 if [ "${1:-}" = index ]; then
     shift
     output=
@@ -38,5 +33,5 @@ if [ "${1:-}" = index ]; then
     fi
 fi
 
-echo 'usage: scip-go --version | index [--module-version <version>] --output <file>' >&2
+echo 'usage: scip-go index [--module-version <version>] --output <file>' >&2
 exit 2

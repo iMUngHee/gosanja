@@ -45,7 +45,6 @@ gosanja adapter list
 ```text
 go 1.2.3 contract=0.7 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
   requires go: found /usr/bin/go
-  requires scip-go: missing
 old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.6, this reader implements 0.7; 0.x versions are only compatible with themselves
 rust 1.2.3 contract=0.7 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
   requires cargo: found /usr/bin/cargo

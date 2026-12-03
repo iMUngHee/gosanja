@@ -23,17 +23,16 @@
 # the file system's root, holds one. A Rust index is the base layer of this workspace's Rust
 # adapter, which analyses with the rust-analyzer libraries it is built with; no rust-analyzer
 # of the host is run. The TypeScript indexes are made by the scip-typescript the TypeScript
-# adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`. GOSANJA_TS_PACKAGE
-# can name the absolute directory of a prepared copy of that adapter. No host
-# scip-typescript is run. Override the Go indexer with SCIP_GO, and record the versions this prints in
-# fixtures/README.md when you commit new indexes.
-# go-flow indexes with the host build context, cgo disabled, and a warm Go module cache.
+# adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`.
+# GOSANJA_TS_PACKAGE can name the absolute directory of a prepared copy of that
+# adapter. The Go indexes are the base layer of the Go adapter, which includes
+# scip-go. They use the native build context with cgo disabled and a warm Go
+# module cache. Record the versions in fixtures/README.md.
 #
 # The snapshots are those of rust-flow, rust-calls, rust-targets and both sides of diff-basic, written
 # by this workspace's engine with its Rust adapter, which runs the indexer itself, and that
-# of go-flow and ts-flow, written by the engine with the Go and the TypeScript adapter, which
-# run their indexers themselves. The
-# engine and the adapters are built into a temporary directory; GOSANJA_BIN names a
+# of go-basic, go-flow and ts-flow, written by the engine from SCIP or with the adapters.
+# The engine and the adapters are built into a temporary directory. GOSANJA_BIN names a
 # directory holding gosanja, gosanja-adapter-rust and gosanja-adapter-go to use instead. A
 # staged Rust snapshot replaces nothing unless every scope of its manifest has the calls
 # layer present and its relations hold the call relation from the Rust adapter's calls layer
@@ -120,7 +119,6 @@ while :; do
     dir=$(dirname "$dir")
 done
 
-scip_go=${SCIP_GO:-scip-go}
 ts_package=${GOSANJA_TS_PACKAGE:-$repo/adapters/typescript}
 ts_indexer=$ts_package/node_modules/@sourcegraph/scip-typescript/dist/src/main.js
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
@@ -147,18 +145,12 @@ copy() {
     chmod -R u+w "$root/$1"
 }
 
-bin=
+bin=${GOSANJA_BIN:-$work/tools/debug}
+# tools <package>: build the requested Cargo binary once unless supplied by GOSANJA_BIN.
 tools() {
-    [ -z "$bin" ] || return 0
-    if [ -n "${GOSANJA_BIN:-}" ]; then
-        bin=$GOSANJA_BIN
-    else
-        CARGO_TARGET_DIR=$work/tools cargo build --quiet --manifest-path "$repo/Cargo.toml" \
-            -p gosanja -p gosanja-adapter-rust >&2
-        bin=$work/tools/debug
-        (cd "$repo/adapters/go" && CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local \
-            go build -o "$bin/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
-    fi
+    [ -z "${GOSANJA_BIN:-}" ] && [ ! -x "$bin/$1" ] || return 0
+    CARGO_TARGET_DIR=$work/tools cargo build --locked --quiet --manifest-path "$repo/Cargo.toml" \
+        -p "$1" >&2
 }
 
 # rust_index <copy directory> <staged index>: the base layer's index, by the Rust adapter with
@@ -166,7 +158,7 @@ tools() {
 # lockfile gets one in the copy, and the copy is all that holds it.
 analyser=
 rust_index() {
-    tools
+    tools gosanja-adapter-rust
     [ -f "$1/Cargo.lock" ] || (cd "$1" && rust_env cargo generate-lockfile --offline >&2)
     rm -rf "$work/base"
     mkdir "$work/base"
@@ -210,7 +202,7 @@ require_build() {
 
 # snapshot <copy directory> <staged snapshot> <snapshot path relative to fixtures/>
 snapshot() {
-    tools
+    tools gosanja
     rust_env XDG_CACHE_HOME="$work/cache" "$bin/gosanja" index --adapter "$bin/gosanja-adapter-rust" \
         --root "$1" --out "$2" >&2
     require_layer "$2" "$3" calls
@@ -235,14 +227,17 @@ install() {
     done
 }
 
-# go_snapshot <copy directory> <staged snapshot>: the Go adapter's snapshot, in an
-# environment of PATH, with scip-go's directory first, HOME and any module cache setting the
-# caller exported, offline.
+# go_env <command...>: keep the tool search path and module cache. Use the
+# fixture run's home and offline Go settings for both the adapter and the engine.
+go_env() {
+    env -i PATH="$PATH" HOME="$work/home" XDG_CACHE_HOME="$work/cache" \
+        GOMODCACHE="$go_mod_cache" GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local \
+        GOWORK=off CGO_ENABLED=0 GOFLAGS=-mod=readonly "$@"
+}
+
+# go_snapshot <copy directory> <staged snapshot>: the Go adapter's snapshot.
 go_snapshot() {
-    tools
-    env -i PATH="$(dirname "$(command -v "$scip_go")"):$PATH" HOME="$HOME" GOPROXY=off \
-        ${GOMODCACHE:+GOMODCACHE="$GOMODCACHE"} ${GOPATH:+GOPATH="$GOPATH"} \
-        "$bin/gosanja" index --adapter "$bin/gosanja-adapter-go" --root "$1" --out "$2" >&2
+    go_env "$bin/gosanja" index --adapter "$bin/gosanja-adapter-go" --root "$1" --out "$2" >&2
     layers=$(grep -o '"layers":{[^}]*}' "$2/manifest.json")
     case $layers in
     *'"base":"present"'*'"syntax":"present"'*) ;;
@@ -260,7 +255,7 @@ ts_env() {
 # ts_snapshot <copy directory> <staged snapshot>: the TypeScript adapter's snapshot, with its
 # base, syntax and build layers present and the control membership of fixtures/README.md.
 ts_snapshot() {
-    tools
+    tools gosanja
     ts_env "$bin/gosanja" index --adapter "$ts_package/bin/gosanja-adapter-typescript" \
         --root "$1" --out "$2" >&2
     require_layer "$2" ts-flow/expected base
@@ -286,6 +281,7 @@ rust_basic() {
     copy rust-basic
     rust_index "$root/rust-basic" "$stage/rust-basic/index.scip"
     if [ -z "$indexes_only" ]; then
+        tools gosanja
         rust_env "$bin/gosanja" index --scip "$stage/rust-basic/index.scip" \
             --root "$root/rust-basic" --out "$stage/rust-basic/expected" >&2
         rust_env "$bin/gosanja" validate "$stage/rust-basic/expected" --root "$root/rust-basic" >&2
@@ -323,17 +319,34 @@ diff_basic() {
     echo "diff-basic: $analyser"
 }
 
-# other_index <fixture> <indexer command...>: the Go and TypeScript fixtures, in the
-# caller's environment.
-other_index() {
-    fixture=$1
-    shift
-    copy "$fixture"
-    (cd "$root/$fixture" && CARGO_TARGET_DIR=$work/target "$@" >&2)
-    mkdir -p "$stage/$fixture"
-    mv "$root/$fixture/index.scip" "$stage/$fixture/index.scip"
-    install "$fixture"
-    echo "$fixture: $("$1" --version)"
+# go_fixture <fixture>: stage the adapter's base layer and the fixture's snapshot.
+go_fixture() {
+    go_mod_cache=$(GOTOOLCHAIN=local GOWORK=off go env GOMODCACHE)
+    if [ -z "${GOSANJA_BIN:-}" ] && [ ! -x "$bin/gosanja-adapter-go" ]; then
+        mkdir -p "$bin"
+        (cd "$repo/adapters/go" && go_env go build -o "$bin/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
+    fi
+    copy "$1"
+    rm -rf "$work/go-base"
+    mkdir -p "$work/go-base" "$stage/$1"
+    go_env "$bin/gosanja-adapter-go" index --root "$root/$1" --out "$work/go-base" --layers base >&2
+    status=$(grep -o '"base":{"status":"[a-z]*"' "$work/go-base/result.json" || true)
+    [ "$status" = '"base":{"status":"ok"' ] || die "$1: the base layer is $status; nothing replaced"
+    version=$(grep -o '"name":"scip-go","version":"[^"]*"' "$work/go-base/result.json" |
+        sed 's/.*"version":"\(.*\)"/scip-go \1/')
+    mv "$work/go-base/index.scip" "$stage/$1/index.scip"
+    if [ -z "$indexes_only" ]; then
+        tools gosanja
+        if [ "$1" = go-basic ]; then
+            go_env "$bin/gosanja" index --scip "$stage/$1/index.scip" \
+                --root "$root/$1" --out "$stage/$1/expected" >&2
+        else
+            go_snapshot "$root/$1" "$stage/$1/expected"
+        fi
+        go_env "$bin/gosanja" validate "$stage/$1/expected" --root "$root/$1" >&2
+    fi
+    install "$1"
+    echo "$1: $version"
 }
 
 [ "$#" -gt 0 ] || set -- rust-basic rust-flow rust-recall rust-calls rust-calls-variants rust-targets go-basic go-flow ts-basic ts-flow diff-basic
@@ -344,26 +357,7 @@ for fixture in "$@"; do
     rust-flow | rust-calls | rust-targets) rust_fixture "$fixture" snapshot ;;
     rust-calls-variants) rust_variants ;;
     diff-basic) diff_basic ;;
-    go-basic) other_index go-basic "$scip_go" index --module-version v1.0.0 ;;
-    go-flow)
-        mkdir -p "$work/go-cache" "$work/go-tmp"
-        copy go-flow
-        (
-            unset GOOS GOARCH GO111MODULE
-            cd "$root/go-flow"
-            CGO_ENABLED=0 GOFLAGS="-mod=readonly -buildvcs=false" GOENV=off GOWORK=off \
-                GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOPACKAGESDRIVER=off \
-                XDG_CONFIG_HOME="$work/config" GOCACHE="$work/go-cache" GOTMPDIR="$work/go-tmp" \
-                "$scip_go" index --module-version v0.0.0 --output index.scip >&2
-        )
-        mkdir -p "$stage/go-flow"
-        mv "$root/go-flow/index.scip" "$stage/go-flow/index.scip"
-        if [ -z "$indexes_only" ]; then
-            go_snapshot "$root/go-flow" "$stage/go-flow/expected"
-        fi
-        install go-flow
-        echo "go-flow: $("$scip_go" --version)"
-        ;;
+    go-basic | go-flow) go_fixture "$fixture" ;;
     ts-basic)
         ts_env node "$ts_package/indexer/pin.ts" check
         copy ts-basic

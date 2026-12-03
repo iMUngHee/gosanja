@@ -8,8 +8,9 @@ and holds the rules the code cannot show.
 
 You need the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on first use),
 [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), Go 1.27.3 for the Go adapter
-in `adapters/go`, and Node 22.23.4 or later with npm for the TypeScript adapter in
-`adapters/typescript`. The gate never downloads a Go module or an npm package: it keeps your
+in `adapters/go`, a C compiler for the embedded Go indexer's race test, and Node 22.23.4
+or later with npm for the TypeScript adapter in `adapters/typescript`. The gate never
+downloads a Go module or an npm package: it keeps your
 module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
 `GONOPROXY` included, and it reads npm's cache and no other npm or Node setting of yours. So
 fill both caches once, the one step that needs the network. The Go adapter's tests also read

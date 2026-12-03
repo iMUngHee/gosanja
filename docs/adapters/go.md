@@ -2,7 +2,7 @@
 
 `gosanja-adapter-go` gives the engine three layers for a Go module:
 
-- the base layer, an index made by `scip-go`;
+- the base layer, an index made by the embedded `scip-go`;
 - the syntax layer, read from the source with `go/packages` and `go/types`;
 - the build layer, targets and file facts from the Go listing and source headers.
 
@@ -18,7 +18,7 @@ reference is an `open-call` gap.
 The adapter takes these measures to keep itself and the tools it runs from writing in the
 project, and each is tested:
 
-- Its tools do not inherit your environment. They get a fixed list of variables: `PATH`, the
+- Its Go subprocesses get a fixed list of variables: `PATH`, the
   proxy and certificate variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` in
   either case, `SSL_CERT_FILE`, `SSL_CERT_DIR`), the eight Go settings below, and the
   adapter's own values. A `GOFLAGS`, `GOCACHE`, `TMPDIR`, `GOWORK`, `GOTOOLCHAIN` or
@@ -58,8 +58,9 @@ These stay in force, outside the measures, and you should know them:
   run.
 - **A relative `replace` to a directory outside the project is read**, as the go command reads
   it.
-- **scip-go asks git about the project**, read-only: `git rev-parse --show-toplevel` and other
-  queries, run in the project.
+- **The type checker runs inside the adapter.** Its Go runtime settings, such as
+  `GODEBUG`, apply to the in-process code. Go subprocesses use the adapter's
+  process `PATH` to find Go and receive the environment described above.
 - **A link you placed inside the module cache**, pointing into the project, is followed. The
   adapter checks the cache's directories, not every path beneath them.
 - **Your `GOPROXY`, `GOPRIVATE` and `GONOPROXY` are used.** A dependency missing from the
@@ -72,16 +73,16 @@ These stay in force, outside the measures, and you should know them:
 
 ## What it needs
 
-`go` and `scip-go` on `PATH`; `gosanja adapter list` shows whether they are found. The Go
-toolchain must be at least the version the module's `go` line names, since the adapter never
-fetches another. The root must hold the module's `go.mod`; a `go.work` workspace is not
-supported.
+The adapter needs `go` on `PATH`. `gosanja adapter list` reports where it is found.
+The binary includes scip-go `0.2.10+gosanja.1`. Go must be at least the version
+the module's `go` line names, since the adapter never fetches another toolchain.
+The root must hold the module's `go.mod`. The adapter indexes one Go module.
 
 The adapter runs on Linux and macOS; on Windows it fails at once with
 `platform-unsupported`, because Go there takes its configuration and default `GOPATH` from
-variables the adapter does not pass. It was developed and tested with Go 1.27.3 and scip-go
-0.2.10 on `linux/amd64`; macOS has not been run. The snapshot checked in under
-`fixtures/go-flow/expected` is that of this toolchain.
+variables the adapter does not pass. The checked-in Go fixture snapshots use Go
+1.27.3 on `linux/amd64`. The repository's Go gate also uses a C compiler for the
+embedded indexer's race test.
 
 ## Using it
 
@@ -92,8 +93,8 @@ then:
 gosanja index --root <module> --out <dir>
 ```
 
-The engine chooses the adapter because the root has a `go.mod`. From a checkout of this
-repository, with Go and scip-go installed:
+The engine chooses the adapter because the root has a `go.mod`. Build it with Go
+from a checkout of this repository.
 
 ```sh
 cargo build -p gosanja
@@ -135,7 +136,7 @@ The checks run in the order of the table, and the first that fails decides the c
 | --- | --- |
 | `platform-unsupported` | the adapter runs on Windows |
 | `manifest-missing` | no `go.mod` in the root (seen only when the adapter was named with `--adapter`) |
-| `toolchain-missing` | the first `go env`, `scip-go --version` or `go version` could not be started, failed, or printed something else |
+| `toolchain-missing` | the first `go env` or `go version` could not be started, failed, or printed unusable output |
 | `tool-home-inside-root` | a `GOPATH` entry, the module cache or one of the directories above is the project or lies in it, or its path holds a `.` or `..` in a part that does not exist yet and so cannot be placed |
 | `tool-home-unresolvable` | such a directory could not be resolved, for example through a regular file |
 | `toolchain-too-old` | the module needs a newer Go than the one on `PATH` |
@@ -144,12 +145,14 @@ The checks run in the order of the table, and the first that fails decides the c
 | `replace-absolute` | `go.mod` replaces a module with an absolute directory, which scip-go would put into every key of that module as a machine path |
 | `dependencies-unreadable` | the go command's package listing failed or could not be read |
 | `dependencies-missing` | a module the packages import, also one imported only by a test, is missing from the module cache or from `go.sum` |
-| `indexer-failed` | `scip-go index` failed or wrote no index |
+| `indexer-failed` | the embedded scip-go call returned an error, panicked on its calling goroutine, or wrote no index |
 | `index-unreadable` | the index could not be decoded |
 | `index-incomplete` | the index lists no file, lacks a Go file of the module that the build context builds and that the adapter could read and parse, or the package listing missed such a file |
 
 A failure in a package of the module itself, such as a syntax or type error, does not fail
-the base layer; see below for how the files are reported. Run directly, the adapter also
+the base layer; see below for how the files are reported. A panic inside a background
+worker of `go/packages` can end the adapter process during either base or syntax analysis.
+Run directly, the adapter also
 refuses an invocation that is itself wrong (a root that is not a directory, an output
 directory that is missing, not empty, or inside the root): it exits 2 and writes nothing.
 

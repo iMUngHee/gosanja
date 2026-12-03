@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 
+	scipgo "github.com/scip-code/scip-go"
+
 	adaptergo "gosanja/adapters/go"
 	"gosanja/adapters/go/internal/base"
 	buildlayer "gosanja/adapters/go/internal/build"
@@ -25,12 +27,16 @@ import (
 const usage = "usage: gosanja-adapter-go describe | index --root <dir> --out <dir> [--layers <names>]"
 
 func main() {
+	launch(scipgo.Write)
+}
+
+func launch(writeIndex base.Indexer) {
 	caller, err := env.FromProcess()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	os.Exit(run(os.Args[1:], caller, runtime.GOOS, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], caller, runtime.GOOS, os.Stdout, os.Stderr, writeIndex))
 }
 
 // Manifest is what `describe` prints.
@@ -42,7 +48,7 @@ func Manifest() contract.Manifest {
 		Languages:        []string{"go"},
 		PositionEncoding: "utf-8",
 		Layers:           []string{contract.Base, contract.Syntax, contract.Build},
-		Requires:         []contract.Requirement{{Tool: "go"}, {Tool: "scip-go"}},
+		Requires:         []contract.Requirement{{Tool: "go"}},
 		Markers:          []string{"go.mod"},
 	}
 }
@@ -52,7 +58,7 @@ type invalid struct{ reason string }
 
 func (e invalid) Error() string { return e.reason }
 
-func run(args []string, caller env.Caller, goos string, stdout, stderr io.Writer) int {
+func run(args []string, caller env.Caller, goos string, stdout, stderr io.Writer, writeIndex base.Indexer) int {
 	switch {
 	case len(args) == 1 && args[0] == "describe":
 		if err := json.NewEncoder(stdout).Encode(Manifest()); err != nil {
@@ -61,7 +67,7 @@ func run(args []string, caller env.Caller, goos string, stdout, stderr io.Writer
 		}
 		return 0
 	case len(args) >= 1 && args[0] == "index":
-		err := index(args[1:], caller, goos, stderr)
+		err := index(args[1:], caller, goos, stderr, writeIndex)
 		var inv invalid
 		switch {
 		case err == nil:
@@ -115,7 +121,7 @@ func parse(args []string) (options, error) {
 	return o, nil
 }
 
-func index(args []string, caller env.Caller, goos string, stderr io.Writer) error {
+func index(args []string, caller env.Caller, goos string, stderr io.Writer, writeIndex base.Indexer) error {
 	o, err := parse(args)
 	if err != nil {
 		return err
@@ -124,7 +130,7 @@ func index(args []string, caller env.Caller, goos string, stderr io.Writer) erro
 	if err != nil {
 		return err
 	}
-	outcome, err := base.Run(context.Background(), base.Config{Root: root, Out: out, GOOS: goos, Caller: caller, Stderr: stderr})
+	outcome, err := base.Run(context.Background(), base.Config{Root: root, Out: out, GOOS: goos, Caller: caller, Stderr: stderr}, writeIndex)
 	if err != nil {
 		return err
 	}

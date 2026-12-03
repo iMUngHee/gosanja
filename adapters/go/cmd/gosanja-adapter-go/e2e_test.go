@@ -24,11 +24,14 @@ import (
 // The engine and the adapter, built once per test binary. A test that needs them fails, and
 // is never skipped, when a build failed.
 var (
-	engineBin, adapterDir string
-	buildErr              error
+	engineBin, adapterDir, installedAdapterDir string
+	buildErr                                   error
 )
 
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "gosanja-adapter-go" {
+		launch(stubIndex)
+	}
 	scratch, err := os.MkdirTemp("", "gosanja-adapter-go-e2e-")
 	if err == nil {
 		err = isolate(scratch)
@@ -37,13 +40,14 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	engineBin, adapterDir, buildErr = build(scratch)
+	adapterDir = filepath.Join(scratch, "test-adapters")
+	engineBin, installedAdapterDir, buildErr = build(scratch)
 	code := m.Run()
 	_ = os.RemoveAll(scratch)
 	os.Exit(code)
 }
 
-// build builds gosanja with cargo and the adapter with go into scratch.
+// build prepares the engine and the installed and test adapters.
 func build(scratch string) (engine, adapters string, err error) {
 	repoRoot, err := filepath.Abs("../../../..")
 	if err != nil {
@@ -75,6 +79,21 @@ func build(scratch string) (engine, adapters string, err error) {
 	if out, err := gobuild.CombinedOutput(); err != nil {
 		return "", "", fmt.Errorf("go build: %v\n%s", err, out)
 	}
+	// Discovery requires a regular executable in the search directory.
+	testBinary, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	data, err := os.ReadFile(testBinary)
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.Mkdir(adapterDir, 0o755); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(adapterDir, "gosanja-adapter-go"), data, 0o755); err != nil {
+		return "", "", err
+	}
 	return engine, adapters, nil
 }
 
@@ -93,7 +112,7 @@ func (w *world) engineWith(extra map[string]string, args ...string) (int, string
 		w.t.Fatalf("the engine or the adapter did not build: %v", buildErr)
 	}
 	vars := map[string]string{"PATH": w.bin + ":/usr/bin:/bin", "HOME": w.home, "GOPROXY": "off",
-		"GOMODCACHE": moduleCache(w.t), "GOSANJA_ADAPTER_PATH": adapterDir}
+		"GOMODCACHE": moduleCache(w.t), "GOSANJA_ADAPTER_PATH": w.adapters}
 	for k, v := range extra {
 		vars[k] = v
 	}
@@ -112,6 +131,81 @@ func (w *world) engineWith(extra map[string]string, args ...string) (int, string
 		w.t.Fatal(err)
 	}
 	return 0, output.String()
+}
+
+func TestInstalledAdapterEmbedsScipGo(t *testing.T) {
+	w := newEmbeddedWorld(t)
+	root := w.flow("go-flow")
+	if err := os.Remove(filepath.Join(root, "index.scip")); err != nil {
+		t.Fatal(err)
+	}
+	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "adapter", "list"); code != 0 ||
+		!strings.Contains(output, "requires go: found ") || strings.Contains(output, "requires scip-go") {
+		t.Fatalf("adapter list exited %d: %s", code, output)
+	}
+	// Restrict PATH to this world for both cases. The poison command would fail
+	// any remaining version probe or indexing subprocess.
+	w.recordingGo()
+	for _, scenario := range []string{"absent", "poisoned"} {
+		t.Run(scenario, func(t *testing.T) {
+			if scenario == "poisoned" {
+				if err := os.WriteFile(filepath.Join(w.bin, "scip-go"), []byte("#!/bin/sh\nexit 79\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := t.TempDir()
+			caller := w.caller(map[string]string{
+				"PATH": w.bin, "GOFLAGS": "-unsupported", "GOPACKAGESDRIVER": filepath.Join(root, "missing-driver"),
+			})
+			if buildErr != nil {
+				t.Fatal(buildErr)
+			}
+			program := filepath.Join(installedAdapterDir, "gosanja-adapter-go")
+			cmd := exec.Command(program, "index", "--root", root, "--out", out, "--layers", "base")
+			cmd.Dir = w.dir
+			for name, value := range caller.Vars {
+				cmd.Env = append(cmd.Env, name+"="+value)
+			}
+			var diagnostics bytes.Buffer
+			cmd.Stderr = &diagnostics
+			stdout, err := cmd.Output()
+			if err != nil || len(stdout) != 0 {
+				t.Fatalf("adapter error = %v, stdout = %q, stderr = %q", err, stdout, diagnostics.String())
+			}
+			result := result(t, out)
+			if entry := result.Layers["base"]; entry.Status != "ok" {
+				t.Fatalf("base = %+v: %s", entry, diagnostics.String())
+			}
+			if tools := result.Tools; len(tools) != 2 || tools[1].Name != "scip-go" || tools[1].Version != "0.2.10+gosanja.1" {
+				t.Fatalf("tools = %+v", tools)
+			}
+			record := readRecord(t, w.gorec)
+			if len(record) < 2 {
+				t.Fatalf("unexpected Go invocations: %+v", record)
+			}
+			checkGo(t, record[1:], root, out, false)
+			if err := os.Remove(w.gorec); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	out := filepath.Join(w.dir, "snapshot")
+	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "index", "--root", root, "--out", out); code != 0 {
+		t.Fatalf("gosanja index exited %d: %s", code, output)
+	}
+	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "validate", out, "--root", root); code != 0 {
+		t.Fatalf("gosanja validate exited %d: %s", code, output)
+	}
+	if got := readSnapshot(t, out).layers; got["base"] != "present" || got["syntax"] != "present" || got["build"] != "present" {
+		t.Errorf("snapshot layers = %+v", got)
+	}
+	for _, relation := range jsonl(t, filepath.Join(out, "relations.jsonl")) {
+		if relation["rel"] == "implements" && relation["from"] == "gomod:example.com/goflow:`example.com/goflow/meter`/Circle#" &&
+			relation["to"] == "gomod:example.com/goflow:`example.com/goflow`/Shape#" {
+			return
+		}
+	}
+	t.Error("the snapshot lacks Circle's implementation of Shape")
 }
 
 // snapshot is what a test reads of a published snapshot.

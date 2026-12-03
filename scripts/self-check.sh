@@ -199,19 +199,20 @@ done <"$work/packages"
 if git diff --quiet "$base" -- adapters/go; then
     echo
     echo "== go: adapters/go did not change; not mapped"
-elif ! command -v go >/dev/null 2>&1 || ! command -v scip-go >/dev/null 2>&1; then
+elif ! command -v go >/dev/null 2>&1; then
     echo
-    echo "== go: adapters/go changed, but go or scip-go is not on PATH; not mapped"
+    echo "== go: adapters/go changed, but go is not on PATH; not mapped"
 else
-    for side in old new; do
-        if [ "$side" = old ]; then src=$work/base; else src=$here; fi
-        mkdir -p "$work/bin.$side"
-        (cd "$src/adapters/go" && GOFLAGS=-mod=readonly go build -o "$work/bin.$side/gosanja-adapter-go" ./cmd/gosanja-adapter-go)
-    done
-    index "$work/base/adapters/go" "$work/go.old" --adapter "$work/bin.new/gosanja-adapter-go"
-    index "$work/base/adapters/go" "$work/go.old.again" --adapter "$work/bin.new/gosanja-adapter-go"
-    index "$here/adapters/go" "$work/go.new" --adapter "$work/bin.new/gosanja-adapter-go"
-    index "$here/adapters/go" "$work/go.new.again" --adapter "$work/bin.new/gosanja-adapter-go"
+    go_adapter=$work/bin/gosanja-adapter-go
+    mkdir -p "$work/bin"
+    (
+        cd "$here/adapters/go"
+        GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local go build -o "$go_adapter" ./cmd/gosanja-adapter-go
+    )
+    index "$work/base/adapters/go" "$work/go.old" --adapter "$go_adapter"
+    index "$work/base/adapters/go" "$work/go.old.again" --adapter "$go_adapter"
+    index "$here/adapters/go" "$work/go.new" --adapter "$go_adapter"
+    index "$here/adapters/go" "$work/go.new.again" --adapter "$go_adapter"
     report go "$work/go.old" "$work/go.new" "$here/adapters/go"
 fi
 

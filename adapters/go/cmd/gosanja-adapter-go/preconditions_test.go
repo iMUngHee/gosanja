@@ -103,10 +103,6 @@ func failing() []precondition {
 			w.fakeGo(`if [ "$1" = env ]; then REALGO "$@"; echo ']'; exit 0; fi; exec REALGO "$@"`)
 			return w.simple("m", nil), w.caller(nil), native
 		}},
-		{"no scip-go", "toolchain-missing", func(w *world) (string, env.Caller, string) {
-			_ = os.Remove(filepath.Join(w.bin, "scip-go"))
-			return w.simple("m", nil), w.caller(nil), native
-		}},
 		{"exported GOMODCACHE in the root, the env file's outside", "tool-home-inside-root", func(w *world) (string, env.Caller, string) {
 			root := w.simple("m", nil)
 			w.write(filepath.Join(w.home, ".config", "go", "env"), "GOMODCACHE="+filepath.Join(w.dir, "outside")+"\n", 0o644)

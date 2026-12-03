@@ -11,7 +11,7 @@ import (
 
 func TestFailureReportsDiagnosticDetail(t *testing.T) {
 	var stderr strings.Builder
-	outcome, err := Run(t.Context(), Config{GOOS: "windows", Stderr: &stderr})
+	outcome, err := Run(t.Context(), Config{GOOS: "windows", Stderr: &stderr}, nil)
 	if err != nil || outcome.Entry.Status != "failed" {
 		t.Fatalf("entry = %+v, err = %v", outcome.Entry, err)
 	}

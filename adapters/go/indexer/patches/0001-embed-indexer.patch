@@ -1,0 +1,713 @@
+diff --git a/bridge.go b/bridge.go
+new file mode 100644
+index 0000000..02ce78e
+--- /dev/null
++++ b/bridge.go
+@@ -0,0 +1,64 @@
++// Package scipgo writes SCIP from a module using the caller's Go build environment.
++package scipgo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"os"
++
++	"github.com/scip-code/scip-go/internal/config"
++	"github.com/scip-code/scip-go/internal/index"
++	"github.com/scip-code/scip/bindings/go/scip"
++	"google.golang.org/protobuf/proto"
++)
++
++// Request describes the module to index and the staged index file to create.
++type Request struct {
++	Root, Output, ModulePath, GoVersion string
++	ChildEnv                            []string
++}
++
++// Version reports the version of the embedded scip-go.
++func Version() string {
++	return index.ScipGoVersion
++}
++
++// Write creates an index from the Go packages at the request's root. The caller
++// owns the output directory and decides whether to publish the staged file.
++func Write(ctx context.Context, req Request) (err error) {
++	file, err := os.Create(req.Output)
++	if err != nil {
++		return err
++	}
++	defer func() { err = errors.Join(err, file.Close()) }()
++
++	return index.Index(func(msg proto.Message) error {
++		record := &scip.Index{}
++		switch value := msg.(type) {
++		case *scip.Metadata:
++			record.Metadata = value
++		case *scip.Document:
++			record.Documents = []*scip.Document{value}
++		case *scip.SymbolInformation:
++			record.ExternalSymbols = []*scip.SymbolInformation{value}
++		default:
++			return fmt.Errorf("unexpected SCIP record %T", value)
++		}
++		wire, err := proto.Marshal(record)
++		if err != nil {
++			return err
++		}
++		_, err = file.Write(wire)
++		return err
++	}, config.IndexOpts{
++		Context:          ctx,
++		ChildEnv:         req.ChildEnv,
++		ModuleRoot:       req.Root,
++		ModulePath:       req.ModulePath,
++		ModuleVersion:    "v0.0.0",
++		GoStdlibVersion:  "go" + req.GoVersion,
++		IsIndexingStdlib: req.ModulePath == "std",
++		PackagePatterns:  []string{"./..."},
++	})
++}
+diff --git a/bridge_test.go b/bridge_test.go
+new file mode 100644
+index 0000000..549ee9b
+--- /dev/null
++++ b/bridge_test.go
+@@ -0,0 +1,64 @@
++package scipgo
++
++import (
++	"net/url"
++	"os"
++	"path/filepath"
++	"slices"
++	"testing"
++
++	"github.com/scip-code/scip/bindings/go/scip"
++	"google.golang.org/protobuf/proto"
++)
++
++func TestConcurrentIndex(t *testing.T) {
++	t.Setenv("GOPACKAGESDRIVER", filepath.Join(t.TempDir(), "missing-driver"))
++
++	for _, name := range []string{"alpha", "beta"} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			root, home := t.TempDir(), t.TempDir()
++			module := "example.com/" + name
++			source := name + ".go"
++			if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+module+"\n\ngo 1.26\n"), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.WriteFile(filepath.Join(root, source), []byte("package "+name+"\n\nfunc Mark() {}\n"), 0o600); err != nil {
++				t.Fatal(err)
++			}
++			output := filepath.Join(home, "index.scip")
++			child := []string{
++				"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GOCACHE=" + filepath.Join(home, "cache"),
++				"CGO_ENABLED=0", "GOPACKAGESDRIVER=off", "GOPROXY=off", "GOSUMDB=off",
++				"GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off", "GOTELEMETRY=off",
++			}
++			if err := Write(t.Context(), Request{Root: root, Output: output, ModulePath: module, GoVersion: "1.26", ChildEnv: child}); err != nil {
++				t.Fatal(err)
++			}
++			wire, err := os.ReadFile(output)
++			if err != nil {
++				t.Fatal(err)
++			}
++			var idx scip.Index
++			if err := proto.Unmarshal(wire, &idx); err != nil {
++				t.Fatal(err)
++			}
++			wantRoot := (&url.URL{Scheme: "file", Path: root}).String()
++			if got := idx.GetMetadata().GetProjectRoot(); got != wantRoot {
++				t.Fatalf("project root = %q, want %q", got, wantRoot)
++			}
++			if tool := idx.GetMetadata().GetToolInfo(); tool.GetName() != "scip-go" || tool.GetVersion() != Version() || len(tool.GetArguments()) != 0 {
++				t.Errorf("index metadata tool = %v", tool)
++			}
++			if len(idx.Documents) != 1 || idx.Documents[0].RelativePath != source {
++				t.Fatalf("documents = %v, want one document for %s", idx.Documents, source)
++			}
++			wantSymbol := "scip-go gomod " + module + " v0.0.0 " + "`" + module + "`/Mark()."
++			if !slices.ContainsFunc(idx.Documents[0].Symbols, func(symbol *scip.SymbolInformation) bool {
++				return symbol.Symbol == wantSymbol
++			}) {
++				t.Errorf("missing symbol %s in %v", wantSymbol, idx.Documents[0].Symbols)
++			}
++		})
++	}
++}
+diff --git a/go.mod b/go.mod
+index 399d2cb..8e1c494 100644
+--- a/go.mod
++++ b/go.mod
+@@ -3,22 +3,13 @@ module github.com/scip-code/scip-go
+ go 1.26.0
+ 
+ require (
+-	github.com/alecthomas/kong v1.17.0
+ 	github.com/scip-code/scip/bindings/go/scip v0.10.0
+ 	golang.org/x/mod v0.43.0
+ 	golang.org/x/tools v0.53.0
+-	golang.org/x/tools/go/vcs v0.1.0-deprecated
+ 	google.golang.org/protobuf v1.36.12
+ )
+ 
+ require (
+-	github.com/fatih/color v1.19.0 // indirect
+-	github.com/hexops/gotextdiff v1.0.3 // indirect
+-	github.com/mattn/go-colorable v0.1.14 // indirect
+-	github.com/mattn/go-isatty v0.0.20 // indirect
+ 	github.com/sourcegraph/beaut v0.0.0-20240611013027-627e4c25335a // indirect
+-	github.com/stretchr/testify v1.12.1 // indirect
+-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+ 	golang.org/x/sync v0.25.0 // indirect
+-	golang.org/x/sys v0.50.0 // indirect
+ )
+diff --git a/go.sum b/go.sum
+index 4a05a90..ebc17eb 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,21 +1,7 @@
+-github.com/alecthomas/assert/v2 v2.11.0 h1:2Q9r3ki8+JYXvGsDyBXwH3LcJ+WK5D0gc5E8vS6K3D0=
+-github.com/alecthomas/assert/v2 v2.11.0/go.mod h1:Bze95FyfUr7x34QZrjL+XP+0qgp/zg8yS+TtBj1WA3k=
+-github.com/alecthomas/kong v1.17.0 h1:f52BVWChYMDkMkCoqkEWRuFOk/K4B5LO7xIijeLJRdk=
+-github.com/alecthomas/kong v1.17.0/go.mod h1:wrlbXem1CWqUV5Vbmss5ISYhsVPkBb1Yo7YKJghju2I=
+-github.com/alecthomas/repr v0.5.2 h1:SU73FTI9D1P5UNtvseffFSGmdNci/O6RsqzeXJtP0Qs=
+-github.com/alecthomas/repr v0.5.2/go.mod h1:Fr0507jx4eOXV7AlPV6AVZLYrLIuIeSOWtW57eE/O/4=
+-github.com/fatih/color v1.19.0 h1:Zp3PiM21/9Ld6FzSKyL5c/BULoe/ONr9KlbYVOfG8+w=
+-github.com/fatih/color v1.19.0/go.mod h1:zNk67I0ZUT1bEGsSGyCZYZNrHuTkJJB+r6Q9VuMi0LE=
+ github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
+ github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
+ github.com/google/gofuzz v1.2.0 h1:xRy4A+RhZaiKjJ1bPfwQ8sedCA+YS2YcCHW6ec7JMi0=
+ github.com/google/gofuzz v1.2.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
+-github.com/hexops/gotextdiff v1.0.3 h1:gitA9+qJrrTCsiCl7+kh75nPqQt1cx4ZkudSTLoUqJM=
+-github.com/hexops/gotextdiff v1.0.3/go.mod h1:pSWU5MAI3yDq+fZBTazCSJysOMbxWL1BSow5/V2vxeg=
+-github.com/mattn/go-colorable v0.1.14 h1:9A9LHSqF/7dyVVX6g0U9cwm9pG3kP9gSzcuIPHPsaIE=
+-github.com/mattn/go-colorable v0.1.14/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
+-github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=
+-github.com/mattn/go-isatty v0.0.20/go.mod h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y=
+ github.com/scip-code/scip/bindings/go/scip v0.10.0 h1:X7jaN76WK8WqU4/eTn1KyeaUEStvn4jdgW/NuzLzsPE=
+ github.com/scip-code/scip/bindings/go/scip v0.10.0/go.mod h1:4LGKCH2Vx61a1sWwq8bp5HGb7F/0qJMrAOEh0XdKKlc=
+ github.com/sourcegraph/beaut v0.0.0-20240611013027-627e4c25335a h1:j/CQ27s679M9wRGBRJYyXGrfkYuQA6VMnD7R08mHD9c=
+@@ -28,13 +14,8 @@ golang.org/x/mod v0.43.0 h1:MFuq5J6s35W9D3IjkwyWc9vHh0nENOrt5K8Iof4ofmg=
+ golang.org/x/mod v0.43.0/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
+ golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
+ golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
+-golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
+-golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+-golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+ golang.org/x/tools v0.53.0 h1:T3bIVp3zjHG9/aEiFk6BXxFh5/Vcbk7JA5hRq1cG8IU=
+ golang.org/x/tools v0.53.0/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
+-golang.org/x/tools/go/vcs v0.1.0-deprecated h1:cOIJqWBl99H1dH5LWizPa+0ImeeJq3t3cJjaeOWUAL4=
+-golang.org/x/tools/go/vcs v0.1.0-deprecated/go.mod h1:zUrvATBAvEI9535oC0yWYsLsHIV4Z7g63sNPVMtuBy8=
+ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
+ google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
+ pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 7f2df8d..fe5a1fb 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1,6 +1,11 @@
+ package config
+ 
++import "context"
++
+ type IndexOpts struct {
++	Context  context.Context
++	ChildEnv []string
++
+ 	ModuleRoot    string
+ 	ModuleVersion string
+ 
+diff --git a/internal/document/document.go b/internal/document/document.go
+index e9f6a3a..1a31a89 100644
+--- a/internal/document/document.go
++++ b/internal/document/document.go
+@@ -9,10 +9,8 @@ import (
+ 	"go/token"
+ 	"go/types"
+ 	"log/slog"
+-	"os"
+ 	"strconv"
+ 	"strings"
+-	"sync"
+ 
+ 	"github.com/scip-code/scip-go/internal/lookup"
+ 	"github.com/scip-code/scip-go/internal/symbols"
+@@ -236,8 +234,6 @@ func typeStringForObject(obj types.Object) string {
+ 	return types.ObjectString(obj, qual)
+ }
+ 
+-var loggedGODEBUGWarning sync.Once
+-
+ // formatTypeDeclaration returns the full type declaration string for a type,
+ // e.g. "type T struct{}", "type I interface { ... }", "type U = T", "type Z int32".
+ func formatTypeDeclaration(obj *types.TypeName) string {
+@@ -262,19 +258,12 @@ func formatAliasDeclaration(obj *types.TypeName) string {
+ 			return fmt.Sprintf("type %s = %s", lhs, expandTypeExpr(obj.Pkg(), rhs))
+ 		}
+ 	default:
+-		if val := os.Getenv("GODEBUG"); strings.Contains(val, "gotypealias=0") {
+-			loggedGODEBUGWarning.Do(func() {
+-				slog.Warn(
+-					"Running with GODEBUG=gotypealias=0, this may cause incorrect hover docs")
+-			})
+-		} else {
+-			slog.Warn(
+-				"IsAlias() is true but Type() is not Alias; please report this as a bug",
+-				"obj", obj.String(), "obj.Type()", ty.String())
+-		}
++		slog.Warn(
++			"IsAlias() is true but Type() is not Alias; please report this as a bug",
++			"obj", obj.String(), "obj.Type()", ty.String())
+ 	}
+ 
+-	// Fallback for when GODEBUG=gotypealias=0 or unexpected types.
++	// Fallback for unexpected types.
+ 	return fmt.Sprintf("type %s %s", obj.Name(), expandTypeExpr(obj.Pkg(), obj.Type().Underlying()))
+ }
+ 
+diff --git a/internal/implementations/implementations.go b/internal/implementations/implementations.go
+index 107a82b..6e20426 100644
+--- a/internal/implementations/implementations.go
++++ b/internal/implementations/implementations.go
+@@ -3,12 +3,9 @@ package impls
+ import (
+ 	"go/types"
+ 	"hash/crc32"
+-	"sync"
+-	"sync/atomic"
+ 
+ 	"github.com/scip-code/scip-go/internal/implementations/fingerprint"
+ 	"github.com/scip-code/scip-go/internal/loader"
+-	"github.com/scip-code/scip-go/internal/output"
+ 	"github.com/scip-code/scip/bindings/go/scip"
+ )
+ 
+@@ -59,7 +56,7 @@ func hasUnexportedMethods(methods []*types.Selection) bool {
+ 	return false
+ }
+ 
+-func findImplementations(concreteTypes map[string]ImplDef, interfaces map[string]ImplDef, count *uint64) {
++func findImplementations(concreteTypes map[string]ImplDef, interfaces map[string]ImplDef) {
+ 	for _, ty := range concreteTypes {
+ 		for _, iface := range interfaces {
+ 			ifaceType, ok := iface.Named.Underlying().(*types.Interface)
+@@ -117,8 +114,6 @@ func findImplementations(concreteTypes map[string]ImplDef, interfaces map[string
+ 		for _, method := range ty.Methods {
+ 			method.Relationships = scip.CanonicalizeRelationships(method.Relationships)
+ 		}
+-
+-		atomic.AddUint64(count, 1)
+ 	}
+ }
+ 
+@@ -141,27 +136,12 @@ func AddImplementationRelationships(
+ 	}
+ 	remoteInterfaces, remoteTypes := extractor.Extract(remotePackages)
+ 
+-	// Total concrete types to check across the three passes.
+-	total := uint64(len(localTypes)*2 + len(remoteTypes))
+-	var count uint64
+-	var wg sync.WaitGroup
+-	wg.Add(1)
++	// Local types may implement both local and remote interfaces.
++	findImplementations(localTypes, localInterfaces)
++	findImplementations(localTypes, remoteInterfaces)
+ 
+-	go func() {
+-		defer wg.Done()
+-
+-		// local type -> local interface
+-		findImplementations(localTypes, localInterfaces, &count)
+-
+-		// local type -> remote interface
+-		findImplementations(localTypes, remoteInterfaces, &count)
+-
+-		// remote type -> local interface
+-		// We emit these as external symbols so index consumer can merge them.
+-		findImplementations(remoteTypes, localInterfaces, &count)
+-	}()
+-
+-	output.WithProgressParallel(&wg, "Indexing Implementations", &count, total)
++	// Remote types that implement local interfaces are emitted as external symbols.
++	findImplementations(remoteTypes, localInterfaces)
+ 
+ 	// Collect remote type symbols that gained relationships
+ 	for _, typ := range remoteTypes {
+diff --git a/internal/index/scip.go b/internal/index/scip.go
+index b70e9db..7b92147 100644
+--- a/internal/index/scip.go
++++ b/internal/index/scip.go
+@@ -9,8 +9,6 @@ import (
+ 	"slices"
+ 	"sort"
+ 	"strings"
+-	"sync"
+-	"sync/atomic"
+ 
+ 	"github.com/scip-code/scip-go/internal/config"
+ 	"github.com/scip-code/scip-go/internal/document"
+@@ -18,7 +16,6 @@ import (
+ 	"github.com/scip-code/scip-go/internal/loader"
+ 	"github.com/scip-code/scip-go/internal/lookup"
+ 	"github.com/scip-code/scip-go/internal/newtypes"
+-	"github.com/scip-code/scip-go/internal/output"
+ 	"github.com/scip-code/scip-go/internal/symbols"
+ 	"github.com/scip-code/scip-go/internal/visitors"
+ 	"github.com/scip-code/scip/bindings/go/scip"
+@@ -116,55 +113,36 @@ func Index(writer func(proto.Message) error, opts config.IndexOpts) error {
+ 	}
+ 
+ 	pkgIDs := slices.Sorted(maps.Keys(projectPackages))
+-	pkgLen := len(pkgIDs)
++	for _, ID := range pkgIDs {
++		pkg := projectPackages[ID]
++		pkgSymbols := globalSymbols.GetPackage(pkg)
+ 
+-	var count uint64
+-	var wg sync.WaitGroup
+-	var writeErr error
+-	wg.Add(1)
+-
+-	go func() {
+-		defer wg.Done()
+-
+-		for _, ID := range pkgIDs {
+-			pkg := projectPackages[ID]
+-			pkgSymbols := globalSymbols.GetPackage(pkg)
+-
+-			for _, file := range pkg.Syntax {
+-				doc := pathToDocument[pkg.Fset.File(file.Package).Name()]
+-				if doc == nil {
+-					continue
+-				}
+-
+-				// If possible, any state required for created a scip document
+-				// should be contained in the visitor. This makes sure that we can
+-				// garbage collect everything that's there after each loop,
+-				// rather than holding on to every occurrence and piece of data
+-				visitor := visitors.NewFileVisitor(
+-					doc,
+-					pkg,
+-					file,
+-					pkgSymbols,
+-					globalSymbols,
+-				)
+-
+-				// Traverse the file
+-				ast.Walk(visitor, file)
+-
+-				// Write the document
+-				if writeErr = writer(visitor.ToScipDocument()); writeErr != nil {
+-					return
+-				}
++		for _, file := range pkg.Syntax {
++			doc := pathToDocument[pkg.Fset.File(file.Package).Name()]
++			if doc == nil {
++				continue
+ 			}
+ 
+-			atomic.AddUint64(&count, 1)
++			// If possible, any state required for created a scip document
++			// should be contained in the visitor. This makes sure that we can
++			// garbage collect everything that's there after each loop,
++			// rather than holding on to every occurrence and piece of data
++			visitor := visitors.NewFileVisitor(
++				doc,
++				pkg,
++				file,
++				pkgSymbols,
++				globalSymbols,
++			)
++
++			// Traverse the file
++			ast.Walk(visitor, file)
++
++			// Write the document
++			if err := writer(visitor.ToScipDocument()); err != nil {
++				return err
++			}
+ 		}
+-	}()
+-
+-	output.WithProgressParallel(&wg, "Visiting Project Files", &count, uint64(pkgLen))
+-
+-	if writeErr != nil {
+-		return writeErr
+ 	}
+ 
+ 	// Emit external symbols for remote types that implement local interfaces
+@@ -190,63 +168,50 @@ func indexVisitPackages(
+ 		globalSymbols.SetPkgSymbol(pkg)
+ 	}
+ 
+-	var count uint64
+-	var wg sync.WaitGroup
+-	wg.Add(1)
+-
+ 	lookupIDs := slices.Sorted(maps.Keys(projectPackages))
+ 
+ 	// Visit project packages to collect definition sites. Dependency packages
+ 	// skip syntax visiting; their symbols are composed on demand.
+-	go func() {
+-		defer wg.Done()
++	for _, pkgID := range lookupIDs {
++		pkg := projectPackages[pkgID]
++		slog.Debug("Visiting package", "path", pkg.PkgPath)
++		visitors.VisitPackageSyntax(opts.ModuleRoot, pkg, pathToDocuments, globalSymbols)
+ 
+-		for _, pkgID := range lookupIDs {
+-			pkg := projectPackages[pkgID]
+-			slog.Debug("Visiting package", "path", pkg.PkgPath)
+-			visitors.VisitPackageSyntax(opts.ModuleRoot, pkg, pathToDocuments, globalSymbols)
+-
+-			// A package may have no parsed source files (e.g. a directory
+-			// that only contains *_test.go files belonging to an external
+-			// "*_test" package). There is nothing to attach package symbol
+-			// information or occurrences to, so skip it.
+-			if len(pkg.Syntax) == 0 {
+-				atomic.AddUint64(&count, 1)
+-				continue
+-			}
+-
+-			pkgSymbol, _ := globalSymbols.GetPkgSymbol(pkg)
+-
+-			symInfo := &scip.SymbolInformation{
+-				Symbol:        pkgSymbol,
+-				Kind:          scip.SymbolInformation_Package,
+-				DisplayName:   pkg.Name,
+-				Documentation: findPackageDocs(pkg),
+-				SignatureDocumentation: &scip.Signature{
+-					Language: "go",
+-					Text:     "package " + pkg.Name,
+-				},
+-			}
+-			firstFile := pkg.Syntax[0]
+-			firstDoc := pathToDocuments[pkg.Fset.File(firstFile.Package).Name()]
+-			firstDoc.SetSymbolInformation(firstFile.Name.NamePos, symInfo)
+-
+-			for _, f := range pkg.Syntax {
+-				doc := pathToDocuments[pkg.Fset.File(f.Package).Name()]
+-				position := pkg.Fset.PositionFor(f.Name.NamePos, false)
+-
+-				doc.PackageOccurrence = &scip.Occurrence{
+-					TypedRange:  symbols.RangeFromName(position, f.Name.Name, false).AsTypedRange(),
+-					Symbol:      pkgSymbol,
+-					SymbolRoles: int32(scip.SymbolRole_Definition),
+-				}
+-			}
+-
+-			atomic.AddUint64(&count, 1)
++		// A package may have no parsed source files (e.g. a directory
++		// that only contains *_test.go files belonging to an external
++		// "*_test" package). There is nothing to attach package symbol
++		// information or occurrences to, so skip it.
++		if len(pkg.Syntax) == 0 {
++			continue
+ 		}
+-	}()
+ 
+-	output.WithProgressParallel(&wg, "Visiting Packages", &count, uint64(len(lookupIDs)))
++		pkgSymbol, _ := globalSymbols.GetPkgSymbol(pkg)
++
++		symInfo := &scip.SymbolInformation{
++			Symbol:        pkgSymbol,
++			Kind:          scip.SymbolInformation_Package,
++			DisplayName:   pkg.Name,
++			Documentation: findPackageDocs(pkg),
++			SignatureDocumentation: &scip.Signature{
++				Language: "go",
++				Text:     "package " + pkg.Name,
++			},
++		}
++		firstFile := pkg.Syntax[0]
++		firstDoc := pathToDocuments[pkg.Fset.File(firstFile.Package).Name()]
++		firstDoc.SetSymbolInformation(firstFile.Name.NamePos, symInfo)
++
++		for _, f := range pkg.Syntax {
++			doc := pathToDocuments[pkg.Fset.File(f.Package).Name()]
++			position := pkg.Fset.PositionFor(f.Name.NamePos, false)
++
++			doc.PackageOccurrence = &scip.Occurrence{
++				TypedRange:  symbols.RangeFromName(position, f.Name.Name, false).AsTypedRange(),
++				Symbol:      pkgSymbol,
++				SymbolRoles: int32(scip.SymbolRole_Definition),
++			}
++		}
++	}
+ 
+ 	return pathToDocuments, globalSymbols
+ }
+diff --git a/internal/index/version.txt b/internal/index/version.txt
+index 13dead7..af6db37 100644
+--- a/internal/index/version.txt
++++ b/internal/index/version.txt
+@@ -1 +1 @@
+-0.2.10
++0.2.10+gosanja.1
+diff --git a/internal/loader/loader.go b/internal/loader/loader.go
+index b233714..2c5c8f1 100644
+--- a/internal/loader/loader.go
++++ b/internal/loader/loader.go
+@@ -11,12 +11,10 @@ import (
+ 
+ 	"github.com/scip-code/scip-go/internal/config"
+ 	"github.com/scip-code/scip-go/internal/newtypes"
+-	"github.com/scip-code/scip-go/internal/output"
+ 	"golang.org/x/mod/modfile"
+ 	"golang.org/x/mod/module"
+ 	"golang.org/x/mod/semver"
+ 	"golang.org/x/tools/go/packages"
+-	"golang.org/x/tools/go/vcs"
+ )
+ 
+ type PackageLookup map[newtypes.PackageID]*packages.Package
+@@ -29,22 +27,19 @@ var loadMode = packages.NeedExportFile |
+ 	packages.NeedModule |
+ 	packages.NeedName
+ 
+-var Config = &packages.Config{}
+-
+ func getConfig(root string, opts config.IndexOpts) *packages.Config {
+-	// TODO: Hacks to get the config out...
+-	Config = &packages.Config{
+-		Mode: loadMode,
+-		Dir:  root,
+-		Logf: func(format string, a ...any) { slog.Debug(fmt.Sprintf(format, a...)) },
++	return &packages.Config{
++		Context: opts.Context,
++		Env:     opts.ChildEnv,
++		Mode:    loadMode,
++		Dir:     root,
++		Logf:    func(format string, a ...any) { slog.Debug(fmt.Sprintf(format, a...)) },
+ 
+ 		// Load test files for matched patterns. This only affects the project's own
+ 		// packages; dependencies are loaded transitively via imports, so their tests
+ 		// are never included.
+ 		Tests: !opts.SkipTests,
+ 	}
+-
+-	return Config
+ }
+ 
+ func addImportsToPkgs(pkgLookup PackageLookup, opts *config.IndexOpts, pkg *packages.Package) {
+@@ -108,37 +103,27 @@ func LoadPackages(
+ 	}
+ 	projectPackages := make(PackageLookup)
+ 
+-	err := output.WithProgress("Loading Packages", func() (err error) {
+-		defer func() {
+-			if r := recover(); r != nil {
+-				err = fmt.Errorf("during package loading: %v", r)
+-			}
+-		}()
++	cfg := getConfig(moduleRoot, opts)
++	patterns := opts.PackagePatterns
++	if len(patterns) == 0 {
++		patterns = append(patterns, "./...")
++		slog.Warn("No target patterns provided using default './...'")
++	}
+ 
+-		cfg := getConfig(moduleRoot, opts)
+-		patterns := opts.PackagePatterns
+-		if len(patterns) == 0 {
+-			patterns = append(patterns, "./...")
+-			slog.Warn("No target patterns provided using default './...'")
++	pkgs, err := packages.Load(cfg, patterns...)
++	if err != nil {
++		return nil, nil, err
++	}
++
++	for _, pkg := range pkgs {
++		// Generated test runners import testing/internal/testdeps.
++		if pkg.Name == "main" && pkg.Imports["testing/internal/testdeps"] != nil {
++			continue
+ 		}
+-
+-		pkgs, err := packages.Load(cfg, patterns...)
+-		if err != nil {
+-			return err
+-		}
+-
+-		for _, pkg := range pkgs {
+-			// Generated test runners import testing/internal/testdeps.
+-			if pkg.Name == "main" && pkg.Imports["testing/internal/testdeps"] != nil {
+-				continue
+-			}
+-			addImportsToPkgs(allPackages, &opts, pkg)
+-			projectPackages[newtypes.GetID(pkg)] = allPackages[newtypes.GetID(pkg)]
+-		}
+-
+-		return nil
+-	})
+-	return projectPackages, allPackages, err
++		addImportsToPkgs(allPackages, &opts, pkg)
++		projectPackages[newtypes.GetID(pkg)] = allPackages[newtypes.GetID(pkg)]
++	}
++	return projectPackages, allPackages, nil
+ }
+ 
+ func isStandardLib(pkg *packages.Package) bool {
+@@ -188,8 +173,7 @@ func normalizePackage(opts *config.IndexOpts, pkg *packages.Package) *packages.P
+ 	} else {
+ 		if pkg.Module == nil {
+ 			slog.Warn("Package has nil Module, using fallback",
+-				"package", pkg.PkgPath,
+-				"driver", os.Getenv("GOPACKAGESDRIVER"))
++				"package", pkg.PkgPath)
+ 
+ 			pkg.Module = &packages.Module{
+ 				Path:    ".",
+@@ -242,8 +226,7 @@ func normalizePackage(opts *config.IndexOpts, pkg *packages.Package) *packages.P
+ 	}
+ 
+ 	if pkg.Module.Version == "" {
+-		if isNestedDir(pkg.Module.Dir, opts.ModuleRoot) ||
+-			hasSameRepoRoot(pkg.Module.Path, opts.ModulePath) {
++		if pkg.Module.Main || isNestedDir(pkg.Module.Dir, opts.ModuleRoot) {
+ 			pkg.Module.Version = opts.ModuleVersion
+ 		} else {
+ 			slog.Debug(fmt.Sprintf(
+@@ -279,20 +262,6 @@ func normalizePackage(opts *config.IndexOpts, pkg *packages.Package) *packages.P
+ 	return pkg
+ }
+ 
+-// hasSameRepoRoot returns true if a and b resolve to the same VCS repository
+-// root. This is used to detect sibling modules in a monorepo.
+-func hasSameRepoRoot(pathA, pathB string) bool {
+-	if pathA == pathB {
+-		return true
+-	}
+-	rootA, errA := vcs.RepoRootForImportPath(pathA, false)
+-	rootB, errB := vcs.RepoRootForImportPath(pathB, false)
+-	if errA != nil || errB != nil {
+-		return false
+-	}
+-	return rootA.Root == rootB.Root
+-}
+-
+ // isNestedDir returns true if either directory is a subdirectory of the other.
+ // This detects workspace sibling modules (e.g. go.work) that live in the same
+ // repository but have different VCS import paths.
+diff --git a/internal/lookup/lookup.go b/internal/lookup/lookup.go
+index 27b9c7c..4aedf3d 100644
+--- a/internal/lookup/lookup.go
++++ b/internal/lookup/lookup.go
+@@ -184,12 +184,12 @@ func (p *Global) GetSymbolOfObject(obj types.Object) (*scip.SymbolInformation, b
+ 		return nil, false, errors.New(fmt.Sprintln("obj", obj, "| origin", obj.Origin()))
+ 	}
+ 
+-	return nil, false, errors.New(fmt.Sprintf(
++	return nil, false, fmt.Errorf(
+ 		"failed to create symbol for obj: %T %+v\n%s",
+ 		obj,
+ 		obj,
+ 		pkgPath,
+-	))
++	)
+ }
+ 
+ func (p *Global) getSymbolInformationByPath(pkgID newtypes.PackageID, pos token.Pos) (*scip.SymbolInformation, *Package, bool) {

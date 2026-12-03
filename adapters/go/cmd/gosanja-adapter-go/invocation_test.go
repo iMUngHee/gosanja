@@ -16,7 +16,7 @@ import (
 func TestDescribe(t *testing.T) {
 	w := newWorld(t)
 	var stdout, stderr strings.Builder
-	if code := run([]string{"describe"}, w.caller(nil), runtime.GOOS, &stdout, &stderr); code != 0 {
+	if code := run([]string{"describe"}, w.caller(nil), runtime.GOOS, &stdout, &stderr, w.writer); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	validate(t, "adapter-manifest.schema.json", []byte(stdout.String()))
@@ -31,7 +31,7 @@ func TestDescribe(t *testing.T) {
 	want := map[string]any{
 		"contract": "0.8", "name": "go", "version": strings.TrimSuffix(string(version), "\n"),
 		"languages": []any{"go"}, "position_encoding": "utf-8", "layers": []any{"base", "syntax", "build"},
-		"requires": []any{map[string]any{"tool": "go"}, map[string]any{"tool": "scip-go"}},
+		"requires": []any{map[string]any{"tool": "go"}},
 		"markers":  []any{"go.mod"},
 	}
 	if !reflect.DeepEqual(got, want) {

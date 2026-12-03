@@ -88,9 +88,11 @@ Rules that the code does not show by itself. The reasons behind the larger ones 
 The Go adapter in `adapters/go` is a Go module of its own.
 
 - `gofmt` formats it, and `go vet` passes.
-- Its tests that run the adapter or the engine build the environment of every process they
-  start, as the Rust tests do, and run against the stub `scip-go` in `fixtures/stub-tools`.
-  A test that needs the engine fails, and is never skipped, when the engine does not build.
+- The adapter links the pinned scip-go source in `adapters/go/indexer`. Its tests
+  build the environment of each subprocess they start. Compiler facts come from the
+  installed adapter. Tests that need fabricated indexes inject a writer, with
+  `fixtures/stub-tools/scip-go` serving files for subprocess tests. A test fails
+  when it needs the engine and the engine does not build.
 - Before using a dependency's API, read the version `go.mod` requires (`go list -m <module>`),
   not memory. A new module in the build list needs its licence recorded in
   `docs/research/go-adapter-measurements.md`; there is no Go counterpart of `cargo deny`.
@@ -123,7 +125,9 @@ directories and the Cargo and rustup homes, for the tests that build the engine)
 installs the lock offline with `npm ci --offline --ignore-scripts`, checks and applies the
 pinned scip-typescript patches, and runs `prettier --check`, `tsc --noEmit` and the tests. Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
 GOWORK=off`, it checks that `go version` is Go 1.27.3, that `gofmt -l` prints nothing, and
-runs `go vet`, `go test -count=1 -v` and `go mod verify`. The only tests it may skip are the
+runs `go vet`, `go test -count=1 -v` and `go mod verify`. It checks the embedded
+scip-go pin and uses a C compiler to run the named bridge test under the
+race detector with the adapter's build list. The only tests it may skip are the
 case-alias cases, which need a case-insensitive volume, and the tool-tag case on an
 architecture that has no architecture-level build tag.
 There is no hosted CI yet, so this script is what a change has to pass.
@@ -143,7 +147,8 @@ The sections run in order. Every skipped section is printed with its reason.
   files. It uses the first `rust-targets` regeneration when `rust-repeat` also runs.
 - `rust-live` runs the Rust adapter's ignored tests. It needs `inotifywait` and the Rust
   1.90.0 and 1.100.0 toolchains in addition to the pinned workspace toolchain.
-- `go-fixtures` regenerates `go-flow` and compares its snapshot with the checked-in snapshot.
+- `go-fixtures` regenerates `go-basic` and `go-flow` and compares their snapshots with
+  the checked-in files. It also compares base snapshots decoded from the two `go-flow` indexes.
 - `go-live` runs the Go adapter's live tests and needs `inotifywait`.
 - `ts-fixtures` regenerates `ts-basic` and `ts-flow` at the fixed fixture paths and compares
   both SCIP indexes and snapshots byte for byte.
@@ -151,7 +156,7 @@ The sections run in order. Every skipped section is printed with its reason.
   the checked-in one. It needs `inotifywait` to observe writes in the copy and the caller's
   HOME. The gate also runs the pinned TypeScript indexer and checks the resulting snapshots.
 
-Both Go sections need the Go and `scip-go` versions named in [fixtures/README.md](../fixtures/README.md).
+Both Go sections need the Go version named in [fixtures/README.md](../fixtures/README.md).
 Both TypeScript sections need Node 22.23.4 or later, npm, and the packages from the adapter's
 npm lock in the local cache. They share a temporary installation and apply the pinned indexer
 patches there. Prime the cache with `npm --prefix adapters/typescript ci` if needed.
@@ -203,7 +208,8 @@ prove the indexer deterministic.
 
 It exits 1 when a snapshot does not validate, a layer failed, or an edge breaks the layering.
 The Go module under `adapters/go` is mapped the same way when the change touched it and `go`
-and `scip-go` are on `PATH`. When `adapters/typescript` changed, the check uses Node
+is on `PATH`. The working tree's embedded indexer maps both inputs. When
+`adapters/typescript` changed, the check uses Node
 22.23.4 or later and npm to install each input's lock on a temporary copy, then applies the
 working tree's pinned TypeScript adapter to both copies. An unavailable Node or npm, a
 missing input lock or pin, or a cache miss during the offline install is reported as a skip.

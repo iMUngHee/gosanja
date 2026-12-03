@@ -13,9 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 
+	scipgo "github.com/scip-code/scip-go"
 	"gosanja/adapters/go/internal/contract"
 	"gosanja/adapters/go/internal/env"
 	"gosanja/adapters/go/internal/paths"
@@ -55,12 +57,15 @@ func fail(code, format string, args ...any) *failure {
 	return &failure{code: code, detail: fmt.Sprintf(format, args...)}
 }
 
+// Indexer writes a SCIP index to the staged path.
+type Indexer func(context.Context, scipgo.Request) error
+
 // Run makes the base layer. A precondition that fails ends the run with its code; the tool's
 // output goes to standard error after a line naming the code. An error is returned only when
 // the adapter cannot do its own work, such as writing under its output directory.
-func Run(ctx context.Context, cfg Config) (Outcome, error) {
+func Run(ctx context.Context, cfg Config, writeIndex Indexer) (Outcome, error) {
 	var out Outcome
-	err := run(ctx, cfg, &out)
+	err := run(ctx, cfg, &out, writeIndex)
 	var f *failure
 	if errors.As(err, &f) {
 		fmt.Fprintln(cfg.Stderr, f.code)
@@ -75,7 +80,7 @@ func Run(ctx context.Context, cfg Config) (Outcome, error) {
 
 var requiresGo = regexp.MustCompile(`go\.mod requires go >= \S+`)
 
-func run(ctx context.Context, cfg Config, out *Outcome) error {
+func run(ctx context.Context, cfg Config, out *Outcome, writeIndex Indexer) error {
 	if cfg.GOOS == "windows" {
 		return fail("platform-unsupported", "the Go adapter does not run on Windows")
 	}
@@ -97,19 +102,20 @@ func run(ctx context.Context, cfg Config, out *Outcome) error {
 	marker, err := os.Stat(filepath.Join(cfg.Root, "vendor", "modules.txt"))
 	out.Env = env.Child(cfg.Caller, values, work, err == nil && marker.Mode().IsRegular())
 	goTool := env.Go(cfg.Caller)
-	scipGo := lookScipGo(cfg.Caller)
 
-	scipVersion, err := probe(ctx, cfg, out.Env, scipGo, "--version")
+	stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "version")
 	if err != nil {
-		return fail("toolchain-missing", "scip-go --version: %v", err)
+		return fail("toolchain-missing", "go version: %v: %s", err, strings.TrimSpace(string(stderr)))
 	}
-	goVersion, err := probe(ctx, cfg, out.Env, goTool, "version")
-	if err != nil {
-		return fail("toolchain-missing", "go version: %v", err)
+	goVersion, _, _ := strings.Cut(strings.TrimSpace(string(stdout)), "\n")
+	if goVersion == "" {
+		return fail("toolchain-missing", "go version: it printed no version")
 	}
-	out.Tools = []contract.Tool{{Name: "go", Version: goWord(goVersion)}, {Name: "scip-go", Version: scipVersion}}
+	out.Tools = []contract.Tool{{Name: "go", Version: goWord(goVersion)}, {Name: "scip-go", Version: scipgo.Version()}}
 
-	if stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "list", "-m", "-json"); err != nil || !oneObject(stdout) {
+	var module struct{ Path, GoVersion string }
+	if stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "list", "-m", "-json"); err != nil ||
+		env.DecodeObject(stdout, &module) != nil || module.Path == "" {
 		switch {
 		case requiresGo.Match(stderr):
 			return fail("toolchain-too-old", "%s", strings.TrimSpace(string(stderr)))
@@ -119,7 +125,7 @@ func run(ctx context.Context, cfg Config, out *Outcome) error {
 			return fail("manifest-invalid", "go list -m -json: %v: %s", err, strings.TrimSpace(string(stderr)))
 		}
 	}
-	stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "mod", "edit", "-json")
+	stdout, stderr, err = runIn(ctx, cfg.Root, out.Env, goTool, "mod", "edit", "-json")
 	var modfile struct {
 		Replace []struct{ New struct{ Path string } }
 		Ignore  []struct{ Path string }
@@ -145,10 +151,14 @@ func run(ctx context.Context, cfg Config, out *Outcome) error {
 		return fail("dependencies-missing", "%s", detail)
 	}
 	out.Inventory = inv
-	return index(ctx, cfg, out, inv, modfile.Ignore, goTool, scipGo, work)
+	req := scipgo.Request{
+		Root: cfg.Root, Output: filepath.Join(work.Dir, "index.scip"),
+		ModulePath: module.Path, GoVersion: module.GoVersion, ChildEnv: out.Env,
+	}
+	return index(ctx, cfg, out, inv, modfile.Ignore, goTool, req, writeIndex)
 }
 
-func index(ctx context.Context, cfg Config, out *Outcome, inv *Inventory, ignore []struct{ Path string }, goTool, scipGo string, work env.Work) error {
+func index(ctx context.Context, cfg Config, out *Outcome, inv *Inventory, ignore []struct{ Path string }, goTool string, req scipgo.Request, writeIndex Indexer) error {
 	rootInfo, err := os.Stat(cfg.Root)
 	if err != nil {
 		return err
@@ -180,10 +190,18 @@ func index(ctx context.Context, cfg Config, out *Outcome, inv *Inventory, ignore
 		skipped = append(skipped, contract.Skipped{File: rel, Code: "build-constraint"})
 	}
 
-	output := filepath.Join(work.Dir, "index.scip")
-	if _, stderr, err := runIn(ctx, cfg.Root, out.Env, scipGo, "index", "--module-version", "v0.0.0", "--output", output); err != nil {
-		return fail("indexer-failed", "scip-go index: %v: %s", err, strings.TrimSpace(string(stderr)))
+	indexErr := func() (err error) {
+		defer func() {
+			if value := recover(); value != nil {
+				err = fmt.Errorf("indexer panic: %v\n%s", value, debug.Stack())
+			}
+		}()
+		return writeIndex(ctx, req)
+	}()
+	if indexErr != nil {
+		return fail("indexer-failed", "scip-go index: %v", indexErr)
 	}
+	output := req.Output
 	if _, err := os.Stat(output); err != nil {
 		return fail("indexer-failed", "scip-go wrote no index")
 	}
@@ -361,32 +379,6 @@ func checkDestinations(cfg Config, v env.Values) (env.Values, error) {
 		resolved["GOMODCACHE"] = r
 	}
 	return resolved, nil
-}
-
-func lookScipGo(c env.Caller) string {
-	for _, dir := range filepath.SplitList(c.Vars["PATH"]) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		candidate := filepath.Join(dir, "scip-go")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return candidate
-		}
-	}
-	return "scip-go"
-}
-
-// probe runs a version query and returns its first line.
-func probe(ctx context.Context, cfg Config, vars []string, tool string, args ...string) (string, error) {
-	stdout, stderr, err := runIn(ctx, cfg.Root, vars, tool, args...)
-	if err != nil {
-		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(stderr)))
-	}
-	line, _, _ := strings.Cut(strings.TrimSpace(string(stdout)), "\n")
-	if line == "" {
-		return "", errors.New("it printed no version")
-	}
-	return line, nil
 }
 
 // goWord takes the version word of `go version go1.27.3 linux/amd64`.

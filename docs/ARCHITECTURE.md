@@ -96,9 +96,9 @@ parser for the syntax layer; its build layer is the tsconfig projects. It shares
 the workspace, and its tests check every file it writes against `spec/schema` and run the
 engine as a process.
 
-The Go adapter, `gosanja-adapter-go`, is a Go module of its own in `adapters/go`, not a crate
-of the workspace: it runs `scip-go` for the base layer and reads source with `go/packages` and
-`go/types` for the syntax layer. It shares no code with the workspace. Its contract types are
+The Go adapter, `gosanja-adapter-go`, is a Go module of its own in `adapters/go`. It
+links the pinned `scip-go` in `adapters/go/indexer` for the base layer and reads
+source with `go/packages` and `go/types` for the syntax layer. Its contract types are
 Go structs in `adapters/go/internal/contract`, and its tests check every file it writes against
 `spec/schema` and run the engine, built from the workspace, as a process.
 

@@ -1,6 +1,7 @@
 package base
 
 import (
+	"context"
 	"go/build"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	scipgo "github.com/scip-code/scip-go"
 	"github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
 	"gosanja/adapters/go/internal/contract"
@@ -232,26 +234,12 @@ func TestFallbackUsesSelectedGoToolTags(t *testing.T) {
 	if err := os.Symlink(realGo, filepath.Join(bin, "real-go")); err != nil {
 		t.Fatal(err)
 	}
-	for name, script := range map[string]string{
-		"go": "#!/bin/sh\nexport " + arch.variable + "=" + arch.child + "\nexec \"$(dirname \"$0\")/real-go\" \"$@\"\n",
-		"scip-go": `#!/bin/sh
-set -eu
-case "$1" in
-    --version) printf '0.2.10\n' ;;
-    index) test "$4" = --output && cp recorded.scip "$5" ;;
-    *) exit 1 ;;
-esac
-`,
-	} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	script := "#!/bin/sh\nexport " + arch.variable + "=" + arch.child + "\nexec \"$(dirname \"$0\")/real-go\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	recorded, err := proto.Marshal(&scip.Index{Documents: []*scip.Document{{RelativePath: "ordinary.go"}}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "recorded.scip"), recorded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
@@ -261,6 +249,8 @@ esac
 			"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME": t.TempDir(),
 			"GOENV": "off", "GOPROXY": "off", "GONOPROXY": "none", "GOSUMDB": "off",
 		}},
+	}, func(_ context.Context, req scipgo.Request) error {
+		return os.WriteFile(req.Output, recorded, 0o600)
 	})
 	want := []contract.Skipped{{File: "v3only/only.go", Code: "build-constraint"}}
 	if err != nil || outcome.Entry.Status != "ok" || !slices.Equal(outcome.Entry.Skipped, want) {

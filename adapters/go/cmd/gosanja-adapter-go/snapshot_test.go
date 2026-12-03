@@ -107,7 +107,7 @@ func TestEndToEnd(t *testing.T) {
 	for _, line := range strings.Split(stderr, "\n") {
 		listed = listed || strings.HasPrefix(line, "go ")
 	}
-	if !listed || !strings.Contains(stderr, "requires go: found") || !strings.Contains(stderr, "requires scip-go: found") {
+	if !listed || !strings.Contains(stderr, "requires go: found ") || strings.Contains(stderr, "requires scip-go") {
 		t.Errorf("gosanja adapter list:\n%s", stderr)
 	}
 }

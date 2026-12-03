@@ -1,7 +1,7 @@
 //go:build live
 
-// The live tests run the real scip-go and go of the caller's PATH, and inotifywait; the gate
-// never builds them. scripts/check-live.sh runs them after checking the tools' versions.
+// The live tests run the shipped Go adapter with Go on PATH and use inotifywait
+// to check for writes. scripts/check-live.sh runs them outside the gate.
 
 package main
 
@@ -16,21 +16,6 @@ import (
 	"testing"
 	"time"
 )
-
-// realScipGo replaces the world's stub with the scip-go of the test's PATH.
-func realScipGo(t *testing.T, w *world) {
-	t.Helper()
-	path, err := exec.LookPath("scip-go")
-	if err != nil {
-		t.Fatal("the live tests need scip-go on PATH")
-	}
-	if err := os.Remove(filepath.Join(w.bin, "scip-go")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path, filepath.Join(w.bin, "scip-go")); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // watch starts inotifywait over dirs and returns a function that stops it and gives every
 // event that changes something: a write, a creation, a removal, a move or a change of
@@ -128,8 +113,7 @@ func configDir(t *testing.T, home string) string {
 }
 
 func TestLiveGolden(t *testing.T) {
-	w := newWorld(t)
-	realScipGo(t, w)
+	w := newEmbeddedWorld(t)
 	root := w.flow("go-flow")
 	if err := os.Remove(filepath.Join(root, "index.scip")); err != nil {
 		t.Fatal(err)
@@ -182,8 +166,7 @@ func hasPrefix(events []string, dir string) bool {
 }
 
 func TestLiveMissingModule(t *testing.T) {
-	w := newWorld(t)
-	realScipGo(t, w)
+	w := newEmbeddedWorld(t)
 	proxy := newListener(t, "")
 	root := w.module("m", map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.26\n\nrequire example.invalid/dep v1.0.0\n",
@@ -203,8 +186,7 @@ func TestLiveMissingModule(t *testing.T) {
 }
 
 func TestLiveToolchainLine(t *testing.T) {
-	w := newWorld(t)
-	realScipGo(t, w)
+	w := newEmbeddedWorld(t)
 	proxy := newListener(t, "")
 	root := w.flow("go-flow")
 	gomod := filepath.Join(root, "go.mod")
