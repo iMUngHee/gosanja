@@ -174,9 +174,15 @@ pub(super) struct Location<'a> {
 
 impl<'a> From<&'a Site> for Location<'a> {
     fn from(site: &'a Site) -> Self {
+        Self::source(site.file(), site.range().start().0)
+    }
+}
+
+impl<'a> Location<'a> {
+    pub fn source(file: &'a str, zero_based_line: u32) -> Self {
         Self {
-            file: site.file(),
-            line: u64::from(site.range().start().0) + 1,
+            file,
+            line: u64::from(zero_based_line) + 1,
         }
     }
 }

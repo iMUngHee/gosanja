@@ -105,7 +105,8 @@ when its recorded SCIP manager and package match a declaration. The report also
 lists `undeclared-packages` with a representative definition and `holds` with
 their source locations or the snapshot record that reports the missing evidence.
 The repository's self-check fails on a forbidden internal or unresolved direction,
-an undeclared package, or an indeterminate policy result.
+an undeclared package, or a held judgment. A workspace relation with no site holds
+the package check because its source scope cannot be classified.
 
 The dependency result's `coverage.held.count` counts distinct ordered directions.
 `scope` holds all directions between different groups. `incident` holds directions

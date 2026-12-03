@@ -37,6 +37,6 @@ jq -r --argjson status "$status" '
         (.["undeclared-packages"][] |
             "self-check: undeclared package \(.site | location)  \(.manager):\(.name)" | diagnostic)),
     (if $status != 0 or any($packages[]; (.["undeclared-packages"] | length) > 0 or
-         any(.["unresolved-external"][]; .forbidden))
+         (.holds | length) > 0 or any(.["unresolved-external"][]; .forbidden))
      then "" | halt_error(1) else empty end)
 ' "$4"

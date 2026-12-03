@@ -213,28 +213,53 @@ fn workspace_report_separates_internal_and_unresolved_package_evidence() {
         "externals",
         &[external("cargo", "beta"), external("npm", "beta")],
     );
+    let test_key = "cargo:alpha:tests().";
+    let mut entities = read_rows(&current, "entities");
+    let test_source = entities
+        .iter_mut()
+        .find(|row| row["name"] == "tests")
+        .expect("test source");
+    test_source["key"] = json!(test_key);
+    test_source["symbol"] = json!("fixture cargo alpha 1.0.0 tests().");
+    entities.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+    write_rows(&current, "entities", &entities);
     let mut relations = read_rows(&current, "relations");
     for (manager, file) in [("cargo", "alpha/tests/use.rs"), ("npm", "alpha/lib.rs")] {
         let mut relation = reference("alpha", "beta", file, &[3, 4]);
         relation["to"] = json!(format!("{manager}:beta:pending()."));
         relations.push(relation);
     }
+    let mut test_reference = reference("tests", "beta", "alpha/tests/use.rs", &[4, 5]);
+    test_reference["from"] = json!(test_key);
+    relations.push(test_reference);
     write_rows(&current, "relations", &relations);
     update_manifest(&current, |m| {
-        m["counts"]["relations"] = json!(3);
+        m["counts"]["relations"] = json!(4);
         m["counts"]["externals"] = json!(2);
     });
     let report = check(root, &current, None, 0);
     let workspace = &report["rules"][0]["workspace"];
     assert_eq!(
         workspace["internal"],
-        json!([{"from":"alpha","to":"beta","scope":"production",
-        "count":1,"site":{"file":"alpha/lib.rs","line":2},"forbidden":false}])
+        json!([
+            {"from":"alpha","to":"beta","scope":"production","count":1,
+             "site":{"file":"alpha/lib.rs","line":2},"forbidden":false},
+            {"from":"alpha","to":"beta","scope":"test","count":1,
+             "site":{"file":"alpha/tests/use.rs","line":5},"forbidden":false},
+        ])
     );
     assert_eq!(
         workspace["unresolved-external"],
         json!([{"from":"alpha","to":"beta","scope":"test",
         "count":1,"site":{"file":"alpha/tests/use.rs","line":4},"forbidden":false}])
+    );
+
+    let direct = WORKSPACE.to_owned() + "\ntarget-placement = \"direct-definition\"\n";
+    fs::write(root.join("gosanja.toml"), direct).expect("direct policy");
+    let report = check(root, &current, None, 0);
+    assert_eq!(
+        report["rules"][0]["workspace"]["unresolved-external"],
+        json!([])
     );
 
     let deny = WORKSPACE.replace(
@@ -247,7 +272,7 @@ fn workspace_report_separates_internal_and_unresolved_package_evidence() {
         report["rules"][0]["workspace"]["unresolved-external"][0]["forbidden"],
         true
     );
-    relations.remove(0);
+    relations.retain(|row| row["to"] != key("beta"));
     write_rows(&current, "relations", &relations);
     update_manifest(&current, |m| {
         m["counts"]["relations"] = json!(2);
@@ -284,6 +309,28 @@ fn workspace_report_locates_omitted_packages_and_held_observations() {
         json!([{"reason":"missing-observation",
         "path":"beta/missing.rs","record":{"file":"gaps.jsonl","line":1},
         "gap":"source-unavailable"}])
+    );
+}
+
+#[test]
+fn workspace_report_preserves_relations_without_sites_as_holds() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), WORKSPACE).expect("workspace policy");
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1]],
+        vec![reference("alpha", "beta", "alpha/lib.rs", &[])],
+        &[],
+    );
+    let report = check(root, &current, None, 0);
+    assert_eq!(
+        report["rules"][0]["workspace"]["holds"],
+        json!([{
+            "reason":"reference-site-unavailable",
+            "record":{"file":"relations.jsonl","line":1}
+        }])
     );
 }
 

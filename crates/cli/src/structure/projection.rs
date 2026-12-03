@@ -71,7 +71,7 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn notice(
+    pub fn notice(
         &mut self,
         reason: &'a str,
         path: Option<&'a str>,

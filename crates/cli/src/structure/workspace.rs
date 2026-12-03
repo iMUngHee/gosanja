@@ -64,6 +64,7 @@ impl<'a> Observations<'a> {
         let targets: BTreeMap<_, _> = snapshot
             .externals
             .iter()
+            .filter(|_| rule.target_placement != TargetPlacement::DirectDefinition)
             .filter_map(|(_, row)| {
                 let package = index
                     .packages
@@ -72,38 +73,51 @@ impl<'a> Observations<'a> {
             })
             .collect();
         let mut external = BTreeMap::new();
-        if rule.target_placement != TargetPlacement::DirectDefinition && !targets.is_empty() {
-            for (_, relation) in &snapshot.relations {
-                if !rule.relations.contains(&relation.rel) {
-                    continue;
-                }
-                let (Some(&from), Some(&to)) = (
-                    index.packages_by_entity.get(relation.from.as_str()),
-                    targets.get(relation.to.as_str()),
-                ) else {
-                    continue;
-                };
-                if from == to {
-                    continue;
-                }
-                let endpoint_test = index.tests.contains(relation.from.as_str());
-                for site in
-                    selected_sites(rule, relation).filter(|site| policy.scope.contains(site.file()))
+        for (row, relation) in &snapshot.relations {
+            if !rule.relations.contains(&relation.rel) {
+                continue;
+            }
+            let Some(&from) = index.packages_by_entity.get(relation.from.as_str()) else {
+                continue;
+            };
+            let key = relation.to.as_str();
+            let target = targets.get(key);
+            let endpoint_test =
+                index.tests.contains(relation.from.as_str()) || index.tests.contains(key);
+            if rule.exclude_tests && endpoint_test {
+                continue;
+            }
+            if relation.sites.as_deref().unwrap_or_default().is_empty() {
+                if let Some(&to) = target.or_else(|| index.packages_by_entity.get(key))
+                    && from != to
                 {
-                    let test = endpoint_test || rule.test_site(site.file());
-                    if rule.exclude_tests && test {
-                        continue;
-                    }
-                    let location = Location::from(site);
-                    if graph.test_classification_missing((from, to), rule, test) {
-                        graph.hold_test_classification((from, to), location);
-                        continue;
-                    }
-                    let (count, first) =
-                        external.entry(((from, to), test)).or_insert((0, location));
-                    *count += 1;
-                    *first = (*first).min(location);
+                    graph.notice(
+                        "reference-site-unavailable",
+                        None,
+                        &[from, to],
+                        Some(("relations.jsonl", *row)),
+                    );
                 }
+                continue;
+            }
+            let Some(&to) = target.filter(|&&to| from != to) else {
+                continue;
+            };
+            for site in
+                selected_sites(rule, relation).filter(|site| policy.scope.contains(site.file()))
+            {
+                let test = endpoint_test || rule.test_site(site.file());
+                if rule.exclude_tests && test {
+                    continue;
+                }
+                let location = Location::from(site);
+                if graph.test_classification_missing((from, to), rule, test) {
+                    graph.hold_test_classification((from, to), location);
+                    continue;
+                }
+                let (count, first) = external.entry(((from, to), test)).or_insert((0, location));
+                *count += 1;
+                *first = (*first).min(location);
             }
         }
         let mut packages: BTreeMap<_, Location<'_>> = BTreeMap::new();
@@ -125,10 +139,7 @@ impl<'a> Observations<'a> {
             );
             let location = sites
                 .filter(|(file, _)| policy.scope.contains(file))
-                .map(|(file, name)| Location {
-                    file,
-                    line: u64::from(name.start().0) + 1,
-                })
+                .map(|(file, name)| Location::source(file, name.start().0))
                 .min();
             if let Some(location) = location {
                 let first = packages
@@ -195,7 +206,7 @@ impl<'a> Observations<'a> {
             .notices
             .iter()
             .filter(|note| {
-                coverage_held
+                (coverage_held || note.reason == "reference-site-unavailable")
                     && note.held
                     && chosen.is_none_or(|names| {
                         note.groups.is_empty()
