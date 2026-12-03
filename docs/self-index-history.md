@@ -94,3 +94,32 @@ inside format strings are references, as `USAGE` is in the command line's
 `format!("{problem}\n{USAGE}")`. Gaps are 3,267 where they were 7,195: bodies that
 share one extent are reported once for each set of keys and no longer once for
 each pair, which took `overlapping-bodies` from 3,933 rows to 5.
+
+## diff (0.3.0 -> 0.4.0, tool-version: 0.4.0)
+
+Measured on 2026-12-03 on Linux x86-64. The old source is the tag `v0.3.0`,
+`d360cfebada36b1368d5f0510dcb63157a7ff44f`. The new source is
+`345108321b3b1b81ced424716dde63512c14a6ea`, the commit that prepares 0.4.0 and the
+source of both measurement binaries. The release commit adds this record.
+
+Cargo and rustc were 1.99.1. All runs used the Rust adapter's embedded
+`rust-analyzer 0.0.358+gosanja.2`, with base and syntax present. Both snapshots
+validated with schema 0.9. Each source was indexed twice and its two runs agreed in
+every relation and gap row. The comparison covers the Rust workspace. The diff
+manifest lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.3.0 | 0.4.0 |
+| --- | ---: | ---: |
+| Indexed files | 97 | 97 |
+| Entities | 3,819 | 3,898 |
+| Relations | 54,846 | 56,375 |
+| Source module pairs | 145 | 148 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 4 | 4 |
+| Gaps | 4,155 | 4,336 |
+| Open calls | 429 | 454 |
+
+The diff added 143 entities, removed 64, changed 84, and rekeyed zero. It added
+2,610 relations and removed 1,081. The largest gap kind was `opaque-region`, which
+grew from 3,691 to 3,847 rows. Its largest per-file increase was 36 rows in
+`crates/core/tests/sidecar_cases.rs`.
