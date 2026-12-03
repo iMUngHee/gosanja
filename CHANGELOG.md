@@ -6,6 +6,24 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.4.0
+
+Released on 2026-12-03. When upgrading from 0.3.0:
+
+- **Snapshots and diffs.** This release reads and writes snapshot schema 0.9 and diff
+  schema 0.8. Re-index both revisions with 0.4.0 before comparing them and regenerate
+  stored diffs from those snapshots.
+- **Adapter contract.** Use adapters that report contract 0.8 in `describe` and
+  `result.json`. The entries below describe the new optional syntax and result fields
+  and record the format versions at the time of each change.
+- **Go.** The Go adapter embeds scip-go. Keep Go on `PATH` and remove `SCIP_GO` from
+  fixture regeneration commands.
+- **TypeScript and JavaScript.** Install the new adapter with Node 22.23.4 or later,
+  `npm ci`, and `node indexer/pin.ts apply` in `adapters/typescript`. Link its launcher
+  into a directory the engine searches.
+- **Rust API.** Update public row and outline constructors for the optional fields
+  described below. Handle the new variants in exhaustive matches.
+
 ### Local JSX targets in TypeScript outlines
 
 Snapshot 0.9 and adapter contract 0.8 add a `jsx` outline node spanning an element whose
@@ -35,7 +53,7 @@ The TypeScript adapter preserves the written prologue strings of files and funct
 including `use client` and `use server`. Snapshot syntax rows and nested closure nodes can
 carry `directives`. Paired entity diffs report `directives` and `closure_directives` as
 ordered values. These fields describe the source and carry no framework-specific behavior.
-The Unreleased adapter, snapshot and diff versions stay 0.7, 0.8 and 0.7. Rust consumers
+This change uses adapter contract 0.7, snapshot 0.8 and diff 0.7. Rust consumers
 constructing `SyntaxFact`, `SyntaxRow` or `OutlineNode` can set `directives: None` when
 the fact is absent.
 
