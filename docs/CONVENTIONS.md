@@ -128,6 +128,34 @@ case-alias cases, which need a case-insensitive volume, and the tool-tag case on
 architecture that has no architecture-level build tag.
 There is no hosted CI yet, so this script is what a change has to pass.
 
+## The live checks
+
+```sh
+scripts/check-live.sh                         # all five sections
+scripts/check-live.sh rust-fixtures go-live   # explicit sections
+scripts/check-live.sh --changed main         # select by paths changed against main
+```
+
+The sections run in order. Every skipped section is printed with its reason.
+
+- `rust-repeat` regenerates `rust-targets` twice and compares the results.
+- `rust-fixtures` compares the regenerated Rust indexes and snapshots with the checked-in
+  files. It uses the first `rust-targets` regeneration when `rust-repeat` also runs.
+- `rust-live` runs the Rust adapter's ignored tests. It needs `inotifywait` and the Rust
+  1.90.0 and 1.100.0 toolchains in addition to the pinned workspace toolchain.
+- `go-fixtures` regenerates `go-flow` and compares its snapshot with the checked-in snapshot.
+- `go-live` runs the Go adapter's live tests and needs `inotifywait`.
+
+Both Go sections need the Go and `scip-go` versions named in [fixtures/README.md](../fixtures/README.md).
+The fixture sections share one build of the engine and the adapters they use.
+
+`--changed <base>` considers commits, staged and unstaged changes, and non-ignored untracked
+files. Workspace crate, specification and Cargo toolchain changes select every section.
+Changes to `fixtures/README.md` select the fixture checks because regeneration reads its
+control tables. Other documentation under `docs/`, the root README and changelog, agent
+guidance, and the gate and self-check scripts select no live checks. A path without a mapping
+selects every section.
+
 ## The engine's map of its own code
 
 ```sh
