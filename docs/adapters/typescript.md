@@ -91,6 +91,20 @@ memory; `docs/research/typescript-adapter-measurements.md` has the figures of tw
 The callbacks passed to top-level `test()` and `describe()` are in the module's outline, so
 without the dependencies most calls in test files are `open-call` gaps.
 
+In a source-only workspace checkout, missing package-manager links can leave imports
+between workspace packages unresolved even when the adapter indexes both packages. The
+base layer records `unresolved-module` gaps at those import sites, and the
+module map can miss links between those packages. Prepare the workspace links before
+indexing and generate any files the project's configuration requires.
+
+This command counts gaps by kind in a snapshot at `snapshot/`.
+
+```sh
+jq -r '.gap' snapshot/gaps.jsonl | LC_ALL=C sort | uniq -c
+```
+
+Use the source ranges of `unresolved-module` rows to check which imports failed.
+
 The analysis uses TypeScript 6.0's semantics and defaults whatever `typescript` the project
 installs. A configuration option that TypeScript 6.0 does not know, such as one that only
 TypeScript 7 accepts, is an error of the configuration (see below). The adapter runs on Linux
