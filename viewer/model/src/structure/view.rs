@@ -1,26 +1,22 @@
 use std::collections::BTreeMap;
 
 use gosanja_schema::snapshot::Layer;
-use gosanja_structure_graph::{Counts, LayoutEdge, NodeOrder, ReferenceSite, order};
+use gosanja_structure_graph::{Counts, LayoutEdge, NodeOrder, order};
 
 use crate::coverage::CoverageSlice;
 use crate::query::page_window;
-use crate::{Coverage, PageRequest};
+use crate::{Coverage, CoverageStatus, PageRequest};
 
-use super::{Scope, StructureError, StructureModel, StructureQuery, TestView};
+use super::tree::Tree;
+use super::{
+    NodeId, NodeInfo, ReferenceSite, StructureError, StructureModel, StructureQuery, TestView,
+};
 
-/// A handle in the model's canonical module or file order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeId {
-    Module(usize),
-    File(usize),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Endpoint {
     Child(NodeId),
-    /// A placed file in the snapshot outside the selected module.
-    Outside,
+    /// The nearest sibling branch on the path from the scope to the outside file.
+    Outside(NodeId),
 }
 
 /// Counts after applying the selected test filter.
@@ -57,28 +53,29 @@ pub struct Totals {
     pub outgoing: SelectionCount,
 }
 
-/// Snapshot-wide observation limits for the structure projection.
+/// Observation limits for the snapshot and selected scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructureCoverage<'a> {
     pub snapshot: Coverage<'a>,
-    /// A reference whose site or local target has no file placement.
+    /// A reference whose site or local target has no file placement, across the snapshot.
     pub unassigned: SelectionCount,
-    /// A reference from a placed file to a recorded external target.
+    /// A reference from a placed file to a recorded external target, across the snapshot.
     pub external: SelectionCount,
+    /// Unassigned references attributed to a placed endpoint within this scope.
+    /// The root includes references with neither endpoint placed.
+    pub scope_unassigned: SelectionCount,
+    /// References to recorded external targets whose sites lie in this scope.
+    pub scope_external: SelectionCount,
 }
 
-/// A child in the root module list or in the selected module's file list.
+/// A direct child of the selected directory or group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node<'a> {
-    pub id: NodeId,
-    pub path: &'a str,
-    /// The recorded scope or the caller's cluster name. An empty string is unscoped.
-    pub cluster: &'a str,
+    pub info: NodeInfo<'a>,
     pub totals: Totals,
     pub order: NodeOrder,
 }
 
-/// One visible direction between children or between a child and the outside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge<'a> {
     /// A handle valid within the view that produced this edge.
@@ -99,6 +96,7 @@ pub struct EdgePage<'a> {
 #[derive(Debug)]
 pub struct View<'a> {
     pub query: StructureQuery,
+    pub scope: NodeInfo<'a>,
     pub totals: Totals,
     pub coverage: StructureCoverage<'a>,
     nodes: Vec<Node<'a>>,
@@ -106,7 +104,7 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// Children in canonical node order. Use each child's order to lay out the map.
+    /// Direct children in canonical order. Use each child's order to lay out the map.
     #[must_use]
     pub fn nodes(&self) -> &[Node<'a>] {
         &self.nodes
@@ -117,9 +115,10 @@ impl<'a> View<'a> {
         &self.edges
     }
 
-    /// Pages the recorded file and byte-column range for each visible reference site.
+    /// Pages each visible reference's recorded site and available target definition.
     ///
-    /// The page is sorted by file and range, and repeated recorded observations remain separate.
+    /// Sites are sorted by file and range. Target definitions break ties, and repeated
+    /// recorded observations remain separate.
     ///
     /// # Errors
     ///
@@ -142,9 +141,9 @@ impl<'a> View<'a> {
 
 struct ScopeProjection<'a> {
     totals: Totals,
-    nodes: Vec<Node<'a>>,
-    by_file: Vec<Option<usize>>,
-    edges: BTreeMap<(Option<usize>, Option<usize>), Aggregate<'a>>,
+    children: Vec<Totals>,
+    endpoints: Vec<Option<Endpoint>>,
+    edges: BTreeMap<(Endpoint, Endpoint), Aggregate<'a>>,
 }
 
 #[derive(Default)]
@@ -154,19 +153,23 @@ struct Aggregate<'a> {
 }
 
 impl StructureModel<'_> {
-    /// Aggregates recorded file pairs into the root module graph or one module's file graph.
+    /// Aggregates file pairs into direct children and the nearest outside sibling branches.
     ///
     /// # Errors
     ///
-    /// Returns an error if the module handle is invalid for this structure model.
+    /// Returns an error for a handle that does not identify a directory or group in this model.
     pub fn view(&self, query: StructureQuery) -> Result<View<'_>, StructureError> {
-        let mut projection = ScopeProjection::new(self, query.scope)?;
+        let scope = self
+            .tree
+            .scope(query.scope)
+            .ok_or(StructureError::UnknownScope)?;
+        let mut projection = ScopeProjection::new(&self.tree, scope, query.tests);
         projection.tally(self, query.tests);
-        let snapshot = self.snapshot.coverage(
+        let mut snapshot = self.snapshot.coverage(
             &self.snapshot.all_scopes(),
             &[Layer::Base],
             CoverageSlice {
-                observed: !self.files.is_empty(),
+                observed: !self.tree.files.is_empty(),
                 test_layers: if query.tests == TestView::HideTests {
                     &[Layer::Syntax, Layer::Build]
                 } else {
@@ -175,100 +178,87 @@ impl StructureModel<'_> {
                 ..CoverageSlice::default()
             },
         );
+        if self.tree.files.is_empty() {
+            snapshot.status = CoverageStatus::Unavailable;
+        }
+        let whole = self.projection.limits[0];
+        let local = self.projection.limits[scope.0];
         let coverage = StructureCoverage {
             snapshot,
-            unassigned: SelectionCount::from_counts(self.projection.unassigned, query.tests),
-            external: SelectionCount::from_counts(self.external, query.tests),
+            unassigned: SelectionCount::from_counts(whole.unassigned, query.tests),
+            external: SelectionCount::from_counts(whole.external, query.tests),
+            scope_unassigned: SelectionCount::from_counts(local.unassigned, query.tests),
+            scope_external: SelectionCount::from_counts(local.external, query.tests),
         };
-        Ok(projection.finish(query, coverage))
+        Ok(projection.finish(&self.tree, scope, query, coverage))
     }
 }
 
 impl<'a> ScopeProjection<'a> {
-    fn new(model: &'a StructureModel<'_>, scope: Scope) -> Result<Self, StructureError> {
-        let node = |id, path: &'a str, cluster: &'a str| Node {
-            id,
-            path,
-            cluster,
-            totals: Totals::default(),
-            order: NodeOrder {
-                component: 0,
-                layer: 0,
-                ordinal: 0,
+    fn new(tree: &Tree<'_>, scope: NodeId, tests: TestView) -> Self {
+        let files = SelectionCount::from_counts(tree.nodes[scope.0].files, tests);
+        let mut projection = Self {
+            totals: Totals {
+                files,
+                ..Totals::default()
             },
-        };
-        let mut by_file = vec![None; model.files.len()];
-        let nodes = match scope {
-            Scope::Root => {
-                for (slot, file) in by_file.iter_mut().zip(&model.files) {
-                    *slot = Some(file.module);
-                }
-                model
-                    .modules
-                    .iter()
-                    .enumerate()
-                    .map(|(id, module)| node(NodeId::Module(id), &module.path, &module.cluster))
-                    .collect()
-            }
-            Scope::Module(id) => {
-                let module = model.modules.get(id).ok_or(StructureError::UnknownModule)?;
-                module
-                    .files
-                    .iter()
-                    .enumerate()
-                    .map(|(child, &file)| {
-                        by_file[file] = Some(child);
-                        node(NodeId::File(file), model.files[file].path, &module.cluster)
-                    })
-                    .collect()
-            }
-        };
-        Ok(Self {
-            totals: Totals::default(),
-            nodes,
-            by_file,
+            children: vec![Totals::default(); tree.nodes.len()],
+            endpoints: vec![None; tree.nodes.len()],
             edges: BTreeMap::new(),
-        })
+        };
+        for &child in &tree.nodes[scope.0].children {
+            projection.children[child.0].files =
+                SelectionCount::from_counts(tree.nodes[child.0].files, tests);
+            mark_subtree(
+                tree,
+                child,
+                Endpoint::Child(child),
+                &mut projection.endpoints,
+            );
+        }
+        let mut branch = scope;
+        while let Some(parent) = tree.nodes[branch.0].parent {
+            for &sibling in &tree.nodes[parent.0].children {
+                if sibling != branch {
+                    mark_subtree(
+                        tree,
+                        sibling,
+                        Endpoint::Outside(sibling),
+                        &mut projection.endpoints,
+                    );
+                }
+            }
+            branch = parent;
+        }
+        projection
     }
 
     fn tally(&mut self, model: &'a StructureModel<'_>, tests: TestView) {
-        for (file, child) in model.files.iter().zip(&self.by_file) {
-            if let Some(child) = child {
-                let count = SelectionCount::from_counts(
-                    Counts {
-                        recorded: 1,
-                        production: usize::from(!file.test),
-                    },
-                    tests,
-                );
-                self.totals.files.add(count);
-                self.nodes[*child].totals.files.add(count);
-            }
-        }
-        for (&(from, to), edge) in &model.projection.edges {
-            let pair = (self.by_file[from], self.by_file[to]);
+        for edge in &model.projection.edges {
+            let from = self.endpoints[edge.from.0].expect("every file has a scope endpoint");
+            let to = self.endpoints[edge.to.0].expect("every file has a scope endpoint");
             let count = SelectionCount::from_counts(edge.counts, tests);
-            match pair {
-                (None, None) => continue,
-                (Some(from), Some(to)) => {
+            match (from, to) {
+                (Endpoint::Outside(_), Endpoint::Outside(_)) => continue,
+                (Endpoint::Child(from), Endpoint::Child(to)) => {
                     self.totals.internal.add(count);
                     if from == to {
-                        self.nodes[from].totals.internal.add(count);
+                        self.children[from.0].internal.add(count);
                         continue;
                     }
-                    self.nodes[from].totals.outgoing.add(count);
-                    self.nodes[to].totals.incoming.add(count);
+                    self.children[from.0].outgoing.add(count);
+                    self.children[to.0].incoming.add(count);
                 }
-                (Some(from), None) => {
+                (Endpoint::Child(from), Endpoint::Outside(_)) => {
                     self.totals.outgoing.add(count);
-                    self.nodes[from].totals.outgoing.add(count);
+                    self.children[from.0].outgoing.add(count);
                 }
-                (None, Some(to)) => {
+                (Endpoint::Outside(_), Endpoint::Child(to)) => {
                     self.totals.incoming.add(count);
-                    self.nodes[to].totals.incoming.add(count);
+                    self.children[to.0].incoming.add(count);
                 }
             }
-            let aggregate = self.edges.entry(pair).or_default();
+            let aggregate = self.edges.entry((from, to)).or_default();
             aggregate.counts.add(count);
             aggregate.sites.extend(
                 edge.sites
@@ -279,34 +269,36 @@ impl<'a> ScopeProjection<'a> {
         }
     }
 
-    fn finish(self, query: StructureQuery, coverage: StructureCoverage<'a>) -> View<'a> {
-        let mut layout_ids = Vec::with_capacity(self.nodes.len());
-        let mut clusters = Vec::new();
-        for node in &self.nodes {
-            let id = (node.totals.files.shown > 0).then(|| {
-                let id = clusters.len();
-                clusters.push(node.cluster);
-                id
-            });
-            layout_ids.push(id);
+    fn finish(
+        self,
+        tree: &'a Tree<'_>,
+        scope: NodeId,
+        query: StructureQuery,
+        coverage: StructureCoverage<'a>,
+    ) -> View<'a> {
+        let mut layout_ids = vec![None; tree.nodes.len()];
+        let mut visible = Vec::new();
+        for &child in &tree.nodes[scope.0].children {
+            let totals = self.children[child.0];
+            if totals.files.shown > 0 {
+                layout_ids[child.0] = Some(visible.len());
+                let info = tree
+                    .info(child)
+                    .expect("a scope's child is a recorded node");
+                visible.push((info, totals));
+            }
         }
+
         let mut layout_edges = Vec::new();
         let mut edges = Vec::new();
-        let endpoint = |child: Option<usize>| match child {
-            Some(id) => Endpoint::Child(self.nodes[id].id),
-            None => Endpoint::Outside,
-        };
         for ((from, to), mut aggregate) in self.edges {
             if aggregate.counts.shown == 0 {
                 continue;
             }
-            if let (Some(from), Some(to)) = (
-                from.and_then(|id| layout_ids[id]),
-                to.and_then(|id| layout_ids[id]),
-            ) {
+            if let (Endpoint::Child(from), Endpoint::Child(to)) = (from, to) {
                 layout_edges.push(LayoutEdge {
-                    from,
-                    to,
+                    from: layout_ids[from.0].expect("a visible edge has a visible source"),
+                    to: layout_ids[to.0].expect("a visible edge has a visible destination"),
                     layer_constraint: true,
                     // Layout weights are bounded independently of the exact reference counts.
                     weight: Some(u32::try_from(aggregate.counts.shown).unwrap_or(u32::MAX)),
@@ -315,28 +307,45 @@ impl<'a> ScopeProjection<'a> {
             aggregate.sites.sort_unstable();
             edges.push(Edge {
                 id: edges.len(),
-                from: endpoint(from),
-                to: endpoint(to),
+                from,
+                to,
                 references: aggregate.counts,
                 sites: aggregate.sites,
             });
         }
-        let nodes = self
-            .nodes
+        let clusters: Vec<_> = visible.iter().map(|(node, _)| node.cluster).collect();
+        let order = order(&clusters, &layout_edges, false);
+        let nodes = visible
             .into_iter()
-            .filter(|node| node.totals.files.shown > 0)
-            .zip(order(&clusters, &layout_edges, false))
-            .map(|(mut node, order)| {
-                node.order = order;
-                node
+            .zip(order)
+            .map(|((info, totals), order)| Node {
+                info,
+                totals,
+                order,
             })
             .collect();
         View {
             query,
+            scope: tree
+                .info(scope)
+                .expect("the viewed scope is a recorded node"),
             totals: self.totals,
             coverage,
             nodes,
             edges,
         }
+    }
+}
+
+fn mark_subtree(
+    tree: &Tree<'_>,
+    root: NodeId,
+    endpoint: Endpoint,
+    endpoints: &mut [Option<Endpoint>],
+) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        endpoints[node.0] = Some(endpoint);
+        pending.extend(&tree.nodes[node.0].children);
     }
 }

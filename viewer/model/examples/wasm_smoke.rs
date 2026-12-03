@@ -89,9 +89,13 @@ fn main() -> ExitCode {
                 },
             )
             .ok()?;
-        page.items
-            .into_iter()
-            .find(|item| item.site.file() == "flow.go" && item.site.range().start() == (30, 7))
+        page.items.into_iter().find(|item| {
+            item.site.file() == "flow.go"
+                && item.site.range().start() == (30, 7)
+                && item
+                    .target
+                    .is_some_and(|target| target.file == "meter/meter.go")
+        })
     });
     let text = reference.and_then(|item| {
         let range = source.range(item.site.range()).ok()?;
