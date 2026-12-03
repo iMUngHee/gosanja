@@ -20,6 +20,7 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [rust-public-reference-recall.md](rust-public-reference-recall.md) | 2026-12-04 | Reference site and exact-target recall on stratified samples from ripgrep and memchr, including an omitted macro reference, collision groups, and a recheck of target disagreements |
 | [code-health-baselines.md](code-health-baselines.md) | 2026-12-04 | How quality gates compare regressions, what dependency and complexity metrics count, what published studies observed, and which analysis gaps tools expose |
 | [typescript-adapter-measurements.md](typescript-adapter-measurements.md) | 2026-11-25, 2026-11-30 | What the pinned scip-typescript 0.6.2 and TypeScript 6.0.3 need, write and decide: why the pin stops at TypeScript 6, the lock's licences, which configured files become documents, the configuration errors that stop or skip a project, identities of referenced projects without a named package.json, extents, constructors, merged declarations, locals and object-literal members, positions after a byte order mark or a lone CR, the parser's public diagnostics; and the adapter on a public project of 1,443 files, with its time and peak memory |
 | [rust-analyzer-reference-variance.md](rust-analyzer-reference-variance.md) | 2026-11-26 | Which references change between Rust indexes of unchanged source, and how Cargo build-script message order reproduces the change |
@@ -57,8 +58,9 @@ Other points that recur across the records:
 
 - Indexer output is thinner than it looks. One consumer's comparison put reference recall
   for `rust-analyzer scip` at 0.36 to 0.51 on two open-source crates, mostly because of
-  macro-generated items. That figure is the comparison author's own and has to be measured
-  again on a known corpus.
+  macro-generated items. A [local sample](rust-public-reference-recall.md) measured
+  written tokens on two public crates and separated exact targets from collision groups.
+  Generated-only references remain outside that sample.
 - Indexers disagree on position units (UTF-8 for rust-analyzer, UTF-16 for
   scip-typescript), on whether enclosing ranges are present, and on symbol conventions.
   The core has to normalise all three.
@@ -89,7 +91,10 @@ what was read versus assumed is marked there.
 
 ## To check by experiment before relying on it
 
-1. Reference recall of `rust-analyzer scip` on a corpus with known answers.
+1. Reference recall on independently labelled source tokens. The
+   [ripgrep and memchr sample](rust-public-reference-recall.md) measures both site
+   recall and exact-target recall. Generated-only references and other build
+   configurations still need a separate measurement.
 2. Whether scip-go and scip-typescript give enclosing ranges on definitions. Measured on
    small fixtures in scip-indexer-differences.md: both do for functions.
 3. Cross-package symbol linking in a pnpm monorepo with per-package `paths`, and whether
