@@ -5,6 +5,8 @@
 gosanja builds a precise map of a codebase from compiler facts: what is defined where, what
 contains what, what refers to what and what calls what. The map shows how modules and files
 fit together. Comparing snapshots shows how those relationships differ between revisions.
+It helps people who maintain code written mostly by coding agents understand those
+relationships without reading every line.
 
 - **Deterministic.** The same input gives the same bytes. No language model takes part.
 - **Honest about uncertainty.** A reference is not reported as a call, a declaration is not
@@ -13,8 +15,8 @@ fit together. Comparing snapshots shows how those relationships differ between r
   documented contract.
 
 Project maintainers decide what structure to require. They can declare allowed dependency
-directions and limits on cycle growth in `gosanja.toml` and check each release candidate
-against those rules using its snapshot.
+directions and limits on cycle growth in `gosanja.toml`. gosanja checks a release candidate's
+snapshot against those rules so a release script can block candidates that violate them.
 
 The name is the pen name of Kim Jeong-ho (古山子), who drew the Daedongyeojido, a map of Korea
 made from surveyed facts.
