@@ -5,6 +5,9 @@ use crate::load::valid_path;
 use crate::{LoadError, LoadErrorKind};
 use gosanja_schema::diff::{EntityCounts, Excluded};
 use gosanja_schema::snapshot::{EntityRow, ExternalRow, Rel};
+use gosanja_structure_graph::{LayoutEdge, Placement, Reference, SiteBasis, order, project};
+
+pub use gosanja_structure_graph::ModuleRule;
 
 use super::impact::{SideEvidence, placement_files};
 use super::load::Pair;
@@ -15,14 +18,6 @@ use super::{
 /// A handle local to one immutable diff model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(pub u32);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleRule {
-    pub path: String,
-    pub prefix: bool,
-    pub module: String,
-    pub cluster: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClusterDependency {
@@ -200,69 +195,37 @@ fn profile_error(detail: &str) -> LoadError {
     )
 }
 
-fn module_rule<'a>(path: &str, rules: &'a [&ModuleRule]) -> Option<&'a ModuleRule> {
-    rules.iter().copied().find(|rule| {
-        path == rule.path
-            || (rule.prefix
-                && (rule.path == "."
-                    || path
-                        .strip_prefix(&rule.path)
-                        .is_some_and(|rest| rest.starts_with('/'))))
-    })
-}
-
 impl Graph {
     pub fn build(
         sides: &[SideEvidence<'_>; 2],
         profile: &ModuleProfile,
     ) -> Result<Self, LoadError> {
-        let mut paths = BTreeSet::new();
-        let mut rules: Vec<_> = profile.rules.iter().collect();
-        for rule in &rules {
-            if (rule.path != "." && !valid_path(&rule.path))
-                || rule.module.is_empty()
-                || rule.cluster.is_empty()
-                || !paths.insert((&rule.path, rule.prefix))
-            {
-                return Err(profile_error("invalid or duplicate module rule"));
-            }
-        }
-        rules.sort_unstable_by_key(|rule| {
-            let length = if rule.path == "." { 0 } else { rule.path.len() };
-            (std::cmp::Reverse(length), rule.prefix)
-        });
+        let placement = Placement::new(&profile.rules, valid_path)
+            .map_err(|_| profile_error("invalid or duplicate module rule"))?;
         let mapped = sides.each_ref().map(|side| {
             side.snapshot
                 .tables
                 .files
                 .iter()
-                .map(|file| {
-                    if let Some(rule) = module_rule(&file.path, &rules) {
-                        return (rule.cluster.clone(), rule.module.clone());
-                    }
-                    let parent = file.path.rsplit_once('/').map_or(".", |(dir, _)| dir);
-                    (
-                        side.snapshot.manifest.scopes[0].path.clone(),
-                        parent.to_owned(),
-                    )
-                })
+                .map(|file| placement.module(&file.path, &side.snapshot.manifest.scopes[0].path))
                 .collect::<Vec<_>>()
         });
-        let names: BTreeSet<_> = mapped.iter().flatten().cloned().collect();
+        let names: BTreeSet<_> = mapped.iter().flatten().copied().collect();
         let ids = names
             .into_iter()
             .enumerate()
-            .map(|(i, name)| {
+            .map(|(i, (cluster, module))| {
                 u32::try_from(i)
-                    .map(|id| (name, ModuleId(id)))
+                    .map(|id| ((cluster, module), ModuleId(id)))
                     .map_err(|_| profile_error("too many module handles"))
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         if let Some(allowed) = &profile.allowed_dependencies {
-            let clusters: BTreeSet<_> = rules
+            let clusters: BTreeSet<_> = profile
+                .rules
                 .iter()
                 .map(|rule| rule.cluster.as_str())
-                .chain(ids.keys().map(|(cluster, _)| cluster.as_str()))
+                .chain(ids.keys().map(|&(cluster, _)| cluster))
                 .collect();
             let mut pairs = BTreeSet::new();
             if allowed.iter().any(|rule| {
@@ -291,8 +254,8 @@ impl Graph {
             .into_iter()
             .map(|((cluster, path), id)| ModuleNode {
                 id,
-                path,
-                cluster,
+                path: path.to_owned(),
+                cluster: cluster.to_owned(),
                 layer: 0,
                 ordinal: 0,
                 recorded: ModuleTotals::default(),
@@ -310,7 +273,7 @@ impl Graph {
             entity_modules,
         };
         graph.count(sides, profile.allowed_dependencies.as_deref());
-        order(
+        order_modules(
             &mut graph.modules,
             &mut graph.edges,
             profile.allowed_dependencies.is_some(),
@@ -368,26 +331,42 @@ impl Graph {
                         node.without_tests.file_lines[i].saturating_add(prod);
                 }
             }
-            for relation in &snapshot.relations {
-                let target = relation.to as usize;
-                if relation.rel != Rel::Ref || target >= snapshot.tables.entities.len() {
-                    continue;
-                }
-                let site = relation.sites.as_ref().and_then(|sites| sites.first());
-                let test = relation_is_test(side, relation);
-                let source = site
-                    .and_then(|site| snapshot.file_index(site.file()))
-                    .map(|file| self.file_modules[i][file]);
-                let target = self.assign_entity(i, target);
-                let (Some(source), Some(target)) = (source, target) else {
-                    self.unassigned[i][0] += 1;
-                    self.unassigned[i][1] += usize::from(!test);
-                    continue;
-                };
-                if source != target {
-                    let counts = edges.entry((source, target)).or_default();
-                    counts.all[i] += 1;
-                    counts.production[i] += u32::from(!test);
+            let references = snapshot
+                .relations
+                .iter()
+                .filter(|relation| relation.rel == Rel::Ref)
+                .filter_map(|relation| {
+                    let target = relation.to as usize;
+                    let entity = snapshot.tables.entities.get(target)?;
+                    Some(Reference {
+                        target_module: self
+                            .assign_entity(i, target)
+                            .map(|module| module.0 as usize),
+                        target_kind: entity.kind.as_deref(),
+                        sites: relation.sites.as_deref().unwrap_or_default(),
+                        endpoint_is_test: relation_endpoints_are_test(side, relation),
+                    })
+                });
+            let projection = project(references, SiteBasis::First, &[], false, |site| {
+                let source = snapshot
+                    .file_index(site.file())
+                    .map(|file| self.file_modules[i][file].0 as usize);
+                let test = side.site_is_test(site.file(), Some(site.range().start().0));
+                (source, test)
+            });
+            self.unassigned[i] = [
+                projection.unassigned.recorded,
+                projection.unassigned.production,
+            ];
+            for ((from, to), edge) in projection.edges {
+                if from != to {
+                    let counts = edges
+                        .entry((self.modules[from].id, self.modules[to].id))
+                        .or_default();
+                    counts.all[i] = u32::try_from(edge.counts.recorded)
+                        .expect("at most one site per validated reference row");
+                    counts.production[i] = u32::try_from(edge.counts.production)
+                        .expect("at most one site per validated reference row");
                 }
             }
         }
@@ -499,12 +478,16 @@ impl Graph {
     }
 }
 
-fn relation_is_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
+fn relation_endpoints_are_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
     side.entities[relation.from as usize].is_some()
         || side
             .entities
             .get(relation.to as usize)
             .is_some_and(Option::is_some)
+}
+
+fn relation_is_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
+    relation_endpoints_are_test(side, relation)
         || relation
             .sites
             .as_ref()
@@ -554,150 +537,29 @@ pub(super) fn filtered_packages(
     })
 }
 
-fn order(modules: &mut [ModuleNode], edges: &mut [ModuleEdge], grouped: bool) {
-    let mut clusters = BTreeMap::new();
-    let mut representative = Vec::with_capacity(modules.len());
-    for (i, module) in modules.iter().enumerate() {
-        let next = clusters.len();
-        representative.push(if grouped {
-            *clusters.entry(&module.cluster).or_insert(next)
-        } else {
-            i
-        });
+fn order_modules(modules: &mut [ModuleNode], edges: &mut [ModuleEdge], grouped: bool) {
+    let clusters: Vec<_> = modules
+        .iter()
+        .map(|module| module.cluster.as_str())
+        .collect();
+    let layout_edges: Vec<_> = edges
+        .iter()
+        .map(|edge| {
+            let allowed = edge.policy != EdgePolicy::Violation;
+            LayoutEdge {
+                from: edge.from.0 as usize,
+                to: edge.to.0 as usize,
+                layer_constraint: allowed && edge.without_tests != [0; 2],
+                weight: allowed.then(|| edge.recorded[0].max(edge.recorded[1])),
+            }
+        })
+        .collect();
+    let layout = order(&clusters, &layout_edges, grouped);
+    for (module, order) in modules.iter_mut().zip(layout) {
+        module.layer = order.layer;
+        module.ordinal = order.ordinal;
     }
-    let count = if grouped {
-        clusters.len()
-    } else {
-        modules.len()
-    };
-    let mut graph = vec![BTreeSet::new(); count];
-    for edge in &*edges {
-        let (from, to) = (
-            representative[edge.from.0 as usize],
-            representative[edge.to.0 as usize],
-        );
-        if edge.without_tests != [0; 2] && edge.policy != EdgePolicy::Violation && from != to {
-            graph[from].insert(to);
-        }
-    }
-    let levels = levels(&graph);
-    for (i, module) in modules.iter_mut().enumerate() {
-        module.layer = levels[representative[i]];
-    }
-    let mut layer_order = BTreeMap::<usize, Vec<usize>>::new();
-    for (i, module) in modules.iter().enumerate() {
-        layer_order.entry(module.layer).or_default().push(i);
-    }
-    let mut neighbors = vec![Vec::<(usize, u128)>::new(); modules.len()];
     for edge in edges {
-        let (a, b) = (edge.from.0 as usize, edge.to.0 as usize);
-        edge.reverse = modules[a].layer > modules[b].layer;
-        if modules[a].layer != modules[b].layer && edge.policy != EdgePolicy::Violation {
-            let weight = u128::from(edge.recorded[0].max(edge.recorded[1]));
-            neighbors[a].push((b, weight));
-            neighbors[b].push((a, weight));
-        }
+        edge.reverse = modules[edge.from.0 as usize].layer > modules[edge.to.0 as usize].layer;
     }
-    let mut positions = vec![0_usize; modules.len()];
-    let set_positions = |positions: &mut [usize], indexes: &[usize]| {
-        for (position, &id) in indexes.iter().enumerate() {
-            positions[id] = position;
-        }
-    };
-    for indexes in layer_order.values() {
-        set_positions(&mut positions, indexes);
-    }
-    let sweep = |indexes: &mut Vec<usize>, positions: &mut [usize]| {
-        indexes.sort_by_cached_key(|&id| {
-            let (sum, weight) = neighbors[id]
-                .iter()
-                .fold((0, 0), |(sum, weight), &(other, n)| {
-                    (sum + positions[other] as u128 * n, weight + n)
-                });
-            let score = (sum * 1_000_000)
-                .checked_div(weight)
-                .unwrap_or(positions[id] as u128 * 1_000_000);
-            (&modules[id].cluster, score, id)
-        });
-        set_positions(positions, indexes);
-    };
-    for indexes in layer_order.values_mut() {
-        sweep(indexes, &mut positions);
-    }
-    for indexes in layer_order.values_mut().rev() {
-        sweep(indexes, &mut positions);
-    }
-    for (id, module) in modules.iter_mut().enumerate() {
-        module.ordinal = positions[id];
-    }
-}
-
-fn levels(graph: &[BTreeSet<usize>]) -> Vec<usize> {
-    let mut reverse = vec![Vec::new(); graph.len()];
-    for (from, next) in graph.iter().enumerate() {
-        for &to in next {
-            reverse[to].push(from);
-        }
-    }
-    let mut finished = Vec::new();
-    let mut visited = vec![false; graph.len()];
-    for start in 0..graph.len() {
-        if visited[start] {
-            continue;
-        }
-        visited[start] = true;
-        let mut stack = vec![(start, graph[start].iter())];
-        while let Some((id, next)) = stack.last_mut() {
-            if let Some(&to) = next.next() {
-                if !visited[to] {
-                    visited[to] = true;
-                    stack.push((to, graph[to].iter()));
-                }
-            } else {
-                finished.push(*id);
-                stack.pop();
-            }
-        }
-    }
-    let mut component = vec![None; graph.len()];
-    let mut components = 0;
-    for start in finished.into_iter().rev() {
-        if component[start].is_some() {
-            continue;
-        }
-        component[start] = Some(components);
-        let mut stack = vec![start];
-        while let Some(node) = stack.pop() {
-            for &previous in &reverse[node] {
-                if component[previous].is_none() {
-                    component[previous] = Some(components);
-                    stack.push(previous);
-                }
-            }
-        }
-        components += 1;
-    }
-    let component: Vec<_> = component.into_iter().flatten().collect();
-    let mut distance = vec![0; components];
-    let mut successors = vec![BTreeSet::new(); components];
-    for (from, edges) in graph.iter().enumerate() {
-        for &to in edges {
-            if component[from] != component[to] {
-                successors[component[from]].insert(component[to]);
-            }
-        }
-    }
-    // Kosaraju discovers components in topological order.
-    for from in (0..components).rev() {
-        distance[from] = successors[from]
-            .iter()
-            .map(|&to| distance[to] + 1)
-            .max()
-            .unwrap_or_default();
-    }
-    let deepest = distance.iter().copied().max().unwrap_or_default();
-    component
-        .into_iter()
-        .map(|c| deepest - distance[c])
-        .collect()
 }

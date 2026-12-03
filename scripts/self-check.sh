@@ -178,11 +178,12 @@ run_jq "$work/package-edges" -r --arg ws "$workspace" -f "$jqdir/package-edges.j
     "$work/rust.new/relations.jsonl"
 sort "$work/package-edges" | uniq -c | awk '{ print $2 " -> " $3 " (" $4 "): " $1 }' >"$work/packages"
 cat "$work/packages"
-# AGENTS.md: the command line uses the core and the schema, the core uses the schema, and the
-# Rust adapter uses the schema and, in its tests only, the core.
+# Package boundaries declared in AGENTS.md.
 allowed='gosanja -> gosanja-core
 gosanja -> gosanja-schema
+gosanja -> gosanja-structure-graph
 gosanja-core -> gosanja-schema
+gosanja-structure-graph -> gosanja-schema
 gosanja-adapter-rust -> gosanja-schema
 gosanja-adapter-rust -> gosanja-core (test)'
 while IFS= read -r line; do

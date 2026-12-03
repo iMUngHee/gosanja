@@ -192,9 +192,9 @@ root Cargo workspace. The separate viewer workspace is exercised by `viewer/chec
   by kind and a `gosanja diff` of the two are printed. A gap kind that grows without a reason
   is a defect of the change or a finding about the engine.
 - **Layering.** The references between workspace packages, checked against the dependencies
-  [AGENTS.md](../AGENTS.md) allows: the command line uses the core and the schema, the core uses
-  the schema, and the Rust adapter uses the schema and, in its tests only, the core. Any other
-  edge fails the check.
+  [AGENTS.md](../AGENTS.md) allows. The command line may use the core, schema and structure
+  graph. The core and structure graph each use the schema. The Rust adapter uses the schema
+  and may use the core in tests. Any other edge fails the check.
 - **Coupling.** The pairs of source modules whose references to each other grew, largest
   growth first. Rust groups top-level files and directories under a crate's `src/`, Go
   groups by directory, and TypeScript groups top-level files and directories under

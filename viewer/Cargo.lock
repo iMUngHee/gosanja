@@ -251,11 +251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gosanja-structure-graph"
+version = "0.4.0"
+dependencies = [
+ "gosanja-schema",
+]
+
+[[package]]
 name = "gosanja-viewer-model"
 version = "0.1.0"
 dependencies = [
  "gosanja-core",
  "gosanja-schema",
+ "gosanja-structure-graph",
  "serde",
  "serde_json",
  "sha2",

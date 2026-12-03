@@ -83,6 +83,7 @@ evidence they were ranked by. See [diff.md](diff.md) and
 | --- | --- | --- |
 | `gosanja-schema` | `crates/schema` | Types of the three interfaces and the version compatibility rules. Shared with adapters written in Rust. |
 | `gosanja-core` | `crates/core` | Decoding, keys, the graph, side-car joins, writing, validation, running adapters, comparing two snapshots. Knows no language. |
+| `gosanja-structure-graph` | `crates/structure-graph` | Module placement, directed reference counts, strongly connected components and stable layout from loaded facts. Depends on the schema. |
 | `gosanja` | `crates/cli` | The command line. Reads files, finds installed adapters (`discover`), calls the core, sets exit codes. |
 | `gosanja-adapter-rust` | `adapters/rust` | The Rust adapter makes the base layer's index with rust-analyzer's libraries, pinned and patched under `adapters/rust/analyser`, and reads source with `syn` for the syntax layer. It depends on `gosanja-schema`, and its tests also use the core. |
 
@@ -121,15 +122,19 @@ Core modules:
 | `diff` | Validates two snapshots, pairs their rows, and finds the entity, external and relation changes and the candidates. |
 | `diff::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
 
-Dependencies point one way: `cli` → `core` → `schema`.
+The command line depends on core and schema. Core's workspace dependency is schema.
+The command line can use the same schema-backed structure graph as the viewer for
+policy checks.
 
 ## Snapshot viewer
 
 The [viewer model](../viewer/README.md) is a consumer of the published snapshot. It
 loads the manifest and tables from bytes, indexes their recorded relationships, and
 exposes the same queries on native Rust and WebAssembly. Its Cargo workspace depends
-on the shared schema. The repository gate runs the viewer's own checks against the
-producer and schema in the same checkout.
+on the shared schema and structure graph. The diff passes preloaded facts and chosen
+grouping and test rules to the graph, then applies its own comparison and edge policy.
+The graph runs with the same inputs on either target, without host imports. The repository
+gate runs the viewer's own checks against the producer and schema in the same checkout.
 
 ## What is deliberately not here
 
