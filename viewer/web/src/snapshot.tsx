@@ -1,0 +1,868 @@
+import { messages } from "./messages.js";
+import type { ComponentChild } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { RefObject } from "preact";
+import type {
+  Location,
+  Problem,
+  Route,
+  Row,
+  View,
+} from "../bindings/gosanja_web.js";
+import type { Send } from "./app.js";
+import { Brand, Dashboard, Confidence, sections } from "./dashboard.js";
+import type { Section } from "./dashboard.js";
+import { Details, EvidenceNav } from "./details.js";
+import type { Screen, SitePosition } from "./details.js";
+import { problemFrom } from "./input.js";
+import { ProblemNotice } from "./notice.js";
+import { AtlasIcon } from "./icons.js";
+import { SourcePane } from "./source.js";
+import type { CachedSource } from "./source.js";
+import type { Navigation } from "./address.js";
+
+const rootFiles: Route = { kind: "files", directory: "" };
+const allGaps: Route = { kind: "gaps", file: undefined, entity: undefined };
+const lookups: [string, Route][] = [
+  [messages.files, rootFiles],
+  [messages.targets, { kind: "targets" }],
+  [messages.entities, { kind: "entities", parent: undefined }],
+  [messages.externals, { kind: "externals" }],
+  [messages.gaps, allGaps],
+];
+
+type Pane = "Tree" | "Summary" | "Details";
+type Directory = { path: string; offset: number; previous: number[] };
+const projectRoot: Directory = { path: "", offset: 0, previous: [] };
+const unavailable: Partial<Record<Section, string>> = messages.unavailableMenu;
+
+export function Snapshot({
+  overview,
+  send,
+  initial,
+  onNavigate,
+  cachedSource,
+  sourceFolder,
+  wrapSource,
+  snapshotPicker,
+  themePicker,
+  openAnother,
+}: {
+  overview: View;
+  send: Send;
+  initial?: Navigation;
+  onNavigate: (navigation: Navigation) => void;
+  cachedSource: RefObject<CachedSource | undefined>;
+  sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
+  wrapSource: RefObject<boolean>;
+  snapshotPicker: ComponentChild;
+  themePicker: ComponentChild;
+  openAnother: () => void;
+}) {
+  const [section, setSection] = useState<Section>(
+    initial?.section ?? "Overview",
+  );
+  const [pane, setPane] = useState<Pane>(
+    initial?.route.kind === "entity" && !initial.focus ? "Details" : "Summary",
+  );
+  const [drawer, setDrawer] = useState(
+    initial?.section === "Overview" && initial.route.kind !== "files",
+  );
+  const [directory, setDirectory] = useState<Directory>({
+    ...projectRoot,
+    path: initial?.directory ?? "",
+  });
+  const [tree, setTree] = useState<View | undefined>(overview);
+  const [treeProblem, setTreeProblem] = useState<Problem>();
+  const [screen, setScreen] = useState<Screen>({
+    route: initial?.route ?? rootFiles,
+    offset: initial?.offset ?? 0,
+    focus: initial?.focus,
+    relationship: initial?.relationship,
+    site: initial?.site,
+    previous: [],
+  });
+  const [view, setView] = useState<View>();
+  const [problem, setProblem] = useState<Problem>();
+  const [search, setSearch] = useState(
+    initial?.route.kind === "search" ? initial.route.text : "",
+  );
+  const [target, setTarget] = useState(initial?.target);
+  const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
+  const [hidden, setHidden] = useState<number | undefined>(0);
+  const [sitePending, setSitePending] = useState(false);
+  const [siteProblem, setSiteProblem] = useState<Problem>();
+  const [siteFilterNotice, setSiteFilterNotice] = useState(false);
+  const trail = useRef<
+    {
+      screen: Screen;
+      directory: Directory;
+      section: Section;
+      pane: Pane;
+      drawer: boolean;
+      pageLength: number;
+      focusId?: string;
+    }[]
+  >([]);
+  const siteGeneration = useRef(0);
+  const restore = useRef<string | undefined>(undefined);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const workspace = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const focusSearch = useRef(false);
+  const focusDetail = useRef(false);
+  const sourceFocus =
+    screen.focus ??
+    (screen.route.kind === "entity"
+      ? view?.rows.find((row) => row.location?.kind === "definition")?.location
+      : undefined);
+  const openFile =
+    sourceFocus?.file ??
+    (screen.route.kind === "file" ? screen.route.path : undefined);
+  const selectedFile =
+    openFile ??
+    (screen.route.kind === "entity"
+      ? (screen.focus?.file ??
+        view?.facts.find((fact) => fact.label === "File")?.value)
+      : undefined);
+
+  useLayoutEffect(() => workspace.current?.focus(), []);
+
+  useLayoutEffect(() => {
+    if (
+      section === "Overview" ||
+      section === "Structure" ||
+      section === "Confidence"
+    )
+      onNavigate({
+        section,
+        directory: directory.path,
+        route: section === "Overview" && !drawer ? rootFiles : screen.route,
+        offset: screen.offset,
+        focus: screen.focus,
+        relationship: screen.relationship,
+        site: screen.site,
+        hideTests,
+        target,
+      });
+  }, [section, directory.path, screen, hideTests, target, drawer, onNavigate]);
+
+  useEffect(() => {
+    if (section !== "Overview" && section !== "Structure") return;
+    let current = true;
+    setTreeProblem(undefined);
+    if (!directory.path && !directory.offset && !hideTests && !target) {
+      setTree(overview);
+      return;
+    }
+    setTree(undefined);
+    void send({
+      kind: "query",
+      query: {
+        route:
+          section === "Overview"
+            ? { kind: "overview" }
+            : { kind: "files", directory: directory.path },
+        offset: directory.offset,
+        target: target?.id,
+        hide_tests: hideTests,
+      },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "result") setTree(reply.view);
+      })
+      .catch((error: unknown) => {
+        if (current)
+          setTreeProblem(problemFrom(error, messages.fileTreeFailed));
+      });
+    return () => {
+      current = false;
+    };
+  }, [section, directory, hideTests, target, send, overview]);
+
+  useEffect(() => {
+    if (section !== "Structure" && !drawer && section !== "Confidence") return;
+    let current = true;
+    setProblem(undefined);
+    setView(undefined);
+    void send({
+      kind: "query",
+      query: {
+        route: screen.route,
+        offset: screen.offset,
+        hide_tests: hideTests,
+        target: target?.id,
+      },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "result") setView(reply.view);
+      })
+      .catch((error: unknown) => {
+        if (current) setProblem(problemFrom(error, messages.selectionFailed));
+      });
+    return () => {
+      current = false;
+    };
+  }, [screen.route, screen.offset, send, target, hideTests, section, drawer]);
+
+  useEffect(() => {
+    let current = true;
+    if (!hideTests) {
+      setHidden(0);
+      return;
+    }
+    setHidden(undefined);
+    void send({
+      kind: "query",
+      query: {
+        route: { kind: "flat-files" },
+        offset: 0,
+        hide_tests: true,
+        target: undefined,
+      },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "result") setHidden(reply.view.excluded);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [hideTests, send]);
+
+  useLayoutEffect(() => {
+    if (!focusDetail.current) return;
+    const saved = restore.current && document.getElementById(restore.current);
+    if (!saved && !view) return;
+    if (saved && saved.offsetParent === null) {
+      const panel = saved.closest(".panel");
+      if (panel?.classList.contains("detail-panel") && pane !== "Details") {
+        setPane("Details");
+        return;
+      }
+      if (panel?.classList.contains("tree-panel") && pane !== "Tree") {
+        setPane("Tree");
+        return;
+      }
+    }
+    focusDetail.current = false;
+    restore.current = undefined;
+    if (saved) saved.focus();
+    else heading.current?.focus();
+  }, [view, tree, section, pane]);
+
+  useLayoutEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k")
+        return;
+      event.preventDefault();
+      if (section === "Structure" && pane === "Tree")
+        searchField.current?.focus();
+      else {
+        focusSearch.current = true;
+        setSection("Structure");
+        setPane("Tree");
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [section, pane]);
+
+  useLayoutEffect(() => {
+    if (!focusSearch.current) return;
+    focusSearch.current = false;
+    searchField.current?.focus();
+  }, [section, pane]);
+
+  useEffect(() => {
+    if (!selectedFile || section !== "Structure") return;
+    const slash = selectedFile.lastIndexOf("/");
+    const parent = slash < 0 ? "" : selectedFile.slice(0, slash);
+    setDirectory((previous) =>
+      previous.path === parent
+        ? previous
+        : { path: parent, offset: 0, previous: [] },
+    );
+  }, [selectedFile, section]);
+
+  function resetSite() {
+    siteGeneration.current++;
+    setSitePending(false);
+    setSiteProblem(undefined);
+    setSiteFilterNotice(false);
+  }
+
+  function choose(next: Section) {
+    resetSite();
+    setSection(next);
+    setDrawer(false);
+    trail.current = [];
+    setView(undefined);
+    if (next === "Overview") {
+      setDirectory(projectRoot);
+    } else if (next === "Structure") {
+      setPane("Summary");
+      setScreen({
+        route: { kind: "files", directory: directory.path },
+        offset: 0,
+        previous: [],
+      });
+    } else if (next === "Confidence") {
+      setScreen({ route: allGaps, offset: 0, previous: [] });
+    }
+  }
+
+  function go(
+    route: Route,
+    location?: Location,
+    site?: SitePosition,
+    relationship?: string,
+    offset = 0,
+  ) {
+    trail.current.push({
+      screen,
+      directory,
+      section,
+      pane,
+      drawer,
+      pageLength: view?.rows.length ?? 0,
+      focusId: document.activeElement?.id || undefined,
+    });
+    show({
+      route,
+      offset,
+      previous: [],
+      focus: location,
+      site,
+      relationship,
+    });
+  }
+
+  function show(next: Screen) {
+    resetSite();
+    if (next.route !== screen.route || next.offset !== screen.offset)
+      setView(undefined);
+    setScreen(next);
+    setPane("Details");
+    const path =
+      next.focus?.file ??
+      (next.route.kind === "file" ? next.route.path : undefined);
+    if (path) {
+      const slash = path.lastIndexOf("/");
+      setDirectory({
+        path: slash < 0 ? "" : path.slice(0, slash),
+        offset: 0,
+        previous: [],
+      });
+      setSection("Structure");
+      setDrawer(false);
+      setPane("Summary");
+    } else if (section === "Overview") setDrawer(true);
+    focusDetail.current = true;
+  }
+
+  function back() {
+    const entry = trail.current.pop();
+    if (!entry) return;
+    restore.current = entry.focusId;
+    resetSite();
+    if (
+      entry.screen.route !== screen.route ||
+      entry.screen.offset !== screen.offset
+    )
+      setView(undefined);
+    setDirectory(entry.directory);
+    setSection(entry.section);
+    setDrawer(entry.drawer);
+    setPane(entry.pane);
+    setScreen(entry.screen);
+    focusDetail.current = true;
+  }
+
+  function folder(path: string) {
+    setDirectory({ path, offset: 0, previous: [] });
+    go({ kind: "files", directory: path });
+    setPane("Summary");
+  }
+
+  function showRow(row: Row) {
+    if (row.target) {
+      setTarget({ id: row.target, label: row.label });
+      setDirectory(projectRoot);
+      go(rootFiles);
+      setPane("Summary");
+    } else if (row.route) {
+      if (section === "Structure" && row.route.kind === "files")
+        folder(row.route.directory);
+      else
+        go(
+          row.route,
+          row.route.kind === "file" || row.route.kind === "entity"
+            ? row.location
+            : undefined,
+          undefined,
+          row.route.kind === "sites" || row.route.kind === "related-sites"
+            ? row.label
+            : undefined,
+          row.offset ?? 0,
+        );
+    } else if (row.location) {
+      const index = view?.rows.indexOf(row) ?? -1;
+      const site =
+        (screen.route.kind === "sites" ||
+          screen.route.kind === "related-sites") &&
+        index >= 0 &&
+        view?.total !== undefined
+          ? {
+              route: screen.route,
+              offset: screen.offset + index,
+              total: view.total,
+            }
+          : undefined;
+      go(
+        site
+          ? site.route
+          : screen.route.kind === "entity" && row.location.kind === "definition"
+            ? screen.route
+            : { kind: "file", path: row.location.file },
+        row.location,
+        site,
+        site ? (row.detail ?? screen.relationship) : undefined,
+        site ? screen.offset : 0,
+      );
+    }
+  }
+
+  async function stepSite(direction: -1 | 1) {
+    const site = screen.site;
+    if (!site || sitePending) return;
+    const offset = site.offset + direction;
+    if (offset < 0 || offset >= site.total) return;
+    const generation = ++siteGeneration.current;
+    setSitePending(true);
+    try {
+      const reply = await send({
+        kind: "query",
+        query: {
+          route: site.route,
+          offset,
+          target: target?.id,
+          hide_tests: hideTests,
+        },
+      });
+      if (generation !== siteGeneration.current || reply.kind !== "result")
+        return;
+      const focus = reply.view.rows[0]?.location;
+      const withinPage = offset - screen.offset;
+      const visibleInList =
+        withinPage >= 0 && withinPage < (view?.rows.length ?? 0);
+      const next: Screen = {
+        route: site.route,
+        focus,
+        offset: visibleInList ? screen.offset : offset,
+        previous: [],
+        relationship: reply.view.rows[0]?.detail ?? screen.relationship,
+        site: { ...site, offset, unavailable: !focus },
+      };
+      const list = trail.current.at(-1);
+      if (list && list.screen.route === site.route) {
+        const withinOriginalPage = offset - list.screen.offset;
+        if (withinOriginalPage >= 0 && withinOriginalPage < list.pageLength) {
+          list.focusId = "row-" + withinOriginalPage;
+        } else {
+          list.screen = { ...list.screen, offset, previous: [] };
+          list.focusId = "row-0";
+        }
+      }
+      if (next.offset !== screen.offset) setView(reply.view);
+      if (!focus || !openFile) {
+        restore.current = direction < 0 ? "site-previous" : "site-next";
+        focusDetail.current = true;
+      }
+      setScreen(next);
+      setSitePending(false);
+    } catch (error) {
+      if (generation === siteGeneration.current) {
+        setSiteProblem(problemFrom(error, messages.relationshipSiteFailed));
+        setSitePending(false);
+      }
+    }
+  }
+
+  function detailsPage(forward: boolean) {
+    if (forward && view?.next === undefined) return;
+    const offset = forward ? view!.next! : (screen.previous.at(-1) ?? 0);
+    const previous = forward
+      ? [...screen.previous, screen.offset]
+      : screen.previous.slice(0, -1);
+    setView(undefined);
+    setScreen({ ...screen, offset, previous });
+    focusDetail.current = true;
+  }
+
+  function treePage(forward: boolean) {
+    if (forward && tree?.next === undefined) return;
+    const offset = forward ? tree!.next! : (directory.previous.at(-1) ?? 0);
+    const previous = forward
+      ? [...directory.previous, directory.offset]
+      : directory.previous.slice(0, -1);
+    setDirectory({ path: directory.path, offset, previous });
+  }
+
+  function closeDrawer() {
+    setDrawer(false);
+    const saved = trail.current[0]?.focusId;
+    trail.current = [];
+    if (saved) document.getElementById(saved)?.focus();
+  }
+
+  const details = (
+    <Details
+      screen={screen}
+      view={view}
+      problem={problem}
+      heading={heading}
+      overview={overview}
+      canGoBack={trail.current.length > 0 && !openFile}
+      sourceOpen={!!openFile}
+      sitePending={sitePending}
+      siteProblem={siteProblem}
+      siteFilterNotice={siteFilterNotice}
+      go={go}
+      back={back}
+      rowAction={showRow}
+      pageAction={detailsPage}
+      stepSite={stepSite}
+      close={section === "Overview" ? closeDrawer : undefined}
+    />
+  );
+
+  return (
+    <div class="application">
+      <header class="masthead app-bar">
+        <Brand />
+        {snapshotPicker}
+        <div class="app-actions">
+          <label class="check">
+            <AtlasIcon name="filter" />
+            <input
+              type="checkbox"
+              checked={!hideTests}
+              onChange={(event) => {
+                resetSite();
+                setHideTests(!event.currentTarget.checked);
+                setDirectory({ ...directory, offset: 0, previous: [] });
+                if (screen.site) {
+                  setSiteFilterNotice(true);
+                  setPane("Details");
+                  setScreen({
+                    route: screen.site.route,
+                    offset: 0,
+                    previous: [],
+                  });
+                } else setScreen({ ...screen, offset: 0, previous: [] });
+              }}
+            />{" "}
+            {messages.includeTests}
+          </label>
+          <span class="hidden-count" role="status">
+            {hidden === undefined
+              ? messages.hiddenCountUnavailable
+              : messages.filesHidden(hidden)}
+          </span>
+          {themePicker}
+          <button class="quiet" onClick={openAnother}>
+            <AtlasIcon name="open" /> {messages.openAnother}
+          </button>
+        </div>
+      </header>
+      <aside class="app-rail" aria-label={messages.viewerNavigation}>
+        <nav aria-label={messages.viewerSections}>
+          {sections.map((entry) => (
+            <div class="nav-item" key={entry}>
+              <button
+                class="nav-link"
+                aria-current={section === entry ? "page" : undefined}
+                aria-disabled={!!unavailable[entry]}
+                aria-describedby={
+                  unavailable[entry] ? "nav-reason-" + entry : undefined
+                }
+                onClick={() => {
+                  if (!unavailable[entry]) choose(entry);
+                }}
+              >
+                <AtlasIcon name={entry} />
+                {messages.menu[entry]}
+              </button>
+              {unavailable[entry] && (
+                <span class="nav-reason" id={"nav-reason-" + entry}>
+                  {unavailable[entry]}
+                </span>
+              )}
+            </div>
+          ))}
+        </nav>
+      </aside>
+      <main
+        class="app-workspace"
+        aria-label={messages.sections[section]}
+        ref={workspace}
+        tabIndex={-1}
+      >
+        {section === "Overview" && (
+          <div
+            class={drawer ? "dashboard-layout has-drawer" : "dashboard-layout"}
+          >
+            <Dashboard
+              overview={tree ?? overview}
+              rows={tree?.rows ?? []}
+              offset={directory.offset}
+              previous={directory.previous.length > 0}
+              page={(forward) => treePage(forward)}
+              openItem={showRow}
+              openStructure={() => choose("Structure")}
+              openConfidence={() => choose("Confidence")}
+            />
+            {drawer && details}
+          </div>
+        )}
+        {section === "Structure" && (
+          <>
+            <nav class="pane-switch" aria-label={messages.structurePanes}>
+              {(["Tree", "Summary", "Details"] as const).map((tab) => (
+                <button
+                  class="quiet"
+                  key={tab === "Summary" && openFile ? "Source" : tab}
+                  aria-current={pane === tab ? "page" : undefined}
+                  onClick={() => setPane(tab)}
+                >
+                  {tab === "Summary" && openFile
+                    ? messages.source
+                    : messages.panes[tab]}
+                </button>
+              ))}
+            </nav>
+            <div
+              class={
+                "structure-layout show-" +
+                pane.toLowerCase() +
+                (openFile ? " source-evidence-open" : "")
+              }
+            >
+              <section class="tree-panel panel" aria-labelledby="tree-title">
+                <h2 id="tree-title">{messages.fileTree}</h2>
+                <nav class="lookups" aria-label={messages.browseSnapshot}>
+                  {lookups.map(([label, route]) => (
+                    <button
+                      id={"nav-" + label}
+                      class="quiet"
+                      key={label}
+                      onClick={() =>
+                        route.kind === "files" ? folder("") : go(route)
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+                <form
+                  class="search"
+                  role="search"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (search.trim())
+                      go({ kind: "search", text: search.trim() });
+                  }}
+                >
+                  <label for="search">{messages.searchDefinitions}</label>
+                  <div class="input-action">
+                    <input
+                      ref={searchField}
+                      id="search"
+                      type="search"
+                      value={search}
+                      placeholder={messages.definitionPlaceholder}
+                      onInput={(event) => setSearch(event.currentTarget.value)}
+                    />
+                    <button
+                      class="quiet"
+                      type="submit"
+                      disabled={!search.trim()}
+                    >
+                      {messages.find}
+                    </button>
+                  </div>
+                </form>
+                {target && (
+                  <div class="target-filter">
+                    <span>Target: {target.label}</span>
+                    <button
+                      class="quiet"
+                      onClick={() => {
+                        setTarget(undefined);
+                        setDirectory(projectRoot);
+                      }}
+                    >
+                      {messages.clearTarget}
+                    </button>
+                  </div>
+                )}
+                {directory.path && (
+                  <button
+                    class="quiet"
+                    onClick={() =>
+                      folder(directory.path.split("/").slice(0, -1).join("/"))
+                    }
+                  >
+                    {messages.parentFolder}
+                  </button>
+                )}
+                <ul class="file-tree" aria-label={messages.directoryChildren}>
+                  {selectedFile &&
+                    tree &&
+                    !tree.rows.some(
+                      (row) =>
+                        row.route?.kind === "file" &&
+                        row.route.path === selectedFile,
+                    ) && (
+                      <li class="current-file">
+                        <strong aria-current="location" title={selectedFile}>
+                          {selectedFile.split("/").at(-1)}
+                        </strong>
+                        <span class="muted"> {messages.openFileMarker}</span>
+                      </li>
+                    )}
+                  {tree?.rows.map((row, index) => (
+                    <li key={index}>
+                      <button
+                        id={"tree-" + index}
+                        class="text-button"
+                        title={row.label}
+                        aria-current={
+                          row.route?.kind === "file" &&
+                          selectedFile === row.route.path
+                            ? "location"
+                            : undefined
+                        }
+                        onClick={() => showRow(row)}
+                      >
+                        <AtlasIcon
+                          name={row.route?.kind === "files" ? "folder" : "file"}
+                        />{" "}
+                        {row.label.split("/").at(-1)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              {openFile ? (
+                <section
+                  class="map-panel panel source-panel"
+                  aria-label={messages.sourceEvidence}
+                >
+                  <div class="source-panel-controls">
+                    {trail.current.length > 0 && (
+                      <button class="quiet source-back" onClick={back}>
+                        <AtlasIcon name="back" /> {messages.back}
+                      </button>
+                    )}
+                    <EvidenceNav
+                      screen={screen}
+                      busy={sitePending}
+                      problem={siteProblem}
+                      step={stepSite}
+                    />
+                  </div>
+                  <SourcePane
+                    key={openFile}
+                    path={openFile}
+                    focus={sourceFocus}
+                    send={send}
+                    onEntity={go}
+                    cachedSource={cachedSource}
+                    sourceFolder={sourceFolder}
+                    wrapSource={wrapSource}
+                  />
+                </section>
+              ) : (
+                <section
+                  class="map-panel panel"
+                  aria-labelledby="structure-title"
+                >
+                  <div class="panel-header">
+                    <h1 id="structure-title">{messages.sections.Structure}</h1>
+                  </div>
+                  <h2>{directory.path || messages.projectFiles}</h2>
+                  {treeProblem && <ProblemNotice problem={treeProblem} />}
+                  {!tree && !treeProblem && (
+                    <p role="status">{messages.readingDirectory}</p>
+                  )}
+                  {tree && (
+                    <>
+                      <p class="muted">
+                        {tree.total !== undefined &&
+                          messages.recordedPaths(tree.total)}
+                        {tree.excluded === undefined
+                          ? ""
+                          : " · " + messages.excluded(tree.excluded)}
+                        .
+                      </p>
+                      {tree.rows.length ? (
+                        <ul class="rows" aria-label={messages.directorySummary}>
+                          {tree.rows.map((row, index) => (
+                            <li key={index}>
+                              <div>
+                                <button
+                                  id={"summary-" + index}
+                                  class="text-button"
+                                  onClick={() => showRow(row)}
+                                >
+                                  {row.label}
+                                </button>
+                                {row.detail && (
+                                  <span class="row-detail">{row.detail}</span>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p class="empty">{messages.noPaths}</p>
+                      )}
+                      {(directory.previous.length > 0 ||
+                        tree.next !== undefined) && (
+                        <div class="paging">
+                          <button
+                            class="quiet"
+                            disabled={!directory.previous.length}
+                            onClick={() => treePage(false)}
+                          >
+                            {messages.previousPaths}
+                          </button>
+                          <button
+                            class="quiet"
+                            disabled={tree.next === undefined}
+                            onClick={() => treePage(true)}
+                          >
+                            {messages.morePaths}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+              {details}
+            </div>
+          </>
+        )}
+        {section === "Confidence" && (
+          <div class="confidence-layout">
+            <Confidence overview={overview} openGaps={() => go(allGaps)} />
+            {details}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

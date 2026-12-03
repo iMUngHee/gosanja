@@ -1,0 +1,235 @@
+const numbers = new Intl.NumberFormat();
+const plurals = new Intl.PluralRules("en");
+
+export const formatNumber = (value: number) => numbers.format(value);
+
+function counted(value: number, one: string, other: string) {
+  return (
+    formatNumber(value) + " " + (plurals.select(value) === "one" ? one : other)
+  );
+}
+
+export const messages = {
+  menu: {
+    Overview: "개요",
+    Structure: "구조도",
+    Cycles: "순환",
+    Rules: "규칙",
+    Confidence: "신뢰도",
+    Compare: "비교",
+  },
+  sections: {
+    Overview: "Overview",
+    Structure: "Structure",
+    Cycles: "Cycles",
+    Rules: "Rules",
+    Confidence: "Confidence",
+    Compare: "Compare",
+  },
+  unavailableMenu: {
+    Compare:
+      "Open a single snapshot in this version. Comparing two snapshots is not available yet.",
+    Cycles: "Cycle analysis requires the module map.",
+    Rules: "Rules require the module graph and a project policy.",
+  },
+  panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
+  snapshotPicker: "스냅샷 전환",
+  theme: "Theme",
+  openSnapshot: "Open a snapshot",
+  openDescription:
+    "Browse definitions, relationships and recorded gaps in a Gosanja snapshot.",
+  dropSnapshot: "Drop a snapshot folder",
+  chooseEightFiles: "Or choose its eight files.",
+  chooseFolder: "Choose folder",
+  chooseSnapshotFolder: "Choose snapshot folder",
+  chooseFiles: "Choose files",
+  chooseSnapshotFiles: "Choose snapshot files",
+  snapshotBaseUrl: "Snapshot base URL",
+  openUrl: "Open URL",
+  filesValidated: "Snapshot files validated",
+  typicalSnapshotUrl: "https://host.example/snapshot/",
+  startWorker: "Starting the snapshot worker…",
+  cancel: "Cancel",
+  retryInput: "Retry last input",
+  openAnother: "Open another",
+  returnToSnapshot: "Return to snapshot",
+  workerFailed:
+    "The snapshot worker could not start or ran out of resources. Try another input.",
+  workerUnreadable:
+    "The browser could not read a response from the snapshot worker.",
+  workerTransferFailed:
+    "The browser could not transfer the input to the worker.",
+  requestCancelled: "Request cancelled.",
+  savedUrlFailed: "The saved snapshot URL could not be opened.",
+  snapshotFailed: "The snapshot could not be opened.",
+  dropFailed: "The dropped folder could not be read. Try the file chooser.",
+  readUrlFailed: "The URL could not be read.",
+  readingFile: (file: string, current: number, total: number) =>
+    "Reading " +
+    file +
+    " (" +
+    formatNumber(current) +
+    "/" +
+    formatNumber(total) +
+    ")",
+
+  viewerNavigation: "Viewer navigation",
+  viewerSections: "Viewer sections",
+  structurePanes: "Structure panes",
+  includeTests: "Include tests",
+  counting: "Counting…",
+  hiddenCountUnavailable: "Hidden count unavailable",
+  fileTree: "File tree",
+  browseSnapshot: "Browse snapshot",
+  files: "Files",
+  targets: "Targets",
+  entities: "Entities",
+  externals: "Externals",
+  gaps: "Gaps",
+  searchDefinitions: "Search definitions",
+  definitionPlaceholder: "Name, key, or symbol",
+  find: "Find",
+  clearTarget: "Clear target",
+  parentFolder: "Parent folder",
+  directoryChildren: "Directory children",
+  openFileMarker: "Open file",
+  directorySummary: "Directory summary",
+  readingDirectory: "Reading directory…",
+  noPaths: "No paths in this selection.",
+  fileTreeFailed: "The file tree could not be opened.",
+  selectionFailed: "The selection could not be opened.",
+  relationshipSiteFailed: "The relationship site could not be opened.",
+  relationshipSitesChanged:
+    "Test visibility changed. Choose a site from the updated evidence list.",
+
+  snapshotSummary: "Snapshot summary",
+  projectFiles: "Project files",
+  openStructure: "Open structure",
+  projectFilesAndFolders: "Project files and folders",
+  projectFilePages: "Project file pages",
+  previousPaths: "Previous paths",
+  morePaths: "More paths",
+  openRecordedGaps: "Open recorded gaps",
+
+  back: "Back",
+  selectionDetails: "Selection details",
+  closeDetails: "Close details",
+  readingSelection: "Reading selection…",
+  entityBreadcrumb: "Entity breadcrumb",
+  relatedViews: "Related views",
+  definitionsInFile: "Definitions in file",
+  fileSummary: "File summary",
+  recordedResults: "Recorded results",
+  evidenceSources: "Evidence sources",
+  resultPages: "Result pages",
+  previousResults: "Previous results",
+  moreResults: "More results",
+  relationshipEvidence: "Relationship evidence",
+  previousSite: "Previous site",
+  nextSite: "Next site",
+  locationUnavailable: "No source position was recorded for this site.",
+  indexedScopes: "Indexed scopes and layers",
+  technicalDetails: "Technical details",
+  recordedCoverage: "Recorded coverage",
+  missingEvidence: "Some evidence is missing",
+  coverageUnavailable: "Coverage unavailable",
+  browseGapRows: "Open Gaps to browse the recorded gap rows.",
+  noFilteredRows: "No rows match the active filters.",
+  noEvidence: "The required evidence is unavailable for this selection.",
+  noRecordedRows: "No matching rows were recorded.",
+
+  source: "Source",
+  sourceEvidence: "Source evidence",
+  attachSource: "Attach source file",
+  sourceFileAction: "File",
+  sourceFolderAction: "Folder",
+  sourceWrapAction: "Wrap",
+  sourceCopyAction: "Copy",
+  sourceCodeAction: "Code",
+  previousMatchAction: "Previous",
+  nextMatchAction: "Next",
+  replaceSource: "Replace source",
+  chooseSourceFolder: "Choose source folder",
+  detach: "Detach",
+  checkingSource: "Checking source…",
+  hashVerified: "SHA-256 verified",
+  findInSource: "Find in source",
+  previousMatch: "Previous match",
+  nextMatch: "Next match",
+  noMatches: "No matches",
+  wrapLines: "Wrap lines",
+  showHighlightedSource: "Show highlighted source",
+  selectAndCopy: "Select and copy source",
+  sourceCopied: "Source copied.",
+  sourceCopyPrompt: "Source selected. Press Ctrl+C or Command+C to copy.",
+  sourceDetails: "Source positions and coverage",
+  fullSource: "Full verified source",
+  verifiedSource: "Verified source text",
+  recordedSourcePoint: "Recorded source point",
+  sourceLine: "Line",
+  sourceColumn: "Column",
+  byteColumn: "Recorded column in UTF-8 bytes",
+  sourceColumnUnit: "Counted in UTF-16 code units from 1",
+  findDefinitionAtPosition: "Find definition at position",
+  sourceOpenFailed: "The source could not be opened.",
+  sourceMissingFromFolder: "The selected folder does not contain this path.",
+  snapshotRequired: "Open a snapshot first.",
+  requestFailed: "The viewer could not finish this request.",
+  oneBundle: "Choose one snapshot folder or its files.",
+  duplicateFile: "More than one file has this name.",
+  missingFile: "The snapshot needs this file.",
+  dropOneFolder: "Drop one snapshot folder at a time.",
+  directFolder: "Choose the folder containing the snapshot files directly.",
+  invalidUrl: "Enter an HTTPS snapshot base URL or a path on this host.",
+  urlQuery:
+    "Enter a bundle URL without a query. Signed object links can be downloaded separately and opened as files.",
+  fixedLimits: "The viewer uses fixed input limits. Try a smaller input.",
+  unreadableResponse:
+    "The response could not be read. Check the network, host URL and allowed origin, or open the downloaded files.",
+  incompleteTable:
+    "The response ended while reading the table. Retry or open it locally.",
+  hostStatus: (status: number) => "The host returned HTTP " + status + ".",
+
+  filesHidden: (count: number) => counted(count, "file hidden", "files hidden"),
+  recordedPaths: (count: number) =>
+    counted(count, "recorded path", "recorded paths"),
+  results: (count: number) => counted(count, "result", "results"),
+  lines: (count: number) => counted(count, "line", "lines"),
+  excluded: (count: number) => formatNumber(count) + " excluded",
+  excludedByFilters: (count: number) =>
+    formatNumber(count) + " excluded by browse filters",
+  matchLine: (line: number) => "Match on line " + formatNumber(line),
+  indexingNotes: (count: number) =>
+    counted(count, "indexing note describes", "indexing notes describe") +
+    " what evidence is available for this selection.",
+  pageRange: (first: number, last: number, total: number) =>
+    formatNumber(first) +
+    "–" +
+    formatNumber(last) +
+    " of " +
+    formatNumber(total),
+  sitePosition: (current: number, total: number) =>
+    formatNumber(current) + " / " + formatNumber(total),
+  errorLine: (line: number) => " · line " + formatNumber(line),
+  limit: (
+    name: string,
+    maximum: string,
+    observed: string,
+    excess: string,
+    atLeast: boolean,
+  ) => {
+    const minimum = atLeast ? "at least " : "";
+    return (
+      name +
+      ": maximum " +
+      maximum +
+      ", observed " +
+      minimum +
+      observed +
+      ", over by " +
+      minimum +
+      excess +
+      ". The limit is fixed in this viewer."
+    );
+  },
+};

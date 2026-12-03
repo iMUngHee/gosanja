@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 
 use gosanja_schema::position::Range;
@@ -155,6 +156,15 @@ pub struct SourceView<'a> {
     model: &'a SnapshotModel,
     file: usize,
     text: &'a str,
+    line_starts: Cow<'a, [usize]>,
+}
+
+/// Verified source bytes and their line boundaries, reusable across model queries.
+#[derive(Debug)]
+pub struct VerifiedSource {
+    path: String,
+    digest: String,
+    text: String,
     line_starts: Vec<usize>,
 }
 
@@ -169,6 +179,62 @@ impl SnapshotModel {
         path: &str,
         bytes: &'a [u8],
     ) -> Result<SourceView<'a>, SourceError> {
+        let file = self.verify_source_bytes(path, bytes)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| SourceError::InvalidUtf8)?;
+        Ok(SourceView {
+            model: self,
+            file,
+            text,
+            line_starts: Cow::Owned(line_starts(bytes)),
+        })
+    }
+
+    /// Verifies and indexes owned source once for repeated use.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unavailable, oversized, altered or non-UTF-8 source.
+    pub fn verify_source(
+        &self,
+        path: String,
+        bytes: Vec<u8>,
+    ) -> Result<VerifiedSource, SourceError> {
+        let file = self.verify_source_bytes(&path, &bytes)?;
+        let text = String::from_utf8(bytes).map_err(|_| SourceError::InvalidUtf8)?;
+        Ok(VerifiedSource {
+            path,
+            digest: self.tables.files[file].sha256.clone(),
+            line_starts: line_starts(text.as_bytes()),
+            text,
+        })
+    }
+
+    /// Borrows preverified bytes and their line index for a matching snapshot file.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a path, length or digest that differs from this snapshot, and source
+    /// above this model's source limit.
+    pub fn verified_source<'a>(
+        &'a self,
+        source: &'a VerifiedSource,
+    ) -> Result<SourceView<'a>, SourceError> {
+        let file = self.source_file(&source.path, source.text.len())?;
+        if !source
+            .digest
+            .eq_ignore_ascii_case(&self.tables.files[file].sha256)
+        {
+            return Err(SourceError::DigestMismatch);
+        }
+        Ok(SourceView {
+            model: self,
+            file,
+            text: &source.text,
+            line_starts: Cow::Borrowed(&source.line_starts),
+        })
+    }
+
+    fn source_file(&self, path: &str, length: usize) -> Result<usize, SourceError> {
         let file = self.file_index(path).ok_or_else(|| {
             if self
                 .tables
@@ -181,36 +247,25 @@ impl SnapshotModel {
                 SourceError::MissingFile
             }
         })?;
-        if bytes.len() > self.source_limit {
+        if length > self.source_limit {
             return Err(SourceError::Limit);
         }
-        let row = &self.tables.files[file];
-        if bytes.len() as u64 != row.bytes {
+        if length as u64 != self.tables.files[file].bytes {
             return Err(SourceError::SizeMismatch);
         }
+        Ok(file)
+    }
+
+    fn verify_source_bytes(&self, path: &str, bytes: &[u8]) -> Result<usize, SourceError> {
+        let file = self.source_file(path, bytes.len())?;
         let mut digest = String::with_capacity(64);
         for byte in Sha256::digest(bytes) {
             write!(digest, "{byte:02x}").expect("writing to a string cannot fail");
         }
-        if !digest.eq_ignore_ascii_case(&row.sha256) {
+        if !digest.eq_ignore_ascii_case(&self.tables.files[file].sha256) {
             return Err(SourceError::DigestMismatch);
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| SourceError::InvalidUtf8)?;
-        let line_starts = std::iter::once(0)
-            .chain(
-                bytes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, byte)| **byte == b'\n')
-                    .map(|(index, _)| index + 1),
-            )
-            .collect();
-        Ok(SourceView {
-            model: self,
-            file,
-            text,
-            line_starts,
-        })
+        Ok(file)
     }
 
     /// Returns definition or declaration candidates in snapshot coordinates. Attach source to use them as anchors.
@@ -567,4 +622,15 @@ fn byte_at_units(
     } else {
         Err(PositionError::Column)
     }
+}
+
+fn line_starts(bytes: &[u8]) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(
+            bytes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, byte)| (*byte == b'\n').then_some(index + 1)),
+        )
+        .collect()
 }

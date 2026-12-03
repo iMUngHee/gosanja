@@ -1,0 +1,476 @@
+import { messages } from "./messages.js";
+import type { RefObject } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type {
+  Location,
+  Problem,
+  Route,
+  SourceEvidence,
+  SourceRequest,
+} from "../bindings/gosanja_web.js";
+import type { Send } from "./app.js";
+import { Coverage, PathLabel, positionLabel } from "./details.js";
+import { AtlasIcon } from "./icons.js";
+import { directoryPicker, problemFrom } from "./input.js";
+import { ProblemNotice } from "./notice.js";
+import { SourceCode } from "./source-code.js";
+import { SourceText } from "./source-text.js";
+
+export type CachedSource = { path: string; revision: number; text: SourceText };
+
+type Props = {
+  path: string;
+  focus?: Location;
+  send: Send;
+  onEntity: (route: Route) => void;
+  cachedSource: RefObject<CachedSource | undefined>;
+  sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
+  wrapSource: RefObject<boolean>;
+};
+
+export function SourcePane({
+  path,
+  focus,
+  send,
+  onEntity,
+  cachedSource,
+  sourceFolder,
+  wrapSource,
+}: Props) {
+  const [observation, setObservation] = useState<{
+    focus?: Location;
+    evidence: SourceEvidence;
+  }>();
+  const [problem, setProblem] = useState<Problem>();
+  const [busy, setBusy] = useState(false);
+  const [line, setLine] = useState(1);
+  const [column, setColumn] = useState(1);
+  const [attachment, setAttachment] = useState(() =>
+    cachedSource.current?.path === path ? cachedSource.current : undefined,
+  );
+  const [query, setQuery] = useState("");
+  const [hit, setHit] = useState<number>();
+  const [searched, setSearched] = useState(false);
+  const [selectable, setSelectable] = useState(false);
+  const [wrap, setWrap] = useState(wrapSource.current);
+  const [selection, setSelection] = useState<[number, number]>();
+  const [copyMessage, setCopyMessage] = useState<string>();
+  const [jump, setJump] = useState<{ line: number }>();
+  const textArea = useRef<HTMLTextAreaElement>(null);
+  const generation = useRef(0);
+  const text = attachment?.text;
+  const evidence =
+    observation?.focus === focus ? observation?.evidence : undefined;
+
+  useEffect(() => {
+    if (attachment && !evidence) {
+      setJump(undefined);
+      void read({ focus, inspect: undefined });
+    }
+  }, [attachment, focus, send]);
+
+  useEffect(() => {
+    if (cachedSource.current?.path === path) return;
+    const file = sourceFolder.current?.get(path);
+    if (file) void read({ focus, inspect: undefined }, file);
+  }, [path, send]);
+
+  useEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!selectable || !textArea.current || !text || !selection) return;
+    const [start, end] = selection.map(
+      (offset) => text.text.slice(0, offset).replaceAll("\r\n", "\n").length,
+    );
+    textArea.current.focus();
+    textArea.current.setSelectionRange(start, end);
+    const lineHeight = Number.parseFloat(
+      getComputedStyle(textArea.current).lineHeight,
+    );
+    textArea.current.scrollTop = text.lineAt(selection[0]) * lineHeight;
+    textArea.current.scrollLeft = 0;
+  }, [selectable, selection, text]);
+
+  function clearSource() {
+    setAttachment(undefined);
+    setObservation(undefined);
+    setHit(undefined);
+    setSearched(false);
+    setSelectable(false);
+    setSelection(undefined);
+    setJump(undefined);
+  }
+
+  async function read(source: SourceRequest, file?: File) {
+    const current = ++generation.current;
+    setProblem(undefined);
+    if (file) {
+      cachedSource.current = undefined;
+      clearSource();
+    }
+    if (file || source.inspect) setBusy(true);
+    try {
+      const reply = await send(
+        file
+          ? { kind: "attach", path, file, source }
+          : { kind: "source", source },
+      );
+      if (current !== generation.current || reply.kind !== "source") return;
+      setObservation({ focus: source.focus, evidence: reply.evidence });
+      if (reply.attachment) {
+        const verified = {
+          path,
+          revision: reply.attachment.revision,
+          text: new SourceText(reply.attachment.text),
+        };
+        setAttachment(verified);
+        cachedSource.current = verified;
+      }
+    } catch (error) {
+      if (current === generation.current)
+        setProblem(problemFrom(error, messages.sourceOpenFailed));
+    } finally {
+      if (current === generation.current) setBusy(false);
+    }
+  }
+
+  function detach() {
+    generation.current++;
+    if (cachedSource.current?.path === path) cachedSource.current = undefined;
+    sourceFolder.current = undefined;
+    clearSource();
+    setProblem(undefined);
+    setBusy(false);
+    void send({ kind: "detach" }).catch(() => {});
+  }
+
+  function find(back: boolean) {
+    if (!text || !query || busy) return;
+    const next = back
+      ? hit === 0
+        ? -1
+        : text.text.lastIndexOf(query, hit === undefined ? undefined : hit - 1)
+      : text.text.indexOf(query, hit === undefined ? 0 : hit + 1);
+    const found =
+      next >= 0
+        ? next
+        : back
+          ? text.text.lastIndexOf(query)
+          : text.text.indexOf(query);
+    setSearched(true);
+    setHit(found >= 0 ? found : undefined);
+    if (found < 0) return;
+    setSelection([found, found + query.length]);
+    setJump({ line: text.lineAt(found) });
+  }
+
+  function switchSelection() {
+    if (text && !selectable) {
+      const anchor = evidence?.anchor;
+      const start =
+        hit ??
+        (anchor
+          ? (text.starts[anchor.line] ?? text.text.length) + (anchor.utf16 ?? 0)
+          : 0);
+      const end =
+        hit !== undefined
+          ? hit + query.length
+          : anchor?.end
+            ? (text.starts[anchor.end[0]] ?? text.text.length) + anchor.end[1]
+            : start;
+      const range: [number, number] =
+        start < end ? [start, end] : [0, text.text.length];
+      setSelection(range);
+      setCopyMessage(undefined);
+      if (navigator.clipboard) {
+        void navigator.clipboard.writeText(text.text.slice(...range)).then(
+          () => setCopyMessage(messages.sourceCopied),
+          () => setCopyMessage(messages.sourceCopyPrompt),
+        );
+      } else setCopyMessage(messages.sourceCopyPrompt);
+    } else {
+      setCopyMessage(undefined);
+    }
+    setSelectable(!selectable);
+  }
+
+  return (
+    <section
+      class="source"
+      aria-labelledby="source-title"
+      data-source-revision={attachment?.revision}
+    >
+      <div class="source-heading">
+        <h2 id="source-title" tabIndex={-1}>
+          {messages.source}
+        </h2>
+        <p class="muted">
+          {focus?.kind && <AtlasIcon name={focus.kind} />}{" "}
+          <code
+            title={
+              focus?.column === undefined ? undefined : messages.byteColumn
+            }
+          >
+            <PathLabel path={focus ? positionLabel(focus) : path} />
+          </code>
+        </p>
+        {attachment && (
+          <span class="verified" role="status">
+            {messages.hashVerified}
+          </span>
+        )}
+        {text && (
+          <span class="muted">{messages.lines(text.starts.length)}</span>
+        )}
+      </div>
+      <div class="file-actions source-toolbar">
+        <label
+          class="file-button secondary"
+          title={attachment ? messages.replaceSource : messages.attachSource}
+        >
+          <AtlasIcon name="file" /> {messages.sourceFileAction}
+          <input
+            type="file"
+            aria-label={messages.attachSource}
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void read({ focus, inspect: undefined }, file);
+            }}
+          />
+        </label>
+        <label
+          class="file-button secondary"
+          title={messages.chooseSourceFolder}
+        >
+          <AtlasIcon name="folder" /> {messages.sourceFolderAction}
+          <input
+            ref={directoryPicker}
+            type="file"
+            multiple
+            aria-label={messages.chooseSourceFolder}
+            disabled={busy}
+            onChange={(event) => {
+              const files = new Map(
+                Array.from(event.currentTarget.files ?? [], (file) => {
+                  const relative = file.webkitRelativePath;
+                  return [relative.slice(relative.indexOf("/") + 1), file];
+                }),
+              );
+              event.currentTarget.value = "";
+              if (!files.size) return;
+              sourceFolder.current = files;
+              const file = files.get(path);
+              if (file) void read({ focus, inspect: undefined }, file);
+              else
+                setProblem({
+                  kind: "source",
+                  message: messages.sourceMissingFromFolder,
+                  file: path,
+                });
+            }}
+          />
+        </label>
+        {(attachment || busy) && (
+          <button class="quiet" onClick={detach}>
+            {messages.detach}
+          </button>
+        )}
+        {text && !selectable && (
+          <label class="check">
+            <input
+              type="checkbox"
+              aria-label={messages.wrapLines}
+              checked={wrap}
+              onChange={(event) => {
+                wrapSource.current = event.currentTarget.checked;
+                setWrap(wrapSource.current);
+              }}
+            />
+            {messages.sourceWrapAction}
+          </label>
+        )}
+        {text && (
+          <button
+            class="quiet"
+            aria-label={
+              selectable
+                ? messages.showHighlightedSource
+                : messages.selectAndCopy
+            }
+            title={
+              selectable
+                ? messages.showHighlightedSource
+                : messages.selectAndCopy
+            }
+            onClick={switchSelection}
+          >
+            <AtlasIcon name="copy" />{" "}
+            {selectable ? messages.sourceCodeAction : messages.sourceCopyAction}
+          </button>
+        )}
+      </div>
+      {busy && <p role="status">{messages.checkingSource}</p>}
+      {problem && <ProblemNotice problem={problem} />}
+      {attachment && text && (
+        <>
+          {evidence?.anchor_error && (
+            <p class="problem" role="status">
+              {evidence.anchor_error}
+            </p>
+          )}
+          <form
+            class="source-find"
+            onSubmit={(event) => {
+              event.preventDefault();
+              find(false);
+            }}
+          >
+            <input
+              type="search"
+              aria-label={messages.findInSource}
+              placeholder={messages.findInSource}
+              value={query}
+              onInput={(event) => {
+                setQuery(event.currentTarget.value);
+                setHit(undefined);
+                setSearched(false);
+              }}
+            />
+            <button
+              type="button"
+              class="quiet"
+              aria-label={messages.previousMatch}
+              title={messages.previousMatch}
+              disabled={!query || busy}
+              onClick={() => find(true)}
+            >
+              {messages.previousMatchAction}
+            </button>
+            <button
+              class="quiet"
+              aria-label={messages.nextMatch}
+              title={messages.nextMatch}
+              disabled={!query || busy}
+            >
+              {messages.nextMatchAction}
+            </button>
+            {searched && (
+              <output>
+                {hit === undefined
+                  ? messages.noMatches
+                  : messages.matchLine(text.lineAt(hit) + 1)}
+              </output>
+            )}
+          </form>
+          {copyMessage && <p role="status">{copyMessage}</p>}
+          {selectable ? (
+            <textarea
+              ref={textArea}
+              class="source-copy"
+              aria-label={messages.fullSource}
+              value={text.text}
+              wrap="off"
+              readOnly
+              onCopy={(event) => {
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                if (selectionStart === selectionEnd || !event.clipboardData)
+                  return;
+                event.clipboardData.setData(
+                  "text/plain",
+                  text.copiedSelection(selectionStart, selectionEnd),
+                );
+                event.preventDefault();
+              }}
+            />
+          ) : (
+            <SourceCode
+              source={text}
+              revision={attachment.revision}
+              send={send}
+              anchor={evidence?.anchor}
+              kind={focus?.kind}
+              match={hit === undefined ? undefined : [hit, query.length]}
+              jump={jump}
+              wrap={wrap}
+            />
+          )}
+          <details class="source-metadata">
+            <summary>{messages.sourceDetails}</summary>
+            {evidence && <Coverage coverage={evidence.coverage} />}
+            {text.starts.length > 0 && (
+              <form
+                class="point-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setJump({ line: line - 1 });
+                  void read({
+                    focus,
+                    inspect: { line: line - 1, utf16: column - 1 },
+                  });
+                }}
+              >
+                <label>
+                  {messages.sourceLine}
+                  <input
+                    type="number"
+                    value={line}
+                    min={1}
+                    max={text.starts.length}
+                    required
+                    onInput={(event) =>
+                      setLine(event.currentTarget.valueAsNumber)
+                    }
+                  />
+                </label>
+                <label>
+                  <span title={messages.sourceColumnUnit}>
+                    {messages.sourceColumn}
+                  </span>
+                  <input
+                    type="number"
+                    value={column}
+                    min={1}
+                    required
+                    onInput={(event) =>
+                      setColumn(event.currentTarget.valueAsNumber)
+                    }
+                  />
+                </label>
+                <button class="quiet" type="submit" disabled={busy}>
+                  {messages.findDefinitionAtPosition}
+                </button>
+              </form>
+            )}
+            {!!evidence?.matches.length && (
+              <ul class="rows">
+                {evidence.matches.map((row, index) => (
+                  <li key={index}>
+                    <div>
+                      <button
+                        id={"source-match-" + index}
+                        class="text-button"
+                        onClick={() => {
+                          if (row.route) onEntity(row.route);
+                        }}
+                      >
+                        {row.label}
+                      </button>
+                      <span class="row-detail">{row.detail}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        </>
+      )}
+    </section>
+  );
+}

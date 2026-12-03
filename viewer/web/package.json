@@ -1,0 +1,27 @@
+{
+  "name": "gosanja-web-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "build": "vite build && node scripts/check-licenses.mjs --notices",
+    "check": "prettier --check . && tsc --noEmit && node --test test/input.test.ts",
+    "test:browser": "playwright test --config test/playwright.config.ts"
+  },
+  "dependencies": {
+    "@lezer/go": "1.0.1",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/javascript": "1.5.7",
+    "@lezer/rust": "1.0.3",
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

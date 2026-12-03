@@ -3,6 +3,7 @@
 
 mod coverage;
 pub mod diff;
+mod files;
 mod index;
 mod load;
 mod query;
@@ -11,6 +12,7 @@ mod source;
 pub mod structure;
 
 pub use coverage::{Coverage, CoverageIssue, CoverageStatus, LayerEvidence};
+pub use files::{StructureCounts, TestVisibility};
 pub use index::SnapshotModel;
 pub use load::{Limits, LoadError, LoadErrorKind, SnapshotBuilder, Table};
 pub use query::{
@@ -20,5 +22,5 @@ pub use query::{
 };
 pub use source::{
     CallAnchor, CallObservation, Column, PointMatch, Position, PositionError, SourceCandidate,
-    SourceError, SourceLayer, SourceRange, SourceSpan, SourceView,
+    SourceError, SourceLayer, SourceRange, SourceSpan, SourceView, VerifiedSource,
 };

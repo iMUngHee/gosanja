@@ -2,6 +2,13 @@
 set -eu
 cd "$(dirname "$0")"
 
+case ${1:-} in
+    "") browser=false ;;
+    --browser) browser=true ;;
+    *) echo "usage: viewer/check.sh [--browser]" >&2; exit 1 ;;
+esac
+[ "$#" -le 1 ] || { echo "usage: viewer/check.sh [--browser]" >&2; exit 1; }
+
 wasm_target=wasm32-unknown-unknown
 wasm_libdir=$(rustc --print target-libdir --target "$wasm_target")
 set -- "$wasm_libdir"/libstd-*.rlib
@@ -9,21 +16,77 @@ if [ ! -f "$1" ]; then
     echo "viewer/check.sh: install the pinned toolchain's WASM standard library with 'rustup target add $wasm_target'" >&2
     exit 1
 fi
-if ! command -v node >/dev/null 2>&1; then
-    echo "viewer/check.sh: Node is required to run the WASM smoke test" >&2
+if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "viewer/check.sh: Node 22.23.4 or later and npm are required for the web viewer" >&2
     exit 1
 fi
-native_target=$(rustc -vV | sed -n 's/^host: //p')
-echo "viewer: native and WASM checks"
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace --all-targets
-cargo test --locked --workspace --doc
-cargo deny --locked --target "$native_target" check
-cargo deny --locked --target "$wasm_target" check
-if ! wasm_artifact=$(cargo build --locked --workspace --example wasm_smoke \
-    --target "$wasm_target" --message-format=json-render-diagnostics); then
-    printf '%s\n' "$wasm_artifact" >&2
+bindgen_version=0.2.130
+bindgen_actual=$(wasm-bindgen --version 2>/dev/null) || bindgen_actual=missing
+if [ "$bindgen_actual" != "wasm-bindgen $bindgen_version" ]; then
+    echo "viewer/check.sh: expected wasm-bindgen $bindgen_version, found $bindgen_actual" >&2
+    echo "viewer/check.sh: install wasm-bindgen-cli $bindgen_version with 'cargo install --locked wasm-bindgen-cli --version $bindgen_version' and put it on PATH" >&2
     exit 1
 fi
-printf '%s\n' "$wasm_artifact" | node model/tests/wasm-smoke.mjs
+
+if ! "$browser"; then
+    native_target=$(rustc -vV | sed -n 's/^host: //p')
+    echo "viewer: native and WASM checks"
+    cargo fmt --all -- --check
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo test --locked --workspace --all-targets
+    cargo test --locked --workspace --doc
+    cargo deny --locked --target "$native_target" check
+    cargo deny --locked --target "$wasm_target" check
+    if ! wasm_artifact=$(cargo build --locked -p gosanja-viewer-model --example wasm_smoke \
+        --target "$wasm_target" --message-format=json-render-diagnostics); then
+        printf '%s\n' "$wasm_artifact" >&2
+        exit 1
+    fi
+    printf '%s\n' "$wasm_artifact" | node model/tests/wasm-smoke.mjs
+fi
+
+fixtures=$(cd ../fixtures && pwd)
+manifest=$(pwd)/Cargo.toml
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/gosanja-web.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+web="$scratch/project/viewer/web"
+mkdir -p "$scratch/npm-home" "$web" "$scratch/project/docs/assets"
+cp -R web/src web/test web/scripts web/index.html web/package.json web/package-lock.json \
+    web/tsconfig.json web/vite.config.ts web/.prettierignore "$web/"
+cp -R ../docs/assets/icons "$scratch/project/docs/assets/"
+
+npm_cache=$(npm config get cache)
+node_bin=$(dirname "$(node -p 'process.execPath')")
+browser_cache=${PLAYWRIGHT_BROWSERS_PATH:-"${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"}
+web_run() {
+    env -i PATH="$node_bin:$PATH" HOME="$scratch/npm-home" TMPDIR="$scratch" \
+        npm_config_cache="$npm_cache" PLAYWRIGHT_BROWSERS_PATH="$browser_cache" \
+        GOSANJA_FIXTURES="$fixtures" GOSANJA_CAPTURE_DIR="${GOSANJA_CAPTURE_DIR:-}" \
+        GOSANJA_VIEWER_MANIFEST="$manifest" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+        RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" "$@"
+}
+
+echo "viewer: generate browser bindings"
+cargo build --offline --locked --release --target "$wasm_target" -p gosanja-viewer-web \
+    --message-format=json-render-diagnostics > "$scratch/build.jsonl"
+artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl")
+wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_web "$artifact"
+node web-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_web.js" "$fixtures/rust-basic/expected"
+
+cd "$web"
+if ! web_run npm ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then
+    echo "viewer/check.sh: offline web install failed; use Node 22.23.4 or later and run 'npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund' to prepare npm's cache" >&2
+    exit 1
+fi
+if "$browser"; then
+    web_run npm run build
+    if ! web_run node --input-type=module -e 'import { existsSync } from "node:fs"; import { chromium } from "playwright"; process.exitCode = existsSync(chromium.executablePath()) ? 0 : 1'; then
+        echo "viewer/check.sh: install the locked Chromium with 'npm --prefix viewer/web exec -- playwright install chromium'" >&2
+        exit 1
+    fi
+    web_run npm run test:browser
+else
+    web_run npm run check
+    web_run npm run build
+fi

@@ -138,6 +138,12 @@ grouping and test rules to the graph, then applies its own comparison and edge p
 The graph runs with the same inputs on either target, without host imports. The repository
 gate runs the viewer's own checks against the producer and schema in the same checkout.
 
+The static browser app keeps snapshot intake and queries in a dedicated worker.
+The separate `viewer/web-wasm` crate owns the generated TypeScript boundary.
+It calls the same model APIs as native consumers. The main thread renders pages
+and owns interaction state. The worker validates inputs through the model and
+releases the active model on replacement or cancellation.
+
 ## What is deliberately not here
 
 - No query interface in the engine and no storage engine. A snapshot is files.

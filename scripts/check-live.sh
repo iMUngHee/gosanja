@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live ts-fixtures ts-live"
+all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live ts-fixtures ts-live viewer-browser"
 
 usage() {
     cat <<USAGE
@@ -36,6 +36,13 @@ case ${1:-} in
         git ls-files --others --exclude-standard) || die "could not list changed paths"
     skip_reason="no matching paths changed since $2"
     while IFS= read -r path; do
+        case $path in
+        viewer/web/* | viewer/web-wasm/* | viewer/model/* | \
+            viewer/Cargo.* | viewer/check.sh | viewer/deny.toml | docs/assets/icons/* | \
+            fixtures/rust-basic/* | fixtures/go-basic/* | fixtures/go-flow/* | fixtures/ts-basic/*)
+            sections="$sections viewer-browser"
+            ;;
+        esac
         case $path in
         crates/* | spec/* | Cargo.toml | Cargo.lock | rust-toolchain.toml)
             sections=$all_sections
@@ -270,4 +277,9 @@ if selected ts-live; then
     echo "== ts-live"
     env -i PATH="$PATH" TMPDIR="$fresh" GOSANJA_BIN="$bin" GOSANJA_TS_PACKAGE="$ts_package" \
         node --test --test-reporter=spec adapters/typescript/test/write-isolation.live.ts
+fi
+
+if selected viewer-browser; then
+    echo "== viewer-browser"
+    viewer/check.sh --browser
 fi

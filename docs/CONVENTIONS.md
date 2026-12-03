@@ -122,6 +122,12 @@ It runs the format check, clippy with `-D warnings`, the tests, the doctests and
 It then runs `viewer/check.sh` in the separate viewer workspace, including the native
 and WASM dependency checks and a WASM fixture run in Node. Install the pinned toolchain's
 WASM standard library once with `rustup target add wasm32-unknown-unknown`.
+The browser binding requires `wasm-bindgen-cli` 0.2.130 on PATH, installed with
+`cargo install --locked wasm-bindgen-cli --version 0.2.130`, and Node 22.23.4 or
+later with npm. Prime the web lock with
+`npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund`.
+The gate generates the bindings, installs the lock offline, checks the browser
+types and licenses, and builds the static bundle in scratch.
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
 directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
@@ -158,6 +164,9 @@ The sections run in order. Every skipped section is printed with its reason.
 - `ts-live` indexes a relocated read-only copy of `ts-flow` and compares the snapshot with
   the checked-in one. It needs `inotifywait` to observe writes in the copy and the caller's
   HOME. The gate also runs the pinned TypeScript indexer and checks the resulting snapshots.
+- `viewer-browser` serves the built application and fixture snapshots over loopback and
+  runs browser tests against the pinned Chromium. Install it with
+  `npm --prefix viewer/web exec -- playwright install chromium` after priming the web lock.
 
 Both Go sections need the Go version named in [fixtures/README.md](../fixtures/README.md).
 Both TypeScript sections need Node 22.23.4 or later, npm, and the packages from the adapter's
@@ -167,12 +176,14 @@ The fixture sections and `ts-live` share one build of the engine and the adapter
 
 `--changed <base>` considers commits, staged and unstaged changes, and non-ignored untracked
 files. Workspace crate, specification and Cargo toolchain changes select every section.
-Changes to the TypeScript adapter or `ts-flow` select both TypeScript sections. Changes to
-`ts-basic` select `ts-fixtures`.
+Changes to the TypeScript adapter or `ts-flow` select both TypeScript sections. Changes
+to `ts-basic` select `ts-fixtures`. Changes to `rust-basic`, `go-basic`, `go-flow` or `ts-basic`
+also select `viewer-browser`.
 Changes to `fixtures/regenerate.sh` or `fixtures/README.md` select the fixture checks.
 | Other changed paths | Live sections |
 | --- | --- |
-| `viewer/*` | None. The repository gate runs `viewer/check.sh`. |
+| `viewer/web/*`, `viewer/web-wasm/*`, `viewer/model/*`, `viewer/Cargo.*`, `viewer/check.sh`, `viewer/deny.toml`, `docs/assets/icons/*` | `viewer-browser` |
+| Other `viewer/*` | None. The repository gate runs `viewer/check.sh`. |
 | Documentation under `docs/`, the root README, contributing guide and changelog, agent guidance, `scripts/check.sh`, and `scripts/self-check.sh` | None |
 | Paths without a mapping | All |
 

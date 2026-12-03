@@ -1,0 +1,271 @@
+import type { Admission, Problem } from "../bindings/gosanja_web.js";
+import { messages } from "./messages.ts";
+
+export type LocalFile = { path: string; file: File };
+export type Input = { files: LocalFile[] } | { base: string };
+
+export function localFiles(files: Iterable<File>): LocalFile[] {
+  return Array.from(files, (file) => ({
+    path: file.webkitRelativePath || file.name,
+    file,
+  }));
+}
+
+export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
+  const byName = new Map<string, File>();
+  let root: string | undefined;
+  for (const { path, file } of files) {
+    const parts = path.split("/");
+    const name = parts.pop()!;
+    const directory = parts.join("/");
+    if (
+      parts.length > 1 ||
+      parts.some((part) => !part || part === "." || part === "..") ||
+      (root !== undefined && root !== directory)
+    ) {
+      throw {
+        kind: "mixed-root",
+        message: messages.oneBundle,
+        file: name,
+      } satisfies Problem;
+    }
+    root = directory;
+    if (!expected.includes(name)) continue;
+    if (byName.has(name)) {
+      throw {
+        kind: "duplicate-file",
+        message: messages.duplicateFile,
+        file: name,
+      } satisfies Problem;
+    }
+    byName.set(name, file);
+  }
+  for (const file of expected) {
+    if (!byName.has(file)) {
+      throw {
+        kind: "missing-file",
+        message: messages.missingFile,
+        file,
+      } satisfies Problem;
+    }
+  }
+  return byName;
+}
+
+export async function droppedFiles(
+  transfer: DataTransfer,
+): Promise<LocalFile[]> {
+  const entries = Array.from(transfer.items, (item) =>
+    item.webkitGetAsEntry?.(),
+  ).filter((entry) => entry != null);
+  if (!entries.some((entry) => entry.isDirectory))
+    return localFiles(transfer.files);
+  if (entries.length !== 1) {
+    throw {
+      kind: "mixed-root",
+      message: messages.dropOneFolder,
+    } satisfies Problem;
+  }
+  const directory = entries[0] as FileSystemDirectoryEntry;
+  const reader = directory.createReader();
+  const result: LocalFile[] = [];
+  for (;;) {
+    const batch = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+      reader.readEntries(resolve, reject),
+    );
+    if (batch.length === 0) return result;
+    for (const entry of batch) {
+      if (!entry.isFile) {
+        throw {
+          kind: "nested-folder",
+          message: messages.directFolder,
+          file: entry.name,
+        } satisfies Problem;
+      }
+      const file = await new Promise<File>((resolve, reject) =>
+        (entry as FileSystemFileEntry).file(resolve, reject),
+      );
+      result.push({ path: directory.name + "/" + file.name, file });
+    }
+  }
+}
+
+export function baseUrl(value: string, origin: string): URL {
+  const problem: Problem = {
+    kind: "url",
+    message: messages.invalidUrl,
+  };
+  if (!value.trim()) throw problem;
+  let url: URL;
+  try {
+    url = new URL(value, origin);
+  } catch {
+    throw problem;
+  }
+  const localHttp =
+    url.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    !(url.protocol === "https:" || localHttp) ||
+    url.username ||
+    url.password ||
+    url.href.includes("#")
+  )
+    throw problem;
+  if (url.href.includes("?")) {
+    throw {
+      kind: "url-query",
+      message: messages.urlQuery,
+    } satisfies Problem;
+  }
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
+  return url;
+}
+
+export function beyondLimit(
+  file: string,
+  name: string,
+  maximum: number,
+  observed: number,
+  atLeast = false,
+): Problem {
+  return {
+    kind: "limit",
+    message: messages.fixedLimits,
+    file,
+    limit: {
+      name,
+      maximum: String(maximum),
+      observed: String(observed),
+      excess: String(observed - maximum),
+      at_least: atLeast,
+    },
+  };
+}
+
+export async function readSnapshot(
+  input: Input,
+  limits: Admission,
+  ingest: (name: string, bytes: Uint8Array) => void,
+  progress: (name: string, index: number, count: number, size: number) => void,
+) {
+  const byName =
+    "files" in input ? bundleFiles(input.files, limits.files) : undefined;
+  let total = 0;
+  for (const [index, name] of limits.files.entries()) {
+    progress(name, index, limits.files.length, total);
+    const enforce = (length: number, atLeast = false) => {
+      if (length > limits.table_bytes)
+        throw beyondLimit(
+          name,
+          "table bytes",
+          limits.table_bytes,
+          length,
+          atLeast,
+        );
+      if (total + length > limits.snapshot_bytes)
+        throw beyondLimit(
+          name,
+          "snapshot bytes",
+          limits.snapshot_bytes,
+          total + length,
+          atLeast,
+        );
+    };
+    const local = byName?.get(name);
+    let bytes: Uint8Array;
+    if (local) {
+      enforce(local.size);
+      bytes = new Uint8Array(await local.arrayBuffer());
+    } else if ("base" in input) {
+      bytes = await fetchTable(new URL(name, input.base), name, enforce);
+    } else {
+      throw {
+        kind: "missing-file",
+        message: messages.missingFile,
+        file: name,
+      } satisfies Problem;
+    }
+    ingest(name, bytes);
+    total += bytes.byteLength;
+  }
+  return total;
+}
+
+async function fetchTable(
+  url: URL,
+  file: string,
+  enforce: (length: number, atLeast?: boolean) => void,
+) {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  } catch {
+    throw {
+      kind: "network",
+      message: messages.unreadableResponse,
+      file,
+    } satisfies Problem;
+  }
+  if (!response.ok) {
+    throw {
+      kind: "http",
+      message: messages.hostStatus(response.status),
+      file,
+    } satisfies Problem;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array();
+  let length = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        throw {
+          kind: "network",
+          message: messages.incompleteTable,
+          file,
+        } satisfies Problem;
+      }
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      enforce(length, true);
+      chunks.push(chunk.value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (chunks.length === 1) return chunks[0];
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export function problemFrom(error: unknown, fallback: string): Problem {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "kind" in error &&
+    typeof error.kind === "string" &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error as Problem;
+  }
+  return { kind: "unexpected", message: fallback };
+}
+
+export function directoryPicker(input: HTMLInputElement | null) {
+  input?.setAttribute("webkitdirectory", "");
+}

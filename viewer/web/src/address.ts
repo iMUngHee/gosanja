@@ -1,0 +1,193 @@
+import type { Location, Route } from "../bindings/gosanja_web.js";
+
+export const themes = ["Tokyo Night", "Catppuccin", "Dracula"] as const;
+export type Theme = (typeof themes)[number];
+
+export type Navigation = {
+  section: "Overview" | "Structure" | "Confidence";
+  directory: string;
+  route: Route;
+  offset: number;
+  focus?: Location;
+  relationship?: string;
+  site?: {
+    route: Extract<Route, { kind: "sites" | "related-sites" }>;
+    offset: number;
+    total: number;
+  };
+  hideTests?: boolean;
+  target?: { id: string; label: string };
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function natural(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function routeFrom(value: unknown): Route | undefined {
+  const data = record(value);
+  const { kind, key: rawKey } = data;
+  const key = typeof rawKey === "string" ? rawKey : undefined;
+  switch (kind) {
+    case "overview":
+    case "targets":
+    case "externals":
+    case "flat-files":
+      return { kind };
+    case "files":
+      return typeof data.directory === "string"
+        ? { kind, directory: data.directory }
+        : undefined;
+    case "file":
+      return typeof data.path === "string"
+        ? { kind, path: data.path }
+        : undefined;
+    case "entity":
+    case "declarations":
+    case "collision":
+      return key === undefined ? undefined : { kind, key };
+    case "entities":
+      return {
+        kind,
+        parent: typeof data.parent === "string" ? data.parent : undefined,
+      };
+    case "search":
+      return typeof data.text === "string"
+        ? { kind, text: data.text }
+        : undefined;
+    case "gaps":
+      return {
+        kind,
+        file: typeof data.file === "string" ? data.file : undefined,
+        entity: typeof data.entity === "string" ? data.entity : undefined,
+      };
+    case "relationships":
+    case "related-sites":
+      return key === undefined || typeof data.incoming !== "boolean"
+        ? undefined
+        : { kind, key, incoming: data.incoming };
+    case "sites": {
+      const id = natural(data.id);
+      return id === undefined ? undefined : { kind, id };
+    }
+    case "outline": {
+      if (key === undefined || !Array.isArray(data.path)) return undefined;
+      const path = data.path.map(natural);
+      return path.every((index) => index !== undefined)
+        ? { kind, key, path }
+        : undefined;
+    }
+    case "external": {
+      const { manager, name, version } = record(data.package);
+      return typeof manager === "string" &&
+        typeof name === "string" &&
+        typeof version === "string"
+        ? { kind, package: { manager, name, version } }
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+function readLocation(value: unknown): Location | undefined {
+  const { file, line, column, end, kind } = record(value);
+  const row = natural(line);
+  if (typeof file !== "string" || row === undefined) return undefined;
+  const endLine = Array.isArray(end) ? natural(end[0]) : undefined;
+  const endColumn = Array.isArray(end) ? natural(end[1]) : undefined;
+  return {
+    file,
+    line: row,
+    column: natural(column),
+    end:
+      endLine !== undefined && endColumn !== undefined
+        ? [endLine, endColumn]
+        : undefined,
+    kind:
+      kind === "definition" || kind === "reference" || kind === "gap"
+        ? kind
+        : undefined,
+  };
+}
+
+export function readAddress() {
+  const search = new URLSearchParams(location.search);
+  const theme =
+    themes.find((name) => name === search.get("theme")) ?? themes[0];
+  let navigation: Navigation | undefined;
+  const saved = search.get("view");
+  if (saved && saved.length < 8192) {
+    try {
+      const data = record(JSON.parse(saved));
+      const route = routeFrom(data.route);
+      const section = data.section;
+      if (
+        route &&
+        (section === "Overview" ||
+          section === "Structure" ||
+          section === "Confidence")
+      ) {
+        const site = record(data.site);
+        const siteRoute = routeFrom(site.route);
+        const offset = natural(site.offset);
+        const total = natural(site.total);
+        const target = record(data.target);
+        navigation = {
+          route,
+          section,
+          directory: typeof data.directory === "string" ? data.directory : "",
+          offset: natural(data.offset) ?? 0,
+          focus: readLocation(data.focus),
+          relationship:
+            typeof data.relationship === "string"
+              ? data.relationship
+              : undefined,
+          site:
+            siteRoute &&
+            (siteRoute.kind === "sites" ||
+              siteRoute.kind === "related-sites") &&
+            offset !== undefined &&
+            total !== undefined &&
+            offset < total
+              ? { route: siteRoute, offset, total }
+              : undefined,
+          hideTests: data.hideTests === true,
+          target:
+            typeof target.id === "string" && typeof target.label === "string"
+              ? { id: target.id, label: target.label }
+              : undefined,
+        };
+      }
+    } catch {
+      // A malformed bookmark opens the snapshot at its overview.
+    }
+  }
+  return { theme, navigation, snapshot: search.get("snapshot") ?? undefined };
+}
+
+export function writeAddress(
+  theme: Theme,
+  snapshot?: string,
+  navigation?: Navigation,
+  mode: "push" | "replace" = "replace",
+) {
+  const url = new URL(location.href);
+  if (theme === themes[0]) url.searchParams.delete("theme");
+  else url.searchParams.set("theme", theme);
+  if (snapshot) url.searchParams.set("snapshot", snapshot);
+  else url.searchParams.delete("snapshot");
+  if (navigation) url.searchParams.set("view", JSON.stringify(navigation));
+  else url.searchParams.delete("view");
+  if (url.href !== location.href) {
+    if (mode === "push") history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
+  }
+}

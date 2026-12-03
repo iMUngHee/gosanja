@@ -1,4 +1,73 @@
-# Gosanja viewer model
+# Gosanja viewer
+
+The web viewer opens one snapshot as a static app. The overview starts with the
+project's file tree and recorded counts at each path. Open a file to reach its
+definitions, then follow relationships or inspect gaps. Browse targets, layers and
+external package uses separately. Attach the original file to inspect code
+with an index anchor. Source is displayed only after the model verifies its size
+and SHA-256. The worker keeps the open snapshot and attached bytes in memory.
+
+The center source pane scrolls continuously through the verified file. Use
+**Find in source** to search the whole file or **Select and copy source** to
+select across the rendered rows. The read-only selection field initially selects
+the recorded body or the current search match when available. Syntax colors for
+Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
+
+Press **Ctrl+K** or **Command+K** to focus definition search. Opening a source
+location selects its file in the tree. In relationship evidence, **Previous
+site** and **Next site** step through the recorded locations. Desktop source
+starts with wrapping off. Enable **Wrap lines** to keep continuations aligned
+with the line's indentation.
+
+The browser address carries the current view and theme. A same-origin snapshot
+reopens from the saved URL. For a snapshot on another origin, the viewer fills
+the URL field and waits for you to open it. For a local snapshot, choose the same
+files again to resume the saved selection. The snapshot switcher retains opened
+inputs in memory for the current tab.
+
+## Build and host the web viewer
+
+From the repository root, after installing the prerequisites below, build the
+binding and app with the default Cargo target directory.
+
+```sh
+cargo build --manifest-path viewer/Cargo.toml --locked --release \
+  --target wasm32-unknown-unknown -p gosanja-viewer-web
+wasm-bindgen --target web --out-dir viewer/web/bindings --out-name gosanja_web \
+  viewer/target/wasm32-unknown-unknown/release/gosanja_viewer_web.wasm
+npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
+npm --prefix viewer/web run build
+```
+
+Serve the entire `viewer/web/dist/` directory over HTTP(S), keeping its relative
+asset paths and third-party notices. Serve JavaScript as `text/javascript` and
+the WASM asset as `application/wasm`. The app can live under a URL prefix.
+
+If the host sets a Content Security Policy, the app response must permit its
+same-origin worker with `worker-src 'self'`. The policy on the worker script
+response must permit WebAssembly compilation with
+`script-src 'self' 'wasm-unsafe-eval'`. Allow the app origin and any approved
+snapshot origins in the worker's `connect-src` allowlist. For a host that applies the same
+header to both responses, one example is
+
+```http
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://snapshots.example; base-uri 'none'
+```
+
+Drop the folder containing `manifest.json` and the seven JSONL tables, use the
+folder or file chooser, or enter the bundle's base URL. Every filename must be
+readable at that URL, including empty tables. A different origin must allow the
+app's origin in its CORS response. A signed S3 object URL authorizes one object.
+Download the eight files individually and open them locally, or serve the bundle
+from a readable base URL.
+
+The browser uses the model's default limits: 256 MiB per snapshot, 128 MiB per
+table, 8 MiB per JSONL record, 2,000,000 records and 32 MiB per source file. Limits
+apply to decoded bytes. When intake stops early, the reported overage is a lower
+bound. The limits are fixed in the viewer. Index a narrower scope or open a
+smaller input if a bundle exceeds them.
+
+## Rust model
 
 `gosanja-viewer-model` loads a snapshot and provides read-only queries in native Rust
 and WebAssembly. It consumes only bytes supplied by the caller. Snapshot discovery,
@@ -70,16 +139,37 @@ The model never opens files or invokes Git.
 ## Verification
 
 The root gate runs `viewer/check.sh`. It also runs on its own from any directory.
-Install the WASM target for the toolchain pinned by the repository and make Node
-and `cargo-deny` available.
+Install Node 22.23.4 or later with npm, `cargo-deny`, and the WASM target for the
+pinned Rust toolchain. Put the matching `wasm-bindgen-cli` on PATH and prime the
+npm cache once before running the offline web build.
 
 The viewer checks its production dependencies for both targets. The repository's
 root policy also covers the core validator used by viewer tests.
 
 ```sh
 rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
 viewer/check.sh
 ```
+
+The browser check needs the Chromium build pinned by the npm lock and its OS
+libraries. Install it once, then run the live section from the repository root.
+
+```sh
+npm --prefix viewer/web exec -- playwright install chromium
+scripts/check-live.sh viewer-browser
+```
+
+The browser runner chooses two free loopback ports. Set
+`GOSANJA_CAPTURE_DIR` to an existing directory when you want test screenshots.
+Set both `GOSANJA_APP_PORT` and `GOSANJA_FIXTURE_PORT` to override the ports.
+The standalone fixture server accepts `GOSANJA_BENCHMARK` as the directory
+for a snapshot served under `/snap/benchmark/`.
+
+The npm license check reviews optional platform packages as well as the runtime
+tree. The MPL-2.0 Lightning CSS packages belong to the build toolchain. The
+static output collects the runtime npm and linked Rust license notices.
 
 For a native measurement, supply a directory holding a validated snapshot to the
 release example. To measure peak RSS on Linux, run the built binary as a fresh

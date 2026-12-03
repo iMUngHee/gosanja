@@ -498,3 +498,30 @@ fn trust_failures_do_not_offer_a_source_view() {
         SourceError::InvalidUtf8
     );
 }
+
+#[test]
+fn owned_verified_source_preserves_coordinates_and_checks_the_next_model() {
+    let bytes = "alpha🦀x\r\nz\n".as_bytes();
+    let snapshot = model(bytes);
+    let saved = snapshot
+        .verify_source("unicode.rs".into(), bytes.to_vec())
+        .unwrap();
+    let borrowed = snapshot.source("unicode.rs", bytes).unwrap();
+    for model in [&snapshot, &model(bytes)] {
+        let reusable = model.verified_source(&saved).unwrap();
+        assert_eq!(reusable.text().as_bytes(), bytes);
+        assert_eq!(
+            reusable.position(0, Column::Utf8(9)),
+            borrowed.position(0, Column::Utf8(9))
+        );
+        assert_eq!(
+            reusable.position(2, Column::Utf8(0)),
+            borrowed.position(2, Column::Utf8(0))
+        );
+    }
+    let different = model("alpha🦀y\r\nz\n".as_bytes());
+    assert_eq!(
+        different.verified_source(&saved).unwrap_err(),
+        SourceError::DigestMismatch
+    );
+}

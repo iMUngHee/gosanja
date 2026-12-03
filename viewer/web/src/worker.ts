@@ -1,0 +1,166 @@
+import init, { admission, Session } from "../bindings/gosanja_web.js";
+import type {
+  Problem,
+  Request,
+  SourceRequest,
+  SourceEvidence,
+  View,
+} from "../bindings/gosanja_web.js";
+import { beyondLimit, problemFrom, readSnapshot } from "./input.js";
+import type { Input } from "./input.js";
+import { SourceSyntax } from "./source-syntax.js";
+import type { Tokens } from "./source-syntax.js";
+import { messages } from "./messages.js";
+
+export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
+
+export type Command = { id: number } & (
+  | { kind: "open"; input: Input }
+  | { kind: "query"; query: Request }
+  | { kind: "attach"; path: string; file: File; source: SourceRequest }
+  | { kind: "source"; source: SourceRequest }
+  | { kind: "syntax"; revision: number; start: number; lines: number }
+  | { kind: "detach" }
+);
+
+export type Reply = { id: number } & (
+  | {
+      kind: "progress";
+      file: string;
+      index: number;
+      count: number;
+      bytes: number;
+    }
+  | { kind: "loaded"; view: View; bytes: number; linear_bytes: number }
+  | { kind: "result"; view: View }
+  | {
+      kind: "source";
+      evidence: SourceEvidence;
+      attachment?: { revision: number; text: string };
+    }
+  | { kind: "syntax"; tokens: Tokens }
+  | { kind: "detached" }
+  | { kind: "error"; problem: Problem }
+);
+
+let session: Session | undefined;
+let syntax: { revision: number; source: SourceSyntax } | undefined;
+let queue = Promise.resolve();
+self.addEventListener("message", ({ data }: MessageEvent<Command>) => {
+  queue = queue.then(() => dispatch(data));
+});
+
+function cancelSyntax() {
+  syntax?.source.cancel();
+  syntax = undefined;
+}
+
+async function dispatch(command: Command) {
+  const send = (message: Payload<Reply>) =>
+    self.postMessage({ ...message, id: command.id });
+  try {
+    if (command.kind === "open") {
+      cancelSyntax();
+      const instance = await init();
+      const candidate = new Session();
+      try {
+        const bytes = await readSnapshot(
+          command.input,
+          admission(),
+          (name, content) => {
+            if (name === "manifest.json") candidate.begin(content);
+            else candidate.read_table(name, content);
+          },
+          (file, index, count, loaded) =>
+            send({ kind: "progress", file, index, count, bytes: loaded }),
+        );
+        candidate.finish();
+        const view = candidate.query({
+          route: { kind: "overview" },
+          offset: 0,
+          target: undefined,
+          hide_tests: false,
+        });
+        session?.free();
+        session = candidate;
+        send({
+          kind: "loaded",
+          view,
+          bytes,
+          linear_bytes: instance.memory.buffer.byteLength,
+        });
+      } catch (error) {
+        candidate.free();
+        throw error;
+      }
+      return;
+    }
+    if (!session)
+      throw {
+        kind: "snapshot",
+        message: messages.snapshotRequired,
+      } satisfies Problem;
+    switch (command.kind) {
+      case "query":
+        send({ kind: "result", view: session.query(command.query) });
+        break;
+      case "attach": {
+        cancelSyntax();
+        const maximum = admission().source_bytes;
+        session.detach_source();
+        if (command.file.size > maximum) {
+          throw beyondLimit(
+            command.path,
+            "source bytes",
+            maximum,
+            command.file.size,
+          );
+        }
+        const bytes = new Uint8Array(await command.file.arrayBuffer());
+        session.attach_source(command.path, bytes);
+        const evidence = session.source_evidence(command.source);
+        const text = new TextDecoder("utf-8", {
+          fatal: true,
+          ignoreBOM: true,
+        }).decode(bytes);
+        syntax = {
+          revision: command.id,
+          source: new SourceSyntax(command.path, text),
+        };
+        send({
+          kind: "source",
+          evidence,
+          attachment: { revision: command.id, text },
+        });
+        break;
+      }
+      case "source":
+        send({
+          kind: "source",
+          evidence: session.source_evidence(command.source),
+        });
+        break;
+      case "syntax":
+        if (syntax?.revision !== command.revision) {
+          send({ kind: "syntax", tokens: [] });
+          break;
+        }
+        // A long parse must not block navigation or a replacement attachment.
+        void syntax.source.window(command.start, command.lines).then(
+          (tokens) => send({ kind: "syntax", tokens }),
+          () => send({ kind: "syntax", tokens: [] }),
+        );
+        break;
+      case "detach":
+        cancelSyntax();
+        session.detach_source();
+        send({ kind: "detached" });
+        break;
+    }
+  } catch (error) {
+    send({
+      kind: "error",
+      problem: problemFrom(error, messages.requestFailed),
+    });
+  }
+}

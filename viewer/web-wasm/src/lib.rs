@@ -1,0 +1,36 @@
+//! Browser bindings for the read-only snapshot model.
+#![forbid(unsafe_code)]
+
+mod dto;
+mod query;
+mod relation_view;
+mod session;
+mod source;
+
+use gosanja_viewer_model::{Limits, Table};
+use tsify::{Ts, Tsify};
+use wasm_bindgen::prelude::*;
+
+use crate::dto::{Admission, Problem};
+
+/// Reports the supported snapshot files and the model's default intake limits.
+///
+/// # Errors
+/// Returns a binding error if the values cannot be encoded for JavaScript.
+#[wasm_bindgen]
+pub fn admission() -> Result<Ts<Admission>, JsValue> {
+    let limits = Limits::default();
+    let files = std::iter::once("manifest.json")
+        .chain(Table::ALL.map(Table::file_name))
+        .collect();
+    Admission {
+        files,
+        snapshot_bytes: limits.snapshot_bytes,
+        table_bytes: limits.table_bytes,
+        record_bytes: limits.record_bytes,
+        records: limits.records,
+        source_bytes: limits.source_bytes,
+    }
+    .into_ts()
+    .map_err(|error| Problem::new("binding", error.to_string()).into())
+}

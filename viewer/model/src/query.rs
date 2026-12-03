@@ -30,6 +30,8 @@ pub struct Page<'a, T> {
     pub items: Vec<T>,
     pub coverage: Coverage<'a>,
     pub next_offset: Option<usize>,
+    /// Number of matching rows before pagination.
+    pub total: usize,
 }
 
 fn page<T>(
@@ -37,7 +39,8 @@ fn page<T>(
     request: PageRequest,
     coverage: Coverage<'_>,
 ) -> Result<Page<'_, T>, QueryError> {
-    let (range, next_offset) = page_window(items.len(), request)?;
+    let total = items.len();
+    let (range, next_offset) = page_window(total, request)?;
     Ok(Page {
         items: items
             .into_iter()
@@ -46,6 +49,7 @@ fn page<T>(
             .collect(),
         coverage,
         next_offset,
+        total,
     })
 }
 
@@ -165,7 +169,7 @@ pub enum RelationSite<'a> {
 type SitePosition<'a> = (Option<&'a str>, Option<u32>, Option<u32>, Option<[u32; 2]>);
 
 impl RelationSite<'_> {
-    fn position(&self) -> SitePosition<'_> {
+    pub(crate) fn position(&self) -> SitePosition<'_> {
         match self {
             Self::Site { site, .. } => {
                 let [line, col, end_line, end_col] = site.range().0;
@@ -238,6 +242,24 @@ impl SnapshotModel {
         page(items, request, coverage)
     }
 
+    /// Lists source files visible under both the file selection and the test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid page limits and unknown scope or target selectors.
+    pub fn visible_files(
+        &self,
+        selection: FileSelection<'_>,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<Page<'_, &FileRow>, QueryError> {
+        let scopes = self.file_selection_scopes(selection)?;
+        let mut items = self.selected_files(selection, &scopes);
+        items.retain(|row| visibility.includes_position(&row.path, None));
+        let coverage = self.file_coverage(selection, &scopes, None, !items.is_empty());
+        page(items, request, coverage)
+    }
+
     /// Finds the owning scope of an indexed or gap-only file, if a scope contains its path.
     #[must_use]
     pub fn scope_of_file(&self, path: &str) -> Option<FileScope<'_>> {
@@ -266,10 +288,42 @@ impl SnapshotModel {
         selection: FileSelection<'_>,
         request: PageRequest,
     ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
+        self.file_children_matching(directory, selection, |_| true, request)
+    }
+
+    /// Lists immediate paths after applying the shared test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid page limits and unknown scope or target selectors.
+    pub fn visible_file_children<'a>(
+        &'a self,
+        directory: &str,
+        selection: FileSelection<'_>,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
+        self.file_children_matching(
+            directory,
+            selection,
+            |path| visibility.includes_position(path, None),
+            request,
+        )
+    }
+
+    fn file_children_matching<'a>(
+        &'a self,
+        directory: &str,
+        selection: FileSelection<'_>,
+        includes: impl Fn(&str) -> bool,
+        request: PageRequest,
+    ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
         let scopes = self.file_selection_scopes(selection)?;
         let mut children = BTreeMap::new();
         let mut add = |path: &'a str, node: FileNode<'a>| {
-            if let Some(tail) = relative_to(path, directory) {
+            if includes(path)
+                && let Some(tail) = relative_to(path, directory)
+            {
                 if let Some((segment, _)) = tail.split_once('/') {
                     let end = path.len() - tail.len() + segment.len();
                     children
@@ -352,6 +406,36 @@ impl SnapshotModel {
         selection: FileSelection<'_>,
         request: PageRequest,
     ) -> Result<Page<'_, &EntityRow>, QueryError> {
+        self.children_matching(parent, selection, |_| true, request)
+    }
+
+    /// Lists visible children after applying the shared test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown parents, selectors and invalid page limits.
+    pub fn visible_children(
+        &self,
+        parent: Option<&str>,
+        selection: FileSelection<'_>,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<Page<'_, &EntityRow>, QueryError> {
+        self.children_matching(
+            parent,
+            selection,
+            |row| visibility.includes_entity(&row.key),
+            request,
+        )
+    }
+
+    fn children_matching(
+        &self,
+        parent: Option<&str>,
+        selection: FileSelection<'_>,
+        includes: impl Fn(&EntityRow) -> bool,
+        request: PageRequest,
+    ) -> Result<Page<'_, &EntityRow>, QueryError> {
         let scopes = self.file_selection_scopes(selection)?;
         let parent = parent
             .map(|key| self.entity_index(key).ok_or(QueryError::UnknownEntity))
@@ -377,6 +461,7 @@ impl SnapshotModel {
                     || (Some(child) == root && !scopes.is_empty())
             })
             .map(|id| &self.tables.entities[id])
+            .filter(|row| includes(row))
             .collect();
         let layers = if target.is_some() {
             &[Layer::Base, Layer::Build][..]
@@ -507,7 +592,32 @@ impl SnapshotModel {
         needle: &str,
         request: PageRequest,
     ) -> Result<Page<'_, &EntityRow>, QueryError> {
+        self.search_matching(needle, |_| true, request)
+            .map(|(page, _)| page)
+    }
+
+    /// Searches visible entities and returns the count excluded by test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid page limit.
+    pub fn visible_search(
+        &self,
+        needle: &str,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<(Page<'_, &EntityRow>, usize), QueryError> {
+        self.search_matching(needle, |row| visibility.includes_entity(&row.key), request)
+    }
+
+    fn search_matching(
+        &self,
+        needle: &str,
+        includes: impl Fn(&EntityRow) -> bool,
+        request: PageRequest,
+    ) -> Result<(Page<'_, &EntityRow>, usize), QueryError> {
         let mut matches: [Vec<&EntityRow>; 4] = std::array::from_fn(|_| Vec::new());
+        let mut excluded = 0;
         if !needle.is_empty() {
             for &id in &self.order.entities {
                 let row = &self.tables.entities[id];
@@ -522,7 +632,11 @@ impl SnapshotModel {
                 } else {
                     continue;
                 };
-                matches[rank].push(row);
+                if includes(row) {
+                    matches[rank].push(row);
+                } else {
+                    excluded += 1;
+                }
             }
         }
         let items: Vec<_> = matches.into_iter().flatten().collect();
@@ -534,7 +648,7 @@ impl SnapshotModel {
                 ..CoverageSlice::default()
             },
         );
-        page(items, request, coverage)
+        Ok((page(items, request, coverage)?, excluded))
     }
 
     /// Lists incoming or outgoing recorded relationships. Incoming coverage accounts for the selected source scopes.
@@ -591,6 +705,35 @@ impl SnapshotModel {
         id: RelationId,
         request: PageRequest,
     ) -> Result<Page<'_, RelationSite<'_>>, QueryError> {
+        self.relationship_sites_matching(id, |_| true, request)
+            .map(|(page, _)| page)
+    }
+
+    /// Lists visible sites and returns the count excluded by test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown relationship handles and invalid page limits.
+    pub fn visible_relationship_sites(
+        &self,
+        id: RelationId,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<(Page<'_, RelationSite<'_>>, usize), QueryError> {
+        let relation_visible = visibility.includes_relation(id);
+        self.relationship_sites_matching(
+            id,
+            |site| relation_visible && visibility.includes_site(site),
+            request,
+        )
+    }
+
+    fn relationship_sites_matching(
+        &self,
+        id: RelationId,
+        includes: impl Fn(RelationSite<'_>) -> bool,
+        request: PageRequest,
+    ) -> Result<(Page<'_, RelationSite<'_>>, usize), QueryError> {
         let relation = self
             .relations
             .get(id.0)
@@ -614,6 +757,9 @@ impl SnapshotModel {
                     .map(RelationSite::Evidence),
             )
             .collect();
+        let recorded = sites.len();
+        sites.retain(|&site| includes(site));
+        let excluded = recorded - sites.len();
         sites.sort_by(|left, right| left.position().cmp(&right.position()));
         let entity = relation.from as usize;
         let coverage = self.coverage(
@@ -625,7 +771,7 @@ impl SnapshotModel {
                 ..CoverageSlice::default()
             },
         );
-        page(sites, request, coverage)
+        Ok((page(sites, request, coverage)?, excluded))
     }
 
     /// Lists external package identities and their recorded symbol counts.
@@ -671,6 +817,40 @@ impl SnapshotModel {
         scope: Option<&str>,
         request: PageRequest,
     ) -> Result<Page<'_, Relationship<'_>>, QueryError> {
+        self.external_usages_matching(package, kind, scope, |_| true, request)
+            .map(|(page, _)| page)
+    }
+
+    /// Lists visible external usages and returns the count excluded by test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unknown scope and invalid page limits.
+    pub fn visible_external_usages(
+        &self,
+        package: &Package,
+        kind: Option<Rel>,
+        scope: Option<&str>,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<(Page<'_, Relationship<'_>>, usize), QueryError> {
+        self.external_usages_matching(
+            package,
+            kind,
+            scope,
+            |relation| visibility.includes_relation(relation.id),
+            request,
+        )
+    }
+
+    fn external_usages_matching(
+        &self,
+        package: &Package,
+        kind: Option<Rel>,
+        scope: Option<&str>,
+        includes: impl Fn(Relationship<'_>) -> bool,
+        request: PageRequest,
+    ) -> Result<(Page<'_, Relationship<'_>>, usize), QueryError> {
         let scopes = self.selected_scopes(scope)?;
         let rows = self
             .tables
@@ -679,7 +859,10 @@ impl SnapshotModel {
             .enumerate()
             .filter(|(_, row)| row.package == *package)
             .flat_map(|(id, _)| self.inbound_external[id].iter().copied());
-        let items = self.selected_relationships(rows, kind, &scopes);
+        let mut items = self.selected_relationships(rows, kind, &scopes);
+        let recorded = items.len();
+        items.retain(|&relation| includes(relation));
+        let excluded = recorded - items.len();
         let coverage = self.coverage(
             &scopes,
             relation_layers(kind),
@@ -688,7 +871,7 @@ impl SnapshotModel {
                 ..CoverageSlice::default()
             },
         );
-        page(items, request, coverage)
+        Ok((page(items, request, coverage)?, excluded))
     }
 
     /// Lists gaps recorded in the snapshot with optional kind, file, entity or scope filters.
@@ -701,6 +884,30 @@ impl SnapshotModel {
         selection: GapSelection<'_>,
         request: PageRequest,
     ) -> Result<Page<'_, &GapRow>, QueryError> {
+        self.gaps_matching(selection, |_| true, request)
+            .map(|(page, _)| page)
+    }
+
+    /// Lists visible gaps and returns the count excluded by test evidence.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown entity/scope selectors and invalid page limits.
+    pub fn visible_gaps(
+        &self,
+        selection: GapSelection<'_>,
+        visibility: &crate::TestVisibility<'_>,
+        request: PageRequest,
+    ) -> Result<(Page<'_, &GapRow>, usize), QueryError> {
+        self.gaps_matching(selection, |gap| visibility.includes_gap(gap), request)
+    }
+
+    fn gaps_matching(
+        &self,
+        selection: GapSelection<'_>,
+        includes: impl Fn(&GapRow) -> bool,
+        request: PageRequest,
+    ) -> Result<(Page<'_, &GapRow>, usize), QueryError> {
         if selection
             .entity
             .is_some_and(|key| self.entity_index(key).is_none())
@@ -733,11 +940,14 @@ impl SnapshotModel {
                     })
             })
             .collect();
+        let recorded = items.len();
+        items.retain(|gap| includes(gap));
+        let excluded = recorded - items.len();
         items.sort_by(|left, right| {
             (left.gap, &left.file, left.range).cmp(&(right.gap, &right.file, right.range))
         });
         let coverage = self.coverage(&scopes, &[], CoverageSlice::default());
-        page(items, request, coverage)
+        Ok((page(items, request, coverage)?, excluded))
     }
 
     pub(crate) fn breadcrumb(&self, id: usize) -> Vec<&EntityRow> {
