@@ -1,0 +1,19 @@
+[package]
+name = "gosanja-viewer-map-wasm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+gosanja-viewer-map-scene = { path = "../map-scene" }
+js-sys = "0.3.107"
+serde = { version = "1", features = ["derive"] }
+tsify = { version = "=0.5.8", default-features = false, features = ["js"] }
+wasm-bindgen = "=0.2.130"

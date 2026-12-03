@@ -182,7 +182,7 @@ also select `viewer-browser`.
 Changes to `fixtures/regenerate.sh` or `fixtures/README.md` select the fixture checks.
 | Other changed paths | Live sections |
 | --- | --- |
-| `viewer/web/*`, `viewer/web-wasm/*`, `viewer/model/*`, `viewer/Cargo.*`, `viewer/check.sh`, `viewer/deny.toml`, `docs/assets/icons/*` | `viewer-browser` |
+| `viewer/web/*`, `viewer/web-wasm/*`, `viewer/map-scene/*`, `viewer/map-wasm/*`, `viewer/model/*`, `viewer/Cargo.*`, `viewer/check.sh`, `viewer/deny.toml`, `docs/assets/icons/*` | `viewer-browser` |
 | Other `viewer/*` | None. The repository gate runs `viewer/check.sh`. |
 | Documentation under `docs/`, the root README, contributing guide and changelog, agent guidance, `scripts/check.sh`, and `scripts/self-check.sh` | None |
 | Paths without a mapping | All |

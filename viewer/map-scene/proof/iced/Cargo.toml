@@ -1,0 +1,11 @@
+[package]
+name = "gosanja-map-iced-proof"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+gosanja-viewer-map-scene = { path = "../.." }
+iced = { version = "=0.14.0", default-features = false, features = ["canvas", "tiny-skia", "x11", "wayland", "thread-pool"] }

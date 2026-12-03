@@ -282,6 +282,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gosanja-viewer-map-scene"
+version = "0.1.0"
+
+[[package]]
+name = "gosanja-viewer-map-wasm"
+version = "0.1.0"
+dependencies = [
+ "gosanja-viewer-map-scene",
+ "js-sys",
+ "serde",
+ "tsify",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "gosanja-viewer-model"
 version = "0.1.0"
 dependencies = [

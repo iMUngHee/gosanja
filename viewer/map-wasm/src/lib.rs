@@ -1,0 +1,306 @@
+//! Browser bindings for the pure map scene.
+
+use gosanja_viewer_map_scene::{
+    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MAX_SCOPE_CARDS, MapView, NodeInput, Scene,
+    Selection, Theme, scope_requires_groups,
+};
+use js_sys::{Array, Float64Array, JsString, Uint32Array};
+use serde::Deserialize;
+use tsify::{Ts, Tsify};
+use wasm_bindgen::prelude::*;
+
+pub use values::{MapSelection, MapTheme};
+
+mod values {
+    #![allow(
+        clippy::float_cmp,
+        reason = "wasm-bindgen checks numeric enum discriminants in the JavaScript ABI"
+    )]
+
+    use wasm_bindgen::prelude::*;
+
+    #[derive(Debug, Clone, Copy)]
+    #[wasm_bindgen]
+    pub enum MapSelection {
+        None,
+        Card,
+        Edge,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    #[wasm_bindgen]
+    pub enum MapTheme {
+        TokyoNight,
+        Catppuccin,
+        Dracula,
+    }
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct MapInput {
+    revision: u32,
+    nodes: Vec<MapNode>,
+    edges: Vec<MapEdge>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+struct MapNode {
+    id: u32,
+    rank: u32,
+    ordinal: u32,
+    label: String,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+struct MapEdge {
+    id: u32,
+    source: u32,
+    target: u32,
+    label: String,
+}
+
+/// A snapshot of the immutable geometry. Retain these arrays while painting the revision.
+#[derive(Debug)]
+#[wasm_bindgen(getter_with_clone)]
+pub struct PackedScene {
+    #[wasm_bindgen(readonly)]
+    pub revision: u32,
+    /// Consecutive records of node ID, rank and ordinal in draw order.
+    #[wasm_bindgen(readonly)]
+    pub nodes: Uint32Array,
+    /// Consecutive records of x, y, width and height, in node order.
+    #[wasm_bindgen(readonly)]
+    pub cards: Float64Array,
+    #[wasm_bindgen(readonly)]
+    pub node_labels: Array<JsString>,
+    /// Consecutive records of edge ID, source ID, target ID, point offset and point count.
+    #[wasm_bindgen(readonly)]
+    pub edges: Uint32Array,
+    /// Consecutive x and y coordinate pairs, indexed by point offset.
+    #[wasm_bindgen(readonly)]
+    pub points: Float64Array,
+    /// Consecutive x and y pairs, one label position per edge.
+    #[wasm_bindgen(readonly)]
+    pub edge_label_positions: Float64Array,
+    #[wasm_bindgen(readonly)]
+    pub edge_labels: Array<JsString>,
+}
+
+#[derive(Debug)]
+#[wasm_bindgen]
+pub struct MapState {
+    #[wasm_bindgen(readonly)]
+    pub x: f64,
+    #[wasm_bindgen(readonly)]
+    pub y: f64,
+    #[wasm_bindgen(readonly)]
+    pub zoom: f64,
+    #[wasm_bindgen(readonly)]
+    pub selection: MapSelection,
+    /// Used only when a card or edge is selected.
+    #[wasm_bindgen(readonly)]
+    pub id: u32,
+}
+
+/// RGBA bytes for background, edge, card, border, text and selection.
+#[must_use]
+#[wasm_bindgen]
+pub fn palette(theme: MapTheme) -> Vec<u8> {
+    let theme = match theme {
+        MapTheme::TokyoNight => Theme::TokyoNight,
+        MapTheme::Catppuccin => Theme::Catppuccin,
+        MapTheme::Dracula => Theme::Dracula,
+    };
+    let colors = theme.palette();
+    [
+        colors.background,
+        colors.edge,
+        colors.card,
+        colors.border,
+        colors.text,
+        colors.selection,
+    ]
+    .concat()
+}
+
+#[must_use]
+#[wasm_bindgen]
+pub fn label_minimum_zoom() -> f64 {
+    LABEL_MINIMUM_ZOOM
+}
+
+#[must_use]
+#[wasm_bindgen]
+pub fn max_scope_cards() -> usize {
+    MAX_SCOPE_CARDS
+}
+
+#[must_use]
+#[wasm_bindgen]
+pub fn scope_starts_grouped(child_count: usize) -> bool {
+    scope_requires_groups(child_count)
+}
+
+#[derive(Debug)]
+#[wasm_bindgen]
+pub struct MapScene {
+    scene: Scene,
+    view: MapView,
+    unpacked_revision: Option<u32>,
+}
+
+#[wasm_bindgen]
+impl MapScene {
+    /// Builds the scene and assigns the supplied revision token to its geometry.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed input and IDs or ranks that cannot be laid out.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript value"
+    )]
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: Ts<MapInput>) -> Result<Self, JsError> {
+        Self::from_input(&input, Scene::layout)
+    }
+
+    /// Routes a scene in the input's original order for measurement.
+    ///
+    /// # Errors
+    ///
+    /// Rejects malformed input and IDs or ranks that cannot be laid out.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript value"
+    )]
+    pub fn fixed_order(input: Ts<MapInput>) -> Result<Self, JsError> {
+        Self::from_input(&input, Scene::layout_fixed)
+    }
+
+    fn from_input(
+        input: &Ts<MapInput>,
+        layout: fn(Vec<NodeInput>, Vec<EdgeInput>) -> Result<Scene, LayoutError>,
+    ) -> Result<Self, JsError> {
+        let input = input
+            .to_rust()
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        let nodes = input
+            .nodes
+            .into_iter()
+            .map(|node| NodeInput {
+                id: node.id,
+                rank: node.rank,
+                ordinal: node.ordinal,
+                label: node.label,
+            })
+            .collect();
+        let edges = input
+            .edges
+            .into_iter()
+            .map(|edge| EdgeInput {
+                id: edge.id,
+                source: edge.source,
+                target: edge.target,
+                label: edge.label,
+            })
+            .collect();
+        Ok(Self {
+            scene: layout(nodes, edges).map_err(|error| JsError::new(&error.to_string()))?,
+            view: MapView::default(),
+            unpacked_revision: Some(input.revision),
+        })
+    }
+
+    /// Returns the packed geometry once per scene.
+    ///
+    /// # Errors
+    ///
+    /// Returns a JS error if packed point offsets do not fit in 32 bits.
+    pub fn take_packed(&mut self) -> Result<Option<PackedScene>, JsError> {
+        let Some(revision) = self.unpacked_revision else {
+            return Ok(None);
+        };
+        let mut nodes = Vec::new();
+        let mut cards = Vec::new();
+        let node_labels = Array::<JsString>::new_typed();
+        for card in self.scene.cards() {
+            nodes.extend([card.node.id, card.node.rank, card.node.ordinal]);
+            cards.extend([card.origin[0], card.origin[1], card.size[0], card.size[1]]);
+            node_labels.push(&JsString::from(card.node.label.as_str()));
+        }
+        let mut edges = Vec::new();
+        let mut points = Vec::new();
+        let mut edge_label_positions = Vec::new();
+        let edge_labels = Array::<JsString>::new_typed();
+        for connection in self.scene.connections() {
+            let start = u32::try_from(points.len() / 2)
+                .map_err(|_| JsError::new("Map scene point offset exceeds 32 bits"))?;
+            let count = u32::try_from(connection.points.len())
+                .map_err(|_| JsError::new("Map edge point count exceeds 32 bits"))?;
+            edges.extend([
+                connection.edge.id,
+                connection.edge.source,
+                connection.edge.target,
+                start,
+                count,
+            ]);
+            points.extend(connection.points.iter().flatten().copied());
+            edge_label_positions.extend(connection.label_at);
+            edge_labels.push(&JsString::from(connection.edge.label.as_str()));
+        }
+        self.unpacked_revision = None;
+        Ok(Some(PackedScene {
+            revision,
+            nodes: Uint32Array::from(nodes.as_slice()),
+            cards: Float64Array::from(cards.as_slice()),
+            node_labels,
+            edges: Uint32Array::from(edges.as_slice()),
+            points: Float64Array::from(points.as_slice()),
+            edge_label_positions: Float64Array::from(edge_label_positions.as_slice()),
+            edge_labels,
+        }))
+    }
+
+    pub fn pan(&mut self, x: f64, y: f64) {
+        self.view.camera.pan([x, y]);
+    }
+
+    pub fn zoom_at(&mut self, x: f64, y: f64, multiplier: f64) {
+        self.view.camera.zoom_at([x, y], multiplier);
+    }
+
+    pub fn select(&mut self, kind: MapSelection, id: u32) -> bool {
+        let selection = match kind {
+            MapSelection::Card => Some(Selection::Card(id)),
+            MapSelection::Edge => Some(Selection::Edge(id)),
+            MapSelection::None => None,
+        };
+        self.view.select(&self.scene, selection)
+    }
+
+    pub fn pick(&mut self, x: f64, y: f64) {
+        self.view.pick(&self.scene, [x, y]);
+    }
+
+    pub fn center_card(&mut self, id: u32, width: f64, height: f64) -> bool {
+        self.view.center_card(&self.scene, id, [width, height])
+    }
+
+    #[must_use]
+    pub fn state(&self) -> MapState {
+        let [x, y] = self.view.camera.offset();
+        let (selection, id) = match self.view.selection() {
+            Some(Selection::Card(id)) => (MapSelection::Card, id),
+            Some(Selection::Edge(id)) => (MapSelection::Edge, id),
+            None => (MapSelection::None, 0),
+        };
+        MapState {
+            x,
+            y,
+            zoom: self.view.camera.zoom(),
+            selection,
+            id,
+        }
+    }
+}

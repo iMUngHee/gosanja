@@ -1,0 +1,162 @@
+use gosanja_viewer_map_scene::{EdgeInput, LayoutError, MapView, NodeInput, Scene, Selection};
+
+fn node(id: u32, rank: u32, ordinal: u32) -> NodeInput {
+    NodeInput {
+        id,
+        rank,
+        ordinal,
+        label: format!("module/{id}"),
+    }
+}
+
+fn edge(id: u32, source: u32, target: u32) -> EdgeInput {
+    EdgeInput {
+        id,
+        source,
+        target,
+        label: format!("reference {id}"),
+    }
+}
+
+#[test]
+fn shuffled_projections_keep_slots_lanes_handles_and_paths() {
+    let nodes = vec![
+        node(70, 2, 0),
+        node(12, 0, 0),
+        node(31, 0, 2),
+        node(54, 1, 0),
+    ];
+    let edges = vec![
+        edge(8, 12, 70),
+        edge(9, 70, 12),
+        edge(5, 12, 70),
+        edge(2, 12, 12),
+        edge(3, 12, 31),
+    ];
+    let scene = Scene::layout_fixed(nodes.clone(), edges.clone()).unwrap();
+    assert_eq!(
+        scene,
+        Scene::layout_fixed(
+            nodes.into_iter().rev().collect(),
+            edges.into_iter().rev().collect()
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        scene
+            .cards()
+            .iter()
+            .map(|card| (card.node.id, card.node.rank, card.node.ordinal))
+            .collect::<Vec<_>>(),
+        [(12, 0, 0), (31, 0, 2), (54, 1, 0), (70, 2, 0)]
+    );
+    let connections = scene.connections();
+    assert_eq!(
+        connections
+            .iter()
+            .map(|row| row.edge.id)
+            .collect::<Vec<_>>(),
+        [2, 3, 5, 8, 9]
+    );
+    assert_ne!(connections[2].points, connections[3].points);
+    let intermediate = &scene.cards()[2];
+    for edge in &connections[2..] {
+        let [start, end] = [edge.points[2], edge.points[3]];
+        assert!(start[0].min(end[0]) < intermediate.origin[0]);
+        assert!(start[0].max(end[0]) > intermediate.origin[0] + intermediate.size[0]);
+        assert!(start[1] < intermediate.origin[1]);
+    }
+}
+
+#[test]
+fn fixed_long_edges_departing_from_different_columns_use_distinct_aisles() {
+    let scene = Scene::layout_fixed(
+        vec![node(1, 0, 1), node(2, 1, 1), node(3, 3, 0), node(4, 4, 0)],
+        vec![edge(10, 1, 3), edge(11, 2, 4)],
+    )
+    .unwrap();
+    let [first, second] = scene.connections() else {
+        panic!("expected two connections")
+    };
+    let y = |connection: &gosanja_viewer_map_scene::Connection| connection.points[2][1];
+    assert!((y(first) - y(second)).abs() > 1.0);
+}
+
+#[test]
+fn dense_and_parallel_scopes_keep_the_fixed_order() {
+    let nodes: Vec<_> = (0..24).map(|id| node(id, id % 3, id / 3)).collect();
+    let edges: Vec<_> = (0..552)
+        .map(|id| {
+            let from = id / 23;
+            edge(id, from, (from + 1 + id % 23) % 24)
+        })
+        .collect();
+    assert_eq!(
+        Scene::layout(nodes.clone(), edges.clone()).unwrap(),
+        Scene::layout_fixed(nodes.clone(), edges).unwrap()
+    );
+    let parallel: Vec<_> = (0..1885).map(|id| edge(id, 0, 2)).collect();
+    assert_eq!(
+        Scene::layout(nodes.clone(), parallel.clone()).unwrap(),
+        Scene::layout_fixed(nodes, parallel).unwrap()
+    );
+}
+
+#[test]
+fn selection_uses_card_ids_and_edge_distance_in_viewport_pixels() {
+    let scene = Scene::layout(
+        vec![node(71, 0, 0), node(90, 1, 0)],
+        vec![edge(5, 71, 90), edge(7, 71, 90)],
+    )
+    .unwrap();
+    let mut view = MapView::default();
+    let anchor = [50.0, 25.0];
+    view.camera.zoom_at(anchor, 2.0);
+    view.camera.pan([47.0, 12.0]);
+    assert_eq!(view.camera.viewport_point(anchor), [97.0, 37.0]);
+    assert_eq!(view.pick(&scene, [97.0, 37.0]), Some(Selection::Card(71)));
+    let [start, end] = [
+        scene.connections()[1].points[0],
+        scene.connections()[1].points[1],
+    ];
+    let port = view
+        .camera
+        .viewport_point([f64::midpoint(start[0], end[0]), start[1]]);
+    assert_eq!(view.pick(&scene, port), Some(Selection::Edge(7)));
+    assert_eq!(view.selection(), Some(Selection::Edge(7)));
+    assert!(!view.select(&scene, Some(Selection::Edge(900))));
+    assert!(view.select(&scene, Some(Selection::Card(90))));
+    assert!(view.center_card(&scene, 90, [600.0, 350.0]));
+    assert_eq!(view.hit(&scene, [300.0, 175.0]), Some(Selection::Card(90)));
+    assert_eq!(view.pick(&scene, [f64::NAN, 0.0]), None);
+}
+
+#[test]
+fn rejects_ambiguous_or_missing_handles() {
+    assert_eq!(
+        Scene::layout(vec![node(1, 2, 3), node(2, 2, 3)], vec![]),
+        Err(LayoutError::DuplicateSlot {
+            rank: 2,
+            ordinal: 3
+        })
+    );
+    assert_eq!(
+        Scene::layout(vec![node(1, 2, 3), node(1, 2, 4)], vec![]),
+        Err(LayoutError::DuplicateNode(1))
+    );
+    assert_eq!(
+        Scene::layout(vec![node(1, 2, 3)], vec![edge(9, 1, 2)]),
+        Err(LayoutError::MissingEndpoint { edge: 9, node: 2 })
+    );
+    assert_eq!(
+        Scene::layout(vec![node(1, 2, 3)], vec![edge(8, 1, 1), edge(8, 1, 1)]),
+        Err(LayoutError::DuplicateEdge(8))
+    );
+    let ambiguous = vec![edge(8, 1, 2), edge(8, 1, 1)];
+    for edges in [ambiguous.clone(), ambiguous.into_iter().rev().collect()] {
+        assert_eq!(
+            Scene::layout(vec![node(1, 2, 3)], edges),
+            Err(LayoutError::DuplicateEdge(8))
+        );
+    }
+}

@@ -68,11 +68,15 @@ web_run() {
 }
 
 echo "viewer: generate browser bindings"
-cargo build --offline --locked --release --target "$wasm_target" -p gosanja-viewer-web \
+cargo build --offline --locked --release --target "$wasm_target" \
+    -p gosanja-viewer-web -p gosanja-viewer-map-wasm \
     --message-format=json-render-diagnostics > "$scratch/build.jsonl"
 artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl")
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_web "$artifact"
 node web-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_web.js" "$fixtures/rust-basic/expected"
+map_artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl" gosanja_viewer_map_wasm)
+wasm-bindgen --target web --out-dir "$scratch/map" --out-name gosanja_map "$map_artifact"
+node map-wasm/tests/bindings-smoke.mjs "$scratch/map/gosanja_map.js" "$scratch/map/gosanja_map_bg.wasm"
 
 cd "$web"
 if ! web_run npm ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then

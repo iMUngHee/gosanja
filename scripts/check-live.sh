@@ -37,7 +37,7 @@ case ${1:-} in
     skip_reason="no matching paths changed since $2"
     while IFS= read -r path; do
         case $path in
-        viewer/web/* | viewer/web-wasm/* | viewer/model/* | \
+        viewer/web/* | viewer/web-wasm/* | viewer/map-scene/* | viewer/map-wasm/* | viewer/model/* | \
             viewer/Cargo.* | viewer/check.sh | viewer/deny.toml | docs/assets/icons/* | \
             fixtures/rust-basic/* | fixtures/go-basic/* | fixtures/go-flow/* | fixtures/ts-basic/*)
             sections="$sections viewer-browser"

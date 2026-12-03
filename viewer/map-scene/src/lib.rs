@@ -1,0 +1,26 @@
+//! Fixed-rank map geometry and interaction shared by browser and native painters.
+
+mod camera;
+mod layout;
+mod order;
+mod routing;
+mod theme;
+
+pub use camera::{Camera, MapView, Selection};
+pub use layout::{Card, Connection, EdgeInput, LayoutError, NodeInput, Scene};
+pub use theme::{Palette, Theme};
+
+/// World coordinates or viewport coordinates in CSS/logical pixels, as documented by the caller.
+pub type Point = [f64; 2];
+
+/// Labels need this much zoom to fit their cards. The row view always exposes them.
+pub const LABEL_MINIMUM_ZOOM: f64 = 0.53;
+
+/// A scope above this size starts grouped in the view. The caller retains all children.
+pub const MAX_SCOPE_CARDS: usize = 24;
+
+/// Whether the view should initially present the scope in groups.
+#[must_use]
+pub const fn scope_requires_groups(children: usize) -> bool {
+    children > MAX_SCOPE_CARDS
+}
