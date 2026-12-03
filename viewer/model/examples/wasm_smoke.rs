@@ -4,6 +4,7 @@ mod diff_fixture;
 use std::process::ExitCode;
 
 use gosanja_viewer_model::diff::{DiffFilter, ImpactKind, TestView};
+use gosanja_viewer_model::structure::{StructureOptions, StructureQuery};
 use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SourceError, Table};
 
 fn main() -> ExitCode {
@@ -13,37 +14,16 @@ fn main() -> ExitCode {
     ) else {
         return ExitCode::from(1);
     };
-    let tables: [(Table, &[u8]); 7] = [
-        (
-            Table::Files,
-            include_bytes!("../../../fixtures/go-flow/expected/files.jsonl"),
-        ),
-        (
-            Table::Entities,
-            include_bytes!("../../../fixtures/go-flow/expected/entities.jsonl"),
-        ),
-        (
-            Table::Externals,
-            include_bytes!("../../../fixtures/go-flow/expected/externals.jsonl"),
-        ),
-        (
-            Table::Targets,
-            include_bytes!("../../../fixtures/go-flow/expected/targets.jsonl"),
-        ),
-        (
-            Table::Relations,
-            include_bytes!("../../../fixtures/go-flow/expected/relations.jsonl"),
-        ),
-        (
-            Table::Syntax,
-            include_bytes!("../../../fixtures/go-flow/expected/syntax.jsonl"),
-        ),
-        (
-            Table::Gaps,
-            include_bytes!("../../../fixtures/go-flow/expected/gaps.jsonl"),
-        ),
+    let tables: [&[u8]; 7] = [
+        include_bytes!("../../../fixtures/go-flow/expected/files.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/entities.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/externals.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/targets.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/relations.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/syntax.jsonl"),
+        include_bytes!("../../../fixtures/go-flow/expected/gaps.jsonl"),
     ];
-    for (table, bytes) in tables {
+    for (table, bytes) in Table::ALL.into_iter().zip(tables) {
         if builder.read_table(table, bytes).is_err() {
             return ExitCode::from(2);
         }
@@ -58,9 +38,9 @@ fn main() -> ExitCode {
         return ExitCode::from(4);
     }
     let bytes = include_bytes!("../../../fixtures/go-flow/flow.go");
-    if model.source("flow.go", bytes).is_err() {
+    let Ok(source) = model.source("flow.go", bytes) else {
         return ExitCode::from(5);
-    }
+    };
     let mut altered = *bytes;
     altered[0] ^= 1;
     if !matches!(
@@ -92,6 +72,33 @@ fn main() -> ExitCode {
     };
     if impact.visibility.matching != 1 || impact.coverage.new.selected_gap_rows != 1 {
         return ExitCode::from(9);
+    }
+    let Ok(graph) = model.structure(&StructureOptions::default()) else {
+        return ExitCode::from(10);
+    };
+    let Ok(root) = graph.view(StructureQuery::default()) else {
+        return ExitCode::from(10);
+    };
+    let reference = root.edges().iter().find_map(|edge| {
+        let page = root
+            .edge_sites(
+                edge.id,
+                PageRequest {
+                    offset: 0,
+                    limit: 200,
+                },
+            )
+            .ok()?;
+        page.items
+            .into_iter()
+            .find(|item| item.site.file() == "flow.go" && item.site.range().start() == (30, 7))
+    });
+    let text = reference.and_then(|item| {
+        let range = source.range(item.site.range()).ok()?;
+        source.text().get(range.start.offset..range.end.offset)
+    });
+    if text != Some("Circle") {
+        return ExitCode::from(11);
     }
     ExitCode::SUCCESS
 }

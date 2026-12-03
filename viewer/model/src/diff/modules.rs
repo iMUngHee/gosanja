@@ -9,11 +9,11 @@ use gosanja_structure_graph::{LayoutEdge, Placement, Reference, SiteBasis, order
 
 pub use gosanja_structure_graph::ModuleRule;
 
-use super::impact::{SideEvidence, placement_files};
 use super::load::Pair;
 use super::{
     DiffQueryError, EntityChange, PackageChanges, Tags, TestView, VisibilityCounts, record_count,
 };
+use crate::snapshot_evidence::{SnapshotEvidence, placement_files};
 
 /// A handle local to one immutable diff model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -197,7 +197,7 @@ fn profile_error(detail: &str) -> LoadError {
 
 impl Graph {
     pub fn build(
-        sides: &[SideEvidence<'_>; 2],
+        sides: &[SnapshotEvidence<'_>; 2],
         profile: &ModuleProfile,
     ) -> Result<Self, LoadError> {
         let placement = Placement::new(&profile.rules, valid_path)
@@ -316,7 +316,7 @@ impl Graph {
         counts
     }
 
-    fn count(&mut self, sides: &[SideEvidence<'_>; 2], allowed: Option<&[ClusterDependency]>) {
+    fn count(&mut self, sides: &[SnapshotEvidence<'_>; 2], allowed: Option<&[ClusterDependency]>) {
         let mut edges = BTreeMap::<(ModuleId, ModuleId), References>::new();
         for (i, side) in sides.iter().enumerate() {
             let snapshot = side.snapshot;
@@ -344,7 +344,7 @@ impl Graph {
                             .map(|module| module.0 as usize),
                         target_kind: entity.kind.as_deref(),
                         sites: relation.sites.as_deref().unwrap_or_default(),
-                        endpoint_is_test: relation_endpoints_are_test(side, relation),
+                        endpoint_is_test: side.relation_endpoints_are_test(relation),
                     })
                 });
             let projection = project(references, SiteBasis::First, &[], false, |site| {
@@ -412,7 +412,7 @@ impl Graph {
         pair: Pair,
         change: EntityChange,
         test_only: bool,
-        sides: &[SideEvidence<'_>; 2],
+        sides: &[SnapshotEvidence<'_>; 2],
     ) {
         let [old_module, new_module] =
             [0, 1].map(|i| pair.indexes[i].and_then(|id| self.assign_entity(i, id)));
@@ -478,16 +478,8 @@ impl Graph {
     }
 }
 
-fn relation_endpoints_are_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
-    side.entities[relation.from as usize].is_some()
-        || side
-            .entities
-            .get(relation.to as usize)
-            .is_some_and(Option::is_some)
-}
-
-fn relation_is_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
-    relation_endpoints_are_test(side, relation)
+fn relation_is_test(side: &SnapshotEvidence<'_>, relation: &Relation) -> bool {
+    side.relation_endpoints_are_test(relation)
         || relation
             .sites
             .as_ref()
@@ -496,7 +488,7 @@ fn relation_is_test(side: &SideEvidence<'_>, relation: &Relation) -> bool {
 }
 
 pub(super) fn filtered_packages(
-    sides: &[SideEvidence<'_>; 2],
+    sides: &[SnapshotEvidence<'_>; 2],
     excluded: &[Excluded],
 ) -> Option<PackageChanges> {
     let packages = sides.each_ref().map(|side| {

@@ -31,7 +31,9 @@ const checks = [
   "diff verdict and test filter",
   "diff impact query",
   "diff impact count and coverage",
+  "snapshot structure graph",
+  "structure arrow evidence and source range",
 ];
 const result = instance.exports.main(0, 0);
 assert.equal(result, 0, "WASM model smoke check: " + checks[result]);
-console.log("WASM snapshot, source verification and diff queries: PASS");
+console.log("WASM snapshot, source, diff and structure queries: PASS");

@@ -6,7 +6,9 @@ pub mod diff;
 mod index;
 mod load;
 mod query;
+mod snapshot_evidence;
 mod source;
+pub mod structure;
 
 pub use coverage::{Coverage, CoverageIssue, CoverageStatus, LayerEvidence};
 pub use index::SnapshotModel;

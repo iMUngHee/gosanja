@@ -7,15 +7,17 @@ mod modules;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::query::page_window;
+use crate::snapshot_evidence::SnapshotEvidence;
 use crate::{LoadError, PageRequest, SnapshotModel};
 use gosanja_schema::diff::{
     CandidateRow, Counts, EntityCounts, EntityRow, Excluded, ExternalRow, Manifest, RelationRow,
 };
 use gosanja_schema::snapshot::{LayerState, Layers};
 
+pub use crate::snapshot_evidence::{TestEvidence, TestPath, TestView};
 pub use impact::{
     Anchor, CandidateEvidence, CandidateHold, CandidatePeer, EntityImpact, EntitySide, Observation,
-    SurfaceClassification, TestEvidence, VisibilityMatch, VisibilityRule,
+    SurfaceClassification, VisibilityMatch, VisibilityRule,
 };
 pub use load::{DiffBuilder, DiffTable};
 pub use modules::{
@@ -29,34 +31,6 @@ pub struct DiffOptions {
     pub modules: ModuleProfile,
     pub visibility: Vec<VisibilityRule>,
     pub test_paths: Vec<TestPath>,
-}
-
-/// An opt-in heuristic applied to recorded paths.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TestPath {
-    DirectoryComponent(String),
-    FileName(String),
-}
-
-/// The model returns all rows unless the caller chooses a filter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum TestView {
-    #[default]
-    Include,
-    HideTests,
-}
-
-impl TestView {
-    const fn index(self) -> usize {
-        match self {
-            Self::Include => 0,
-            Self::HideTests => 1,
-        }
-    }
-
-    const fn accepts(self, test_only: bool) -> bool {
-        self.index() == 0 || !test_only
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,8 +213,7 @@ impl DiffModel {
         snapshots: [&SnapshotModel; 2],
         options: &DiffOptions,
     ) -> Result<Self, LoadError> {
-        let sides =
-            snapshots.map(|snapshot| impact::SideEvidence::new(snapshot, &options.test_paths));
+        let sides = snapshots.map(|snapshot| SnapshotEvidence::new(snapshot, &options.test_paths));
         let mut graph = modules::Graph::build(&sides, &options.modules)?;
         let impacts = impact::entities(&tables, pairs, &sides, &mut graph, &options.visibility);
         let candidates = impact::candidates(&tables.candidates, &sides, &graph);
