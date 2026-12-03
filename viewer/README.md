@@ -30,6 +30,43 @@ explicit failure status. Use `call_observations` for call evidence that establis
 only a line or a point. File listings retain paths outside the recorded scopes,
 and `scope_of_file` identifies these paths for grouping.
 
+## Diff queries
+
+Load both snapshots with the snapshot builder. Start a diff::DiffBuilder from the diff 0.8 manifest
+and supply entities, externals, relations and candidates in DiffTable::ALL order. The tables can be
+empty. Call finish with both snapshot handles and a DiffOptions reference. Finish checks single-scope
+metadata, counts and the keys recorded on each side and returns an owned DiffModel. The two source
+models can then be released. Diff 0.8 has no snapshot or Git revision fingerprint. The host establishes
+that the three supplied bundles belong together.
+
+The model retains all diff rows. By default queries include tests, small internal changes and every
+rename candidate. An explicit TestView::HideTests removes rows whose existing sides all carry affirmative
+test evidence and returns the full, matching and excluded counts with each page. Recorded test
+containers also classify nested definitions through containment. Opt-in path conventions are tagged
+separately. Candidate evidence records the engine's ranks and scores, next
+recorded margin and competing rows. Candidates stay distinct from actual rekeys.
+
+Use impact for the four review groups, raw_rows for the unprojected input, and modules, edges and
+treemap_entities for graphs and drill-down. Reference counts use each recorded reference row once and
+take its first site. Entity placement and reference targets use the same definition, declaration,
+group and parent rules. Coverage counts references without an assignment and visible entity rows
+without a module on either side. File groups default to recorded parent directories. Hosts can supply path grouping and
+dependency rules for their own workspace. Module IDs and layer order are built from the union and
+remain stable when tests are toggled. Treemap weights omit the parent rectangle for any entity with
+children; the parent row and entities without body evidence stay accessible.
+
+Both sides carry recorded visibility spelling. The visibility transition fact is present only when
+the diff producer records a changed visibility property. The public surface includes additions,
+removals and recorded visibility changes classified as public by the caller's heuristic profile.
+Other entity rows remain in the internal review group. Rows with no public or non-public classification
+are marked unclassified and counted separately. Lines- or outline-only changes carry their own tag.
+Entity names and parent names are separate, leaving display conventions to the host. A nearby gap
+(within two lines) describes proximity. File and layer failures have separate evidence, and the header retains the
+diff manifest's comparison omissions. The score, visibility, test and coverage facts describe the
+recorded index; the Git host owns any commit attribution. For Git or source navigation, entity anchors
+carry the side's entity key, canonical path, recorded name and body ranges, file size and SHA-256.
+The model never opens files or invokes Git.
+
 ## Verification
 
 The root gate runs `viewer/check.sh`. It also runs on its own from any directory.

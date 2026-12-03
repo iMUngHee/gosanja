@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod coverage;
+pub mod diff;
 mod index;
 mod load;
 mod query;

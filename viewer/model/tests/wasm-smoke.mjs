@@ -28,7 +28,10 @@ const checks = [
   "entity search",
   "matching source digest",
   "mismatching source digest",
+  "diff verdict and test filter",
+  "diff impact query",
+  "diff impact count and coverage",
 ];
 const result = instance.exports.main(0, 0);
 assert.equal(result, 0, "WASM model smoke check: " + checks[result]);
-console.log("WASM fixture load, entity query and source digests: PASS");
+console.log("WASM snapshot, source verification and diff queries: PASS");

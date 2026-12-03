@@ -1,5 +1,9 @@
+#[path = "../tests/support/diff.rs"]
+mod diff_fixture;
+
 use std::process::ExitCode;
 
+use gosanja_viewer_model::diff::{DiffFilter, ImpactKind, TestView};
 use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SourceError, Table};
 
 fn main() -> ExitCode {
@@ -64,6 +68,30 @@ fn main() -> ExitCode {
         Err(SourceError::DigestMismatch)
     ) {
         return ExitCode::from(6);
+    }
+    let (old, new, diff) = diff_fixture::example();
+    let old = diff_fixture::snapshot(&old);
+    let new = diff_fixture::snapshot(&new);
+    let diff = diff_fixture::load(&diff, [&old, &new], &diff_fixture::options());
+    drop((old, new));
+    if diff.overview(TestView::Include).entity_counts.added != 4
+        || diff
+            .overview(TestView::HideTests)
+            .entity_visibility
+            .excluded
+            != 1
+    {
+        return ExitCode::from(7);
+    }
+    let Ok(impact) = diff.impact(
+        ImpactKind::PublicSurface,
+        DiffFilter::default(),
+        PageRequest::default(),
+    ) else {
+        return ExitCode::from(8);
+    };
+    if impact.visibility.matching != 1 || impact.coverage.new.selected_gap_rows != 1 {
+        return ExitCode::from(9);
     }
     ExitCode::SUCCESS
 }

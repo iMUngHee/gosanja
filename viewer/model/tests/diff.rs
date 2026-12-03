@@ -1,0 +1,1028 @@
+#[path = "support/diff.rs"]
+mod fixture;
+
+use gosanja_viewer_model::diff::{
+    CandidateHold, DiffBuilder, DiffFilter, DiffOptions, DiffQueryError, DiffTable, EdgePolicy,
+    ImpactKind, ImpactRow, ModuleRule, Observation, RawDiffRow, SurfaceClassification,
+    TestEvidence, TestView, VisibilityRule,
+};
+use gosanja_viewer_model::{Limits, LoadErrorKind, PageRequest, SnapshotBuilder, Table};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+
+use fixture::{entity, example, jsonl, load, options, snapshot, try_load};
+
+fn snapshot_directory(root: &Path) -> gosanja_viewer_model::SnapshotModel {
+    let mut loader = SnapshotBuilder::begin(
+        &fs::read(root.join("manifest.json")).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    for table in Table::ALL {
+        loader
+            .read_table(table, &fs::read(root.join(table.file_name())).unwrap())
+            .unwrap();
+    }
+    loader.finish().unwrap()
+}
+
+fn encoded_rows<T: serde::Serialize>(rows: &[T]) -> Vec<u8> {
+    jsonl(
+        &rows
+            .iter()
+            .map(|row| serde_json::to_value(row).unwrap())
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn diff_loader_accepts_nonempty_core_output() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/diff-basic");
+    let old_path = fixtures.join("old/expected");
+    let new_path = fixtures.join("new/expected");
+    let product = gosanja_core::diff::compare(&old_path, &new_path).unwrap();
+    assert!(product.manifest.counts.entities.added > 0);
+    assert!(product.manifest.counts.entities.removed > 0);
+    assert!(product.manifest.counts.entities.changed > 0);
+    assert_ne!(product.relations, []);
+    let old = snapshot_directory(&old_path);
+    let new = snapshot_directory(&new_path);
+    let mut loader = DiffBuilder::begin(
+        &serde_json::to_vec(&product.manifest).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    for (table, data) in DiffTable::ALL.into_iter().zip([
+        encoded_rows(&product.entities),
+        encoded_rows(&product.externals),
+        encoded_rows(&product.relations),
+        encoded_rows(&product.candidates),
+    ]) {
+        loader.read_table(table, &data).unwrap();
+    }
+    let model = loader.finish(&old, &new, &DiffOptions::default()).unwrap();
+    assert_eq!(
+        model.overview(TestView::Include).raw_counts,
+        product.manifest.counts
+    );
+    let raw = model
+        .raw_rows(DiffTable::Relations, PageRequest::default())
+        .unwrap();
+    assert_eq!(raw.visibility.matching, product.relations.len());
+    assert!(
+        raw.items
+            .iter()
+            .zip(&product.relations)
+            .all(|(actual, expected)| *actual == RawDiffRow::Relation(expected))
+    );
+}
+
+#[test]
+fn diff_loader_rejects_invalid_packets() {
+    let (old, new, mut packet) = example();
+    let old = snapshot(&old);
+    let new = snapshot(&new);
+    packet.manifest["schema"] = json!("0.7");
+    assert_eq!(
+        DiffBuilder::begin(
+            &serde_json::to_vec(&packet.manifest).unwrap(),
+            Limits::default()
+        )
+        .unwrap_err()
+        .kind,
+        LoadErrorKind::Version
+    );
+    packet.manifest["schema"] = json!("0.8");
+    let manifest = serde_json::to_vec(&packet.manifest).unwrap();
+    assert_eq!(
+        DiffBuilder::begin(
+            &manifest,
+            Limits {
+                snapshot_bytes: manifest.len() - 1,
+                ..Limits::default()
+            }
+        )
+        .unwrap_err()
+        .kind,
+        LoadErrorKind::Limit
+    );
+    let loader = || DiffBuilder::begin(&manifest, Limits::default()).unwrap();
+    assert_eq!(
+        loader()
+            .read_table(DiffTable::Entities, b"{}")
+            .unwrap_err()
+            .kind,
+        LoadErrorKind::Malformed
+    );
+    assert_eq!(
+        loader()
+            .read_table(DiffTable::Entities, b"")
+            .unwrap_err()
+            .kind,
+        LoadErrorKind::Count
+    );
+    assert_eq!(
+        loader()
+            .read_table(DiffTable::Relations, b"")
+            .unwrap_err()
+            .kind,
+        LoadErrorKind::TableOrder
+    );
+    assert_eq!(
+        loader().finish(&old, &new, &options()).unwrap_err().kind,
+        LoadErrorKind::MissingTable
+    );
+    let finish = |tables: &[Vec<serde_json::Value>; 4], old, new| {
+        let mut builder = loader();
+        for (table, rows) in DiffTable::ALL.into_iter().zip(tables) {
+            builder.read_table(table, &jsonl(rows))?;
+        }
+        builder.finish(old, new, &options())
+    };
+    assert_eq!(
+        finish(&packet.tables, &new, &old).unwrap_err().file,
+        "manifest.json"
+    );
+    let mut bad = packet.tables.clone();
+    bad[2][0]["to"]["new"] = json!("missing");
+    let error = finish(&bad, &old, &new).unwrap_err();
+    assert_eq!(
+        (error.kind, error.file, error.line),
+        (LoadErrorKind::Dangling, "relations.jsonl", Some(1))
+    );
+    let mut bad = packet.tables;
+    bad[3][1]["rank"] = json!(1);
+    assert_eq!(
+        finish(&bad, &old, &new).unwrap_err().kind,
+        LoadErrorKind::Duplicate
+    );
+}
+
+#[test]
+fn diff_verdict_and_coverage() {
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let full = model.overview(TestView::default());
+    let hidden = model.overview(TestView::HideTests);
+    assert_eq!(
+        (
+            full.entity_counts.added,
+            full.entity_counts.removed,
+            full.entity_counts.changed
+        ),
+        (4, 1, 2)
+    );
+    assert_eq!(
+        (
+            hidden.entity_counts.added,
+            hidden.entity_visibility.unfiltered,
+            hidden.entity_visibility.excluded
+        ),
+        (3, 7, 1)
+    );
+    assert_eq!(full.entity_visibility.excluded, 0);
+    assert_eq!(full.entity_visibility.test_only, 1);
+    assert_eq!(full.coverage.new.gaps["unattributed-references"], 1);
+    assert!(hidden.coverage.old.missing_test_build_evidence);
+    assert_eq!(full.coverage.not_compared.len(), 2);
+    let empty = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter::default(),
+            PageRequest {
+                offset: usize::MAX,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(empty.items, []);
+    assert_eq!(empty.coverage, &full.coverage);
+}
+
+fn find_entity<'a>(
+    items: &[ImpactRow<'a>],
+    sought: &str,
+) -> &'a gosanja_viewer_model::diff::EntityImpact {
+    items
+        .iter()
+        .find_map(|row| match row {
+            ImpactRow::Entity(row)
+                if row
+                    .new
+                    .as_ref()
+                    .or(row.old.as_ref())
+                    .is_some_and(|side| side.canonical_key == sought) =>
+            {
+                Some(*row)
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn diff_impact_and_anchors() {
+    let (old, new, packet) = example();
+    let (old, new) = (snapshot(&old), snapshot(&new));
+    let no_profile = load(&packet, [&old, &new], &DiffOptions::default());
+    let page = PageRequest::default();
+    let raw = no_profile
+        .impact(ImpactKind::PublicSurface, DiffFilter::default(), page)
+        .unwrap();
+    assert_eq!(raw.items, []);
+    let raw = no_profile
+        .impact(ImpactKind::Internal, DiffFilter::default(), page)
+        .unwrap();
+    assert_eq!(raw.visibility.matching_unclassified, raw.items.len());
+    let visibility = find_entity(&raw.items, "worker");
+    assert_eq!(
+        visibility.new.as_ref().unwrap().visibility.as_deref(),
+        Some("limited")
+    );
+    let model = load(&packet, [&old, &new], &options());
+    let public = model
+        .impact(ImpactKind::PublicSurface, DiffFilter::default(), page)
+        .unwrap();
+    let member = public
+        .items
+        .iter()
+        .find_map(|row| match row {
+            ImpactRow::Entity(row) => row
+                .new
+                .as_ref()
+                .filter(|side| side.canonical_key == "member"),
+            _ => None,
+        })
+        .unwrap();
+    assert!(member.heuristic_visibility.unwrap().inherited);
+    assert_eq!(member.name, "member");
+    assert_eq!(member.parent_name.as_deref(), Some("enum"));
+    let mut public_transition = options();
+    public_transition.visibility.push(VisibilityRule::Written {
+        token: "limited".into(),
+        kind: None,
+        public: true,
+    });
+    let classified = load(&packet, [&old, &new], &public_transition);
+    let items = classified
+        .impact(ImpactKind::PublicSurface, DiffFilter::default(), page)
+        .unwrap();
+    let worker = find_entity(&items.items, "worker");
+    assert_eq!(worker.surface, SurfaceClassification::Public);
+    assert_eq!(
+        worker.visibility_change().unwrap().new.as_deref(),
+        Some("limited")
+    );
+
+    assert_eq!(
+        (
+            member.anchors[0].file_bytes,
+            member.anchors[0].file_sha256.as_str()
+        ),
+        (40, fixture::DIGEST)
+    );
+    assert!(matches!(
+        member.observations[0],
+        Observation::NearbyGap { .. }
+    ));
+    let internal = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter {
+                exclude_lines_outline_only: true,
+                ..Default::default()
+            },
+            page,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            internal.visibility.lines_outline_only,
+            internal.visibility.excluded
+        ),
+        (1, 1)
+    );
+    let candidates = model
+        .impact(ImpactKind::RenameCandidates, DiffFilter::default(), page)
+        .unwrap();
+    assert_eq!(candidates.items.len(), 2);
+    let ImpactRow::Candidate(first) = candidates.items[0] else {
+        panic!("missing candidate")
+    };
+    assert_eq!(
+        (first.row.rank, first.row.score, first.next_margin),
+        (1, 600_000, Some(0))
+    );
+    assert!(first.held.contains(&CandidateHold::TiedScore));
+    assert_eq!(first.old.anchors[0].name.start(), (12, 0));
+}
+
+#[test]
+fn diff_module_graph_and_treemap() {
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let page = PageRequest::default();
+    let modules = model.modules(TestView::Include, page).unwrap();
+    let hidden = model.modules(TestView::HideTests, page).unwrap();
+    assert_eq!((modules.items.len(), hidden.items.len()), (4, 3));
+    assert_eq!(modules.visibility.test_only, 1);
+    assert_eq!(hidden.visibility.excluded, 1);
+    let app = modules
+        .items
+        .iter()
+        .find(|row| row.path == "app/main")
+        .unwrap();
+    let core = modules
+        .items
+        .iter()
+        .find(|row| row.path == "core/middle")
+        .unwrap();
+    let schema = modules
+        .items
+        .iter()
+        .find(|row| row.path == "schema/api")
+        .unwrap();
+    assert!(app.layer < core.layer && core.layer < schema.layer);
+    assert_eq!(
+        hidden
+            .items
+            .iter()
+            .find(|row| row.path == "app/main")
+            .unwrap()
+            .ordinal,
+        app.ordinal
+    );
+    let edges = model.edges(TestView::Include, page).unwrap();
+    let added = edges
+        .items
+        .iter()
+        .find(|e| e.from == app.id && e.to == schema.id)
+        .unwrap();
+    assert_eq!(added.delta(TestView::Include), 1);
+    let unchanged = edges
+        .items
+        .iter()
+        .find(|e| e.from == app.id && e.to == core.id)
+        .unwrap();
+    assert_eq!(unchanged.delta(TestView::Include), 0);
+    assert_eq!(edges.visibility.test_only, 1);
+    assert_eq!(
+        edges
+            .items
+            .iter()
+            .find(|e| e.from == app.id && e.to == schema.id)
+            .unwrap()
+            .recorded,
+        [1, 2]
+    );
+    assert_eq!(
+        edges
+            .items
+            .iter()
+            .find(|e| e.from == core.id && e.to == schema.id)
+            .unwrap()
+            .delta(TestView::Include),
+        -1
+    );
+    assert!(
+        edges
+            .items
+            .iter()
+            .any(|e| e.reverse && e.policy == EdgePolicy::Violation)
+    );
+    assert!(
+        edges
+            .items
+            .iter()
+            .any(|e| e.policy == EdgePolicy::AllowedTestOnly)
+    );
+    let tree = model
+        .treemap_entities(app.id, TestView::HideTests, page)
+        .unwrap();
+    assert_eq!(tree.visibility.test_only, 1);
+    let root = tree.items.iter().find(|row| row.name == "root").unwrap();
+    assert!(root.contains_children);
+    assert_eq!(root.weight(TestView::Include), None);
+    let worker = tree.items.iter().find(|row| row.name == "worker").unwrap();
+    assert_eq!(worker.weight(TestView::Include), Some(5));
+}
+
+#[test]
+fn diff_pagination() {
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let one = model
+        .raw_rows(
+            DiffTable::Entities,
+            PageRequest {
+                offset: 0,
+                limit: 4,
+            },
+        )
+        .unwrap();
+    let two = model
+        .raw_rows(
+            DiffTable::Entities,
+            PageRequest {
+                offset: one.next_offset.unwrap(),
+                limit: 4,
+            },
+        )
+        .unwrap();
+    assert_eq!(two.next_offset, None);
+    assert_eq!(one.visibility, two.visibility);
+    let all: Vec<_> = one.items.into_iter().chain(two.items).collect();
+    assert!(all.iter().all(|row| matches!(row, RawDiffRow::Entity(_))));
+    assert_eq!(
+        all,
+        model
+            .raw_rows(DiffTable::Entities, PageRequest::default())
+            .unwrap()
+            .items
+    );
+    assert_eq!(
+        model
+            .raw_rows(
+                DiffTable::Entities,
+                PageRequest {
+                    offset: 0,
+                    limit: 201
+                }
+            )
+            .unwrap_err(),
+        DiffQueryError::InvalidLimit
+    );
+}
+
+#[test]
+fn mixed_test_rekey_preserves_both_anchors() {
+    let (mut old, mut new, mut packet) = example();
+    old.tables[1]
+        .iter_mut()
+        .find(|row| row["key"] == "stable")
+        .unwrap()["test"] = json!("cfg");
+    new.tables[1]
+        .iter_mut()
+        .find(|row| row["key"] == "stable")
+        .unwrap()["key"] = json!("stable-v2");
+    let transition = packet.tables[0]
+        .iter_mut()
+        .find(|row| row["old"] == "stable")
+        .unwrap();
+    *transition = json!({"change":"rekeyed","old":"stable","new":"stable-v2"});
+    packet.manifest["counts"]["entities"]["changed"] = json!(1);
+    packet.manifest["counts"]["entities"]["rekeyed"] = json!(1);
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    assert_eq!(model.overview(TestView::HideTests).entity_counts.rekeyed, 1);
+    let changes = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter {
+                tests: TestView::HideTests,
+                ..DiffFilter::default()
+            },
+            PageRequest::default(),
+        )
+        .unwrap();
+    let rekey = changes
+        .items
+        .iter()
+        .find_map(|row| match row {
+            ImpactRow::Entity(entity)
+                if entity.change == gosanja_viewer_model::diff::EntityChange::Rekeyed =>
+            {
+                Some(entity)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(!rekey.test_only);
+    assert_eq!(
+        rekey.old.as_ref().unwrap().anchors[0].definition_key,
+        "stable"
+    );
+    assert_eq!(
+        rekey.new.as_ref().unwrap().anchors[0].definition_key,
+        "stable-v2"
+    );
+}
+
+#[test]
+fn candidate_ranks_must_be_contiguous_and_scores_nonincreasing() {
+    let (old, new, mut packet) = example();
+    let (old, new) = (snapshot(&old), snapshot(&new));
+    for (index, rank, score) in [
+        (0, 0, 600_000),
+        (0, 2, 600_000),
+        (1, 3, 600_000),
+        (1, 2, 700_000),
+    ] {
+        let prior = packet.tables[3][index].clone();
+        packet.tables[3][index]["rank"] = json!(rank);
+        packet.tables[3][index]["score"] = json!(score);
+        // Case (0, 2) starts at two without duplicating an existing rank.
+        if index == 0 && rank == 2 {
+            packet.tables[3][1]["rank"] = json!(3);
+        }
+        let error = try_load(&packet, [&old, &new], &options()).unwrap_err();
+        assert_eq!(
+            (error.kind, error.file, error.line),
+            (
+                LoadErrorKind::Malformed,
+                "candidates.jsonl",
+                Some(index + 1)
+            )
+        );
+        packet.tables[3][index] = prior;
+        packet.tables[3][1]["rank"] = json!(2);
+    }
+}
+
+#[test]
+fn identical_key_unpaired_addition_and_removal_remain_separate() {
+    let (old, new, mut packet) = example();
+    let index = packet.tables[0]
+        .iter()
+        .position(|row| row["old"] == "stable")
+        .unwrap();
+    packet.tables[0].remove(index);
+    packet.tables[0].extend([
+        json!({"change":"removed","old":"stable","name":"stable","file":"core/middle"}),
+        json!({"change":"added","new":"stable","name":"stable","file":"core/middle"}),
+    ]);
+    packet.manifest["counts"]["entities"] = json!({"added":5,"removed":2,"changed":1,"rekeyed":0});
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let rows = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap();
+    let stable = rows
+        .items
+        .iter()
+        .filter_map(|row| match row {
+            ImpactRow::Entity(row)
+                if row
+                    .new
+                    .as_ref()
+                    .or(row.old.as_ref())
+                    .is_some_and(|side| side.canonical_key == "stable") =>
+            {
+                Some((row.old.is_some(), row.new.is_some()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(stable, [(false, true), (true, false)]);
+}
+
+#[test]
+fn missing_syntax_does_not_create_a_visibility_transition() {
+    let (old, mut new, mut packet) = example();
+    new.tables[5].clear();
+    new.manifest["scopes"][0]["layers"]["syntax"] = json!("not-requested");
+    new.manifest["counts"]["syntax"] = json!(0);
+    packet.manifest["new"]["layers"]["syntax"] = json!("not-requested");
+    packet.manifest["new"]["counts"]["syntax"] = json!(0);
+    packet.manifest["not_compared"] = json!(["calls", "syntax", "test"]);
+    packet.tables[0]
+        .iter_mut()
+        .find(|row| row["old"] == "worker")
+        .unwrap()["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("visibility");
+    let rules = DiffOptions {
+        visibility: vec![VisibilityRule::Written {
+            token: "closed".into(),
+            kind: None,
+            public: true,
+        }],
+        ..DiffOptions::default()
+    };
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &rules);
+    let page = PageRequest::default();
+    let public = model
+        .impact(ImpactKind::PublicSurface, DiffFilter::default(), page)
+        .unwrap();
+    assert_eq!(public.items, []);
+    let internal = model
+        .impact(ImpactKind::Internal, DiffFilter::default(), page)
+        .unwrap();
+    let worker = find_entity(&internal.items, "worker");
+    assert_eq!(worker.surface, SurfaceClassification::Public);
+    assert_eq!(
+        worker.old.as_ref().unwrap().visibility.as_deref(),
+        Some("closed")
+    );
+    assert_eq!(worker.new.as_ref().unwrap().visibility, None);
+    assert_eq!(worker.visibility_change(), None);
+    assert_eq!(internal.visibility.unclassified, internal.items.len() - 1);
+}
+
+#[test]
+fn diff_coverage_counts_unplaced_and_uses_the_same_target_module() {
+    let (mut old, mut new, mut packet) = example();
+    for (side, snapshot) in [("old", &mut old), ("new", &mut new)] {
+        snapshot.tables[1].extend([
+            json!({"key":"floating","name":"floating","virtual":true,"src":"scip:test"}),
+            json!({"key":"namespace","name":"namespace","parent":"root","virtual":true,"src":"scip:test"}),
+        ]);
+        snapshot.tables[4].push(json!({
+            "from":"middle","to":"namespace","rel":"ref","roles":[],
+            "sites":[["core/middle",4,0,4,1]],"src":"core:reference-in-body"
+        }));
+        for (table, length) in [
+            ("entities", snapshot.tables[1].len()),
+            ("relations", snapshot.tables[4].len()),
+        ] {
+            snapshot.manifest["counts"][table] = json!(length);
+            packet.manifest[side]["counts"][table] = json!(length);
+        }
+    }
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    assert_eq!(model.coverage(TestView::Include).unassigned_entities, 1);
+    assert_eq!(model.coverage(TestView::HideTests).unassigned_entities, 1);
+    assert_eq!(
+        model.coverage(TestView::Include).unassigned_reference_rows,
+        [0, 0]
+    );
+    let modules = model
+        .modules(TestView::Include, PageRequest::default())
+        .unwrap();
+    let app = modules
+        .items
+        .iter()
+        .find(|node| node.path == "app/main")
+        .unwrap()
+        .id;
+    let core = modules
+        .items
+        .iter()
+        .find(|node| node.path == "core/middle")
+        .unwrap()
+        .id;
+    let edges = model
+        .edges(TestView::Include, PageRequest::default())
+        .unwrap();
+    assert_eq!(
+        edges
+            .items
+            .iter()
+            .find(|edge| edge.from == core && edge.to == app)
+            .unwrap()
+            .recorded,
+        [1, 1]
+    );
+    let tree = model
+        .treemap_entities(app, TestView::Include, PageRequest::default())
+        .unwrap();
+    assert!(tree.items.iter().any(|row| row.name == "namespace"));
+}
+
+#[test]
+fn treemap_parent_type_keeps_evidence_without_double_counting_weight() {
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let modules = model
+        .modules(TestView::Include, PageRequest::default())
+        .unwrap();
+    let schema = modules
+        .items
+        .iter()
+        .find(|node| node.path == "schema/api")
+        .unwrap()
+        .id;
+    let tree = model
+        .treemap_entities(schema, TestView::Include, PageRequest::default())
+        .unwrap();
+    let en = tree.items.iter().find(|row| row.name == "enum").unwrap();
+    assert!(en.contains_children);
+    assert_eq!(en.recorded_body_lines, [Some(4), Some(4)]);
+    assert_eq!(en.weight(TestView::Include), None);
+    assert_eq!(
+        tree.items
+            .iter()
+            .find(|row| row.name == "member")
+            .unwrap()
+            .weight(TestView::Include),
+        Some(1)
+    );
+}
+
+#[test]
+fn module_root_rule_is_least_specific_and_invalid_profiles_are_rejected() {
+    let (mut old, mut new, mut packet) = example();
+    for (side, snapshot) in [("old", &mut old), ("new", &mut new)] {
+        snapshot.tables[0]
+            .push(json!({"path":"a/x","bytes":40,"lines":20,"sha256":fixture::DIGEST}));
+        snapshot.manifest["counts"]["files"] = json!(5);
+        packet.manifest[side]["counts"]["files"] = json!(5);
+    }
+    let (old, new) = (snapshot(&old), snapshot(&new));
+    let rule = |path: &str, module: &str| ModuleRule {
+        path: path.into(),
+        prefix: true,
+        module: module.into(),
+        cluster: "root".into(),
+    };
+    let mut rules = DiffOptions::default();
+    rules.modules.rules = vec![rule(".", "fallback"), rule("a", "specific")];
+    for _ in 0..2 {
+        let model = load(&packet, [&old, &new], &rules);
+        let modules = model
+            .modules(TestView::Include, PageRequest::default())
+            .unwrap();
+        let counts: Vec<_> = modules
+            .items
+            .iter()
+            .map(|node| (&*node.path, node.recorded.files))
+            .collect();
+        assert_eq!(counts, [("fallback", [4, 4]), ("specific", [1, 1])]);
+        rules.modules.rules.reverse();
+    }
+    rules.modules.rules.push(rule("a", "ambiguous"));
+    let error = try_load(&packet, [&old, &new], &rules).unwrap_err();
+    assert_eq!(
+        (error.kind, error.file),
+        (LoadErrorKind::Malformed, "diff module profile")
+    );
+}
+
+#[test]
+fn defined_children_inherit_test_containment() {
+    let (old, mut new, mut packet) = example();
+    let mut child = entity("nested", "x:function", "callable", "app/main", 9, 9);
+    child["parent"] = json!("unit");
+    new.tables[1].push(child);
+    new.manifest["counts"]["entities"] = json!(new.tables[1].len());
+    packet.manifest["new"]["counts"]["entities"] = json!(new.tables[1].len());
+    packet.tables[0]
+        .push(json!({"change":"added","new":"nested","name":"nested","file":"app/main"}));
+    packet.manifest["counts"]["entities"]["added"] = json!(5);
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let rows = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap();
+    let nested = find_entity(&rows.items, "nested");
+    assert_eq!(
+        nested.new.as_ref().unwrap().test,
+        Some(TestEvidence::Containment)
+    );
+    assert!(nested.test_only);
+    let hidden = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter {
+                tests: TestView::HideTests,
+                ..DiffFilter::default()
+            },
+            PageRequest::default(),
+        )
+        .unwrap();
+    assert_eq!(hidden.visibility.excluded, 2);
+    let module = nested.new.as_ref().unwrap().module.unwrap();
+    let tree = model
+        .treemap_entities(module, TestView::HideTests, PageRequest::default())
+        .unwrap();
+    assert!(tree.items.iter().all(|row| row.name != "nested"));
+}
+
+#[test]
+fn default_page_and_tied_portions_have_stable_order() {
+    let (old, mut new, mut packet) = example();
+    for i in (0..52).rev() {
+        let name = format!("tie-{i:02}");
+        new.tables[1].push(entity(&name, "x:function", "callable", "app/main", 4, 4));
+        packet.tables[0].push(json!({"change":"added","new":name,"name":name,"file":"app/main"}));
+    }
+    new.manifest["counts"]["entities"] = json!(new.tables[1].len());
+    packet.manifest["new"]["counts"]["entities"] = json!(new.tables[1].len());
+    packet.manifest["counts"]["entities"]["added"] = json!(56);
+    packet.tables[3].reverse();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let first = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap();
+    assert_eq!(first.items.len(), 50);
+    assert_eq!(first.next_offset, Some(50));
+    let last = model
+        .impact(
+            ImpactKind::Internal,
+            DiffFilter::default(),
+            PageRequest {
+                offset: 50,
+                ..PageRequest::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(last.next_offset, None);
+    let ties = first
+        .items
+        .iter()
+        .chain(&last.items)
+        .filter_map(|row| match row {
+            ImpactRow::Entity(row) => row
+                .new
+                .as_ref()
+                .map(|side| side.name.as_str())
+                .filter(|name| name.starts_with("tie-")),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ties,
+        (0..52).map(|i| format!("tie-{i:02}")).collect::<Vec<_>>()
+    );
+    let candidates = model
+        .impact(
+            ImpactKind::RenameCandidates,
+            DiffFilter::default(),
+            PageRequest {
+                limit: 1,
+                offset: 0,
+            },
+        )
+        .unwrap();
+    let ImpactRow::Candidate(row) = candidates.items[0] else {
+        panic!("candidate not projected")
+    };
+    assert_eq!(row.row.rank, 1);
+    assert_eq!(candidates.next_offset, Some(1));
+}
+
+#[test]
+fn diff_reader_rejects_crlf_and_record_size_at_the_line() {
+    let (_, _, packet) = example();
+    let manifest = serde_json::to_vec(&packet.manifest).unwrap();
+    let bytes = jsonl(&packet.tables[0][..1]);
+    let mut crlf = bytes[..bytes.len() - 1].to_vec();
+    crlf.extend(b"\r\n");
+    for (limit, data, kind) in [
+        (
+            Limits::default().record_bytes,
+            crlf.as_slice(),
+            LoadErrorKind::Malformed,
+        ),
+        (bytes.len() - 2, bytes.as_slice(), LoadErrorKind::Limit),
+    ] {
+        let mut builder = DiffBuilder::begin(
+            &manifest,
+            Limits {
+                record_bytes: limit,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let error = builder.read_table(DiffTable::Entities, data).unwrap_err();
+        assert_eq!(
+            (error.kind, error.file, error.line),
+            (kind, "entities.jsonl", Some(1))
+        );
+    }
+}
+
+#[test]
+fn nearby_gap_includes_two_lines_and_excludes_three() {
+    let (old, mut new, mut packet) = example();
+    for line in [0, 4, 5] {
+        new.tables[6].push(json!({"gap":"unattributed-references","file":"schema/api",
+            "range":[line,0,line,1],"src":"scip:test"}));
+    }
+    new.manifest["counts"]["gaps"] = json!(4);
+    packet.manifest["new"]["counts"]["gaps"] = json!(4);
+    packet.manifest["new"]["gaps"]["unattributed-references"] = json!(4);
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let rows = model
+        .impact(
+            ImpactKind::PublicSurface,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap();
+    let member = find_entity(&rows.items, "member").new.as_ref().unwrap();
+    let mut nearby = member
+        .observations
+        .iter()
+        .filter_map(|o| match o {
+            Observation::NearbyGap { range, .. } => Some(range.start().0),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    nearby.sort_unstable();
+    assert_eq!(nearby, [0, 2, 4]);
+    assert_eq!(model.coverage(TestView::Include).new.selected_gap_rows, 4);
+}
+
+#[test]
+fn candidate_competition_and_an_absent_runner_are_distinct() {
+    let (mut old, mut new, mut packet) = example();
+    let mut rival_entity = entity("rival", "x:function", "callable", "app/main", 17, 18);
+    rival_entity["test"] = json!("cfg");
+    old.tables[1].push(rival_entity);
+    new.tables[1]
+        .iter_mut()
+        .find(|row| row["key"] == "arrive")
+        .unwrap()["test"] = json!("cfg");
+    old.manifest["counts"]["entities"] = json!(old.tables[1].len());
+    packet.manifest["old"]["counts"]["entities"] = json!(old.tables[1].len());
+    packet.tables[0]
+        .push(json!({"change":"removed","old":"rival","name":"rival","file":"app/main"}));
+    packet.manifest["counts"]["entities"]["removed"] = json!(2);
+    let mut rival = packet.tables[3][0].clone();
+    rival["old"] = json!("rival");
+    rival["score"] = json!(500_000);
+    packet.tables[3].push(rival);
+    packet.manifest["counts"]["candidates"] = json!(3);
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let rows = model
+        .impact(
+            ImpactKind::RenameCandidates,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap();
+    let contender = rows
+        .items
+        .iter()
+        .find_map(|row| match row {
+            ImpactRow::Candidate(row) if row.row.old == "rival" => Some(*row),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(contender.next_margin, None);
+    assert_eq!(
+        contender.held,
+        [
+            CandidateHold::CompetingOld,
+            CandidateHold::NoRecordedRunnerUp
+        ]
+    );
+    let peers = model
+        .candidate_competitors(contender.id, PageRequest::default())
+        .unwrap();
+    assert_eq!(peers.items[0].old_entity_key, "vanish");
+    assert_eq!(peers.visibility.matching, 1);
+    let filtered = |tests, exclude_held_candidates| {
+        model
+            .impact(
+                ImpactKind::RenameCandidates,
+                DiffFilter {
+                    tests,
+                    exclude_held_candidates,
+                    ..DiffFilter::default()
+                },
+                PageRequest::default(),
+            )
+            .unwrap()
+    };
+    let hidden = filtered(TestView::HideTests, false);
+    assert_eq!(
+        (hidden.visibility.test_only, hidden.visibility.excluded),
+        (1, 1)
+    );
+    assert!(
+        hidden
+            .items
+            .iter()
+            .all(|row| !matches!(row, ImpactRow::Candidate(c) if c.row.old == "rival"))
+    );
+    let both = filtered(TestView::HideTests, true);
+    assert_eq!(
+        (both.visibility.held_candidates, both.visibility.excluded),
+        (3, 3)
+    );
+    assert_eq!(both.items, []);
+}
+
+#[test]
+fn unprojectable_package_identity_retains_recorded_totals() {
+    let (mut old, mut new, mut packet) = example();
+    for (side, snapshot) in [("old", &mut old), ("new", &mut new)] {
+        snapshot.tables[2].push(
+            json!({"key":"opaque","symbol":"scip-test cargo opaque 1 Module#",
+            "package":{"manager":"cargo","name":"opaque","version":"1"},"src":"scip:test"}),
+        );
+        snapshot.tables[4].push(json!({"from":"root","to":"opaque","rel":"ref","roles":[],
+            "sites":[["app/main",4,0,4,1]],"src":"core:reference-in-body"}));
+        for (table, index) in [("relations", 4), ("externals", 2)] {
+            snapshot.manifest["counts"][table] = json!(snapshot.tables[index].len());
+            packet.manifest[side]["counts"][table] = json!(snapshot.tables[index].len());
+        }
+    }
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let full = model.overview(TestView::Include);
+    assert_eq!(full.selected_packages, Some(full.recorded_packages));
+    assert_eq!(model.overview(TestView::HideTests).selected_packages, None);
+}

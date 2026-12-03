@@ -37,17 +37,28 @@ fn page<T>(
     request: PageRequest,
     coverage: Coverage<'_>,
 ) -> Result<Page<'_, T>, QueryError> {
-    if !(1..=200).contains(&request.limit) {
-        return Err(QueryError::InvalidLimit);
-    }
-    let offset = request.offset.min(items.len());
-    let end = offset + request.limit.min(items.len() - offset);
-    let next_offset = (end < items.len()).then_some(end);
+    let (range, next_offset) = page_window(items.len(), request)?;
     Ok(Page {
-        items: items.into_iter().skip(offset).take(end - offset).collect(),
+        items: items
+            .into_iter()
+            .skip(range.start)
+            .take(range.len())
+            .collect(),
         coverage,
         next_offset,
     })
+}
+
+pub(crate) fn page_window(
+    len: usize,
+    request: PageRequest,
+) -> Result<(std::ops::Range<usize>, Option<usize>), QueryError> {
+    if !(1..=200).contains(&request.limit) {
+        return Err(QueryError::InvalidLimit);
+    }
+    let offset = request.offset.min(len);
+    let end = offset + request.limit.min(len - offset);
+    Ok((offset..end, (end < len).then_some(end)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

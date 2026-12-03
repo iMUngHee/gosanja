@@ -170,22 +170,7 @@ impl SnapshotBuilder {
             return Err(error(LoadErrorKind::Limit, "manifest exceeds byte limit"));
         }
 
-        let header: VersionHeader = decode_object(manifest_bytes)
-            .map_err(|detail| error(LoadErrorKind::Malformed, &detail))?;
-        let version = header
-            .schema
-            .parse::<Version>()
-            .map_err(|invalid| error(LoadErrorKind::Version, &invalid.to_string()))?;
-        match compat::accept(SCHEMA_VERSION, version) {
-            Ok(Acceptance::Full) => {}
-            Ok(Acceptance::SkipUnknown) => {
-                return Err(error(
-                    LoadErrorKind::Version,
-                    "reader cannot skip rows from a later version",
-                ));
-            }
-            Err(refusal) => return Err(error(LoadErrorKind::Version, &refusal.to_string())),
-        }
+        check_version(manifest_bytes, SCHEMA_VERSION)?;
 
         let manifest: Manifest = decode_object(manifest_bytes)
             .map_err(|detail| error(LoadErrorKind::Malformed, &detail))?;
@@ -283,13 +268,7 @@ impl SnapshotBuilder {
         let expected = table.expected(&self.manifest.counts);
         let max_record_bytes = self.limits.record_bytes;
         let remaining = self.limits.records - self.rows;
-        let mut rows = Rows {
-            table,
-            expected,
-            max_record_bytes,
-            remaining,
-            count: 0,
-        };
+        let mut rows = Rows::new(table.file_name(), expected, max_record_bytes, remaining);
         match table {
             Table::Files => self.tables.files = rows.decode::<FileRow>(bytes)?,
             Table::Entities => self.tables.entities = rows.decode::<EntityRow>(bytes)?,
@@ -326,16 +305,31 @@ impl SnapshotBuilder {
     }
 }
 
-struct Rows {
-    table: Table,
+pub(crate) struct Rows {
+    file: &'static str,
     expected: u64,
     max_record_bytes: usize,
     remaining: u32,
-    count: u32,
+    pub count: u32,
 }
 
 impl Rows {
-    fn decode<T: serde::de::DeserializeOwned>(
+    pub(crate) const fn new(
+        file: &'static str,
+        expected: u64,
+        max_record_bytes: usize,
+        remaining: u32,
+    ) -> Self {
+        Self {
+            file,
+            expected,
+            max_record_bytes,
+            remaining,
+            count: 0,
+        }
+    }
+
+    pub(crate) fn decode<T: serde::de::DeserializeOwned>(
         &mut self,
         bytes: &[u8],
     ) -> Result<Vec<T>, LoadError> {
@@ -344,31 +338,31 @@ impl Rows {
         lines.next_back();
         for (index, line) in lines.enumerate() {
             if line.len() > self.max_record_bytes || self.count == self.remaining {
-                return Err(LoadError::row(
-                    self.table,
-                    index,
+                return Err(LoadError::new(
                     LoadErrorKind::Limit,
+                    self.file,
+                    Some(index + 1),
                     "record exceeds limit",
                 ));
             }
             if u64::from(self.count) == self.expected {
-                return Err(LoadError::row(
-                    self.table,
-                    index,
+                return Err(LoadError::new(
                     LoadErrorKind::Count,
+                    self.file,
+                    Some(index + 1),
                     "more rows than declared",
                 ));
             }
             if line.contains(&b'\r') {
-                return Err(LoadError::row(
-                    self.table,
-                    index,
+                return Err(LoadError::new(
                     LoadErrorKind::Malformed,
+                    self.file,
+                    Some(index + 1),
                     "JSONL requires LF line endings",
                 ));
             }
             let row = decode_object(line).map_err(|detail| {
-                LoadError::row(self.table, index, LoadErrorKind::Malformed, detail)
+                LoadError::new(LoadErrorKind::Malformed, self.file, Some(index + 1), detail)
             })?;
             rows.push(row);
             self.count += 1;
@@ -376,7 +370,7 @@ impl Rows {
         if u64::from(self.count) != self.expected {
             return Err(LoadError::new(
                 LoadErrorKind::Count,
-                self.table.file_name(),
+                self.file,
                 None,
                 format!("expected {} rows, read {}", self.expected, self.count),
             ));
@@ -385,7 +379,29 @@ impl Rows {
     }
 }
 
-fn decode_object<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, String> {
+pub(crate) fn check_version(manifest_bytes: &[u8], reader: Version) -> Result<(), LoadError> {
+    let error = |kind, detail: &str| LoadError::new(kind, MANIFEST, None, detail);
+    let header: VersionHeader =
+        decode_object(manifest_bytes).map_err(|detail| error(LoadErrorKind::Malformed, &detail))?;
+    let version = header
+        .schema
+        .parse::<Version>()
+        .map_err(|invalid| error(LoadErrorKind::Version, &invalid.to_string()))?;
+    match compat::accept(reader, version) {
+        Ok(Acceptance::Full) => {}
+        Ok(Acceptance::SkipUnknown) => {
+            return Err(error(
+                LoadErrorKind::Version,
+                "reader cannot skip rows from a later version",
+            ));
+        }
+        Err(refusal) => return Err(error(LoadErrorKind::Version, &refusal.to_string())),
+    }
+
+    Ok(())
+}
+
+pub(crate) fn decode_object<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, String> {
     let text = std::str::from_utf8(bytes).map_err(|invalid| invalid.to_string())?;
     if !text.trim_start().starts_with('{') {
         return Err("expected a JSON object".into());
