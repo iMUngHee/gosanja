@@ -23,7 +23,8 @@
 # the file system's root, holds one. A Rust index is the base layer of this workspace's Rust
 # adapter, which analyses with the rust-analyzer libraries it is built with; no rust-analyzer
 # of the host is run. The TypeScript indexes are made by the scip-typescript the TypeScript
-# adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`. No host
+# adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`. GOSANJA_TS_PACKAGE
+# can name the absolute directory of a prepared copy of that adapter. No host
 # scip-typescript is run. Override the Go indexer with SCIP_GO, and record the versions this prints in
 # fixtures/README.md when you commit new indexes.
 # go-flow indexes with the host build context, cgo disabled, and a warm Go module cache.
@@ -120,7 +121,7 @@ while :; do
 done
 
 scip_go=${SCIP_GO:-scip-go}
-ts_package=$repo/adapters/typescript
+ts_package=${GOSANJA_TS_PACKAGE:-$repo/adapters/typescript}
 ts_indexer=$ts_package/node_modules/@sourcegraph/scip-typescript/dist/src/main.js
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$repo/rust-toolchain.toml")
 [ -n "$toolchain" ] || die "no channel in $repo/rust-toolchain.toml"

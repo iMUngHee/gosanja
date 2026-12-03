@@ -131,8 +131,8 @@ There is no hosted CI yet, so this script is what a change has to pass.
 ## The live checks
 
 ```sh
-scripts/check-live.sh                         # all five sections
-scripts/check-live.sh rust-fixtures go-live   # explicit sections
+scripts/check-live.sh                         # all six sections
+scripts/check-live.sh rust-fixtures ts-fixtures # explicit sections
 scripts/check-live.sh --changed main         # select by paths changed against main
 ```
 
@@ -145,14 +145,20 @@ The sections run in order. Every skipped section is printed with its reason.
   1.90.0 and 1.100.0 toolchains in addition to the pinned workspace toolchain.
 - `go-fixtures` regenerates `go-flow` and compares its snapshot with the checked-in snapshot.
 - `go-live` runs the Go adapter's live tests and needs `inotifywait`.
+- `ts-fixtures` regenerates `ts-basic` and `ts-flow` at the fixed fixture paths and compares
+  both SCIP indexes and snapshots byte for byte. It needs Node 22.23.4 or later, npm,
+  and the packages from the TypeScript adapter's npm lock in the local cache. It installs and
+  patches the locked indexer in a temporary directory. Prime the cache with
+  `npm --prefix adapters/typescript ci` if needed.
 
 Both Go sections need the Go and `scip-go` versions named in [fixtures/README.md](../fixtures/README.md).
 The fixture sections share one build of the engine and the adapters they use.
 
 `--changed <base>` considers commits, staged and unstaged changes, and non-ignored untracked
 files. Workspace crate, specification and Cargo toolchain changes select every section.
-Changes to `fixtures/README.md` select the fixture checks because regeneration reads its
-control tables. Other documentation under `docs/`, the root README and changelog, agent
+Changes to the TypeScript adapter or either TypeScript fixture select `ts-fixtures`.
+Changes to `fixtures/regenerate.sh` or `fixtures/README.md` select the fixture checks.
+Other documentation under `docs/`, the root README and changelog, agent
 guidance, and the gate and self-check scripts select no live checks. A path without a mapping
 selects every section.
 

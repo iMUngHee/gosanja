@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live"
+all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live ts-fixtures"
 
 usage() {
     cat <<USAGE
@@ -44,6 +44,9 @@ case ${1:-} in
         adapters/rust/tests/*) sections="$sections rust-live" ;;
         adapters/rust/*) sections="$sections rust-repeat rust-fixtures rust-live" ;;
         adapters/go/* | fixtures/go-flow/*) sections="$sections go-fixtures go-live" ;;
+        adapters/typescript/* | fixtures/ts-basic/* | fixtures/ts-flow/*)
+            sections="$sections ts-fixtures"
+            ;;
         fixtures/rust-targets/*) sections="$sections rust-repeat rust-fixtures" ;;
         fixtures/rust-flow/*) sections="$sections rust-fixtures rust-live" ;;
         fixtures/rust-basic/* | fixtures/rust-recall/* | fixtures/rust-calls/* | \
@@ -51,9 +54,9 @@ case ${1:-} in
             sections="$sections rust-fixtures"
             ;;
         fixtures/regenerate.sh | fixtures/README.md)
-            sections="$sections rust-repeat rust-fixtures go-fixtures"
+            sections="$sections rust-repeat rust-fixtures go-fixtures ts-fixtures"
             ;;
-        "" | adapters/typescript/* | fixtures/ts-basic/* | fixtures/ts-flow/* | fixtures/go-basic/*) ;;
+        "" | fixtures/go-basic/*) ;;
         CHANGELOG.md | README.md | docs/* | .ai/* | AGENTS.md | CLAUDE.md | .claude/* | \
             scripts/check.sh | scripts/self-check.sh) ;;
         *)
@@ -101,6 +104,7 @@ tools="cargo rustc"
 if selected rust-repeat rust-fixtures rust-live; then tools="$tools rustup"; fi
 if selected rust-live go-live; then tools="$tools inotifywait"; fi
 if selected go-fixtures go-live; then tools="$tools go scip-go"; fi
+if selected ts-fixtures; then tools="$tools node npm git"; fi
 for tool in $tools; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH; this check needs it and installs nothing"
 done
@@ -136,10 +140,31 @@ if selected go-fixtures go-live; then
     esac
 fi
 
-if selected rust-repeat rust-fixtures go-fixtures; then
+if selected rust-repeat rust-fixtures go-fixtures ts-fixtures; then
     fresh=$(mktemp -d /var/tmp/check-live.XXXXXX)
     trap 'rm -rf "$fresh"' EXIT
     trap 'exit 1' HUP INT TERM
+
+    if selected ts-fixtures; then
+        # Keep the offline install separate from the caller's adapter and any running gate.
+        ts_package=$fresh/typescript
+        mkdir "$ts_package" "$fresh/npm-home"
+        cp -R adapters/typescript/bin adapters/typescript/indexer adapters/typescript/src \
+            adapters/typescript/package.json adapters/typescript/package-lock.json "$ts_package/"
+        npm_cache=$(npm config get cache)
+        (
+            cd "$ts_package"
+            ts_run() {
+                env -i PATH="$PATH" HOME="$fresh/npm-home" TMPDIR="$fresh" \
+                    npm_config_cache="$npm_cache" "$@"
+            }
+            echo "node: $(ts_run node --version)"
+            echo "npm: $(ts_run npm --version)"
+            ts_run npm ci --offline --ignore-scripts --no-audit --no-fund --engine-strict ||
+                die "offline TypeScript install failed; fill npm's cache with 'npm --prefix adapters/typescript ci' if packages are missing"
+            ts_run node indexer/pin.ts apply
+        )
+    fi
 
     set -- -p gosanja
     if selected rust-repeat rust-fixtures; then set -- "$@" -p gosanja-adapter-rust; fi
@@ -211,4 +236,21 @@ if selected go-live; then
     echo "== go-live"
     (cd adapters/go && GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local GOWORK=off TMPDIR=/var/tmp \
         go test -tags live -count=1 -v -run '^TestLive' ./cmd/gosanja-adapter-go)
+fi
+
+if selected ts-fixtures; then
+    echo "== ts-fixtures"
+    GOSANJA_TS_PACKAGE="$ts_package" regenerate "$fresh/ts" ts-basic ts-flow
+    # The ts-basic snapshot records only the facts in its standalone SCIP index.
+    "$bin/gosanja" index --scip "$fresh/ts/ts-basic/index.scip" --root fixtures/ts-basic \
+        --out "$fresh/ts/ts-basic/expected"
+    for fixture in ts-basic ts-flow; do
+        for path in "$fixture/index.scip" "$fixture/expected"; do
+            if ! diff -r "$fresh/ts/$path" "fixtures/$path" >"$fresh/diff" 2>&1; then
+                head -n 20 "$fresh/diff" >&2
+                die "a fresh run gives another fixtures/$path"
+            fi
+        done
+        echo "$fixture: the checked-in index and snapshot reproduced byte for byte"
+    done
 fi
