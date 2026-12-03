@@ -131,9 +131,9 @@ There is no hosted CI yet, so this script is what a change has to pass.
 ## The live checks
 
 ```sh
-scripts/check-live.sh                         # all six sections
-scripts/check-live.sh rust-fixtures ts-fixtures # explicit sections
-scripts/check-live.sh --changed main         # select by paths changed against main
+scripts/check-live.sh                        # all sections
+scripts/check-live.sh ts-fixtures ts-live    # explicit sections
+scripts/check-live.sh --changed main        # select by paths changed against main
 ```
 
 The sections run in order. Every skipped section is printed with its reason.
@@ -146,17 +146,21 @@ The sections run in order. Every skipped section is printed with its reason.
 - `go-fixtures` regenerates `go-flow` and compares its snapshot with the checked-in snapshot.
 - `go-live` runs the Go adapter's live tests and needs `inotifywait`.
 - `ts-fixtures` regenerates `ts-basic` and `ts-flow` at the fixed fixture paths and compares
-  both SCIP indexes and snapshots byte for byte. It needs Node 22.23.4 or later, npm,
-  and the packages from the TypeScript adapter's npm lock in the local cache. It installs and
-  patches the locked indexer in a temporary directory. Prime the cache with
-  `npm --prefix adapters/typescript ci` if needed.
+  both SCIP indexes and snapshots byte for byte.
+- `ts-live` indexes a relocated read-only copy of `ts-flow` and compares the snapshot with
+  the checked-in one. It needs `inotifywait` to observe writes in the copy and the caller's
+  HOME. The gate also runs the pinned TypeScript indexer and checks the resulting snapshots.
 
 Both Go sections need the Go and `scip-go` versions named in [fixtures/README.md](../fixtures/README.md).
-The fixture sections share one build of the engine and the adapters they use.
+Both TypeScript sections need Node 22.23.4 or later, npm, and the packages from the adapter's
+npm lock in the local cache. They share a temporary installation and apply the pinned indexer
+patches there. Prime the cache with `npm --prefix adapters/typescript ci` if needed.
+The fixture sections and `ts-live` share one build of the engine and the adapters they use.
 
 `--changed <base>` considers commits, staged and unstaged changes, and non-ignored untracked
 files. Workspace crate, specification and Cargo toolchain changes select every section.
-Changes to the TypeScript adapter or either TypeScript fixture select `ts-fixtures`.
+Changes to the TypeScript adapter or `ts-flow` select both TypeScript sections. Changes to
+`ts-basic` select `ts-fixtures`.
 Changes to `fixtures/regenerate.sh` or `fixtures/README.md` select the fixture checks.
 Other documentation under `docs/`, the root README and changelog, agent
 guidance, and the gate and self-check scripts select no live checks. A path without a mapping

@@ -6,16 +6,14 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { TestContext } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { run } from "../../src/main.ts";
 import type { Site } from "../../src/contract.ts";
+import { PACKAGE, REPO, scratch } from "./fixtures.ts";
 
-export const PACKAGE = path.resolve(import.meta.dirname, "../..");
-export const REPO = path.resolve(PACKAGE, "../..");
-export const FIXTURES = path.join(REPO, "fixtures");
+export { PACKAGE, REPO, FIXTURES, scratch, copyFixture } from "./fixtures.ts";
 export const LAUNCHER = path.join(PACKAGE, "bin", "gosanja-adapter-typescript");
 
 const require = createRequire(import.meta.url);
@@ -25,38 +23,12 @@ export const PINNED_INDEXER = path.join(
   "dist/src/main.js",
 );
 
-/** A new empty directory, removed when the test ends. Its path has no link in it, so that a
- * comparison of paths the adapter canonicalised holds. */
-export function scratch(t: TestContext, prefix = "gosanja-ts-"): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 /** Writes `files`, relative path to content, under `dir`. */
 export function writeTree(dir: string, files: Record<string, string | Uint8Array>): void {
   for (const [rel, content] of Object.entries(files)) {
     const target = path.join(dir, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, content);
-  }
-}
-
-/** Copies a fixture's project, without its index and snapshot, to `dest`, writable. */
-export function copyFixture(name: string, dest: string): void {
-  const from = path.join(FIXTURES, name);
-  fs.cpSync(from, dest, {
-    recursive: true,
-    filter: (src) => {
-      const rel = path.relative(from, src);
-      return rel !== "index.scip" && rel !== "expected" && !rel.startsWith(`expected${path.sep}`);
-    },
-  });
-  // The copy keeps a read-only checkout's modes, the copied root's own included.
-  fs.chmodSync(dest, 0o755);
-  for (const entry of fs.readdirSync(dest, { recursive: true, withFileTypes: true })) {
-    const target = path.join(entry.parentPath, entry.name);
-    fs.chmodSync(target, entry.isDirectory() ? 0o755 : 0o644);
   }
 }
 

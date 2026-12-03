@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live ts-fixtures"
+all_sections="rust-repeat rust-fixtures rust-live go-fixtures go-live ts-fixtures ts-live"
 
 usage() {
     cat <<USAGE
@@ -44,9 +44,10 @@ case ${1:-} in
         adapters/rust/tests/*) sections="$sections rust-live" ;;
         adapters/rust/*) sections="$sections rust-repeat rust-fixtures rust-live" ;;
         adapters/go/* | fixtures/go-flow/*) sections="$sections go-fixtures go-live" ;;
-        adapters/typescript/* | fixtures/ts-basic/* | fixtures/ts-flow/*)
-            sections="$sections ts-fixtures"
+        adapters/typescript/* | fixtures/ts-flow/*)
+            sections="$sections ts-fixtures ts-live"
             ;;
+        fixtures/ts-basic/*) sections="$sections ts-fixtures" ;;
         fixtures/rust-targets/*) sections="$sections rust-repeat rust-fixtures" ;;
         fixtures/rust-flow/*) sections="$sections rust-fixtures rust-live" ;;
         fixtures/rust-basic/* | fixtures/rust-recall/* | fixtures/rust-calls/* | \
@@ -102,9 +103,9 @@ done
 
 tools="cargo rustc"
 if selected rust-repeat rust-fixtures rust-live; then tools="$tools rustup"; fi
-if selected rust-live go-live; then tools="$tools inotifywait"; fi
+if selected rust-live go-live ts-live; then tools="$tools inotifywait"; fi
 if selected go-fixtures go-live; then tools="$tools go scip-go"; fi
-if selected ts-fixtures; then tools="$tools node npm git"; fi
+if selected ts-fixtures ts-live; then tools="$tools node npm git"; fi
 for tool in $tools; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH; this check needs it and installs nothing"
 done
@@ -121,7 +122,7 @@ if selected rust-live; then
             die "the toolchain $toolchain is not installed; this check needs it and installs nothing"
     done
 fi
-if selected rust-live go-live; then
+if selected rust-live go-live ts-live; then
     echo "inotifywait: $(inotifywait --help 2>&1 | head -n 1)"
 fi
 if selected go-fixtures go-live; then
@@ -140,12 +141,12 @@ if selected go-fixtures go-live; then
     esac
 fi
 
-if selected rust-repeat rust-fixtures go-fixtures ts-fixtures; then
+if selected rust-repeat rust-fixtures go-fixtures ts-fixtures ts-live; then
     fresh=$(mktemp -d /var/tmp/check-live.XXXXXX)
     trap 'rm -rf "$fresh"' EXIT
     trap 'exit 1' HUP INT TERM
 
-    if selected ts-fixtures; then
+    if selected ts-fixtures ts-live; then
         # Keep the offline install separate from the caller's adapter and any running gate.
         ts_package=$fresh/typescript
         mkdir "$ts_package" "$fresh/npm-home"
@@ -168,7 +169,7 @@ if selected rust-repeat rust-fixtures go-fixtures ts-fixtures; then
 
     set -- -p gosanja
     if selected rust-repeat rust-fixtures; then set -- "$@" -p gosanja-adapter-rust; fi
-    echo "check-live: build fixture tools"
+    echo "check-live: build shared tools"
     CARGO_TARGET_DIR="$fresh/tools" cargo build --locked --quiet "$@"
     bin=$fresh/tools/debug
     if selected go-fixtures; then
@@ -253,4 +254,10 @@ if selected ts-fixtures; then
         done
         echo "$fixture: the checked-in index and snapshot reproduced byte for byte"
     done
+fi
+
+if selected ts-live; then
+    echo "== ts-live"
+    env -i PATH="$PATH" TMPDIR="$fresh" GOSANJA_BIN="$bin" GOSANJA_TS_PACKAGE="$ts_package" \
+        node --test --test-reporter=spec adapters/typescript/test/write-isolation.live.ts
 fi
