@@ -902,6 +902,13 @@ fn collision_candidates_hold_only_their_directions_and_aggregate_sites() {
         held["pairs"],
         json!([{"from":"gamma","to":"alpha","scope":"all"}])
     );
+    let production = DIRECTIONS.replace("reference-site", "exclude-tests = true\nreference-site");
+    fs::write(root.join("gosanja.toml"), production).expect("production policy");
+    let focused = explain(root, &current, "alpha");
+    assert_eq!(
+        focused["rules"][0]["coverage"]["held"]["pairs"],
+        json!([{"from":"gamma","to":"alpha","scope":"production"}])
+    );
 }
 
 #[test]
