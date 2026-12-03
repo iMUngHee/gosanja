@@ -1,4 +1,4 @@
-# Adapter contract, version 0.7
+# Adapter contract, version 0.8
 
 An adapter is a program that knows one language ecosystem. The engine knows none: it runs an
 adapter, reads the files the adapter wrote, and builds a [snapshot](snapshot.md) from them. An
@@ -293,7 +293,7 @@ attached. The engine never matches by nearness. An adapter that has columns shou
 
 A column is converted from the adapter's unit to UTF-8 bytes against the text of its line. A
 row of `syntax.jsonl` or `calls.jsonl` that holds a `body`, an outline range, a `callee`, a
-closure `name`, a local call `target` or a `site` whose position lies outside its line or
+`tag`, a closure `name`, a local `target` or a `site` whose position lies outside its line or
 inside a character is dropped and counted in a `position-out-of-range` gap for its file;
 the rest of the layer is kept, as with an occurrence of the base layer. An anchor whose
 column cannot be converted matches nothing and is `unanchored`.
@@ -323,7 +323,7 @@ definition row. An adapter can record a nested function's directives on its `clo
 when the function has no row of its own. Give the string contents as written between their
 quotes, including escape spelling, empty strings and repetitions.
 
-An outline node has `k`, `detail?`, `range`, `callee?`, `name?`, `target?`, `directives?`
+An outline node has `k`, `detail?`, `range`, `callee?`, `tag?`, `name?`, `target?`, `directives?`
 and `children?`,
 with the kinds and meanings given in [snapshot.md](snapshot.md#syntaxjsonl). These rules bind
 the adapter:
@@ -342,6 +342,11 @@ the adapter:
   that the callee binds to a local closure. The range must exactly match one closure's
   `name` in the same outline. The engine preserves the field as local call evidence in the
   outline, without a relation or an `open-call` gap.
+- A `jsx` node spans the whole element. It has a non-empty, single-line `tag` inside that
+  range, covering the name token of its opening or self-closing tag. Write the node only
+  when the adapter proves that the tag resolves to a local closure. Its required `target`
+  matches exactly one closure's `name` in the same outline. The engine preserves the node
+  as syntax and derives no relation or gap from the node itself.
 - What the adapter cannot read, it marks with an `opaque` node covering the region. Leaving the
   region out would claim that it holds nothing.
 - Nodes are nested by containment and listed in source order.

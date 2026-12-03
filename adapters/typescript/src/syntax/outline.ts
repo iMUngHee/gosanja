@@ -5,10 +5,11 @@ import { directivesOf } from "./directives.ts";
 import { nodeRange, type IndexedDocument, type Range } from "./positions.ts";
 
 export interface OutlineNode {
-  k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call" | "opaque";
+  k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call" | "jsx" | "opaque";
   detail?: string;
   range: Range;
   callee?: Range;
+  tag?: Range;
   name?: Range;
   target?: Range;
   directives?: string[];
@@ -136,6 +137,14 @@ function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
     const directives = directivesOf(node);
     if (directives !== undefined) closure.directives = directives;
     return [closure];
+  }
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+    const tag = ts.isJsxElement(node) ? node.openingElement.tagName : node.tagName;
+    // TypeScript treats names beginning with an ASCII lowercase letter or containing a
+    // hyphen as intrinsic elements, even if there is a lexical binding of that name.
+    if (ts.isIdentifier(tag) && !/^[a-z]|-/.test(tag.text)) {
+      return [{ ...at("jsx", undefined, children(node, input)), tag: nodeRange(sf, tag) }];
+    }
   }
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     return children(node, input);

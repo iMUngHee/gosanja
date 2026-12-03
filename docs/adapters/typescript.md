@@ -259,8 +259,8 @@ Other readings of the index:
   within types. When the signature evidence is missing or shared, keys use a source-order
   ordinal and carry `key_stability: "positional"` in the snapshot.
 - **Locals are dropped.** Functions, classes and variables declared inside a function, and
-  the methods of an object literal, are `local` symbols, which the engine drops; a call of one
-  of a named closure may be recorded inside its outline. A parameter has a global symbol
+  methods of an object literal, are `local` symbols, which the engine drops. An outline can
+  record calls and JSX elements that name a local closure. A parameter has a global symbol
   and no entity, so a call of one is an `open-call` gap.
 - **The members of an object literal are numbered.** scip-typescript names a property of an
   object literal by its name and the number of properties of that name before it in the file
@@ -407,7 +407,8 @@ without a row, and a namespace's its statements.
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
 | `import(…)` | no node; what it holds is reported |
 | optional chaining (`?.`) | no branch node; any call and other nodes it holds are still reported |
-| a JSX element | its component may carry a `render` reference. The outline reports the calls written in its attributes and children |
+| a JSX element whose bare tag names an unmodified local closure in this outline | `jsx`, its `range` the whole element, `tag` the opening name token and `target` the closure's binding name |
+| other JSX elements | the outline reports the syntax in attributes and children, and an indexed component may carry a `render` reference |
 | a node at the 32nd level of an outline that holds more | `opaque` over its range (see below) |
 
 The outline does not go into a nested declaration that has a row of its own. It does go into
@@ -416,13 +417,15 @@ no extent of their own, so the references inside them belong to the enclosing de
 the outline says. Columns count UTF-16 code units, as TypeScript does, and the engine converts
 them.
 
-For a local target, the one-file TypeScript checker must bind the call and a named closure
-in the emitted outline to the same single declaration. Reference analysis checks for
+For a local target, the one-file TypeScript checker must bind the callee or JSX tag and a
+named closure in the emitted outline to the same single declaration. Reference analysis checks for
 writes to that binding. Related references that TypeScript reports as writes, such as some
 shorthand object properties, also leave the target unset. Calls through properties and
 aliases, declarations shared between scripts, and files using `with` or direct `eval` keep
 their ordinary call treatment.
 The target records the lexical binding. The outline still describes source syntax.
+When a JSX wrapper would push existing syntax beyond the depth limit, only the existing
+outline nodes are kept.
 
 ## What it cannot see
 

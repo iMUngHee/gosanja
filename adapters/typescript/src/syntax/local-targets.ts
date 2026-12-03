@@ -3,25 +3,24 @@ import ts from "typescript";
 import type { OutlineNode } from "./outline.ts";
 import { type IndexedDocument, nodeRange, type Range } from "./positions.ts";
 
-export function localCallTargets(
+export function localTargets(
   sf: ts.SourceFile,
   index: IndexedDocument,
   outlines: readonly (OutlineNode[] | undefined)[],
 ): void {
-  const rows: { names: Range[]; calls: { node: OutlineNode; callee: Range }[] }[] = [];
+  const rows: { names: Range[]; sites: { node: OutlineNode; token: Range }[] }[] = [];
   for (const outline of outlines) {
     if (outline === undefined) continue;
     const names: Range[] = [];
-    const calls: { node: OutlineNode; callee: Range }[] = [];
+    const sites: { node: OutlineNode; token: Range }[] = [];
     const stack = [...outline];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
       if (node.name !== undefined) names.push(node.name);
-      if (node.callee !== undefined && index.referencesAt(node.callee).size === 0) {
-        calls.push({ node, callee: node.callee });
-      }
+      const token = node.callee ?? node.tag;
+      if (token !== undefined && index.referencesAt(token).size === 0) sites.push({ node, token });
       if (node.children !== undefined) stack.push(...node.children);
     }
-    if (names.length > 0 && calls.length > 0) rows.push({ names, calls });
+    if (names.length > 0 && sites.length > 0) rows.push({ names, sites });
   }
   if (rows.length === 0) return;
 
@@ -51,7 +50,7 @@ export function localCallTargets(
     if (program === undefined || source === undefined) return;
     const checker = program.getTypeChecker();
     const bindings = new Map<string, ts.Identifier>();
-    const callees = new Map<string, ts.Identifier>();
+    const uses = new Map<string, ts.Identifier>();
     let dynamicLookup = false;
     const visit = (node: ts.Node): void => {
       if (ts.isWithStatement(node)) dynamicLookup = true;
@@ -70,9 +69,11 @@ export function localCallTargets(
         }
         if (
           (ts.isCallExpression(parent) && parent.expression === node) ||
-          (ts.isTaggedTemplateExpression(parent) && parent.tag === node)
+          (ts.isTaggedTemplateExpression(parent) && parent.tag === node) ||
+          ((ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent)) &&
+            parent.tagName === node)
         ) {
-          callees.set(nodeRange(source, node).join(":"), node);
+          uses.set(nodeRange(source, node).join(":"), node);
         }
       }
       ts.forEachChild(node, visit);
@@ -81,7 +82,7 @@ export function localCallTargets(
     if (dynamicLookup) return;
 
     const stable = new Map<ts.Symbol, boolean>();
-    for (const { names, calls } of rows) {
+    for (const { names, sites } of rows) {
       const local = new Map<ts.Symbol, { name: ts.Identifier; range: Range }>();
       for (const range of names) {
         const name = bindings.get(range.join(":"));
@@ -95,14 +96,13 @@ export function localCallTargets(
           continue;
         local.set(symbol, { name, range });
       }
-      for (const call of calls) {
-        const callee = callees.get(call.callee.join(":"));
-        if (callee === undefined) continue;
-        const symbol = checker.getSymbolAtLocation(callee);
+      for (const { node, token } of sites) {
+        const use = uses.get(token.join(":"));
+        if (use === undefined) continue;
+        const symbol = checker.getSymbolAtLocation(use);
         if (symbol === undefined) continue;
         const target = local.get(symbol);
-        if (target === undefined || callee.getText(source) !== target.name.getText(source))
-          continue;
+        if (target === undefined || use.getText(source) !== target.name.getText(source)) continue;
         if (!stable.has(symbol)) {
           const declaration = target.name.getStart(source);
           const references = service.getReferencesAtPosition(file, declaration);
@@ -112,7 +112,7 @@ export function localCallTargets(
               true,
           );
         }
-        if (stable.get(symbol)) call.node.target = target.range;
+        if (stable.get(symbol)) node.target = target.range;
       }
     }
   } finally {

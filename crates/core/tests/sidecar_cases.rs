@@ -474,6 +474,35 @@ fn a_local_call_keeps_its_target_without_an_open_call_or_global_edge() {
 }
 
 #[test]
+fn a_local_jsx_node_converts_the_tag_and_target_and_keeps_nested_calls() {
+    let call = json!({"k":"call","range":[1,2,1,10],"callee":[1,2,1,5]});
+    let mut row = json!({"anchor":owner(),"body":[0,0,2,7],"outline":[
+        {"k":"jsx","range":[1,0,1,10],"tag":[1,2,1,5],"target":[2,0,2,5],"children":[call]},
+        {"k":"closure","range":[2,5,2,7],"name":[2,0,2,5]}
+    ]});
+    let linked = run(&[row.clone()], &[]);
+    assert_eq!(
+        serde_json::to_value(&linked.syntax[0]).unwrap()["outline"][0],
+        json!({"k":"jsx","range":[1,0,1,12],"tag":[1,4,1,7],"target":[2,0,2,5],
+            "children":[{"k":"call","range":[1,4,1,12],"callee":[1,4,1,7]}]})
+    );
+    assert_eq!(
+        gosanja_core::validate::validate(&serialise(&linked), None).unwrap(),
+        []
+    );
+    row["outline"][0] = call;
+    let ordinary = run(&[row], &[]);
+    assert!(
+        linked
+            .relations
+            .iter()
+            .any(|relation| relation.rel == Rel::Call)
+    );
+    assert_eq!(linked.relations, ordinary.relations);
+    assert_eq!(linked.gaps, ordinary.gaps);
+}
+
+#[test]
 fn invalid_local_targets_discard_the_layer() {
     let named = json!({"k":"closure","range":[1,5,1,10],"name":[1,2,1,5]});
     let row = |outline: Vec<Value>| json!({"anchor":owner(),"body":[0,0,2,7],"outline":outline});

@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Local JSX targets in TypeScript outlines
+
+Snapshot 0.9 and adapter contract 0.8 add a `jsx` outline node spanning an element whose
+opening tag resolves to a local closure in the same outline. The node records the tag token
+and the closure's binding name. The adapter follows the lexically resolved binding and
+excludes bindings with additional writes. The graph's keys, references and calls stay
+the same. Diff 0.8 requires snapshot 0.9 inputs and includes `jsx` in the outline counts.
+Re-index both source revisions with the new engine before comparing them. Adapter authors
+should stamp 0.8 in their manifest and result. Rust callers constructing `OutlineNode` can
+set `tag` to `None` for other kinds and handle `OutlineKind::Jsx` in exhaustive matches.
+
 ### Unresolved TypeScript and JavaScript modules
 
 An unresolved written module specifier is recorded as an `unresolved-module` gap, with

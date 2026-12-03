@@ -438,7 +438,7 @@ fn only_a_call_node_may_name_a_callee_and_it_may_leave_it_out() {
 }
 
 #[test]
-fn a_local_call_target_must_name_one_closure_in_its_outline() {
+fn a_local_target_must_name_one_closure_in_its_outline() {
     let row = |outline: &str| {
         let files = appended(
             golden(),
@@ -469,6 +469,16 @@ fn a_local_call_target_must_name_one_closure_in_its_outline() {
         )))
         .contains(&("syntax.jsonl", "schema"))
     );
+
+    let jsx = r#"{"k":"jsx","range":[6,22,6,30],"tag":[6,23,6,26],"target":[6,12,6,15]}"#;
+    assert_eq!(check(&row(&format!("{named},{jsx}"))), []);
+    let invalid = [("syntax.jsonl", "invalid-local-jsx-target")];
+    assert_eq!(check(&row(jsx)), invalid);
+    assert_eq!(check(&row(&format!("{named},{named},{jsx}"))), invalid);
+    for bad_tag in ["[6,23,6,23]", "[6,23,7,1]", "[6,21,6,26]", "[6,28,6,31]"] {
+        let bad = jsx.replace("[6,23,6,26]", bad_tag);
+        assert_eq!(check(&row(&format!("{named},{bad}"))), invalid);
+    }
 }
 
 #[test]
@@ -647,7 +657,7 @@ fn noted(scopes: &[&str], rows: &[&str]) -> SnapshotFiles {
 /// A scope entry made by adapter `name`, with the given states of base and syntax.
 fn scope_of(path: &str, name: Option<&str>, base: &str, syntax: &str) -> String {
     let adapter = name.map_or_else(String::new, |name| {
-        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.7"}},"#)
+        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.8"}},"#)
     });
     format!(
         r#"{{"path":"{path}",{adapter}"indexers":[],"layers":{{"base":"{base}","syntax":"{syntax}","calls":"not-requested","build":"not-requested"}},"builds":[]}}"#

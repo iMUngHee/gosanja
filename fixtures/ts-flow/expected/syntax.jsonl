@@ -59,6 +59,7 @@
 {"key":"npm:ts-flow:src/`shapes.ts`/tally().~2","visibility":"export","src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`shapes.ts`/tally().~3","visibility":"export","outline":[{"k":"exit","detail":"return","range":[11,2,11,46],"children":[{"k":"branch","detail":"conditional","range":[11,9,11,45],"children":[{"k":"arm","detail":"then","range":[11,33,11,34]},{"k":"arm","detail":"else","range":[11,37,11,45]}]}]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`view.tsx`/","outline":[],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`view.tsx`/LocalView().","visibility":"export","outline":[{"k":"closure","range":[23,16,23,26],"name":[23,8,23,13]},{"k":"closure","range":[24,16,24,26],"name":[24,6,24,13]},{"k":"closure","range":[25,12,25,22]},{"k":"exit","detail":"return","range":[28,2,28,63],"children":[{"k":"jsx","range":[28,19,28,50],"tag":[28,20,28,25],"target":[23,8,23,13],"children":[{"k":"call","range":[28,27,28,41],"callee":[28,27,28,32]}]},{"k":"jsx","range":[28,50,28,59],"tag":[28,51,28,56],"target":[23,8,23,13]}]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`view.tsx`/Panel().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[3,2,3,24]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`view.tsx`/Twin#","src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`view.tsx`/Twin#value.","src":"adapter:typescript/syntax"}

@@ -451,6 +451,7 @@ mod tests {
             detail: None,
             range: Range(range),
             callee: callee.map(Range),
+            tag: None,
             name: None,
             target: None,
             directives: None,

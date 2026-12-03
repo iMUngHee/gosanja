@@ -239,6 +239,8 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `view.tsx [7,10,15]`, `widget.jsx [3,10,15]` | opening `Panel` tags | `View`, `Widget` | references to `Panel` with the `render` role |
 | `view.tsx [7,33,38]`, `widget.jsx [3,27,32]` | closing `Panel` tags | `View`, `Widget` | ordinary references to `Panel` |
 | `view.tsx [19,10,14]` | self-closing `Twin` tag | `TwinView` | render reference to the function and ordinary reference to the interface |
+| `view.tsx [28,20,25]`, `[28,51,56]` | paired and self-closing `Local` tags, byte columns after the crab | `LocalView` | JSX outline targets at `[23,8,13]`. The paired element retains its nested call to `count` at `[28,27,32]` |
+| `view.tsx [26,26,31]`, `[27,3,10]` | shadowing `Local` alias and reassigned `Changed` | `LocalView` | neither tag links to a local closure |
 | `legacy.js [11,9,20]` | `legacyTotal([])` in the nameless default function | the module `legacy.js` | declared call to `legacyTotal` |
 | `__tests__/imports.cjs [0,35,42]` | `require("../commonjs.cjs")` | the module `imports.cjs` | `open-call` gap at the callee, which has no indexed reference |
 

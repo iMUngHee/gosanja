@@ -706,12 +706,12 @@ mod tests {
             (json!([["../a.ts", 1, 3, 1, 8]]), false),
         ] {
             let result = json!({
-                "contract": "0.7", "layers": {"base": {"status":"ok"}},
+                "contract": "0.8", "layers": {"base": {"status":"ok"}},
                 "unresolved_modules": sites
             });
             fs::write(&file, result.to_string()).unwrap();
             assert_eq!(
-                read_result(dir.path(), "0.7", &["base"]).is_ok(),
+                read_result(dir.path(), "0.8", &["base"]).is_ok(),
                 accepted,
                 "{result}"
             );

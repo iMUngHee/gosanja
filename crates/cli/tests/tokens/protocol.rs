@@ -1,5 +1,5 @@
 fn token_engines() -> impl Iterator<Item = (Command, &'static str)> {
-    std::iter::once((binary(), "0.7")).chain(
+    std::iter::once((binary(), "0.8")).chain(
         std::env::var_os("GOSANJA_TOKEN_BASELINE_BIN").map(|path| (Command::new(path), "0.5")),
     )
 }
@@ -58,9 +58,9 @@ fn token_sites_malformed_requested_result_prevents_publication() {
 #[test]
 fn token_sites_refuse_old_contract_at_the_right_phase() {
     let old_describe = tempdir().unwrap();
-    let result = token_index(&mut binary(), "0.6", "good", old_describe.path());
+    let result = token_index(&mut binary(), "0.7", "good", old_describe.path());
     check(&result, 2);
-    assert!(String::from_utf8(result.stderr).unwrap().contains("0.6"));
+    assert!(String::from_utf8(result.stderr).unwrap().contains("0.7"));
     assert_eq!(
         fs::read_to_string(old_describe.path().join("commands")).unwrap(),
         "describe\n"
@@ -68,7 +68,7 @@ fn token_sites_refuse_old_contract_at_the_right_phase() {
     assert!(!old_describe.path().join("snapshot").exists());
 
     let old_result = tempdir().unwrap();
-    let result = token_index(&mut binary(), "0.7", "old-token-result", old_result.path());
+    let result = token_index(&mut binary(), "0.8", "old-token-result", old_result.path());
     check(&result, 3);
     let err = String::from_utf8(result.stderr).unwrap();
     assert!(
@@ -126,8 +126,8 @@ fn token_sites_reader_rejects_marks_outside_reference_sites() {
             let before = fs::read(&table).unwrap();
             fs::write(&table, &rows).unwrap();
             let result = validate();
-            check(&result, i32::from(contract == "0.7"));
-            if contract == "0.7" {
+            check(&result, i32::from(contract == "0.8"));
+            if contract == "0.8" {
                 let report = format!(
                     "{}{}",
                     String::from_utf8_lossy(&result.stdout),

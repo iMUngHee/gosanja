@@ -1158,6 +1158,65 @@ test("an unnamed class, object members and a string-named constructor get no ord
   ]);
 });
 
+test("local JSX targets follow the opening tag's lexical binding", (t) => {
+  const source = [
+    "export function View(callback: () => null) {",
+    "  const Local = () => null;",
+    "  let Changed = () => null;",
+    "  [Changed] = [callback];",
+    "  { const Local = callback; <Local />; }",
+    "  <Changed />;",
+    "  <Local>{Local()}</Local>;",
+    "  return <Local />;",
+    "}",
+    "",
+  ].join("\n");
+  const indexed = index(t, project(t, { "src/view.tsx": source }), "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const outline = rowAt(indexed.out, 0, 16)!.outline as OutlineNode[];
+  const target = [1, 8, 1, 13];
+  assert.deepEqual(outline.slice(2), [
+    {
+      k: "jsx",
+      range: [6, 2, 6, 26],
+      tag: [6, 3, 6, 8],
+      target,
+      children: [{ k: "call", range: [6, 10, 6, 17], callee: [6, 10, 6, 15], target }],
+    },
+    {
+      k: "exit",
+      detail: "return",
+      range: [7, 2, 7, 19],
+      children: [{ k: "jsx", range: [7, 9, 7, 18], tag: [7, 10, 7, 15], target }],
+    },
+  ]);
+});
+
+test("local JSX targets keep calls at the outline depth limit", (t) => {
+  const source = [
+    "export function View(condition: boolean) {",
+    "  const Local = () => null;",
+    ...Array.from({ length: MAX_DEPTH / 2 - 1 }, () => "if (condition) {"),
+    "  return <Local>{Local()}</Local>;",
+    ...Array.from({ length: MAX_DEPTH / 2 - 1 }, () => "}"),
+    "}",
+    "",
+  ].join("\n");
+  const indexed = index(t, project(t, { "src/view.tsx": source }), "base,syntax");
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  let [closure, branch] = rowAt(indexed.out, 0, 16)!.outline as OutlineNode[];
+  assert.equal(closure!.k, "closure");
+  for (let i = 0; i < MAX_DEPTH / 2 - 1; i++) {
+    assert.equal(branch!.k, "branch");
+    [branch] = branch!.children![0]!.children!;
+  }
+  assert.equal(branch!.k, "exit");
+  const line = MAX_DEPTH / 2 + 1;
+  assert.deepEqual(branch!.children, [
+    { k: "call", range: [line, 17, line, 24], callee: [line, 17, line, 22], target: closure!.name },
+  ]);
+});
+
 test("local call targets follow lexical bindings and exclude writes and indirect calls", (t) => {
   const source = [
     "export function outer(callback: () => void) {",

@@ -10,7 +10,7 @@ use crate::position::{Range, Site};
 pub const FORMAT: &str = "gosanja-snapshot";
 
 /// Snapshot schema version this crate reads and writes.
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 8);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
 
 /// `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,6 +571,8 @@ pub enum OutlineKind {
     Closure,
     /// A call expression.
     Call,
+    /// A JSX element that renders a local closure.
+    Jsx,
     /// A region the adapter could not read.
     Opaque,
     /// A value from a newer minor.
@@ -591,10 +593,13 @@ pub struct OutlineNode {
     /// The callee name token; `call` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callee: Option<Range>,
+    /// The opening tag name token; `jsx` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Range>,
     /// The name bound to a nested function. Only closures carry this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<Range>,
-    /// The name range of the local closure called within this outline.
+    /// The name range of the local closure called or rendered within this outline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Range>,
     /// Prologue directives of a nested function. Only closures carry this field.

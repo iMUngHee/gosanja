@@ -186,6 +186,12 @@ A 0.7 engine requires `0.7` in the manifest and in `result.json`. Syntax adapter
 an optional `name` range on a `closure` node when a declaration directly binds that function
 to one name. Existing syntax rows can be written as before with the updated contract version.
 
+### Upgrading to adapter contract 0.8
+
+A 0.8 engine requires `0.8` in the manifest and in `result.json`. A syntax adapter can
+write a `jsx` outline node with ranges for its opening tag name and its local closure's
+binding name in that outline. Adapters with no such evidence only need to update their contract stamp.
+
 ## Limiting a run's memory and time
 
 The engine has no limit of its own. A run is stopped by the operating system, which can

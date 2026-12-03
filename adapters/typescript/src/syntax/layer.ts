@@ -9,7 +9,7 @@ import type { Admitted } from "../scip.ts";
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
 import { type IdentityFact, identityFacts } from "./identities.ts";
 import { importSites } from "./imports.ts";
-import { localCallTargets } from "./local-calls.ts";
+import { localTargets } from "./local-targets.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
 import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
 import { renderSites, type RenderSite, type RenderValues } from "./renders.ts";
@@ -81,7 +81,7 @@ export function syntaxLayer(
       continue;
     }
     const facts = fileRows(admitted.rel, sf, { index, defined }, skipped);
-    localCallTargets(
+    localTargets(
       sf,
       index,
       facts.map((row) => row.outline),
@@ -100,6 +100,7 @@ export function syntaxLayer(
   rows.sort(byAnchor);
   identities.sort(byAnchor);
   for (const row of rows) {
+    if (row.outline !== undefined) row.outline = publishJsx(row.outline, 1);
     const problem = invariantBreak(row);
     if (problem !== undefined) {
       return { entry: failed("adapter-invariant"), rows: [], problem };
@@ -199,8 +200,37 @@ function anchorStart(sf: ts.SourceFile, candidate: Candidate): ts.LineAndCharact
 function cut(nodes: OutlineNode[], level: number): OutlineNode[] {
   return nodes.map((node) => {
     if (node.children === undefined) return node;
+    // JSX candidates take no level until a local target is established.
+    if (node.k === "jsx") return { ...node, children: cut(node.children, level) };
     if (level === MAX_DEPTH) return { k: "opaque", range: node.range };
     return { ...node, children: cut(node.children, level + 1) };
+  });
+}
+
+// Publish only proven JSX wrappers. Keep the original nodes when a wrapper would push
+// one of them beyond the depth limit.
+function publishJsx(nodes: OutlineNode[], level: number): OutlineNode[] {
+  const reachesLimit = (nodes: OutlineNode[], level: number): boolean =>
+    nodes.some((node) =>
+      node.k === "jsx"
+        ? reachesLimit(node.children ?? [], level)
+        : level === MAX_DEPTH || reachesLimit(node.children ?? [], level + 1),
+    );
+
+  return nodes.flatMap((node) => {
+    if (node.k === "jsx") {
+      if (level > MAX_DEPTH) return [];
+      const children = node.children ?? [];
+      if (node.target === undefined || reachesLimit(children, level)) {
+        return publishJsx(children, level);
+      }
+    }
+    if (node.children !== undefined) {
+      const children = publishJsx(node.children, level + 1);
+      if (children.length > 0) node.children = children;
+      else delete node.children;
+    }
+    return [node];
   });
 }
 

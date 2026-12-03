@@ -126,6 +126,9 @@
 {"from":"npm:ts-flow:src/`shapes.ts`/tally().~3","to":"npm:typescript:lib/`lib.es5.d.ts`/String#length.","rel":"ref","roles":[],"sites":[["src/shapes.ts",11,39,11,45]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/","to":"npm:ts-flow:src/`flow.ts`/","rel":"ref","roles":[],"sites":[["src/view.tsx",0,22,0,33]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"ref","roles":["import"],"sites":[["src/view.tsx",0,9,0,14]],"syntax_import_sites":[["src/view.tsx",0,9,0,14]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`view.tsx`/LocalView().","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/view.tsx","line":28,"col":27,"end":[28,32]}],"src":"adapter:typescript/syntax"}
+{"from":"npm:ts-flow:src/`view.tsx`/LocalView().","to":"npm:ts-flow:src/`flow.ts`/count().","rel":"ref","roles":[],"sites":[["src/view.tsx",28,27,28,32]],"src":"core:reference-in-body"}
+{"from":"npm:ts-flow:src/`view.tsx`/LocalView().","to":"npm:ts-flow:src/`view.tsx`/Panel().","rel":"ref","roles":[],"sites":[["src/view.tsx",26,18,26,23]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/Panel().","to":"npm:ts-flow:src/`view.tsx`/Panel().(props)","rel":"ref","roles":[],"sites":[["src/view.tsx",3,9,3,14]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/Panel().","to":"npm:ts-flow:src/`view.tsx`/Panel().(props)typeLiteral0:children.","rel":"ref","roles":[],"sites":[["src/view.tsx",3,15,3,23]],"src":"core:reference-in-body"}
 {"from":"npm:ts-flow:src/`view.tsx`/TwinView().","to":"npm:ts-flow:src/`view.tsx`/Twin#","rel":"ref","roles":[],"sites":[["src/view.tsx",19,10,19,14]],"src":"core:reference-in-body"}

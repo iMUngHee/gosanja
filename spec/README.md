@@ -4,9 +4,9 @@ Three interfaces of gosanja are specified here and are normative:
 
 | Document | Interface | Version |
 | --- | --- | --- |
-| [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.8 |
-| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.7 |
-| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.7 |
+| [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.9 |
+| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
+| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.8 |
 
 The JSON Schemas under [schema/](schema/) define the shape of every file. Where a document and
 a schema disagree, that is a defect in both: report it, and until it is fixed the schema decides
@@ -51,6 +51,14 @@ for each such change.
 
 The current versions were classified this way:
 
+- **Adapter contract 0.8 and snapshot schema 0.9.** The closed outline kind enumeration
+  gains `jsx`, a JSX element with a `tag` token and a `target` naming a local closure in
+  the same outline (minor). The engine requires a 0.8 adapter and a 0.9 snapshot.
+- **Diff schema 0.8.** A side's `schema` is 0.9 (minor under major 0). The existing
+  outline count map can include `jsx`. A 0.8 reader refuses a 0.7 diff.
+
+Previous changes:
+
 - **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range, a `call`
   can carry that range as its local `target`, and `syntax.jsonl` accepts tagged identity and
   render rows with exact value symbols. The result can carry unresolved module sites (minor).
@@ -66,8 +74,6 @@ The current versions were classified this way:
   `key_stability`, reference changes can carry `render`, and the sides can count
   `unresolved-module` gaps (minor). It reads snapshot 0.8
   inputs only, so a 0.7 reader refuses a 0.6 diff.
-
-Previous changes:
 
 - **Adapter contract 0.6.** Unchanged in shape. The engine now stores the diagnostic codes
   of a layer that is `ok`; an adapter has nothing to change.

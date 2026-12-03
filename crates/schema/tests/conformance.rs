@@ -108,6 +108,7 @@ fn outline() -> Vec<OutlineNode> {
         detail: Some("if".into()),
         range: Range::new(3, 4, 7, 5),
         callee: None,
+        tag: None,
         name: None,
         target: None,
         directives: None,
@@ -117,6 +118,7 @@ fn outline() -> Vec<OutlineNode> {
                 detail: None,
                 range: Range::new(4, 8, 4, 15),
                 callee: Some(Range::new(4, 8, 4, 13)),
+                tag: None,
                 name: None,
                 target: None,
                 directives: None,
@@ -127,6 +129,7 @@ fn outline() -> Vec<OutlineNode> {
                 detail: Some("macro".into()),
                 range: Range::new(6, 8, 6, 30),
                 callee: None,
+                tag: None,
                 name: None,
                 target: None,
                 directives: None,
@@ -740,8 +743,8 @@ fn every_gap_kind_passes_its_schema() {
 
 #[test]
 fn the_interfaces_are_at_their_current_versions() {
-    assert_eq!(CONTRACT_VERSION.to_string(), "0.7");
-    assert_eq!(SCHEMA_VERSION.to_string(), "0.8");
+    assert_eq!(CONTRACT_VERSION.to_string(), "0.8");
+    assert_eq!(SCHEMA_VERSION.to_string(), "0.9");
     assert_eq!(
         gosanja_schema::diff::SCHEMA_VERSION.to_string(),
         DIFF_SCHEMA
@@ -1185,18 +1188,41 @@ fn only_a_call_node_names_a_callee_and_it_may_omit_it() {
     schemas.assert_invalid("syntax-fact", &fact(branch_with));
 }
 
+#[test]
+fn jsx_requires_a_tag_and_target_and_reserves_the_tag_for_jsx() {
+    let schemas = Schemas::load();
+    let row = |node: &Value| json!({"key": "cargo:demo:a/f().", "outline": [node], "src": "adapter:x/syntax"});
+    let fact =
+        |node: &Value| json!({"anchor": {"file": "a.rs", "line": 0, "col": 3}, "outline": [node]});
+    let jsx =
+        json!({"k": "jsx", "range": [1, 4, 1, 12], "tag": [1, 5, 1, 8], "target": [0, 0, 0, 3]});
+    schemas.assert_valid("syntax", &row(&jsx));
+    schemas.assert_valid("syntax-fact", &fact(&jsx));
+    for field in ["tag", "target"] {
+        let mut invalid = jsx.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        schemas.assert_invalid("syntax", &row(&invalid));
+        schemas.assert_invalid("syntax-fact", &fact(&invalid));
+    }
+    let mut call = jsx;
+    call["k"] = json!("call");
+    call["callee"] = json!([1, 5, 1, 8]);
+    schemas.assert_invalid("syntax", &row(&call));
+    schemas.assert_invalid("syntax-fact", &fact(&call));
+}
+
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
-const DIFF_SCHEMA: &str = "0.7";
+const DIFF_SCHEMA: &str = "0.8";
 
 #[test]
-fn diff_schema_version_accepts_0_6_and_refuses_0_5() {
+fn diff_schema_version_accepts_0_8_and_refuses_0_7() {
     use gosanja_schema::diff::SCHEMA_VERSION as DIFF_VERSION;
     let path = repository().join("spec/examples/diff-basic/manifest.json");
     let current: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(current["schema"], "0.7");
-    assert_eq!(current["old"]["schema"], "0.8");
-    assert_eq!(current["new"]["schema"], "0.8");
+    assert_eq!(current["schema"], "0.8");
+    assert_eq!(current["old"]["schema"], "0.9");
+    assert_eq!(current["new"]["schema"], "0.9");
     let writer = |manifest: &Value| {
         manifest["schema"]
             .as_str()
@@ -1209,7 +1235,7 @@ fn diff_schema_version_accepts_0_6_and_refuses_0_5() {
         Ok(compat::Acceptance::Full)
     );
     let mut previous = current;
-    previous["schema"] = json!("0.5");
+    previous["schema"] = json!("0.7");
     let writer = writer(&previous);
     assert_eq!(
         compat::accept(DIFF_VERSION, writer),

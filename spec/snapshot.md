@@ -1,4 +1,4 @@
-# Snapshot, schema 0.8
+# Snapshot, schema 0.9
 
 A snapshot is what `gosanja index` writes: the facts established about one source tree at one
 moment. It is a directory of eight files. The same input always produces the same bytes.
@@ -142,7 +142,7 @@ manager, package and version as what it contains and is qualified by the same ru
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-snapshot"` | marks the directory as a snapshot; see Publication |
-| `schema` | version | snapshot schema version, `0.8` |
+| `schema` | version | snapshot schema version, `0.9` |
 | `tool` | `{name, version}` | the engine that wrote the snapshot |
 | `project` | `{name}` | a display name; it carries no identity |
 | `scopes` | array | one entry per indexed scope, in path order |
@@ -466,8 +466,9 @@ An outline node:
 | `detail` | string, optional | the construct in the language's own words, for example `match`, `for-range`, `?` |
 | `range` | range | extent of the construct |
 | `callee` | range, optional, `call` only | the callee name token; absent when the callee is not a name |
+| `tag` | range, required for `jsx` only | the name token of the opening or self-closing tag |
 | `name` | range, optional, `closure` only | the name token of the closure's binding |
-| `target` | range, optional, `call` only | the binding name of a local closure in this outline |
+| `target` | range, optional for `call`, required for `jsx` | the binding name of a local closure in this outline |
 | `directives` | array of strings, optional, `closure` only | prologue directive strings of this nested function, in source order |
 | `children` | array of nodes, optional | nested nodes in source order |
 
@@ -481,6 +482,7 @@ An outline node:
 | `spawn` | starting concurrent or deferred work: `go`, `defer`, a spawned task |
 | `closure` | a nested function body |
 | `call` | a call expression, with `callee` when the callee is a name (`f(x)`, `x.m()`) and without it otherwise (`make()(x)`, `(self.f)(x)`) |
+| `jsx` | a JSX element that renders a local closure, with its whole element range |
 | `opaque` | a region the adapter could not read, such as an unexpanded macro body |
 
 A short-circuit branch spans the expression and uses the operator as its `detail`.
@@ -504,6 +506,11 @@ A call's `target` exactly matches the `name` of one closure anywhere in the same
 in the same file as the syntax row's entity. The call also has a single-line, non-empty
 `callee` token in its range. The adapter established that the callee names this local
 binding. The call stays in the outline, with no relation row, local key or `open-call` gap.
+
+A JSX element's `target` likewise matches exactly one closure's `name` in the same
+outline. Its `tag` is a non-empty, single-line token inside the element's `range`.
+Children hold the outline nodes of expressions inside the element, including its
+attributes and JSX children. The JSX node adds no relation row, key or gap.
 
 ## gaps.jsonl
 

@@ -11,7 +11,7 @@ use gosanja_schema::compat::{self, Acceptance, Refusal, RowVerdict, Version};
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
     Decl, EntityRow, EntityTest, ExternalRow, FORMAT, FileRow, GapKind, GapRow, Layer, LayerState,
-    Manifest, RelationRow, SCHEMA_VERSION, SyntaxRow, TargetRow,
+    Manifest, OutlineKind, RelationRow, SCHEMA_VERSION, SyntaxRow, TargetRow,
 };
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -460,14 +460,21 @@ pub(crate) fn checked(
                 format!("a closure name of {} has an invalid range", row.key),
             );
         } else if let Some(nodes) = &row.outline
-            && !crate::sidecar::valid_outline_targets(nodes)
+            && let Some(kind) = crate::sidecar::invalid_outline_target(nodes)
         {
-            v.diag(
-                "syntax.jsonl",
-                *line,
-                "invalid-local-call-target",
-                format!("a local call in {} has an invalid closure target", row.key),
-            );
+            let key = &row.key;
+            let (code, message) = if kind == OutlineKind::Jsx {
+                (
+                    "invalid-local-jsx-target",
+                    format!("a JSX element in {key} has an invalid tag or closure target"),
+                )
+            } else {
+                (
+                    "invalid-local-call-target",
+                    format!("a local call in {key} has an invalid closure target"),
+                )
+            };
+            v.diag("syntax.jsonl", *line, code, message);
         }
     }
     snap.diagnostics = v.diagnostics;

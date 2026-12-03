@@ -113,6 +113,29 @@ test("the snapshot equals the checked-in golden byte for byte", () => {
   }
 });
 
+test("local JSX targets use byte columns and retain the call inside the element", () => {
+  const key = at("src/view.tsx", "LocalView", 22);
+  const row = syntax.find((row) => row.key === key);
+  assert.ok(row);
+  const nodes = row.outline as { k: string; children?: unknown[] }[];
+  assert.deepEqual(
+    nodes.map((node) => node.k),
+    ["closure", "closure", "closure", "exit"],
+  );
+  const target = [23, 8, 23, 13];
+  assert.deepEqual(nodes[3]!.children, [
+    {
+      k: "jsx",
+      range: [28, 19, 28, 50],
+      tag: [28, 20, 28, 25],
+      target,
+      children: [{ k: "call", range: [28, 27, 28, 41], callee: [28, 27, 28, 32] }],
+    },
+    { k: "jsx", range: [28, 50, 28, 59], tag: [28, 51, 28, 56], target },
+  ]);
+  assert.deepEqual(calls(key, at(F, "count", 6)), [[28, 27]]);
+});
+
 test("the manifest has base, syntax and build present and calls absent", () => {
   const manifest = readJson(path.join(snapshot, "manifest.json")) as {
     scopes: { layers: Record<string, string> }[];

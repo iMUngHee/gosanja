@@ -196,7 +196,7 @@ fn a_snapshot_compared_with_itself_gives_five_files_and_no_row() {
 #[test]
 fn another_schema_version_is_refused_before_anything_is_written() {
     let input = edited("version", "manifest.json", |m| {
-        m.replace(r#""schema":"0.8""#, r#""schema":"0.1""#)
+        m.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
     });
     for (a, b) in [(&input, &new()), (&old(), &input)] {
         let out = scratch("refused");
@@ -212,14 +212,14 @@ fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
     let output = gosanja(&[&"diff", &old(), &new(), &"--out", &out]);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let input = edited("previous", "manifest.json", |m| {
-        m.replace(r#""schema":"0.8""#, r#""schema":"0.7""#)
+        m.replace(r#""schema":"0.9""#, r#""schema":"0.8""#)
     });
     for (a, b) in [(&input, &new()), (&old(), &input)] {
         let out = scratch("refused-previous");
         let output = gosanja(&[&"diff", a, b, &"--out", &out]);
         assert_refused(&output, "the previous schema");
         assert!(
-            stderr(&output).contains("unsupported snapshot schema 0.7"),
+            stderr(&output).contains("unsupported snapshot schema 0.8"),
             "{}",
             stderr(&output)
         );
@@ -228,7 +228,7 @@ fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
     let output = gosanja(&[&"validate", &input]);
     assert_refused(&output, "the previous schema");
     assert!(
-        stderr(&output).contains("written with version 0.7, this reader implements 0.8"),
+        stderr(&output).contains("written with version 0.8, this reader implements 0.9"),
         "{}",
         stderr(&output)
     );
@@ -272,9 +272,9 @@ fn a_diff_counts_the_layer_diagnostics_of_each_side() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let manifest: Value =
         serde_json::from_slice(&fs::read(out.join("manifest.json")).expect("read")).expect("JSON");
-    assert_eq!(manifest["schema"], "0.7");
+    assert_eq!(manifest["schema"], "0.8");
     for (side, count) in [("old", 2), ("new", 3)] {
-        assert_eq!(manifest[side]["schema"], "0.8", "{side}");
+        assert_eq!(manifest[side]["schema"], "0.9", "{side}");
         assert_eq!(manifest[side]["gaps"]["layer-diagnostic"], count, "{side}");
     }
 }
@@ -530,7 +530,7 @@ fn another_schema_version_is_refused_whatever_its_tables_hold() {
         ),
     ] {
         let input = edited(name, "manifest.json", |m| {
-            m.replace(r#""schema":"0.8""#, r#""schema":"9.9""#)
+            m.replace(r#""schema":"0.9""#, r#""schema":"9.9""#)
         });
         damage(&input);
         for (a, b) in [(&input, &new()), (&old(), &input)] {
@@ -575,7 +575,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_refused(&result, side);
         let message = stderr(&result);
         assert!(
-            message.contains("written with version 0.2, this reader implements 0.8"),
+            message.contains("written with version 0.2, this reader implements 0.9"),
             "{side}: {message}"
         );
     }
@@ -591,12 +591,12 @@ fn a_diff_of_the_previous_schema_at_the_output_is_replaced() {
     copy(&repo("fixtures/diff-basic/expected"), &out);
     let manifest = out.join("manifest.json");
     let text = fs::read_to_string(&manifest).expect("read");
-    // A diff written before this schema: diff 0.6 over snapshot 0.7 sides.
+    // A diff written before this schema: diff 0.7 over snapshot 0.8 sides.
     let previous = text
-        .replacen(r#""schema":"0.7""#, r#""schema":"0.6""#, 1)
-        .replace(r#""schema":"0.8""#, r#""schema":"0.7""#);
-    for stamp in [r#""schema":"0.6""#, r#""schema":"0.7""#] {
-        let expected = if stamp.contains("0.6") { 1 } else { 2 };
+        .replacen(r#""schema":"0.8""#, r#""schema":"0.7""#, 1)
+        .replace(r#""schema":"0.9""#, r#""schema":"0.8""#);
+    for stamp in [r#""schema":"0.7""#, r#""schema":"0.8""#] {
+        let expected = if stamp.contains("0.7") { 1 } else { 2 };
         assert_eq!(previous.matches(stamp).count(), expected, "{stamp}");
     }
     fs::write(&manifest, previous).expect("write");

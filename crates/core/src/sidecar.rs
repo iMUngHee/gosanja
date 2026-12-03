@@ -55,7 +55,7 @@ pub(crate) fn valid_ranges(fact: &SyntaxFact) -> bool {
         && fact.outline.as_deref().is_none_or(|nodes| {
             nodes_valid(nodes, None)
                 && valid_outline_names(nodes, None)
-                && valid_outline_targets(nodes)
+                && invalid_outline_target(nodes).is_none()
         })
 }
 
@@ -72,29 +72,34 @@ pub(crate) fn valid_outline_names(nodes: &[OutlineNode], extent: Option<Range>) 
     })
 }
 
-pub(crate) fn valid_outline_targets(nodes: &[OutlineNode]) -> bool {
+pub(crate) fn invalid_outline_target(nodes: &[OutlineNode]) -> Option<OutlineKind> {
     let mut names = BTreeMap::new();
-    let mut targets = BTreeSet::new();
+    let mut targets = Vec::new();
     let mut stack: Vec<_> = nodes.iter().collect();
     while let Some(node) = stack.pop() {
         if let Some(name) = node.name {
             *names.entry(name).or_insert(0_usize) += 1;
         }
-        if let Some(target) = node.target {
-            if node.k != OutlineKind::Call
-                || !node.callee.is_some_and(|callee| {
-                    crate::token_sites::is_token(callee) && node.range.contains(callee)
-                })
-            {
-                return false;
+        if node.k == OutlineKind::Jsx || node.target.is_some() {
+            let token = match node.k {
+                OutlineKind::Call => node.callee,
+                OutlineKind::Jsx => node.tag,
+                _ => None,
+            };
+            match (node.target, token) {
+                (Some(target), Some(token))
+                    if crate::token_sites::is_token(token) && node.range.contains(token) =>
+                {
+                    targets.push((target, node.k));
+                }
+                _ => return Some(node.k),
             }
-            targets.insert(target);
         }
         stack.extend(node.children.iter().flatten());
     }
     targets
         .into_iter()
-        .all(|target| names.get(&target) == Some(&1))
+        .find_map(|(target, kind)| (names.get(&target) != Some(&1)).then_some(kind))
 }
 
 fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
@@ -106,9 +111,14 @@ fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
 fn convert_outline(nodes: &mut [OutlineNode], file: &str, col: &Column<'_>) -> Option<()> {
     for node in nodes {
         node.range = convert(node.range, file, col)?;
-        for token in [&mut node.callee, &mut node.name, &mut node.target]
-            .into_iter()
-            .flatten()
+        for token in [
+            &mut node.callee,
+            &mut node.tag,
+            &mut node.name,
+            &mut node.target,
+        ]
+        .into_iter()
+        .flatten()
         {
             *token = convert(*token, file, col)?;
         }
