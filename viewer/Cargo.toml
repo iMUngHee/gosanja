@@ -1,0 +1,11 @@
+[workspace]
+members = ["model"]
+resolver = "3"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+redundant_imports = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }

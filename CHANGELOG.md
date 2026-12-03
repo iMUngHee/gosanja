@@ -6,6 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Add a repository-internal Rust viewer model for native and WebAssembly with snapshot
+  queries and source verification. The CLI and versioned snapshots retain their interfaces.
+
 ## 0.4.0
 
 Released on 2026-12-03. When upgrading from 0.3.0:

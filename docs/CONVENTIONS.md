@@ -119,6 +119,9 @@ scripts/check.sh
 ```
 
 It runs the format check, clippy with `-D warnings`, the tests, the doctests and `cargo deny`.
+It then runs `viewer/check.sh` in the separate viewer workspace, including the native
+and WASM dependency checks and a WASM fixture run in Node. Install the pinned toolchain's
+WASM standard library once with `rustup target add wasm32-unknown-unknown`.
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
 directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
@@ -167,9 +170,11 @@ files. Workspace crate, specification and Cargo toolchain changes select every s
 Changes to the TypeScript adapter or `ts-flow` select both TypeScript sections. Changes to
 `ts-basic` select `ts-fixtures`.
 Changes to `fixtures/regenerate.sh` or `fixtures/README.md` select the fixture checks.
-Other documentation under `docs/`, the root README and changelog, agent
-guidance, and the gate and self-check scripts select no live checks. A path without a mapping
-selects every section.
+| Other changed paths | Live sections |
+| --- | --- |
+| `viewer/*` | None. The repository gate runs `viewer/check.sh`. |
+| Documentation under `docs/`, the root README, contributing guide and changelog, agent guidance, `scripts/check.sh`, and `scripts/self-check.sh` | None |
+| Paths without a mapping | All |
 
 ## The engine's map of its own code
 
@@ -180,7 +185,8 @@ scripts/self-check.sh <base>     # against any commit
 
 A change to code is checked with the engine itself, beside the gate. The script builds
 `gosanja` and the Rust adapter from the working tree, indexes the base commit and the working
-tree with the base and syntax layers, and reports four things:
+tree with the base and syntax layers, and reports four things. Its Rust map follows the
+root Cargo workspace. The separate viewer workspace is exercised by `viewer/check.sh`.
 
 - **Function.** Both snapshots validate, no layer failed, and the row counts, the gap counts
   by kind and a `gosanja diff` of the two are printed. A gap kind that grows without a reason

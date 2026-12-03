@@ -9,7 +9,8 @@ and holds the rules the code cannot show.
 You need the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on first use),
 [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), Go 1.27.3 for the Go adapter
 in `adapters/go`, a C compiler for the embedded Go indexer's race test, and Node 22.23.4
-or later with npm for the TypeScript adapter in `adapters/typescript`. The gate never
+or later with npm for the TypeScript adapter in `adapters/typescript`. The viewer gate
+uses the pinned Rust toolchain's `wasm32-unknown-unknown` target and Node. The gate never
 downloads a Go module or an npm package: it keeps your
 module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
 `GONOPROXY` included, and it reads npm's cache and no other npm or Node setting of yours. So
@@ -17,6 +18,7 @@ fill both caches once, the one step that needs the network. The Go adapter's tes
 the module graph of `fixtures/go-flow`, which reaches past the adapter's build list:
 
 ```sh
+rustup target add wasm32-unknown-unknown
 (cd adapters/go && go mod download)
 (cd fixtures/go-flow && go list -m all)
 npm --prefix adapters/typescript ci --ignore-scripts
@@ -38,7 +40,8 @@ pull request why each difference is right.
 **A change to an interface.** The snapshot and the adapter contract are specified under
 [spec/](spec/README.md). Open an issue first and describe what a reader or an adapter author
 would have to do differently. A change touches the document, the JSON Schema, the goldens and
-`CHANGELOG.md` together.
+`CHANGELOG.md` together. When a snapshot change affects the in-tree viewer reader or
+its tests, update them in the same commit.
 
 **A language adapter.** An adapter is a separate program; it does not have to live in this
 repository or be written in Rust. [docs/adapters.md](docs/adapters.md) says how the engine

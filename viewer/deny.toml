@@ -1,0 +1,7 @@
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    # unicode-ident uses a dedicated license for Unicode tables.
+    "Unicode-3.0",
+]

@@ -9,6 +9,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 cargo test --locked --workspace --doc
 cargo deny --locked check
+viewer/check.sh
 
 # The TypeScript adapter, in a subshell of its own. Nothing here downloads: a package missing
 # from npm's cache fails the gate. Its tests run the adapter in-process, so the launcher's

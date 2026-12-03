@@ -123,10 +123,17 @@ Core modules:
 
 Dependencies point one way: `cli` → `core` → `schema`.
 
+## Snapshot viewer
+
+The [viewer model](../viewer/README.md) is a consumer of the published snapshot. It
+loads the manifest and tables from bytes, indexes their recorded relationships, and
+exposes the same queries on native Rust and WebAssembly. Its Cargo workspace depends
+on the shared schema. The repository gate runs the viewer's own checks against the
+producer and schema in the same checkout.
+
 ## What is deliberately not here
 
-- No query interface and no storage engine. A snapshot is files.
-- No viewer. A viewer is a consumer of the snapshot.
+- No query interface in the engine and no storage engine. A snapshot is files.
 - No source text in a snapshot, only paths, sizes and digests.
 - No incremental indexing. Every row is tied to a file, which keeps that possible later.
 - No adapter for a language other than Rust, Go, TypeScript and JavaScript, and no calls layer

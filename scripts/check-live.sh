@@ -59,7 +59,7 @@ case ${1:-} in
             sections="$sections rust-repeat rust-fixtures go-fixtures ts-fixtures"
             ;;
         "") ;;
-        CHANGELOG.md | README.md | docs/* | .ai/* | AGENTS.md | CLAUDE.md | .claude/* | \
+        viewer/* | CHANGELOG.md | CONTRIBUTING.md | README.md | docs/* | .ai/* | AGENTS.md | CLAUDE.md | .claude/* | \
             scripts/check.sh | scripts/self-check.sh) ;;
         *)
             echo "check-live: no path rule for $path; running all sections"

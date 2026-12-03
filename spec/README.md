@@ -12,6 +12,9 @@ The JSON Schemas under [schema/](schema/) define the shape of every file. Where 
 a schema disagree, that is a defect in both: report it, and until it is fixed the schema decides
 the shape and the document decides the meaning.
 
+A snapshot change that affects the in-tree viewer reader or its tests updates them in the
+same commit as the specification, schemas, goldens and changelog.
+
 ## Conventions shared by all interfaces
 
 - Text is UTF-8 with LF line endings. A `.jsonl` file holds one JSON object per line, no blank
