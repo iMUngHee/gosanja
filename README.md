@@ -2,15 +2,19 @@
 
 # gosanja
 
-gosanja builds a map of a codebase from compiler facts: what is defined where, what contains
-what, what refers to what and what calls what. It is meant for people who have to keep
-understanding code that was mostly written by coding agents.
+gosanja builds a precise map of a codebase from compiler facts: what is defined where, what
+contains what, what refers to what and what calls what. The map shows how modules and files
+fit together. Comparing snapshots shows how those relationships differ between revisions.
 
 - **Deterministic.** The same input gives the same bytes. No language model takes part.
 - **Honest about uncertainty.** A reference is not reported as a call, a declaration is not
   reported as what runs, and what could not be established is listed as a gap.
 - **Language-neutral core.** Languages are handled by separate adapter programs behind a
   documented contract.
+
+Project maintainers decide what structure to require. They can declare allowed dependency
+directions and limits on cycle growth in `gosanja.toml` and check each release candidate
+against those rules using its snapshot.
 
 The name is the pen name of Kim Jeong-ho (古山子), who drew the Daedongyeojido, a map of Korea
 made from surveyed facts.
@@ -23,8 +27,14 @@ between them. A Rust adapter gives the base graph, syntactic facts and compiler-
 evidence: calls that a build of the project emitted and that a reference in the source on the
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
 and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
-projects of TypeScript and JavaScript code. The snapshot is at version 0.8, the
-adapter contract at 0.7 and the diff at 0.7.
+projects of TypeScript and JavaScript code. The snapshot is at version 0.9, the
+adapter contract at 0.8 and the diff at 0.8.
+
+The structure policy is experimental. `gosanja structure check` applies `gosanja.toml` to a
+snapshot and reports confirmed violations and judgments held for insufficient evidence.
+A release script can use its exit status. `gosanja structure explain` shows the applicable
+rules and source evidence for a module or file. See the
+[structure policy guide](docs/structure-policy.md).
 
 ## Try it
 
