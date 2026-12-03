@@ -14,19 +14,20 @@ pub(super) type Pair = (usize, usize);
 pub(super) struct Impact {
     pub incident: BTreeSet<usize>,
     pub outgoing: BTreeSet<usize>,
-    pub incoming: BTreeSet<usize>,
     pub pairs: BTreeSet<Pair>,
     pub scope_unavailable: bool,
 }
 
 impl Impact {
-    pub fn contains(&self, (from, to): Pair) -> bool {
+    pub fn broad(&self, (from, to): Pair) -> bool {
         self.scope_unavailable
             || self.incident.contains(&from)
             || self.incident.contains(&to)
             || self.outgoing.contains(&from)
-            || self.incoming.contains(&to)
-            || self.pairs.contains(&(from, to))
+    }
+
+    pub fn contains(&self, pair: Pair) -> bool {
+        self.broad(pair) || self.pairs.contains(&pair)
     }
 }
 
@@ -39,6 +40,8 @@ pub(super) struct Notice<'a> {
     pub line: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<GapKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Layer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,7 +58,7 @@ pub(super) struct Graph<'a> {
     pub impact: Impact,
     test_classification: Impact,
     pub notices: Vec<Notice<'a>>,
-    pub gap_rows: BTreeMap<GapKind, usize>,
+    gap_rows: BTreeMap<(Option<&'a str>, Option<&'a str>, GapKind), usize>,
     pub excluded_files: usize,
 }
 
@@ -66,10 +69,41 @@ impl<'a> Graph<'a> {
             path,
             line: None,
             gap: None,
+            layer: None,
             code: None,
             occurrences: None,
             groups: groups.iter().map(|&id| self.nodes[id]).collect(),
         });
+    }
+
+    pub fn gap_counts(
+        &self,
+        focus: Option<(&BTreeSet<&str>, &BTreeSet<&str>)>,
+        policy: &Policy,
+        by: GroupBy,
+    ) -> BTreeMap<GapKind, usize> {
+        let scopes: BTreeSet<_> = focus
+            .map(|(_, files)| files)
+            .into_iter()
+            .flatten()
+            .filter_map(|file| scope_for(&self.scopes, file).map(|scope| scope.path.as_str()))
+            .collect();
+        let mut counts = BTreeMap::new();
+        for (&(file, scope, gap), count) in &self.gap_rows {
+            if focus.is_none_or(|(groups, files)| match file {
+                Some(file) => {
+                    files.contains(file)
+                        || !self.files.contains_key(file)
+                            && group_ids(&self.nodes, policy, by, file)
+                                .iter()
+                                .any(|&id| groups.contains(self.nodes[id]))
+                }
+                None => scope.is_none_or(|scope| scopes.contains(scope)),
+            }) {
+                *counts.entry(gap).or_default() += count;
+            }
+        }
+        counts
     }
 
     fn uncertain_file(&mut self, groups: &[usize], outgoing_only: bool) {
@@ -90,7 +124,7 @@ fn group_ids(nodes: &[&str], policy: &Policy, by: GroupBy, path: &str) -> Vec<us
     let mut groups: Vec<_> = policy
         .modules
         .iter()
-        .filter(|module| module.paths.iter().any(|prefix| matches_path(prefix, path)))
+        .filter(|module| module.contains(path))
         .filter_map(|module| nodes.binary_search(&module.name.as_str()).ok())
         .collect();
     groups.sort_unstable();
@@ -225,7 +259,7 @@ pub(super) fn build<'a>(
             } else {
                 "overlapping-groups"
             };
-            graph.uncertain_file(&ids, false);
+            graph.impact.incident.extend(&ids);
             graph.notice(reason, Some(file), &ids);
         }
     }
@@ -297,7 +331,10 @@ fn add_gap_coverage<'a>(
         {
             continue;
         }
-        *graph.gap_rows.entry(gap.gap).or_default() += 1;
+        *graph
+            .gap_rows
+            .entry((file, gap.scope.as_deref(), gap.gap))
+            .or_default() += 1;
         let gap_in_tests = rule.exclude_tests && file.is_some_and(|file| rule.test_site(file));
         let syntax_loss = syntax_required
             && gap.layer == Some(Layer::Syntax)
@@ -307,8 +344,6 @@ fn add_gap_coverage<'a>(
         let skipped = gap.gap == GapKind::UnknownValue
             && (matches!(gap.layer, None | Some(Layer::Base | Layer::Unknown))
                 || syntax_required && gap.layer == Some(Layer::Syntax));
-        let prevents_judgment =
-            !gap_in_tests && (document_missing(gap) || syntax_loss || position_loss || skipped);
         let groups = if let Some(file) = file {
             group_ids(&graph.nodes, policy, rule.group_by, file)
         } else {
@@ -316,6 +351,9 @@ fn add_gap_coverage<'a>(
                 .as_deref()
                 .map_or_else(Vec::new, |scope| scope_groups(graph, scope))
         };
+        let prevents_judgment = !gap_in_tests
+            && (file.is_none() || !groups.is_empty())
+            && (document_missing(gap) || syntax_loss || position_loss || skipped);
         if prevents_judgment {
             graph.uncertain_file(&groups, position_loss);
             if syntax_loss || skipped && syntax_required {
@@ -332,6 +370,7 @@ fn add_gap_coverage<'a>(
             path: file.or(gap.scope.as_deref()),
             line: gap.range.map(|range| u64::from(range.start().0) + 1),
             gap: Some(gap.gap),
+            layer: gap.layer,
             code: gap.code.as_deref(),
             groups: groups.iter().map(|&id| graph.nodes[id]).collect(),
             occurrences: None,
@@ -344,9 +383,13 @@ fn add_gap_coverage<'a>(
                 | GapKind::LayerDiagnostic
                 | GapKind::UnattributedReferences
                 | GapKind::OverlappingBodies
+                | GapKind::Unanchored
+                | GapKind::PositionOutOfRange
+                | GapKind::SourceUnavailable
+                | GapKind::SkippedFile
         ) {
             let count = advisories
-                .entry((gap.gap, gap.code.as_deref(), groups))
+                .entry((gap.gap, gap.layer, gap.code.as_deref(), groups))
                 .or_insert(note)
                 .occurrences
                 .get_or_insert(0);
@@ -428,6 +471,7 @@ struct EntityIndex<'a> {
     tests: BTreeSet<&'a str>,
     packages_by_entity: BTreeMap<&'a str, usize>,
     members: BTreeMap<&'a str, Vec<&'a EntityRow>>,
+    virtual_paths: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
 
 fn index_entities<'a>(
@@ -472,79 +516,106 @@ fn index_entities<'a>(
             members.entry(group).or_default().push(entity);
         }
     }
+    let mut virtual_paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    if rule.group_by != GroupBy::WorkspacePackage
+        && rule.target_placement != TargetPlacement::DirectDefinition
+    {
+        for &entity in entities.values() {
+            for path in definition_paths(entity) {
+                let mut parent = entity.parent.as_deref();
+                while let Some((key, container)) =
+                    parent.and_then(|key| entities.get_key_value(key))
+                {
+                    if !container.r#virtual || !virtual_paths.entry(*key).or_default().insert(path)
+                    {
+                        break;
+                    }
+                    parent = container.parent.as_deref();
+                }
+            }
+        }
+    }
     EntityIndex {
         entities,
         tests,
         packages_by_entity,
         members,
+        virtual_paths,
     }
 }
 
 fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Policy, rule: &Rule) {
-    let EntityIndex {
-        entities,
-        tests,
-        packages_by_entity,
-        members,
-    } = index_entities(graph, snapshot, policy, rule);
+    let index = index_entities(graph, snapshot, policy, rule);
+    let mut notices = BTreeMap::new();
+    let mut discarded = BTreeSet::new();
     let mut references: BTreeMap<Option<usize>, Vec<Reference<'a>>> = BTreeMap::new();
-    let basis = SiteBasis::from(rule.reference_site);
+    let site_limit = match SiteBasis::from(rule.reference_site) {
+        SiteBasis::First => 1,
+        SiteBasis::All => usize::MAX,
+    };
     for (_, relation) in &snapshot.relations {
         if !rule.relations.contains(&relation.rel) {
             continue;
         }
-        let Some(&target) = entities.get(relation.to.as_str()) else {
+        let Some(&target) = index.entities.get(relation.to.as_str()).filter(|target| {
+            target
+                .kind
+                .as_ref()
+                .is_none_or(|kind| !rule.exclude_target_kinds.contains(kind))
+        }) else {
             continue;
         };
-        if target
-            .kind
-            .as_ref()
-            .is_some_and(|kind| rule.exclude_target_kinds.contains(kind))
-            || rule.target_placement == TargetPlacement::DirectDefinition && target.def.is_none()
-        {
-            continue;
-        }
-        let endpoint_test =
-            tests.contains(relation.from.as_str()) || tests.contains(relation.to.as_str());
+        let endpoint_test = index.tests.contains(relation.from.as_str())
+            || index.tests.contains(relation.to.as_str());
         if rule.exclude_tests && endpoint_test {
             continue;
         }
-        let package_source = packages_by_entity.get(relation.from.as_str()).copied();
-        let (targets, outside_scope) =
-            target_groups(graph, policy, rule, target, &members, &packages_by_entity);
-        if outside_scope {
+        let package_source = index
+            .packages_by_entity
+            .get(relation.from.as_str())
+            .copied();
+        let Some(targets) = target_groups(graph, policy, rule, target, &index) else {
             continue;
-        }
-        let target_module = targets.first().copied().filter(|_| targets.len() == 1);
-        let sites = relation.sites.as_deref().unwrap_or_default();
-        let sites = match basis {
-            SiteBasis::First => &sites[..sites.len().min(1)],
-            SiteBasis::All => sites,
         };
-        for site in sites {
+        for site in relation.sites.iter().flatten().take(site_limit) {
             let file = site.file();
             if !policy.scope.contains(file) || rule.exclude_tests && rule.test_site(file) {
                 continue;
             }
-            let matches = graph.files.get(file).map_or(&[][..], Vec::as_slice);
+            let matches = &graph.files[file];
+            if matches.is_empty() && package_source.is_none() {
+                continue;
+            }
+            if rule.target_placement == TargetPlacement::DirectDefinition && target.def.is_none() {
+                if discarded.insert((file, target.key.as_str())) {
+                    *notices
+                        .entry((
+                            "no-direct-definition",
+                            file,
+                            matches.iter().copied().collect(),
+                        ))
+                        .or_default() += 1;
+                }
+                continue;
+            }
             let source = if rule.group_by == GroupBy::WorkspacePackage {
                 package_source
             } else {
                 matches.first().copied().filter(|_| matches.len() == 1)
             };
-            if source.is_none() || target_module.is_none() {
+            let (Some(from), [to]) = (source, targets.as_slice()) else {
                 let candidates = source
                     .as_ref()
-                    .map_or(matches, std::slice::from_ref)
-                    .to_vec();
-                unavailable_edge(graph, file, &candidates, &targets);
+                    .map_or(matches.as_slice(), std::slice::from_ref);
+                let groups = unavailable_edge(&mut graph.impact, candidates, &targets);
+                *notices
+                    .entry(("reference-placement-unavailable", file, groups))
+                    .or_default() += 1;
                 continue;
-            }
-            let pair = (
-                source.expect("placed source"),
-                target_module.expect("placed target"),
-            );
-            if !endpoint_test
+            };
+            let pair = (from, *to);
+            if from != *to
+                && !endpoint_test
                 && !rule.test_site(file)
                 && graph.test_classification.contains(pair)
                 && (rule.exclude_tests
@@ -552,61 +623,63 @@ fn add_edges<'a>(graph: &mut Graph<'a>, snapshot: &'a ReadSnapshot, policy: &Pol
                         && !rule.permits(graph.nodes[pair.0], graph.nodes[pair.1], false))
             {
                 graph.impact.pairs.insert(pair);
-                graph.notice(
-                    "test-classification-unavailable",
-                    Some(file),
-                    &[pair.0, pair.1],
-                );
+                *notices
+                    .entry((
+                        "test-classification-unavailable",
+                        file,
+                        BTreeSet::from([from, *to]),
+                    ))
+                    .or_default() += 1;
                 continue;
             }
             references
                 .entry(package_source)
                 .or_default()
                 .push(Reference {
-                    target_module,
+                    target_module: Some(*to),
                     target_kind: target.kind.as_deref(),
                     sites: std::slice::from_ref(site),
                     endpoint_is_test: endpoint_test,
                 });
         }
     }
-    project_edges(graph, rule, references);
+    project_edges(graph, rule, references, notices);
 }
 
-fn unavailable_edge<'a>(
-    graph: &mut Graph<'a>,
-    file: &'a str,
-    sources: &[usize],
-    targets: &[usize],
-) {
-    match (sources.is_empty(), targets.is_empty()) {
-        (true, true) => graph.impact.scope_unavailable = true,
-        (true, false) => graph.impact.incoming.extend(targets),
-        (false, true) => graph.impact.outgoing.extend(sources),
-        (false, false) => {
-            for &from in sources {
-                graph.impact.pairs.extend(
-                    targets
-                        .iter()
-                        .filter(|&&to| to != from)
-                        .map(|&to| (from, to)),
-                );
-            }
+fn unavailable_edge(impact: &mut Impact, sources: &[usize], targets: &[usize]) -> BTreeSet<usize> {
+    if targets.is_empty() {
+        impact.outgoing.extend(sources);
+    } else {
+        for &from in sources {
+            impact.pairs.extend(
+                targets
+                    .iter()
+                    .filter(|&&to| to != from)
+                    .map(|&to| (from, to)),
+            );
         }
     }
-    let groups: BTreeSet<_> = sources.iter().chain(targets).copied().collect();
-    graph.notice(
-        "reference-placement-unavailable",
-        Some(file),
-        &groups.into_iter().collect::<Vec<_>>(),
-    );
+    sources.iter().chain(targets).copied().collect()
 }
 
 fn project_edges<'a>(
     graph: &mut Graph<'a>,
     rule: &Rule,
     references: BTreeMap<Option<usize>, Vec<Reference<'a>>>,
+    notices: BTreeMap<(&'a str, &'a str, BTreeSet<usize>), u64>,
 ) {
+    for ((reason, path, groups), occurrences) in notices {
+        graph.notices.push(Notice {
+            reason,
+            path: Some(path),
+            line: None,
+            gap: None,
+            layer: None,
+            code: None,
+            occurrences: Some(occurrences),
+            groups: groups.into_iter().map(|id| graph.nodes[id]).collect(),
+        });
+    }
     for (package_source, references) in references {
         let projection = project(references, SiteBasis::All, &[], true, |site| {
             let source =
@@ -630,30 +703,34 @@ fn target_groups(
     policy: &Policy,
     rule: &Rule,
     target: &EntityRow,
-    members: &BTreeMap<&str, Vec<&EntityRow>>,
-    packages: &BTreeMap<&str, usize>,
-) -> (Vec<usize>, bool) {
+    index: &EntityIndex<'_>,
+) -> Option<Vec<usize>> {
     let paths: Vec<_> = definition_paths(target)
         .chain(
-            members
+            index
+                .members
                 .get(target.key.as_str())
                 .into_iter()
                 .flatten()
                 .flat_map(|entity| definition_paths(entity)),
         )
+        .chain(
+            index
+                .virtual_paths
+                .get(target.key.as_str())
+                .into_iter()
+                .flatten()
+                .copied(),
+        )
         .collect();
     if !paths.is_empty() && paths.iter().all(|path| !policy.scope.contains(path)) {
-        return (Vec::new(), true);
+        return None;
     }
     if rule.group_by == GroupBy::WorkspacePackage {
-        return (
-            packages
-                .get(target.key.as_str())
-                .copied()
-                .into_iter()
-                .collect(),
-            false,
-        );
+        return index
+            .packages_by_entity
+            .get(target.key.as_str())
+            .map(|&id| vec![id]);
     }
     let groups: BTreeSet<_> = paths
         .iter()
@@ -661,5 +738,8 @@ fn target_groups(
         .flatten()
         .copied()
         .collect();
-    (groups.into_iter().collect(), false)
+    if groups.is_empty() && !paths.is_empty() {
+        return None;
+    }
+    Some(groups.into_iter().collect())
 }

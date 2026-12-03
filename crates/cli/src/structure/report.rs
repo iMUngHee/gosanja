@@ -67,9 +67,18 @@ pub(super) struct Report<'a> {
     pub inputs: Inputs<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub module: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<ModuleView<'a>>,
+    pub rules: Vec<RuleReport<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct ModuleView<'a> {
+    pub name: &'a str,
+    pub paths: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<&'a str>,
-    pub rules: Vec<RuleReport<'a>>,
+    pub files: Vec<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,12 +101,33 @@ pub(super) struct Coverage<'a> {
     pub exclude: &'a [String],
     pub files: usize,
     pub groups: usize,
-    pub excluded_files: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excluded_files: Option<usize>,
     pub observed_pairs: usize,
-    pub held_pairs: Vec<Direction<'a>>,
+    pub held: Held<'a>,
     pub gap_rows: BTreeMap<GapKind, usize>,
     pub notes: Vec<Notice<'a>>,
     pub previous: Vec<Notice<'a>>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Held<'a> {
+    count: u64,
+    scope: bool,
+    only_production: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    incident: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    outgoing: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<Direction<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    touching: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    except: Vec<Direction<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    test_permitted: Vec<Direction<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -108,7 +138,7 @@ pub(super) struct Direction<'a> {
 }
 
 impl Direction<'_> {
-    fn includes(&self, names: &BTreeSet<&str>) -> bool {
+    pub fn includes(&self, names: &BTreeSet<&str>) -> bool {
         names.contains(self.from) || names.contains(self.to)
     }
 }
@@ -222,35 +252,17 @@ fn evidence<'a>(
 pub(super) fn directions<'a>(
     graph: &Graph<'a>,
     rule: &Rule,
-) -> (Status, Vec<Direction<'a>>, Vec<Violation<'a>>) {
-    let mut held = Vec::new();
-    if graph.impact.scope_unavailable
-        || !graph.impact.incident.is_empty()
-        || !graph.impact.outgoing.is_empty()
-        || !graph.impact.incoming.is_empty()
-        || !graph.impact.pairs.is_empty()
-    {
-        for (from_id, &from) in graph.nodes.iter().enumerate() {
-            for (to_id, &to) in graph.nodes.iter().enumerate() {
-                if from_id != to_id
-                    && graph.impact.contains((from_id, to_id))
-                    && !rule.permits(from, to, false)
-                {
-                    held.push(Direction {
-                        from,
-                        to,
-                        scope: if rule.permits(from, to, true) || rule.exclude_tests {
-                            "production"
-                        } else {
-                            "all"
-                        },
-                    });
-                }
-            }
-        }
-    }
+    chosen: Option<&BTreeSet<&str>>,
+    allowed: &[Direction<'a>],
+) -> (Status, Held<'a>, Vec<Violation<'a>>) {
+    let held = held_directions(graph, rule, chosen, allowed);
     let mut violations = Vec::new();
     for (&pair @ (from, to), edge) in &graph.edges {
+        if chosen.is_some_and(|names| {
+            !names.contains(graph.nodes[from]) && !names.contains(graph.nodes[to])
+        }) {
+            continue;
+        }
         for (scope, count, test) in [
             ("production", edge.counts.production, false),
             ("test", edge.counts.recorded - edge.counts.production, true),
@@ -267,7 +279,7 @@ pub(super) fn directions<'a>(
     }
     let status = if !violations.is_empty() {
         Status::Violation
-    } else if !held.is_empty()
+    } else if held.count != 0
         || graph.impact.scope_unavailable && (graph.nodes.len() < 2 || graph.files.is_empty())
     {
         Status::Indeterminate
@@ -275,6 +287,90 @@ pub(super) fn directions<'a>(
         Status::NoObservedViolations
     };
     (status, held, violations)
+}
+
+fn held_directions<'a>(
+    graph: &Graph<'a>,
+    rule: &Rule,
+    chosen: Option<&BTreeSet<&str>>,
+    allowed: &[Direction<'a>],
+) -> Held<'a> {
+    let impact = &graph.impact;
+    let broad_count = |without: Option<&BTreeSet<&str>>| {
+        let (mut nodes, mut from, mut to) = (0_u64, 0, 0);
+        for (id, name) in graph.nodes.iter().enumerate() {
+            if without.is_some_and(|names| names.contains(name)) {
+                continue;
+            }
+            nodes += 1;
+            let incident = impact.scope_unavailable || impact.incident.contains(&id);
+            from += u64::from(incident || impact.outgoing.contains(&id));
+            to += u64::from(incident);
+        }
+        // Every incident column already has its self-pair excluded in an affected row.
+        from * nodes.saturating_sub(1) + (nodes - from) * to
+    };
+    let mut count = broad_count(None);
+    if chosen.is_some() {
+        count -= broad_count(chosen);
+    }
+    let mut except = Vec::new();
+    let mut test_permitted = Vec::new();
+    for &direction in allowed {
+        let (Ok(from), Ok(to)) = (
+            graph.nodes.binary_search(&direction.from),
+            graph.nodes.binary_search(&direction.to),
+        ) else {
+            continue;
+        };
+        if from == to
+            || chosen.is_some_and(|names| !direction.includes(names))
+            || !impact.broad((from, to))
+        {
+            continue;
+        }
+        if direction.scope == "all" {
+            except.push(direction);
+            count -= 1;
+        } else if !rule.exclude_tests && !rule.permits(direction.from, direction.to, false) {
+            test_permitted.push(direction);
+        }
+    }
+    let mut pairs = Vec::new();
+    for &(from, to) in &impact.pairs {
+        let (from_name, to_name) = (graph.nodes[from], graph.nodes[to]);
+        if !impact.broad((from, to))
+            && chosen.is_none_or(|names| names.contains(from_name) || names.contains(to_name))
+            && !rule.permits(from_name, to_name, false)
+        {
+            pairs.push(Direction {
+                from: from_name,
+                to: to_name,
+                scope: if rule.exclude_tests || rule.permits(from_name, to_name, true) {
+                    "production"
+                } else {
+                    "all"
+                },
+            });
+        }
+    }
+    let names = |ids: &BTreeSet<usize>| ids.iter().map(|&id| graph.nodes[id]).collect();
+    Held {
+        count: count + pairs.len() as u64,
+        scope: impact.scope_unavailable,
+        only_production: rule.exclude_tests,
+        incident: names(&impact.incident),
+        outgoing: names(&impact.outgoing),
+        pairs,
+        touching: graph
+            .nodes
+            .iter()
+            .copied()
+            .filter(|name| chosen.is_some_and(|names| names.contains(name)))
+            .collect(),
+        except,
+        test_permitted,
+    }
 }
 
 #[derive(Debug)]
@@ -329,10 +425,7 @@ fn upper(graph: &Graph<'_>, observed: Totals) -> Totals {
             edges_in_cycles: usize::MAX,
         };
     }
-    if !graph.impact.incident.is_empty()
-        || !graph.impact.outgoing.is_empty()
-        || !graph.impact.incoming.is_empty()
-    {
+    if !graph.impact.incident.is_empty() || !graph.impact.outgoing.is_empty() {
         let nodes = graph.nodes.len();
         return Totals {
             nodes_in_cycles: nodes,
@@ -494,41 +587,26 @@ fn cycle_evidence<'a>(
     violations
 }
 
-impl RuleReport<'_> {
-    pub fn narrow(&mut self, names: &BTreeSet<&str>) {
-        let scope_held =
-            self.status == Status::Indeterminate && self.coverage.held_pairs.is_empty();
-        self.allowed.retain(|direction| direction.includes(names));
-        self.coverage
-            .held_pairs
-            .retain(|direction| direction.includes(names));
-        self.coverage.notes.retain(|note| {
-            note.groups.is_empty() || note.groups.iter().any(|group| names.contains(group))
-        });
-        self.violations.retain(|violation| {
-            violation.evidence.direction.includes(names)
-                || violation
-                    .cycle
-                    .iter()
-                    .any(|edge| edge.direction.includes(names))
-        });
-        if self.comparison.is_none() {
-            self.status = if !self.violations.is_empty() {
-                Status::Violation
-            } else if scope_held || !self.coverage.held_pairs.is_empty() {
-                Status::Indeterminate
-            } else {
-                Status::NoObservedViolations
-            };
-        }
+impl Violation<'_> {
+    pub fn includes(&self, names: &BTreeSet<&str>) -> bool {
+        self.evidence.direction.includes(names)
+            || self.cycle.iter().any(|edge| edge.direction.includes(names))
     }
 }
 
 pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
     if let Some(module) = report.module {
         writeln!(out, "# {module}")?;
-        if let Some(description) = report.description {
-            writeln!(out, "\n{description}\n")?;
+        for module in &report.modules {
+            writeln!(out, "\nmodule {}", module.name)?;
+            if let Some(description) = module.description {
+                writeln!(out, "{description}")?;
+            }
+            writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
+            writeln!(out, "  resolved files: {}", module.files.len())?;
+            for file in &module.files {
+                writeln!(out, "    {file}")?;
+            }
         }
     }
     writeln!(out, "{}", report.status.label())?;
@@ -547,23 +625,28 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
         for scope in input.scopes {
             writeln!(
                 out,
-                "  scope {} · base {:?} · syntax {:?}",
-                scope.path, scope.layers.base, scope.layers.syntax
+                "  scope {} · base {} · syntax {}",
+                scope.path,
+                enum_name(scope.layers.base),
+                enum_name(scope.layers.syntax)
             )?;
         }
     }
     for rule in &report.rules {
         let c = &rule.coverage;
         writeln!(out, "\n{} · {}", rule.name, rule.status.label())?;
-        writeln!(
+        write!(
             out,
-            "  scope {} · {} files, {} groups, {} observed pairs, {} files outside scope",
+            "  scope {} · {} files, {} groups, {} observed pairs",
             c.include.join(", "),
             c.files,
             c.groups,
-            c.observed_pairs,
-            c.excluded_files
+            c.observed_pairs
         )?;
+        if let Some(excluded) = c.excluded_files {
+            write!(out, ", {excluded} files outside scope")?;
+        }
+        writeln!(out)?;
         if !c.exclude.is_empty() {
             writeln!(out, "  excluded paths: {}", c.exclude.join(", "))?;
         }
@@ -571,7 +654,7 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
             out,
             "  {} violations, {} held pairs, {} gap rows",
             rule.violations.len(),
-            c.held_pairs.len(),
+            c.held.count,
             c.gap_rows.values().sum::<usize>()
         )?;
         for direction in &rule.allowed {
@@ -581,13 +664,7 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
                 direction.from, direction.to, direction.scope
             )?;
         }
-        for direction in &c.held_pairs {
-            writeln!(
-                out,
-                "  held: {} -> {} ({})",
-                direction.from, direction.to, direction.scope
-            )?;
-        }
+        write_holds(&mut out, &c.held)?;
         write_notices(&mut out, "current", &c.notes)?;
         write_notices(&mut out, "previous", &c.previous)?;
         if let Some(comparison) = &rule.comparison {
@@ -614,6 +691,44 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
     Ok(())
 }
 
+fn enum_name(value: impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => unreachable!("a layer or gap name is a string"),
+    }
+}
+
+fn write_holds(out: &mut impl Write, held: &Held<'_>) -> io::Result<()> {
+    if held.count == 0 {
+        return Ok(());
+    }
+    if held.scope {
+        writeln!(out, "  held across scope")?;
+    }
+    for (label, names) in [
+        ("held incident to", &held.incident),
+        ("held outgoing from", &held.outgoing),
+        ("holds shown for", &held.touching),
+    ] {
+        if !names.is_empty() {
+            writeln!(out, "  {label}: {}", names.join(", "))?;
+        }
+    }
+    if held.only_production {
+        writeln!(out, "  holds apply to production references")?;
+    }
+    for (label, directions) in [
+        ("held", &held.pairs),
+        ("except", &held.except),
+        ("held production only", &held.test_permitted),
+    ] {
+        for direction in directions {
+            writeln!(out, "  {label}: {} -> {}", direction.from, direction.to)?;
+        }
+    }
+    Ok(())
+}
+
 fn write_evidence(out: &mut impl Write, evidence: &Evidence<'_>) -> io::Result<()> {
     let d = evidence.direction;
     writeln!(out, "    {} -> {} ({})", d.from, d.to, d.scope)?;
@@ -630,7 +745,10 @@ fn write_notices(out: &mut impl Write, side: &str, notes: &[Notice<'_>]) -> io::
     for notice in notes {
         write!(out, "  {side} {}", notice.reason)?;
         if let Some(gap) = notice.gap {
-            write!(out, " ({gap:?})")?;
+            write!(out, " ({})", enum_name(gap))?;
+        }
+        if let Some(layer) = notice.layer {
+            write!(out, " {}", enum_name(layer))?;
         }
         if let Some(code) = notice.code {
             write!(out, " {code}")?;

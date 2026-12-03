@@ -33,6 +33,7 @@ const USAGE: &str = "usage:
   gosanja structure check <snapshot> [--previous <snapshot>] [--config <path>] [--format text|json]
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
                             [--config <path>] [--format text|json]
+The structure commands and their policy and report formats are experimental.
 An adapter argument that is absolute or holds a path separator is a program; any other is the
 name of an installed adapter. To run a program found on PATH, give its path.";
 

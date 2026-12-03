@@ -12,8 +12,9 @@ gosanja structure explain snapshot gosanja-core
 ```
 
 `explain` accepts a declared module or a repository-relative file. It prints the
-module's description, allowed directions involving it, the observed violations and
-the relevant evidence gaps. Both commands accept `--format text` (default) and
+module's description, declared paths, resolved files, allowed directions, observed
+violations, and relevant evidence gaps. For a file, it names every matching module.
+Both commands accept `--format text` (default) and
 `--format json`. The snapshot, diff and adapter contract versions are independent
 of this experimental TOML and JSON format version.
 
@@ -25,8 +26,8 @@ root, `dir/` for a directory tree and `dir/file.rs` for a single file. The optio
 and an optional `description`. Rules choose groups with `group-by`:
 
 - `file` uses individual source files.
-- `module` uses the declared paths. Empty groups, unassigned files and overlapping
-  matches are reported.
+- `module` uses the declared paths. Empty groups and overlapping matches can hold
+  the affected directions. Unassigned files are reported as advisories.
 - `workspace-package` uses the declared `package = { manager = "…", name = "…" }`
   and the SCIP package identities of the endpoints. `paths` also describes the
   files in scope for coverage and guidance.
@@ -41,7 +42,8 @@ definitions and their ancestors. `exclude-tests` removes classified test sites
 and endpoints. `exclude-target-kinds` takes literal snapshot kinds. Use
 `target-placement = "direct-definition"` to count only targets with `def.file`.
 The default `unique-group` also accepts multiple declarations that resolve to one
-group. Both rules examine internal edges between different groups.
+group. For a virtual container, it checks the child definitions for agreement.
+Both rules examine internal edges between different groups.
 
 ## Rules and verdicts
 
@@ -55,6 +57,26 @@ metrics in declaration order. For this order, reducing the number of cyclic
 nodes passes even when the number of internal cycle edges grows. Added and
 removed component member lists are reported independently of the totals. Provide
 the previous snapshot explicitly and use comparable indexing scopes and tools.
+
+```toml
+format-version = 1
+[scope]
+include = ["."]
+
+[[rule]]
+name = "release-file-cycles"
+kind = "no-cycle-regression"
+group-by = "file"
+relations = ["ref"]
+reference-site = "all"
+target-placement = "direct-definition"
+exclude-target-kinds = ["rust:module"]
+exclude-tests = true
+test-site-pattern = '(^|/)tests/'
+test-attribute-pattern = '^#\[(test|cfg\(test\))\]$|^#\[tokio::test'
+test-entity-and-ancestors = true
+non-increasing = ["nodes-in-cycles", "edges-in-cycles"]
+```
 
 `check` exits 0 when no violations are observed in the checked scope and 1 when
 a violation is confirmed. Exit 4 means missing or incomparable evidence could
@@ -75,3 +97,11 @@ The JSON output includes `format-version`, `status`, `inputs` and `rules`. Each
 rule reports `coverage`, `violations` and, for cycle rules, `comparison`. A
 release script can keep the machine-readable report alongside its decision on an
 indeterminate result.
+
+The dependency result's `coverage.held.count` counts distinct ordered directions.
+`scope` holds all directions between different groups. `incident` holds directions
+touching any listed group and `outgoing` holds directions from the listed groups.
+`pairs` adds individual directions. `except` removes fully permitted directions.
+`test-permitted` and `only-production` limit affected directions to production
+references. An `explain` report restricts the result to directions that touch
+its `touching` groups. Cycle metrics compare the whole rule scope.

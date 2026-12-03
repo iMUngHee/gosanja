@@ -1,20 +1,29 @@
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use gosanja_core::graph::is_valid_path;
 use gosanja_schema::snapshot::Rel;
 use gosanja_structure_graph::SiteBasis;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, de};
+use toml::Spanned;
+
+#[derive(Debug)]
+pub(super) struct Policy {
+    pub scope: Scope,
+    pub modules: Vec<Module>,
+    pub rules: Vec<Rule>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) struct Policy {
-    format_version: u32,
-    pub scope: Scope,
+struct Declaration {
+    format_version: Spanned<u32>,
+    scope: Spanned<Scope>,
     #[serde(default, rename = "module")]
-    pub modules: Vec<Module>,
+    modules: Vec<Spanned<Module>>,
     #[serde(rename = "rule")]
-    pub rules: Vec<Rule>,
+    rules: Vec<Spanned<Rule>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,6 +160,12 @@ impl Scope {
     }
 }
 
+impl Module {
+    pub fn contains(&self, path: &str) -> bool {
+        self.paths.iter().any(|prefix| matches_path(prefix, path))
+    }
+}
+
 impl Rule {
     pub fn test_site(&self, path: &str) -> bool {
         self.test_site_pattern
@@ -179,50 +194,92 @@ fn validate_paths(context: &str, paths: &[String]) -> Result<(), String> {
 
 impl Policy {
     pub fn parse(input: &str) -> Result<Self, String> {
-        let policy: Self = toml::from_str(input).map_err(|error| error.to_string())?;
-        if policy.format_version != 1 {
-            return Err(format!(
-                "unsupported format-version {} (expected 1)",
-                policy.format_version
+        let declaration: Declaration = toml::from_str(input).map_err(|error| error.to_string())?;
+        let at = |span: Range<usize>, message: String| {
+            let prefix = &input[..span.start];
+            let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+            let column = prefix
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+                + 1;
+            format!("line {line}, column {column}: {message}")
+        };
+        let version = declaration.format_version.get_ref();
+        if *version != 1 {
+            return Err(at(
+                declaration.format_version.span(),
+                format!("unsupported format-version {version} (expected 1)"),
             ));
         }
-        if policy.scope.include.is_empty() || policy.rules.is_empty() {
-            return Err("scope.include and rule must each contain at least one entry".to_owned());
+        let scope = declaration.scope.get_ref();
+        let scope_error = |message| at(declaration.scope.span(), message);
+        if scope.include.is_empty() || declaration.rules.is_empty() {
+            return Err(scope_error(
+                "scope.include and rule must each contain at least one entry".to_owned(),
+            ));
         }
-        validate_paths("scope.include", &policy.scope.include)?;
-        validate_paths("scope.exclude", &policy.scope.exclude)?;
+        validate_paths("scope.include", &scope.include).map_err(scope_error)?;
+        validate_paths("scope.exclude", &scope.exclude).map_err(scope_error)?;
         let mut names = BTreeSet::new();
         let mut packages = BTreeSet::new();
-        for module in &policy.modules {
+        for entry in &declaration.modules {
+            let module = entry.get_ref();
+            let module_error = |message| at(entry.span(), message);
             if !valid_name(&module.name) || !names.insert(module.name.as_str()) {
-                return Err(format!(
+                return Err(module_error(format!(
                     "invalid or duplicate module name {:?}",
                     module.name
-                ));
+                )));
             }
             if module.paths.is_empty() {
-                return Err(format!("module {:?}: paths is empty", module.name));
+                return Err(module_error(format!(
+                    "module {:?}: paths is empty",
+                    module.name
+                )));
             }
-            validate_paths(&format!("module {:?}", module.name), &module.paths)?;
+            validate_paths(&format!("module {:?}", module.name), &module.paths)
+                .map_err(module_error)?;
             if let Some(package) = &module.package
                 && (!valid_name(&package.manager)
                     || !valid_name(&package.name)
                     || !packages.insert((&package.manager, &package.name)))
             {
-                return Err(format!(
+                return Err(module_error(format!(
                     "module {:?}: invalid or duplicate package",
                     module.name
-                ));
+                )));
             }
         }
         let mut rule_names = BTreeSet::new();
-        for rule in &policy.rules {
+        let all_packages = packages.len() == names.len();
+        for entry in &declaration.rules {
+            let rule = entry.get_ref();
+            let rule_error = |message| at(entry.span(), message);
             if !valid_name(&rule.name) || !rule_names.insert(&rule.name) {
-                return Err(format!("invalid or duplicate rule name {:?}", rule.name));
+                return Err(rule_error(format!(
+                    "invalid or duplicate rule name {:?}",
+                    rule.name
+                )));
             }
-            rule.validate(&names, &policy)?;
+            rule.validate(&names, scope, all_packages)
+                .map_err(rule_error)?;
         }
-        Ok(policy)
+        Ok(Self {
+            scope: declaration.scope.into_inner(),
+            modules: declaration
+                .modules
+                .into_iter()
+                .map(Spanned::into_inner)
+                .collect(),
+            rules: declaration
+                .rules
+                .into_iter()
+                .map(Spanned::into_inner)
+                .collect(),
+        })
     }
 }
 
@@ -231,7 +288,12 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Rule {
-    fn validate(&self, module_names: &BTreeSet<&str>, policy: &Policy) -> Result<(), String> {
+    fn validate(
+        &self,
+        module_names: &BTreeSet<&str>,
+        scope: &Scope,
+        all_packages: bool,
+    ) -> Result<(), String> {
         let invalid = |message: &str| format!("rule {:?}: {message}", self.name);
         if self.relations.is_empty()
             || self
@@ -244,9 +306,7 @@ impl Rule {
         if self.group_by != GroupBy::File && module_names.is_empty() {
             return Err(invalid("group-by requires declared modules"));
         }
-        if self.group_by == GroupBy::WorkspacePackage
-            && policy.modules.iter().any(|module| module.package.is_none())
-        {
+        if self.group_by == GroupBy::WorkspacePackage && !all_packages {
             return Err(invalid(
                 "workspace-package requires a package for each module",
             ));
@@ -264,7 +324,7 @@ impl Rule {
                 for allow in allowed {
                     for endpoint in [&allow.from, &allow.to] {
                         let known = if self.group_by == GroupBy::File {
-                            is_valid_path(endpoint) && policy.scope.contains(endpoint)
+                            is_valid_path(endpoint) && scope.contains(endpoint)
                         } else {
                             module_names.contains(endpoint.as_str())
                         };

@@ -13,8 +13,8 @@ mod policy;
 mod projection;
 mod report;
 
-use policy::{Kind, Policy};
-use report::{Coverage, Inputs, Report, RuleReport};
+use policy::{GroupBy, Kind, Policy};
+use report::{Coverage, Inputs, ModuleView, Report, RuleReport};
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     let Some((command, args)) = args.split_first() else {
@@ -105,8 +105,10 @@ fn evaluate<'a>(
     let tool_matches = previous_manifest.is_some_and(|previous| {
         previous.tool == manifest.tool && previous.schema == manifest.schema
     });
+    let named_module =
+        subject.is_some_and(|subject| policy.modules.iter().any(|module| module.name == subject));
     if let Some(subject) = subject
-        && !policy.modules.iter().any(|module| module.name == subject)
+        && !named_module
         && !current.files.iter().any(|(_, file)| file.path == subject)
         && !current
             .gaps
@@ -118,64 +120,53 @@ fn evaluate<'a>(
             format!("unknown module or file {subject:?}"),
         ));
     }
-    let subjects: BTreeSet<_> = subject.map_or_else(BTreeSet::new, |subject| {
-        policy
-            .modules
-            .iter()
-            .filter(|module| {
-                module.name == subject
-                    || module
-                        .paths
-                        .iter()
-                        .any(|prefix| policy::matches_path(prefix, subject))
+    let mut modules: Vec<_> = policy
+        .modules
+        .iter()
+        .filter(|module| {
+            subject.is_some_and(|subject| {
+                if named_module {
+                    module.name == subject
+                } else {
+                    module.contains(subject)
+                }
             })
-            .map(|module| module.name.as_str())
-            .collect()
-    });
-    let description = (subjects.len() == 1)
-        .then(|| {
-            policy
-                .modules
-                .iter()
-                .find(|module| subjects.contains(module.name.as_str()))
-                .and_then(|module| module.description.as_deref())
         })
-        .flatten();
+        .collect();
+    modules.sort_unstable_by_key(|module| module.name.as_str());
     let mut rules = Vec::new();
+    let mut status = report::Status::default();
     for rule in &policy.rules {
         let graph = projection::build(current, policy, rule, true);
-        let chosen = subject.map(|subject| {
-            graph
-                .nodes
-                .iter()
-                .copied()
-                .filter(|node| *node == subject || subjects.contains(node))
-                .collect::<BTreeSet<_>>()
+        let chosen: Option<BTreeSet<_>> = subject.map(|subject| {
+            if rule.group_by == GroupBy::File {
+                graph
+                    .nodes
+                    .iter()
+                    .copied()
+                    .filter(|node| {
+                        *node == subject
+                            || named_module && modules.iter().any(|module| module.contains(node))
+                    })
+                    .collect()
+            } else {
+                modules.iter().map(|module| module.name.as_str()).collect()
+            }
         });
         if chosen.as_ref().is_some_and(BTreeSet::is_empty) {
             continue;
         }
-        let mut result = evaluate_rule(policy, rule, graph, previous, tool_matches);
-        if let Some(chosen) = chosen {
-            result.narrow(&chosen);
-        }
+        let result = evaluate_rule(policy, rule, graph, previous, tool_matches, chosen.as_ref());
+        status = status.max(result.status);
         rules.push(result);
     }
-    if rules.is_empty() {
+    if let Some(subject) = subject.filter(|_| rules.is_empty()) {
         return Err(fail(
             INPUT_FAILED,
-            format!(
-                "no rule places module or file {:?}",
-                subject.unwrap_or_default()
-            ),
+            format!("no rule places module or file {subject:?}"),
         ));
     }
     rules.sort_unstable_by_key(|rule| rule.name);
-    let status = rules
-        .iter()
-        .map(|rule| rule.status)
-        .max()
-        .unwrap_or_default();
     Ok(Report {
         format_version: 1,
         status,
@@ -184,7 +175,20 @@ fn evaluate<'a>(
             previous: previous_manifest.map(Into::into),
         },
         module: subject,
-        description,
+        modules: modules
+            .into_iter()
+            .map(|module| ModuleView {
+                name: &module.name,
+                paths: &module.paths,
+                description: module.description.as_deref(),
+                files: current
+                    .files
+                    .iter()
+                    .map(|(_, file)| file.path.as_str())
+                    .filter(|file| policy.scope.contains(file) && module.contains(file))
+                    .collect(),
+            })
+            .collect(),
         rules,
     })
 }
@@ -195,22 +199,63 @@ fn evaluate_rule<'a>(
     graph: projection::Graph<'a>,
     previous: Option<&'a ReadSnapshot>,
     tool_matches: bool,
+    chosen: Option<&BTreeSet<&str>>,
 ) -> RuleReport<'a> {
-    let mut previous_graph = if rule.kind == Kind::NoCycleRegression {
+    let previous_graph = if rule.kind == Kind::NoCycleRegression {
         previous.map(|snapshot| projection::build(snapshot, policy, rule, false))
     } else {
         None
     };
-    let (status, held, comparison, violations) = match rule.kind {
+    let mut allowed = report::allowed(rule);
+    let (status, held, comparison, mut violations) = match rule.kind {
         Kind::AllowedDependencies => {
-            let (status, held, violations) = report::directions(&graph, rule);
+            let (status, held, violations) = report::directions(&graph, rule, chosen, &allowed);
             (status, held, None, violations)
         }
         Kind::NoCycleRegression => {
             let (status, comparison, violations) =
                 report::compare(&graph, previous_graph.as_ref(), rule, tool_matches);
-            (status, Vec::new(), Some(comparison), violations)
+            (
+                status,
+                report::Held::default(),
+                Some(comparison),
+                violations,
+            )
         }
+    };
+    let files = chosen.map(|names| {
+        graph
+            .files
+            .iter()
+            .filter(|(_, ids)| ids.iter().any(|&id| names.contains(graph.nodes[id])))
+            .map(|(&file, _)| file)
+            .collect::<BTreeSet<_>>()
+    });
+    if let Some(names) = chosen {
+        allowed.retain(|direction| direction.includes(names));
+        if comparison.is_some() {
+            violations.retain(|violation| violation.includes(names));
+        }
+    }
+    let observed_pairs = graph
+        .edges
+        .keys()
+        .filter(|&&(from, to)| {
+            chosen.is_none_or(|names| {
+                names.contains(graph.nodes[from]) || names.contains(graph.nodes[to])
+            })
+        })
+        .count();
+    let gap_rows = graph.gap_counts(chosen.zip(files.as_ref()), policy, rule.group_by);
+    let relevant = |note: &projection::Notice<'_>| {
+        chosen.is_none_or(|names| {
+            note.groups.iter().any(|group| names.contains(group))
+                || note
+                    .path
+                    .is_some_and(|path| files.as_ref().is_some_and(|files| files.contains(path)))
+                || note.groups.is_empty()
+                    && (note.path.is_none() || note.reason == "required-layer-unavailable")
+        })
     };
     RuleReport {
         name: &rule.name,
@@ -218,18 +263,20 @@ fn evaluate_rule<'a>(
         coverage: Coverage {
             include: &policy.scope.include,
             exclude: &policy.scope.exclude,
-            files: graph.files.len(),
-            groups: graph.nodes.len(),
-            excluded_files: graph.excluded_files,
-            observed_pairs: graph.edges.len(),
-            held_pairs: held,
-            gap_rows: graph.gap_rows,
-            notes: graph.notices,
+            files: files.as_ref().map_or(graph.files.len(), BTreeSet::len),
+            groups: chosen.map_or(graph.nodes.len(), BTreeSet::len),
+            excluded_files: chosen.is_none().then_some(graph.excluded_files),
+            observed_pairs,
+            held,
+            gap_rows,
+            notes: graph.notices.into_iter().filter(&relevant).collect(),
             previous: previous_graph
-                .as_mut()
-                .map_or_else(Vec::new, |graph| std::mem::take(&mut graph.notices)),
+                .into_iter()
+                .flat_map(|graph| graph.notices)
+                .filter(relevant)
+                .collect(),
         },
-        allowed: report::allowed(rule),
+        allowed,
         violations,
         comparison,
     }
