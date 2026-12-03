@@ -402,8 +402,21 @@ pub fn validate(
     files: &SnapshotFiles,
     sources: Option<&dyn SourceReader>,
 ) -> Result<Vec<Diagnostic>, Refusal> {
+    Ok(read_checked(files, sources)?.diagnostics)
+}
+
+/// Reads and checks one set of snapshot bytes, returning the rows and any diagnostics.
+/// Consumers must check the diagnostics before using the rows.
+///
+/// # Errors
+///
+/// Returns the [`Refusal`] when the snapshot has another schema version.
+pub fn read_checked(
+    files: &SnapshotFiles,
+    sources: Option<&dyn SourceReader>,
+) -> Result<ReadSnapshot, Refusal> {
     let snapshot = read(files, SCHEMA_VERSION)?;
-    Ok(checked(snapshot, files, sources).0.diagnostics)
+    Ok(checked(snapshot, files, sources).0)
 }
 
 pub(crate) fn checked(

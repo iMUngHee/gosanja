@@ -6,8 +6,12 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Add experimental `gosanja structure check` and `gosanja structure explain` commands.
+  The commands read validated snapshots and a `gosanja.toml` policy to report permitted
+  dependency directions, cycle regression, and the scope of observed evidence.
+  The policy and report formats start at experimental version 1.
 - Add a repository-internal Rust viewer model for native and WebAssembly with snapshot
-  queries and source verification. The CLI and versioned snapshots retain their interfaces.
+  queries and source verification. The versioned snapshots retain their interfaces.
 
 ## 0.4.0
 

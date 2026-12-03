@@ -123,8 +123,10 @@ Core modules:
 | `diff::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
 
 The command line depends on core and schema. Core's workspace dependency is schema.
-The command line can use the same schema-backed structure graph as the viewer for
-policy checks.
+The command line shares the schema-backed structure graph with the viewer. The CLI's
+[experimental structure commands](structure-policy.md) validate snapshots, interpret
+project policy, and report observed violations and gaps. The graph receives resolved
+module IDs and recorded sites. The CLI owns TOML parsing and evidence coverage judgments.
 
 ## Snapshot viewer
 

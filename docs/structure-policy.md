@@ -1,0 +1,77 @@
+# Experimental structure policy
+
+Run a policy against a Gosanja snapshot from the root that contains `gosanja.toml`.
+The commands use the recorded facts and do not need the indexed source tree. Use
+`--config` to select a declaration at another path. Paths within the declaration
+are relative to the indexed root.
+
+```sh
+gosanja structure check snapshot --format json
+gosanja structure check snapshot --previous previous-snapshot
+gosanja structure explain snapshot gosanja-core
+```
+
+`explain` accepts a declared module or a repository-relative file. It prints the
+module's description, allowed directions involving it, the observed violations and
+the relevant evidence gaps. Both commands accept `--format text` (default) and
+`--format json`. The snapshot, diff and adapter contract versions are independent
+of this experimental TOML and JSON format version.
+
+## Scope and groups
+
+Set `format-version = 1` and `[scope].include`. Use `.` for the whole indexed
+root, `dir/` for a directory tree and `dir/file.rs` for a single file. The optional
+`exclude` list takes the same forms. A named `[[module]]` declares `name`, `paths`
+and an optional `description`. Rules choose groups with `group-by`:
+
+- `file` uses individual source files.
+- `module` uses the declared paths. Empty groups, unassigned files and overlapping
+  matches are reported.
+- `workspace-package` uses the declared `package = { manager = "…", name = "…" }`
+  and the SCIP package identities of the endpoints. `paths` also describes the
+  files in scope for coverage and guidance.
+
+Each rule chooses `relations` from `ref` and `implements` (default `ref`).
+`reference-site = "first"` counts the first site of each relation and
+`reference-site = "all"` counts all recorded sites. `test-site-pattern` matches
+repository-relative paths. `test-attribute-pattern` matches syntax attributes
+after whitespace removal and requires the syntax layer. With
+`test-entity-and-ancestors = true` that classification also checks both endpoint
+definitions and their ancestors. `exclude-tests` removes classified test sites
+and endpoints. `exclude-target-kinds` takes literal snapshot kinds. Use
+`target-placement = "direct-definition"` to count only targets with `def.file`.
+The default `unique-group` also accepts multiple declarations that resolve to one
+group. Both rules examine internal edges between different groups.
+
+## Rules and verdicts
+
+`kind = "allowed-dependencies"` takes `allowed` entries with `from` and `to`.
+An entry with `scope = "test"` permits that direction only at test sites. See
+the [repository declaration](../gosanja.toml) for an example.
+
+`kind = "no-cycle-regression"` compares candidate and previous snapshots using
+`non-increasing = ["nodes-in-cycles", "edges-in-cycles"]`. It compares the
+metrics in declaration order. For this order, reducing the number of cyclic
+nodes passes even when the number of internal cycle edges grows. Added and
+removed component member lists are reported independently of the totals. Provide
+the previous snapshot explicitly and use comparable indexing scopes and tools.
+
+`check` exits 0 when no violations are observed in the checked scope and 1 when
+a violation is confirmed. Exit 4 means missing or incomparable evidence could
+change a required result. A confirmed violation takes precedence over a held
+direction. The report still contains both. An invalid declaration or an
+unsupported version exits 2. Unreadable or invalid inputs exit 3. `explain`
+exits 0 when it can produce the requested report.
+
+Each report includes the scope, observed file and direction counts, and known
+gaps. The checks use the internal relations that the snapshot established.
+An unresolved import or unattributed reference can represent a missing source
+dependency, but the snapshot gives no resolved direction for either. Such gaps
+are reported as limits to observation. Missing scoped documents or unavailable
+required layers can hold the affected directions. Violations report the recorded
+reference file and one-based line with a count of additional sites.
+
+The JSON output includes `format-version`, `status`, `inputs` and `rules`. Each
+rule reports `coverage`, `violations` and, for cycle rules, `comparison`. A
+release script can keep the machine-readable report alongside its decision on an
+indeterminate result.

@@ -1,0 +1,52 @@
+format-version = 1
+
+[scope]
+include = ["crates/", "adapters/rust/"]
+exclude = ["adapters/rust/analyser/vendor/"]
+
+[[module]]
+name = "gosanja"
+paths = ["crates/cli/"]
+package = { manager = "cargo", name = "gosanja" }
+description = "Provides the command line and selects and runs the appropriate adapter through the core."
+
+[[module]]
+name = "gosanja-core"
+paths = ["crates/core/"]
+package = { manager = "cargo", name = "gosanja-core" }
+description = "Builds, validates and compares language-independent snapshots."
+
+[[module]]
+name = "gosanja-schema"
+paths = ["crates/schema/"]
+package = { manager = "cargo", name = "gosanja-schema" }
+description = "Defines the shared snapshot, diff and adapter contract types."
+
+[[module]]
+name = "gosanja-structure-graph"
+paths = ["crates/structure-graph/"]
+package = { manager = "cargo", name = "gosanja-structure-graph" }
+description = "Projects loaded reference facts into module graphs and computes their components and order."
+
+[[module]]
+name = "gosanja-adapter-rust"
+paths = ["adapters/rust/"]
+package = { manager = "cargo", name = "gosanja-adapter-rust" }
+description = "Obtains Rust facts from the pinned analyser and reports them through the adapter contract."
+
+[[rule]]
+name = "workspace-package-layering"
+kind = "allowed-dependencies"
+group-by = "workspace-package"
+relations = ["ref", "implements"]
+reference-site = "first"
+test-site-pattern = '(^|/)tests/|/tests\.rs$|_test\.go$'
+allowed = [
+  { from = "gosanja", to = "gosanja-core" },
+  { from = "gosanja", to = "gosanja-schema" },
+  { from = "gosanja", to = "gosanja-structure-graph" },
+  { from = "gosanja-core", to = "gosanja-schema" },
+  { from = "gosanja-structure-graph", to = "gosanja-schema" },
+  { from = "gosanja-adapter-rust", to = "gosanja-schema" },
+  { from = "gosanja-adapter-rust", to = "gosanja-core", scope = "test" },
+]

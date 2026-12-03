@@ -17,6 +17,7 @@ use gosanja_core::{adapter, graph, sidecar};
 use gosanja_schema::contract::LayerRequest;
 
 mod discover;
+mod structure;
 
 use discover::Search;
 
@@ -29,6 +30,9 @@ const USAGE: &str = "usage:
   gosanja adapter describe <name or path>
   gosanja validate <snapshot> [--root <dir>]
   gosanja diff <old> <new> --out <dir>
+  gosanja structure check <snapshot> [--previous <snapshot>] [--config <path>] [--format text|json]
+  gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
+                            [--config <path>] [--format text|json]
 An adapter argument that is absolute or holds a path separator is a program; any other is the
 name of an installed adapter. To run a program found on PATH, give its path.";
 
@@ -41,7 +45,9 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure { code, message }) => {
-            eprintln!("gosanja: {message}");
+            if !message.is_empty() {
+                eprintln!("gosanja: {message}");
+            }
             ExitCode::from(code)
         }
     }
@@ -96,6 +102,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         },
         Some("validate") => validate(&Options::parse(rest, &["--root"])?),
         Some("diff") => diff(&Options::parse(rest, &["--out"])?),
+        Some("structure") => structure::run(rest),
         _ => Err(usage(&format!(
             "unknown command {}",
             command.to_string_lossy()
