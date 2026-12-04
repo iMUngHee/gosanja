@@ -501,9 +501,18 @@ for (const dpr of [1, 2]) {
         .poll(() =>
           canvas.evaluate((element: HTMLCanvasElement) => {
             const rect = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            const width =
+              rect.width -
+              parseFloat(style.borderLeftWidth) -
+              parseFloat(style.borderRightWidth);
+            const height =
+              rect.height -
+              parseFloat(style.borderTopWidth) -
+              parseFloat(style.borderBottomWidth);
             return [
-              element.width - Math.round(rect.width * devicePixelRatio),
-              element.height - Math.round(rect.height * devicePixelRatio),
+              element.width - Math.round(width * devicePixelRatio),
+              element.height - Math.round(height * devicePixelRatio),
             ];
           }),
         )
@@ -961,7 +970,7 @@ async function routeScope(
   page: Page,
   scope: string,
   paths: string[],
-  directions: [number, number][],
+  directions: [number, number, number?][],
   kinds?: string[],
 ) {
   const fixture = resolve(fixtures, "rust-basic/expected");
@@ -983,11 +992,17 @@ async function routeScope(
     name: "module-" + index,
     def: { ...definition.def, file: path },
   }));
-  const relations = directions.map(([from, to]) => ({
+  const relations = directions.map(([from, to, count = 1]) => ({
     from: "module-" + from,
     to: "module-" + to,
     rel: "ref",
-    sites: [[files[from].path, 0, 0, 0, 1]],
+    sites: Array.from({ length: count }, (_, index) => [
+      files[from].path,
+      0,
+      index,
+      0,
+      index + 1,
+    ]),
     src: "core:reference-in-body",
   }));
   for (const [name] of Object.entries(manifest.counts))
@@ -1392,6 +1407,79 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
   await select.press("End");
   await expect(select.locator("option:checked")).toHaveText("d");
   await expect(canvas).toHaveAttribute("data-test-shared-opacity", "0.24");
+});
+
+test("the reference cutoff removes hidden directions from edge and card emphasis", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const { beginPath, fillRect, roundRect, stroke } = prototype;
+    const rectangle = new WeakMap<CanvasRenderingContext2D, boolean>();
+    prototype.beginPath = function () {
+      rectangle.set(this, false);
+      return beginPath.call(this);
+    };
+    prototype.roundRect = function (x, y, w, h, radii) {
+      rectangle.set(this, true);
+      return roundRect.call(this, x, y, w, h, radii);
+    };
+    prototype.fillRect = function (x, y, w, h) {
+      const canvas = this.canvas;
+      if (
+        canvas.matches(".structure-canvas") &&
+        w === canvas.width &&
+        h === canvas.height
+      ) {
+        canvas.dataset.activeCards = "0";
+        canvas.dataset.dimCards = "0";
+      }
+      return fillRect.call(this, x, y, w, h);
+    };
+    prototype.stroke = function (path?: Path2D) {
+      const canvas = this.canvas;
+      if (canvas.matches(".structure-canvas") && rectangle.get(this)) {
+        if (this.globalAlpha < 1)
+          canvas.dataset.dimCards = String(Number(canvas.dataset.dimCards) + 1);
+        else if (this.lineWidth * Number(canvas.dataset.zoom) > 2)
+          canvas.dataset.activeCards = String(
+            Number(canvas.dataset.activeCards) + 1,
+          );
+      }
+      if (path) return stroke.call(this, path);
+      return Reflect.apply(stroke, this, []);
+    };
+  });
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await routeScope(
+    page,
+    "filtered-focus",
+    ["a/entry.rs", "b/entry.rs", "c/entry.rs"],
+    [
+      [0, 1],
+      [0, 2, 2],
+    ],
+  );
+  await openMap(page, "/snap/filtered-focus/");
+  await openEdge(page, "a → b");
+  await page.getByRole("button", { name: "Fit map" }).click();
+  const canvas = page.locator(".structure-canvas");
+  const cutoff = page.getByRole("slider", { name: "Minimum references" });
+  await expect(canvas).toHaveAttribute("data-active-cards", "2");
+  await expect(canvas).toHaveAttribute("data-dim-cards", "1");
+  await cutoff.press("End");
+  await expect(page.locator(".structure-hidden-directions")).toHaveText(
+    "1 hidden",
+  );
+  await expect(canvas).toHaveAttribute("data-active-cards", "0");
+  await expect(canvas).toHaveAttribute("data-dim-cards", "0");
+
+  await page.getByRole("combobox", { name: "Select card" }).press("Home");
+  await expect(canvas).toHaveAttribute("data-active-cards", "2");
+  await expect(canvas).toHaveAttribute("data-dim-cards", "1");
+  await cutoff.press("Home");
+  await expect(canvas).toHaveAttribute("data-active-cards", "3");
+  await expect(canvas).toHaveAttribute("data-dim-cards", "0");
 });
 
 test("route kinds and selection retain distinct inks in every theme", async ({

@@ -24,6 +24,25 @@ const edges = [
   { id: 5, source: 71, target: 90, label: "first" },
 ];
 
+const topDown = {
+  revision: 1,
+  nodes: [0, 1, 2].map((id) => ({ id, rank: 0, ordinal: id, label: String(id) })),
+  edges: [0, 1].map((id) => ({ id, source: id, target: id + 1, label: "1" })),
+  readable: true,
+  bundled: true,
+  top_down: true,
+};
+const rankedMap = new MapScene(topDown);
+const layeredMap = new MapScene({ ...topDown, top_down_layout: "layered" });
+const rankedPacked = rankedMap.take_packed();
+const layeredPacked = layeredMap.take_packed();
+assert.equal(rankedPacked.cards[1], rankedPacked.cards[5]);
+assert.deepEqual([1, 5, 9].map((i) => layeredPacked.cards[i]), [16, 93, 170]);
+rankedPacked.free();
+layeredPacked.free();
+rankedMap.free();
+layeredMap.free();
+
 const map = new MapScene({ revision: 8, nodes, edges });
 const reversed = new MapScene({
   revision: 9,

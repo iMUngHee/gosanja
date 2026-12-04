@@ -1668,10 +1668,14 @@ mark.point {
   display: block;
   width: 100%;
   background: var(--canvas);
-  border: 1px solid var(--line);
   border-radius: 5px;
   touch-action: none;
   cursor: crosshair;
+}
+
+.structure-canvas:not(:focus-visible) {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
 }
 
 .structure-canvas[hidden] {

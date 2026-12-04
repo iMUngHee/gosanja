@@ -190,12 +190,17 @@ export function StructureMap({
       setHoveredDirections(directions);
       setHoveredCard(cardHover);
       setHoveredEdge(hovered?.id);
+      const selection = selected.current;
+      const visibleSelection =
+        selection?.kind === "edge" && hidden.current.has(selection.id)
+          ? undefined
+          : selection;
       const mapFocus: MapItem | undefined =
         cardHover !== undefined
           ? { kind: "card", id: cardHover }
           : directions > 0
             ? { kind: "edge", id: camera.id }
-            : (hovered ?? selected.current);
+            : (hovered ?? visibleSelection);
       const emphasis =
         current.geometry.shared_corridors && mapFocus
           ? {
@@ -252,7 +257,7 @@ export function StructureMap({
           active: value("--amber"),
           mono: value("--mono"),
         },
-        selected.current,
+        visibleSelection,
         hovered,
         emphasis,
       );
@@ -349,6 +354,7 @@ export function StructureMap({
                 view.nodes.map(({ node }) => node.name),
                 minimum,
                 getComputedStyle(surface).getPropertyValue("--mono").trim(),
+                true,
               )
             : [];
         const map = new bindings.MapScene({

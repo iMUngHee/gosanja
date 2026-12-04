@@ -94,6 +94,66 @@ fn layered_paths_keep_direction_ports_and_geometry_when_inputs_are_reversed() {
 }
 
 #[test]
+fn layered_handles_empty_single_and_loop_only_scenes() {
+    let widths = BTreeMap::from([(0, 160.0)]);
+    let empty = Scene::layout_layered(vec![], vec![], &widths).unwrap();
+    assert_eq!(empty.cards(), []);
+    assert_eq!(empty.connections(), []);
+    let single = Scene::layout_layered(vec![node(0, 8, 2)], vec![], &widths).unwrap();
+    assert_eq!(single.cards()[0].size, [160.0, 49.0]);
+    assert_eq!(single.connections(), []);
+    let looped = Scene::layout_layered(vec![node(0, 8, 2)], vec![edge(0, 0, 0)], &widths).unwrap();
+    let card = &looped.cards()[0];
+    let points = &looped.connections()[0].points;
+    let bottom = card.origin[1] + card.size[1];
+    assert_eq!(points.len(), 4);
+    for [x, y] in [points[0], points[3]] {
+        assert!(x > card.origin[0] && x < card.origin[0] + card.size[0]);
+        assert!((y - bottom).abs() < f64::EPSILON);
+    }
+    assert!(points[1][1] > bottom && points[2][1] > bottom);
+    assert!((points[0][0] - points[3][0]).abs() * LABEL_MINIMUM_ZOOM >= 4.0);
+}
+
+#[test]
+fn layered_work_limits_fall_back_to_complete_top_down_scenes() {
+    let pairs = [
+        ((0..257).map(|id| node(id, 0, id)).collect(), vec![]),
+        (
+            vec![node(0, 0, 0), node(1, 1, 0)],
+            (0..2_049).map(|id| edge(id, 0, 1)).collect(),
+        ),
+        (
+            (0..100).map(|id| node(id, id, 0)).collect(),
+            (0..99)
+                .map(|id| edge(id, id, id + 1))
+                .chain((99..149).map(|id| edge(id, 0, 99)))
+                .collect(),
+        ),
+    ];
+    for (nodes, edges) in pairs {
+        let widths = BTreeMap::new();
+        assert_eq!(
+            Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap(),
+            Scene::layout_top_down(nodes, edges, &widths).unwrap()
+        );
+    }
+}
+
+#[test]
+fn layered_large_cycle_is_deterministic() {
+    let mut nodes: Vec<_> = (0..256).map(|id| node(id, id / 16, id % 16)).collect();
+    let mut edges: Vec<_> = (0..256).map(|id| edge(id, id, (id + 1) % 256)).collect();
+    let widths = BTreeMap::new();
+    let scene = Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap();
+    assert!(!scene.uses_fixed_order());
+    assert_eq!(scene.connections().len(), 256);
+    nodes.reverse();
+    edges.reverse();
+    assert_eq!(scene, Scene::layout_layered(nodes, edges, &widths).unwrap());
+}
+
+#[test]
 fn readable_columns_keep_semantic_slots_and_stretch_routes_to_measured_cards() {
     let nodes = vec![node(5, 2, 0), node(1, 1, 0), node(9, 0, 0)];
     let edges = vec![edge(6, 9, 5), edge(17, 1, 5), edge(27, 5, 1)];

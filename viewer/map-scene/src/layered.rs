@@ -46,14 +46,22 @@ impl Scene {
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
     ) -> Result<Self, LayoutError> {
+        Self::layout_with_order_budget(nodes, edges, widths, 3_000_000)
+    }
+
+    fn layout_with_order_budget(
+        nodes: Vec<NodeInput>,
+        edges: Vec<EdgeInput>,
+        widths: &BTreeMap<u32, f64>,
+        order_budget: usize,
+    ) -> Result<Self, LayoutError> {
         // The cycle-breaking pass scans the remaining vertices once per vertex.
         if nodes.len() > 256 || edges.len() > 2_048 {
             return Self::layout_top_down(nodes, edges, widths);
         }
         let mut scene = Self::fixed(nodes, edges)?;
-        let ids: Vec<_> = scene.connections.iter().map(|c| c.edge.id).collect();
         if let Some(mut layers) = Layers::new(&scene)
-            && port_order::order(&mut layers, &ids)
+            && port_order::order(&mut layers, order_budget)
         {
             layers.place_and_route(&mut scene, widths);
             scene.uses_fixed_order = false;
@@ -501,4 +509,31 @@ fn simplify(points: Vec<Point>) -> Vec<Point> {
         }
     }
     result
+}
+
+#[test]
+fn port_order_budget_falls_back_without_losing_directions() {
+    let nodes: Vec<_> = (0..3)
+        .map(|id| NodeInput {
+            id,
+            rank: id,
+            ordinal: 0,
+            label: String::new(),
+        })
+        .collect();
+    let edges = vec![EdgeInput {
+        id: 0,
+        source: 0,
+        target: 2,
+        label: "1".into(),
+    }];
+    let widths = BTreeMap::new();
+    let fallback =
+        Scene::layout_with_order_budget(nodes.clone(), edges.clone(), &widths, 1).unwrap();
+    let layered = Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap();
+    assert_eq!(
+        fallback,
+        Scene::layout_top_down(nodes, edges, &widths).unwrap()
+    );
+    assert_ne!(fallback, layered);
 }

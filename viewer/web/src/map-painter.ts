@@ -196,17 +196,19 @@ function shorten(context: PaintContext, text: string, limit: number) {
 }
 
 const cardFont = (zoom: number) => Math.max(11 / zoom, 12);
-const cardInset = (zoom: number) => 2 / zoom;
+const cardInset = (zoom: number, detailed: boolean) =>
+  (detailed ? 6 : 2) / zoom;
 
 export function measureCardWidths(
   context: Pick<PaintContext, "font" | "measureText">,
   names: string[],
   zoom: number,
   mono: string,
+  detailed = false,
 ) {
   context.font = cardFont(zoom) + "px " + mono;
   return names.map((name) =>
-    Math.ceil(context.measureText(name).width + 2 * cardInset(zoom)),
+    Math.ceil(context.measureText(name).width + 2 * cardInset(zoom, detailed)),
   );
 }
 
@@ -241,10 +243,25 @@ export function paintMap(
   context.textAlign = "start";
   context.lineJoin = "round";
   const focus = hovered?.kind === "edge" ? hovered : selected;
-  const focusedEdge = focus?.kind === "edge" ? focus.id : undefined;
-  const activeDirections =
+  const focusedEdge =
+    focus?.kind === "edge" && !geometry.hidden_edges?.has(focus.id)
+      ? focus.id
+      : undefined;
+  const requestedDirections =
     emphasis?.directions ??
     (focusedEdge === undefined ? undefined : new Set([focusedEdge]));
+  const visibleDirections =
+    requestedDirections && geometry.hidden_edges
+      ? new Set(
+          [...requestedDirections].filter(
+            (id) => !geometry.hidden_edges?.has(id),
+          ),
+        )
+      : requestedDirections;
+  const activeDirections =
+    visibleDirections?.size || emphasis?.card !== undefined
+      ? visibleDirections
+      : undefined;
   const backgroundOpacity = emphasis
     ? unrelatedRouteOpacity
     : mutedRouteOpacity;
@@ -291,7 +308,7 @@ export function paintMap(
       (!emphasis && selected?.kind === "card" && selected.id === id);
     context.beginPath();
     context.roundRect(cardX, cardY, width, height, 5);
-    context.globalAlpha = emphasis && !active ? 0.32 : 1;
+    context.globalAlpha = emphasis && activeDirections && !active ? 0.32 : 1;
     context.fillStyle = colors.card;
     context.fill();
     context.strokeStyle = active ? colors.active : colors.border;
@@ -303,7 +320,7 @@ export function paintMap(
     context.stroke();
     context.globalAlpha = 1;
     context.fillStyle = colors.text;
-    const inset = cardInset(zoom);
+    const inset = cardInset(zoom, details !== undefined);
     const detail = details?.[index] ?? "";
     const nameFont = labelFont + "px " + colors.mono;
     context.font = nameFont;
@@ -324,7 +341,7 @@ export function paintMap(
         gap +
         metrics.actualBoundingBoxAscent +
         metrics.actualBoundingBoxDescent;
-      if (metrics.width <= innerWidth && combinedHeight <= height - 2 * inset) {
+      if (metrics.width <= innerWidth && combinedHeight <= height - 4 / zoom) {
         textHeight = combinedHeight;
         detailBaseline = nameHeight + gap + metrics.actualBoundingBoxAscent;
       } else fileCountsOmitted++;

@@ -14,7 +14,7 @@ struct Arc {
 struct Network {
     x: Vec<i64>,
     arcs: Vec<Arc>,
-    work: usize,
+    remaining: usize,
 }
 
 impl Network {
@@ -23,41 +23,44 @@ impl Network {
     }
 
     fn spend(&mut self, work: usize) -> bool {
-        if self.work.saturating_add(work) > MAX_WORK {
+        let Some(remaining) = self.remaining.checked_sub(work) else {
             return false;
-        }
-        self.work += work;
+        };
+        self.remaining = remaining;
         true
     }
 
     fn initial_tree(&mut self, anchor: usize) -> Option<BTreeSet<usize>> {
+        // Row separations are tight, each auxiliary vertex is tight to one
+        // endpoint, and the anchor is tight to the first vertex of each row.
+        if !self.spend(self.x.len() + 2 * self.arcs.len()) {
+            return None;
+        }
+        let mut incident = vec![Vec::new(); self.x.len()];
+        for (index, &arc) in self.arcs.iter().enumerate() {
+            if self.slack(arc) == 0 {
+                incident[arc.tail].push(index);
+                incident[arc.head].push(index);
+            }
+        }
         let mut included = vec![false; self.x.len()];
         included[anchor] = true;
+        let mut frontier: BTreeSet<_> = incident[anchor].iter().copied().collect();
         let mut tree = BTreeSet::new();
         while tree.len() + 1 < self.x.len() {
-            if !self.spend(self.arcs.len() + self.x.len()) {
-                return None;
-            }
-            let (index, arc) = self
-                .arcs
-                .iter()
-                .copied()
-                .enumerate()
-                .filter(|(_, arc)| included[arc.tail] != included[arc.head])
-                .min_by_key(|&(index, arc)| (self.slack(arc), index))?;
-            let slack = self.slack(arc);
-            let (shift, newcomer) = if included[arc.tail] {
-                (slack, arc.head)
-            } else {
-                (-slack, arc.tail)
+            let index = frontier.pop_first()?;
+            let Arc { tail, head, .. } = self.arcs[index];
+            let newcomer = match (included[tail], included[head]) {
+                (true, false) => head,
+                (false, true) => tail,
+                _ => continue,
             };
-            for (index, coordinate) in self.x.iter_mut().enumerate() {
-                if included[index] {
-                    *coordinate += shift;
-                }
-            }
             included[newcomer] = true;
             tree.insert(index);
+            frontier.extend(incident[newcomer].iter().copied().filter(|&i| {
+                let arc = self.arcs[i];
+                !(included[arc.tail] && included[arc.head])
+            }));
         }
         Some(tree)
     }
@@ -186,11 +189,22 @@ pub(super) fn solve(
     card_gap: i64,
     dummy_gap: i64,
 ) -> (Vec<i64>, bool) {
+    solve_with_budget(widths, rows, links, card_gap, dummy_gap, MAX_WORK)
+}
+
+fn solve_with_budget(
+    widths: &[i64],
+    rows: &[Vec<usize>],
+    links: &[(usize, usize)],
+    card_gap: i64,
+    dummy_gap: i64,
+    budget: usize,
+) -> (Vec<i64>, bool) {
     let visible = widths.len();
     let mut network = Network {
         x: vec![0; widths.len() + links.len() + 1],
         arcs: Vec::new(),
-        work: 0,
+        remaining: budget,
     };
     let (x, arcs) = (&mut network.x, &mut network.arcs);
     let anchor = x.len() - 1;
@@ -261,6 +275,39 @@ mod tests {
         assert_eq!(x[0], x[2]);
         assert_eq!(x[2], x[4]);
         assert_eq!(x[1], x[3]);
+    }
+
+    #[test]
+    fn a_long_cycle_reaches_an_optimum_within_the_work_limit() {
+        let count = 256;
+        let mut rows = vec![vec![0]];
+        rows.extend((1..count - 1).map(|rank| vec![rank, count + rank - 1]));
+        rows.push(vec![count - 1]);
+        let mut widths = vec![528; count];
+        widths.resize(count * 2 - 2, 0);
+        let mut links: Vec<_> = (0..count - 1).map(|rank| (rank, rank + 1)).collect();
+        links.push((0, count));
+        links.extend((count..widths.len() - 1).map(|column| (column, column + 1)));
+        links.push((widths.len() - 1, count - 1));
+        let (x, optimal) = solve(&widths, &rows, &links, 56, 40);
+        assert!(optimal);
+        assert!(
+            rows[1..count - 1]
+                .iter()
+                .all(|row| x[row[1]] - x[row[0]] >= 304)
+        );
+    }
+
+    #[test]
+    fn exhausted_work_budget_keeps_a_feasible_nonoptimal_layout() {
+        let rows = [vec![0, 1], vec![2, 3]];
+        let links = [(0, 3)];
+        let (limited, optimal) = solve_with_budget(&[20; 4], &rows, &links, 10, 8, 0);
+        assert!(!optimal);
+        assert!(limited[1] - limited[0] >= 30 && limited[3] - limited[2] >= 30);
+        let (solved, optimal) = solve(&[20; 4], &rows, &links, 10, 8);
+        assert!(optimal);
+        assert!((solved[3] - solved[0]).abs() < (limited[3] - limited[0]).abs());
     }
 
     #[test]
