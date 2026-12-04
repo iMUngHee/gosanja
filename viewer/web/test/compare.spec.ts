@@ -488,16 +488,21 @@ test("the wheel pans the map and zooms at the pointer with Control", async ({
   await expect(canvas).toBeVisible();
 
   const host = page.locator(".compare-map-scroll");
-  const canvasWidth = await canvas.evaluate(
-    (node: HTMLCanvasElement) => node.width,
+  const canvasWidth = () =>
+    canvas.evaluate((node: HTMLCanvasElement) => node.width);
+  // This fixture has no group gutter and stays under the 16M backing-pixel cap.
+  const viewportWidth = await host.evaluate((node) =>
+    Math.round(
+      Math.floor(node.getBoundingClientRect().width) * devicePixelRatio,
+    ),
   );
+  // The canvas can be visible before the first host measurement is painted.
+  await expect.poll(canvasWidth).toBe(viewportWidth);
   await host.evaluate((node) => {
     node.style.width = "220px";
     node.style.maxHeight = "150px";
   });
-  await expect
-    .poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.width))
-    .toBeLessThan(canvasWidth);
+  await expect.poll(canvasWidth).toBeLessThan(viewportWidth);
   await host.evaluate((node) => node.scrollTo(40, 35));
   const box = (await host.boundingBox())!;
   const point = { x: box.x + 145, y: box.y + 105 };
