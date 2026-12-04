@@ -344,6 +344,298 @@ fn line_history_and_deletion() {
     assert_eq!(added["commits"][0]["file_scope"], "whole_file");
 }
 
+fn reference(to: &str, sites: &Value) -> Value {
+    json!({"from":"route","rel":"ref","to":to,"roles":["read"],"sites":sites,"src":"core:reference-in-body"})
+}
+
+fn reference_comparison(
+    f: &Fixture,
+    snapshots: [&str; 2],
+    ranges: [[u32; 2]; 2],
+    rows: [&[Value]; 2],
+    changes: &[Value],
+) {
+    let [before, after] = snapshots;
+    let [[retired, old_end], [new_start, new_end]] = ranges;
+    let old_root = f.temp.path().join("old");
+    let new_root = f.temp.path().join("new");
+    let mut old_side = snapshot(
+        &old_root,
+        &[(PATH, before)],
+        &[
+            entity("retired", PATH, retired, retired),
+            entity("route", PATH, 0, old_end),
+        ],
+    );
+    let mut new_side = snapshot(
+        &new_root,
+        &[(ADDED_PATH, ADDED), (PATH, after)],
+        &[
+            entity("added", ADDED_PATH, 0, 0),
+            entity("route", PATH, new_start, new_end),
+        ],
+    );
+    for ((root, side), rows) in [(&old_root, &mut old_side), (&new_root, &mut new_side)]
+        .into_iter()
+        .zip(rows)
+    {
+        write_rows(&root.join("relations.jsonl"), rows);
+        side["counts"]["relations"] = json!(rows.len());
+        let path = root.join("manifest.json");
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["counts"] = side["counts"].clone();
+        fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    }
+    let diff = f.temp.path().join("diff");
+    let manifest_path = diff.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["old"] = old_side;
+    manifest["new"] = new_side;
+    let removed = changes
+        .iter()
+        .filter(|row| row["change"] == "removed")
+        .count();
+    manifest["counts"]["relations"] = json!({"added":changes.len()-removed,"removed":removed});
+    fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    write_rows(&diff.join("relations.jsonl"), changes);
+}
+
+#[test]
+fn reference_sites_extension_proves_only_changed_reference_lines() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    retired();\n    route();\n}\nfn retired() {}\n";
+    let replacement = "fn route() {\n    added();\n    route();\n}\n";
+    let after = format!("// Shift the lines.\n{replacement}");
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Use the old target");
+    fs::write(f.repo.join(PATH), replacement).unwrap();
+    let change = commit(&f.repo, "Replace the reference");
+    fs::write(f.repo.join(PATH), &after).unwrap();
+    let new = commit(&f.repo, "Shift the references without changing them");
+    reference_comparison(
+        &f,
+        [before, &after],
+        [[4, 3], [1, 4]],
+        [
+            &[
+                reference("retired", &json!([[PATH, 1, 4, 1, 11]])),
+                reference("route", &json!([[PATH, 1, 4, 2, 9], [PATH, 2, 4, 2, 9]])),
+            ],
+            &[
+                reference("added", &json!([[PATH, 2, 4, 2, 9]])),
+                reference("route", &json!([[PATH, 2, 4, 3, 9], [PATH, 3, 4, 3, 9]])),
+            ],
+        ],
+        &[
+            json!({"change":"removed","from":{"old":"route","new":"route"},"to":{"old":"retired"},"endpoint":"to","rel":"ref","roles":["read"]}),
+            json!({"change":"added","from":{"old":"route","new":"route"},"to":{"new":"added"},"endpoint":"to","rel":"ref","roles":["read"]}),
+        ],
+    );
+
+    let command = || f.command_between(&old, &new, &f.repo);
+    let legacy = command().output().unwrap();
+    assert!(
+        legacy.status.success(),
+        "{}",
+        String::from_utf8_lossy(&legacy.stderr)
+    );
+    let output = command().arg("--reference-sites").output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["version"], "1.1");
+    value["version"] = json!("1.0");
+    let section = value
+        .as_object_mut()
+        .unwrap()
+        .remove("reference_sites")
+        .unwrap();
+    assert_eq!(
+        value,
+        serde_json::from_slice::<Value>(&legacy.stdout).unwrap()
+    );
+    assert_eq!(section["reasons"]["unsupported_range"], 2);
+    let sites = section["items"].as_array().unwrap();
+    assert_eq!(sites.len(), 2, "{section}");
+    for (site, side, to, range, method, added, removed) in [
+        (
+            &sites[0],
+            "old",
+            "retired",
+            [1, 4, 1, 11],
+            "reverse_blame_deletion",
+            0,
+            1,
+        ),
+        (
+            &sites[1],
+            "new",
+            "added",
+            [2, 4, 2, 9],
+            "line_history",
+            1,
+            0,
+        ),
+    ] {
+        assert_eq!(site["side"], side);
+        assert_eq!(site["from"], "route");
+        assert_eq!(site["to"], to);
+        assert_eq!(site["roles"], json!(["read"]));
+        assert_eq!(site["path"], PATH);
+        assert_eq!(site["range"], json!(range));
+        assert_eq!(site["status"], "attributed", "{site}");
+        assert_eq!(site["commits"][0]["oid"], change);
+        assert_eq!(site["commits"][0]["methods"], json!([method]));
+        assert_eq!(site["commits"][0]["added"], added);
+        assert_eq!(site["commits"][0]["removed"], removed);
+    }
+}
+
+#[test]
+fn reference_sites_reject_surviving_tokens_and_moved_lines() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    route(1);\n    moved();\n    a();\n    b();\n    c();\n}\nfn retired() {}\n";
+    let after = "fn route() {\n    route(2);\n    a();\n    b();\n    c();\n    moved();\n    fresh();\n    shifted();\n}\n";
+    let other_path = f.repo.join("notes/transferred.txt");
+    fs::write(&other_path, "shifted();\n").unwrap();
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Reference before the edit");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    fs::remove_file(other_path).unwrap();
+    let new = commit(&f.repo, "Edit arguments, move a line and add a reference");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[7, 6], [0, 8]],
+        [
+            &[reference(
+                "route",
+                &json!([[PATH, 1, 4, 1, 9], [PATH, 2, 4, 2, 9]]),
+            )],
+            &[reference(
+                "route",
+                &json!([
+                    [PATH, 1, 4, 1, 9],
+                    [PATH, 5, 4, 5, 9],
+                    [PATH, 6, 4, 6, 9],
+                    [PATH, 7, 4, 7, 11]
+                ]),
+            )],
+        ],
+        &[],
+    );
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let section = &value["reference_sites"];
+    assert_eq!(section["counts"]["ambiguous"], 5, "{section}");
+    assert_eq!(section["reasons"]["unverified_movement"], 5);
+    assert_eq!(section["counts"]["attributed"], 1);
+    let fresh = &section["items"][4];
+    assert_eq!(fresh["side"], "new");
+    assert_eq!(fresh["range"], json!([6, 4, 6, 9]));
+    assert_eq!(fresh["commits"][0]["oid"], new);
+}
+
+#[test]
+fn reference_sites_do_not_attribute_tokens_retained_across_commits() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    route(1);\n}\nfn retired() {}\n";
+    let after = "fn route() {\n    route(2);\n}\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Establish reference");
+    fs::write(f.repo.join(PATH), "fn route() {\n    temporary();\n}\n").unwrap();
+    commit(&f.repo, "Remove the reference during a refactor");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(
+        &f.repo,
+        "Restore the same reference with a different argument",
+    );
+    let rows = [reference("route", &json!([[PATH, 1, 4, 1, 9]]))];
+    reference_comparison(&f, [before, after], [[3, 2], [0, 2]], [&rows, &rows], &[]);
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let section = &value["reference_sites"];
+    assert_eq!(section["counts"]["attributed"], 0, "{section}");
+    assert_eq!(section["reasons"]["unverified_movement"], 2, "{section}");
+}
+
+#[test]
+fn reference_site_needs_a_range_trace_for_an_earlier_merge() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    a();\n    b();\n}\nfn retired() {}\n";
+    let after = "fn route() {\n    a();\n    fresh();\n    b();\n}\nfn retired() {}\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before the reference");
+    git(&f.repo, &["switch", "-qc", "reference-feature"]);
+    fs::write(f.repo.join(PATH), after).unwrap();
+    commit(&f.repo, "Introduce a reference on the feature branch");
+    git(&f.repo, &["switch", "-q", "main"]);
+    git(
+        &f.repo,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Integrate the reference",
+            "reference-feature",
+        ],
+    );
+    let merge = git(&f.repo, &["rev-parse", "HEAD"]);
+    fs::write(f.repo.join("notes/release.txt"), "Later release notes\n").unwrap();
+    let later = commit(&f.repo, "Publish release notes");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[4, 3], [0, 4]],
+        [&[], &[reference("route", &json!([[PATH, 2, 4, 2, 9]]))]],
+        &[
+            json!({"change":"added","from":{"old":"route","new":"route"},"to":{"old":"route","new":"route"},"rel":"ref","roles":["read"]}),
+        ],
+    );
+    let run = |new| {
+        let output = f
+            .command_between(&old, new, &f.repo)
+            .arg("--reference-sites")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["reference_sites"]["items"][0]
+            .clone()
+    };
+    let endpoint = run(&merge);
+    assert_eq!(endpoint["status"], "attributed", "{endpoint}");
+    assert_eq!(endpoint["commits"][0]["oid"], merge);
+    let earlier = run(&later);
+    assert_eq!(earlier["reason"], "line_mapping_ambiguous", "{earlier}");
+    assert_eq!(earlier["commits"], json!([]));
+}
+
 #[test]
 fn reverse_blame_claim_requires_the_first_parent_patch() {
     let f = Fixture::new();

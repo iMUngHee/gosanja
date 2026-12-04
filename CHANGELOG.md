@@ -22,6 +22,9 @@ change may break compatibility, and an entry here says so when it does.
   their validation diagnostics.
 - Add a repository-internal Rust viewer model for native and WebAssembly with snapshot
   queries and source verification. The versioned snapshots retain their interfaces.
+- Add opt-in commit evidence attachment 1.1 with verified edits at recorded reference
+  sites. Existing commands keep emitting 1.0. Readers of 1.1 can join the site, status
+  and coverage to the exact comparison snapshots.
 - Place named file groups under their common directory in the snapshot structure model.
   Add queries for definition neighbors, outgoing dependencies and optional grouping
   suggestions with recorded evidence.

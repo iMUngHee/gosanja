@@ -42,6 +42,7 @@ pub struct Git {
     root: PathBuf,
     settings: tempfile::TempDir,
     pub calls: usize,
+    command_limit: usize,
     pub object_format: &'static str,
     pub version: String,
 }
@@ -80,6 +81,7 @@ impl Git {
             root: root.canonicalize()?,
             settings,
             calls: 0,
+            command_limit: MAX_COMMANDS,
             object_format: "",
             version: String::new(),
         };
@@ -128,6 +130,14 @@ impl Git {
             _ => return Err("unexpected output from git rev-parse --is-shallow-repository".into()),
         }
         Ok(git)
+    }
+
+    pub fn limit_remaining_commands(&mut self, remaining: usize) {
+        self.command_limit = self.command_limit.min(self.calls.saturating_add(remaining));
+    }
+
+    pub fn command_budget_exhausted(&self) -> bool {
+        self.calls >= self.command_limit
     }
 
     pub fn oid(&self, value: &[u8]) -> Result<String, Error> {
@@ -396,7 +406,7 @@ impl Git {
         limit: usize,
         allow_status_one: bool,
     ) -> Result<(Vec<u8>, bool), Error> {
-        if self.calls >= MAX_COMMANDS {
+        if self.command_budget_exhausted() {
             return Err(Error::Limit);
         }
         self.calls += 1;
@@ -637,6 +647,27 @@ fn parse_file_changes(bytes: &[u8]) -> Result<(Vec<FileChange>, bool), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn additional_budget_cannot_raise_the_global_limit() {
+        let settings = tempfile::tempdir().unwrap();
+        let mut git = Git {
+            binary: PathBuf::new(),
+            search_path: OsString::new(),
+            root: settings.path().to_owned(),
+            settings,
+            calls: MAX_COMMANDS - 2,
+            command_limit: MAX_COMMANDS,
+            object_format: "sha1",
+            version: String::new(),
+        };
+        git.limit_remaining_commands(8_000);
+        assert_eq!(git.command_limit, MAX_COMMANDS);
+        git.limit_remaining_commands(0);
+        assert_eq!(git.command_limit, MAX_COMMANDS - 2);
+        assert_eq!(git.read(&["version"], None, 128), Err(Error::Limit));
+        assert_eq!(git.calls, MAX_COMMANDS - 2);
+    }
 
     #[test]
     fn git_stderr_retains_only_the_bounded_tail() {

@@ -1,4 +1,4 @@
-# Commit evidence attachment 1.0
+# Commit evidence attachments 1.0 and 1.1
 
 The native producer accepts two snapshots, their structural diff, a Git repository root
 or bare repository, and the two revisions. Revisions may be tags, refs or object IDs.
@@ -10,6 +10,10 @@ The producer requires Git 2.45 or newer and reports an error before reading
 repository history with an older version. The producer fixtures and a release
 comparison were verified on Git 2.45.0 and 2.56.0.
 
+The default command emits version 1.0. Pass `--reference-sites` to select
+version 1.1 and include reference-site evidence. Readers can support both
+versions and reuse the existing definition and interval sections.
+
 ## JSON representation
 
 The attachment is one UTF-8 JSON object followed by an LF. JSON numbers are integers
@@ -18,7 +22,7 @@ within JavaScript's exact integer range. The root contains these fields.
 | Field | Value |
 | --- | --- |
 | `format` | `gosanja-commit-evidence` |
-| `version` | `1.0` |
+| `version` | `1.0` by default, or `1.1` with `--reference-sites` |
 | `object_format` | `sha1` or `sha256` |
 | `git_version` | The version string reported by the Git executable, such as `2.45.0` |
 | `revisions` | Object with `old` and `new` full lowercase commit IDs, 40 or 64 hexadecimal digits according to `object_format` |
@@ -26,6 +30,7 @@ within JavaScript's exact integer range. The root contains these fields.
 | `bundles` | Object with `old`, `new` and `diff` arrays of `[filename, sha256]` tuples |
 | `interval_commits` | Object with `coverage`, `reasons` and `items` |
 | `entries` | Array of definition evidence entries ordered by side, old first, then canonical `entity_key` in UTF-8 byte order |
+| `reference_sites` | Required in 1.1. Object with `coverage`, `counts`, `reasons`, `git_calls` and `items`. |
 
 The supported interval runs from just after Old through New along New's first-parent
 chain. Its empty form has equal endpoints. A shallow repository or a New revision
@@ -126,6 +131,72 @@ are illustrative.
 | `trace_limit` | The query or its entry exceeded a work limit |
 | `no_line_changes` | The supported trace returned no verified line changes |
 | `line_mapping_ambiguous` | A patch, rename, merge or line correspondence failed qualification |
+
+### Reference-site evidence in 1.1
+
+The lookup key is `(side, raw from, raw to, sorted roles, path, raw UTF-8 range)`.
+It identifies one `ref` site in the snapshot for that side. `from` and `to` retain
+the snapshot's full keys. Roles are sorted by their UTF-8 bytes. The path is
+root-relative and `range` uses the same zero-based, end-exclusive representation
+as a definition anchor. The producer uses the verified snapshot file size and
+SHA-256 before reading token bytes. The reader checks the site against the exact
+relation and site in the bound snapshot. It can use the same key for any site,
+including the first site chosen by the module dependency model.
+
+Each item adds `status`, `reason` and `commits` to the lookup fields. An attributed
+site has one commit and a null reason. Its method is `line_history` with `added: 1`
+for New, or `reverse_blame_deletion` with `removed: 1` for Old. The other count
+is zero. Ambiguous and unavailable items have empty commit lists. Items are
+ordered by lookup key, with Old before New.
+
+```json
+{
+  "side": "new",
+  "from": "route",
+  "to": "added",
+  "roles": ["read"],
+  "path": "src/route.rs",
+  "range": [2, 4, 2, 9],
+  "status": "attributed",
+  "reason": null,
+  "commits": [{
+    "oid": "0123456789abcdef0123456789abcdef01234567",
+    "subject": "Replace the reference",
+    "added": 1,
+    "removed": 0,
+    "methods": ["line_history"],
+    "file_scope": "narrow"
+  }]
+}
+```
+
+An unchanged line maps across the endpoint patch without an edit. Its reference
+sites contribute to `counts.unchanged` and are omitted from `items`. A changed
+line must survive exact coordinate and byte checks against the first-parent
+patch selected by the trace. The producer checks for surviving or moved token
+bytes in opposite edits of the endpoint file patch and the textual first-parent
+patches of the selected commit. Possible movement yields `unverified_movement`.
+Old requires a matching direct first parent and a verified deletion. New uses
+range history and the same merge qualification as definition evidence. These
+observations establish textual edits at recorded sites. Symbol resolution at
+the historical commit is outside the evidence the producer establishes.
+
+`counts.recorded` counts snapshot ref sites. The other counts partition them
+into `unchanged`, `attributed`, `ambiguous`, `unavailable` and `omitted`. The
+three evidence statuses count retained items. `reasons` counts the individual
+reasons for ambiguous, unavailable and omitted sites. An empty or multiline
+site is omitted with `unsupported_range`. An incomplete interval path list
+produces `unavailable` coverage with `path_coverage_incomplete`, or
+`unsupported_history` when the first-parent interval cannot be established.
+
+Site collection runs after the 1.0 sections. It uses up to 8,000 additional Git
+commands within the same 24,000-command global budget. `git_calls` records that
+additional work. The section allows up to 25,000 items and 16 MiB within the
+64 MiB attachment limit, and bounds cached patch history per file. It visits
+first sites before remaining sites and uses stable side, path and relation
+ordering within each pass. Budget exhaustion and other work limits produce
+`truncated` coverage with counted `trace_limit`, `entry_limit` or `byte_limit`
+reasons. A missing site can still use the independently labeled file history.
 
 ### Interval file changes
 

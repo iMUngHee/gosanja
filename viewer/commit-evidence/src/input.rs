@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Result;
 use crate::evidence::{Anchor, Reason, Side};
+use crate::reference_sites::{self, ReferenceRows};
 
 #[derive(Serialize)]
 pub struct Bundles {
@@ -29,12 +30,13 @@ pub struct Inputs {
     pub bundles: Bundles,
     pub targets: Targets,
     pub bytes: usize,
+    pub references: Option<[ReferenceRows; 2]>,
 }
 
-pub fn load(old: &Path, new: &Path, diff: &Path) -> Result<Inputs> {
+pub fn load(old: &Path, new: &Path, diff: &Path, references: bool) -> Result<Inputs> {
     let mut total = 0;
-    let (old, old_hash) = snapshot(old, &mut total)?;
-    let (new, new_hash) = snapshot(new, &mut total)?;
+    let (old, old_hash, old_refs) = snapshot(old, &mut total, references)?;
+    let (new, new_hash, new_refs) = snapshot(new, &mut total, references)?;
     let mut packet = BundleReader::new(diff);
     let mut builder = DiffBuilder::begin(&packet.read("manifest.json")?, Limits::default())?;
     for table in DiffTable::ALL {
@@ -47,6 +49,7 @@ pub fn load(old: &Path, new: &Path, diff: &Path) -> Result<Inputs> {
         new,
         targets,
         bytes: total + packet.bytes,
+        references: old_refs.zip(new_refs).map(|(old, new)| [old, new]),
         bundles: Bundles {
             old: old_hash,
             new: new_hash,
@@ -57,14 +60,28 @@ pub fn load(old: &Path, new: &Path, diff: &Path) -> Result<Inputs> {
 
 type Hashes = Vec<(&'static str, String)>;
 
-fn snapshot(root: &Path, total: &mut usize) -> Result<(SnapshotModel, Hashes)> {
+fn snapshot(
+    root: &Path,
+    total: &mut usize,
+    references: bool,
+) -> Result<(SnapshotModel, Hashes, Option<ReferenceRows>)> {
     let mut packet = BundleReader::new(root);
     let mut builder = SnapshotBuilder::begin(&packet.read("manifest.json")?, Limits::default())?;
+    let mut relation_bytes = None;
     for table in Table::ALL {
-        builder.read_table(table, &packet.read(table.file_name())?)?;
+        let bytes = packet.read(table.file_name())?;
+        builder.read_table(table, &bytes)?;
+        if references && table == Table::Relations {
+            relation_bytes = Some(bytes);
+        }
     }
     *total += packet.bytes;
-    Ok((builder.finish()?, packet.hashes))
+    let model = builder.finish()?;
+    let rows = relation_bytes
+        .as_deref()
+        .map(reference_sites::read_rows)
+        .transpose()?;
+    Ok((model, packet.hashes, rows))
 }
 
 struct BundleReader {

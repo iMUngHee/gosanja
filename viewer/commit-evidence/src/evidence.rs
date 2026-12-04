@@ -9,6 +9,7 @@ use crate::Result;
 use crate::git::{self, Commit as GitCommit, Git};
 use crate::input::{Bundles, Inputs};
 use crate::patch::{self, Edit, Patch, Sign};
+use crate::reference_sites::{self, ReferenceSection};
 
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 const SECTION_BYTES: usize = 24 * 1024 * 1024;
@@ -44,7 +45,7 @@ pub enum AnchorScope {
     WholeFile,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     NoDefinition,
@@ -58,6 +59,11 @@ pub enum Reason {
     NoLineChanges,
     LineMappingAmbiguous,
     GitOutputInvalid,
+    UnsupportedRange,
+    UnverifiedMovement,
+    PathCoverageIncomplete,
+    EntryLimit,
+    ByteLimit,
 }
 
 impl From<git::Error> for Reason {
@@ -71,14 +77,29 @@ impl From<git::Error> for Reason {
     }
 }
 
-type TraceResult<T> = std::result::Result<T, Reason>;
+pub(super) type TraceResult<T> = std::result::Result<T, Reason>;
+type EditRecords = Vec<(usize, BTreeSet<(Sign, u32)>)>;
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(super) enum Status {
     Attributed,
     Unavailable,
     Ambiguous,
+}
+
+pub(super) fn entry_parts(
+    result: TraceResult<Rc<Vec<LineCommit>>>,
+) -> (Status, Option<Reason>, Rc<Vec<LineCommit>>) {
+    match result {
+        Ok(commits) => (Status::Attributed, None, commits),
+        Err(
+            reason @ (Reason::MultipleDefinitions
+            | Reason::LineMappingAmbiguous
+            | Reason::UnverifiedMovement),
+        ) => (Status::Ambiguous, Some(reason), Rc::default()),
+        Err(reason) => (Status::Unavailable, Some(reason), Rc::default()),
+    }
 }
 
 #[derive(Serialize)]
@@ -93,7 +114,7 @@ struct Entry {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Method {
+pub(super) enum Method {
     LineHistory,
     ReverseBlameDeletion,
 }
@@ -108,7 +129,7 @@ enum FileScope {
 }
 
 #[derive(Serialize)]
-struct LineCommit {
+pub(super) struct LineCommit {
     oid: String,
     subject: String,
     added: usize,
@@ -119,7 +140,7 @@ struct LineCommit {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Coverage {
+pub(super) enum Coverage {
     Complete,
     Truncated,
     Unavailable,
@@ -138,33 +159,33 @@ enum SectionReason {
 }
 
 #[derive(Serialize)]
-struct PathChange {
-    old_path: Option<String>,
-    new_path: Option<String>,
+pub(super) struct PathChange {
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
     added: Option<u32>,
     removed: Option<u32>,
-    binary: bool,
+    pub binary: bool,
 }
 
 #[derive(Serialize)]
-struct FileCommit {
+pub(super) struct FileCommit {
     oid: String,
     subject: String,
     path_coverage: Coverage,
-    paths: Vec<PathChange>,
+    pub paths: Vec<PathChange>,
 }
 
 #[derive(Serialize)]
-struct Section {
-    coverage: Coverage,
+pub(super) struct Section {
+    pub coverage: Coverage,
     reasons: BTreeSet<SectionReason>,
-    items: Vec<FileCommit>,
+    pub items: Vec<FileCommit>,
 }
 
 #[derive(Serialize)]
-struct Revisions {
-    old: String,
-    new: String,
+pub(super) struct Revisions {
+    pub old: String,
+    pub new: String,
 }
 
 #[derive(Serialize)]
@@ -178,6 +199,8 @@ pub struct Attachment {
     bundles: Bundles,
     interval_commits: Section,
     entries: Vec<Entry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference_sites: Option<ReferenceSection>,
 }
 
 #[derive(Default)]
@@ -190,9 +213,9 @@ struct Cache {
     hits: usize,
 }
 
-struct Context<'a> {
-    git: &'a mut Git,
-    revisions: &'a Revisions,
+pub(super) struct Context<'a> {
+    pub git: &'a mut Git,
+    pub revisions: &'a Revisions,
     interval: Option<Vec<GitCommit>>,
     ranks: BTreeMap<String, usize>,
     renames: BTreeSet<(usize, String)>,
@@ -249,13 +272,7 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
             }
             Err(reason) => (None, Err(reason)),
         };
-        let (status, reason, commits) = match evidence {
-            Ok(commits) => (Status::Attributed, None, commits),
-            Err(reason @ (Reason::MultipleDefinitions | Reason::LineMappingAmbiguous)) => {
-                (Status::Ambiguous, Some(reason), Rc::default())
-            }
-            Err(reason) => (Status::Unavailable, Some(reason), Rc::default()),
-        };
+        let (status, reason, commits) = entry_parts(evidence);
         let entry = Entry {
             side,
             entity_key: key,
@@ -279,9 +296,26 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
         ctx.cache.hits,
         inputs.bytes,
     );
+    let reference_sites = inputs
+        .references
+        .as_ref()
+        .map(|references| {
+            reference_sites::build(
+                &mut ctx,
+                &section,
+                references,
+                [&inputs.old, &inputs.new],
+                MAX_BYTES.saturating_sub(retained + 4096),
+            )
+        })
+        .transpose()?;
     Ok(Attachment {
         format: "gosanja-commit-evidence",
-        version: "1.0",
+        version: if reference_sites.is_some() {
+            "1.1"
+        } else {
+            "1.0"
+        },
         object_format: ctx.git.object_format,
         git_version: ctx.git.version.clone(),
         revisions,
@@ -289,10 +323,15 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
         bundles: inputs.bundles,
         interval_commits: section,
         entries,
+        reference_sites,
     })
 }
 
 impl Context<'_> {
+    pub(super) fn has_interval(&self) -> bool {
+        self.interval.is_some()
+    }
+
     fn file_facts(&mut self) -> Result<Section> {
         let mut section = Section {
             coverage: Coverage::Complete,
@@ -393,7 +432,7 @@ impl Context<'_> {
             .clone()
     }
 
-    fn blob(
+    pub(super) fn blob(
         &mut self,
         revision: &str,
         path: &str,
@@ -421,17 +460,13 @@ impl Context<'_> {
         Ok(Some(bytes))
     }
 
-    fn full_patch(&mut self, rank: usize, path: &str) -> TraceResult<Rc<Patch>> {
+    pub(super) fn full_patch(&mut self, rank: usize, path: &str) -> TraceResult<Rc<Patch>> {
         let key = (rank, path.to_owned());
-        if let Some(patch) = self.cache.patches.get(&key) {
-            self.cache.hits += 1;
-            return Ok(Rc::clone(patch));
-        }
-        let commit = &self.interval.as_ref().expect("supported interval")[rank];
         if self.renames.contains(&key) {
             return Err(Reason::LineMappingAmbiguous);
         }
-        if !self.rename_coverage.contains(&rank) {
+        if !self.rename_coverage.contains(&rank) && !self.cache.patches.contains_key(&key) {
+            let commit = &self.interval.as_ref().expect("supported interval")[rank];
             let (paths, unrepresentable) = self.git.file_changes(&commit.parent, &commit.oid)?;
             if unrepresentable
                 || paths.iter().any(|change| {
@@ -442,6 +477,16 @@ impl Context<'_> {
                 return Err(Reason::LineMappingAmbiguous);
             }
         }
+        self.parent_patch(rank, path)
+    }
+
+    pub(super) fn parent_patch(&mut self, rank: usize, path: &str) -> TraceResult<Rc<Patch>> {
+        let key = (rank, path.to_owned());
+        if let Some(patch) = self.cache.patches.get(&key) {
+            self.cache.hits += 1;
+            return Ok(Rc::clone(patch));
+        }
+        let commit = &self.interval.as_ref().expect("supported interval")[rank];
         let bytes = self.git.patch(&commit.parent, &commit.oid, path)?;
         let parsed = Rc::new(patch::parse(&bytes, path)?);
         let size = bytes.len()
@@ -472,14 +517,7 @@ impl Context<'_> {
         let bytes = self
             .blob(revision, &anchor.path)?
             .ok_or(Reason::FileMissing)?;
-        let source = model
-            .source(&anchor.path, &bytes)
-            .map_err(|error| match error {
-                SourceError::SizeMismatch | SourceError::DigestMismatch => Reason::SourceMismatch,
-                SourceError::Limit => Reason::TraceLimit,
-                SourceError::InvalidUtf8 => Reason::RangeInvalid,
-                SourceError::MissingFile | SourceError::MissingDigest => Reason::FileMissing,
-            })?;
+        let source = model.source(&anchor.path, &bytes).map_err(source_reason)?;
         if bytes.contains(&0) {
             return Err(Reason::RangeInvalid);
         }
@@ -522,6 +560,16 @@ impl Context<'_> {
     }
 
     fn new_lines(&mut self, path: &str, first: u32, last: u32) -> TraceResult<Vec<LineCommit>> {
+        let records = self.new_records(path, first, last)?;
+        self.commits(path, records, Method::LineHistory)
+    }
+
+    pub(super) fn new_records(
+        &mut self,
+        path: &str,
+        first: u32,
+        last: u32,
+    ) -> TraceResult<EditRecords> {
         let bytes =
             self.git
                 .log_lines(&self.revisions.old, &self.revisions.new, path, first, last)?;
@@ -550,7 +598,7 @@ impl Context<'_> {
                 records.push((rank, edits));
             }
         }
-        self.commits(path, records, Method::LineHistory)
+        Ok(records)
     }
 
     fn old_lines(
@@ -560,6 +608,17 @@ impl Context<'_> {
         last: u32,
         source: &[u8],
     ) -> TraceResult<Vec<LineCommit>> {
+        let records = self.old_records(path, first, last, source)?;
+        self.commits(path, records, Method::ReverseBlameDeletion)
+    }
+
+    pub(super) fn old_records(
+        &mut self,
+        path: &str,
+        first: u32,
+        last: u32,
+        source: &[u8],
+    ) -> TraceResult<EditRecords> {
         let bytes =
             self.git
                 .blame_lines(&self.revisions.old, &self.revisions.new, path, first, last)?;
@@ -588,17 +647,13 @@ impl Context<'_> {
                 return Err(Reason::TraceLimit);
             }
         }
-        self.commits(
-            path,
-            records.into_iter().collect(),
-            Method::ReverseBlameDeletion,
-        )
+        Ok(records.into_iter().collect())
     }
 
-    fn commits(
+    pub(super) fn commits(
         &mut self,
         path: &str,
-        mut records: Vec<(usize, BTreeSet<(Sign, u32)>)>,
+        mut records: EditRecords,
         method: Method,
     ) -> TraceResult<Vec<LineCommit>> {
         if records.is_empty() {
@@ -645,6 +700,15 @@ impl Context<'_> {
             (Ok(None), Ok(Some(_))) | (Ok(Some(_)), Ok(None)) => FileScope::WholeFile,
             _ => FileScope::Unknown,
         }
+    }
+}
+
+pub(super) fn source_reason(error: SourceError) -> Reason {
+    match error {
+        SourceError::SizeMismatch | SourceError::DigestMismatch => Reason::SourceMismatch,
+        SourceError::Limit => Reason::TraceLimit,
+        SourceError::InvalidUtf8 => Reason::RangeInvalid,
+        SourceError::MissingFile | SourceError::MissingDigest => Reason::FileMissing,
     }
 }
 

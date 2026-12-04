@@ -4,6 +4,7 @@ mod evidence;
 mod git;
 mod input;
 mod patch;
+mod reference_sites;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -12,7 +13,7 @@ use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: gosanja-commit-evidence --old-snapshot DIR --new-snapshot DIR --diff DIR --repo DIR --old-rev REV --new-rev REV";
+const USAGE: &str = "usage: gosanja-commit-evidence --old-snapshot DIR --new-snapshot DIR --diff DIR --repo DIR --old-rev REV --new-rev REV [--reference-sites]";
 
 fn main() -> ExitCode {
     match run() {
@@ -34,11 +35,23 @@ fn run() -> Result<()> {
         "--new-rev",
     ];
     let mut values: [Option<OsString>; 6] = std::array::from_fn(|_| None);
+    let mut reference_sites = false;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--help" && values.iter().all(Option::is_none) && args.len() == 0 {
+        if arg == "--help"
+            && !reference_sites
+            && values.iter().all(Option::is_none)
+            && args.len() == 0
+        {
             println!("{USAGE}");
             return Ok(());
+        }
+        if arg == "--reference-sites" {
+            if reference_sites {
+                return Err(USAGE.into());
+            }
+            reference_sites = true;
+            continue;
         }
         let index = flags.iter().position(|flag| arg == *flag).ok_or(USAGE)?;
         if values[index].is_some() {
@@ -57,7 +70,12 @@ fn run() -> Result<()> {
     else {
         return Err(USAGE.into());
     };
-    let inputs = input::load(Path::new(&old), Path::new(&new), Path::new(&diff))?;
+    let inputs = input::load(
+        Path::new(&old),
+        Path::new(&new),
+        Path::new(&diff),
+        reference_sites,
+    )?;
     let mut git = git::Git::open(Path::new(&repo))?;
     let old = git.revision(&old_rev).map_err(|error| {
         format!(
