@@ -25,8 +25,13 @@ description = "Describes build targets and produces build facts."
 
 [[module]]
 name = "project"
-paths = ["src/project.ts", "src/workspace.ts"]
-description = "Discovers compiler configurations and workspace projects."
+paths = ["src/project.ts", "src/project/roots.ts", "src/workspace.ts"]
+description = "Selects root configurations and walks their project references."
+
+[[module]]
+name = "project-config"
+paths = ["src/project/config.ts", "src/project/refusal.ts"]
+description = "Interprets compiler configurations with the pinned indexer's rules."
 
 [[module]]
 name = "indexer"
@@ -90,7 +95,9 @@ allowed = [
   { from = "build", to = "project" },
   { from = "build", to = "scip-source" },
   { from = "project", to = "contract-paths" },
+  { from = "project", to = "project-config" },
   { from = "indexer", to = "project" },
+  { from = "indexer", to = "project-config" },
   { from = "indexer", to = "contract-paths" },
   { from = "scip-source", to = "contract-paths" },
   { from = "syntax", to = "contract-paths" },
