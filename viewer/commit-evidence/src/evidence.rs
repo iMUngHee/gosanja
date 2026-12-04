@@ -230,7 +230,13 @@ pub(super) struct Context<'a> {
 type TraceKey = (Side, String, u32, u32);
 type Traces = BTreeMap<TraceKey, TraceResult<Rc<Vec<LineCommit>>>>;
 
-pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Result<Attachment> {
+pub fn produce(
+    inputs: Inputs,
+    git: &mut Git,
+    old: String,
+    new: String,
+    reference_limit: usize,
+) -> Result<Attachment> {
     let revisions = Revisions { old, new };
     let interval = git.interval(&revisions.old, &revisions.new)?;
     if interval.is_none() && git.is_ancestor(&revisions.new, &revisions.old)? {
@@ -308,7 +314,7 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
                 &section,
                 references,
                 [&inputs.old, &inputs.new],
-                MAX_BYTES.saturating_sub(retained + 4096),
+                reference_limit.min(MAX_BYTES.saturating_sub(retained + 4096)),
                 inputs.mode == OutputMode::ReferenceSiteCounts,
             )
         })

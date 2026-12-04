@@ -22,8 +22,9 @@ change may break compatibility, and an entry here says so when it does.
   evidence pages and bookmarked reference selections keep their existing meaning.
 - Use `--reference-site-counts` to produce commit evidence 1.2. It identifies
   omitted reference sites so readers can count omitted and unchanged sites for
-  each comparison direction. Keep using `--reference-sites` to produce 1.1
-  for Compare until its reader supports 1.2.
+  each comparison direction. The viewer has yet to gain support for 1.2.
+  Readers that support only 1.0 and 1.1 reject 1.2. Use `--reference-sites`
+  for those readers.
 
 ## 0.5.0
 

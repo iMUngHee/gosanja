@@ -13,7 +13,8 @@ comparison were verified on Git 2.45.0 and 2.56.0.
 The default command emits version 1.0. Pass `--reference-sites` to select
 version 1.1 and include reference-site evidence, or `--reference-site-counts`
 to select version 1.2 and include the omission index. Select one mode.
-Use 1.1 with Compare until its reader supports 1.2.
+The viewer has yet to gain support for attachment 1.2. Readers that
+support only 1.0 and 1.1 reject version 1.2.
 
 ## JSON representation
 

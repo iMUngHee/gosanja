@@ -896,7 +896,14 @@ fn omission_index_uses_original_site_order_on_each_side() {
             &[
                 first_new_row,
                 json!({"from":"route","rel":"implements","to":"added","sites":[[PATH,1,4,1,9]],"src":"fixture"}),
-                reference("added", &json!([[PATH, 1, 0, 1, 0], [PATH, 1, 4, 1, 9]])),
+                reference(
+                    "added",
+                    &json!([
+                        [PATH, 1, 0, 1, 0],
+                        [PATH, 1, 4, 1, 9],
+                        [PATH, u32::MAX, 0, u32::MAX, 1],
+                    ]),
+                ),
             ],
         ],
         &[],
@@ -922,10 +929,11 @@ fn omission_index_uses_original_site_order_on_each_side() {
         section.as_object_mut().unwrap().remove("omission_index"),
         Some(json!({
             "old": {"recorded": 2, "omitted_bits": "02"},
-            "new": {"recorded": 10, "omitted_bits": "8101"}
+            "new": {"recorded": 11, "omitted_bits": "8105"}
         })),
     );
-    assert_eq!(section["counts"]["omitted"], 4);
+    assert_eq!(section["counts"]["omitted"], 5);
+    assert_eq!(section["reasons"]["range_invalid"], 1);
     assert_eq!(section["counts"]["unchanged"], 6);
     assert_eq!(section["counts"]["attributed"], 2);
     value["version"] = json!("1.1");
@@ -936,13 +944,140 @@ fn omission_index_uses_original_site_order_on_each_side() {
     let value = attachment(&disconnected, "--reference-site-counts");
     let section = &value["reference_sites"];
     assert_eq!(section["coverage"], "unavailable");
-    assert_eq!(section["counts"]["omitted"], 12);
+    assert_eq!(section["counts"]["omitted"], 13);
     assert_eq!(section["items"], json!([]));
     assert_eq!(
         section["omission_index"],
         json!({
             "old": {"recorded": 2, "omitted_bits": "03"},
-            "new": {"recorded": 10, "omitted_bits": "ff03"}
+            "new": {"recorded": 11, "omitted_bits": "ff07"}
+        }),
+    );
+}
+
+#[test]
+fn legacy_reference_section_names_missing_history_even_without_sites() {
+    let f = Fixture::new();
+    let tree = git(&f.repo, &["write-tree"]);
+    let disconnected = git(&f.repo, &["commit-tree", &tree, "-m", "Unrelated history"]);
+    let output = f
+        .command(&disconnected)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let section = concat!(
+        r#","reference_sites":{"coverage":"unavailable","counts":{"recorded":0,"unchanged":0,"attributed":0,"ambiguous":0,"unavailable":0,"omitted":0},"reasons":{"unsupported_history":0},"git_calls":0,"items":[]}}"#,
+        "\n",
+    );
+    assert!(output.stdout.ends_with(section.as_bytes()));
+}
+
+#[test]
+fn omission_index_reserves_cli_bytes_and_marks_later_file_groups() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    retired();\n}\nfn retired() {}\n";
+    let after = "fn route() {}\n";
+    fs::remove_file(f.repo.join(ADDED_PATH)).unwrap();
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before the added file");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    fs::write(f.repo.join(ADDED_PATH), ADDED).unwrap();
+    let new = commit(&f.repo, "Replace the old file reference");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[3, 2], [0, 0]],
+        [
+            &[reference("retired", &json!([[PATH, 1, 4, 1, 11]]))],
+            &[reference("added", &json!([[ADDED_PATH, 0, 3, 0, 8]]))],
+        ],
+        &[],
+    );
+    let command = f.command_between(&old, &new, &f.repo);
+    let legacy = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        legacy.status.success(),
+        "{}",
+        String::from_utf8_lossy(&legacy.stderr)
+    );
+    let legacy: Value = serde_json::from_slice(&legacy.stdout).unwrap();
+    let items = legacy["reference_sites"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["side"], "old");
+    assert_eq!(items[0]["status"], "attributed");
+    assert_eq!(items[1]["side"], "new");
+    assert_eq!(items[1]["path"], ADDED_PATH);
+
+    let build = Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "build",
+            "--locked",
+            "--example",
+            "producer_with_reference_limit",
+            "--message-format=json",
+        ])
+        .args((!cfg!(debug_assertions)).then_some("--release"))
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let executable = String::from_utf8(build.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|row| row["executable"].as_str().map(PathBuf::from))
+        .unwrap();
+    let run = |limit: usize| {
+        Command::new(&executable)
+            .arg(limit.to_string())
+            .args(command.get_args())
+            .arg("--reference-site-counts")
+            .output()
+            .unwrap()
+    };
+    let empty_index = r#","omission_index":{"old":{"recorded":1,"omitted_bits":"00"},"new":{"recorded":1,"omitted_bits":"00"}}"#;
+    let section_overhead = 1024 + empty_index.len();
+    let error = run(section_overhead - 1);
+    assert_eq!(error.status.code(), Some(1));
+    assert_eq!(error.stdout, b"");
+    assert!(
+        String::from_utf8_lossy(&error.stderr).contains(
+            "reference-site omission index exceeds the attachment byte allowance; use --reference-sites for 1.1"
+        )
+    );
+
+    // After reserving the index, the Old item falls one byte short. The New
+    // file group starts with the exhausted budget.
+    let old_item_bytes = serde_json::to_vec(&items[0]).unwrap().len() + 1;
+    let result = run(section_overhead + old_item_bytes - 1);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let section = &value["reference_sites"];
+    assert_eq!(section["items"], json!([]));
+    assert_eq!(section["reasons"]["byte_limit"], 2);
+    assert_eq!(section["counts"]["omitted"], 2);
+    assert_eq!(
+        section["omission_index"],
+        json!({
+            "old": {"recorded": 1, "omitted_bits": "01"},
+            "new": {"recorded": 1, "omitted_bits": "01"}
         }),
     );
 }

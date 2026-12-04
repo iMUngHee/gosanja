@@ -16,7 +16,7 @@ use crate::patch::{Edit, Patch, Sign};
 
 const COMMANDS: usize = 8_000;
 const ENTRIES: usize = 25_000;
-const BYTES: usize = 16 * 1024 * 1024;
+pub(super) const BYTES: usize = 16 * 1024 * 1024;
 const FILE_PATCH_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -251,7 +251,7 @@ pub(super) fn build(
     include_omission_index: bool,
 ) -> Result<ReferenceSection> {
     let mut section = ReferenceSection::new();
-    let mut remaining = available_bytes.min(BYTES).saturating_sub(1024);
+    let mut remaining = available_bytes.saturating_sub(1024);
     if include_omission_index {
         let recorded = rows
             .each_ref()
