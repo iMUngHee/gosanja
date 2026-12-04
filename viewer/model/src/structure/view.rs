@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{Layer, RefRole};
 use gosanja_structure_graph::{Counts, LayoutEdge, NodeOrder, order};
@@ -9,12 +9,12 @@ use crate::{Coverage, CoverageStatus, PageRequest};
 
 use super::pagination::EdgeSites;
 use super::projection::FileEdge;
-use super::relation_kinds::RecordedRelationFacts;
+use super::relation_kinds::{RecordedRelationFacts, reference_counts};
 use super::tree::Tree;
 use super::{
     CallFacts, DefinitionLocation, ExternalRelation, ExternalRelationsPage, NodeId, NodeInfo,
-    ReferenceSite, RelationFactCounts, RelationKindCount, StructureError, StructureModel,
-    StructureQuery, TestView, UnmappedRelationDirections, UnplacedRelationFacts,
+    ReferenceKind, ReferenceKindCount, ReferenceSite, RelationFactCounts, StructureError,
+    StructureModel, StructureQuery, TestView, UnmappedRelationDirections, UnplacedRelationFacts,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,10 +88,11 @@ pub struct Edge<'a> {
     pub from: Endpoint,
     pub to: Endpoint,
     pub references: SelectionCount,
+    pub independent_facts: RelationFactCounts,
     sites: EdgeSites<'a>,
     roles: Vec<RoleCount>,
     provenance: Vec<ProvenanceCount<'a>>,
-    relation_kinds: Vec<RelationKindCount>,
+    reference_kinds: [ReferenceKindCount<'a>; 3],
 }
 
 impl<'a> Edge<'a> {
@@ -109,11 +110,10 @@ impl<'a> Edge<'a> {
         &self.provenance
     }
 
-    /// Type, constant and other sum to `references`. Call and implementation
-    /// counts describe separate rows, and are absent when none was observed.
+    /// Type, constant and other are disjoint and sum to `references`.
     #[must_use]
-    pub fn relation_kind_counts(&self) -> &[RelationKindCount] {
-        &self.relation_kinds
+    pub fn reference_kinds(&self) -> &[ReferenceKindCount<'a>] {
+        &self.reference_kinds
     }
 }
 
@@ -184,6 +184,7 @@ pub struct View<'a> {
     pub unmapped_relation_directions: UnmappedRelationDirections,
     pub external_relation_facts: RelationFactCounts,
     pub unplaced_relation_facts: UnplacedRelationFacts,
+    pub internal_relation_facts: RelationFactCounts,
     nodes: Vec<Node<'a>>,
     edges: Vec<Edge<'a>>,
 }
@@ -258,6 +259,8 @@ struct ScopeProjection<'a> {
     children: Vec<Totals>,
     endpoints: Vec<Option<Endpoint>>,
     edges: BTreeMap<(Endpoint, Endpoint), Aggregate<'a>>,
+    direction_facts: BTreeMap<(Endpoint, Endpoint), RecordedRelationFacts>,
+    internal_relation_facts: RecordedRelationFacts,
 }
 
 #[derive(Default)]
@@ -268,6 +271,7 @@ struct Aggregate<'a> {
     provenance: BTreeMap<&'a str, SelectionCount>,
     types: SelectionCount,
     constants: SelectionCount,
+    recorded_kinds: BTreeSet<(ReferenceKind, &'a str)>,
 }
 
 impl StructureModel<'_> {
@@ -309,7 +313,7 @@ impl StructureModel<'_> {
             scope_unassigned: SelectionCount::from_counts(local.unassigned, query.tests),
             scope_external: SelectionCount::from_counts(local.external, query.tests),
         };
-        Ok(projection.finish(self, scope, query, coverage))
+        projection.finish(self, scope, query, coverage)
     }
 
     /// Lists outside definitions by outgoing reference count, then by their exact keys.
@@ -438,6 +442,8 @@ impl<'a> ScopeProjection<'a> {
             children: vec![Totals::default(); tree.nodes.len()],
             endpoints: scope_endpoints(tree, scope),
             edges: BTreeMap::new(),
+            direction_facts: BTreeMap::new(),
+            internal_relation_facts: RecordedRelationFacts::default(),
         };
         for &child in &tree.nodes[scope.0].children {
             projection.children[child.0].files =
@@ -447,6 +453,21 @@ impl<'a> ScopeProjection<'a> {
     }
 
     fn tally(&mut self, model: &'a StructureModel<'_>, tests: TestView) {
+        for (&(source, target), &facts) in &model.data.relation_facts.pairs {
+            let from = self.endpoints[source.0].expect("every file has a scope endpoint");
+            let to = self.endpoints[target.0].expect("every file has a scope endpoint");
+            match (from, to) {
+                (Endpoint::Outside(_), Endpoint::Outside(_)) => {}
+                (Endpoint::Child(from), Endpoint::Child(to)) if from == to => {
+                    self.internal_relation_facts.add(facts);
+                }
+                _ => self
+                    .direction_facts
+                    .entry((from, to))
+                    .or_default()
+                    .add(facts),
+            }
+        }
         for edge in &model.data.projection.edges {
             // Each file is under the scope or under another child of one of its ancestors.
             let from = self.endpoints[edge.from.0].expect("every file has a scope endpoint");
@@ -480,6 +501,15 @@ impl<'a> ScopeProjection<'a> {
             aggregate
                 .constants
                 .add(SelectionCount::from_counts(edge.constants, tests));
+            aggregate
+                .recorded_kinds
+                .extend(edge.recorded_kinds.iter().map(|&(category, target)| {
+                    let name = model.snapshot.tables.entities[target]
+                        .kind
+                        .as_deref()
+                        .expect("recorded kind representatives have a kind");
+                    (category, name)
+                }));
             if count.shown != 0 {
                 aggregate.runs.push(edge);
             }
@@ -501,23 +531,15 @@ impl<'a> ScopeProjection<'a> {
     }
 
     fn finish(
-        self,
+        mut self,
         model: &'a StructureModel<'_>,
         scope: NodeId,
         query: StructureQuery,
         coverage: StructureCoverage<'a>,
-    ) -> View<'a> {
+    ) -> Result<View<'a>, StructureError> {
         let snapshot = model.snapshot;
         let tree = &model.data.tree;
         let relations = &model.data.relation_facts;
-        let mut direction_facts = BTreeMap::<_, RecordedRelationFacts>::new();
-        for (&(source, target), &facts) in &relations.pairs {
-            let from = self.endpoints[source.0].expect("every file has a scope endpoint");
-            let to = self.endpoints[target.0].expect("every file has a scope endpoint");
-            if from != to && !matches!((from, to), (Endpoint::Outside(_), Endpoint::Outside(_))) {
-                direction_facts.entry((from, to)).or_default().add(facts);
-            }
-        }
         let mut layout_ids = vec![None; tree.nodes.len()];
         let mut visible = Vec::new();
         for &child in &tree.nodes[scope.0].children {
@@ -534,8 +556,15 @@ impl<'a> ScopeProjection<'a> {
 
         let mut layout_edges = Vec::new();
         let mut edges = Vec::new();
+        let mut unmapped_relation_directions = UnmappedRelationDirections::default();
         for ((from, to), aggregate) in self.edges {
+            let facts = self.direction_facts.remove(&(from, to));
             if aggregate.counts.shown == 0 {
+                if let Some(facts) = facts {
+                    unmapped_relation_directions
+                        .reference_edge_hidden
+                        .record(facts.select(query.tests));
+                }
                 continue;
             }
             if let (Endpoint::Child(from), Endpoint::Child(to)) = (from, to) {
@@ -553,11 +582,13 @@ impl<'a> ScopeProjection<'a> {
                 from,
                 to,
                 references: aggregate.counts,
-                relation_kinds: direction_facts
-                    .remove(&(from, to))
-                    .unwrap_or_default()
-                    .select(query.tests)
-                    .kind_counts(aggregate.counts, aggregate.types, aggregate.constants),
+                independent_facts: facts.unwrap_or_default().select(query.tests),
+                reference_kinds: reference_counts(
+                    aggregate.counts,
+                    aggregate.types,
+                    aggregate.constants,
+                    &aggregate.recorded_kinds,
+                )?,
                 sites: EdgeSites {
                     snapshot,
                     tests: query.tests,
@@ -578,9 +609,10 @@ impl<'a> ScopeProjection<'a> {
                     .collect(),
             });
         }
-        let mut unmapped_relation_directions = UnmappedRelationDirections::default();
-        for facts in direction_facts.into_values() {
-            unmapped_relation_directions.record(facts.select(query.tests));
+        for facts in self.direction_facts.into_values() {
+            unmapped_relation_directions
+                .without_references
+                .record(facts.select(query.tests));
         }
         let clusters: Vec<_> = visible.iter().map(|(node, _)| node.cluster).collect();
         let order = order(&clusters, &layout_edges, false);
@@ -593,7 +625,7 @@ impl<'a> ScopeProjection<'a> {
                 order,
             })
             .collect();
-        View {
+        Ok(View {
             query,
             // Tree::scope validates the requested handle before the view is built.
             scope: tree
@@ -605,9 +637,10 @@ impl<'a> ScopeProjection<'a> {
             unmapped_relation_directions,
             external_relation_facts: relations.external_totals[scope.0].select(query.tests),
             unplaced_relation_facts: relations.unplaced[scope.0].select(query.tests),
+            internal_relation_facts: self.internal_relation_facts.select(query.tests),
             nodes,
             edges,
-        }
+        })
     }
 }
 

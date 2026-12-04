@@ -176,6 +176,41 @@ roles in `RefRole` declaration order. `Edge::provenance_counts` counts each obse
 once by its raw provenance, so the shown and hidden counts sum to the edge totals.
 Both summaries use the same site basis and test selection as `Edge::references`.
 
+`Edge::reference_kinds` and the browser's `reference_kinds` partition those reference
+sites into type, constant, and other. The shown and hidden counts across the three
+categories sum to `references` in Rust and `counts` in the browser. Each category
+lists its distinct `recorded_kinds` across shown and hidden sites. These are the
+indexer's kind names. For example, scip-typescript can record a `const` arrow
+function as `typescript:constant`.
+
+`independent_facts` counts each recorded `call` or `implements` relation row
+once, separately from reference sites. A call with a matching reference
+contributes to both measures. Use the first recorded site for a fact's source
+placement, then the first evidence entry with a file and line, then the source
+entity's recorded placement. The reference site basis governs only
+`reference_kinds`.
+
+`call_facts.status` is `complete` when all manifest scopes have a present calls
+layer and the snapshot reports no call coverage gaps. It is `partial` when some
+calls coverage or recorded call rows are available and coverage is incomplete.
+It is `absent` when neither source contributed. The DTO supplies the syntax and
+calls layer states for each manifest scope, the number of coverage limitations,
+and `observed_call_rows` to distinguish evidence such as syntax-only call rows.
+
+`internal_relation_facts` counts rows folded into one child of the current scope.
+`unmapped_relation_directions.without_references` counts placed directions and
+rows with no reference edge. `reference_edge_hidden` counts directions whose
+reference edge is entirely hidden by the current test filter, plus the facts
+for those directions.
+
+`external_relation_facts` covers external targets from placed sources in the
+scope. Page those targets with `StructureModel::external_relations` or the
+browser's `external-relations` action. The page lists the exact key and package,
+ordered by shown fact count and then key. `unplaced_relation_facts` separates
+rows attributed to the scope through the known source, the known target, or the
+root when neither endpoint can be placed. Attribution identifies what is known
+about the row's placement.
+
 Use `StructureModel::scope_dependencies` to page through outgoing targets by definition
 key. Targets with the same display name have distinct rows, and the page counts outgoing
 observations without an unambiguous definition separately. Read `View.coverage` for

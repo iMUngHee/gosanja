@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{Layer, Package, Rel};
 use gosanja_structure_graph::Counts;
@@ -10,22 +10,21 @@ use crate::{CoverageIssue, CoverageStatus, LayerEvidence, SnapshotModel};
 
 use super::projection::add;
 use super::tree::Tree;
-use super::{NodeId, SelectionCount, TestView};
+use super::{NodeId, SelectionCount, StructureError, TestView};
 
-/// The recorded fact behind a relationship in the structure map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelationKind {
-    Call,
-    Implements,
+/// Category of an existing reference based on its target's recorded kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReferenceKind {
     Type,
     Constant,
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RelationKindCount {
-    pub kind: RelationKind,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceKindCount<'a> {
+    pub kind: ReferenceKind,
     pub counts: SelectionCount,
+    pub recorded_kinds: Vec<&'a str>,
 }
 
 /// Coverage of call facts across the snapshot's manifest scopes.
@@ -41,22 +40,26 @@ pub struct CallFacts<'a> {
     pub status: CallFactsStatus,
     pub layers: Vec<LayerEvidence<'a>>,
     pub limitations: usize,
+    /// At least one call row was observed, including rows from the syntax layer.
+    pub observed_call_rows: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct CallCoverage {
     status: CallFactsStatus,
     limitations: usize,
+    observed_call_rows: bool,
 }
 
 impl CallCoverage {
     fn from_snapshot(snapshot: &SnapshotModel) -> Self {
+        let observed_call_rows = snapshot.relations.iter().any(|row| row.rel == Rel::Call);
         let coverage = snapshot.coverage(
             &snapshot.all_scopes(),
             &[Layer::Calls],
             CoverageSlice {
                 // Syntax can record a call without a calls-layer result.
-                observed: snapshot.relations.iter().any(|row| row.rel == Rel::Call),
+                observed: observed_call_rows,
                 ..CoverageSlice::default()
             },
         );
@@ -73,6 +76,7 @@ impl CallCoverage {
         Self {
             status,
             limitations,
+            observed_call_rows,
         }
     }
 
@@ -101,6 +105,7 @@ impl CallCoverage {
             status: self.status,
             layers,
             limitations: self.limitations,
+            observed_call_rows: self.observed_call_rows,
         }
     }
 }
@@ -115,6 +120,12 @@ pub struct RelationFactCounts {
 /// Placed directions whose reference edge is hidden or absent in this view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnmappedRelationDirections {
+    pub without_references: RelationDirectionCounts,
+    pub reference_edge_hidden: RelationDirectionCounts,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RelationDirectionCounts {
     pub directions: SelectionCount,
     pub facts: RelationFactCounts,
 }
@@ -143,7 +154,7 @@ pub struct ExternalRelationsPage<'a> {
     pub next_offset: Option<usize>,
 }
 
-impl UnmappedRelationDirections {
+impl RelationDirectionCounts {
     pub(super) fn record(&mut self, facts: RelationFactCounts) {
         let shown = usize::from(facts.calls.shown > 0 || facts.implements.shown > 0);
         self.directions.add(SelectionCount {
@@ -155,42 +166,45 @@ impl UnmappedRelationDirections {
     }
 }
 
-impl RelationFactCounts {
-    pub(super) fn kind_counts(
-        self,
-        references: SelectionCount,
-        types: SelectionCount,
-        constants: SelectionCount,
-    ) -> Vec<RelationKindCount> {
-        let other = SelectionCount {
-            shown: references.shown - types.shown - constants.shown,
-            hidden: references.hidden - types.hidden - constants.hidden,
-        };
-        [
-            (RelationKind::Call, self.calls),
-            (RelationKind::Implements, self.implements),
-            (RelationKind::Type, types),
-            (RelationKind::Constant, constants),
-            (RelationKind::Other, other),
-        ]
-        .into_iter()
-        .filter(|(kind, count)| {
-            !matches!(kind, RelationKind::Call | RelationKind::Implements)
-                || *count != SelectionCount::default()
-        })
-        .map(|(kind, counts)| RelationKindCount { kind, counts })
-        .collect()
-    }
+pub(super) fn reference_counts<'a>(
+    references: SelectionCount,
+    types: SelectionCount,
+    constants: SelectionCount,
+    recorded_kinds: &BTreeSet<(ReferenceKind, &'a str)>,
+) -> Result<[ReferenceKindCount<'a>; 3], StructureError> {
+    let remainder = |total: usize, types, constants| {
+        total
+            .checked_sub(types)
+            .and_then(|count| count.checked_sub(constants))
+            .ok_or(StructureError::InvalidReferenceKindCounts)
+    };
+    let other = SelectionCount {
+        shown: remainder(references.shown, types.shown, constants.shown)?,
+        hidden: remainder(references.hidden, types.hidden, constants.hidden)?,
+    };
+    Ok([
+        (ReferenceKind::Type, types),
+        (ReferenceKind::Constant, constants),
+        (ReferenceKind::Other, other),
+    ]
+    .map(|(kind, counts)| ReferenceKindCount {
+        kind,
+        counts,
+        recorded_kinds: recorded_kinds
+            .iter()
+            .filter_map(|&(category, name)| (category == kind).then_some(name))
+            .collect(),
+    }))
 }
 
-pub(super) fn reference_kind(kind: Option<&str>) -> RelationKind {
+pub(super) fn reference_kind(kind: Option<&str>) -> ReferenceKind {
     match kind.and_then(|kind| kind.split_once(':').map(|(_, name)| name)) {
         Some(
             "associated-type" | "class" | "enum" | "interface" | "struct" | "trait" | "type"
             | "type-alias" | "type-parameter" | "union",
-        ) => RelationKind::Type,
-        Some("constant") => RelationKind::Constant,
-        _ => RelationKind::Other,
+        ) => ReferenceKind::Type,
+        Some("constant") => ReferenceKind::Constant,
+        _ => ReferenceKind::Other,
     }
 }
 
@@ -281,14 +295,13 @@ impl RelationProjection {
                 || to.is_some_and(|id| tree.nodes[id.0].files.production == 0)
                 || spot.is_some_and(|(path, line)| evidence.site_is_test(path, line));
             match (from, to) {
-                (Some(from), Some(to)) if from != to => {
+                (Some(from), Some(to)) => {
                     projection
                         .pairs
                         .entry((from, to))
                         .or_default()
                         .record(row.rel, test);
                 }
-                (Some(_), Some(_)) => {}
                 (Some(from), None) => {
                     if let Some(external) = (row.to as usize).checked_sub(placements.len()) {
                         projection
@@ -323,9 +336,33 @@ fn recorded_origin(row: &Relation) -> Option<(&str, Option<u32>)> {
         .and_then(|sites| sites.first())
         .map(|site| (site.file(), Some(site.range().start().0)))
         .or_else(|| {
-            row.evidence
-                .iter()
-                .flatten()
-                .find_map(|observation| Some((observation.file.as_deref()?, observation.line)))
+            row.evidence.iter().flatten().find_map(|observation| {
+                Some((observation.file.as_deref()?, Some(observation.line?)))
+            })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_reference_breakdown_reports_a_count_error() {
+        let counts = reference_counts(
+            SelectionCount {
+                shown: 1,
+                hidden: 0,
+            },
+            SelectionCount {
+                shown: 1,
+                hidden: 0,
+            },
+            SelectionCount {
+                shown: 1,
+                hidden: 0,
+            },
+            &BTreeSet::new(),
+        );
+        assert_eq!(counts, Err(StructureError::InvalidReferenceKindCounts));
+    }
 }

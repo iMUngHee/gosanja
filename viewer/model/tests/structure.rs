@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Layer, LayerState, RefRole};
 use gosanja_viewer_model::structure::{
-    CallFactsStatus, Endpoint, ModuleRule, NodeId, NodeKind, OwnedStructure, RelationKind, Scope,
+    CallFactsStatus, Endpoint, ModuleRule, NodeId, NodeKind, OwnedStructure, ReferenceKind, Scope,
     SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
     TestPath, TestView, View,
 };
@@ -472,7 +472,7 @@ fn recorded_relationships_partition_reference_sites_and_count_calls_separately()
             })
             .unwrap();
         let shown = |kind| {
-            edge.relation_kind_counts()
+            edge.reference_kinds()
                 .iter()
                 .find(|entry| entry.kind == kind)
                 .unwrap()
@@ -480,11 +480,12 @@ fn recorded_relationships_partition_reference_sites_and_count_calls_separately()
                 .shown
         };
         assert_eq!(edge.references.shown, references);
-        assert_eq!(shown(RelationKind::Type), types);
-        assert_eq!(shown(RelationKind::Constant), 0);
-        assert_eq!(shown(RelationKind::Other), references - types);
-        assert_eq!(shown(RelationKind::Call), calls);
+        assert_eq!(shown(ReferenceKind::Type), types);
+        assert_eq!(shown(ReferenceKind::Constant), 0);
+        assert_eq!(shown(ReferenceKind::Other), references - types);
+        assert_eq!(edge.independent_facts.calls.shown, calls);
         assert_eq!(view.call_facts.status, coverage);
+        assert!(view.call_facts.observed_call_rows);
         assert!(view.call_facts.layers.iter().any(|layer| {
             layer.layer == Layer::Calls
                 && layer.state
@@ -515,23 +516,26 @@ fn missing_call_layers_keep_the_call_count_unavailable() {
                 && edge.to == Endpoint::Child(child(&view, "src/views.rs"))
         })
         .unwrap();
-    assert!(
-        edge.relation_kind_counts()
-            .iter()
-            .all(|entry| entry.kind != RelationKind::Call)
-    );
+    assert_eq!(edge.independent_facts.calls, SelectionCount::default());
+    assert_eq!(edge.reference_kinds().len(), 3);
+    assert!(!view.call_facts.observed_call_rows);
 }
 
 fn relationship_fixture() -> SnapshotModel {
     let mut test_file = file("app/check.rs");
     test_file["test"] = json!("file");
     let mut constant = entity("constant", "core/lib.rs", 1);
-    constant["kind"] = json!("rust:constant");
+    constant["kind"] = json!("typescript:constant");
     let mut alias = entity("alias", "core/lib.rs", 2);
     alias["kind"] = json!("rust:type-alias");
     let mut tool = external();
-    tool["key"] = json!("tool");
-    tool["symbol"] = json!("tool");
+    tool["key"] = json!("a-tool");
+    tool["symbol"] = json!("a-tool");
+    let mut distant = external();
+    distant["key"] = json!("z-other");
+    distant["symbol"] = json!("z-other");
+    let mut test_entity = entity("test_target", "aux/lib.rs", 2);
+    test_entity["test"] = json!("attribute");
     let call = |from, to, sites| {
         json!({"from":from,"to":to,"rel":"call","src":"adapter:fixture/calls",
             "mechanism":"static","resolution":"direct","sites":sites,"evidence":[{}]})
@@ -550,14 +554,17 @@ fn relationship_fixture() -> SnapshotModel {
             entity("check", "app/check.rs", 0),
             constant,
             alias,
+            entity("reader", "core/lib.rs", 3),
             entity("target", "aux/lib.rs", 0),
+            test_entity,
             json!({"key":"ghost","name":"ghost","virtual":true,"src":"scip:fixture"}),
         ],
-        vec![external(), tool],
+        vec![external(), tool, distant],
         vec![
             relation("main", "constant", json!([["app/main.rs", 1, 0, 1, 1]])),
             relation("check", "constant", json!([["app/check.rs", 1, 0, 1, 1]])),
             relation("check", "alias", json!([["app/check.rs", 2, 0, 2, 1]])),
+            relation("test_target", "alias", json!([["aux/lib.rs", 2, 0, 2, 1]])),
             call(
                 "main",
                 "constant",
@@ -566,13 +573,22 @@ fn relationship_fixture() -> SnapshotModel {
             json!({"from":"main","to":"target","rel":"implements","src":"scip:fixture","sites":[["app/main.rs",0,0,0,1]]}),
             json!({"from":"main","to":"outside","rel":"implements","src":"scip:fixture","sites":[["app/main.rs",0,0,0,1]]}),
             call("main", "outside", json!([])),
-            call("check", "tool", json!([])),
+            call("check", "a-tool", json!([])),
             call("check", "constant", json!([])),
             located_call,
             call("target", "check", json!([])),
             call("main", "ghost", json!([])),
             call("ghost", "constant", json!([])),
             call("ghost", "outside", json!([])),
+            call(
+                "ghost",
+                "alias",
+                json!([["app/main.rs", 4, 0, 4, 1], ["core/lib.rs", 4, 0, 4, 1]]),
+            ),
+            call("reader", "alias", json!([])),
+            call("main", "check", json!([])),
+            call("target", "alias", json!([])),
+            call("reader", "z-other", json!([])),
         ],
         &json!({"base":"present","syntax":"not-requested","build":"present","calls":"present"}),
         false,
@@ -603,20 +619,25 @@ fn relationship_rows_keep_distinct_direction_and_attribution_counts() {
             hidden: 2
         }
     );
-    for (kind, shown, hidden) in [
-        (RelationKind::Call, 1, 1),
-        (RelationKind::Constant, 1, 1),
-        (RelationKind::Type, 0, 1),
-        (RelationKind::Other, 0, 0),
+    assert_eq!(
+        edge.independent_facts.calls,
+        SelectionCount {
+            shown: 2,
+            hidden: 1
+        }
+    );
+    for (kind, shown, hidden, raw) in [
+        (ReferenceKind::Constant, 1, 1, &["typescript:constant"][..]),
+        (ReferenceKind::Type, 0, 1, &["rust:type-alias"][..]),
+        (ReferenceKind::Other, 0, 0, &[][..]),
     ] {
-        assert_eq!(
-            edge.relation_kind_counts()
-                .iter()
-                .find(|row| row.kind == kind)
-                .unwrap()
-                .counts,
-            SelectionCount { shown, hidden }
-        );
+        let entry = edge
+            .reference_kinds()
+            .iter()
+            .find(|row| row.kind == kind)
+            .unwrap();
+        assert_eq!(entry.counts, SelectionCount { shown, hidden });
+        assert_eq!(entry.recorded_kinds, raw);
     }
     assert_eq!(
         view.edge_sites(edge.id, PageRequest::default())
@@ -626,41 +647,133 @@ fn relationship_rows_keep_distinct_direction_and_attribution_counts() {
         1
     );
     assert_eq!(view.call_facts.status, CallFactsStatus::Complete);
+    let unmapped = view.unmapped_relation_directions;
     assert_eq!(
-        view.unmapped_relation_directions.directions,
+        unmapped.without_references.directions,
         SelectionCount {
             shown: 2,
             hidden: 1
         }
     );
     assert_eq!(
-        view.unmapped_relation_directions.facts.calls,
+        unmapped.without_references.facts.calls,
         SelectionCount {
             shown: 1,
             hidden: 1
         }
     );
-    assert_eq!(view.unmapped_relation_directions.facts.implements.shown, 1);
+    assert_eq!(unmapped.without_references.facts.implements.shown, 1);
+    assert_eq!(unmapped.reference_edge_hidden.directions.shown, 1);
+    assert_eq!(unmapped.reference_edge_hidden.facts.calls.shown, 1);
+    assert_eq!(
+        view.internal_relation_facts.calls,
+        SelectionCount {
+            shown: 1,
+            hidden: 1
+        }
+    );
     assert_eq!(view.unplaced_relation_facts.source.calls.shown, 1);
     assert_eq!(view.unplaced_relation_facts.target.calls.shown, 1);
     assert_eq!(view.unplaced_relation_facts.root.calls.shown, 1);
-    let app = graph
-        .view(StructureQuery {
-            scope: Scope::Node(child(&view, "app")),
-            ..hidden_tests
-        })
-        .unwrap();
+}
+
+#[test]
+fn scoped_relationships_exclude_outside_sources_and_keep_attribution() {
+    let snapshot = relationship_fixture();
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let query = StructureQuery {
+        scope: Scope::Node(child(&root, "app")),
+        tests: TestView::HideTests,
+    };
+    let app = graph.view(query).unwrap();
     assert_eq!(app.unplaced_relation_facts.source.calls.shown, 1);
     assert_eq!(app.unplaced_relation_facts.target.calls.shown, 0);
     assert_eq!(app.unplaced_relation_facts.root.calls.shown, 0);
     assert_eq!(
-        app.unmapped_relation_directions.directions,
+        app.unmapped_relation_directions
+            .without_references
+            .directions,
         SelectionCount {
             shown: 1,
             hidden: 2
         }
     );
-    assert_eq!(app.unmapped_relation_directions.facts.calls.shown, 0);
+    assert_eq!(
+        app.unmapped_relation_directions
+            .without_references
+            .facts
+            .calls
+            .shown,
+        0
+    );
+    assert_eq!(
+        app.unmapped_relation_directions
+            .reference_edge_hidden
+            .directions
+            .hidden,
+        1
+    );
+    let external = graph
+        .external_relations(query, PageRequest::default())
+        .unwrap();
+    assert_eq!(
+        external.items.iter().map(|row| row.key).collect::<Vec<_>>(),
+        ["outside"]
+    );
+    assert_eq!(
+        external.facts.calls,
+        SelectionCount {
+            shown: 1,
+            hidden: 1
+        }
+    );
+}
+
+#[test]
+fn all_recorded_fact_rows_are_accounted_for_in_both_test_views() {
+    let snapshot = relationship_fixture();
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    for (tests, shown_calls, hidden_calls) in
+        [(TestView::Include, 14, 0), (TestView::HideTests, 10, 4)]
+    {
+        let view = graph
+            .view(StructureQuery {
+                tests,
+                ..StructureQuery::default()
+            })
+            .unwrap();
+        let unmapped = view.unmapped_relation_directions;
+        let unplaced = view.unplaced_relation_facts;
+        let summaries = [
+            view.internal_relation_facts,
+            view.external_relation_facts,
+            unmapped.without_references.facts,
+            unmapped.reference_edge_hidden.facts,
+            unplaced.source,
+            unplaced.target,
+            unplaced.root,
+        ];
+        let facts = summaries
+            .into_iter()
+            .chain(view.edges().iter().map(|edge| edge.independent_facts));
+        assert_eq!(
+            facts.clone().map(|fact| fact.calls.shown).sum::<usize>(),
+            shown_calls
+        );
+        assert_eq!(
+            facts.clone().map(|fact| fact.calls.hidden).sum::<usize>(),
+            hidden_calls
+        );
+        assert_eq!(
+            facts
+                .clone()
+                .map(|fact| fact.implements.shown)
+                .sum::<usize>(),
+            2
+        );
+        assert_eq!(facts.map(|fact| fact.implements.hidden).sum::<usize>(), 0);
+    }
 }
 
 #[test]
@@ -675,7 +788,7 @@ fn external_relationship_pages_keep_exact_keys_and_hidden_totals() {
     assert_eq!(
         view.external_relation_facts.calls,
         SelectionCount {
-            shown: 1,
+            shown: 2,
             hidden: 1
         }
     );
@@ -702,12 +815,12 @@ fn external_relationship_pages_keep_exact_keys_and_hidden_totals() {
     assert_eq!(first.items[0].package.name, "dependency");
     assert_eq!(first.items[0].facts.implements.shown, 1);
     assert_eq!(first.next_offset, Some(1));
-    assert_eq!(second.items[0].key, "tool");
-    assert_eq!(second.next_offset, None);
+    assert_eq!(second.items[0].key, "a-tool");
+    assert_eq!(second.next_offset, Some(2));
     let filtered = graph
         .external_relations(hidden_tests, PageRequest::default())
         .unwrap();
-    assert_eq!(filtered.items.len(), 1);
+    assert_eq!(filtered.items.len(), 2);
     assert_eq!(filtered.facts, view.external_relation_facts);
 }
 

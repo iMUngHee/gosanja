@@ -11,7 +11,7 @@ use crate::SnapshotModel;
 use crate::snapshot_evidence::SnapshotEvidence;
 
 use super::tree::Tree;
-use super::{DefinitionLocation, EdgeReferenceSite, NodeId, ReferenceSite, RelationKind};
+use super::{DefinitionLocation, EdgeReferenceSite, NodeId, ReferenceKind, ReferenceSite};
 
 #[derive(Debug)]
 pub(super) struct FileProjection {
@@ -29,6 +29,7 @@ pub(super) struct FileEdge {
     pub provenance: Vec<(usize, Counts)>,
     pub types: Counts,
     pub constants: Counts,
+    pub recorded_kinds: Vec<(ReferenceKind, usize)>,
 }
 
 impl FileEdge {
@@ -38,22 +39,28 @@ impl FileEdge {
         to: NodeId,
         counts: Counts,
         mut sites: Vec<ProjectedSite>,
-        kinds: &[RelationKind],
+        kinds: &[ReferenceKind],
     ) -> Self {
         let mut roles = BTreeMap::<_, Counts>::new();
         let mut provenance = BTreeMap::<&str, (usize, Counts)>::new();
         let mut types = Counts::default();
         let mut constants = Counts::default();
+        let mut recorded_kinds = BTreeMap::new();
         for site in &sites {
             let row = &snapshot.relations[site.row];
+            let target = row.to as usize;
+            let category = kinds[target];
             let count = Counts {
                 recorded: 1,
                 production: usize::from(!site.test),
             };
-            match kinds[row.to as usize] {
-                RelationKind::Type => add(&mut types, count),
-                RelationKind::Constant => add(&mut constants, count),
-                _ => {}
+            match category {
+                ReferenceKind::Type => add(&mut types, count),
+                ReferenceKind::Constant => add(&mut constants, count),
+                ReferenceKind::Other => {}
+            }
+            if let Some(kind) = snapshot.tables.entities[target].kind.as_deref() {
+                recorded_kinds.entry((category, kind)).or_insert(target);
             }
             let (_, by_source) = provenance
                 .entry(&row.src)
@@ -81,6 +88,10 @@ impl FileEdge {
             provenance: provenance.into_values().collect(),
             types,
             constants,
+            recorded_kinds: recorded_kinds
+                .into_iter()
+                .map(|((category, _), target)| (category, target))
+                .collect(),
         }
     }
 }
@@ -127,7 +138,7 @@ impl FileProjection {
         evidence: &SnapshotEvidence<'_>,
         basis: SiteBasis,
         target_files: &[Option<NodeId>],
-        kinds: &[RelationKind],
+        kinds: &[ReferenceKind],
     ) -> Self {
         let file_id = |path: &str| snapshot.file_index(path).map(|index| tree.files[index]);
         // Reserve vertices for counted references with unavailable or external target files.

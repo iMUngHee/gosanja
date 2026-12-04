@@ -38,9 +38,10 @@ try {
   const edge = structure.view.edges.find((row) => !row.incoming && !row.outgoing);
   assert(edge);
   assert.equal(structure.view.call_facts.status, "absent");
-  assert(!edge.kind_counts.some(({ kind }) => kind === "call"));
+  assert.equal(structure.view.call_facts.observed_call_rows, false);
+  assert.deepEqual(edge.independent_facts.calls, { shown: 0, hidden: 0 });
   assert.equal(
-    edge.kind_counts.reduce((sum, row) => sum + row.counts.shown, 0),
+    edge.reference_kinds.reduce((sum, row) => sum + row.counts.shown, 0),
     edge.counts.shown,
   );
   const sites = session.structure({
@@ -95,6 +96,7 @@ try {
   const root = { ...scope, scope: { kind: "directory", path: "" } };
   const ts = session.structure({ ...root, action: { kind: "view" } }).view;
   assert.equal(ts.call_facts.status, "partial");
+  assert.equal(ts.call_facts.observed_call_rows, true);
   assert.deepEqual(ts.call_facts.layers, [
     { scope: ".", layer: "syntax", state: "present" },
     { scope: ".", layer: "calls", state: "absent" },
@@ -103,13 +105,14 @@ try {
   const packages = ts.nodes.find(({ node }) => node.path === "packages").node.id;
   const direction = ts.edges.find(({ from, to }) => from === src && to === packages);
   assert.deepEqual(direction.counts, { shown: 11, hidden: 0 });
-  assert.deepEqual(direction.kind_counts, [
-    { kind: "call", counts: { shown: 2, hidden: 0 } },
+  assert.deepEqual(direction.independent_facts.calls, { shown: 2, hidden: 0 });
+  assert.deepEqual(direction.reference_kinds.map(({ kind, counts }) => ({ kind, counts })), [
     { kind: "type", counts: { shown: 1, hidden: 0 } },
     { kind: "constant", counts: { shown: 0, hidden: 0 } },
     { kind: "other", counts: { shown: 10, hidden: 0 } },
   ]);
-  assert.deepEqual(ts.unmapped_relation_directions.directions, { shown: 0, hidden: 0 });
+  assert.deepEqual(direction.reference_kinds[0].recorded_kinds, ["typescript:class"]);
+  assert.deepEqual(ts.unmapped_relation_directions.without_references.directions, { shown: 0, hidden: 0 });
   const outside = session.structure({
     ...root, action: { kind: "external-relations", offset: 0 },
   });

@@ -32,8 +32,9 @@ pub use neighbors::{
     NeighborEvidencePage,
 };
 pub use relation_kinds::{
-    CallFacts, CallFactsStatus, ExternalRelation, ExternalRelationsPage, RelationFactCounts,
-    RelationKind, RelationKindCount, UnmappedRelationDirections, UnplacedRelationFacts,
+    CallFacts, CallFactsStatus, ExternalRelation, ExternalRelationsPage, ReferenceKind,
+    ReferenceKindCount, RelationDirectionCounts, RelationFactCounts, UnmappedRelationDirections,
+    UnplacedRelationFacts,
 };
 pub use suggestions::{GroupingAnchor, GroupingSuggestion, GroupingSuggestionPage};
 pub use view::{
@@ -130,6 +131,7 @@ pub enum StructureError {
     UnknownScope,
     UnknownEdge,
     InvalidLimit,
+    InvalidReferenceKindCounts,
 }
 
 impl fmt::Display for StructureError {
@@ -141,6 +143,7 @@ impl fmt::Display for StructureError {
             Self::UnknownScope => "scope is not a directory or group in this structure model",
             Self::UnknownEdge => "edge is not recorded in this structure view",
             Self::InvalidLimit => "limit must be between 1 and 200",
+            Self::InvalidReferenceKindCounts => "reference kind counts exceed the edge total",
         })
     }
 }

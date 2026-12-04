@@ -5,9 +5,10 @@ use gosanja_schema::position::Site;
 use gosanja_viewer_model::structure::{
     CallFacts, CallFactsStatus, DefinitionLocation, DefinitionNeighbor, Endpoint, ExternalRelation,
     GroupingAnchor, GroupingSuggestion, ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind,
-    OwnedStructure, RelationFactCounts, RelationKind, RelationKindCount, Scope, ScopeDependency,
-    SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
-    TestView, Totals, UnplacedRelationFacts, View,
+    OwnedStructure, ReferenceKind, ReferenceKindCount, RelationDirectionCounts, RelationFactCounts,
+    Scope, ScopeDependency, SelectionCount, SiteBasis, StructureError, StructureModel,
+    StructureOptions, StructureQuery, TestView, Totals, UnmappedRelationDirections,
+    UnplacedRelationFacts, View,
 };
 use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
@@ -123,6 +124,7 @@ pub struct StructureMapView {
     pub unmapped_relation_directions: StructureUnmappedRelationDirections,
     pub external_relation_facts: StructureRelationFactCounts,
     pub unplaced_relation_facts: StructureUnplacedRelationFacts,
+    pub internal_relation_facts: StructureRelationFactCounts,
     pub missing_groups: Vec<String>,
     pub scope_unavailable: bool,
 }
@@ -175,37 +177,42 @@ pub struct StructureEdge {
     pub incoming: bool,
     pub outgoing: bool,
     pub counts: StructureCount,
-    pub kind_counts: Vec<StructureKindCount>,
+    /// This breakdown partitions `counts` and counts reference sites.
+    pub reference_kinds: Vec<StructureReferenceKindCount>,
+    /// Counts recorded rows independently from reference sites.
+    pub independent_facts: StructureRelationFactCounts,
 }
 
 #[derive(Debug, Serialize, Tsify)]
 #[serde(rename_all = "kebab-case")]
-pub enum StructureRelationKind {
-    Call,
-    Implements,
+pub enum StructureReferenceKind {
     Type,
     Constant,
     Other,
 }
 
 #[derive(Debug, Serialize, Tsify)]
-pub struct StructureKindCount {
-    pub kind: StructureRelationKind,
+pub struct StructureReferenceKindCount {
+    pub kind: StructureReferenceKind,
     pub counts: StructureCount,
+    pub recorded_kinds: Vec<String>,
 }
 
-impl From<RelationKindCount> for StructureKindCount {
-    fn from(value: RelationKindCount) -> Self {
+impl From<&ReferenceKindCount<'_>> for StructureReferenceKindCount {
+    fn from(value: &ReferenceKindCount<'_>) -> Self {
         let kind = match value.kind {
-            RelationKind::Call => StructureRelationKind::Call,
-            RelationKind::Implements => StructureRelationKind::Implements,
-            RelationKind::Type => StructureRelationKind::Type,
-            RelationKind::Constant => StructureRelationKind::Constant,
-            RelationKind::Other => StructureRelationKind::Other,
+            ReferenceKind::Type => StructureReferenceKind::Type,
+            ReferenceKind::Constant => StructureReferenceKind::Constant,
+            ReferenceKind::Other => StructureReferenceKind::Other,
         };
         Self {
             kind,
             counts: value.counts.into(),
+            recorded_kinds: value
+                .recorded_kinds
+                .iter()
+                .map(|&name| name.into())
+                .collect(),
         }
     }
 }
@@ -230,6 +237,7 @@ pub struct StructureCallFacts {
     pub status: StructureCallFactsStatus,
     pub layers: Vec<StructureCallLayer>,
     pub limitations: usize,
+    pub observed_call_rows: bool,
 }
 
 impl From<&CallFacts<'_>> for StructureCallFacts {
@@ -252,6 +260,7 @@ impl From<&CallFacts<'_>> for StructureCallFacts {
             status,
             layers,
             limitations: facts.limitations,
+            observed_call_rows: facts.observed_call_rows,
         }
     }
 }
@@ -273,9 +282,34 @@ impl From<RelationFactCounts> for StructureRelationFactCounts {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct StructureUnmappedRelationDirections {
+    pub without_references: StructureRelationDirectionCounts,
+    pub reference_edge_hidden: StructureRelationDirectionCounts,
+}
+
+impl From<UnmappedRelationDirections> for StructureUnmappedRelationDirections {
+    fn from(value: UnmappedRelationDirections) -> Self {
+        Self {
+            without_references: value.without_references.into(),
+            reference_edge_hidden: value.reference_edge_hidden.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureRelationDirectionCounts {
     pub directions: StructureCount,
     pub calls: StructureCount,
     pub implements: StructureCount,
+}
+
+impl From<RelationDirectionCounts> for StructureRelationDirectionCounts {
+    fn from(value: RelationDirectionCounts) -> Self {
+        Self {
+            directions: value.directions.into(),
+            calls: value.facts.calls.into(),
+            implements: value.facts.implements.into(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -500,12 +534,8 @@ fn map_view(
                 incoming,
                 outgoing,
                 counts: edge.references.into(),
-                kind_counts: edge
-                    .relation_kind_counts()
-                    .iter()
-                    .copied()
-                    .map(Into::into)
-                    .collect(),
+                reference_kinds: edge.reference_kinds().iter().map(Into::into).collect(),
+                independent_facts: edge.independent_facts.into(),
             }
         })
         .collect();
@@ -534,13 +564,10 @@ fn map_view(
         external: view.coverage.scope_external.into(),
         unassigned: view.coverage.scope_unassigned.into(),
         call_facts: (&view.call_facts).into(),
-        unmapped_relation_directions: StructureUnmappedRelationDirections {
-            directions: view.unmapped_relation_directions.directions.into(),
-            calls: view.unmapped_relation_directions.facts.calls.into(),
-            implements: view.unmapped_relation_directions.facts.implements.into(),
-        },
+        unmapped_relation_directions: view.unmapped_relation_directions.into(),
         external_relation_facts: view.external_relation_facts.into(),
         unplaced_relation_facts: view.unplaced_relation_facts.into(),
+        internal_relation_facts: view.internal_relation_facts.into(),
         missing_groups,
         scope_unavailable,
     }
