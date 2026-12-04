@@ -287,6 +287,117 @@ fn edge_equality_distinguishes_sites_with_the_same_counts() {
     assert_ne!(first_edge, second_edge);
 }
 
+#[test]
+fn hidden_sites_do_not_consume_page_offsets_within_or_across_files() {
+    let mut test = entity("test", "app/a.rs", 1);
+    test["test"] = json!("attribute");
+    let snapshot = build_snapshot(
+        ["app/a.rs", "app/b.rs", "core/lib.rs"].map(file).to_vec(),
+        vec![
+            test,
+            entity("a", "app/a.rs", 2),
+            entity("b", "app/b.rs", 0),
+            entity("target", "core/lib.rs", 0),
+        ],
+        vec![],
+        vec![
+            relation("test", "target", json!([["app/a.rs", 1, 0, 1, 1]])),
+            relation(
+                "a",
+                "target",
+                json!([["app/a.rs", 2, 0, 2, 1], ["app/a.rs", 3, 0, 3, 1]]),
+            ),
+            relation(
+                "b",
+                "target",
+                json!([["app/b.rs", 0, 0, 0, 1], ["app/b.rs", 1, 0, 1, 1]]),
+            ),
+        ],
+        "present",
+        false,
+    );
+    let graph = snapshot
+        .structure(&StructureOptions {
+            sites: SiteBasis::All,
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    let view = graph
+        .view(StructureQuery {
+            scope: Scope::Root,
+            tests: TestView::HideTests,
+        })
+        .unwrap();
+    let [edge] = view.edges() else {
+        panic!("expected one aggregated edge")
+    };
+    assert_eq!(
+        edge.references,
+        SelectionCount {
+            shown: 4,
+            hidden: 1,
+        }
+    );
+    for (offset, file, line, next_offset) in [
+        (0, "app/a.rs", 2, Some(1)),
+        (1, "app/a.rs", 3, Some(2)),
+        (3, "app/b.rs", 1, None),
+    ] {
+        let page = view
+            .edge_reference_sites(edge.id, PageRequest { offset, limit: 1 })
+            .unwrap();
+        let [item] = page.items.as_slice() else {
+            panic!("expected one site at offset {offset}")
+        };
+        assert_eq!(item.site.site.file(), file);
+        assert_eq!(item.site.site.range().start().0, line);
+        assert_eq!(page.next_offset, next_offset);
+    }
+}
+
+#[test]
+fn tied_sites_without_target_definitions_sort_by_exact_target() {
+    let snapshot = build_snapshot(
+        ["app/a.rs", "core/a.rs", "core/z.rs"].map(file).to_vec(),
+        vec![
+            entity("caller", "app/a.rs", 0),
+            json!({"key":"a_target","name":"a_target","src":"scip:fixture",
+                "decls":[{"file":"core/z.rs","name":[0,0,0,1]},
+                    {"file":"core/z.rs","name":[1,0,1,1]}]}),
+            json!({"key":"z_target","name":"z_target","src":"scip:fixture",
+                "decls":[{"file":"core/a.rs","name":[0,0,0,1]},
+                    {"file":"core/a.rs","name":[1,0,1,1]}]}),
+        ],
+        vec![],
+        vec![
+            relation("caller", "a_target", json!([["app/a.rs", 1, 0, 1, 1]])),
+            relation("caller", "z_target", json!([["app/a.rs", 1, 0, 1, 1]])),
+        ],
+        "present",
+        false,
+    );
+    let graph = snapshot
+        .structure(&StructureOptions {
+            sites: SiteBasis::All,
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    let view = graph.view(StructureQuery::default()).unwrap();
+    let [edge] = view.edges() else {
+        panic!("expected one aggregated edge")
+    };
+    for (offset, target) in ["a_target", "z_target"].into_iter().enumerate() {
+        let page = view
+            .edge_reference_sites(edge.id, PageRequest { offset, limit: 1 })
+            .unwrap();
+        let [item] = page.items.as_slice() else {
+            panic!("expected one site at offset {offset}")
+        };
+        assert_eq!(item.to, target);
+        assert_eq!(item.site.target, None);
+    }
+}
+
 fn reference_fixture(reversed: bool) -> SnapshotModel {
     let mut probe = file("app/probe.rs");
     probe["test"] = json!("file");
