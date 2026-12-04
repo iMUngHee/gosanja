@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
 use std::ptr;
 
-use gosanja_schema::{position::Site, snapshot::Rel};
+use gosanja_schema::{
+    position::Site,
+    snapshot::{RefRole, Rel},
+};
 use gosanja_structure_graph::{Counts, Reference, SiteBasis, project};
 
 use crate::SnapshotModel;
-use crate::index::Relation;
 use crate::snapshot_evidence::{SnapshotEvidence, placement_files};
 
 use super::tree::Tree;
-use super::{DefinitionLocation, NodeId, ReferenceSite};
+use super::{DefinitionLocation, EdgeReferenceSite, NodeId, ReferenceSite};
 
 #[derive(Debug)]
 pub(super) struct FileProjection {
@@ -23,6 +25,52 @@ pub(super) struct FileEdge {
     pub to: NodeId,
     pub counts: Counts,
     pub sites: Vec<ProjectedSite>,
+    pub roles: Vec<(Option<RefRole>, Counts)>,
+    pub provenance: Vec<(usize, Counts)>,
+}
+
+impl FileEdge {
+    fn new(
+        snapshot: &SnapshotModel,
+        from: NodeId,
+        to: NodeId,
+        counts: Counts,
+        mut sites: Vec<ProjectedSite>,
+    ) -> Self {
+        let mut roles = BTreeMap::<_, Counts>::new();
+        let mut provenance = BTreeMap::<&str, (usize, Counts)>::new();
+        for site in &sites {
+            let row = &snapshot.relations[site.row];
+            let count = Counts {
+                recorded: 1,
+                production: usize::from(!site.test),
+            };
+            let (_, by_source) = provenance
+                .entry(&row.src)
+                .or_insert((site.row, Counts::default()));
+            add(by_source, count);
+            let recorded_roles = row.roles.as_deref().unwrap_or_default();
+            if recorded_roles.is_empty() {
+                add(roles.entry(None).or_default(), count);
+            }
+            for (index, &role) in recorded_roles.iter().enumerate() {
+                if !recorded_roles[..index].contains(&role) {
+                    add(roles.entry(Some(role)).or_default(), count);
+                }
+            }
+        }
+        sites.sort_unstable_by(|left, right| {
+            left.reference(snapshot).cmp(&right.reference(snapshot))
+        });
+        Self {
+            from,
+            to,
+            counts,
+            sites,
+            roles: roles.into_iter().collect(),
+            provenance: provenance.into_values().collect(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -33,13 +81,12 @@ pub(super) struct ProjectedSite {
 }
 
 impl ProjectedSite {
-    pub fn evidence<'a>(&self, snapshot: &'a SnapshotModel) -> (&'a Relation, ReferenceSite<'a>) {
+    pub fn reference<'a>(&self, snapshot: &'a SnapshotModel) -> EdgeReferenceSite<'a> {
         let row = &snapshot.relations[self.row];
         // The index was captured while iterating this relation's recorded sites.
         let site = &row.sites.as_deref().unwrap_or_default()[self.index];
-        (
-            row,
-            ReferenceSite {
+        EdgeReferenceSite {
+            site: ReferenceSite {
                 site,
                 target: snapshot.tables.entities[row.to as usize]
                     .def
@@ -47,7 +94,11 @@ impl ProjectedSite {
                     .map(DefinitionLocation::from),
                 test: self.test,
             },
-        )
+            from: snapshot.node_key(row.from),
+            to: snapshot.node_key(row.to),
+            roles: row.roles.as_deref(),
+            provenance: &row.src,
+        }
     }
 }
 
@@ -122,6 +173,8 @@ impl FileProjection {
             )
         });
 
+        // Tree assigns file IDs in path order. The projected pair map uses those IDs,
+        // so each scope can append runs in the same source order as Site::cmp.
         let mut edges = Vec::new();
         for ((from, to), edge) in projected.edges {
             if to == external {
@@ -142,12 +195,13 @@ impl FileProjection {
                         }
                     })
                     .collect();
-                edges.push(FileEdge {
-                    from: NodeId(from),
-                    to: NodeId(to),
-                    counts: edge.counts,
+                edges.push(FileEdge::new(
+                    snapshot,
+                    NodeId(from),
+                    NodeId(to),
+                    edge.counts,
                     sites,
-                });
+                ));
             }
         }
         for index in (1..limits.len()).rev() {

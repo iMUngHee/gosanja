@@ -153,6 +153,108 @@ fn child(view: &View<'_>, path: &str) -> NodeId {
         .id
 }
 
+#[test]
+fn edge_pages_merge_target_files_and_skip_source_files_in_recorded_order() {
+    let mut test_file = file("app/m.rs");
+    test_file["test"] = json!("file");
+    let files = vec![
+        file("app/a.rs"),
+        test_file,
+        file("app/z.rs"),
+        file("core/a.rs"),
+        file("core/b.rs"),
+    ];
+    let entities = vec![
+        entity("source_a", "app/a.rs", 0),
+        entity("source_m", "app/m.rs", 0),
+        entity("source_z", "app/z.rs", 0),
+        entity("target_a", "core/a.rs", 0),
+        entity("target_b", "core/b.rs", 0),
+    ];
+    let relations = vec![
+        relation(
+            "source_a",
+            "target_a",
+            json!([["app/a.rs", 3, 0, 3, 1], ["app/a.rs", 5, 0, 5, 1]]),
+        ),
+        relation(
+            "source_a",
+            "target_b",
+            json!([["app/a.rs", 1, 0, 1, 1], ["app/a.rs", 3, 0, 3, 1]]),
+        ),
+        relation("source_m", "target_a", json!([["app/m.rs", 0, 0, 0, 1]])),
+        relation("source_z", "target_b", json!([["app/z.rs", 0, 0, 0, 1]])),
+    ];
+    let snapshot = build_snapshot(files, entities, vec![], relations, "present", true);
+    let graph = snapshot
+        .structure(&StructureOptions {
+            sites: SiteBasis::All,
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    for (tests, last) in [
+        (TestView::Include, "source_m"),
+        (TestView::HideTests, "source_z"),
+    ] {
+        let view = graph
+            .view(StructureQuery {
+                scope: Scope::Root,
+                tests,
+            })
+            .unwrap();
+        let [edge] = view.edges() else {
+            panic!("expected one aggregated edge")
+        };
+        let page = view
+            .edge_reference_sites(
+                edge.id,
+                PageRequest {
+                    offset: 2,
+                    limit: 3,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| (item.from, item.to, item.site.site.range().start().0))
+                .collect::<Vec<_>>(),
+            [
+                ("source_a", "target_b", 3),
+                ("source_a", "target_a", 5),
+                (
+                    last,
+                    if tests == TestView::Include {
+                        "target_a"
+                    } else {
+                        "target_b"
+                    },
+                    0
+                )
+            ],
+        );
+        let tail = view
+            .edge_reference_sites(
+                edge.id,
+                PageRequest {
+                    offset: 5,
+                    limit: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            tail.items.first().map(|item| item.from),
+            (tests == TestView::Include).then_some("source_z")
+        );
+        assert_eq!(tail.next_offset, None);
+        let all = view
+            .edge_reference_sites(edge.id, PageRequest::default())
+            .unwrap();
+        assert_eq!(edge.clone(), *edge);
+        assert!(format!("{edge:?}").contains(&format!("sites: {:?}, roles:", all.items)));
+    }
+}
+
 fn reference_fixture(reversed: bool) -> SnapshotModel {
     let mut probe = file("app/probe.rs");
     probe["test"] = json!("file");

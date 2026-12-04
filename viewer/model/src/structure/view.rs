@@ -1,12 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use gosanja_schema::snapshot::{Layer, RefRole};
 use gosanja_structure_graph::{Counts, LayoutEdge, NodeOrder, order};
 
 use crate::coverage::CoverageSlice;
 use crate::query::page_window;
-use crate::{Coverage, CoverageStatus, PageRequest};
+use crate::{Coverage, CoverageStatus, PageRequest, SnapshotModel};
 
+use super::pagination::EdgeSites;
+use super::projection::FileEdge;
 use super::tree::Tree;
 use super::{
     DefinitionLocation, NodeId, NodeInfo, ReferenceSite, StructureError, StructureModel,
@@ -84,7 +86,7 @@ pub struct Edge<'a> {
     pub from: Endpoint,
     pub to: Endpoint,
     pub references: SelectionCount,
-    sites: Vec<EdgeReferenceSite<'a>>,
+    sites: EdgeSites<'a>,
     roles: Vec<RoleCount>,
     provenance: Vec<ProvenanceCount<'a>>,
 }
@@ -219,7 +221,7 @@ impl<'a> View<'a> {
     ) -> Result<EdgeReferencePage<'a>, StructureError> {
         let (sites, counts, next_offset) = self.reference_site_page(edge, request)?;
         Ok(EdgeReferencePage {
-            items: sites.to_vec(),
+            items: sites,
             counts,
             next_offset,
         })
@@ -229,11 +231,11 @@ impl<'a> View<'a> {
         &self,
         edge: usize,
         request: PageRequest,
-    ) -> Result<(&[EdgeReferenceSite<'a>], SelectionCount, Option<usize>), StructureError> {
+    ) -> Result<(Vec<EdgeReferenceSite<'a>>, SelectionCount, Option<usize>), StructureError> {
         let edge = self.edges.get(edge).ok_or(StructureError::UnknownEdge)?;
-        let (range, next_offset) =
-            page_window(edge.sites.len(), request).map_err(|_| StructureError::InvalidLimit)?;
-        Ok((&edge.sites[range], edge.references, next_offset))
+        let (range, next_offset) = page_window(edge.references.shown, request)
+            .map_err(|_| StructureError::InvalidLimit)?;
+        Ok((edge.sites.window(range), edge.references, next_offset))
     }
 }
 
@@ -247,7 +249,7 @@ struct ScopeProjection<'a> {
 #[derive(Default)]
 struct Aggregate<'a> {
     counts: SelectionCount,
-    sites: Vec<EdgeReferenceSite<'a>>,
+    runs: Vec<&'a FileEdge>,
     roles: BTreeMap<Option<RefRole>, SelectionCount>,
     provenance: BTreeMap<&'a str, SelectionCount>,
 }
@@ -291,7 +293,7 @@ impl StructureModel<'_> {
             scope_unassigned: SelectionCount::from_counts(local.unassigned, query.tests),
             scope_external: SelectionCount::from_counts(local.external, query.tests),
         };
-        Ok(projection.finish(&self.data.tree, scope, query, coverage))
+        Ok(projection.finish(self.snapshot, &self.data.tree, scope, query, coverage))
     }
 
     /// Lists outside definitions by outgoing reference count, then by their exact keys.
@@ -407,42 +409,29 @@ impl<'a> ScopeProjection<'a> {
             }
             let aggregate = self.edges.entry((from, to)).or_default();
             aggregate.counts.add(count);
-            for site in &edge.sites {
-                let (relation, evidence) = site.evidence(model.snapshot);
-                let roles = relation.roles.as_deref();
-                let provenance = relation.src.as_str();
-                let shown = usize::from(tests.accepts(site.test));
-                let count = SelectionCount {
-                    shown,
-                    hidden: 1 - shown,
-                };
+            if count.shown != 0 {
+                aggregate.runs.push(edge);
+            }
+            for &(role, count) in &edge.roles {
+                aggregate
+                    .roles
+                    .entry(role)
+                    .or_default()
+                    .add(SelectionCount::from_counts(count, tests));
+            }
+            for &(row, count) in &edge.provenance {
                 aggregate
                     .provenance
-                    .entry(provenance)
+                    .entry(&model.snapshot.relations[row].src)
                     .or_default()
-                    .add(count);
-                let recorded_roles = roles.unwrap_or_default();
-                if recorded_roles.is_empty() {
-                    aggregate.roles.entry(None).or_default().add(count);
-                }
-                for role in recorded_roles.iter().copied().collect::<BTreeSet<_>>() {
-                    aggregate.roles.entry(Some(role)).or_default().add(count);
-                }
-                if shown != 0 {
-                    aggregate.sites.push(EdgeReferenceSite {
-                        site: evidence,
-                        from: model.snapshot.node_key(relation.from),
-                        to: model.snapshot.node_key(relation.to),
-                        roles,
-                        provenance,
-                    });
-                }
+                    .add(SelectionCount::from_counts(count, tests));
             }
         }
     }
 
     fn finish(
         self,
+        snapshot: &'a SnapshotModel,
         tree: &'a Tree,
         scope: NodeId,
         query: StructureQuery,
@@ -464,7 +453,7 @@ impl<'a> ScopeProjection<'a> {
 
         let mut layout_edges = Vec::new();
         let mut edges = Vec::new();
-        for ((from, to), mut aggregate) in self.edges {
+        for ((from, to), aggregate) in self.edges {
             if aggregate.counts.shown == 0 {
                 continue;
             }
@@ -478,13 +467,16 @@ impl<'a> ScopeProjection<'a> {
                     weight: Some(u32::try_from(aggregate.counts.shown).unwrap_or(u32::MAX)),
                 });
             }
-            aggregate.sites.sort_unstable();
             edges.push(Edge {
                 id: edges.len(),
                 from,
                 to,
                 references: aggregate.counts,
-                sites: aggregate.sites,
+                sites: EdgeSites {
+                    snapshot,
+                    tests: query.tests,
+                    runs: aggregate.runs,
+                },
                 roles: aggregate
                     .roles
                     .into_iter()

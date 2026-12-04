@@ -1,6 +1,7 @@
 //! Scoped directory, group and file graphs for one loaded snapshot.
 
 mod neighbors;
+mod pagination;
 mod projection;
 mod suggestions;
 mod tree;
