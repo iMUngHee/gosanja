@@ -147,3 +147,34 @@ fn coordinate_key(value: f64) -> u64 {
         bits ^ (1 << 63)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Connection, EdgeInput};
+
+    #[test]
+    fn overlapping_segments_on_the_same_axis_get_distinct_tracks() {
+        let connection = |id, start, end| Connection {
+            edge: EdgeInput {
+                id,
+                source: id * 2,
+                target: id * 2 + 1,
+                label: String::new(),
+            },
+            points: vec![[10.0, start], [10.0, end]],
+            label_at: [0.0; 2],
+        };
+        let mut scene = Scene {
+            cards: Vec::new(),
+            connections: vec![connection(0, 0.0, 12.0), connection(1, 8.0, 20.0)],
+            indices: std::collections::BTreeMap::new(),
+            uses_fixed_order: true,
+        };
+
+        expand(&mut scene);
+
+        assert_eq!(scene.connections[0].points, [[10.0, 0.0], [10.0, 12.0]]);
+        assert_eq!(scene.connections[1].points, [[14.0, 8.0], [14.0, 20.0]]);
+    }
+}
