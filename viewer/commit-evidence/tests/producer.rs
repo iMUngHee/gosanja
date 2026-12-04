@@ -468,6 +468,67 @@ fn different_hunk_grouping_cannot_prove_an_edit() {
 }
 
 #[test]
+fn indented_myers_can_disagree_on_the_corresponding_line() {
+    let f = Fixture::new();
+    let before =
+        "    y();\n\t}\n}\n#[test]\n}\n        z\n// c\n#[test]\nfn b() {\n// c\n        z\n\n";
+    let after = "    y();\n\t}\n}\n        z\n        z\n// c\n#[test]\nfn b() {\n// c\n        z\n\n\t}\n    y();\n// c\n\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before shifting a repeated group");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Edit a repeated group");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[6, 5], [3, 3]],
+        [
+            &[],
+            &[reference(
+                "added",
+                &json!([[PATH, 2, 0, 2, 1], [PATH, 3, 8, 3, 9]]),
+            )],
+        ],
+        &[],
+    );
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let attachment: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let items = attachment["reference_sites"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{items:?}");
+    for site in items {
+        assert_eq!(site["reason"], "line_mapping_ambiguous", "{site}");
+        assert_eq!(site["commits"], json!([]));
+    }
+}
+
+#[test]
+fn a_new_definition_needs_stable_edit_group_counts() {
+    let f = Fixture::new();
+    let before = "}\n        zz();\n#[test]\n        z\n";
+    let after = "#[test]\nfn b() {\n#[test]\n        z\n// comment\n        z\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before changing a repeated group");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Add a definition next to a disputed removal");
+    reference_comparison(&f, [before, after], [[1, 1], [1, 1]], [&[], &[]], &[]);
+    let (_, attachment) = f.run_between(&old, &new);
+    let definition = entry(&attachment, "new", "route");
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
+}
+
+#[test]
 fn repeated_attribute_at_an_insertion_boundary_has_no_commit() {
     let f = Fixture::new();
     let before = SINGLE_TEST;
@@ -582,6 +643,25 @@ fn renamed_attribute_does_not_hide_an_ambiguous_intermediate_mapping() {
         "{definition}"
     );
     assert_eq!(definition["commits"], json!([]));
+}
+
+#[test]
+fn old_definition_cannot_cross_an_ambiguous_intermediate_commit() {
+    let f = Fixture::new();
+    let before = "// comment\nfn b() {\n// comment\n    y();\n";
+    let middle = "    if q {\n// comment\n    y();\n    y();\n";
+    let after = "    if q {\n        zz();\n    y();\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before replacing one comment");
+    fs::write(f.repo.join(PATH), middle).unwrap();
+    commit(&f.repo, "Replace one of two identical comments");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Replace the other comment");
+    reference_comparison(&f, [before, after], [[0, 0], [0, 0]], [&[], &[]], &[]);
+    let (_, attachment) = f.run_between(&old, &new);
+    let row = entry(&attachment, "old", "retired");
+    assert_eq!(row["reason"], "line_mapping_ambiguous", "{row}");
+    assert_eq!(row["commits"], json!([]));
 }
 
 #[test]
@@ -871,6 +951,12 @@ dir=${0%/*}
 real="$dir/real/git"
 for arg do
     case "$arg" in
+        blame) if [ -f "$dir/blame" ]; then
+                   IFS= read -r extent < "$dir/blame-range"
+                   for blame_arg do
+                       if [ "$blame_arg" = "$extent" ]; then exec cat "$dir/blame"; fi
+                   done
+               fi ;;
         log) if [ -f "$dir/trace" ]; then
                  if [ -f "$dir/late-trace" ]; then
                      IFS= read -r extent < "$dir/late-trace"
@@ -915,6 +1001,53 @@ exec "$real" "$@"
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn reverse_blame_cannot_claim_an_ambiguous_deletion_at_another_coordinate() {
+    let f = Fixture::new();
+    let end = "fn separate() {}\n#[test] // a test\n";
+    let before = format!("{DOUBLED_TEST}{end}");
+    let after = format!("{SINGLE_TEST}{end}");
+    let anchor = u32::try_from(before.lines().count()).unwrap();
+    fs::write(f.repo.join(PATH), &before).unwrap();
+    let old = commit(&f.repo, "Before deleting one of the identical attributes");
+    fs::write(f.repo.join(PATH), &after).unwrap();
+    let new = commit(&f.repo, "Remove one test");
+    reference_comparison(
+        &f,
+        [&before, &after],
+        [[anchor - 1, 0], [0, 0]],
+        [&[], &[]],
+        &[],
+    );
+    let (_, unmodified) = f.run_between(&old, &new);
+    assert_eq!(
+        entry(&unmodified, "old", "retired")["reason"],
+        "no_line_changes"
+    );
+
+    let shim = GitShim::new(&f);
+    fs::write(
+        shim.directory.join("blame-range"),
+        format!("{anchor},{anchor}\n"),
+    )
+    .unwrap();
+    fs::write(
+        shim.directory.join("blame"),
+        format!(
+            "{old} 6 {anchor} 1\nprevious {new} {PATH}\nfilename {PATH}\n\t#[test] // a test\n"
+        ),
+    )
+    .unwrap();
+    let attachment = shim.run(&f, &old, &new);
+    let definition = entry(&attachment, "old", "retired");
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
 }
 
 #[cfg(unix)]

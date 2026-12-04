@@ -85,12 +85,16 @@ interval, with the full ID as the final tie-breaker. The subject is empty when i
 encoding or size exceeds the supported representation.
 
 Repeated lines can move a hunk boundary or change how adjacent edits are grouped.
-The producer checks same-size shifts of Myers hunks and compares the line
-correspondence with two additional Git alignments, Myers and Histogram with the
-indent heuristic enabled. A difference in whether or where a line maps makes it
-ambiguous. These checks apply to counted edits and to the definition's anchor
-in the Old-to-New patch, including when the range trace reports no edits.
-An affected definition entry reports `line_mapping_ambiguous`.
+The producer checks same-size shifts of the unindented Myers patch. It also
+compares unindented Myers, indented Myers, and indented Histogram from parent
+to child and from child to parent. A difference in whether or where a line maps
+makes it ambiguous. The producer checks the Old-to-New patch and projects the
+definition range through the intervening first-parent patches, including when
+the Git trace reports no edits. A New definition also requires the forward
+alignments to agree on the hunks that contribute its edit counts.
+An affected definition entry reports
+`line_mapping_ambiguous`. The line-level guarantees cover these three configurations.
+Other Git alignments, including Patience, can place lines differently.
 
 File scope is `whole_file` for creation or deletion. It is `broad` for an existing
 file when the full patch's added and removed line count reaches half the combined

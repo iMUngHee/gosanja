@@ -18,6 +18,7 @@ const PATH_CAP: usize = 16_384;
 const ALL_PATH_CAP: usize = 200_000;
 const ENTRY_COMMIT_CAP: usize = 64;
 const CACHE_BYTES: usize = 128 * 1024 * 1024;
+const DEFINITION_PROJECTION_STEPS: usize = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -209,6 +210,8 @@ struct Cache {
     blobs: BTreeMap<String, Rc<[u8]>>,
     patches: BTreeMap<(usize, String), (Rc<Patch>, usize)>,
     endpoints: BTreeMap<String, Rc<Patch>>,
+    definition_paths: BTreeMap<String, Vec<usize>>,
+    unlisted_path_ranks: Vec<usize>,
     subjects: BTreeMap<usize, String>,
     bytes: usize,
     hits: usize,
@@ -237,12 +240,7 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
         )
         .into());
     }
-    let ranks = interval
-        .iter()
-        .flatten()
-        .enumerate()
-        .map(|(i, c)| (c.oid.clone(), i))
-        .collect();
+    let ranks = BTreeMap::from_iter(interval.iter().flatten().map(|c| c.oid.clone()).zip(0..));
     let mut ctx = Context {
         git,
         revisions: &revisions,
@@ -252,7 +250,11 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
         rename_coverage: BTreeSet::new(),
         cache: Cache::default(),
     };
-    let section = ctx.file_facts()?;
+    let anchors = inputs
+        .targets
+        .values()
+        .filter_map(|target| target.as_ref().ok());
+    let section = ctx.file_facts(anchors)?;
     let history = if ctx.interval.is_some() {
         "first-parent-interval"
     } else {
@@ -333,7 +335,7 @@ impl Context<'_> {
         self.interval.is_some()
     }
 
-    fn file_facts(&mut self) -> Result<Section> {
+    fn file_facts<'a>(&mut self, anchors: impl Iterator<Item = &'a Anchor>) -> Result<Section> {
         let mut section = Section {
             coverage: Coverage::Complete,
             reasons: BTreeSet::new(),
@@ -419,7 +421,41 @@ impl Context<'_> {
         } else {
             Coverage::Truncated
         };
+        self.index_definition_paths(&section, anchors);
         Ok(section)
+    }
+
+    fn index_definition_paths<'a>(
+        &mut self,
+        section: &Section,
+        anchors: impl Iterator<Item = &'a Anchor>,
+    ) {
+        for anchor in anchors {
+            self.cache
+                .definition_paths
+                .entry(anchor.path.clone())
+                .or_default();
+        }
+        for (rank, commit) in section.items.iter().enumerate() {
+            if commit.path_coverage != Coverage::Complete {
+                continue;
+            }
+            for change in &commit.paths {
+                for path in [change.old_path.as_deref(), change.new_path.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(ranks) = self.cache.definition_paths.get_mut(path)
+                        && ranks.last() != Some(&rank)
+                    {
+                        ranks.push(rank);
+                    }
+                }
+            }
+        }
+        self.cache.unlisted_path_ranks = (0..self.ranks.len())
+            .filter(|rank| !self.rename_coverage.contains(rank))
+            .collect();
     }
 
     fn subject(&mut self, rank: usize) -> String {
@@ -516,17 +552,22 @@ impl Context<'_> {
     }
 
     fn qualify_patch(&mut self, diff: &Patch, old: &str, new: &str, path: &str) -> TraceResult<()> {
+        use git::PatchAlignment::{IndentedHistogram, IndentedMyers, Myers};
+
         if diff.hunks.is_empty() {
             return Ok(diff.qualify(&[], &[], &[])?);
         }
         let alternates = [
-            git::PatchAlignment::IndentedMyers,
-            git::PatchAlignment::IndentedHistogram,
+            (old, new, IndentedMyers, false),
+            (old, new, IndentedHistogram, false),
+            (new, old, Myers, true),
+            (new, old, IndentedMyers, true),
+            (new, old, IndentedHistogram, true),
         ];
         let mut aligned = Vec::with_capacity(alternates.len());
-        for alignment in alternates {
-            let bytes = self.git.patch(old, new, path, alignment)?;
-            aligned.push(patch::parse(&bytes, path)?);
+        for (parent, child, alignment, reverse) in alternates {
+            let bytes = self.git.patch(parent, child, path, alignment)?;
+            aligned.push(patch::parse(&bytes, path)?.into_alignment(reverse));
         }
         let old = self.blob(old, path)?;
         let new = self.blob(new, path)?;
@@ -623,6 +664,7 @@ impl Context<'_> {
         {
             return Err(Reason::LineMappingAmbiguous);
         }
+        self.qualify_definition_history(Sign::Added, path, first, last)?;
         let records = self.new_records(path, first, last)?;
         self.commits(path, records, Method::LineHistory)
     }
@@ -683,8 +725,48 @@ impl Context<'_> {
         {
             return Err(Reason::LineMappingAmbiguous);
         }
+        self.qualify_definition_history(Sign::Removed, path, first, last)?;
         let records = self.old_records(path, first, last, source)?;
         self.commits(path, records, Method::ReverseBlameDeletion)
+    }
+
+    fn qualify_definition_history(
+        &mut self,
+        sign: Sign,
+        path: &str,
+        first: u32,
+        last: u32,
+    ) -> TraceResult<()> {
+        let mut ranks = self
+            .cache
+            .definition_paths
+            .get(path)
+            .cloned()
+            .unwrap_or_default();
+        ranks.extend_from_slice(&self.cache.unlisted_path_ranks);
+        if !self.cache.unlisted_path_ranks.is_empty() {
+            ranks.sort_unstable();
+        }
+        let mut remaining = DEFINITION_PROJECTION_STEPS;
+        let mut ranges = Vec::from_iter(std::iter::once(first - 1..last));
+        let mut sequence = ranks.into_iter();
+        while let Some(rank) = match sign {
+            Sign::Added => sequence.next(),
+            Sign::Removed => sequence.next_back(),
+        } {
+            let diff = self.full_patch(rank, path)?;
+            if ranges
+                .iter()
+                .any(|range| diff.ambiguous_definition_range(sign, range))
+            {
+                return Err(Reason::LineMappingAmbiguous);
+            }
+            ranges = diff.project_ranges(sign, &ranges, &mut remaining)?;
+            if ranges.is_empty() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn old_records(

@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, ops::Range};
+use std::{cell::OnceCell, collections::BTreeSet, ops::Range};
 
 use crate::git::{Error, Git, SplitByte, lines};
 
@@ -35,17 +35,43 @@ impl Hunk {
         let start = start - u32::from(count != 0);
         start..start + count
     }
+
+    fn coordinates(&self) -> (u32, u32, u32, u32) {
+        let old = self.span(0);
+        let new = self.span(1);
+        (old.start, old.end, new.start, new.end)
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Patch {
     pub hunks: Vec<Hunk>,
-    ambiguity: OnceCell<[Vec<Range<u32>>; 2]>,
+    ambiguity: OnceCell<Ambiguity>,
+    reverse_alignment: bool,
+}
+
+#[derive(Debug, Default)]
+struct Ambiguity {
+    lines: [Vec<Range<u32>>; 2],
+    new_groups: Vec<Range<u32>>,
+    new_gaps: Vec<u32>,
 }
 
 impl Patch {
     pub fn is_qualified(&self) -> bool {
         self.ambiguity.get().is_some()
+    }
+
+    pub fn into_alignment(mut self, reverse: bool) -> Self {
+        self.reverse_alignment = reverse;
+        for hunk in &mut self.hunks {
+            hunk.edits = Vec::new();
+            if reverse {
+                std::mem::swap(&mut hunk.old_start, &mut hunk.new_start);
+                std::mem::swap(&mut hunk.old_count, &mut hunk.new_count);
+            }
+        }
+        self
     }
 
     pub fn qualify(&self, alternates: &[Self], old: &[u8], new: &[u8]) -> Result<(), Error> {
@@ -99,25 +125,54 @@ impl Patch {
             }
             ranges.sort_unstable_by_key(|range| range.start);
             let mut merged: Vec<Range<u32>> = Vec::new();
-            for range in ranges.drain(..).filter(|range| !range.is_empty()) {
-                if let Some(last) = merged.last_mut().filter(|last| last.end >= range.start) {
-                    last.end = last.end.max(range.end);
-                } else {
-                    merged.push(range);
-                }
+            for range in ranges.drain(..) {
+                append_range(&mut merged, range);
             }
             *ranges = merged;
         }
-        self.ambiguity.get_or_init(|| ranges);
+        // A definition counts removals in any hunk touched by its New range.
+        // Alignments can attach different removals to the same added line.
+        let primary = self
+            .hunks
+            .iter()
+            .map(Hunk::coordinates)
+            .collect::<BTreeSet<_>>();
+        let mut groups = BTreeSet::new();
+        let mut gaps = BTreeSet::new();
+        for alternate in alternates
+            .iter()
+            .filter(|alternate| !alternate.reverse_alignment)
+        {
+            let secondary = alternate.hunks.iter().map(Hunk::coordinates).collect();
+            for &(_, _, start, end) in primary.symmetric_difference(&secondary) {
+                if start == end {
+                    gaps.insert(start);
+                } else {
+                    groups.insert((start, end));
+                }
+            }
+        }
+        let mut new_groups = Vec::new();
+        for (start, end) in groups {
+            append_range(&mut new_groups, start..end);
+        }
+        self.ambiguity.get_or_init(|| Ambiguity {
+            lines: ranges,
+            new_groups,
+            new_gaps: gaps.into_iter().collect(),
+        });
         Ok(())
     }
 
     pub fn ambiguity_bytes(&self) -> usize {
-        self.ambiguity.get().map_or(0, |ranges| {
-            ranges
+        self.ambiguity.get().map_or(0, |ambiguity| {
+            ambiguity
+                .lines
                 .iter()
+                .chain(std::iter::once(&ambiguity.new_groups))
                 .map(|side| side.capacity() * size_of::<Range<u32>>())
-                .sum()
+                .sum::<usize>()
+                + ambiguity.new_gaps.capacity() * size_of::<u32>()
         })
     }
 
@@ -156,11 +211,97 @@ impl Patch {
     }
 
     pub fn ambiguous(&self, sign: Sign, first: u32, last: u32) -> bool {
-        let ranges =
-            &self.ambiguity.get().expect("qualified full patch")[usize::from(sign == Sign::Added)];
-        let start = first - 1;
-        let next = ranges.partition_point(|range| range.end <= start);
-        ranges.get(next).is_some_and(|range| range.start < last)
+        let ambiguity = self.ambiguity.get().expect("qualified full patch");
+        intersects(
+            &ambiguity.lines[usize::from(sign == Sign::Added)],
+            &(first - 1..last),
+        )
+    }
+
+    pub fn ambiguous_definition_range(&self, sign: Sign, range: &Range<u32>) -> bool {
+        if self.ambiguous(sign, range.start + 1, range.end) {
+            return true;
+        }
+        if sign == Sign::Removed {
+            return false;
+        }
+        let ambiguity = self.ambiguity.get().expect("qualified full patch");
+        let next = ambiguity
+            .new_gaps
+            .partition_point(|gap| *gap <= range.start);
+        intersects(&ambiguity.new_groups, range)
+            || ambiguity
+                .new_gaps
+                .get(next)
+                .is_some_and(|gap| *gap < range.end)
+    }
+
+    pub fn project_ranges(
+        &self,
+        sign: Sign,
+        ranges: &[Range<u32>],
+        remaining: &mut usize,
+    ) -> Result<Vec<Range<u32>>, Error> {
+        let side = usize::from(sign == Sign::Added);
+        let mut projected = Vec::new();
+        for range in ranges {
+            *remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+            let first = self
+                .hunks
+                .partition_point(|hunk| hunk.span(side).end <= range.start);
+            let mut offset = if first == 0 {
+                0
+            } else {
+                let hunk = &self.hunks[first - 1];
+                i64::from(hunk.span(1 - side).end) - i64::from(hunk.span(side).end)
+            };
+            let mut cursor = range.start;
+            for hunk in &self.hunks[first..] {
+                let span = hunk.span(side);
+                if span.start >= range.end {
+                    break;
+                }
+                *remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+                if cursor < span.start {
+                    append_range(&mut projected, translate(cursor..span.start, offset)?);
+                }
+                let opposite = hunk.span(1 - side);
+                if sign == Sign::Added {
+                    // A backward range trace follows the whole parent block of a
+                    // touched edit. A forward trace drops lines at their deletion.
+                    append_range(&mut projected, opposite.clone());
+                }
+                cursor = span.end;
+                offset = i64::from(opposite.end) - i64::from(span.end);
+            }
+            if cursor < range.end {
+                append_range(&mut projected, translate(cursor..range.end, offset)?);
+            }
+        }
+        Ok(projected)
+    }
+}
+
+fn intersects(ranges: &[Range<u32>], target: &Range<u32>) -> bool {
+    let next = ranges.partition_point(|range| range.end <= target.start);
+    ranges
+        .get(next)
+        .is_some_and(|range| range.start < target.end)
+}
+
+fn translate(range: Range<u32>, offset: i64) -> Result<Range<u32>, Error> {
+    let start = u32::try_from(i64::from(range.start) + offset).map_err(|_| Error::Malformed)?;
+    let end = u32::try_from(i64::from(range.end) + offset).map_err(|_| Error::Malformed)?;
+    Ok(start..end)
+}
+
+fn append_range(ranges: &mut Vec<Range<u32>>, range: Range<u32>) {
+    if !range.is_empty() {
+        if let Some(last) = ranges.last_mut().filter(|last| last.end >= range.start) {
+            last.end = last.end.max(range.end);
+        } else {
+            ranges.push(range);
+        }
     }
 }
 
