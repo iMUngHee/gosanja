@@ -39,7 +39,9 @@ fn readable_columns_keep_semantic_slots_and_stretch_routes_to_measured_cards() {
     );
     for card in scene.cards() {
         assert!(nodes.contains(&card.node));
-        assert!(card.size[0] >= widths.get(&card.node.id).copied().unwrap_or_default());
+        if let Some(width) = widths.get(&card.node.id) {
+            assert!((card.size[0] - width).abs() < 1e-6);
+        }
     }
     for connection in scene.connections() {
         for (id, point) in [
@@ -58,6 +60,45 @@ fn readable_columns_keep_semantic_slots_and_stretch_routes_to_measured_cards() {
             assert!(point[1] > card.origin[1] && point[1] < card.origin[1] + card.size[1]);
         }
     }
+}
+
+#[test]
+fn readable_layout_disperses_a_crowded_rank_without_changing_its_card_slots() {
+    let nodes: Vec<_> = (0..8)
+        .map(|id| match id {
+            0 => node(id, 0, 0),
+            7 => node(id, 2, 0),
+            _ => node(id, 1, id - 1),
+        })
+        .collect();
+    let edges: Vec<_> = (0..)
+        .zip([
+            (0, 3),
+            (0, 2),
+            (0, 1),
+            (1, 6),
+            (2, 5),
+            (3, 4),
+            (3, 6),
+            (4, 7),
+            (5, 7),
+            (6, 7),
+        ])
+        .map(|(id, (source, target))| edge(id, source, target))
+        .collect();
+    let scene = Scene::layout_readable(nodes.clone(), edges.clone(), &BTreeMap::new()).unwrap();
+    let mut columns: Vec<_> = scene
+        .cards()
+        .iter()
+        .filter(|card| card.node.rank == 1)
+        .map(|card| card.origin[0])
+        .collect();
+    columns.sort_unstable_by(f64::total_cmp);
+    columns.dedup_by(|a, b| a.total_cmp(b).is_eq());
+    assert_eq!(columns.len(), 3);
+    assert_eq!(scene.cards().len(), nodes.len());
+    assert!(scene.cards().iter().all(|card| nodes.contains(&card.node)));
+    assert_eq!(scene.connections().len(), edges.len());
 }
 
 #[test]
