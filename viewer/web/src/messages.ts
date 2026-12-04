@@ -31,8 +31,8 @@ const messages = {
     Compare: "Compare",
   },
   unavailableMenu: {
-    Cycles: "The cycle analysis screen is unavailable in this version.",
-    Rules: "The rule checks screen is unavailable in this version.",
+    Cycles: "This version has no Cycles screen.",
+    Rules: "This version has no Rules screen.",
   },
   panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
   structure: {

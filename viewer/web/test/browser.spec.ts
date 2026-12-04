@@ -107,14 +107,10 @@ test("the compact rail fits and navigates the English snapshot screens", async (
       ).toBeVisible();
       await expect(
         rail.getByRole("button", { name: "Cycles" }),
-      ).toHaveAccessibleDescription(
-        "The cycle analysis screen is unavailable in this version.",
-      );
+      ).toHaveAccessibleDescription("This version has no Cycles screen.");
       await expect(
         rail.getByRole("button", { name: "Rules" }),
-      ).toHaveAccessibleDescription(
-        "The rule checks screen is unavailable in this version.",
-      );
+      ).toHaveAccessibleDescription("This version has no Rules screen.");
     }
     const labelLines = await entry.locator(".nav-label").evaluate((label) => {
       const range = document.createRange();
@@ -157,6 +153,31 @@ test("opening the Overview drawer keeps tile labels and counts on one line", asy
   await expect(
     page.getByRole("region", { name: "Selection details" }),
   ).toHaveCount(0);
+});
+
+test("a Korean Overview drawer keeps the gap note text and path together", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 740, height: 480 });
+  await page.goto("/viewer/?lang=ko");
+  await page
+    .getByLabel("스냅샷 기본 URL", { exact: true })
+    .fill("/snap/ts-flow/");
+  await page.getByRole("button", { name: "URL 열기", exact: true }).click();
+  await page
+    .locator(".dashboard")
+    .getByRole("button", { name: "src", exact: true })
+    .click();
+  const coverage = page.locator(".dashboard-layout .detail-panel .coverage");
+  await coverage.locator("summary").click();
+  const note = coverage.locator("li").filter({ hasText: "src/Badge.svelte" });
+  await expect(note).toHaveText(
+    "skipped-file · src/Badge.svelte · 계층이 처리하지 못한 파일을 보고함",
+  );
+  expect(await note.locator(".source-path > span").allTextContents()).toEqual([
+    "src/",
+    "Badge.svelte",
+  ]);
 });
 
 test("Confidence shows complete open-call titles without horizontal scrolling", async ({
