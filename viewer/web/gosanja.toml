@@ -1,0 +1,58 @@
+format-version = 1
+
+[scope]
+include = ["src/", "vite.config.ts"]
+
+[[module]]
+name = "web-ui"
+paths = [
+  "src/app.tsx",
+  "src/dashboard.tsx",
+  "src/details.tsx",
+  "src/icons.tsx",
+  "src/main.tsx",
+  "src/map-painter.ts",
+  "src/notice.tsx",
+  "src/snapshot.tsx",
+  "src/source-code.tsx",
+  "src/source.tsx",
+  "src/structure-inspector.tsx",
+  "src/structure-map.tsx",
+]
+description = "Renders viewer screens and handles interaction and map painting."
+
+[[module]]
+name = "web-shared"
+paths = [
+  "src/address.ts",
+  "src/display-text.ts",
+  "src/input.ts",
+  "src/locale.ts",
+  "src/messages.ko.ts",
+  "src/messages.ts",
+  "src/source-text.ts",
+  "src/source-syntax.ts",
+]
+description = "Provides address, input, localisation and source text handling."
+
+[[module]]
+name = "web-worker"
+paths = ["src/worker.ts", "src/browser-worker.ts"]
+description = "Loads snapshots and carries messages to and from the browser worker."
+
+[[module]]
+name = "web-build"
+paths = ["vite.config.ts"]
+description = "Configures the Vite build."
+
+[[rule]]
+name = "module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+allowed = [
+  { from = "web-ui", to = "web-shared" },
+  { from = "web-ui", to = "web-worker" },
+  { from = "web-worker", to = "web-shared" },
+]

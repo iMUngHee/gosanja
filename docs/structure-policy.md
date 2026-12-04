@@ -125,3 +125,35 @@ touching any listed group and `outgoing` holds directions from the listed groups
 `test-permitted` and `only-production` limit affected directions to production
 references. An `explain` report restricts the result to directions that touch
 its `touching` groups. Cycle metrics compare the whole rule scope.
+
+## Repository checks
+
+`scripts/self-check.sh` validates and checks a candidate snapshot from each of these
+index roots on every run. Select the listed config when running `structure check` or
+`structure explain` by hand.
+
+| Index root | Declaration | Groups |
+| --- | --- | --- |
+| Repository root | [gosanja.toml](../gosanja.toml) | Cargo packages in the engine and Rust adapter workspace |
+| `viewer/` | [viewer/gosanja.toml](../viewer/gosanja.toml) | Rust viewer crates |
+| `viewer/web/` | [viewer/web/gosanja.toml](../viewer/web/gosanja.toml) | Browser source, worker, shared code and Vite configuration |
+| `adapters/go/` | [adapters/go/gosanja.toml](../adapters/go/gosanja.toml) | Go adapter packages |
+| `adapters/typescript/` | [adapters/typescript/gosanja.toml](../adapters/typescript/gosanja.toml) | TypeScript adapter modules |
+
+In addition to the policy verdict, self-check requires each observed file in scope to
+belong to one group. It compares production files in the working tree with snapshot
+coverage, using Cargo workspace membership for Rust and the application source trees
+for Go and TypeScript. A missing file fails even if excluding it from the declaration
+would give the policy a passing verdict.
+
+The coverage inventory excludes vendored indexers, the separate
+`viewer/map-scene/proof` prototype and generated browser bindings. The Rust snapshots
+can omit test support loaded through `include!` under `crates/*/tests/`. The Go
+snapshot uses the default build tags. The browser's separate tests run with the viewer
+gate. Tests present in a snapshot are checked with the exceptions in its declaration.
+
+Cargo metadata checks the declared path dependencies across the two Rust workspaces,
+including the native-only development dependency from the viewer model to the engine
+core. The browser uses generated APIs from `web-wasm` and `map-wasm`. The viewer
+gate verifies those APIs with the browser type check, bundle and binding smoke tests.
+Each source policy uses the relations recorded by its own compiler.

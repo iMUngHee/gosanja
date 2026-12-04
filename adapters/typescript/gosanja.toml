@@ -1,0 +1,99 @@
+format-version = 1
+
+[scope]
+include = ["src/", "indexer/pin.ts", "test/"]
+
+[[module]]
+name = "runner"
+paths = ["src/cli.ts", "src/main.ts"]
+description = "Runs the command and assembles the indexing layers."
+
+[[module]]
+name = "base"
+paths = ["src/base.ts"]
+description = "Runs the indexer and collects base facts and source inventory."
+
+[[module]]
+name = "build"
+paths = ["src/build.ts"]
+description = "Describes build targets and produces build facts."
+
+[[module]]
+name = "project"
+paths = ["src/project.ts", "src/workspace.ts"]
+description = "Discovers compiler configurations and workspace projects."
+
+[[module]]
+name = "indexer"
+paths = [
+  "src/indexer.ts",
+  "src/index-projects.ts",
+  "src/env.ts",
+  "src/module-observer.ts",
+  "src/vendor.d.ts",
+]
+description = "Manages the pinned indexer, process environment, observation hook and declarations."
+
+[[module]]
+name = "scip-source"
+paths = ["src/scip.ts", "src/source.ts"]
+description = "Reads SCIP streams and source text."
+
+[[module]]
+name = "syntax"
+paths = ["src/syntax/"]
+description = "Collects syntax and JSX render facts."
+
+[[module]]
+name = "contract-paths"
+paths = ["src/contract.ts", "src/paths.ts"]
+description = "Defines adapter result types and path handling."
+
+[[module]]
+name = "pin"
+paths = ["indexer/pin.ts"]
+description = "Verifies the upstream indexer version and patches."
+
+[[module]]
+name = "tests"
+paths = ["test/"]
+description = "Exercises the adapter and provides test support code."
+
+[[rule]]
+name = "module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+test-site-pattern = '^test/'
+allowed = [
+  { from = "runner", to = "base" },
+  { from = "runner", to = "build" },
+  { from = "runner", to = "contract-paths" },
+  { from = "runner", to = "syntax" },
+  { from = "runner", to = "indexer" },
+  { from = "base", to = "contract-paths" },
+  { from = "base", to = "indexer" },
+  { from = "base", to = "project" },
+  { from = "base", to = "scip-source" },
+  { from = "base", to = "syntax" },
+  { from = "build", to = "contract-paths" },
+  { from = "build", to = "project" },
+  { from = "build", to = "scip-source" },
+  { from = "project", to = "contract-paths" },
+  { from = "indexer", to = "project" },
+  { from = "indexer", to = "contract-paths" },
+  { from = "scip-source", to = "contract-paths" },
+  { from = "syntax", to = "contract-paths" },
+  { from = "syntax", to = "scip-source" },
+  { from = "syntax", to = "indexer" },
+  { from = "pin", to = "indexer" },
+  { from = "tests", to = "runner", scope = "test" },
+  { from = "tests", to = "base", scope = "test" },
+  { from = "tests", to = "build", scope = "test" },
+  { from = "tests", to = "project", scope = "test" },
+  { from = "tests", to = "indexer", scope = "test" },
+  { from = "tests", to = "scip-source", scope = "test" },
+  { from = "tests", to = "syntax", scope = "test" },
+  { from = "tests", to = "contract-paths", scope = "test" },
+]

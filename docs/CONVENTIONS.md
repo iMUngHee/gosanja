@@ -194,19 +194,19 @@ scripts/self-check.sh            # against the merge base of HEAD and main
 scripts/self-check.sh <base>     # against any commit
 ```
 
-A change to code is checked with the engine itself, beside the gate. The script builds
-`gosanja` and the Rust adapter from the working tree, indexes the base commit and the working
-tree with the base and syntax layers, and reports four things. Its Rust map follows the
-root Cargo workspace. The separate viewer workspace is exercised by `viewer/check.sh`.
+A change to code is checked with the engine itself, beside the gate. Self-check builds
+the engine and adapters from the working tree and indexes five candidate roots with the
+base and syntax layers. The [structure policy](structure-policy.md#repository-checks)
+lists the roots, declarations and coverage. The report covers the following checks.
 
-- **Function.** Both snapshots validate, no layer failed, and the row counts, the gap counts
-  by kind and a `gosanja diff` of the two are printed. A gap kind that grows without a reason
-  is a defect of the change or a finding about the engine.
-- **Layering.** `gosanja structure check` evaluates the workspace package directions in
-  [gosanja.toml](../gosanja.toml). The package section counts internal relations and references
-  to unresolved targets in declared packages separately. A forbidden direction, a held judgment,
-  or an undeclared scoped package fails the section with a file and line for each finding.
-  For missing source evidence the location identifies the snapshot record.
+- **Function.** Every snapshot validates with the requested layers. A comparison prints
+  row counts, gaps by kind and a `gosanja diff`. A gap kind that grows without a reason is
+  a defect of the change or a finding about the engine.
+- **Layering.** `gosanja structure check` evaluates each candidate against its declaration.
+  The root package section counts internal relations and unresolved targets in declared
+  packages separately. The script also checks production source coverage and Cargo path
+  dependencies crossing the two Rust workspaces. A forbidden direction, held judgment,
+  unowned file, missing production source or undeclared scoped package fails the check.
 - **Coupling.** The pairs of source modules whose references to each other grew, largest
   growth first. Rust groups top-level files and directories under a crate's `src/`, Go
   groups by directory, and TypeScript groups top-level files and directories under
@@ -218,22 +218,20 @@ root Cargo workspace. The separate viewer workspace is exercised by `viewer/chec
   candidates: a use the indexer does not record, inside a `macro_rules!` body or in an
   attribute string, leaves a used item listed. Each line is removed with the code or explained.
 
-The indexer does not always give the same references on two runs of one tree (rust-analyzer on
-this workspace resolves a few references in one run and not in the next), so each side is
-indexed twice and the report says how many rows each pair of runs differs in. A difference of
-that size in the other sections is the indexer's, not the change's; two runs that agree do not
-prove the indexer deterministic.
+The root Cargo workspace always runs a before/after comparison. Go and TypeScript run
+comparisons when their adapter directories changed, ignoring edits to the policy file alone.
+Each side is indexed twice because an indexer can give different references on two runs of
+the same tree. The report gives the number of differing rows so changes of that size can be
+interpreted against the measured variation. A comparison reuses its candidate policy snapshot.
+The TypeScript comparison also lists source reference cycles, including type-only imports,
+and the largest source files and callable bodies.
 
-It exits 1 when a snapshot does not validate, a layer fails, or the package section fails.
-The Go module under `adapters/go` is mapped the same way when the change touched it and `go`
-is on `PATH`. The working tree's embedded indexer maps both inputs. When
-`adapters/typescript` changed, the check uses Node
-22.23.4 or later and npm to install each input's lock on a temporary copy, then applies the
-working tree's pinned TypeScript adapter to both copies. An unavailable Node or npm, a
-missing input lock or pin, or a cache miss during the offline install is reported as a skip.
-The TypeScript report also lists source reference cycles, which can include type-only
-imports, and the largest source files and callable bodies. The check needs `jq` and keeps
-its snapshots and temporary dependency installs outside the working tree.
+Self-check needs `jq` and the toolchains used by the gate, including Go, Node and npm,
+the WASM target and the pinned `wasm-bindgen`. Prime the locks as for the gate. The script
+installs npm dependencies offline, derives the browser bindings from the working tree and
+keeps temporary dependencies and snapshots outside the checkout. A missing candidate
+prerequisite fails the check. An unavailable base adapter or offline base dependency can
+prevent that comparison. The corresponding candidate policy still runs.
 
 `scripts/check.sh` first runs `scripts/analyser-pin.sh check`, which proves that the
 rust-analyzer libraries under `adapters/rust/analyser` are the published crates plus the

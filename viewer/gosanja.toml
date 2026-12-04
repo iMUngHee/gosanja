@@ -1,0 +1,43 @@
+format-version = 1
+
+[scope]
+include = ["model/", "web-wasm/", "map-scene/", "map-wasm/", "commit-evidence/"]
+exclude = ["map-scene/proof/"]
+
+[[module]]
+name = "model"
+paths = ["model/"]
+description = "Loads snapshots and serves source and structure queries."
+
+[[module]]
+name = "web-wasm"
+paths = ["web-wasm/"]
+description = "Exposes viewer model queries and result types to the browser worker."
+
+[[module]]
+name = "map-scene"
+paths = ["map-scene/"]
+description = "Computes map card geometry and routes edges."
+
+[[module]]
+name = "map-wasm"
+paths = ["map-wasm/"]
+description = "Exports the map layout engine through browser bindings."
+
+[[module]]
+name = "commit-evidence"
+paths = ["commit-evidence/"]
+description = "Derives commit evidence for a snapshot comparison from Git history."
+
+[[rule]]
+name = "module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+test-site-pattern = '(^|/)tests/'
+allowed = [
+  { from = "web-wasm", to = "model" },
+  { from = "map-wasm", to = "map-scene" },
+  { from = "commit-evidence", to = "model" },
+]

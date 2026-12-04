@@ -6,6 +6,10 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Apply repository structure policies to the Rust viewer, browser, Go adapter and
+  TypeScript adapter on every self-check. Check production source coverage and path
+  dependencies between the two Cargo workspaces.
+
 ## 0.5.0
 
 When upgrading from 0.4.0, keep using snapshot schema 0.9, diff schema 0.8,

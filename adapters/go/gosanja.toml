@@ -1,0 +1,79 @@
+format-version = 1
+
+[scope]
+include = ["version.go", "cmd/", "internal/"]
+exclude = ["cmd/gosanja-adapter-go/live_test.go"]
+
+[[module]]
+name = "version"
+paths = ["version.go"]
+description = "Provides the adapter version."
+
+[[module]]
+name = "cmd"
+paths = ["cmd/gosanja-adapter-go/"]
+description = "Runs the command and assembles the indexing layers."
+
+[[module]]
+name = "base"
+paths = ["internal/base/"]
+description = "Collects the SCIP index and checks the source inventory."
+
+[[module]]
+name = "build"
+paths = ["internal/build/"]
+description = "Produces Go build facts."
+
+[[module]]
+name = "syntax"
+paths = ["internal/syntax/"]
+description = "Defines the adapter result and layer contract."
+
+[[module]]
+name = "contract"
+paths = ["internal/contract/"]
+description = "Constructs the indexer process environment."
+
+[[module]]
+name = "env"
+paths = ["internal/env/"]
+description = "Validates and normalises analysed paths."
+
+[[module]]
+name = "paths"
+paths = ["internal/paths/"]
+description = "Reads and normalises SCIP data."
+
+[[module]]
+name = "scipindex"
+paths = ["internal/scipindex/"]
+description = "Produces Go syntax facts."
+
+[[rule]]
+name = "module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+test-site-pattern = '_test\.go$'
+allowed = [
+  { from = "cmd", to = "version" },
+  { from = "cmd", to = "base" },
+  { from = "cmd", to = "build" },
+  { from = "cmd", to = "contract" },
+  { from = "cmd", to = "env" },
+  { from = "cmd", to = "paths" },
+  { from = "cmd", to = "syntax" },
+  { from = "base", to = "contract" },
+  { from = "base", to = "env" },
+  { from = "base", to = "paths" },
+  { from = "base", to = "scipindex" },
+  { from = "build", to = "base" },
+  { from = "build", to = "contract" },
+  { from = "build", to = "scipindex" },
+  { from = "syntax", to = "contract" },
+  { from = "syntax", to = "scipindex" },
+  { from = "cmd", to = "scipindex", scope = "test" },
+  { from = "syntax", to = "base", scope = "test" },
+  { from = "syntax", to = "env", scope = "test" },
+]
