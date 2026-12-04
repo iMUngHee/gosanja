@@ -13,7 +13,14 @@ use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: gosanja-commit-evidence --old-snapshot DIR --new-snapshot DIR --diff DIR --repo DIR --old-rev REV --new-rev REV [--reference-sites]";
+const USAGE: &str = "usage: gosanja-commit-evidence --old-snapshot DIR --new-snapshot DIR --diff DIR --repo DIR --old-rev REV --new-rev REV [--reference-sites | --reference-site-counts]";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputMode {
+    Definitions,
+    ReferenceSites,
+    ReferenceSiteCounts,
+}
 
 fn main() -> ExitCode {
     match run() {
@@ -35,22 +42,27 @@ fn run() -> Result<()> {
         "--new-rev",
     ];
     let mut values: [Option<OsString>; 6] = std::array::from_fn(|_| None);
-    let mut reference_sites = false;
+    let mut mode = OutputMode::Definitions;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help"
-            && !reference_sites
+            && mode == OutputMode::Definitions
             && values.iter().all(Option::is_none)
             && args.len() == 0
         {
             println!("{USAGE}");
             return Ok(());
         }
-        if arg == "--reference-sites" {
-            if reference_sites {
+        let reference_mode = match arg.to_str() {
+            Some("--reference-sites") => Some(OutputMode::ReferenceSites),
+            Some("--reference-site-counts") => Some(OutputMode::ReferenceSiteCounts),
+            _ => None,
+        };
+        if let Some(reference_mode) = reference_mode {
+            if mode != OutputMode::Definitions {
                 return Err(USAGE.into());
             }
-            reference_sites = true;
+            mode = reference_mode;
             continue;
         }
         let index = flags.iter().position(|flag| arg == *flag).ok_or(USAGE)?;
@@ -70,12 +82,7 @@ fn run() -> Result<()> {
     else {
         return Err(USAGE.into());
     };
-    let inputs = input::load(
-        Path::new(&old),
-        Path::new(&new),
-        Path::new(&diff),
-        reference_sites,
-    )?;
+    let inputs = input::load(Path::new(&old), Path::new(&new), Path::new(&diff), mode)?;
     let mut git = git::Git::open(Path::new(&repo))?;
     let old = git.revision(&old_rev).map_err(|error| {
         format!(

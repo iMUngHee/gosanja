@@ -1,4 +1,4 @@
-# Commit evidence attachments 1.0 and 1.1
+# Commit evidence attachments 1.0, 1.1 and 1.2
 
 The native producer accepts two snapshots, their structural diff, a Git repository root
 or bare repository, and the two revisions. Revisions may be tags, refs or object IDs.
@@ -11,8 +11,9 @@ repository history with an older version. The producer fixtures and a release
 comparison were verified on Git 2.45.0 and 2.56.0.
 
 The default command emits version 1.0. Pass `--reference-sites` to select
-version 1.1 and include reference-site evidence. Readers can support both
-versions and reuse the existing definition and interval sections.
+version 1.1 and include reference-site evidence, or `--reference-site-counts`
+to select version 1.2 and include the omission index. Select one mode.
+Use 1.1 with Compare until its reader supports 1.2.
 
 ## JSON representation
 
@@ -22,7 +23,7 @@ within JavaScript's exact integer range. The root contains these fields.
 | Field | Value |
 | --- | --- |
 | `format` | `gosanja-commit-evidence` |
-| `version` | `1.0` by default, or `1.1` with `--reference-sites` |
+| `version` | `1.0` by default, `1.1` with `--reference-sites`, or `1.2` with `--reference-site-counts` |
 | `object_format` | `sha1` or `sha256` |
 | `git_version` | The version string reported by the Git executable, such as `2.45.0` |
 | `revisions` | Object with `old` and `new` full lowercase commit IDs, 40 or 64 hexadecimal digits according to `object_format` |
@@ -30,7 +31,7 @@ within JavaScript's exact integer range. The root contains these fields.
 | `bundles` | Object with `old`, `new` and `diff` arrays of `[filename, sha256]` tuples |
 | `interval_commits` | Object with `coverage`, `reasons` and `items` |
 | `entries` | Array of definition evidence entries ordered by side, old first, then canonical `entity_key` in UTF-8 byte order |
-| `reference_sites` | Required in 1.1. Object with `coverage`, `counts`, `reasons`, `git_calls` and `items`. |
+| `reference_sites` | Required in 1.1 and 1.2. Object with `coverage`, `counts`, `reasons`, `git_calls` and `items`. Version 1.2 also requires `omission_index`. |
 
 The supported interval runs from just after Old through New along New's first-parent
 chain. Its empty form has equal endpoints. A shallow repository or a New revision
@@ -148,7 +149,7 @@ are illustrative.
 | `no_line_changes` | The supported trace returned no verified line changes |
 | `line_mapping_ambiguous` | A patch, rename, merge or line correspondence failed qualification |
 
-### Reference-site evidence in 1.1
+### Reference-site evidence in 1.1 and 1.2
 
 The lookup key is `(side, raw from, raw to, sorted roles, path, raw UTF-8 range)`.
 It identifies one `ref` site in the snapshot for that side. `from` and `to` retain
@@ -225,6 +226,39 @@ ordering within each pass. Budget exhaustion and other work limits produce
 reasons. The producer stops site Git work when the next item exceeds the byte
 allowance. Rename boundaries can retain ambiguous items and consume the site
 allowance. A missing site can still use the independently labeled file history.
+
+#### Reference-site omission index in 1.2
+
+`reference_sites.omission_index` has `old` and `new` objects. Each
+contains `recorded` and a lowercase hexadecimal string `omitted_bits`.
+Number the sites independently on each side starting from zero. Walk the
+original `relations.jsonl` in row order and each `rel: "ref"` row's
+`sites` in array order. A missing or empty array contributes zero slots.
+Count every recorded site before evaluating its range, target, history,
+work ordering or any comparison filter. The 21 bundle digests bind this
+ordering to the exact input bytes, including both relation tables.
+
+The string encodes exactly `ceil(recorded / 8)` bytes. Ordinal `i` selects
+byte `i / 8` by integer division and bit `i % 8` counting from the least
+significant bit. Unused high bits in the last byte are zero. For example,
+`{"recorded":3,"omitted_bits":"02"}` marks only ordinal 1. A side with zero
+sites uses `{"recorded":0,"omitted_bits":""}`.
+
+A set bit marks a site counted by `counts.omitted`, including omissions
+caused by work limits and unavailable history. Sites with retained items
+have their existing item statuses. Every other recorded site is counted
+as unchanged. A reader validates all bundle digests, exact membership
+and uniqueness of retained keys, and both per-side lengths and counts.
+Reject malformed hex, incomplete or mispadded bitmaps, count disagreement
+and overlap between an item and a set bit. The sum of set bits equals
+`counts.omitted`. The sum of the side totals equals `counts.recorded`.
+Compare can use these classifications for the same first sites and test
+filter it uses to count a direction.
+
+The producer reserves space for the index within the 16 MiB section and
+64 MiB attachment allowances before retaining site items. If a complete
+index cannot fit, the opt-in command fails with a size error before
+writing an attachment. Request `--reference-sites` for version 1.1.
 
 ### Interval file changes
 

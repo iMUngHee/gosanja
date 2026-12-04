@@ -20,6 +20,10 @@ change may break compatibility, and an entry here says so when it does.
   coverage with its layer evidence, external target pages, directions without
   a visible reference edge, and rows with unknown placement. Reference counts,
   evidence pages and bookmarked reference selections keep their existing meaning.
+- Use `--reference-site-counts` to produce commit evidence 1.2. It identifies
+  omitted reference sites so readers can count omitted and unchanged sites for
+  each comparison direction. Keep using `--reference-sites` to produce 1.1
+  for Compare until its reader supports 1.2.
 
 ## 0.5.0
 

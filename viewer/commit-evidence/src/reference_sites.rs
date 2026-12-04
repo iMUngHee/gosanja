@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::Rel;
 use gosanja_viewer_model::SnapshotModel;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Result;
 use crate::evidence::{
@@ -28,6 +28,8 @@ pub(super) struct ReferenceRow {
     roles: Option<Vec<String>>,
     #[serde(default)]
     sites: Option<Vec<Site>>,
+    #[serde(skip)]
+    first_ordinal: usize,
 }
 
 impl ReferenceRow {
@@ -38,12 +40,17 @@ impl ReferenceRow {
             self.roles.as_deref().unwrap_or_default(),
         )
     }
+
+    fn sites(&self) -> &[Site] {
+        self.sites.as_deref().unwrap_or_default()
+    }
 }
 
 pub(super) type ReferenceRows = Vec<ReferenceRow>;
 
 pub(super) fn read_rows(bytes: &[u8]) -> Result<ReferenceRows> {
     let mut rows = Vec::new();
+    let mut next_ordinal = 0;
     for bytes in git::lines(bytes) {
         let mut row: ReferenceRow = serde_json::from_slice(bytes)?;
         if row.rel == Rel::Ref {
@@ -59,6 +66,8 @@ pub(super) fn read_rows(bytes: &[u8]) -> Result<ReferenceRows> {
                     "snapshot ref row requires distinct roles and ordered distinct sites".into(),
                 );
             }
+            row.first_ordinal = next_ordinal;
+            next_ordinal += row.sites().len();
             rows.push(row);
         }
     }
@@ -102,12 +111,57 @@ struct Counts {
 }
 
 #[derive(Serialize)]
+struct OmittedSites {
+    recorded: usize,
+    #[serde(serialize_with = "hex_bits")]
+    omitted_bits: Vec<u8>,
+}
+
+fn hex_bits<S: Serializer>(bits: &[u8], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bits.len() * 2);
+    for &byte in bits {
+        output.push(char::from(HEX[(byte >> 4) as usize]));
+        output.push(char::from(HEX[(byte & 0xf) as usize]));
+    }
+    serializer.serialize_str(&output)
+}
+
+#[derive(Serialize)]
+struct OmissionIndex {
+    old: OmittedSites,
+    new: OmittedSites,
+}
+
+impl OmissionIndex {
+    fn reserve(recorded: [usize; 2], remaining: &mut usize) -> Result<Self> {
+        let [old, new] = recorded.map(|recorded| OmittedSites {
+            recorded,
+            omitted_bits: Vec::new(),
+        });
+        let mut index = Self { old, new };
+        let [old_bytes, new_bytes] = recorded.map(|count| count.div_ceil(8));
+        let bytes = r#","omission_index":"#.len()
+            + serde_json::to_vec(&index)?.len()
+            + 2 * (old_bytes + new_bytes);
+        *remaining = remaining.checked_sub(bytes).ok_or(
+            "reference-site omission index exceeds the attachment byte allowance; use --reference-sites for 1.1",
+        )?;
+        index.old.omitted_bits.resize(old_bytes, 0);
+        index.new.omitted_bits.resize(new_bytes, 0);
+        Ok(index)
+    }
+}
+
+#[derive(Serialize)]
 pub(super) struct ReferenceSection {
     coverage: Coverage,
     counts: Counts,
     reasons: BTreeMap<Reason, usize>,
     git_calls: usize,
     items: Vec<Entry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omission_index: Option<OmissionIndex>,
 }
 
 impl ReferenceSection {
@@ -118,20 +172,40 @@ impl ReferenceSection {
             reasons: BTreeMap::new(),
             git_calls: 0,
             items: Vec::new(),
+            omission_index: None,
         }
     }
 
-    fn omit(&mut self, reason: Reason, count: usize) {
+    fn omit(&mut self, reason: Reason, side: Side, ordinals: impl ExactSizeIterator<Item = usize>) {
+        let count = ordinals.len();
         self.counts.omitted += count;
         *self.reasons.entry(reason).or_default() += count;
         if self.coverage == Coverage::Complete {
             self.coverage = Coverage::Truncated;
         }
+        if let Some(index) = &mut self.omission_index {
+            let bits = match side {
+                Side::Old => &mut index.old.omitted_bits,
+                Side::New => &mut index.new.omitted_bits,
+            };
+            for ordinal in ordinals {
+                bits[ordinal / 8] |= 1 << (ordinal % 8);
+            }
+        }
+    }
+
+    fn omit_group(&mut self, reason: Reason, side: Side, sites: &Group<'_>) {
+        self.omit(
+            reason,
+            side,
+            sites.iter().map(|&(row, index)| row.first_ordinal + index),
+        );
     }
 
     fn retain(
         &mut self,
         key: Key,
+        ordinal: usize,
         result: TraceResult<Rc<Vec<LineCommit>>>,
         remaining: &mut usize,
     ) -> Result<()> {
@@ -145,7 +219,7 @@ impl ReferenceSection {
         let bytes = serde_json::to_vec(&item)?.len() + 1;
         if bytes > *remaining {
             *remaining = 0;
-            self.omit(Reason::ByteLimit, 1);
+            self.omit(Reason::ByteLimit, item.key.side, std::iter::once(ordinal));
             return Ok(());
         }
         *remaining -= bytes;
@@ -165,7 +239,7 @@ impl ReferenceSection {
     }
 }
 
-type Group<'a> = Vec<(&'a ReferenceRow, &'a Site)>;
+type Group<'a> = Vec<(&'a ReferenceRow, usize)>;
 type Proofs = BTreeMap<u32, TraceResult<Rc<Vec<LineCommit>>>>;
 
 pub(super) fn build(
@@ -174,21 +248,33 @@ pub(super) fn build(
     rows: &[ReferenceRows; 2],
     models: [&SnapshotModel; 2],
     available_bytes: usize,
+    include_omission_index: bool,
 ) -> Result<ReferenceSection> {
     let mut section = ReferenceSection::new();
+    let mut remaining = available_bytes.min(BYTES).saturating_sub(1024);
+    if include_omission_index {
+        let recorded = rows
+            .each_ref()
+            .map(|side| side.iter().map(|row| row.sites().len()).sum::<usize>());
+        section.omission_index = Some(OmissionIndex::reserve(recorded, &mut remaining)?);
+    }
     let mut groups: BTreeMap<(bool, Side, &str), Group<'_>> = BTreeMap::new();
     for (side, rows) in [Side::Old, Side::New].into_iter().zip(rows) {
         for row in rows {
-            for (index, site) in row.sites.iter().flatten().enumerate() {
+            for (index, site) in row.sites().iter().enumerate() {
                 section.counts.recorded += 1;
                 let [line, start, end_line, end] = site.range().0;
                 if line == end_line && start < end {
                     groups
                         .entry((index != 0, side, site.file()))
                         .or_default()
-                        .push((row, site));
+                        .push((row, index));
                 } else {
-                    section.omit(Reason::UnsupportedRange, 1);
+                    section.omit(
+                        Reason::UnsupportedRange,
+                        side,
+                        std::iter::once(row.first_ordinal + index),
+                    );
                 }
             }
         }
@@ -200,7 +286,11 @@ pub(super) fn build(
             Reason::UnsupportedHistory
         };
         section.coverage = Coverage::Unavailable;
-        section.omit(reason, groups.values().map(Vec::len).sum());
+        // Name the cause even when there are no supported sites to omit.
+        section.reasons.entry(reason).or_default();
+        for ((_, side, _), sites) in &groups {
+            section.omit_group(reason, *side, sites);
+        }
         return Ok(section);
     }
 
@@ -233,7 +323,7 @@ pub(super) fn build(
     let mut measure = Measure {
         context,
         section: &mut section,
-        remaining: available_bytes.min(BYTES).saturating_sub(1024),
+        remaining,
         text_paths,
     };
     for ((_, side, path), sites) in groups {
@@ -288,7 +378,7 @@ impl Measure<'_, '_, '_> {
         model: &SnapshotModel,
     ) -> Result<()> {
         if let Some(reason) = self.limit() {
-            self.section.omit(reason, sites.len());
+            self.section.omit_group(reason, side, sites);
             return Ok(());
         }
         let revisions = self.context.revisions;
@@ -336,17 +426,19 @@ impl Measure<'_, '_, '_> {
             })
         })();
         let mut proofs = Proofs::new();
-        for &(row, site) in sites {
+        for &(row, index) in sites {
+            let ordinal = row.first_ordinal + index;
             if let Some(reason) = self.limit() {
-                self.section.omit(reason, 1);
+                self.section.omit(reason, side, std::iter::once(ordinal));
                 continue;
             }
-            let range = site.range();
+            let range = row.sites()[index].range();
             let result = match &prepared {
                 Ok(file) => {
                     let line = range.0[0].checked_add(1);
                     let Some(line) = line else {
-                        self.section.omit(Reason::RangeInvalid, 1);
+                        self.section
+                            .omit(Reason::RangeInvalid, side, std::iter::once(ordinal));
                         continue;
                     };
                     match qualified_project(&file.endpoint, side, line) {
@@ -364,7 +456,8 @@ impl Measure<'_, '_, '_> {
             if self.context.git.command_budget_exhausted()
                 && matches!(result, Err(Reason::TraceLimit))
             {
-                self.section.omit(Reason::TraceLimit, 1);
+                self.section
+                    .omit(Reason::TraceLimit, side, std::iter::once(ordinal));
                 continue;
             }
             let key = Key {
@@ -375,7 +468,8 @@ impl Measure<'_, '_, '_> {
                 path: path.to_owned(),
                 range,
             };
-            self.section.retain(key, result, &mut self.remaining)?;
+            self.section
+                .retain(key, ordinal, result, &mut self.remaining)?;
         }
         Ok(())
     }
@@ -592,6 +686,7 @@ mod tests {
     #[test]
     fn exhausted_byte_allowance_counts_the_omitted_site() {
         let mut section = ReferenceSection::new();
+        section.omission_index = Some(OmissionIndex::reserve([9, 0], &mut 1024).unwrap());
         let key = Key {
             side: Side::Old,
             from: "caller".into(),
@@ -602,7 +697,7 @@ mod tests {
         };
         let mut remaining = 1;
         section
-            .retain(key, Err(Reason::LineMappingAmbiguous), &mut remaining)
+            .retain(key, 8, Err(Reason::LineMappingAmbiguous), &mut remaining)
             .unwrap();
         assert!(section.coverage == Coverage::Truncated);
         assert_eq!(section.counts.omitted, 1);
@@ -610,6 +705,31 @@ mod tests {
         assert_eq!(section.counts.ambiguous, 0);
         assert_eq!(section.items.len(), 0);
         assert_eq!(remaining, 0);
+        let output = serde_json::to_value(section).unwrap();
+        assert_eq!(output["omission_index"]["old"]["omitted_bits"], "0001");
+        assert_eq!(output["omission_index"]["new"]["omitted_bits"], "");
+    }
+
+    #[test]
+    fn index_reserves_its_exact_json_size_before_retaining_items() {
+        let expected = r#","omission_index":{"old":{"recorded":17,"omitted_bits":"000000"},"new":{"recorded":1,"omitted_bits":"00"}}"#;
+        let mut remaining = expected.len() - 1;
+        let error = OmissionIndex::reserve([17, 1], &mut remaining)
+            .err()
+            .expect("an incomplete index must fail");
+        assert!(error.to_string().contains("omission index exceeds"));
+        assert_eq!(remaining, expected.len() - 1);
+
+        let mut remaining = expected.len();
+        let index = OmissionIndex::reserve([17, 1], &mut remaining).unwrap();
+        assert_eq!(remaining, 0);
+        assert_eq!(
+            format!(
+                ",\"omission_index\":{}",
+                serde_json::to_string(&index).unwrap()
+            ),
+            expected
+        );
     }
 
     #[test]

@@ -11,9 +11,9 @@ use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SnapshotModel, 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::Result;
 use crate::evidence::{Anchor, Reason, Side};
 use crate::reference_sites::{self, ReferenceRows};
+use crate::{OutputMode, Result};
 
 #[derive(Serialize)]
 pub struct Bundles {
@@ -30,11 +30,13 @@ pub struct Inputs {
     pub bundles: Bundles,
     pub targets: Targets,
     pub bytes: usize,
+    pub mode: OutputMode,
     pub references: Option<[ReferenceRows; 2]>,
 }
 
-pub fn load(old: &Path, new: &Path, diff: &Path, references: bool) -> Result<Inputs> {
+pub fn load(old: &Path, new: &Path, diff: &Path, mode: OutputMode) -> Result<Inputs> {
     let mut total = 0;
+    let references = mode != OutputMode::Definitions;
     let (old, old_hash, old_refs) = snapshot(old, &mut total, references)?;
     let (new, new_hash, new_refs) = snapshot(new, &mut total, references)?;
     let mut packet = BundleReader::new(diff);
@@ -49,6 +51,7 @@ pub fn load(old: &Path, new: &Path, diff: &Path, references: bool) -> Result<Inp
         new,
         targets,
         bytes: total + packet.bytes,
+        mode,
         references: old_refs.zip(new_refs).map(|(old, new)| [old, new]),
         bundles: Bundles {
             old: old_hash,

@@ -5,11 +5,11 @@ use gosanja_schema::position::Range;
 use gosanja_viewer_model::{SnapshotModel, SourceError};
 use serde::Serialize;
 
-use crate::Result;
 use crate::git::{self, Commit as GitCommit, Git};
 use crate::input::{Bundles, Inputs};
 use crate::patch::{self, Edit, Patch, Sign};
 use crate::reference_sites::{self, ReferenceSection};
+use crate::{OutputMode, Result};
 
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 const SECTION_BYTES: usize = 24 * 1024 * 1024;
@@ -309,15 +309,16 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
                 references,
                 [&inputs.old, &inputs.new],
                 MAX_BYTES.saturating_sub(retained + 4096),
+                inputs.mode == OutputMode::ReferenceSiteCounts,
             )
         })
         .transpose()?;
     Ok(Attachment {
         format: "gosanja-commit-evidence",
-        version: if reference_sites.is_some() {
-            "1.1"
-        } else {
-            "1.0"
+        version: match inputs.mode {
+            OutputMode::Definitions => "1.0",
+            OutputMode::ReferenceSites => "1.1",
+            OutputMode::ReferenceSiteCounts => "1.2",
         },
         object_format: ctx.git.object_format,
         git_version: ctx.git.version.clone(),

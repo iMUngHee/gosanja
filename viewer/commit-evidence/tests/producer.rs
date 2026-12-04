@@ -862,6 +862,92 @@ fn reference_sites_extension_proves_only_changed_reference_lines() {
 }
 
 #[test]
+fn omission_index_uses_original_site_order_on_each_side() {
+    let f = Fixture::new();
+    let before = "fn route() {\n    retired();\n    route();\n}\nfn retired() {}\n";
+    let after = "fn route() {\n    added();\n    route();\n}\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Use the old target");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Replace the reference");
+    let mut first_new_row = reference(
+        "route",
+        &json!([
+            [PATH, 2, 0, 2, 0],
+            [PATH, 2, 0, 2, 1],
+            [PATH, 2, 1, 2, 2],
+            [PATH, 2, 2, 2, 3],
+            [PATH, 2, 3, 2, 4],
+            [PATH, 2, 4, 2, 9],
+            [PATH, 2, 5, 2, 6],
+            [PATH, 2, 6, 3, 0],
+        ]),
+    );
+    first_new_row["roles"] = json!(["write", "read"]);
+    reference_comparison(
+        &f,
+        [before, after],
+        [[4, 3], [0, 3]],
+        [
+            &[reference(
+                "retired",
+                &json!([[PATH, 1, 4, 1, 11], [PATH, 2, 4, 2, 4]]),
+            )],
+            &[
+                first_new_row,
+                json!({"from":"route","rel":"implements","to":"added","sites":[[PATH,1,4,1,9]],"src":"fixture"}),
+                reference("added", &json!([[PATH, 1, 0, 1, 0], [PATH, 1, 4, 1, 9]])),
+            ],
+        ],
+        &[],
+    );
+
+    let attachment = |revision: &str, flag: &str| {
+        let output = f
+            .command_between(&old, revision, &f.repo)
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let mut value = attachment(&new, "--reference-site-counts");
+    assert_eq!(value["version"], "1.2");
+    let section = &mut value["reference_sites"];
+    assert_eq!(
+        section.as_object_mut().unwrap().remove("omission_index"),
+        Some(json!({
+            "old": {"recorded": 2, "omitted_bits": "02"},
+            "new": {"recorded": 10, "omitted_bits": "8101"}
+        })),
+    );
+    assert_eq!(section["counts"]["omitted"], 4);
+    assert_eq!(section["counts"]["unchanged"], 6);
+    assert_eq!(section["counts"]["attributed"], 2);
+    value["version"] = json!("1.1");
+    assert_eq!(value, attachment(&new, "--reference-sites"));
+
+    let tree = git(&f.repo, &["write-tree"]);
+    let disconnected = git(&f.repo, &["commit-tree", &tree, "-m", "Unrelated history"]);
+    let value = attachment(&disconnected, "--reference-site-counts");
+    let section = &value["reference_sites"];
+    assert_eq!(section["coverage"], "unavailable");
+    assert_eq!(section["counts"]["omitted"], 12);
+    assert_eq!(section["items"], json!([]));
+    assert_eq!(
+        section["omission_index"],
+        json!({
+            "old": {"recorded": 2, "omitted_bits": "03"},
+            "new": {"recorded": 10, "omitted_bits": "ff03"}
+        }),
+    );
+}
+
+#[test]
 fn reference_sites_reject_surviving_tokens_and_moved_lines() {
     let f = Fixture::new();
     let before = "fn route() {\n    route(1);\n    moved();\n    a();\n    b();\n    c();\n}\nfn retired() {}\n";
@@ -1068,9 +1154,13 @@ exec "$real" "$@"
     }
 
     fn run(&self, fixture: &Fixture, old: &str, new: &str) -> Value {
+        self.run_with_flag(fixture, old, new, "--reference-sites")
+    }
+
+    fn run_with_flag(&self, fixture: &Fixture, old: &str, new: &str, flag: &str) -> Value {
         let output = fixture
             .command_between(old, new, &fixture.repo)
-            .arg("--reference-sites")
+            .arg(flag)
             .env("PATH", &self.path)
             .output()
             .unwrap();
@@ -1238,16 +1328,33 @@ fn reference_site_command_budget_reports_every_omission() {
     );
     let shim = GitShim::new(&f);
     fs::write(shim.directory.join("trace"), []).unwrap();
-    let value = shim.run(&f, &old, &new);
+    let value = shim.run_with_flag(&f, &old, &new, "--reference-site-counts");
     let sites = &value["reference_sites"];
     assert_eq!(sites["git_calls"], 8_000);
     assert_eq!(sites["coverage"], "truncated");
     let skipped = sites["counts"]["omitted"].as_u64().unwrap();
+    let skipped_sites = usize::try_from(skipped).unwrap();
     assert!(skipped > 0);
     assert_eq!(sites["reasons"]["trace_limit"], skipped);
     assert_eq!(
         sites["counts"]["ambiguous"].as_u64().unwrap() + skipped,
         8_006
+    );
+    let omitted = |section: &Value| {
+        let bitmap = section["omission_index"]["new"]["omitted_bits"]
+            .as_str()
+            .unwrap();
+        assert_eq!(bitmap.len(), 2 * 8_006usize.div_ceil(8));
+        (0..bitmap.len() / 2)
+            .flat_map(|byte| {
+                let bits = u8::from_str_radix(&bitmap[2 * byte..2 * byte + 2], 16).unwrap();
+                (0..8).filter_map(move |bit| ((bits & (1 << bit)) != 0).then_some(8 * byte + bit))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        omitted(sites),
+        ((8_006 - skipped_sites)..8_006).collect::<Vec<_>>()
     );
 
     let last = sites["items"].as_array().unwrap().last().unwrap()["range"][0]
@@ -1264,11 +1371,15 @@ fn reference_site_command_budget_reports_every_omission() {
         format!("\0{unrelated}\0\n"),
     )
     .unwrap();
-    let interrupted = shim.run(&f, &old, &new);
+    let interrupted = shim.run_with_flag(&f, &old, &new, "--reference-site-counts");
     let interrupted = &interrupted["reference_sites"];
     assert_eq!(interrupted["git_calls"], 8_000);
     assert_eq!(interrupted["reasons"]["trace_limit"], skipped + 1);
     assert_eq!(interrupted["counts"]["omitted"], skipped + 1);
+    assert_eq!(
+        omitted(interrupted),
+        ((8_005 - skipped_sites)..8_006).collect::<Vec<_>>(),
+    );
     assert_eq!(
         interrupted["items"].as_array().unwrap().len() + 1,
         sites["items"].as_array().unwrap().len()
@@ -1308,7 +1419,7 @@ fn reference_site_entry_budget_keeps_each_relationships_first_site() {
     );
     let output = f
         .command_between(&old, &new, &f.repo)
-        .arg("--reference-sites")
+        .arg("--reference-site-counts")
         .output()
         .unwrap();
     assert!(
@@ -1321,6 +1432,13 @@ fn reference_site_entry_budget_keeps_each_relationships_first_site() {
     assert_eq!(sites["coverage"], "truncated");
     assert_eq!(sites["reasons"]["entry_limit"], 2);
     assert_eq!(sites["counts"]["attributed"], 25_000);
+    assert_eq!(
+        sites["omission_index"],
+        json!({
+            "old": {"recorded": 0, "omitted_bits": ""},
+            "new": {"recorded": 25_002, "omitted_bits": format!("{}8001", "00".repeat(3124))}
+        }),
+    );
     let items = sites["items"].as_array().unwrap();
     assert_eq!(items.len(), 25_000);
     assert_eq!(items[0]["range"], json!([1, 4, 1, 9]));
@@ -1969,6 +2087,11 @@ fn command_usage_is_explicit() {
         (vec!["--repo", "."], false),
         (vec!["--repo", ".", "--repo", "."], false),
         (vec!["--old-rev"], false),
+        (vec!["--reference-sites", "--reference-site-counts"], false),
+        (
+            vec!["--reference-site-counts", "--reference-site-counts"],
+            false,
+        ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_gosanja-commit-evidence"))
             .args(&args)
@@ -1977,6 +2100,7 @@ fn command_usage_is_explicit() {
         assert_eq!(output.status.success(), success, "{args:?}");
         if success {
             assert!(output.stdout.starts_with(b"usage: gosanja-commit-evidence"));
+            assert!(String::from_utf8_lossy(&output.stdout).contains("--reference-site-counts"));
         } else {
             assert_eq!(output.stdout, b"");
             assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
