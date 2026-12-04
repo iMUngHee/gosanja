@@ -37,6 +37,8 @@
   --map-kind-constant: #c080f8;
   --map-kind-other: var(--muted);
   --map-kind-mixed: #60e0b0;
+  --map-unrelated-route-opacity: 0.24;
+  --map-unrelated-card-opacity: 0.32;
 }
 :root[data-theme="Catppuccin"] {
   --canvas: #11111b;
@@ -1273,6 +1275,25 @@ mark.point {
   font-family: var(--mono);
 }
 
+.structure-map-notices .structure-shared-tooltip {
+  inset-block-end: auto;
+  inset-inline-end: auto;
+  z-index: 2;
+  max-inline-size: 100%;
+  max-block-size: min(14rem, 40dvh);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.structure-shared-tooltip :is(p, ul) {
+  margin: 0;
+}
+
+.structure-shared-tooltip ul {
+  padding-inline-start: 1.2em;
+}
+
 .structure-map-first [data-map-drawer] {
   grid-column: 1 / -1;
 }
@@ -1325,11 +1346,24 @@ mark.point {
 }
 
 .structure-map-card-select {
-  width: 9rem;
+  flex: 1 1 5.5rem;
+  min-inline-size: 5.5rem;
+  max-inline-size: 9rem;
+  font-size: 0.81rem;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 4px;
+}
+
+@media (min-width: 1400px) {
+  .structure-map-first .structure-map-tools {
+    column-gap: 3px;
+  }
+
+  .structure-map-tools .structure-threshold input[type="range"] {
+    width: 3.5rem;
+  }
 }
 
 .structure-map-first .structure-map-options {

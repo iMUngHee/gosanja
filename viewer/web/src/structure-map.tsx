@@ -7,6 +7,7 @@ import type {
   StructureEdge,
 } from "../bindings/gosanja_web.js";
 import { useDisplay } from "./display-text.js";
+import { catalogs } from "./messages.js";
 import {
   backingSize,
   cardBounds,
@@ -97,7 +98,8 @@ export function StructureMap({
   const optionsButton = useRef<HTMLButtonElement>(null);
   const [hoveredCard, setHoveredCard] = useState<number>();
   const [hoveredEdge, setHoveredEdge] = useState<number>();
-  const [hoveredDirections, setHoveredDirections] = useState(0);
+  const [hoveredDirections, setHoveredDirections] = useState<number[]>([]);
+  const sharedTooltip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
   const pointer = useRef<[number, number] | undefined>(undefined);
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
@@ -187,7 +189,12 @@ export function StructureMap({
         directions < 2
           ? { kind: "edge" as const, id: camera.id }
           : undefined;
-      setHoveredDirections(directions);
+      setHoveredDirections((prior) =>
+        prior.length === edgeHits.length &&
+        prior.every((id, index) => id === edgeHits[index])
+          ? prior
+          : edgeHits,
+      );
       setHoveredCard(cardHover);
       setHoveredEdge(hovered?.id);
       const selection = selected.current;
@@ -204,6 +211,8 @@ export function StructureMap({
       const emphasis =
         current.geometry.shared_corridors && mapFocus
           ? {
+              routeOpacity: Number(value("--map-unrelated-route-opacity")),
+              cardOpacity: Number(value("--map-unrelated-card-opacity")),
               card: mapFocus.kind === "card" ? mapFocus.id : undefined,
               directions: new Set<number>(
                 mapFocus.kind === "edge"
@@ -354,7 +363,11 @@ export function StructureMap({
                 view.nodes.map(({ node }) => node.name),
                 minimum,
                 getComputedStyle(surface).getPropertyValue("--mono").trim(),
-                true,
+                view.nodes.map(({ counts }) =>
+                  Object.values(catalogs).map(({ messages }) =>
+                    messages.structure.cardFiles(counts.files.shown),
+                  ),
+                ),
               )
             : [];
         const map = new bindings.MapScene({
@@ -634,6 +647,14 @@ export function StructureMap({
         hoveredDirection.independent_facts.implements.shown,
       ),
     ].join(" · ");
+  const sharedIds =
+    hoveredDirections.length > 1 ? new Set(hoveredDirections) : undefined;
+  const sharedDirections = sharedIds
+    ? view.edges.filter(({ id }) => sharedIds.has(id))
+    : [];
+  const names = sharedIds
+    ? new Map(view.nodes.map(({ node }) => [node.id, node.name]))
+    : undefined;
   const selectedCount =
     selection?.kind === "edge"
       ? view.edges.find((edge) => edge.id === selection.id)?.counts.shown
@@ -713,7 +734,12 @@ export function StructureMap({
           onPointerCancel={() => {
             drag.current = undefined;
           }}
-          onPointerLeave={() => {
+          onPointerLeave={(event) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              sharedTooltip.current?.contains(event.relatedTarget)
+            )
+              return;
             pointer.current = undefined;
             repaint();
           }}
@@ -837,15 +863,32 @@ export function StructureMap({
       )}
       <div class="structure-map-notices map-workspace-notices">
         <div class="structure-notice-copy">
-          {(hoveredName ||
-            hoveredDescription !== undefined ||
-            hoveredDirections > 1) && (
-            <p class="structure-offscreen" role="tooltip">
-              {hoveredName ??
-                (hoveredDirections > 1
-                  ? labels.directionCount(hoveredDirections)
-                  : hoveredDescription)}
-            </p>
+          {sharedDirections.length > 1 ? (
+            <div
+              class="structure-shared-tooltip"
+              role="tooltip"
+              ref={sharedTooltip}
+              onPointerLeave={() => {
+                pointer.current = undefined;
+                repaint();
+              }}
+            >
+              <p>{labels.directionCount(sharedDirections.length)}</p>
+              <ul aria-label={labels.trunkDirections}>
+                {sharedDirections.map(({ id, from, to, counts }) => (
+                  <li key={id}>
+                    {names?.get(from)} → {names?.get(to)} ·{" "}
+                    {labels.references(counts.shown)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            (hoveredName || hoveredDescription !== undefined) && (
+              <p class="structure-offscreen" role="tooltip">
+                {hoveredName ?? hoveredDescription}
+              </p>
+            )
           )}
           {!pending && !noticesClosed && (
             <>

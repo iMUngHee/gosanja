@@ -807,6 +807,10 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
   await expect(page.getByRole("tooltip")).toHaveText(/\d[\d,]* references?/);
   await expect(canvas).toHaveAttribute("data-test-shared-point", /.+/);
   const shared = await point("shared");
+  await page.mouse.move(shared.x, shared.y);
+  const hoverDirections = page.getByRole("tooltip").getByRole("listitem");
+  await expect.poll(() => hoverDirections.count()).toBeGreaterThan(1);
+  await expect(hoverDirections.first()).toHaveText(/→.+\d[\d,]* references?/);
   await page.mouse.click(shared.x, shared.y);
   const directions = page.getByRole("region", {
     name: "Directions on this shared line",
@@ -1818,6 +1822,10 @@ for (const project of projects) {
         /^[1-9]\d*$/,
       );
       await expect(surface).toHaveAttribute("data-test-ambiguous-labels", "0");
+      const tools = page.locator(".structure-map-tools");
+      await expect
+        .poll(async () => (await tools.boundingBox())?.height)
+        .toBeLessThan(50);
       const legend = page.getByRole("region", { name: /Legend|범례/ });
       const language = page.getByRole("combobox", { name: /Language|언어/ });
       for (const locale of ["ko", "en"]) {
@@ -1830,6 +1838,9 @@ for (const project of projects) {
           await page.setViewportSize({ width, height });
           await expect(legend).toBeVisible();
           await expect.poll(() => textFits(legend)).toEqual([true]);
+          await expect(
+            page.getByText(/카드.*파일 수 생략|card file counts? omitted/),
+          ).toHaveCount(0);
           const controls = page.locator(
             ".map-workspace-actions button, .structure-map-tools > button",
           );

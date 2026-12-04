@@ -237,7 +237,12 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     colors,
     { kind: "card", id: 10 },
     undefined,
-    { card: 10, directions: new Set([1]) },
+    {
+      card: 10,
+      directions: new Set([1]),
+      routeOpacity: 0.24,
+      cardOpacity: 0.32,
+    },
   );
   assert.deepEqual(
     sharedArrival().map(({ color, alpha }) => [color, alpha]),
@@ -254,7 +259,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     colors,
     undefined,
     undefined,
-    { directions: new Set([1, 2]) },
+    { directions: new Set([1, 2]), routeOpacity: 0.24, cardOpacity: 0.32 },
   );
   assert.deepEqual(branchFromY(), [[colors.active, 1]]);
   assert(
@@ -278,6 +283,19 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     paintMap(context, size, size, neighbouringArrivals, sharedCamera, colors),
     { drawn: 0, omitted: 2 },
   );
+  const focusedLabel = paintMap(
+    context,
+    size,
+    size,
+    neighbouringArrivals,
+    sharedCamera,
+    colors,
+    undefined,
+    undefined,
+    { directions: new Set([1]), routeOpacity: 0.24, cardOpacity: 0.32 },
+  );
+  assert.equal(focusedLabel.drawn, 1);
+  assert.equal(labelOpacity.get("12"), 1);
   const coincidentArrivals = {
     ...neighbouringArrivals,
     points: Float64Array.of(80, 12, 80, 96, 80, 12, 80, 96),
@@ -341,6 +359,31 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       ["34", false],
     ],
   );
+
+  const [widthForKorean] = measureCardWidths(
+    context,
+    ["x"],
+    0.53,
+    colors.mono,
+    [["2 files", "파일 2개"]],
+  );
+  assert(widthForKorean >= context.measureText("2 files").width + 12 / 0.53);
+  captions.length = 0;
+  const cardLabels: MapGeometry = {
+    ...geometry,
+    cards: Float64Array.of(0, 0, 150, 49, 160, 0, 80, 49),
+    node_labels: ["pretty", "diff"],
+    node_details: ["1 file", "파일 1개"],
+    edge_labels: [""],
+  };
+  paintMap(context, size, size, cardLabels, sharedCamera, colors);
+  const nameRows = captions.filter(
+    ([label]) => label === "pretty" || label === "diff",
+  );
+  assert.equal(nameRows.length, 2);
+  assert.equal(nameRows[0][2], nameRows[1][2]);
+  assert.equal(nameRows[0][1], Math.round((150 - "pretty".length * 7) / 2));
+  assert(captions.some(([label]) => label === "파일 1개"));
 
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);

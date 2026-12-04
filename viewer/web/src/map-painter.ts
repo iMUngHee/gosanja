@@ -30,9 +30,8 @@ export type MapColors = {
 };
 
 type Size = { width: number; height: number };
-// Preserve at least 3:1 against the canvas when de-emphasizing a direction.
+// Keep filtered comparison routes legible when they are muted.
 const mutedRouteOpacity = 0.72;
-const unrelatedRouteOpacity = 0.24;
 export type Bounds = {
   left: number;
   top: number;
@@ -41,7 +40,8 @@ export type Bounds = {
 };
 type PaintBlocker = Bounds & {
   segment?: number;
-  route?: Bounds & { segment?: number };
+  dimmed?: boolean;
+  route?: Bounds & { segment?: number; direction?: number };
 };
 type PaintContext = Pick<
   CanvasRenderingContext2D,
@@ -204,11 +204,17 @@ export function measureCardWidths(
   names: string[],
   zoom: number,
   mono: string,
-  detailed = false,
+  details: readonly (readonly string[])[] = [],
 ) {
   context.font = cardFont(zoom) + "px " + mono;
-  return names.map((name) =>
-    Math.ceil(context.measureText(name).width + 2 * cardInset(zoom, detailed)),
+  const widths = names.map((name) => context.measureText(name).width);
+  context.font = 9 / zoom + "px " + mono;
+  for (const [i, variants] of details.entries()) {
+    for (const caption of variants)
+      widths[i] = Math.max(widths[i], context.measureText(caption).width);
+  }
+  return widths.map((width) =>
+    Math.ceil(width + 2 * cardInset(zoom, details.length > 0)),
   );
 }
 
@@ -221,7 +227,12 @@ export function paintMap(
   colors: MapColors,
   selected?: MapItem,
   hovered?: MapItem,
-  emphasis?: { card?: number; directions: ReadonlySet<number> },
+  emphasis?: {
+    card?: number;
+    directions: ReadonlySet<number>;
+    routeOpacity: number;
+    cardOpacity: number;
+  },
 ) {
   const { x, y, zoom } = camera;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -262,9 +273,7 @@ export function paintMap(
     visibleDirections?.size || emphasis?.card !== undefined
       ? visibleDirections
       : undefined;
-  const backgroundOpacity = emphasis
-    ? unrelatedRouteOpacity
-    : mutedRouteOpacity;
+  const backgroundOpacity = emphasis?.routeOpacity ?? mutedRouteOpacity;
   const endpoints = new Set<number>();
   if (emphasis?.card !== undefined) endpoints.add(emphasis.card);
   if (activeDirections) {
@@ -283,10 +292,59 @@ export function paintMap(
         colors,
         activeDirections,
         backgroundOpacity,
+        emphasis !== undefined,
       )
     : paintEdges(context, geometry, zoom, colors, focusedEdge);
   const blockers = routes.filter((box) => overlaps(box, visible));
   const { cards, nodes, node_labels: labels, node_details: details } = geometry;
+  const nameFont = labelFont + "px " + colors.mono;
+  const detailFont = 9 / zoom + "px " + colors.mono;
+  const inset = cardInset(zoom, details !== undefined);
+  const measured = details?.map((detail, index) => {
+    const width = cards[index * 4 + 2] - 2 * inset;
+    context.font = nameFont;
+    const name = shorten(context, labels[index], width);
+    const nameMetrics = context.measureText(name);
+    context.font = detailFont;
+    const detailMetrics = context.measureText(detail);
+    return {
+      name,
+      nameMetrics,
+      detail,
+      detailMetrics,
+      detailFits: detailMetrics.width <= width,
+    };
+  });
+  let nameAscent = 0;
+  let nameDescent = 0;
+  let detailAscent = 0;
+  let detailDescent = 0;
+  for (const caption of measured ?? []) {
+    nameAscent = Math.max(
+      nameAscent,
+      caption.nameMetrics.actualBoundingBoxAscent,
+    );
+    nameDescent = Math.max(
+      nameDescent,
+      caption.nameMetrics.actualBoundingBoxDescent,
+    );
+    if (caption.detailFits) {
+      detailAscent = Math.max(
+        detailAscent,
+        caption.detailMetrics.actualBoundingBoxAscent,
+      );
+      detailDescent = Math.max(
+        detailDescent,
+        caption.detailMetrics.actualBoundingBoxDescent,
+      );
+    }
+  }
+  const nameSpan = nameAscent + nameDescent;
+  const detailSpan = detailAscent + detailDescent;
+  const snapX = (position: number) =>
+    (Math.round((position * zoom + x) * backingX) / backingX - x) / zoom;
+  const snapY = (position: number) =>
+    (Math.round((position * zoom + y) * backingY) / backingY - y) / zoom;
   let fileCountsOmitted = 0;
   for (let i = 0; i < cards.length; i += 4) {
     const cardX = cards[i];
@@ -308,7 +366,8 @@ export function paintMap(
       (!emphasis && selected?.kind === "card" && selected.id === id);
     context.beginPath();
     context.roundRect(cardX, cardY, width, height, 5);
-    context.globalAlpha = emphasis && activeDirections && !active ? 0.32 : 1;
+    context.globalAlpha =
+      emphasis && activeDirections && !active ? emphasis.cardOpacity : 1;
     context.fillStyle = colors.card;
     context.fill();
     context.strokeStyle = active ? colors.active : colors.border;
@@ -320,45 +379,42 @@ export function paintMap(
     context.stroke();
     context.globalAlpha = 1;
     context.fillStyle = colors.text;
-    const inset = cardInset(zoom, details !== undefined);
-    const detail = details?.[index] ?? "";
-    const nameFont = labelFont + "px " + colors.mono;
-    context.font = nameFont;
-    const innerWidth = width - 2 * inset;
-    const name = shorten(context, labels[index], innerWidth);
-    const nameMetrics = context.measureText(name);
-    const nameHeight =
-      nameMetrics.actualBoundingBoxAscent +
-      nameMetrics.actualBoundingBoxDescent;
-    let textHeight = nameHeight;
-    let detailBaseline: number | undefined;
-    if (detail) {
-      context.font = 9 / zoom + "px " + colors.mono;
-      const metrics = context.measureText(detail);
-      const gap = 3 / zoom;
-      const combinedHeight =
-        nameHeight +
-        gap +
-        metrics.actualBoundingBoxAscent +
-        metrics.actualBoundingBoxDescent;
-      if (metrics.width <= innerWidth && combinedHeight <= height - 4 / zoom) {
-        textHeight = combinedHeight;
-        detailBaseline = nameHeight + gap + metrics.actualBoundingBoxAscent;
-      } else fileCountsOmitted++;
+    const caption = measured?.[index];
+    if (caption) {
+      const gap = Math.min(3 / zoom, height - 3 / zoom - nameSpan - detailSpan);
+      const twoLines = gap >= 1.5 / zoom && detailSpan > 0;
+      const span = twoLines ? nameSpan + gap + detailSpan : nameSpan;
+      const nameY = snapY(cardY + (height - span) / 2 + nameAscent);
+      context.font = nameFont;
+      context.fillText(
+        caption.name,
+        snapX(cardX + (width - caption.nameMetrics.width) / 2),
+        nameY,
+      );
+      if (twoLines && caption.detailFits) {
+        context.font = detailFont;
+        context.fillText(
+          caption.detail,
+          snapX(cardX + (width - caption.detailMetrics.width) / 2),
+          nameY + nameDescent + gap + detailAscent,
+        );
+      } else if (caption.detail) fileCountsOmitted++;
+    } else {
+      context.font = nameFont;
+      const name = shorten(context, labels[index], width - 2 * inset);
+      const metrics = context.measureText(name);
+      context.fillText(
+        name,
+        snapX(cardX + inset),
+        snapY(
+          cardY +
+            (height +
+              metrics.actualBoundingBoxAscent -
+              metrics.actualBoundingBoxDescent) /
+              2,
+        ),
+      );
     }
-    const textTop = cardY + (height - textHeight) / 2;
-    const pixelTop = Math.round((textTop * zoom + y) * backingY);
-    const pixelLeft = Math.round(((cardX + inset) * zoom + x) * backingX);
-    const alignedTop = (pixelTop / backingY - y) / zoom;
-    const alignedLeft = (pixelLeft / backingX - x) / zoom;
-    if (detailBaseline !== undefined)
-      context.fillText(detail, alignedLeft, alignedTop + detailBaseline);
-    context.font = nameFont;
-    context.fillText(
-      name,
-      alignedLeft,
-      alignedTop + nameMetrics.actualBoundingBoxAscent,
-    );
   }
   context.font = labelFont + "px " + colors.mono;
   context.textBaseline = "middle";
@@ -371,6 +427,7 @@ export function paintMap(
     colors,
     activeDirections,
     backgroundOpacity,
+    emphasis !== undefined,
   );
   return {
     ...labelsPainted,
@@ -537,6 +594,7 @@ function paintArrow(
   dy: number,
   zoom: number,
   active: boolean,
+  dimmed = false,
 ) {
   const scale = (active ? 7 : 5) / (zoom * Math.hypot(dx, dy));
   const begin: [number, number] = [
@@ -548,8 +606,8 @@ function paintArrow(
     y - dy * scale - (dx * scale) / 2,
   ];
   obstacles.push(
-    lineBounds(begin, [x, y], context.lineWidth / 2),
-    lineBounds([x, y], end, context.lineWidth / 2),
+    { ...lineBounds(begin, [x, y], context.lineWidth / 2), dimmed },
+    { ...lineBounds([x, y], end, context.lineWidth / 2), dimmed },
   );
   context.setLineDash([]);
   context.beginPath();
@@ -566,6 +624,7 @@ function paintCorridors(
   colors: MapColors,
   focused: ReadonlySet<number> | undefined,
   backgroundOpacity: number,
+  focusCounts: boolean,
 ) {
   const { edges, points, hidden_edges, muted_edges, dashed_edges } = geometry;
   const obstacles: PaintBlocker[] = [];
@@ -653,12 +712,20 @@ function paintCorridors(
           context.moveTo(...from);
           context.lineTo(...to);
           context.stroke();
+          const activeParts =
+            focusCounts && focused
+              ? parts.filter((part) => focused.has(part.id))
+              : parts;
           obstacles.push({
+            dimmed: focusCounts && focused !== undefined && !active,
             ...lineBounds(from, to, context.lineWidth / 2),
             segment: (active ?? parts[0]).point,
             route: {
               ...lineBounds(from, to, 0),
-              segment: parts.length === 1 ? parts[0].point : undefined,
+              segment:
+                activeParts.length === 1 ? activeParts[0].point : undefined,
+              direction:
+                activeParts.length === 1 ? activeParts[0].id : undefined,
             },
           });
         }
@@ -670,7 +737,17 @@ function paintCorridors(
   }
   for (const { x, y, dy, parts } of arrows.values()) {
     const active = style(parts);
-    paintArrow(context, obstacles, x, y, 0, dy, zoom, !!active);
+    paintArrow(
+      context,
+      obstacles,
+      x,
+      y,
+      0,
+      dy,
+      zoom,
+      !!active,
+      focusCounts && focused !== undefined && !active,
+    );
   }
   context.globalAlpha = 1;
   context.setLineDash([]);
@@ -714,6 +791,7 @@ function paintEdgeLabels(
   colors: MapColors,
   focused: ReadonlySet<number> | undefined,
   backgroundOpacity: number,
+  focusCounts: boolean,
 ) {
   const {
     edges,
@@ -780,6 +858,9 @@ function paintEdgeLabels(
     const height = halfHeight * 2;
     const active = focused?.has(id);
     const opacity = !focused || active ? 1 : backgroundOpacity;
+    const ignoreDimmed = focusCounts && active;
+    const blocksLabel = (blocker: PaintBlocker) =>
+      !(ignoreDimmed && blocker.dimmed);
     const edgeOffset = index * 5;
     const first = edges[edgeOffset + 3] * 2;
     const end = first + edges[edgeOffset + 4] * 2;
@@ -822,7 +903,11 @@ function paintEdgeLabels(
           ? Number(b.point === to - 2) - Number(a.point === to - 2)
           : 0) || Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy),
     );
-    for (const { x, y, dx, dy, point } of segments.slice(0, 4)) {
+    const labelSegments = segments.slice(0, ignoreDimmed ? 12 : 4);
+    const fractions = ignoreDimmed
+      ? [0.5, 0.25, 0.75, 0.125, 0.875]
+      : [0.5, 0.25, 0.75];
+    for (const { x, y, dx, dy, point } of labelSegments) {
       const acrossX =
         dx === 0
           ? width / 2 + (geometry.shared_corridors ? 5 / zoom : padding)
@@ -833,7 +918,7 @@ function paintEdgeLabels(
         geometry.shared_corridors && geometry.linked_edge_labels && dx === 0
           ? halfHeight
           : 0;
-      for (const along of [0.5, 0.25, 0.75]) {
+      for (const along of fractions) {
         for (const side of [-1, 1]) {
           const from = { x: x + along * dx, y: y + along * dy, segment: point };
           anchors.push({
@@ -857,7 +942,7 @@ function paintEdgeLabels(
         box.top < visible.top ||
         box.bottom > visible.bottom ||
         stripsFor(box).some((strip) =>
-          strip.some((other) => overlaps(box, other)),
+          strip.some((other) => blocksLabel(other) && overlaps(box, other)),
         )
       )
         continue;
@@ -889,8 +974,9 @@ function paintEdgeLabels(
         let nearest = Infinity;
         let secondNearest = Infinity;
         let owner: number | undefined;
-        for (const { route } of nearby) {
-          if (!route) continue;
+        for (const blocker of nearby) {
+          const { route } = blocker;
+          if (!route || !blocksLabel(blocker)) continue;
           const distance = distanceToBounds(x, midY, route);
           if (distance < nearest) {
             secondNearest = nearest;
@@ -903,7 +989,21 @@ function paintEdgeLabels(
         const ownsLabel =
           owner !== undefined &&
           (link ? owner === link.segment : owner > from && owner < to);
-        if (!ownsLabel || secondNearest - nearest < gap) continue;
+        if (ignoreDimmed && link) {
+          // The leader ties this count to a unique focused stroke even when
+          // the digits are nearer another part of a route.
+          const atLeader = [...nearby].filter(
+            ({ route, dimmed }) =>
+              route &&
+              !dimmed &&
+              distanceToBounds(link.x, link.y, route) < 1e-6,
+          );
+          if (
+            !atLeader.length ||
+            atLeader.some(({ route }) => route?.direction !== id)
+          )
+            continue;
+        } else if (!ownsLabel || secondNearest - nearest < gap) continue;
       }
       if (link) {
         const end: [number, number] = [
@@ -915,7 +1015,9 @@ function paintEdgeLabels(
           stripsFor(lead).some((strip) =>
             strip.some(
               (other) =>
-                other.segment !== link.segment && overlaps(lead, other),
+                blocksLabel(other) &&
+                other.segment !== link.segment &&
+                overlaps(lead, other),
             ),
           )
         )
@@ -931,6 +1033,11 @@ function paintEdgeLabels(
           lead.right - lead.left,
           lead.bottom - lead.top,
         );
+      }
+      if (ignoreDimmed) {
+        context.globalAlpha = 1;
+        context.fillStyle = colors.background;
+        context.fillRect(box.left, box.top, width, height);
       }
       block(box);
       context.globalAlpha = opacity;
