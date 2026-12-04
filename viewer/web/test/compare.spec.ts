@@ -195,6 +195,8 @@ test.describe("Compare at DPR 2", () => {
   test("keeps the canvas backing separate from the map layout", async ({
     page,
   }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width: 1480, height: 960 });
     await page.goto("/viewer/?lang=en");
     await page
@@ -231,6 +233,18 @@ test.describe("Compare at DPR 2", () => {
           .evaluate((node) => Number.parseFloat(getComputedStyle(node).left)),
       )
       .toBeGreaterThan(0);
+    const language = page.locator(
+      ".compare-application .language-picker select",
+    );
+    await language.selectOption("ko");
+    await expect(
+      page.getByRole("heading", { name: "릴리스 비교", exact: true }),
+    ).toBeVisible();
+    await expect(canvas).toBeVisible();
+    await language.selectOption("en");
+    await page.getByRole("checkbox", { name: /^Hide tests/ }).check();
+    await expect(canvas).toBeVisible();
+    expect(errors).toEqual([]);
   });
 });
 

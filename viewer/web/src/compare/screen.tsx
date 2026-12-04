@@ -640,7 +640,7 @@ export function CompareScreen({
         {problem && <ProblemNotice problem={problem} />}
       </header>
       <MapWorkspace
-        className="map-workspace compare-map-workspace"
+        className="map-workspace map-workspace-toolbar compare-map-workspace"
         drawer={changesOpen ? "changes" : undefined}
         sourceOpen={sourceOpen}
         dismissDrawer={() => movePane(sourceOpen ? "source" : "map")}
@@ -648,6 +648,7 @@ export function CompareScreen({
       >
         <nav class="map-workspace-actions" aria-label={labels.map}>
           <button
+            class="quiet"
             type="button"
             aria-pressed={mapKind === "map"}
             onClick={() => {
@@ -658,6 +659,7 @@ export function CompareScreen({
             {labels.map}
           </button>
           <button
+            class="quiet"
             type="button"
             aria-pressed={mapKind === "treemap"}
             onClick={() => {
@@ -668,13 +670,7 @@ export function CompareScreen({
             {labels.treemap}
           </button>
           <button
-            type="button"
-            disabled={state.module === undefined}
-            onClick={() => chooseModule(-1)}
-          >
-            {labels.allModules}
-          </button>
-          <button
+            class="quiet"
             type="button"
             data-map-toggle="changes"
             aria-expanded={changesOpen}
@@ -693,6 +689,7 @@ export function CompareScreen({
             {labels.changes}
           </button>
           <button
+            class="quiet"
             type="button"
             data-map-toggle="source"
             aria-expanded={sourceOpen}
@@ -711,6 +708,26 @@ export function CompareScreen({
             {labels.source}
           </button>
         </nav>
+        <label class="compare-map-scope map-workspace-scope">
+          {labels.moduleScope}
+          <select
+            value={state.module ?? ""}
+            onChange={(event) =>
+              chooseModule(
+                event.currentTarget.value === ""
+                  ? -1
+                  : Number(event.currentTarget.value),
+              )
+            }
+          >
+            <option value="">{labels.allModules}</option>
+            {modules.map(({ id, path }) => (
+              <option key={id} value={id}>
+                {path}
+              </option>
+            ))}
+          </select>
+        </label>
         <section class="compare-graph-pane" aria-label={labels.map}>
           <div hidden={mapKind !== "map"} class="compare-map-view">
             <CompareMap
