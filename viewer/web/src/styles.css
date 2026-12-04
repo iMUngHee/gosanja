@@ -1863,7 +1863,7 @@ mark.point {
 }
 
 @media (max-width: 480px) {
-  .application:has(.structure-map-first) {
+  .application:is(:has(.structure-map-first), .compare-application) {
     grid-template-columns: minmax(62px, 18vw) minmax(0, 1fr);
   }
   .structure-map-first :is(.map-workspace-actions, .structure-map-tools) {
@@ -1878,7 +1878,9 @@ mark.point {
     margin-inline: 2px 4px;
     flex-wrap: wrap;
   }
-  .application:has(.structure-map-first) .app-rail .nav-link {
+  .application:is(:has(.structure-map-first), .compare-application)
+    .app-rail
+    .nav-link {
     flex-direction: column;
     gap: 2px;
     font-size: 11px;
