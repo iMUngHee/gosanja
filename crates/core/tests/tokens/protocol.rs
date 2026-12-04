@@ -5,10 +5,17 @@ use gosanja_core::{
 };
 use gosanja_schema::{
     position::{Range as TokenRange, Site as TokenSite},
-    snapshot::{EntityRow, EntityTest, GapRow, Layer, RefRole, Rel as TokenRel, RelationRow},
+    snapshot::{
+        EntityRow, EntityTest, FailedDetail, GapKind, GapRow, Layer, LayerState, RefRole,
+        Rel as TokenRel, RelationRow,
+    },
 };
 use serde_json::json;
-use support::{DEF, MemSource, REF, baseline_token_snapshot, doc, occ, token_snapshot};
+use tempfile::tempdir;
+
+use crate::support::{
+    self, DEF, MemSource, REF, baseline_token_snapshot, doc, occ, token_snapshot,
+};
 
 #[test]
 fn token_sites_follow_syntax_admission_and_terminal_order() {

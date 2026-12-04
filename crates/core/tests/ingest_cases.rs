@@ -3,6 +3,15 @@
 
 mod support;
 
+#[path = "build/ingest.rs"]
+mod build_ingest_cases;
+#[expect(
+    dead_code,
+    reason = "ingest cases inspect emitted entities and leave layer, gap, file and target lookups to the other test targets"
+)]
+#[path = "support/build_run.rs"]
+mod build_run;
+
 use gosanja_core::graph::Snapshot;
 use gosanja_core::validate;
 use gosanja_core::write::{self, FsSource, SnapshotFiles};
@@ -1403,5 +1412,3 @@ fn merged_implements_from_a_document_sharing_a_path_without_a_declaration_gives_
         .collect();
     assert!(rows.is_empty(), "{rows:?}");
 }
-
-include!("build/ingest.rs");

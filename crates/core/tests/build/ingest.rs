@@ -1,6 +1,6 @@
 // Test marks from item and file evidence.
 
-include!("run.rs");
+use crate::{build_run, support};
 
 #[test]
 fn build_test_precedence() {

@@ -1,8 +1,6 @@
 // Validation of build facts and their supporting evidence.
 
-use crate::support;
-
-include!("run.rs");
+use crate::{build_run, support};
 
 mod build_check {
     use super::build_run::{self, CRATE, Out, file, root, skipped, standard, target};

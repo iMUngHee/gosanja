@@ -1,7 +1,12 @@
-use gosanja_schema::position::Site;
-use gosanja_schema::snapshot::{LayerState as TokenLayerState, RefRole};
+use gosanja_core::write::serialise;
+use gosanja_schema::position::{Range, Site};
+use gosanja_schema::snapshot::{GapKind, LayerState as TokenLayerState, RefRole, Rel};
 use scip::types::SymbolRole;
-use support::{DEF, MemSource, REF, baseline_token_snapshot, doc, occ, token_snapshot};
+use serde_json::{Value, json};
+
+use crate::support::{
+    self, DEF, MemSource, REF, baseline_token_snapshot, doc, occ, token_snapshot,
+};
 
 fn token_src() -> MemSource {
     MemSource::with(&[("x.rs", &"abcdefghijklmnopqrst\n".repeat(16))])

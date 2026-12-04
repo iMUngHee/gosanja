@@ -1,6 +1,6 @@
 // Build and test sidecar handling through a fake adapter.
 
-include!("run.rs");
+use crate::{build_run, support};
 
 #[test]
 fn build_layer_outcome_table() {

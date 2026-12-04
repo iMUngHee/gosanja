@@ -1,5 +1,12 @@
 //! Process-level checks for the adapter contract and snapshot publication.
 mod support;
+
+#[path = "build/protocol.rs"]
+mod build_protocol_cases;
+#[path = "support/build_run.rs"]
+mod build_run;
+#[path = "tokens/protocol.rs"]
+mod token_protocol_cases;
 use gosanja_core::{adapter, publish};
 use gosanja_schema::snapshot::{FailedDetail, GapKind, LayerState};
 use std::{fs, io, path::Path};
@@ -904,6 +911,3 @@ mod merged {
         assert_eq!(calls_to_package(&run.snapshot()), 1);
     }
 }
-
-include!("build/protocol.rs");
-include!("tokens/protocol.rs");

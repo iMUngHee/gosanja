@@ -1,6 +1,6 @@
 // Diff behavior for targets, file facts and test marks.
 
-include!("run.rs");
+use crate::build_run;
 
 mod build_diff {
     use super::build_run::{self, Out, file, standard, target};

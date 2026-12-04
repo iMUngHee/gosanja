@@ -1,6 +1,8 @@
 //! Adapter side-car conformance against concrete definitions and reference sites.
 mod support;
-include!("tokens/sidecar.rs");
+
+#[path = "tokens/sidecar.rs"]
+mod token_sidecar_cases;
 use gosanja_core::adapter::{read_calls, read_syntax};
 use gosanja_schema::compat::{Acceptance, Version, accept};
 use std::io::Cursor;
@@ -45,7 +47,7 @@ use gosanja_core::{
 };
 use gosanja_schema::{
     contract::{CallEvidence, SyntaxFact},
-    position::{PositionEncoding, Range},
+    position::{PositionEncoding, Range, Site},
     snapshot::{GapKind, Layer, Mechanism, Rel, Resolution},
 };
 use protobuf::Message;

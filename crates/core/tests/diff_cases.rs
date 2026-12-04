@@ -1,5 +1,14 @@
 //! Public diff input validation and fixture conformance.
 mod support;
+
+#[path = "build/diff.rs"]
+mod build_diff_cases;
+#[expect(
+    dead_code,
+    reason = "these diff cases use snapshot pairs and leave target and validation helpers to other test targets"
+)]
+#[path = "support/build_run.rs"]
+mod build_run;
 use gosanja_core::diff::compare;
 use gosanja_core::write::SnapshotFiles;
 use serde_json::to_value;
@@ -1285,8 +1294,6 @@ fn token_sites_refuse_old_snapshot_and_publish_new_diff() {
     ));
     assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.8");
 }
-
-include!("build/diff.rs");
 
 #[test]
 fn directives_compare_as_ordered_syntax_with_empty_closure_slots() {

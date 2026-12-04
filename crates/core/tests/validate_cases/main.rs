@@ -12,6 +12,12 @@ mod syntax;
 
 #[path = "../build/validate.rs"]
 mod build_facts;
+#[expect(
+    dead_code,
+    reason = "layer gaps, file lookups and collision members are inspected by the protocol and ingest tests"
+)]
+#[path = "../support/build_run.rs"]
+mod build_run;
 #[path = "../support/validation.rs"]
 mod fixture;
 #[path = "../support/mod.rs"]
