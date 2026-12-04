@@ -1,4 +1,7 @@
-import { messages } from "./messages.js";
+import { DisplayLocale, useDisplay } from "./display-text.js";
+import { localeFrom, preferredLocale } from "./locale.js";
+import type { Locale } from "./locale.js";
+import { catalogs } from "./messages.ts";
 import {
   useCallback,
   useEffect,
@@ -6,7 +9,7 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
-import type { Problem, View } from "../bindings/gosanja_web.js";
+import type { DisplayText, View } from "../bindings/gosanja_web.js";
 import {
   baseUrl,
   autoOpenSnapshot,
@@ -15,12 +18,12 @@ import {
   localFiles,
   problemFrom,
 } from "./input.js";
-import type { Input } from "./input.js";
+import type { Input, Problem } from "./input.js";
 import { Snapshot } from "./snapshot.js";
 import { Brand } from "./dashboard.js";
 import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
-import { readAddress, themes, writeAddress } from "./address.js";
+import { readAddress, themes, writeAddress, writeLanguage } from "./address.js";
 import type { Navigation } from "./address.js";
 import { BrowserWorker } from "./browser-worker.js";
 import type { Progress } from "./browser-worker.js";
@@ -28,6 +31,36 @@ export type { Send } from "./browser-worker.js";
 import type { CachedSource } from "./source.js";
 
 export function App() {
+  const [language, setLanguage] = useState(() => readAddress().language);
+  const [browserLanguage, setBrowserLanguage] = useState(() =>
+    preferredLocale(navigator.languages),
+  );
+  useEffect(() => {
+    const update = () =>
+      setBrowserLanguage(preferredLocale(navigator.languages));
+    window.addEventListener("languagechange", update);
+    return () => window.removeEventListener("languagechange", update);
+  }, []);
+  const locale = language ?? browserLanguage;
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = catalogs[locale].messages.pageTitle;
+  }, [locale]);
+  return (
+    <DisplayLocale.Provider value={locale}>
+      <Viewer language={language} setLanguage={setLanguage} />
+    </DisplayLocale.Provider>
+  );
+}
+
+function Viewer({
+  language,
+  setLanguage,
+}: {
+  language: Locale | undefined;
+  setLanguage: (language: Locale | undefined) => void;
+}) {
+  const { messages, text } = useDisplay();
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
     crypto.getRandomValues(new Uint32Array(4)).join("-"),
@@ -53,7 +86,9 @@ export function App() {
     | undefined
   >(undefined);
   const wrapSource = useRef(false);
-  const [history, setHistory] = useState<{ input: Input; title: string }[]>([]);
+  const [history, setHistory] = useState<
+    { input: Input; title: DisplayText }[]
+  >([]);
   const [overview, setOverview] = useState<View>();
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
@@ -104,7 +139,7 @@ export function App() {
       if (saved) void open({ base: saved }, false);
       else setExternalBookmark(true);
     } catch (error) {
-      setProblem(problemFrom(error, messages.savedUrlFailed));
+      setProblem(problemFrom(error, "savedUrlFailed"));
     }
   }, []);
 
@@ -134,6 +169,7 @@ export function App() {
           ? event.state.input
           : undefined;
       setTheme(saved.theme);
+      setLanguage(saved.language);
       setUrl(saved.snapshot ?? "");
       navigation.current = saved.navigation;
       if (
@@ -173,14 +209,14 @@ export function App() {
             if (automatic) void open({ base: automatic }, false);
             else setExternalBookmark(true);
           } catch (error) {
-            setProblem(problemFrom(error, messages.savedUrlFailed));
+            setProblem(problemFrom(error, "savedUrlFailed"));
           }
         }
       }
     }
     window.addEventListener("popstate", restoreAddress);
     return () => window.removeEventListener("popstate", restoreAddress);
-  }, [overview, history, documentId]);
+  }, [overview, history, documentId, setLanguage]);
 
   function reset() {
     generation.current++;
@@ -244,7 +280,7 @@ export function App() {
     } catch (error) {
       if (current === generation.current) {
         worker.current?.close();
-        setProblem(problemFrom(error, messages.snapshotFailed));
+        setProblem(problemFrom(error, "snapshotFailed"));
       }
     } finally {
       if (current === generation.current) setBusy(false);
@@ -256,15 +292,37 @@ export function App() {
     try {
       await open({ files: await droppedFiles(transfer) });
     } catch (error) {
-      setProblem(problemFrom(error, messages.dropFailed));
+      setProblem(problemFrom(error, "dropFailed"));
     }
   }
+
+  const languagePicker = (
+    <label class="language-picker">
+      <span>{messages.displayLanguage}</span>
+      <select
+        class="theme-picker"
+        value={language ?? "auto"}
+        onChange={(event) => {
+          const selected = localeFrom(event.currentTarget.value);
+          writeLanguage(selected);
+          setLanguage(selected);
+        }}
+      >
+        {(["auto", "en", "ko"] as const).map((option) => (
+          <option key={option} value={option}>
+            {messages.languageOption[option]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <>
       {!overview && (
         <header class="masthead">
           <Brand />
+          {languagePicker}
         </header>
       )}
       {overview && worker.current ? (
@@ -291,11 +349,12 @@ export function App() {
             >
               {history.map((entry, index) => (
                 <option key={index} value={index}>
-                  {entry.title}
+                  {text(entry.title)}
                 </option>
               ))}
             </select>
           }
+          languagePicker={languagePicker}
           themePicker={
             <select
               aria-label={messages.theme}
@@ -388,7 +447,7 @@ export function App() {
                 try {
                   void open({ base: baseUrl(url, document.baseURI).href });
                 } catch (error) {
-                  setProblem(problemFrom(error, messages.readUrlFailed));
+                  setProblem(problemFrom(error, "readUrlFailed"));
                 }
               }}
             >

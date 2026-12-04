@@ -1,14 +1,9 @@
-import { formatBrowseSummary, messages } from "./messages.js";
+import type { Problem } from "./input.js";
+import { useDisplay } from "./display-text.js";
 import type { ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
-import type {
-  Location,
-  Problem,
-  Route,
-  Row,
-  View,
-} from "../bindings/gosanja_web.js";
+import type { Location, Route, Row, View } from "../bindings/gosanja_web.js";
 import type { Send } from "./app.js";
 import { Brand, Dashboard, Confidence, sections } from "./dashboard.js";
 import type { Section } from "./dashboard.js";
@@ -23,18 +18,20 @@ import type { Navigation } from "./address.js";
 
 const rootFiles: Route = { kind: "files", directory: "" };
 const allGaps: Route = { kind: "gaps", file: undefined, entity: undefined };
-const lookups: [string, Route][] = [
-  [messages.files, rootFiles],
-  [messages.targets, { kind: "targets" }],
-  [messages.entities, { kind: "entities", parent: undefined }],
-  [messages.externals, { kind: "externals" }],
-  [messages.gaps, allGaps],
+const lookups: [
+  "files" | "targets" | "entities" | "externals" | "gaps",
+  Route,
+][] = [
+  ["files", rootFiles],
+  ["targets", { kind: "targets" }],
+  ["entities", { kind: "entities", parent: undefined }],
+  ["externals", { kind: "externals" }],
+  ["gaps", allGaps],
 ];
 
 type Pane = "Tree" | "Summary" | "Details";
 type Directory = { path: string; offset: number; previous: number[] };
 const projectRoot: Directory = { path: "", offset: 0, previous: [] };
-const unavailable: Partial<Record<Section, string>> = messages.unavailableMenu;
 
 export function Snapshot({
   overview,
@@ -46,6 +43,7 @@ export function Snapshot({
   wrapSource,
   snapshotPicker,
   themePicker,
+  languagePicker,
   openAnother,
 }: {
   overview: View;
@@ -57,8 +55,12 @@ export function Snapshot({
   wrapSource: RefObject<boolean>;
   snapshotPicker: ComponentChild;
   themePicker: ComponentChild;
+  languagePicker: ComponentChild;
   openAnother: () => void;
 }) {
+  const { messages, text } = useDisplay();
+  const unavailable: Partial<Record<Section, string>> =
+    messages.unavailableMenu;
   const [section, setSection] = useState<Section>(
     initial?.section ?? "Overview",
   );
@@ -141,11 +143,14 @@ export function Snapshot({
   const openFile =
     sourceFocus?.file ??
     (screen.route.kind === "file" ? screen.route.path : undefined);
+  const entityFile = view?.facts.find(
+    (fact) => fact.label.id === "file",
+  )?.value;
   const selectedFile =
     openFile ??
     (screen.route.kind === "entity"
       ? (screen.focus?.file ??
-        view?.facts.find((fact) => fact.label === "File")?.value)
+        (typeof entityFile === "string" ? entityFile : undefined))
       : undefined);
   const siteList =
     screen.route.kind === "sites" || screen.route.kind === "related-sites";
@@ -220,17 +225,19 @@ export function Snapshot({
     const index =
       savedIndex >= 0 && savedIndex < view.rows.length ? savedIndex : 0;
     const selected = view.rows[index];
+    const relationship =
+      typeof selected.detail === "string" ? selected.detail : undefined;
     if (
       screen.site?.total === view.total &&
       screen.site.offset === screen.offset + index &&
       JSON.stringify(screen.focus) === JSON.stringify(selected.location) &&
-      screen.relationship === selected.detail
+      screen.relationship === relationship
     )
       return;
     setScreen({
       ...screen,
       focus: selected.location,
-      relationship: selected.detail,
+      relationship,
       site: {
         route: screen.route,
         offset: screen.offset + index,
@@ -302,8 +309,7 @@ export function Snapshot({
         if (current && reply.kind === "result") setTree(reply.view);
       })
       .catch((error: unknown) => {
-        if (current)
-          setTreeProblem(problemFrom(error, messages.fileTreeFailed));
+        if (current) setTreeProblem(problemFrom(error, "fileTreeFailed"));
       });
     return () => {
       current = false;
@@ -328,7 +334,7 @@ export function Snapshot({
         if (current && reply.kind === "result") setView(reply.view);
       })
       .catch((error: unknown) => {
-        if (current) setProblem(problemFrom(error, messages.selectionFailed));
+        if (current) setProblem(problemFrom(error, "selectionFailed"));
       });
     return () => {
       current = false;
@@ -556,7 +562,7 @@ export function Snapshot({
             : undefined,
           undefined,
           row.route.kind === "sites" || row.route.kind === "related-sites"
-            ? row.label
+            ? text(row.label)
             : undefined,
           row.offset ?? 0,
         );
@@ -581,7 +587,11 @@ export function Snapshot({
             : { kind: "file", path: row.location.file },
         row.location,
         site,
-        site ? (row.detail ?? screen.relationship) : undefined,
+        site
+          ? typeof row.detail === "string"
+            ? row.detail
+            : screen.relationship
+          : undefined,
         site ? screen.offset : 0,
       );
     }
@@ -607,6 +617,7 @@ export function Snapshot({
       if (generation !== siteGeneration.current || reply.kind !== "result")
         return;
       const focus = reply.view.rows[0]?.location;
+      const caption = reply.view.rows[0]?.detail;
       const withinPage = offset - screen.offset;
       const visibleInList =
         withinPage >= 0 && withinPage < (view?.rows.length ?? 0);
@@ -616,7 +627,8 @@ export function Snapshot({
         focus,
         offset: visibleInList ? screen.offset : offset,
         previous: [],
-        relationship: reply.view.rows[0]?.detail ?? screen.relationship,
+        relationship:
+          typeof caption === "string" ? caption : screen.relationship,
         site: { ...site, offset, unavailable: !focus },
       };
       const list = trail.current.at(-1);
@@ -638,7 +650,7 @@ export function Snapshot({
       setSitePending(false);
     } catch (error) {
       if (generation === siteGeneration.current) {
-        setSiteProblem(problemFrom(error, messages.relationshipSiteFailed));
+        setSiteProblem(problemFrom(error, "relationshipSiteFailed"));
         setSitePending(false);
       }
     }
@@ -730,6 +742,7 @@ export function Snapshot({
               : messages.filesHidden(hidden)}
           </span>
           {themePicker}
+          {languagePicker}
           <button class="quiet" onClick={openAnother}>
             <AtlasIcon name="open" /> {messages.openAnother}
           </button>
@@ -820,7 +833,7 @@ export function Snapshot({
                         route.kind === "files" ? folder("") : go(route)
                       }
                     >
-                      {label}
+                      {messages[label]}
                     </button>
                   ))}
                 </nav>
@@ -904,8 +917,10 @@ export function Snapshot({
                       <button
                         id={"tree-" + index}
                         class="text-button"
-                        title={row.label}
-                        aria-label={row.label.split("/").at(-1) ?? row.label}
+                        title={text(row.label)}
+                        aria-label={
+                          text(row.label).split("/").at(-1) ?? text(row.label)
+                        }
                         aria-current={
                           row.route?.kind === "file" &&
                           selectedFile === row.route.path
@@ -918,7 +933,7 @@ export function Snapshot({
                           name={row.route?.kind === "files" ? "folder" : "file"}
                         />
                         <span class="identifier">
-                          {row.label.split("/").at(-1) ?? row.label}
+                          {text(row.label).split("/").at(-1) ?? text(row.label)}
                         </span>
                       </button>
                     </li>
@@ -998,11 +1013,11 @@ export function Snapshot({
                                   class="text-button"
                                   onClick={() => showRow(row)}
                                 >
-                                  <PathLabel path={row.label} />
+                                  <PathLabel path={text(row.label)} />
                                 </button>
                                 {row.detail && (
                                   <span class="row-detail">
-                                    {formatBrowseSummary(row.detail)}
+                                    {text(row.detail)}
                                   </span>
                                 )}
                               </div>

@@ -1,12 +1,9 @@
-const numbers = new Intl.NumberFormat();
+import { korean } from "./messages.ko.ts";
+
+const numbers = new Intl.NumberFormat("en");
 const plurals = new Intl.PluralRules("en");
 
-export const formatNumber = (value: number) => numbers.format(value);
-export const formatBrowseSummary = (value: string) =>
-  value.replace(
-    /\b\d+(?= (?:files?|definitions?|gaps?|sites?|symbols?)\b)/g,
-    (count) => formatNumber(Number(count)),
-  );
+const formatNumber = (value: number | bigint) => numbers.format(value);
 
 function counted(value: number, one: string, other: string) {
   return (
@@ -14,14 +11,14 @@ function counted(value: number, one: string, other: string) {
   );
 }
 
-export const messages = {
+const messages = {
   menu: {
-    Overview: "개요",
-    Structure: "구조도",
-    Cycles: "순환",
-    Rules: "규칙",
-    Confidence: "신뢰도",
-    Compare: "비교",
+    Overview: "Overview",
+    Structure: "Structure",
+    Cycles: "Cycles",
+    Rules: "Rules",
+    Confidence: "Confidence",
+    Compare: "Compare",
   },
   sections: {
     Overview: "Overview",
@@ -38,8 +35,11 @@ export const messages = {
     Rules: "Rules require the module graph and a project policy.",
   },
   panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
-  snapshotPicker: "스냅샷 전환",
+  snapshotPicker: "Switch snapshot",
+  displayLanguage: "Language",
+  languageOption: { auto: "Browser default", en: "English", ko: "Korean" },
   theme: "Theme",
+  pageTitle: "Gosanja snapshot viewer",
   openSnapshot: "Open a snapshot",
   openDescription:
     "Browse definitions, relationships and recorded gaps in a Gosanja snapshot.",
@@ -196,6 +196,9 @@ export const messages = {
     numbers.format(BigInt(count)) +
     (count === "1" ? " reference" : " references"),
   snapshotRequired: "Open a snapshot first.",
+  copyDiagnostic: "Copy technical diagnostic",
+  diagnosticCopied: "Diagnostic copied.",
+  diagnosticCopyFailed: "The diagnostic could not be copied.",
   requestFailed: "The viewer could not finish this request.",
   oneBundle: "Choose one snapshot folder or its files.",
   duplicateFile: "More than one file has this name.",
@@ -257,3 +260,9 @@ export const messages = {
     );
   },
 };
+
+const english = { messages, formatNumber };
+
+export type Catalog = typeof english;
+
+export const catalogs = { en: english, ko: korean() };

@@ -1,5 +1,22 @@
-import type { Admission, Problem } from "../bindings/gosanja_web.js";
-import { messages } from "./messages.ts";
+import type {
+  Admission,
+  LimitName,
+  Problem as ModelProblem,
+} from "../bindings/gosanja_web.js";
+import type { Catalog } from "./messages.ts";
+
+type Messages = Catalog["messages"];
+export type NoticeLabel = {
+  [Key in keyof Messages]: Messages[Key] extends string ? Key : never;
+}[keyof Messages];
+
+export type Problem = Omit<ModelProblem, "message"> & {
+  message:
+    | ModelProblem["message"]
+    | { label: NoticeLabel }
+    | { label: "hostStatus"; status: number }
+    | { label: "sourceMissingFromFolder"; count: number; path: string };
+};
 
 export type LocalFile = { path: string; file: File };
 export type Input = { files: LocalFile[] } | { base: string };
@@ -25,7 +42,7 @@ export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
     ) {
       throw {
         kind: "mixed-root",
-        message: messages.oneBundle,
+        message: { label: "oneBundle" },
         file: name,
       } satisfies Problem;
     }
@@ -34,7 +51,7 @@ export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
     if (byName.has(name)) {
       throw {
         kind: "duplicate-file",
-        message: messages.duplicateFile,
+        message: { label: "duplicateFile" },
         file: name,
       } satisfies Problem;
     }
@@ -44,7 +61,7 @@ export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
     if (!byName.has(file)) {
       throw {
         kind: "missing-file",
-        message: messages.missingFile,
+        message: { label: "missingFile" },
         file,
       } satisfies Problem;
     }
@@ -63,7 +80,7 @@ export async function droppedFiles(
   if (entries.length !== 1) {
     throw {
       kind: "mixed-root",
-      message: messages.dropOneFolder,
+      message: { label: "dropOneFolder" },
     } satisfies Problem;
   }
   const directory = entries[0] as FileSystemDirectoryEntry;
@@ -78,7 +95,7 @@ export async function droppedFiles(
       if (!entry.isFile) {
         throw {
           kind: "nested-folder",
-          message: messages.directFolder,
+          message: { label: "directFolder" },
           file: entry.name,
         } satisfies Problem;
       }
@@ -93,7 +110,7 @@ export async function droppedFiles(
 export function baseUrl(value: string, origin: string): URL {
   const problem: Problem = {
     kind: "url",
-    message: messages.invalidUrl,
+    message: { label: "invalidUrl" },
   };
   if (!value.trim()) throw problem;
   let url: URL;
@@ -115,7 +132,7 @@ export function baseUrl(value: string, origin: string): URL {
   if (url.href.includes("?")) {
     throw {
       kind: "url-query",
-      message: messages.urlQuery,
+      message: { label: "urlQuery" },
     } satisfies Problem;
   }
   if (!url.pathname.endsWith("/")) url.pathname += "/";
@@ -141,14 +158,14 @@ export function sourceFolderFiles(
 
 export function beyondLimit(
   file: string,
-  name: string,
+  name: LimitName,
   maximum: number,
   observed: number,
   atLeast = false,
 ): Problem {
   return {
     kind: "limit",
-    message: messages.fixedLimits,
+    message: { label: "fixedLimits" },
     file,
     limit: {
       name,
@@ -175,7 +192,7 @@ export async function readSnapshot(
       if (length > limits.table_bytes)
         throw beyondLimit(
           name,
-          "table bytes",
+          "tableBytes",
           limits.table_bytes,
           length,
           atLeast,
@@ -183,7 +200,7 @@ export async function readSnapshot(
       if (total + length > limits.snapshot_bytes)
         throw beyondLimit(
           name,
-          "snapshot bytes",
+          "snapshotBytes",
           limits.snapshot_bytes,
           total + length,
           atLeast,
@@ -199,7 +216,7 @@ export async function readSnapshot(
     } else {
       throw {
         kind: "missing-file",
-        message: messages.missingFile,
+        message: { label: "missingFile" },
         file: name,
       } satisfies Problem;
     }
@@ -223,14 +240,14 @@ async function fetchTable(
   } catch {
     throw {
       kind: "network",
-      message: messages.unreadableResponse,
+      message: { label: "unreadableResponse" },
       file,
     } satisfies Problem;
   }
   if (!response.ok) {
     throw {
       kind: "http",
-      message: messages.hostStatus(response.status),
+      message: { label: "hostStatus", status: response.status },
       file,
     } satisfies Problem;
   }
@@ -246,7 +263,7 @@ async function fetchTable(
       } catch {
         throw {
           kind: "network",
-          message: messages.incompleteTable,
+          message: { label: "incompleteTable" },
           file,
         } satisfies Problem;
       }
@@ -269,18 +286,29 @@ async function fetchTable(
   return bytes;
 }
 
-export function problemFrom(error: unknown, fallback: string): Problem {
+export function problemFrom(error: unknown, fallback: NoticeLabel): Problem {
   if (
     typeof error === "object" &&
     error !== null &&
     "kind" in error &&
     typeof error.kind === "string" &&
     "message" in error &&
-    typeof error.message === "string"
+    typeof error.message === "object" &&
+    error.message !== null &&
+    ("id" in error.message || "label" in error.message)
   ) {
     return error as Problem;
   }
-  return { kind: "unexpected", message: fallback };
+  return {
+    kind: "unexpected",
+    message: { label: fallback },
+    diagnostic:
+      error instanceof Error
+        ? error.message
+        : typeof error === "string"
+          ? error
+          : undefined,
+  };
 }
 
 export function directoryPicker(input: HTMLInputElement | null) {

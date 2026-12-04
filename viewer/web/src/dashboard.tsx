@@ -1,5 +1,5 @@
-import { formatBrowseSummary, formatNumber, messages } from "./messages.js";
-import type { Row, View } from "../bindings/gosanja_web.js";
+import { useDisplay } from "./display-text.js";
+import type { DisplayMessage, Row, View } from "../bindings/gosanja_web.js";
 import { ScopeList } from "./details.js";
 import { AtlasIcon } from "./icons.js";
 
@@ -12,6 +12,14 @@ export const sections = [
   "Compare",
 ] as const;
 export type Section = (typeof sections)[number];
+
+const tileLabels: Partial<Record<DisplayMessage["id"], DisplayMessage["id"]>> =
+  {
+    recordedFiles: "hiddenFiles",
+    recordedDefinitions: "hiddenDefinitions",
+    relationships: "hiddenRelationships",
+    recordedGaps: "hiddenGaps",
+  };
 
 export function Brand() {
   return (
@@ -41,40 +49,36 @@ export function Dashboard({
   openStructure: () => void;
   openConfidence: () => void;
 }) {
-  const tiles = overview.facts.filter((fact) =>
-    [
-      "Recorded files",
-      "Recorded definitions",
-      "Relationships",
-      "Recorded gaps",
-    ].includes(fact.label),
+  const { messages, text } = useDisplay();
+  const tiles = overview.facts.filter(
+    (fact) => tileLabels[fact.label.id] !== undefined,
   );
   return (
     <section class="dashboard panel" aria-labelledby="overview-title">
       <h1 id="overview-title">{messages.sections.Overview}</h1>
       <div class="dashboard-tiles" aria-label={messages.snapshotSummary}>
         {tiles.map((tile) => {
-          const count = formatNumber(Number(tile.value));
+          const id = tile.label.id;
+          if (typeof tile.value === "string" || tile.value.id !== "number")
+            return null;
           const hidden = overview.facts.find(
-            ({ label }) =>
-              label ===
-              "Hidden " + tile.label.replace("Recorded ", "").toLowerCase(),
-          );
+            ({ label }) => label.id === tileLabels[id],
+          )?.value;
           const contents = (
             <>
-              <strong>{tile.label}</strong>
-              <data value={tile.value}>{count}</data>
-              {hidden && (
-                <small>{messages.excluded(Number(hidden.value))}</small>
+              <strong>{text(tile.label)}</strong>
+              <data value={tile.value.decimal}>{text(tile.value)}</data>
+              {typeof hidden === "object" && hidden.id === "number" && (
+                <small>{messages.excluded(Number(hidden.decimal))}</small>
               )}
             </>
           );
-          return tile.label === "Recorded gaps" && tile.value !== "0" ? (
-            <button class="tile" key={tile.label} onClick={openConfidence}>
+          return id === "recordedGaps" && tile.value.decimal !== "0" ? (
+            <button class="tile" key={id} onClick={openConfidence}>
               {contents}
             </button>
           ) : (
-            <div class="tile" key={tile.label}>
+            <div class="tile" key={id}>
               {contents}
             </div>
           );
@@ -100,10 +104,10 @@ export function Dashboard({
                     class="text-button"
                     onClick={() => openItem(row)}
                   >
-                    {row.label}
+                    {text(row.label)}
                   </button>
                   <span class="row-detail">
-                    {row.detail && formatBrowseSummary(row.detail)}
+                    {row.detail && text(row.detail)}
                   </span>
                 </div>
               </li>
@@ -157,6 +161,7 @@ export function Confidence({
   overview: View;
   openGaps: () => void;
 }) {
+  const { messages } = useDisplay();
   return (
     <section class="panel confidence" aria-labelledby="confidence-title">
       <h1 id="confidence-title">{messages.sections.Confidence}</h1>

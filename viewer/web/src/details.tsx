@@ -1,9 +1,9 @@
-import { formatBrowseSummary, formatNumber, messages } from "./messages.js";
+import type { Problem } from "./input.js";
+import { useDisplay } from "./display-text.js";
 import { Fragment } from "preact";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type {
   Location,
-  Problem,
   Route,
   Row,
   View,
@@ -73,6 +73,7 @@ export function Details({
   stepSite: (direction: -1 | 1) => void;
   close?: () => void;
 }) {
+  const { messages, text, gapDescription, formatNumber } = useDisplay();
   const directory =
     screen.route.kind === "files" ? screen.route.directory : undefined;
   const sites =
@@ -119,7 +120,7 @@ export function Details({
                   key={index}
                   onClick={() => rowAction(row)}
                 >
-                  {row.label}
+                  {text(row.label)}
                 </button>
               ))}
             </nav>
@@ -129,20 +130,20 @@ export function Details({
             class="detail-title"
             tabIndex={-1}
             ref={heading}
-            aria-label={directory === "" ? undefined : view.title}
+            aria-label={directory === "" ? undefined : text(view.title)}
           >
             {directory === "" ? (
               messages.projectFiles
             ) : screen.route.kind === "file" ||
               directory !== undefined ||
-              view.title.includes("/") ? (
-              <PathLabel path={view.title} />
+              (typeof view.title === "string" && view.title.includes("/")) ? (
+              <PathLabel path={text(view.title)} />
             ) : screen.route.kind === "entity" ? (
-              <span class="identifier" title={view.title}>
-                {view.title}
+              <span class="identifier" title={text(view.title)}>
+                {text(view.title)}
               </span>
             ) : (
-              view.title
+              text(view.title)
             )}
           </h2>
           {!sourceOpen && (
@@ -183,7 +184,7 @@ export function Details({
                       name={row.route.incoming ? "incoming" : "outgoing"}
                     />
                   )}
-                  {row.label}
+                  {text(row.label)}
                   {row.count !== undefined && (
                     <span class="kind-badge">{formatNumber(row.count)}</span>
                   )}
@@ -207,8 +208,8 @@ export function Details({
                       }
                       onClick={() => rowAction(row)}
                     >
-                      <span class="identifier" title={row.label}>
-                        {row.label}
+                      <span class="identifier" title={text(row.label)}>
+                        {text(row.label)}
                       </span>
                     </button>
                     {row.location && (
@@ -244,11 +245,12 @@ export function Details({
                     ) : (
                       <PathLabel path={fileLine(row.location)} />
                     )
-                  ) : row.label.includes("/") ? (
+                  ) : typeof row.label === "string" &&
+                    row.label.includes("/") ? (
                     <PathLabel path={row.label} />
                   ) : (
-                    <span class="identifier" title={row.label}>
-                      {row.label}
+                    <span class="identifier" title={text(row.label)}>
+                      {text(row.label)}
                     </span>
                   );
                   const snippet =
@@ -279,7 +281,7 @@ export function Details({
                             id={"row-" + index}
                             class="text-button"
                             aria-label={
-                              row.relationship ? row.label : undefined
+                              row.relationship ? text(row.label) : undefined
                             }
                             onClick={() => rowAction(row)}
                           >
@@ -289,22 +291,33 @@ export function Details({
                           <strong>{label}</strong>
                         )}
                         {row.badge && (
-                          <span class="kind-badge">
-                            {row.badge.replace(
-                              /\bref\b/g,
-                              messages.referenceKind,
+                          <span class="kind-badge">{text(row.badge)}</span>
+                        )}
+                        {row.gap_kind && (
+                          <>
+                            <span
+                              class="kind-badge"
+                              title={gapDescription(row.gap_kind)}
+                            >
+                              {row.gap_kind}
+                            </span>
+                            {typeof row.label === "string" && (
+                              <span class="row-detail">
+                                {gapDescription(row.gap_kind)}
+                              </span>
                             )}
-                          </span>
+                          </>
                         )}
                         {!sites &&
                           row.detail &&
                           row.detail !== row.location?.file && (
                             <span class="row-detail">
-                              {row.detail.includes("/") &&
+                              {typeof row.detail === "string" &&
+                              row.detail.includes("/") &&
                               !row.detail.includes(" ") ? (
                                 <PathLabel path={row.detail} />
                               ) : (
-                                formatBrowseSummary(row.detail)
+                                text(row.detail)
                               )}
                             </span>
                           )}
@@ -312,20 +325,20 @@ export function Details({
                           <span class="row-detail relationship-files">
                             <span
                               class="relationship-path"
-                              title={row.relationship.source_file}
+                              title={text(row.relationship.source_file)}
                             >
                               {shortRelationshipPath(
-                                row.relationship.source_file,
+                                text(row.relationship.source_file),
                               )}
                               <span aria-hidden="true"> →</span>
                             </span>
                             <span class="relationship-destination">
                               <span
                                 class="relationship-path"
-                                title={row.relationship.target_file}
+                                title={text(row.relationship.target_file)}
                               >
                                 {shortRelationshipPath(
-                                  row.relationship.target_file,
+                                  text(row.relationship.target_file),
                                 )}
                               </span>
                               {row.count !== undefined && (
@@ -433,6 +446,7 @@ export function EvidenceNav({
   problem?: Problem;
   step: (direction: -1 | 1) => void;
 }) {
+  const { messages } = useDisplay();
   return (
     <>
       {screen.relationship && <p class="row-detail">{screen.relationship}</p>}
@@ -468,14 +482,15 @@ export function EvidenceNav({
 }
 
 export function ScopeList({ overview }: { overview: View }) {
+  const { messages, text } = useDisplay();
   return (
     <>
       <h2 class="section-title">{messages.indexedScopes}</h2>
       <ul class="rows" aria-label={messages.indexedScopes}>
         {overview.scopes.map((scope, index) => (
           <li key={index}>
-            <strong>{scope.label}</strong>
-            <span class="row-detail">{scope.detail}</span>
+            <strong>{text(scope.label)}</strong>
+            <span class="row-detail">{scope.detail && text(scope.detail)}</span>
           </li>
         ))}
       </ul>
@@ -483,6 +498,7 @@ export function ScopeList({ overview }: { overview: View }) {
   );
 }
 function SitePreview({ line, location }: { line: string; location: Location }) {
+  const { messages } = useDisplay();
   const code = useRef<HTMLElement>(null);
   const mark = useRef<HTMLElement>(null);
   const [start, end] = useMemo(() => {
@@ -580,32 +596,31 @@ export function PathLabel({ path }: { path: string }) {
 }
 
 function Facts({ view }: { view: View }) {
+  const { messages, text } = useDisplay();
   if (view.facts.length === 0) return null;
-  const internal = ["Key", "Provenance", "Syntax provenance", "Symbol"];
+  const internal = new Set(["key", "provenance", "syntaxProvenance", "symbol"]);
   const list = (facts: typeof view.facts) => (
     <dl class="facts">
-      {facts.map((item) => (
-        <div key={item.label}>
-          <dt>{item.label}</dt>
+      {facts.map(({ label, value }) => (
+        <div key={label.id}>
+          <dt>{text(label)}</dt>
           <dd>
-            {/^(Recorded |Hidden |Sites$)/.test(item.label) &&
-            /^\d+$/.test(item.value) ? (
-              formatNumber(Number(item.value))
-            ) : item.label === "File" ||
-              (item.label === "Scope" && item.value.includes("/")) ? (
-              <PathLabel path={item.value} />
+            {typeof value === "string" &&
+            (label.id === "file" ||
+              (label.id === "scope" && value.includes("/"))) ? (
+              <PathLabel path={value} />
             ) : (
-              item.value
+              text(value)
             )}
           </dd>
         </div>
       ))}
     </dl>
   );
-  const technical = view.facts.filter((item) => internal.includes(item.label));
+  const technical = view.facts.filter((item) => internal.has(item.label.id));
   return (
     <>
-      {list(view.facts.filter((item) => !internal.includes(item.label)))}
+      {list(view.facts.filter((item) => !internal.has(item.label.id)))}
       {!!technical.length && (
         <details>
           <summary>{messages.technicalDetails}</summary>
@@ -617,6 +632,7 @@ function Facts({ view }: { view: View }) {
 }
 
 export function Coverage({ coverage }: { coverage: CoverageInfo }) {
+  const { messages, text } = useDisplay();
   const label = {
     recorded: messages.recordedCoverage,
     partial: messages.missingEvidence,
@@ -629,14 +645,14 @@ export function Coverage({ coverage }: { coverage: CoverageInfo }) {
       <ul>
         {coverage.layers.map((entry, index) => (
           <li key={index}>
-            {entry.label}: {entry.value}
+            {text(entry.label)} · {text(entry.value)}
           </li>
         ))}
       </ul>
       {coverage.notes.length > 0 && (
         <ul>
           {coverage.notes.map((note, index) => (
-            <li key={index}>{note}</li>
+            <li key={index}>{text(note)}</li>
           ))}
         </ul>
       )}

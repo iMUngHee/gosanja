@@ -1,3 +1,4 @@
+use crate::dto::DisplayMessage as M;
 use gosanja_schema::position::Range;
 use gosanja_viewer_model::{
     Column, SnapshotModel, SourceLayer, SourceView, VerifiedSource, diff::TestView,
@@ -30,7 +31,7 @@ pub struct SourceEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<VisualAnchor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub anchor_error: Option<String>,
+    pub anchor_error: Option<crate::dto::DisplayMessage>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -53,9 +54,7 @@ impl Attachment {
         model: &SnapshotModel,
         hide_tests: bool,
     ) -> Result<SourceMarkers, Problem> {
-        let source = model
-            .verified_source(&self.0)
-            .map_err(|error| Problem::new("source", error.to_string()))?;
+        let source = model.verified_source(&self.0).map_err(Problem::from)?;
         let path = source.path();
         let visibility = model.test_visibility(if hide_tests {
             TestView::HideTests
@@ -83,10 +82,10 @@ impl Attachment {
                     )
                 }
                 SourceLayer::Relation { id, .. } if visibility.includes_relation(id) => {
-                    (Row::new("Reference"), LocationKind::Reference)
+                    (Row::new(M::Reference), LocationKind::Reference)
                 }
                 SourceLayer::Gap(gap) if visibility.includes_gap(gap) => {
-                    (Row::new("Gap"), LocationKind::Gap)
+                    (Row::new(M::Gap), LocationKind::Gap)
                 }
                 _ => continue,
             };
@@ -100,7 +99,7 @@ impl Attachment {
                 && visibility.includes_relation(observation.relation)
                 && visibility.includes_position(path, Some(line))
             {
-                let mut row = Row::new("Reference");
+                let mut row = Row::new(M::Reference);
                 row.location = Some(Location {
                     file: path.into(),
                     line,
@@ -119,9 +118,7 @@ impl Attachment {
         model: &SnapshotModel,
         request: &SourceRequest,
     ) -> Result<SourceEvidence, Problem> {
-        let source = model
-            .verified_source(&self.0)
-            .map_err(|error| Problem::new("source", error.to_string()))?;
+        let source = model.verified_source(&self.0).map_err(Problem::from)?;
         let anchor = request
             .focus
             .as_ref()
@@ -129,7 +126,7 @@ impl Attachment {
             .transpose();
         let (anchor, anchor_error) = match anchor {
             Ok(anchor) => (anchor, None),
-            Err(error) => (None, Some(error.message)),
+            Err(error) => (None, Some(*error.message)),
         };
         let matches = request.inspect.as_ref().map_or(Ok(Vec::new()), |point| {
             source
@@ -154,7 +151,7 @@ impl Attachment {
                         })
                         .collect()
                 })
-                .map_err(|error| Problem::new("position", error.to_string()))
+                .map_err(Problem::from)
         })?;
         Ok(SourceEvidence {
             coverage: source.coverage().into(),
@@ -168,13 +165,9 @@ impl Attachment {
 
 fn resolve_anchor(source: &SourceView<'_>, focus: &Location) -> Result<VisualAnchor, Problem> {
     if focus.file != source.path() {
-        return Err(Problem::new(
-            "position",
-            "Reported position belongs to another file.",
-        ));
+        return Err(Problem::new("position", M::PositionOtherFile));
     }
-    let fail =
-        |error: gosanja_viewer_model::PositionError| Problem::new("position", error.to_string());
+    let fail = |error: gosanja_viewer_model::PositionError| Problem::from(error);
     let start = source
         .position(focus.line, Column::Utf8(focus.column.unwrap_or(0)))
         .map_err(fail)?;
@@ -272,11 +265,11 @@ mod tests {
             directory: String::new(),
         });
         assert_eq!(view.total, Some(1));
-        assert_eq!(view.rows[0].label, "unicode.rs");
+        assert_eq!(view.rows[0].label, "unicode.rs".into());
         let detail = query(Route::File {
             path: "unicode.rs".into(),
         });
-        assert_eq!(detail.title, "unicode.rs");
+        assert_eq!(detail.title, "unicode.rs".into());
         assert_eq!(detail.total, Some(0));
     }
 }

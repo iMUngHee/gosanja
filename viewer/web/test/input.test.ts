@@ -85,7 +85,7 @@ test("reports the violated decoded byte limit and exact overage for a local bund
       kind: "limit",
       file: "files.jsonl",
       limit: {
-        name: "snapshot bytes",
+        name: "snapshotBytes",
         maximum: "4",
         observed: "5",
         excess: "1",
@@ -104,7 +104,7 @@ test("reports the violated decoded byte limit and exact overage for a local bund
     {
       kind: "limit",
       limit: {
-        name: "table bytes",
+        name: "tableBytes",
         maximum: "2",
         observed: "3",
         excess: "1",

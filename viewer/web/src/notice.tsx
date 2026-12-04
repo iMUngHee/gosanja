@@ -1,25 +1,65 @@
-import type { Problem } from "../bindings/gosanja_web.js";
-import { messages } from "./messages.js";
+import { useState } from "preact/hooks";
+import { useDisplay } from "./display-text.js";
+import type { Problem } from "./input.js";
 
 export function ProblemNotice({ problem }: { problem: Problem }) {
-  const limit = problem.limit;
+  const { messages, text, formatNumber, limitName } = useDisplay();
+  const [copy, setCopy] = useState<{ diagnostic: string; success: boolean }>();
+  const { message, limit, diagnostic } = problem;
+  const description =
+    "id" in message
+      ? text(message)
+      : message.label === "hostStatus"
+        ? messages.hostStatus(message.status)
+        : message.label === "sourceMissingFromFolder"
+          ? messages.sourceMissingFromFolder(message.count, message.path)
+          : messages[message.label];
+
+  async function copyDiagnostic(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopy({ diagnostic: value, success: true });
+    } catch {
+      setCopy({ diagnostic: value, success: false });
+    }
+  }
+
   return (
     <div class="problem" role="alert">
-      <strong>
-        {problem.file}
-        {problem.line === undefined ? "" : messages.errorLine(problem.line)}
-      </strong>
-      <span>{problem.message}</span>
+      {problem.file && (
+        <strong>
+          {problem.file}
+          {problem.line === undefined ? "" : messages.errorLine(problem.line)}
+        </strong>
+      )}
+      <span>{description}</span>
       {limit && (
         <span>
           {messages.limit(
-            limit.name,
-            limit.maximum,
-            limit.observed,
-            limit.excess,
+            limitName(limit.name),
+            formatNumber(BigInt(limit.maximum)),
+            formatNumber(BigInt(limit.observed)),
+            formatNumber(BigInt(limit.excess)),
             limit.at_least,
           )}
         </span>
+      )}
+      {diagnostic && (
+        <>
+          <button
+            class="text-button"
+            onClick={() => void copyDiagnostic(diagnostic)}
+          >
+            {messages.copyDiagnostic}
+          </button>
+          {copy?.diagnostic === diagnostic && (
+            <span role="status">
+              {copy.success
+                ? messages.diagnosticCopied
+                : messages.diagnosticCopyFailed}
+            </span>
+          )}
+        </>
       )}
     </div>
   );

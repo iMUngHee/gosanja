@@ -811,6 +811,12 @@ mark.point {
   border-radius: 6px;
   background: var(--paper);
 }
+.language-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
 .hidden-count {
   color: var(--muted);
   font-size: 12px;
@@ -1124,6 +1130,21 @@ mark.point {
     padding-inline: 12px;
     gap: 8px;
   }
+  .app-rail .nav-link {
+    gap: 4px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .tile {
+    padding-inline: 8px;
+  }
+  .tile strong {
+    word-break: keep-all;
+  }
+  .tile data {
+    font-size: clamp(18px, 6vw, 24px);
+    white-space: nowrap;
+  }
   .open-page {
     padding-top: 24px;
   }
@@ -1133,6 +1154,7 @@ mark.point {
 }
 @media (pointer: coarse) {
   button,
+  .theme-picker,
   .file-button,
   .nav-link,
   .text-button {

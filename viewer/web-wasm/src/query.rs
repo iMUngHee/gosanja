@@ -1,3 +1,4 @@
+use crate::dto::DisplayMessage as M;
 use crate::dto::{
     Location, LocationKind, PackageId, Problem, RelationshipLabel, Request, Route, Row, View, word,
 };
@@ -42,7 +43,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
                 .visible_search(text, &visibility, page)
                 .map(|(result, excluded)| {
                     let baseline = visibility.hides_tests().then_some(result.total + excluded);
-                    project("Search", result, entity_row, baseline)
+                    project(M::Search, result, entity_row, baseline)
                 })
         }
         Route::External { package } => model
@@ -68,7 +69,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
             }),
         route => listings(model, route, &visibility, page),
     };
-    let mut result = result.map_err(|error| Problem::new("query", error.to_string()))?;
+    let mut result = result.map_err(Problem::from)?;
     result.previous = (request.offset > 0).then_some(request.offset.saturating_sub(PAGE_SIZE));
     if matches!(
         request.route,
@@ -123,7 +124,7 @@ fn navigation(
                 .transpose()?
                 .map(|page| page.total);
             let result = model.visible_children(key, selection, visibility, page)?;
-            Ok(project("Entities", result, entity_row, baseline))
+            Ok(project(M::Entities, result, entity_row, baseline))
         }
         Route::FlatFiles => {
             let baseline = filtered
@@ -132,7 +133,7 @@ fn navigation(
                 .map(|page| page.total);
             let result = model.visible_files(selection, visibility, page)?;
             Ok(project(
-                "Indexed files",
+                M::IndexedFiles,
                 result,
                 |row| file_node(model, FileNode::File(row), visibility, None),
                 baseline,
@@ -175,9 +176,9 @@ fn directory_view(
     let (counts, children) = model.visible_directory_counts(directory, visibility, paths);
     let mut view = project(
         if directory.is_empty() {
-            "Files"
+            M::Files.into()
         } else {
-            directory
+            crate::dto::DisplayText::from(directory)
         },
         result,
         |node| {
@@ -191,24 +192,22 @@ fn directory_view(
         },
         baseline,
     );
-    view.fact("Recorded files", counts.files.to_string());
-    view.fact("Recorded definitions", counts.definitions.to_string());
-    view.fact("Recorded gaps", counts.gaps.to_string());
+    view.fact(M::RecordedFiles, M::number(&counts.files));
+    view.fact(M::RecordedDefinitions, M::number(&counts.definitions));
+    view.fact(M::RecordedGaps, M::number(&counts.gaps));
     if visibility.hides_tests() && selection.target.is_none() {
         let all = model.directory_structure(directory);
         view.fact(
-            "Hidden files",
-            all.files.saturating_sub(counts.files).to_string(),
+            M::HiddenFiles,
+            M::number(&all.files.saturating_sub(counts.files)),
         );
         view.fact(
-            "Hidden definitions",
-            all.definitions
-                .saturating_sub(counts.definitions)
-                .to_string(),
+            M::HiddenDefinitions,
+            M::number(&all.definitions.saturating_sub(counts.definitions)),
         );
         view.fact(
-            "Hidden gaps",
-            all.gaps.saturating_sub(counts.gaps).to_string(),
+            M::HiddenGaps,
+            M::number(&all.gaps.saturating_sub(counts.gaps)),
         );
     }
     if let Some(key) = selection.target {
@@ -230,11 +229,11 @@ fn directory_view(
             view.unplaced_gaps = Some(model.visible_unplaced_gap_count(visibility));
         }
         view.links
-            .push(Row::link("List all indexed files", Route::FlatFiles));
+            .push(Row::link(M::ListIndexedFiles, Route::FlatFiles));
     } else {
         let parent = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
         view.links.push(Row::link(
-            "Parent folder",
+            M::ParentFolder,
             Route::Files {
                 directory: parent.into(),
             },
@@ -251,7 +250,7 @@ fn listings(
 ) -> Result<View, QueryError> {
     let result = match route {
         Route::Targets => project(
-            "Targets",
+            M::Targets,
             model.targets(page)?,
             |target| {
                 Row::new(&target.name)
@@ -264,7 +263,7 @@ fn listings(
             None,
         ),
         Route::Externals => project(
-            "External packages",
+            M::ExternalPackages,
             model.external_packages(page)?,
             |entry| {
                 let package = entry.package;
@@ -278,10 +277,11 @@ fn listings(
                         },
                     },
                 )
-                .with_detail(format!(
-                    "{} · {} · {} symbols",
-                    package.manager, package.version, entry.symbols
-                ))
+                .with_detail(M::ExternalSummary {
+                    manager: package.manager.clone(),
+                    version: package.version.clone(),
+                    symbols: entry.symbols,
+                })
             },
             None,
         ),
@@ -296,7 +296,7 @@ fn listings(
                 page,
             )?;
             let baseline = visibility.hides_tests().then_some(result.total + excluded);
-            project("Gaps", result, |gap| gap_row(model, gap), baseline)
+            project(M::Gaps, result, |gap| gap_row(model, gap), baseline)
         }
         Route::Relationships { key, incoming } => {
             crate::relation_view::related(model, key, *incoming, visibility, page, false)?
@@ -308,15 +308,15 @@ fn listings(
             let (result, excluded) =
                 model.visible_relationship_sites(RelationId(*id), visibility, page)?;
             let baseline = visibility.hides_tests().then_some(result.total + excluded);
-            project("Relationship sites", result, site_row, baseline)
+            project(M::RelationshipSites, result, site_row, baseline)
         }
         Route::Outline { key, path } => outline(model, key, path, page)?,
         Route::Declarations { key } => project(
-            "Declarations",
+            M::Declarations,
             model.declarations(key, page)?,
             |declaration| {
                 located(
-                    "Declaration",
+                    M::Declaration,
                     &declaration.file,
                     declaration.name,
                     LocationKind::Definition,
@@ -325,7 +325,7 @@ fn listings(
             None,
         ),
         Route::Collision { key } => project(
-            "Collision members",
+            M::CollisionMembers,
             model.collision_members(key, page)?,
             entity_row,
             None,
@@ -336,7 +336,7 @@ fn listings(
 }
 
 fn project<T>(
-    title: impl Into<String>,
+    title: impl Into<crate::dto::DisplayText>,
     page: Page<'_, T>,
     map: impl FnMut(T) -> Row,
     baseline: Option<usize>,
@@ -358,43 +358,43 @@ fn overview(
 ) -> Result<View, QueryError> {
     let manifest = model.manifest();
     let mut view = directory_view(model, "", selection, visibility, page)?;
-    view.title.clone_from(&manifest.project.name);
-    view.links.push(Row::link("Browse targets", Route::Targets));
-    view.fact("Snapshot schema", &manifest.schema);
+    view.title = (&manifest.project.name).into();
+    view.links.push(Row::link(M::BrowseTargets, Route::Targets));
+    view.fact(M::SnapshotSchema, &manifest.schema);
     view.fact(
-        "Producer",
+        M::Producer,
         format!("{} {}", manifest.tool.name, manifest.tool.version),
     );
     let counts = manifest.counts;
     let relationships = visibility.relation_count();
-    view.fact("Relationships", relationships.to_string());
+    view.fact(M::Relationships, M::number(&relationships));
     if visibility.hides_tests() {
         let recorded = model.test_visibility(TestView::Include).relation_count();
         view.fact(
-            "Hidden relationships",
-            recorded.saturating_sub(relationships).to_string(),
+            M::HiddenRelationships,
+            M::number(&recorded.saturating_sub(relationships)),
         );
     }
     for (label, number) in [
-        ("Files", counts.files),
-        ("Entities", counts.entities),
-        ("External symbols", counts.externals),
-        ("Targets", counts.targets),
-        ("Syntax rows", counts.syntax),
-        ("Gaps", counts.gaps),
-        ("Dropped local references", counts.dropped_local_references),
+        (M::Files, counts.files),
+        (M::Entities, counts.entities),
+        (M::ExternalSymbols, counts.externals),
+        (M::Targets, counts.targets),
+        (M::SyntaxRows, counts.syntax),
+        (M::Gaps, counts.gaps),
+        (M::DroppedLocalReferences, counts.dropped_local_references),
     ] {
-        view.fact(label, number.to_string());
+        view.fact(label, M::number(&number));
     }
     for scope in &manifest.scopes {
         let layers = scope.layers;
-        view.scopes.push(Row::new(&scope.path).with_detail(format!(
-            "Base {} · syntax {} · calls {} · build {}",
-            word(layers.base),
-            word(layers.syntax),
-            word(layers.calls),
-            word(layers.build),
-        )));
+        view.scopes
+            .push(Row::new(&scope.path).with_detail(M::LayerSummary {
+                base: word(layers.base),
+                syntax: word(layers.syntax),
+                calls: word(layers.calls),
+                build: word(layers.build),
+            }));
     }
     Ok(view)
 }
@@ -402,7 +402,7 @@ fn overview(
 fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> View {
     let lookup = model.entity(key);
     let Some(detail) = lookup.detail else {
-        let mut view = View::new("Entity");
+        let mut view = View::new(M::Entity);
         view.coverage = Some(lookup.coverage.into());
         return view;
     };
@@ -411,25 +411,25 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
     entity_identity(&mut view, row, key);
     if let Some(syntax) = detail.syntax {
         if let Some(visibility) = &syntax.visibility {
-            view.fact("Visibility", visibility);
+            view.fact(M::Visibility, visibility);
         }
         for (label, values) in [
-            ("Qualifiers", &syntax.qualifiers),
-            ("Attributes", &syntax.attributes),
-            ("Directives", &syntax.directives),
+            (M::Qualifiers, &syntax.qualifiers),
+            (M::Attributes, &syntax.attributes),
+            (M::Directives, &syntax.directives),
         ] {
             if let Some(values) = values {
                 view.fact(label, values.join(", "));
             }
         }
-        view.fact("Syntax provenance", &syntax.src);
+        view.fact(M::SyntaxProvenance, &syntax.src);
     }
     view.breadcrumb = detail.breadcrumb.into_iter().map(entity_row).collect();
     view.coverage = Some(lookup.coverage.into());
     if let Some(def) = &row.def {
         view.rows.push(
             located(
-                "Definition name",
+                M::DefinitionName,
                 &def.file,
                 def.name,
                 LocationKind::Definition,
@@ -438,22 +438,22 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
         );
         if let Some(body) = def.body {
             view.rows.push(
-                located("Definition body", &def.file, body, LocationKind::Definition)
+                located(M::DefinitionBody, &def.file, body, LocationKind::Definition)
                     .with_provenance(def.body_src.as_deref().unwrap_or(&row.src)),
             );
         } else {
-            view.fact("Definition body", "No body range recorded");
+            view.fact(M::DefinitionBody, M::NoBodyRange);
         }
     }
     let mut incoming = Row::link(
-        "Incoming relationships",
+        M::IncomingRelationships,
         Route::Relationships {
             key: key.into(),
             incoming: true,
         },
     );
     let mut outgoing = Row::link(
-        "Outgoing relationships",
+        M::OutgoingRelationships,
         Route::Relationships {
             key: key.into(),
             incoming: false,
@@ -463,23 +463,23 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
     outgoing.count = crate::relation_view::peer_count(model, key, false, visibility).ok();
     view.links.extend([
         Row::link(
-            "Contained entities",
+            M::ContainedEntities,
             Route::Entities {
                 parent: Some(key.into()),
             },
         ),
-        Row::link("Declarations", Route::Declarations { key: key.into() }),
+        Row::link(M::Declarations, Route::Declarations { key: key.into() }),
         incoming,
         outgoing,
         Row::link(
-            "Syntax outline",
+            M::SyntaxOutline,
             Route::Outline {
                 key: key.into(),
                 path: Vec::new(),
             },
         ),
         Row::link(
-            "Related gaps",
+            M::RelatedGaps,
             Route::Gaps {
                 file: None,
                 entity: Some(key.into()),
@@ -488,7 +488,7 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
     ]);
     if row.group || row.member_of.is_some() {
         view.links.push(Row::link(
-            "Collision members",
+            M::CollisionMembers,
             Route::Collision { key: key.into() },
         ));
     }
@@ -497,18 +497,18 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
 
 fn entity_identity(view: &mut View, row: &EntityRow, key: &str) {
     if let Some(definition) = &row.def {
-        view.fact("File", &definition.file);
+        view.fact(M::File, &definition.file);
     }
-    view.fact("Key", key);
-    view.fact("Provenance", &row.src);
+    view.fact(M::Key, key);
+    view.fact(M::Provenance, &row.src);
     if let Some(symbol) = &row.symbol {
-        view.fact("Symbol", symbol);
+        view.fact(M::Symbol, symbol);
     }
     if let Some(kind) = &row.kind {
-        view.fact("Kind", kind.rsplit(':').next().unwrap_or(kind));
+        view.fact(M::Kind, kind.rsplit(':').next().unwrap_or(kind));
     }
     if let Some(test) = row.test {
-        view.fact("Test classification", word(test));
+        view.fact(M::TestClassification, word(test));
     }
 }
 
@@ -526,7 +526,7 @@ fn outline(
         .map(|def| def.file.as_str());
     let mut index = page.offset;
     let mut view = project(
-        "Syntax outline",
+        M::SyntaxOutline,
         outline.nodes,
         |node| {
             let mut child = path.to_vec();
@@ -546,17 +546,17 @@ fn outline(
                     path: child,
                 });
             }
-            row.detail.clone_from(&node.detail);
+            row.detail = node.detail.as_ref().map(Into::into);
             row
         },
         None,
     );
     if !outline.recorded {
-        view.fact("Outline", "No outline was recorded for this entity.");
+        view.fact(M::Outline, M::NoOutline);
     }
     if let Some((_, parent)) = path.split_last() {
         view.links.push(Row::link(
-            "Parent outline",
+            M::ParentOutline,
             Route::Outline {
                 key: key.into(),
                 path: parent.to_vec(),
@@ -574,19 +574,19 @@ fn file(
 ) -> View {
     let mut view = View::new(path);
     match model.scope_of_file(path) {
-        Some(FileScope::Recorded(scope)) => view.fact("Scope", scope),
-        Some(FileScope::OutsideScopes) => view.fact("Scope", "Outside recorded scopes"),
-        None => view.fact("Scope", "File was not recorded"),
+        Some(FileScope::Recorded(scope)) => view.fact(M::Scope, scope),
+        Some(FileScope::OutsideScopes) => view.fact(M::Scope, M::OutsideScopes),
+        None => view.fact(M::Scope, M::FileNotRecorded),
     }
     let counts = model.visible_file_structure(path, visibility);
     if let Some(row) = model.file_row(path) {
         if let Some(language) = &row.language {
-            view.fact("Language", language);
+            view.fact(M::Language, language);
         }
-        view.fact("Recorded lines", row.lines.to_string());
+        view.fact(M::RecordedLines, M::number(&row.lines));
     }
-    view.fact("Recorded definitions", counts.definitions.to_string());
-    view.fact("Recorded gaps", counts.gaps.to_string());
+    view.fact(M::RecordedDefinitions, M::number(&counts.definitions));
+    view.fact(M::RecordedGaps, M::number(&counts.gaps));
     let mut definitions: Vec<_> = model
         .definitions_in_file(path)
         .filter(|row| visibility.includes_entity(&row.key))
@@ -605,7 +605,7 @@ fn file(
     let end = page.offset.saturating_add(view.rows.len());
     view.next = (end < counts.definitions).then_some(end);
     view.links.push(Row::link(
-        "File gaps",
+        M::FileGaps,
         Route::Gaps {
             file: Some(path.into()),
             entity: None,
@@ -626,16 +626,11 @@ fn entity_row(row: &EntityRow) -> Row {
         .as_ref()
         .map(|kind| kind.rsplit(':').next().unwrap_or(kind).into());
     if let Some(def) = &row.def {
-        entry.detail = Some(def.file.clone());
+        entry.detail = Some((&def.file).into());
         entry.location =
             Some(Location::range(&def.file, def.name).with_kind(LocationKind::Definition));
     }
     entry
-}
-
-fn counted(count: usize, noun: &str) -> String {
-    let suffix = if count == 1 { "" } else { "s" };
-    format!("{count} {noun}{suffix}")
 }
 
 fn file_node(
@@ -653,17 +648,16 @@ fn file_node(
                     directory: path.into(),
                 },
             )
-            .with_detail(format!(
-                "{} · {} · {}",
-                counted(counts.files, "file"),
-                counted(counts.definitions, "definition"),
-                counted(counts.gaps, "gap")
-            ))
+            .with_detail(M::DirectorySummary {
+                files: counts.files,
+                definitions: counts.definitions,
+                gaps: counts.gaps,
+            })
         }
         FileNode::GapOnly(path) => {
             let counts = model.visible_file_structure(path, visibility);
             Row::link(path, Route::File { path: path.into() })
-                .with_detail(format!("{} · no indexed file", counted(counts.gaps, "gap")))
+                .with_detail(M::GapOnly { gaps: counts.gaps })
         }
         FileNode::File(row) => {
             let counts = model.visible_file_structure(&row.path, visibility);
@@ -673,17 +667,21 @@ fn file_node(
                     path: row.path.clone(),
                 },
             )
-            .with_detail(format!(
-                "{} · {} · {}",
-                row.language.as_deref().unwrap_or("Unknown language"),
-                counted(counts.definitions, "definition"),
-                counted(counts.gaps, "gap")
-            ))
+            .with_detail(M::FileSummary {
+                language: row.language.clone(),
+                definitions: counts.definitions,
+                gaps: counts.gaps,
+            })
         }
     }
 }
 
-fn located(label: impl Into<String>, file: &str, range: Range, kind: LocationKind) -> Row {
+fn located(
+    label: impl Into<crate::dto::DisplayText>,
+    file: &str,
+    range: Range,
+    kind: LocationKind,
+) -> Row {
     let mut row = Row::new(label);
     row.location = Some(Location::range(file, range).with_kind(kind));
     row
@@ -696,7 +694,9 @@ fn relation_row(model: &SnapshotModel, relation: Relationship<'_>) -> Row {
         format!("{source} → {target}"),
         Route::Sites { id: relation.id.0 },
     )
-    .with_badge(word(relation.kind));
+    .with_badge(M::RelationKinds {
+        kinds: vec![word(relation.kind)],
+    });
     row.relationship = Some(RelationshipLabel {
         source,
         target,
@@ -714,23 +714,27 @@ pub(crate) fn site_row(site: RelationSite<'_>) -> Row {
             syntax_import,
         } => located(
             if syntax_import {
-                "Syntax import"
+                M::SyntaxImport
             } else {
-                "Recorded range"
+                M::RecordedRange
             },
             site.file(),
             site.range(),
             LocationKind::Reference,
         )
-        .with_badge(if syntax_import { "import" } else { "reference" }),
+        .with_badge(M::RelationKinds {
+            kinds: vec![if syntax_import { "import" } else { "ref" }.into()],
+        }),
         RelationSite::Evidence(evidence) => {
             let label = match (evidence.end, evidence.col, evidence.line) {
-                (Some(_), _, _) => "Call range",
-                (None, Some(_), _) => "Call point",
-                (None, None, Some(_)) => "Call line",
-                _ => "Call observation",
+                (Some(_), _, _) => M::CallRange,
+                (None, Some(_), _) => M::CallPoint,
+                (None, None, Some(_)) => M::CallLine,
+                _ => M::CallObservation,
             };
-            let mut row = Row::new(label).with_badge("call");
+            let mut row = Row::new(label).with_badge(M::RelationKinds {
+                kinds: vec!["call".into()],
+            });
             if let Some(build) = &evidence.build {
                 row.provenance.push(build.clone());
             }
@@ -759,11 +763,12 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     let names: std::collections::BTreeSet<_> =
         entities.iter().map(|entity| entity.name.as_str()).collect();
     let label = if names.is_empty() {
-        kind.replace('-', " ")
+        crate::dto::DisplayText::from(M::GapTitle { code: kind.clone() })
     } else {
-        names.into_iter().collect::<Vec<_>>().join(", ")
+        names.into_iter().collect::<Vec<_>>().join(", ").into()
     };
-    let mut row = Row::new(label).with_badge(kind).with_provenance(&gap.src);
+    let mut row = Row::new(label).with_provenance(&gap.src);
+    row.gap_kind = Some(kind);
     if gap.gap == gosanja_schema::snapshot::GapKind::UnattributedReferences {
         row.gap_count = gap.count.map(|count| count.to_string());
     }
@@ -793,7 +798,7 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     {
         row.route = Some(Route::File { path: file.clone() });
         if row.location.is_none() {
-            row.detail = Some(file.clone());
+            row.detail = Some(file.into());
         }
     }
     row
@@ -831,15 +836,31 @@ mod tests {
         builder.finish().unwrap()
     }
 
+    fn count(view: &View, label: &M) -> usize {
+        let value = &view
+            .facts
+            .iter()
+            .find(|fact| &fact.label == label)
+            .unwrap()
+            .value;
+        let crate::dto::DisplayText::Message(message) = value else {
+            panic!("expected numeric fact: {value:?}");
+        };
+        let M::Number { decimal } = message.as_ref() else {
+            panic!("expected numeric fact: {value:?}");
+        };
+        decimal.parse().unwrap()
+    }
+
     #[test]
     fn unlocated_collision_links_to_a_file_without_claiming_a_gap_position() {
         let model = fixture("ts-flow", &[]);
         let mut gap = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
         gap.keys = Some(vec!["npm:ts-flow:src/`shapes.ts`/Shape#~1".into()]);
         let row = gap_row(&model, &gap);
-        assert_eq!(row.label, "Shape");
-        assert_eq!(row.badge.as_deref(), Some("symbol-collision"));
-        assert_eq!(row.detail.as_deref(), Some("src/shapes.ts"));
+        assert_eq!(row.label, "Shape".into());
+        assert_eq!(row.gap_kind.as_deref(), Some("symbol-collision"));
+        assert_eq!(row.detail, Some("src/shapes.ts".into()));
         assert!(matches!(row.route, Some(Route::File { path }) if path == "src/shapes.ts"));
         assert!(row.location.is_none());
     }
@@ -869,15 +890,6 @@ mod tests {
         };
         let all = directory(false);
         let visible = directory(true);
-        let count = |view: &View, label| {
-            view.facts
-                .iter()
-                .find(|fact| fact.label == label)
-                .unwrap()
-                .value
-                .parse::<usize>()
-                .unwrap()
-        };
         let gaps = query(
             Route::Gaps {
                 file: None,
@@ -886,19 +898,19 @@ mod tests {
             true,
         );
         let files = query(Route::FlatFiles, true);
-        assert_eq!(count(&all, "Recorded gaps"), 12);
-        assert_eq!(gaps.total, Some(count(&visible, "Recorded gaps")));
-        assert_eq!(gaps.excluded, Some(count(&visible, "Hidden gaps")));
-        assert!(count(&visible, "Hidden gaps") > 0);
+        assert_eq!(count(&all, &M::RecordedGaps), 12);
+        assert_eq!(gaps.total, Some(count(&visible, &M::RecordedGaps)));
+        assert_eq!(gaps.excluded, Some(count(&visible, &M::HiddenGaps)));
+        assert!(count(&visible, &M::HiddenGaps) > 0);
         assert_eq!(
-            count(&visible, "Recorded gaps") + count(&visible, "Hidden gaps"),
-            count(&all, "Recorded gaps")
+            count(&visible, &M::RecordedGaps) + count(&visible, &M::HiddenGaps),
+            count(&all, &M::RecordedGaps)
         );
-        assert_eq!(files.excluded, Some(count(&visible, "Hidden files")));
-        assert_eq!(files.total, Some(count(&visible, "Recorded files")));
+        assert_eq!(files.excluded, Some(count(&visible, &M::HiddenFiles)));
+        assert_eq!(files.total, Some(count(&visible, &M::RecordedFiles)));
         assert_eq!(
-            count(&visible, "Recorded definitions") + count(&visible, "Hidden definitions"),
-            count(&all, "Recorded definitions")
+            count(&visible, &M::RecordedDefinitions) + count(&visible, &M::HiddenDefinitions),
+            count(&all, &M::RecordedDefinitions)
         );
     }
 
@@ -961,18 +973,8 @@ mod tests {
             },
         ] {
             let summary = query(&model, route, true);
-            let count = |label| {
-                summary
-                    .facts
-                    .iter()
-                    .find(|fact| fact.label == label)
-                    .unwrap()
-                    .value
-                    .parse::<usize>()
-                    .ok()
-            };
-            assert_eq!(count("Recorded gaps"), listing.total);
-            assert_eq!(count("Hidden gaps"), listing.excluded);
+            assert_eq!(Some(count(&summary, &M::RecordedGaps)), listing.total);
+            assert_eq!(Some(count(&summary, &M::HiddenGaps)), listing.excluded);
         }
         for (tests, hide_tests, extra_unplaced) in [
             (TestView::Include, false, 3),

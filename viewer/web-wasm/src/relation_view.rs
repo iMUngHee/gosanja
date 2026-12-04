@@ -1,3 +1,4 @@
+use crate::dto::DisplayMessage as M;
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_model::{
@@ -8,7 +9,7 @@ use gosanja_viewer_model::{
 use crate::dto::{Location, RelationshipLabel, Route, Row, View, word};
 use crate::query::site_row;
 
-type Sites = BTreeMap<(Option<Location>, String), (Row, bool)>;
+type Sites = BTreeMap<(Option<Location>, Option<crate::dto::DisplayText>), (Row, bool)>;
 
 #[derive(Default)]
 struct Peer {
@@ -70,9 +71,9 @@ pub(crate) fn related(
     sites: bool,
 ) -> Result<View, QueryError> {
     let title = if incoming {
-        "Incoming relationships"
+        M::IncomingRelationships
     } else {
-        "Outgoing relationships"
+        M::OutgoingRelationships
     };
     let route = Route::RelatedSites {
         key: key.to_owned(),
@@ -113,8 +114,9 @@ pub(crate) fn related(
         } else {
             format!("{selected} → {name}")
         };
-        let mut group =
-            Row::new(&caption).with_badge(peer.kinds.into_iter().collect::<Vec<_>>().join(" / "));
+        let mut group = Row::new(&caption).with_badge(M::RelationKinds {
+            kinds: peer.kinds.into_iter().collect(),
+        });
         group.offset = Some(sequence.len());
         group.provenance = peer.provenance.into_iter().collect();
         let count = peer.sites.values().filter(|(_, visible)| *visible).count();
@@ -141,14 +143,14 @@ pub(crate) fn related(
         groups.push(group);
         for (_, (mut site, visible)) in peer.sites {
             if visible {
-                site.detail = Some(caption.clone());
+                site.detail = Some((&caption).into());
                 sequence.push(site);
             }
         }
     }
 
-    let mut view = View::new(if sites { "Relationship sites" } else { title });
-    view.fact("Sites", sequence.len().to_string());
+    let mut view = View::new(if sites { M::RelationshipSites } else { title });
+    view.fact(M::Sites, M::number(&sequence.len()));
     let items = if sites { sequence } else { groups };
     let end = page.offset.saturating_add(page.limit);
     view.total = Some(items.len());
@@ -185,11 +187,7 @@ fn extend_sites(
         for site in slice.items {
             let visible = visible_relation && visibility.includes_site(site);
             let row = site_row(site);
-            let kind = if row.location.is_some() {
-                String::new()
-            } else {
-                row.label.clone()
-            };
+            let kind = row.location.is_none().then(|| row.label.clone());
             let (record, included) = output
                 .entry((row.location.clone(), kind))
                 .or_insert_with(|| (row.clone(), false));
@@ -217,23 +215,20 @@ fn extend_sites(
     }
 }
 
-pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, String) {
+pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, crate::dto::DisplayText) {
     model.entity(key).detail.map_or_else(
         || {
             (
                 key.rsplit(':').next().unwrap_or(key).into(),
-                "External or unresolved symbol".into(),
+                M::ExternalSymbol.into(),
             )
         },
         |detail| {
-            let path = detail
-                .row
-                .def
-                .as_ref()
-                .map_or("No recorded definition", |definition| {
-                    definition.file.as_str()
-                });
-            (detail.row.name.clone(), path.into())
+            let path = detail.row.def.as_ref().map_or_else(
+                || M::NoRecordedDefinition.into(),
+                |definition| (&definition.file).into(),
+            );
+            (detail.row.name.clone(), path)
         },
     )
 }

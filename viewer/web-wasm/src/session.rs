@@ -1,3 +1,4 @@
+use crate::dto::{DisplayMessage as M, LimitName};
 use gosanja_schema::snapshot::Manifest;
 use gosanja_viewer_model::{
     Column, Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table, VerifiedSource,
@@ -33,7 +34,7 @@ impl Session {
                 if manifest.len() > limits.snapshot_bytes.min(limits.table_bytes) {
                     return Problem::limit(
                         error.file,
-                        "manifest bytes",
+                        LimitName::ManifestBytes,
                         limits.table_bytes as u64,
                         manifest.len() as u64,
                     );
@@ -54,7 +55,7 @@ impl Session {
                     .sum::<u128>();
                     let mut problem = Problem::limit(
                         error.file,
-                        "snapshot records",
+                        LimitName::SnapshotRecords,
                         u64::from(limits.records),
                         0,
                     );
@@ -77,7 +78,7 @@ impl Session {
         let table = Table::ALL
             .into_iter()
             .find(|table| table.file_name() == name)
-            .ok_or_else(|| Problem::new("table-order", "Unknown snapshot table."))?;
+            .ok_or_else(|| Problem::new("table-order", M::UnknownTable))?;
         let builder = self.builder.as_mut().ok_or_else(no_builder)?;
         builder.read_table(table, bytes).map_err(|error| {
             if error.kind == LoadErrorKind::Limit {
@@ -103,12 +104,16 @@ impl Session {
         reason = "the wasm-bindgen ABI receives a JavaScript value"
     )]
     pub fn query(&self, request: Ts<Request>) -> Result<Ts<View>, JsValue> {
-        let request = request
-            .to_rust()
-            .map_err(|error| Problem::new("request", error.to_string()))?;
+        let request = request.to_rust().map_err(|error| {
+            Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+        })?;
         query::view(self.model()?, &request)?
             .into_ts()
-            .map_err(|error| Problem::new("binding", error.to_string()).into())
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
     }
 
     pub fn attach_source(&mut self, path: String, bytes: Vec<u8>) -> Result<(), JsValue> {
@@ -121,10 +126,14 @@ impl Session {
     pub fn source_markers(&self, hide_tests: bool) -> Result<Ts<SourceMarkers>, JsValue> {
         self.attachment
             .as_ref()
-            .ok_or_else(|| Problem::new("source", "Attach source for this file."))?
+            .ok_or_else(|| Problem::new("source", M::AttachSource))?
             .markers(self.model()?, hide_tests)?
             .into_ts()
-            .map_err(|error| Problem::new("binding", error.to_string()).into())
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
     }
 
     pub fn source_lines(
@@ -137,7 +146,7 @@ impl Session {
         let source = self
             .model()?
             .verified_source(&verified)
-            .map_err(|error| Problem::new("source", error.to_string()))?;
+            .map_err(Problem::from)?;
         Ok(lines
             .iter()
             .map(|&line| {
@@ -160,17 +169,21 @@ impl Session {
         &self,
         request: Ts<SourceRequest>,
     ) -> Result<Ts<SourceEvidence>, JsValue> {
-        let request = request
-            .to_rust()
-            .map_err(|error| Problem::new("request", error.to_string()))?;
+        let request = request.to_rust().map_err(|error| {
+            Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+        })?;
         let source = self
             .attachment
             .as_ref()
-            .ok_or_else(|| Problem::new("source", "Attach source for this file."))?;
+            .ok_or_else(|| Problem::new("source", M::AttachSource))?;
         source
             .evidence(self.model()?, &request)?
             .into_ts()
-            .map_err(|error| Problem::new("binding", error.to_string()).into())
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
     }
 
     pub fn detach_source(&mut self) {
@@ -183,7 +196,7 @@ impl Session {
         if bytes.len() > Limits::default().source_bytes {
             return Err(Problem::limit(
                 &path,
-                "source bytes",
+                LimitName::SourceBytes,
                 Limits::default().source_bytes as u64,
                 bytes.len() as u64,
             ));
@@ -191,7 +204,7 @@ impl Session {
         self.model()?
             .verify_source(path.clone(), bytes)
             .map_err(|error| {
-                let mut problem = Problem::new("source", error.to_string());
+                let mut problem = Problem::from(error);
                 problem.file = Some(path);
                 problem
             })
@@ -200,12 +213,12 @@ impl Session {
     fn model(&self) -> Result<&SnapshotModel, Problem> {
         self.model
             .as_ref()
-            .ok_or_else(|| Problem::new("snapshot", "Open a snapshot first."))
+            .ok_or_else(|| Problem::new("snapshot", M::SnapshotRequired))
     }
 }
 
 fn no_builder() -> Problem {
-    Problem::new("snapshot", "Begin a snapshot import first.")
+    Problem::new("snapshot", M::BeginSnapshot)
 }
 
 fn table_limit(
@@ -219,13 +232,18 @@ fn table_limit(
     if bytes.len() > limits.table_bytes {
         return Problem::limit(
             name,
-            "table bytes",
+            LimitName::TableBytes,
             limits.table_bytes as u64,
             bytes.len() as u64,
         );
     }
     if total > limits.snapshot_bytes as u64 {
-        return Problem::limit(name, "snapshot bytes", limits.snapshot_bytes as u64, total);
+        return Problem::limit(
+            name,
+            LimitName::SnapshotBytes,
+            limits.snapshot_bytes as u64,
+            total,
+        );
     }
     if let Some(line) = line {
         let len = bytes
@@ -233,11 +251,16 @@ fn table_limit(
             .nth(line.saturating_sub(1))
             .map_or(0, <[u8]>::len);
         if len > limits.record_bytes {
-            return Problem::limit(name, "record bytes", limits.record_bytes as u64, len as u64);
+            return Problem::limit(
+                name,
+                LimitName::RecordBytes,
+                limits.record_bytes as u64,
+                len as u64,
+            );
         }
     }
     let maximum = u64::from(limits.records);
-    let mut problem = Problem::limit(name, "snapshot records", maximum, maximum + 1);
+    let mut problem = Problem::limit(name, LimitName::SnapshotRecords, maximum, maximum + 1);
     if let Some(hit) = &mut problem.limit {
         hit.at_least = true;
     }
@@ -259,13 +282,27 @@ mod tests {
         };
         let file = "entities.jsonl";
         for (previous, bytes, line, name, excess, at_least) in [
-            (0, &b"012345678901234"[..], None, "table bytes", "1", false),
-            (10, &b"01234567890"[..], None, "snapshot bytes", "1", false),
+            (
+                0,
+                &b"012345678901234"[..],
+                None,
+                LimitName::TableBytes,
+                "1",
+                false,
+            ),
+            (
+                10,
+                &b"01234567890"[..],
+                None,
+                LimitName::SnapshotBytes,
+                "1",
+                false,
+            ),
             (
                 6,
                 &b"{}\n0123456789\n"[..],
                 Some(2),
-                "record bytes",
+                LimitName::RecordBytes,
                 "6",
                 false,
             ),
@@ -273,7 +310,7 @@ mod tests {
                 0,
                 &b"0123\n0123\n"[..],
                 Some(2),
-                "snapshot records",
+                LimitName::SnapshotRecords,
                 "1",
                 true,
             ),

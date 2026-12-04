@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readAddress } from "../src/address.ts";
+import { readAddress, writeLanguage } from "../src/address.ts";
 import { BrowserWorker } from "../src/browser-worker.ts";
 import { autoOpenSnapshot, sourceFolderFiles } from "../src/input.ts";
 import { positionLabel, SourceText } from "../src/source-text.ts";
@@ -54,6 +54,40 @@ test("decodes typed route ancestry and excludes bookmark display labels", () => 
   assert.equal(readAddress("view=%7B").navigation, undefined);
 });
 
+test("changing language preserves the snapshot route and history entry", (t) => {
+  const state = { input: 3, documentId: "document" };
+  const current = {
+    href: "https://example.com/viewer/?snapshot=%2Fsnap%2F&theme=Dracula#anchor",
+  };
+  const original = current.href;
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: current,
+  });
+  Object.defineProperty(globalThis, "history", {
+    configurable: true,
+    value: {
+      state,
+      replaceState(saved: unknown, _: string, url: URL) {
+        assert.equal(saved, state);
+        current.href = url.href;
+      },
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "location");
+    Reflect.deleteProperty(globalThis, "history");
+  });
+  writeLanguage("ko");
+  const bookmark = readAddress(new URL(current.href).search);
+  assert.equal(bookmark.language, "ko");
+  assert.equal(bookmark.snapshot, "/snap/");
+  assert.equal(bookmark.theme, "Dracula");
+  assert.equal(new URL(current.href).hash, "#anchor");
+  writeLanguage(undefined);
+  assert.equal(current.href, original);
+});
+
 test("closing the worker rejects pending and later requests with the same reason", async () => {
   let terminated = 0;
   let sent = 0;
@@ -67,12 +101,15 @@ test("closing the worker rejects pending and later requests with the same reason
   };
   const connection = new BrowserWorker(worker as Worker, () => {});
   const pending = connection.send({ kind: "detach" });
-  connection.close("closed");
-  connection.close("another reason");
-  await assert.rejects(pending, { kind: "worker", message: "closed" });
+  connection.close("requestCancelled");
+  connection.close("workerFailed");
+  await assert.rejects(pending, {
+    kind: "worker",
+    message: { label: "requestCancelled" },
+  });
   await assert.rejects(connection.send({ kind: "detach" }), {
     kind: "worker",
-    message: "closed",
+    message: { label: "requestCancelled" },
   });
   assert.equal(sent, 1);
   assert.equal(terminated, 1);

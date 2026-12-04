@@ -1,5 +1,8 @@
 use gosanja_schema::position::Range;
-use gosanja_viewer_model::{Coverage, CoverageIssue, CoverageStatus, LoadError, LoadErrorKind};
+use gosanja_viewer_model::{
+    Coverage, CoverageIssue, CoverageStatus, LoadError, LoadErrorKind, PositionError, QueryError,
+    SourceError,
+};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wasm_bindgen::JsValue;
@@ -14,10 +17,208 @@ pub struct Admission {
     pub source_bytes: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Tsify)]
+#[serde(untagged)]
+pub enum DisplayText {
+    Recorded(String),
+    Message(Box<DisplayMessage>),
+}
+
+impl From<&str> for DisplayText {
+    fn from(value: &str) -> Self {
+        Self::Recorded(value.into())
+    }
+}
+
+impl From<&String> for DisplayText {
+    fn from(value: &String) -> Self {
+        Self::from(value.as_str())
+    }
+}
+
+impl From<String> for DisplayText {
+    fn from(value: String) -> Self {
+        Self::Recorded(value)
+    }
+}
+
+impl From<DisplayMessage> for DisplayText {
+    fn from(value: DisplayMessage) -> Self {
+        Self::Message(Box::new(value))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Tsify)]
+#[serde(tag = "id", rename_all = "camelCase")]
+pub enum DisplayMessage {
+    Attributes,
+    BrowseTargets,
+    CallLine,
+    CallObservation,
+    CallPoint,
+    CallRange,
+    CollisionMembers,
+    ContainedEntities,
+    Declaration,
+    Declarations,
+    DefinitionBody,
+    DefinitionName,
+    Directives,
+    DroppedLocalReferences,
+    Entities,
+    Entity,
+    ExternalPackages,
+    ExternalSymbols,
+    ExternalSymbol,
+    File,
+    FileGaps,
+    FileNotRecorded,
+    Files,
+    Gap,
+    Gaps,
+    HiddenDefinitions,
+    HiddenFiles,
+    HiddenGaps,
+    HiddenRelationships,
+    IncomingRelationships,
+    IndexedFiles,
+    Key,
+    Kind,
+    Language,
+    ListIndexedFiles,
+    NoBodyRange,
+    NoOutline,
+    NoRecordedDefinition,
+    OutgoingRelationships,
+    Outline,
+    OutsideScopes,
+    ParentFolder,
+    ParentOutline,
+    Producer,
+    Provenance,
+    Qualifiers,
+    RecordedDefinitions,
+    RecordedFiles,
+    RecordedGaps,
+    RecordedLines,
+    RecordedRange,
+    Reference,
+    RelatedGaps,
+    RelationshipSites,
+    Relationships,
+    Scope,
+    Search,
+    Sites,
+    SnapshotSchema,
+    Symbol,
+    SyntaxImport,
+    SyntaxOutline,
+    SyntaxProvenance,
+    SyntaxRows,
+    Targets,
+    TestClassification,
+    Visibility,
+    Number {
+        decimal: String,
+    },
+    DirectorySummary {
+        files: usize,
+        definitions: usize,
+        gaps: usize,
+    },
+    FileSummary {
+        language: Option<String>,
+        definitions: usize,
+        gaps: usize,
+    },
+    GapOnly {
+        gaps: usize,
+    },
+    ExternalSummary {
+        manager: String,
+        version: String,
+        symbols: usize,
+    },
+    LayerSummary {
+        base: String,
+        syntax: String,
+        calls: String,
+        build: String,
+    },
+    ScopeLayer {
+        scope: String,
+        layer: String,
+    },
+    LayerState {
+        state: String,
+    },
+    GapNote {
+        code: String,
+        path: Option<String>,
+    },
+    Advisory {
+        code: String,
+    },
+    TestEvidenceUnavailable {
+        scope: String,
+        layer: String,
+        state: String,
+    },
+    RelationKinds {
+        kinds: Vec<String>,
+    },
+    GapTitle {
+        code: String,
+    },
+    BindingFailed,
+    InvalidRequest,
+    ViewerLimit,
+    UnsupportedSnapshot,
+    TableOrder,
+    UnknownTable,
+    MissingTable,
+    MalformedInput,
+    CountMismatch,
+    DuplicateRecord,
+    DanglingRecord,
+    ContainmentCycle,
+    BeginSnapshot,
+    SnapshotRequired,
+    AttachSource,
+    MissingSourceFile,
+    MissingSourceDigest,
+    SourceSizeMismatch,
+    SourceDigestMismatch,
+    SourceInvalidUtf8,
+    SourceLimit,
+    PositionLine,
+    PositionColumn,
+    PositionOffset,
+    PositionReversed,
+    PositionLimit,
+    PositionOtherFile,
+    InvalidQueryLimit,
+    UnknownEntity,
+    UnknownScope,
+    UnknownTarget,
+    UnknownRelation,
+    UnknownOutlinePath,
+}
+
+impl DisplayMessage {
+    pub(crate) fn number(value: &impl ToString) -> Self {
+        Self::Number {
+            decimal: value.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Tsify, Serialize)]
 pub struct Problem {
     pub kind: String,
-    pub message: String,
+    pub message: Box<DisplayMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,21 +228,22 @@ pub struct Problem {
 }
 
 impl Problem {
-    pub(crate) fn new(kind: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: &str, message: DisplayMessage) -> Self {
         Self {
             kind: kind.into(),
-            message: message.into(),
+            message: Box::new(message),
+            diagnostic: None,
             file: None,
             line: None,
             limit: None,
         }
     }
 
-    pub(crate) fn limit(file: &str, name: &str, maximum: u64, observed: u64) -> Self {
-        let mut problem = Self::new("limit", "Input exceeds the snapshot viewer limit.");
+    pub(crate) fn limit(file: &str, name: LimitName, maximum: u64, observed: u64) -> Self {
+        let mut problem = Self::new("limit", DisplayMessage::ViewerLimit);
         problem.file = Some(file.into());
         problem.limit = Some(Box::new(LimitHit {
-            name: name.into(),
+            name,
             maximum: maximum.to_string(),
             observed: observed.to_string(),
             excess: observed.saturating_sub(maximum).to_string(),
@@ -50,22 +252,72 @@ impl Problem {
         problem
     }
 
+    pub(crate) fn with_diagnostic(mut self, diagnostic: impl Into<String>) -> Self {
+        self.diagnostic = Some(diagnostic.into());
+        self
+    }
+
     pub(crate) fn load(error: &LoadError) -> Self {
-        let kind = match error.kind {
-            LoadErrorKind::Version => "version",
-            LoadErrorKind::TableOrder => "table-order",
-            LoadErrorKind::MissingTable => "missing-table",
-            LoadErrorKind::Limit => "limit",
-            LoadErrorKind::Malformed => "malformed",
-            LoadErrorKind::Count => "count",
-            LoadErrorKind::Duplicate => "duplicate",
-            LoadErrorKind::Dangling => "dangling",
-            LoadErrorKind::Cycle => "cycle",
+        use DisplayMessage as M;
+        let (kind, message) = match error.kind {
+            LoadErrorKind::Version => ("version", M::UnsupportedSnapshot),
+            LoadErrorKind::TableOrder => ("table-order", M::TableOrder),
+            LoadErrorKind::MissingTable => ("missing-table", M::MissingTable),
+            LoadErrorKind::Limit => ("limit", M::ViewerLimit),
+            LoadErrorKind::Malformed => ("malformed", M::MalformedInput),
+            LoadErrorKind::Count => ("count", M::CountMismatch),
+            LoadErrorKind::Duplicate => ("duplicate", M::DuplicateRecord),
+            LoadErrorKind::Dangling => ("dangling", M::DanglingRecord),
+            LoadErrorKind::Cycle => ("cycle", M::ContainmentCycle),
         };
-        let mut problem = Self::new(kind, &error.detail);
+        let mut problem = Self::new(kind, message).with_diagnostic(&error.detail);
         problem.file = Some(error.file.into());
         problem.line = error.line;
         problem
+    }
+}
+
+impl From<SourceError> for Problem {
+    fn from(error: SourceError) -> Self {
+        use DisplayMessage as M;
+        let message = match error {
+            SourceError::MissingFile => M::MissingSourceFile,
+            SourceError::MissingDigest => M::MissingSourceDigest,
+            SourceError::SizeMismatch => M::SourceSizeMismatch,
+            SourceError::DigestMismatch => M::SourceDigestMismatch,
+            SourceError::InvalidUtf8 => M::SourceInvalidUtf8,
+            SourceError::Limit => M::SourceLimit,
+        };
+        Self::new("source", message)
+    }
+}
+
+impl From<PositionError> for Problem {
+    fn from(error: PositionError) -> Self {
+        use DisplayMessage as M;
+        let message = match error {
+            PositionError::Line => M::PositionLine,
+            PositionError::Column => M::PositionColumn,
+            PositionError::Offset => M::PositionOffset,
+            PositionError::Reversed => M::PositionReversed,
+            PositionError::Limit => M::PositionLimit,
+        };
+        Self::new("position", message)
+    }
+}
+
+impl From<QueryError> for Problem {
+    fn from(error: QueryError) -> Self {
+        use DisplayMessage as M;
+        let message = match error {
+            QueryError::InvalidLimit => M::InvalidQueryLimit,
+            QueryError::UnknownEntity => M::UnknownEntity,
+            QueryError::UnknownScope => M::UnknownScope,
+            QueryError::UnknownTarget => M::UnknownTarget,
+            QueryError::UnknownRelation => M::UnknownRelation,
+            QueryError::UnknownOutlinePath => M::UnknownOutlinePath,
+        };
+        Self::new("query", message)
     }
 }
 
@@ -77,9 +329,20 @@ impl From<Problem> for JsValue {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Tsify, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitName {
+    ManifestBytes,
+    SnapshotBytes,
+    SnapshotRecords,
+    TableBytes,
+    RecordBytes,
+    SourceBytes,
+}
+
 #[derive(Debug, Tsify, Serialize)]
 pub struct LimitHit {
-    pub name: String,
+    pub name: LimitName,
     pub maximum: String,
     pub observed: String,
     pub excess: String,
@@ -155,7 +418,7 @@ pub struct Request {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct View {
-    pub title: String,
+    pub title: DisplayText,
     pub rows: Vec<Row>,
     pub scopes: Vec<Row>,
     pub links: Vec<Row>,
@@ -178,7 +441,7 @@ pub struct View {
 }
 
 impl View {
-    pub(crate) fn new(title: impl Into<String>) -> Self {
+    pub(crate) fn new(title: impl Into<DisplayText>) -> Self {
         Self {
             title: title.into(),
             rows: Vec::new(),
@@ -196,9 +459,9 @@ impl View {
         }
     }
 
-    pub(crate) fn fact(&mut self, label: &str, value: impl Into<String>) {
+    pub(crate) fn fact(&mut self, label: DisplayMessage, value: impl Into<DisplayText>) {
         self.facts.push(Fact {
-            label: label.into(),
+            label,
             value: value.into(),
         });
     }
@@ -208,15 +471,17 @@ impl View {
 pub struct RelationshipLabel {
     pub source: String,
     pub target: String,
-    pub source_file: String,
-    pub target_file: String,
+    pub source_file: DisplayText,
+    pub target_file: DisplayText,
 }
 
 #[derive(Clone, Debug, Serialize, Tsify)]
 pub struct Row {
-    pub label: String,
+    pub label: DisplayText,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub badge: Option<String>,
+    pub badge: Option<DisplayText>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_kind: Option<String>,
     pub provenance: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<usize>,
@@ -227,7 +492,7 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship: Option<RelationshipLabel>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+    pub detail: Option<DisplayText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,10 +504,11 @@ pub struct Row {
 }
 
 impl Row {
-    pub(crate) fn new(label: impl Into<String>) -> Self {
+    pub(crate) fn new(label: impl Into<DisplayText>) -> Self {
         Self {
             label: label.into(),
             badge: None,
+            gap_kind: None,
             provenance: Vec::new(),
             offset: None,
             count: None,
@@ -256,7 +522,7 @@ impl Row {
         }
     }
 
-    pub(crate) fn link(label: impl Into<String>, route: Route) -> Self {
+    pub(crate) fn link(label: impl Into<DisplayText>, route: Route) -> Self {
         let mut row = Self::new(label);
         row.route = Some(route);
         row
@@ -267,7 +533,7 @@ impl Row {
         self
     }
 
-    pub(crate) fn with_detail(mut self, detail: impl Into<String>) -> Self {
+    pub(crate) fn with_detail(mut self, detail: impl Into<DisplayText>) -> Self {
         self.detail = Some(detail.into());
         self
     }
@@ -277,7 +543,7 @@ impl Row {
         self
     }
 
-    pub(crate) fn with_badge(mut self, badge: impl Into<String>) -> Self {
+    pub(crate) fn with_badge(mut self, badge: impl Into<DisplayText>) -> Self {
         self.badge = Some(badge.into());
         self
     }
@@ -323,8 +589,8 @@ pub enum LocationKind {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct Fact {
-    pub label: String,
-    pub value: String,
+    pub label: DisplayMessage,
+    pub value: DisplayText,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -332,7 +598,7 @@ pub struct CoverageInfo {
     pub status: Status,
     pub layers: Vec<Fact>,
     pub issues: usize,
-    pub notes: Vec<String>,
+    pub notes: Vec<DisplayMessage>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -354,8 +620,14 @@ impl From<Coverage<'_>> for CoverageInfo {
             .layers
             .into_iter()
             .map(|entry| Fact {
-                label: format!("{} · {}", entry.scope, word(entry.layer)),
-                value: word(entry.state),
+                label: DisplayMessage::ScopeLayer {
+                    scope: entry.scope.into(),
+                    layer: word(entry.layer),
+                },
+                value: DisplayMessage::LayerState {
+                    state: word(entry.state),
+                }
+                .into(),
             })
             .collect();
         let issues = coverage.issues.len();
@@ -364,21 +636,22 @@ impl From<Coverage<'_>> for CoverageInfo {
             .iter()
             .take(8)
             .map(|issue| match issue {
-                CoverageIssue::Gap { row, scope } => format!(
-                    "{} · {}",
-                    word(row.gap),
-                    row.file.as_deref().or(*scope).unwrap_or("scope uncertain")
-                ),
-                CoverageIssue::Advisory(row) => format!("Advisory · {}", word(row.gap)),
+                CoverageIssue::Gap { row, scope } => DisplayMessage::GapNote {
+                    code: word(row.gap),
+                    path: row.file.as_deref().or(*scope).map(str::to_owned),
+                },
+                CoverageIssue::Advisory(row) => DisplayMessage::Advisory {
+                    code: word(row.gap),
+                },
                 CoverageIssue::TestEvidenceUnavailable {
                     scope,
                     layer,
                     state,
-                } => format!(
-                    "{scope} · test classification: {} {}",
-                    word(layer),
-                    word(state)
-                ),
+                } => DisplayMessage::TestEvidenceUnavailable {
+                    scope: (*scope).into(),
+                    layer: word(layer),
+                    state: word(state),
+                },
             })
             .collect();
         Self {

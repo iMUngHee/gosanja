@@ -11,7 +11,7 @@ use gosanja_viewer_model::{Limits, Table};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
-use crate::dto::{Admission, Problem};
+use crate::dto::{Admission, DisplayMessage as M, Problem};
 
 /// Reports the supported snapshot files and the model's default intake limits.
 ///
@@ -32,5 +32,9 @@ pub fn admission() -> Result<Ts<Admission>, JsValue> {
         source_bytes: limits.source_bytes,
     }
     .into_ts()
-    .map_err(|error| Problem::new("binding", error.to_string()).into())
+    .map_err(|error| {
+        Problem::new("binding", M::BindingFailed)
+            .with_diagnostic(error.to_string())
+            .into()
+    })
 }

@@ -31,6 +31,20 @@ the URL field and waits for you to open it. For a local snapshot, choose the sam
 files again to resume the saved selection. The snapshot switcher retains opened
 inputs in memory for the current tab.
 
+## Display language
+
+Use **Language** on the open screen or in the viewer header. **Browser default**
+uses the first supported language in the browser's preference list and falls back to
+English. Choosing English or Korean explicitly adds `lang=en` or `lang=ko` to the current
+address. Select **Browser default** to remove that preference. Bookmarks carry any explicit
+language choice together with the current view.
+
+The viewer localizes its controls, counts and descriptions. Recorded names, paths, source,
+provenance, schema values and gap codes keep their original spelling. Gap badges and coverage
+notes explain the recorded code in the display language. File, line and column coordinates
+use plain digits. **Copy technical diagnostic** preserves the producer's original error detail
+for troubleshooting.
+
 ## Build and host the web viewer
 
 From the repository root, after installing the prerequisites below, build the

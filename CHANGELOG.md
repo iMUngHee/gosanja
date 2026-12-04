@@ -7,6 +7,8 @@ change may break compatibility, and an entry here says so when it does.
 ## Unreleased
 
 - Add a static web viewer for browsing snapshots and inspecting verified source files.
+- Add English and Korean display languages for the web viewer. The viewer follows
+  browser preferences by default and shares explicit language choices in its URL.
 - Add experimental `gosanja structure check` and `gosanja structure explain` commands.
   The commands read validated snapshots and a `gosanja.toml` policy to report permitted
   dependency directions, cycle regression, and the scope of observed evidence.

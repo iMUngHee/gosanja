@@ -1,6 +1,5 @@
 import init, { admission, Session } from "../bindings/gosanja_web.js";
 import type {
-  Problem,
   Row,
   Request,
   SourceRequest,
@@ -8,10 +7,9 @@ import type {
   View,
 } from "../bindings/gosanja_web.js";
 import { beyondLimit, problemFrom, readSnapshot } from "./input.js";
-import type { Input } from "./input.js";
+import type { Input, Problem } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
 import type { Tokens } from "./source-syntax.js";
-import { messages } from "./messages.js";
 
 export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 
@@ -103,7 +101,7 @@ async function dispatch(command: Command) {
     if (!session)
       throw {
         kind: "snapshot",
-        message: messages.snapshotRequired,
+        message: { label: "snapshotRequired" },
       } satisfies Problem;
     switch (command.kind) {
       case "query":
@@ -116,7 +114,7 @@ async function dispatch(command: Command) {
         if (command.file.size > maximum) {
           throw beyondLimit(
             command.path,
-            "source bytes",
+            "sourceBytes",
             maximum,
             command.file.size,
           );
@@ -155,7 +153,7 @@ async function dispatch(command: Command) {
         const { path, file, lines } = command;
         const maximum = admission().source_bytes;
         if (file.size > maximum)
-          throw beyondLimit(path, "source bytes", maximum, file.size);
+          throw beyondLimit(path, "sourceBytes", maximum, file.size);
         const bytes = new Uint8Array(await file.arrayBuffer());
         send({
           kind: "source-lines",
@@ -183,7 +181,7 @@ async function dispatch(command: Command) {
   } catch (error) {
     send({
       kind: "error",
-      problem: problemFrom(error, messages.requestFailed),
+      problem: problemFrom(error, "requestFailed"),
     });
   }
 }

@@ -1,5 +1,4 @@
-import type { Problem } from "../bindings/gosanja_web.js";
-import { messages } from "./messages.ts";
+import type { NoticeLabel, Problem } from "./input.ts";
 import type { Command, Payload, Reply } from "./worker.ts";
 
 export type Send = (
@@ -32,8 +31,8 @@ export class BrowserWorker {
       if (data.kind === "error") request.reject(data.problem);
       else request.resolve(data);
     };
-    this.worker.onerror = () => this.close(messages.workerFailed);
-    this.worker.onmessageerror = () => this.close(messages.workerUnreadable);
+    this.worker.onerror = () => this.close("workerFailed");
+    this.worker.onmessageerror = () => this.close("workerUnreadable");
   }
 
   send: Send = (command) => {
@@ -47,15 +46,15 @@ export class BrowserWorker {
         this.pending.delete(id);
         reject({
           kind: "worker",
-          message: messages.workerTransferFailed,
+          message: { label: "workerTransferFailed" },
         } satisfies Problem);
       }
     });
   };
 
-  close(message = messages.requestCancelled) {
+  close(label: NoticeLabel = "requestCancelled") {
     if (this.closed) return;
-    this.closed = { kind: "worker", message };
+    this.closed = { kind: "worker", message: { label } };
     this.worker.terminate();
     for (const request of this.pending.values()) request.reject(this.closed);
     this.pending.clear();

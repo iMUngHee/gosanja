@@ -1,4 +1,4 @@
-import { messages } from "./messages.js";
+import { useDisplay } from "./display-text.js";
 import type { ComponentChild } from "preact";
 import {
   useEffect,
@@ -47,6 +47,7 @@ export function SourceCode({
   markers,
   onEntity,
 }: Props) {
+  const { messages, text } = useDisplay();
   const viewport = useRef<HTMLDivElement>(null);
   const windowRows = useRef<HTMLDivElement>(null);
   const [extent, setExtent] = useState({ width: 480, height: 400 });
@@ -203,8 +204,8 @@ export function SourceCode({
                         type="button"
                         class="line-definition"
                         key={slot}
-                        aria-label={row.label}
-                        title={row.label}
+                        aria-label={text(row.label)}
+                        title={text(row.label)}
                         onClick={() => {
                           if (row.route) onEntity(row.route, row.location);
                         }}
@@ -237,6 +238,7 @@ export function SourceCode({
                   }
                 >
                   {highlight(
+                    messages.recordedSourcePoint,
                     line,
                     number,
                     anchor,
@@ -278,6 +280,7 @@ function indentation(line: string) {
 }
 
 function highlight(
+  pointLabel: string,
   text: string,
   line: number,
   anchor: VisualAnchor | undefined,
@@ -335,10 +338,7 @@ function highlight(
     return (
       <>
         {paint(0, start)}
-        <mark
-          class={"point " + (kind ?? "")}
-          aria-label={messages.recordedSourcePoint}
-        />
+        <mark class={"point " + (kind ?? "")} aria-label={pointLabel} />
         {paint(start, text.length)}
       </>
     );

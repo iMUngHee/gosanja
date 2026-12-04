@@ -32,7 +32,14 @@ try {
   }
   session.finish();
   const page = session.query({ route: { kind: "overview" }, offset: 0, hide_tests: false });
-  assert(page.facts.find(({ label }) => label === "Entities"));
+  assert.deepEqual(page.facts.find(({ label }) => label.id === "entities"), {
+    label: { id: "entities" },
+    value: { id: "number", decimal: "13" },
+  });
+  assert.deepEqual(page.scopes[0].detail, {
+    id: "layerSummary", base: "present", syntax: "absent",
+    calls: "absent", build: "absent",
+  });
   const request = { route: { kind: "search", text: "" }, offset: 0, hide_tests: false };
   assert.equal(session.query(request).total, 0);
   assert.throws(() => session.query({ ...request, route: { kind: "unrecognized" } }), { kind: "request" });
@@ -42,7 +49,7 @@ try {
   assert.deepEqual(session.source_lines("src/lib.rs", library, Uint32Array.of(2)), [longLine]);
   const changed = Uint8Array.from(library);
   changed[0] ^= 1;
-  assert.throws(() => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)), { kind: "source" });
+  assert.throws(() => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)), { kind: "source", message: { id: "sourceDigestMismatch" } });
   assert(session.source_markers(false).rows.some((row) => row.location?.file === "src/views.rs"));
 } finally {
   session.free();

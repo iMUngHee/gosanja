@@ -1,9 +1,9 @@
-import { messages } from "./messages.js";
+import type { Problem } from "./input.js";
+import { useDisplay } from "./display-text.js";
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   Location,
-  Problem,
   Route,
   SourceEvidence,
   SourceRequest,
@@ -48,6 +48,7 @@ export function SourcePane({
   onAttachment,
   onFolder,
 }: Props) {
+  const { messages, text: display } = useDisplay();
   const [observation, setObservation] = useState<{
     focus?: Location;
     evidence: SourceEvidence;
@@ -164,7 +165,7 @@ export function SourcePane({
       }
     } catch (error) {
       if (current === generation.current)
-        setProblem(problemFrom(error, messages.sourceOpenFailed));
+        setProblem(problemFrom(error, "sourceOpenFailed"));
     } finally {
       if (current === generation.current) setBusy(false);
     }
@@ -299,7 +300,11 @@ export function SourcePane({
               else
                 setProblem({
                   kind: "source",
-                  message: messages.sourceMissingFromFolder(files.size, path),
+                  message: {
+                    label: "sourceMissingFromFolder",
+                    count: files.size,
+                    path,
+                  },
                   file: path,
                 });
             }}
@@ -353,7 +358,7 @@ export function SourcePane({
         <>
           {evidence?.anchor_error && (
             <p class="problem" role="status">
-              {evidence.anchor_error}
+              {display(evidence.anchor_error)}
             </p>
           )}
           <form
@@ -493,9 +498,11 @@ export function SourcePane({
                           if (row.route) onEntity(row.route);
                         }}
                       >
-                        {row.label}
+                        {display(row.label)}
                       </button>
-                      <span class="row-detail">{row.detail}</span>
+                      <span class="row-detail">
+                        {row.detail && display(row.detail)}
+                      </span>
                     </div>
                   </li>
                 ))}

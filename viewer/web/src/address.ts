@@ -1,4 +1,6 @@
 import type { Location, Route } from "../bindings/gosanja_web.js";
+import { localeFrom } from "./locale.ts";
+import type { Locale } from "./locale.ts";
 
 export const themes = ["Tokyo Night", "Catppuccin", "Dracula"] as const;
 export type Theme = (typeof themes)[number];
@@ -180,7 +182,19 @@ export function readAddress(query = location.search) {
       // A malformed bookmark opens the snapshot at its overview.
     }
   }
-  return { theme, navigation, snapshot: search.get("snapshot") ?? undefined };
+  return {
+    theme,
+    navigation,
+    language: localeFrom(search.get("lang")),
+    snapshot: search.get("snapshot") ?? undefined,
+  };
+}
+
+export function writeLanguage(language: Locale | undefined) {
+  const url = new URL(location.href);
+  if (language === undefined) url.searchParams.delete("lang");
+  else url.searchParams.set("lang", language);
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
 }
 
 export function writeAddress(

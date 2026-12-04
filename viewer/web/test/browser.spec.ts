@@ -63,7 +63,7 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
     await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
     await expect(
       page
-        .getByRole("combobox", { name: "스냅샷 전환" })
+        .getByRole("combobox", { name: "Switch snapshot" })
         .locator("option:checked"),
     ).toHaveText(fixture);
   }
@@ -92,7 +92,7 @@ test("named failed loads recover and cancelled workers cannot replace a later da
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(
     page
-      .getByRole("combobox", { name: "스냅샷 전환" })
+      .getByRole("combobox", { name: "Switch snapshot" })
       .locator("option:checked"),
   ).toHaveText("ts-basic");
 });
@@ -130,7 +130,7 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
   await page.evaluate(() =>
     window.dispatchEvent(new Event("test-close-worker")),
   );
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
   await expect(
     page.getByText(
       "The snapshot worker could not start or ran out of resources. Try another input.",
@@ -306,7 +306,7 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   const recordedRelations = Number(
     (await relations.locator("data").getAttribute("value")) ?? 0,
   );
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Browse snapshot" });
   await nav.getByRole("button", { name: "Files", exact: true }).click();
   await page.getByRole("button", { name: "List all indexed files" }).click();
@@ -322,7 +322,7 @@ test("target, test filters, external uses and gaps stay navigable", async ({
     summary.getByRole("button", { name: "flow_test.go", exact: true }),
   ).toHaveCount(0);
   await expect(page.getByText("2 files hidden", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "개요", exact: true }).click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(relations).toContainText("excluded");
   expect(
     Number(await relations.locator("data").getAttribute("value")),
@@ -330,7 +330,7 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   const gaps = tiles.getByRole("button", { name: /Recorded gaps/ });
   const visibleGaps = await gaps.locator("data").getAttribute("value");
   expect(visibleGaps).toBeTruthy();
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
   await nav.getByRole("button", { name: "Gaps", exact: true }).click();
   await expect(page.locator(".result-count")).toContainText(
     visibleGaps + " results",
@@ -389,7 +389,7 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   ).toBeVisible();
   await page.emulateMedia({ forcedColors: "active" });
   const confidence = page.getByRole("button", {
-    name: "신뢰도",
+    name: "Confidence",
     exact: true,
   });
   await confidence.click();
@@ -452,7 +452,7 @@ test("CRLF source keeps anchors and syntax while search and copy reach the last 
     .getByLabel("Choose snapshot files", { exact: true })
     .setInputFiles(files);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
   await page.getByRole("searchbox").fill("render");
   await page.getByRole("searchbox").press("Enter");
   await page.getByRole("button", { name: "render", exact: true }).click();
@@ -565,7 +565,7 @@ test("verified source highlights the supported grammars offline and follows the 
     }),
   );
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
   const panel = page.getByRole("region", { name: "File tree" });
   for (const [name, source] of probes) {
     await panel.getByRole("button", { name, exact: true }).click();
@@ -632,7 +632,7 @@ test("shortcut search, file tree and reference sequence share the selected locat
   await openUrl(page, "/snap/rust-basic/");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "비교", exact: true }),
+    page.getByRole("button", { name: "Compare", exact: true }),
   ).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Control+k");
   const search = page.getByRole("searchbox");
@@ -798,7 +798,7 @@ test("browser history restores the correct snapshots after reloading two inputs"
   page,
 }) => {
   await page.goto("/viewer/");
-  const picker = page.getByRole("combobox", { name: "스냅샷 전환" });
+  const picker = page.getByRole("combobox", { name: "Switch snapshot" });
   const selected = picker.locator("option:checked");
   await openUrl(page, "/snap/rust-basic/");
   await expect(selected).toHaveText("rust-basic");
@@ -977,7 +977,7 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
 
   await page.getByRole("button", { name: "Open another" }).click();
   await openUrl(page, "/snap/ts-basic/");
-  const switcher = page.getByRole("combobox", { name: "스냅샷 전환" });
+  const switcher = page.getByRole("combobox", { name: "Switch snapshot" });
   await expect(switcher.getByRole("option")).toHaveCount(2);
   await switcher.selectOption({ label: "rust-basic" });
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
@@ -1006,4 +1006,236 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
+});
+
+async function expectLanguage(page: Page, locale: "en" | "ko") {
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  const foreign = await page.evaluate((language) => {
+    const fixedEnglish = new Set([
+      "Open a snapshot",
+      "Snapshot base URL",
+      "Open URL",
+      "Overview",
+      "Structure",
+      "Confidence",
+      "Switch snapshot",
+      "Language",
+      "Include tests",
+      "File tree",
+      "Browse snapshot",
+      "Recorded files",
+      "Recorded definitions",
+      "Recorded gaps",
+      "Relationships",
+      "Indexed scopes and layers",
+      "Project files",
+      "Open structure",
+      "Directory summary",
+      "Selection details",
+      "Search definitions",
+      "Recorded results",
+      "Incoming relationships",
+      "Outgoing relationships",
+      "Reference",
+      "Gaps",
+      "Source evidence",
+      "Attach source file",
+      "SHA-256 verified",
+      "Return to snapshot",
+      "Copy technical diagnostic",
+      "Retry last input",
+    ]);
+    const values: string[] = [];
+    for (const node of document.querySelectorAll<HTMLElement>("body *")) {
+      if (
+        node.closest("code, pre, [hidden], details:not([open]) > :not(summary)")
+      )
+        continue;
+      if (!node.getClientRects().length && node.tagName !== "OPTION") continue;
+      for (const name of ["title", "aria-label", "placeholder"]) {
+        const value = node.getAttribute(name);
+        if (value) values.push(value);
+      }
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
+          values.push(child.textContent.trim());
+      }
+    }
+    return [
+      ...new Set(
+        values.filter((value) =>
+          language === "en" ? /[가-힣]/.test(value) : fixedEnglish.has(value),
+        ),
+      ),
+    ];
+  }, locale);
+  expect(foreign).toEqual([]);
+}
+
+for (const locale of ["en", "ko"] as const) {
+  test(`uses ${locale} browser language, localizes evidence and keeps selection when switching`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const ko = locale === "ko";
+    const context = await browser.newContext({
+      baseURL,
+      locale: ko ? "ko-KR" : "en-US",
+      viewport: { width: 1480, height: 960 },
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto("/viewer/");
+      const picker = page.getByRole("combobox", {
+        name: ko ? "화면 언어" : "Language",
+      });
+      await expect(picker).toHaveValue("auto");
+      await expect(
+        page.getByRole("heading", {
+          name: ko ? "스냅샷 열기" : "Open a snapshot",
+        }),
+      ).toBeVisible();
+      await expectLanguage(page, locale);
+      const address = page.getByLabel(
+        ko ? "스냅샷 기본 URL" : "Snapshot base URL",
+      );
+      const open = page.getByRole("button", {
+        name: ko ? "URL 열기" : "Open URL",
+        exact: true,
+      });
+      await address.fill("/snap/missing/");
+      await open.click();
+      await expect(page.getByRole("alert")).toContainText(
+        ko ? "HTTP 404 상태" : "HTTP 404",
+      );
+      await expectLanguage(page, locale);
+      await address.fill("/snap/rust-basic/");
+      await open.click();
+      await expect(
+        page.getByRole("heading", {
+          name: ko ? "개요" : "Overview",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(ko ? "기록된 근거 공백" : "Recorded gaps", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expectLanguage(page, locale);
+      if (capture)
+        await page.screenshot({
+          path: resolve(capture, `language-${locale}-overview.png`),
+        });
+
+      await page.keyboard.press("Control+k");
+      const search = page.getByRole("searchbox", {
+        name: ko ? "정의 검색" : "Search definitions",
+      });
+      await search.fill("render");
+      await search.press("Enter");
+      const results = page.getByRole("list", {
+        name: ko ? "기록된 결과" : "Recorded results",
+      });
+      await results
+        .getByRole("button", { name: "render", exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "render", exact: true }),
+      ).toBeVisible();
+      await page
+        .getByLabel(ko ? "원문 파일 첨부" : "Attach source file", {
+          exact: true,
+        })
+        .setInputFiles(resolve(fixtures, "rust-basic", "src/views.rs"));
+      const verified = page.getByText(
+        ko ? "SHA-256 검증 완료" : "SHA-256 verified",
+        { exact: true },
+      );
+      await expect(verified).toBeVisible();
+      const saved = new URL(page.url()).searchParams.get("view");
+      await picker.focus();
+      await picker.press(ko ? "ArrowDown" : "End");
+      await expect(page.locator("html")).toHaveAttribute(
+        "lang",
+        ko ? "en" : "ko",
+      );
+      expect(new URL(page.url()).searchParams.get("lang")).toBe(
+        ko ? "en" : "ko",
+      );
+      expect(new URL(page.url()).searchParams.get("view")).toBe(saved);
+      await expect(
+        page.getByRole("heading", { name: "render", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(ko ? "SHA-256 verified" : "SHA-256 검증 완료", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expectLanguage(page, ko ? "en" : "ko");
+      await page.reload();
+      await expectLanguage(page, ko ? "en" : "ko");
+      await expect(
+        page.getByRole("heading", { name: "render", exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("combobox", { name: ko ? "Language" : "화면 언어" })
+        .selectOption("auto");
+      await expectLanguage(page, locale);
+      expect(new URL(page.url()).searchParams.get("lang")).toBeNull();
+      expect(
+        await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+      ).toEqual([0, 0]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("Korean gap explanations and exact technical diagnostics are available", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    baseURL,
+    locale: "ko-KR",
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/viewer/?snapshot=/snap/go-flow/");
+    await expect(
+      page.getByRole("heading", { name: "개요", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "구조도", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "스냅샷 탐색" })
+      .getByRole("button", { name: "근거 공백", exact: true })
+      .click();
+    const listed = page.getByRole("list", { name: "기록된 결과" });
+    const gap = listed
+      .getByText("unattributed-references", { exact: true })
+      .first();
+    await expect(gap).toHaveAttribute(
+      "title",
+      /참조를 감싸는 정의를 찾지 못함/,
+    );
+    await expectLanguage(page, "ko");
+
+    await page.route("**/snap/invalid/manifest.json", (route) =>
+      route.fulfill({ contentType: "application/json", body: "{" }),
+    );
+    await page.goto("/viewer/?snapshot=/snap/invalid/");
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("스냅샷 파일에 잘못된 데이터가 있습니다");
+    await expect(alert).toContainText("manifest.json");
+    await alert.getByRole("button", { name: "기술 진단 복사" }).click();
+    await expect(alert.getByRole("status")).toHaveText("진단을 복사했습니다.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      /EOF|end of file/i,
+    );
+    await expectLanguage(page, "ko");
+  } finally {
+    await context.close();
+  }
 });
