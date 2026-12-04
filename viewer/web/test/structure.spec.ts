@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -46,10 +46,8 @@ async function openEdge(page: Page, name: string) {
   return page.getByRole("region", { name: "Reference sites" });
 }
 
-async function fitCenter(page: Page) {
-  const canvas = page.locator(".structure-canvas");
-  await page.getByRole("button", { name: "Fit map" }).click();
-  await expect(canvas).toHaveAttribute("data-zoom", "1.25");
+async function initialFitCenter(canvas: Locator) {
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   return canvas.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const tools = element
@@ -265,7 +263,7 @@ for (const dpr of [1, 2]) {
     }) => {
       await openMap(page, "/snap/rust-basic/");
       const canvas = page.locator(".structure-canvas");
-      const point = await fitCenter(page);
+      const point = await initialFitCenter(canvas);
       await canvas.hover({ position: point });
       await expect(page.getByRole("tooltip")).toHaveText("src");
       await canvas.dblclick({ position: point });
@@ -304,7 +302,7 @@ test("structure and verified source share selection across a narrow pane change"
   await drill(page, "src");
   const canvas = page.locator(".structure-canvas");
   // The fixtures place the only connection between these two cards at the center of Fit.
-  await canvas.click({ position: await fitCenter(page) });
+  await canvas.click({ position: await initialFitCenter(canvas) });
   const sites = page.getByRole("region", { name: "Reference sites" });
   const firstSite = sites.getByRole("button", { name: "src/lib.rs:3:9" });
   await expect(firstSite).toHaveAttribute("aria-current", "location");
