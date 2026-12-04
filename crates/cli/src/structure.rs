@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 
 use gosanja_core::graph::is_valid_path;
 use gosanja_core::validate::{self, ReadSnapshot};
@@ -20,9 +20,7 @@ mod report;
 mod workspace;
 
 use policy::{GroupBy, Kind, Policy};
-use report::{
-    ConfigReport, Coverage, Input, Inputs, ModuleView, Report, RuleReport, SnapshotIdentity,
-};
+use report::{ConfigReport, Coverage, Input, Inputs, ModuleView, Report, RuleReport};
 
 enum Request<'a> {
     Snapshot(&'a Path, Option<&'a str>),
@@ -49,7 +47,9 @@ impl<'a> Request<'a> {
                 let subject = path
                     .to_str()
                     .filter(|path| is_valid_path(path))
-                    .ok_or_else(|| usage("--config-only needs a repository-relative UTF-8 path"))?;
+                    .ok_or_else(|| {
+                        usage("--config-only expects a repository-relative UTF-8 file path without a trailing slash")
+                    })?;
                 Request::ConfigOnly(subject)
             }
             _ => {
@@ -91,6 +91,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     match request {
         Request::ConfigOnly(subject) => {
             let phase = Instant::now();
+            if policy.modules.iter().any(|module| module.name == subject) {
+                return Err(usage(
+                    "--config-only expects a file path; use snapshot explain for a declared module",
+                ));
+            }
             let report = ConfigReport::new(&policy, subject);
             let evaluate_us = phase.elapsed().as_micros();
             let phase = Instant::now();
@@ -198,7 +203,7 @@ fn write_timings(timings: &Timings<'_>) -> Result<(), Failure> {
 
 struct Checked {
     snapshot: ReadSnapshot,
-    identity: Option<SnapshotIdentity>,
+    snapshot_id: Option<String>,
     read_us: u128,
     validate_us: u128,
     hash_us: u128,
@@ -215,7 +220,7 @@ impl Checked {
     fn input(&self, identified: bool) -> Input<'_> {
         let mut input = Input::from(self.manifest());
         if identified {
-            input.identity = self.identity.as_ref();
+            input.snapshot_id = self.snapshot_id.as_deref();
         }
         input
     }
@@ -246,19 +251,11 @@ fn checked(path: &Path, include_identity: bool) -> Result<Checked, Failure> {
     let snapshot_check = phase.elapsed();
     if snapshot.diagnostics.is_empty() {
         let phase = Instant::now();
-        let fingerprint = include_identity.then(|| snapshot_id(&files));
+        let snapshot_id = include_identity.then(|| snapshot_id(&files));
         let hash_us = phase.elapsed().as_micros();
-        let identity = fingerprint.map(|snapshot_id| SnapshotIdentity {
-            snapshot_id,
-            manifest_created_unix_ms: fs::metadata(path.join("manifest.json"))
-                .and_then(|metadata| metadata.created())
-                .ok()
-                .and_then(|created| created.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis()),
-        });
         return Ok(Checked {
             snapshot,
-            identity,
+            snapshot_id,
             read_us: (manifest_read + table_read).as_micros(),
             validate_us: (version_check + snapshot_check).as_micros(),
             hash_us,

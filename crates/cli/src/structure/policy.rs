@@ -34,6 +34,14 @@ pub(super) struct Scope {
     pub exclude: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum PathScope {
+    Included,
+    Excluded,
+    NotIncluded,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Module {
@@ -157,8 +165,17 @@ pub(super) fn matches_path(pattern: &str, path: &str) -> bool {
 
 impl Scope {
     pub fn contains(&self, path: &str) -> bool {
-        self.include.iter().any(|prefix| matches_path(prefix, path))
-            && !self.exclude.iter().any(|prefix| matches_path(prefix, path))
+        self.classify(path) == PathScope::Included
+    }
+
+    pub fn classify(&self, path: &str) -> PathScope {
+        if !self.include.iter().any(|prefix| matches_path(prefix, path)) {
+            PathScope::NotIncluded
+        } else if self.exclude.iter().any(|prefix| matches_path(prefix, path)) {
+            PathScope::Excluded
+        } else {
+            PathScope::Included
+        }
     }
 }
 

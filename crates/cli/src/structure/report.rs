@@ -6,7 +6,7 @@ use gosanja_schema::snapshot::{GapKind, LayerState, Manifest, Scope, Tool};
 use gosanja_structure_graph::{Edge, LayoutEdge, order};
 use serde::Serialize;
 
-use super::policy::{AllowScope, GroupBy, Metric, Module, Policy, Rule, Sites};
+use super::policy::{AllowScope, GroupBy, Metric, Module, PathScope, Policy, Rule, Sites};
 use super::projection::{Graph, Notice, Pair};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -41,8 +41,8 @@ pub(super) struct Input<'a> {
     schema: &'a str,
     tool: &'a Tool,
     scopes: &'a [Scope],
-    #[serde(flatten)]
-    pub identity: Option<&'a SnapshotIdentity>,
+    #[serde(rename = "snapshot-id", skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<&'a str>,
 }
 
 impl<'a> From<&'a Manifest> for Input<'a> {
@@ -51,16 +51,9 @@ impl<'a> From<&'a Manifest> for Input<'a> {
             schema: &manifest.schema,
             tool: &manifest.tool,
             scopes: &manifest.scopes,
-            identity: None,
+            snapshot_id: None,
         }
     }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) struct SnapshotIdentity {
-    pub snapshot_id: String,
-    pub manifest_created_unix_ms: Option<u128>,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,7 +107,7 @@ pub(super) struct RuleReport<'a> {
 pub(super) struct RuleGuidance<'a> {
     group_by: GroupBy,
     reference_site: Sites,
-    incoming: Vec<Evidence<'a>>,
+    incoming: Vec<IncomingDirection<'a>>,
     remaining_incoming: usize,
 }
 
@@ -124,7 +117,7 @@ pub(super) struct ConfigReport<'a> {
     format_version: u32,
     mode: &'static str,
     subject: &'a str,
-    scope: &'static str,
+    policy_scope: PathScope,
     modules: Vec<&'a Module>,
     rules: Vec<ConfigRule<'a>>,
 }
@@ -141,7 +134,7 @@ struct ConfigRule<'a> {
 
 impl<'a> ConfigReport<'a> {
     pub fn new(policy: &'a Policy, subject: &'a str) -> Self {
-        let included = policy.scope.contains(subject);
+        let policy_scope = policy.scope.classify(subject);
         let mut modules: Vec<_> = policy
             .modules
             .iter()
@@ -153,7 +146,7 @@ impl<'a> ConfigReport<'a> {
             .iter()
             .map(|rule| {
                 let mut names = BTreeSet::new();
-                if included {
+                if policy_scope == PathScope::Included {
                     if rule.group_by == GroupBy::File {
                         names.insert(subject);
                     } else {
@@ -175,7 +168,7 @@ impl<'a> ConfigReport<'a> {
             format_version: 1,
             mode: "config-only",
             subject,
-            scope: if included { "included" } else { "excluded" },
+            policy_scope,
             modules,
             rules,
         }
@@ -185,7 +178,8 @@ impl<'a> ConfigReport<'a> {
         writeln!(
             out,
             "declared guidance for {} ({})",
-            self.subject, self.scope
+            self.subject,
+            enum_name(self.policy_scope)
         )?;
         for module in &self.modules {
             writeln!(out, "\nmodule {}", module.name)?;
@@ -278,8 +272,43 @@ pub(super) struct Violation<'a> {
 pub(super) struct Evidence<'a> {
     #[serde(flatten)]
     direction: Direction<'a>,
+    #[serde(flatten)]
+    locations: SiteEvidence<'a>,
+}
+
+#[derive(Debug, Serialize)]
+struct IncomingDirection<'a> {
+    from: &'a str,
+    to: &'a str,
+    #[serde(flatten)]
+    locations: SiteEvidence<'a>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct SiteEvidence<'a> {
     sites: Vec<Location<'a>>,
     remaining_sites: usize,
+}
+
+impl<'a> SiteEvidence<'a> {
+    fn new(sites: impl Iterator<Item = &'a Site>) -> Self {
+        let sites: BTreeSet<_> = sites.collect();
+        Self {
+            remaining_sites: sites.len().saturating_sub(3),
+            sites: sites.into_iter().take(3).map(Location::from).collect(),
+        }
+    }
+
+    fn write_text(&self, out: &mut impl Write) -> io::Result<()> {
+        for site in &self.sites {
+            writeln!(out, "      {}:{}", site.file, site.line)?;
+        }
+        if self.remaining_sites > 0 {
+            writeln!(out, "      {} more sites", self.remaining_sites)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -357,22 +386,18 @@ fn evidence<'a>(
     (from, to): Pair,
     scope: &'static str,
 ) -> Evidence<'a> {
-    let sites: BTreeSet<_> = edge
+    let sites = edge
         .sites
         .iter()
         .filter(|site| scope == "all" || (scope == "test") == site.test)
-        .map(|site| site.site)
-        .collect();
-    let remaining_sites = sites.len().saturating_sub(3);
-    let sites = sites.into_iter().take(3).map(Location::from).collect();
+        .map(|site| site.site);
     Evidence {
         direction: Direction {
             from: graph.nodes[from],
             to: graph.nodes[to],
             scope,
         },
-        sites,
-        remaining_sites,
+        locations: SiteEvidence::new(sites),
     }
 }
 
@@ -384,10 +409,14 @@ pub(super) fn incoming<'a>(
     const LIMIT: usize = 20;
     let mut incoming = Vec::new();
     let mut remaining_incoming = 0;
-    for (&pair @ (from, to), edge) in &graph.edges {
+    for (&(from, to), edge) in &graph.edges {
         if chosen.contains(graph.nodes[to]) && !chosen.contains(graph.nodes[from]) {
             if incoming.len() < LIMIT {
-                incoming.push(evidence(graph, edge, pair, "all"));
+                incoming.push(IncomingDirection {
+                    from: graph.nodes[from],
+                    to: graph.nodes[to],
+                    locations: SiteEvidence::new(edge.sites.iter().map(|site| site.site)),
+                });
             } else {
                 remaining_incoming += 1;
             }
@@ -804,8 +833,12 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
                 enum_name(guidance.group_by),
                 enum_name(guidance.reference_site)
             )?;
+            if guidance.incoming.is_empty() {
+                writeln!(out, "    none")?;
+            }
             for direction in &guidance.incoming {
-                write_evidence(&mut out, direction)?;
+                writeln!(out, "    {} -> {}", direction.from, direction.to)?;
+                direction.locations.write_text(&mut out)?;
             }
             if guidance.remaining_incoming > 0 {
                 writeln!(
@@ -849,11 +882,8 @@ impl Input<'_> {
             "{label}: snapshot {} · {} {}",
             self.schema, self.tool.name, self.tool.version
         )?;
-        if let Some(identity) = self.identity {
-            writeln!(out, "  snapshot id: {}", identity.snapshot_id)?;
-            if let Some(created) = identity.manifest_created_unix_ms {
-                writeln!(out, "  manifest creation (Unix ms): {created}")?;
-            }
+        if let Some(snapshot_id) = self.snapshot_id {
+            writeln!(out, "  snapshot id: {snapshot_id}")?;
         }
         for scope in self.scopes {
             writeln!(
@@ -863,7 +893,7 @@ impl Input<'_> {
                 enum_name(scope.layers.base),
                 enum_name(scope.layers.syntax)
             )?;
-            if self.identity.is_some() {
+            if self.snapshot_id.is_some() {
                 if let Some(adapter) = &scope.adapter {
                     writeln!(out, "    adapter: {} {}", adapter.name, adapter.version)?;
                 }
@@ -933,13 +963,7 @@ fn write_holds(out: &mut impl Write, held: &Held<'_>) -> io::Result<()> {
 fn write_evidence(out: &mut impl Write, evidence: &Evidence<'_>) -> io::Result<()> {
     let d = evidence.direction;
     writeln!(out, "    {} -> {} ({})", d.from, d.to, d.scope)?;
-    for site in &evidence.sites {
-        writeln!(out, "      {}:{}", site.file, site.line)?;
-    }
-    if evidence.remaining_sites > 0 {
-        writeln!(out, "      {} more sites", evidence.remaining_sites)?;
-    }
-    Ok(())
+    evidence.locations.write_text(out)
 }
 
 fn write_notices(out: &mut impl Write, side: &str, notes: &[Notice<'_>]) -> io::Result<()> {

@@ -134,9 +134,9 @@ its `touching` groups. Cycle metrics compare the whole rule scope.
 For a snapshot explanation, `rules[].group-by` is `file`, `module`, or
 `workspace-package`. `rules[].reference-site` is `first` or `all`.
 `rules[].incoming` lists observed directions entering the selected groups
-from outside those groups, ordered by source then target. An incoming row has
-`scope: "all"` and respects the rule's configured relation, placement and test
-filters. A module or package row describes that group even when the subject
+from outside those groups, ordered by source then target. An incoming row
+respects the rule's configured relation, placement and test filters. A module
+or package row describes that group even when the subject
 is a file. A file row requires the policy to resolve the target file. Use
 `coverage` and `violations` for missing evidence and for policy judgments
 about the observed directions.
@@ -147,7 +147,8 @@ sites, ordered by file and range, with one-based line numbers. Two distinct
 ranges on the same line can produce the same displayed location. `remaining-sites`
 counts the distinct sites left out. For `reference-site = "first"`, the
 projection selects the first site of each relation before counting distinct
-sites. `all` selects every recorded site before counting.
+sites. `all` selects every recorded site before counting. An empty list is
+displayed as `none` in text.
 
 ```sh
 gosanja structure explain snapshot src/catalog.rs --format json |
@@ -160,20 +161,15 @@ gosanja structure explain snapshot src/catalog.rs --format json |
 They carry the snapshot schema, producer tool and version, and the indexed
 scopes. Each scope carries its adapter and indexer information, layer
 availability and recorded `builds`. A build has a `profile` when the adapter
-recorded one. Snapshot explanations add two fields to each input:
+recorded one. Snapshot explanations add `snapshot-id` to each input.
 
-- `snapshot-id` is `sha256:` followed by 64 lowercase hex digits. The hash
-  uses the loaded bytes of these files in order: `manifest.json`, `files.jsonl`,
-  `entities.jsonl`, `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`,
-  `targets.jsonl`, and `gaps.jsonl`. For each entry the input to SHA-256 is the
-  UTF-8 filename, a zero byte, and a presence byte (0 for absent, 1 for
-  present). For a present file this is followed by its length as an unsigned
-  64-bit big-endian integer and then the file bytes.
-- `manifest-created-unix-ms` is the filesystem creation time of
-  `manifest.json` in milliseconds since the Unix epoch, or `null` when
-  unavailable. Snapshots do not embed a creation time. A copied manifest can
-  have a different filesystem creation time while its snapshot ID stays the
-  same.
+The ID is `sha256:` followed by 64 lowercase hex digits. The hash uses the
+loaded bytes of these files in order: `manifest.json`, `files.jsonl`,
+`entities.jsonl`, `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`,
+`targets.jsonl`, and `gaps.jsonl`. For each entry the input to SHA-256 is the
+UTF-8 filename, a zero byte, and a presence byte (0 for absent, 1 for
+present). For a present file this is followed by its length as an unsigned
+64-bit big-endian integer and then the file bytes.
 
 The snapshot ID describes the artifact read by the command. It makes no
 claim about how the recorded evidence compares to a current source tree.
@@ -184,9 +180,12 @@ claim about how the recorded evidence compares to a current source tree.
 gosanja structure explain --config-only src/catalog/new.rs --format json
 ```
 
-This accepts a repository-relative path even when the file does not exist.
-`mode` is `config-only`, `subject` is the requested path and `scope` is
-`included` or `excluded`. `modules` lists matching declarations. Each rule
+This accepts a repository-relative file path even when the file does not
+exist. `mode` is `config-only` and `subject` is the requested path.
+`policy-scope` is `included` for a path that matches an include selector
+and no exclude selector, `excluded` for a path that matches both, or
+`not-included` for a path that matches no include selector. `modules` lists
+matching declarations. Each rule
 shows its grouping and the declared `allowed` directions that touch the
 path's matching groups in scope. For `file`, `membership` names the path
 itself if in scope. For `module`, it names all matching groups in scope and
@@ -195,10 +194,11 @@ declared package paths, while actual package membership requires a snapshot.
 The `membership` field is absent for that grouping.
 
 The output has no verdict, snapshot inputs, incoming rows or observed
-coverage. Text shows the same declared information. A valid unmatched or
-excluded path exits 0. Invalid usage or a rejected policy exits 2 and an
-unreadable policy exits 3. Supply the path with `--config-only` and omit
-positional arguments and `--previous`.
+coverage. Text shows the same declared information. An unmatched or
+out-of-scope file path exits 0. Invalid usage, a declared module name, a
+path with a trailing slash, or a rejected policy exits 2. An unreadable
+policy exits 3. Supply the file path with `--config-only` and omit positional
+arguments and `--previous`.
 
 ## Command timings
 
@@ -227,10 +227,8 @@ This example uses the installed Rust adapter to build two snapshots of a
 disposable project. It adds one permitted reference from `client` to
 `service`. Both checks pass. The observed pair count goes from 0 to 1, and
 the new explanation shows the incoming direction and its source line.
-The diff records the added reference by entity keys. Its `not_compared`
-includes `syntax` because the old snapshot uses the base layer only. Compare
-the named reference independently of extra rows produced by the change in
-layer coverage.
+Both snapshots use the base layer. The diff records one added reference
+from `run` to `answer` by entity keys.
 
 ```sh
 set -eu
@@ -269,20 +267,19 @@ kind = "allowed-dependencies"
 group-by = "module"
 allowed = [{ from = "client", to = "service" }]
 TOML
-printf 'pub mod client;\npub mod service;\n' >"$scratch/project/src/lib.rs"
-printf 'pub fn run() -> u32 { 0 }\n' >"$scratch/project/src/client.rs"
+printf '%s\n' 'pub mod client;' 'pub mod service;' \
+    'pub type Number = u32;' 'pub use service::answer;' >"$scratch/project/src/lib.rs"
+printf '%s\n' 'use super::*;' 'pub fn run() -> Number { 0 }' >"$scratch/project/src/client.rs"
 printf 'pub fn answer() -> u32 { 42 }\n' >"$scratch/project/src/service.rs"
 gosanja index --root "$scratch/project" --out "$scratch/old" --layers base
 gosanja validate "$scratch/old" --root "$scratch/project"
-printf 'pub fn run() -> u32 { crate::service::answer() }\n' >"$scratch/project/src/client.rs"
-gosanja index --root "$scratch/project" --out "$scratch/new" --layers base,syntax
+printf '%s\n' 'use super::*;' 'pub fn run() -> Number { answer() }' >"$scratch/project/src/client.rs"
+gosanja index --root "$scratch/project" --out "$scratch/new" --layers base
 gosanja validate "$scratch/new" --root "$scratch/project"
 
 gosanja diff "$scratch/old" "$scratch/new" --out "$scratch/diff"
-jq 'select(.change == "added" and .rel == "ref" and
-    (.from.new | endswith("run().")) and (.to.new | endswith("answer().")))' \
-    "$scratch/diff/relations.jsonl"
-jq '.not_compared' "$scratch/diff/manifest.json"
+jq '.' "$scratch/diff/relations.jsonl"
+jq '{old: .old.layers, new: .new.layers}' "$scratch/diff/manifest.json"
 
 for snapshot in old new; do
     check=$(gosanja structure check "$scratch/$snapshot" \

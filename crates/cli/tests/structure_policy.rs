@@ -669,7 +669,6 @@ fn evidence_and_guidance() {
         json!([{
             "from": "gamma",
             "to": "alpha",
-            "scope": "all",
             "sites": [
                 {"file": "gamma/lib.rs", "line": 2},
                 {"file": "gamma/lib.rs", "line": 3},
@@ -685,6 +684,67 @@ fn evidence_and_guidance() {
             .len(),
         1
     );
+    let text = gosanja(
+        root,
+        &["structure", "explain", path_text(&snapshot), "gamma"],
+    );
+    assert_status(&text, 0);
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("incoming dependencies (group-by module, reference-site all):\n    none\n")
+    );
+    assert_eq!(
+        explain(root, &snapshot, "gamma")["rules"][0]["incoming"],
+        json!([])
+    );
+}
+
+#[test]
+fn check_keeps_production_and_test_violation_sites_separate() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let path = snapshot(
+        root,
+        "mixed-sites",
+        &[
+            FILES[0],
+            FILES[1],
+            FILES[3],
+            ("gamma_test", "gamma/tests/probe.rs"),
+        ],
+        vec![
+            reference("gamma", "alpha", "gamma/lib.rs", &[1, 2, 3, 4]),
+            reference("gamma_test", "alpha", "gamma/tests/probe.rs", &[2]),
+        ],
+        &[],
+    );
+    let report = check(root, &path, None, 1);
+    let rows = report["rules"][0]["violations"]
+        .as_array()
+        .expect("violations");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["scope"], "production");
+    assert_eq!(
+        rows[0]["sites"],
+        json!([
+            {"file": "gamma/lib.rs", "line": 2},
+            {"file": "gamma/lib.rs", "line": 3},
+            {"file": "gamma/lib.rs", "line": 4}
+        ])
+    );
+    assert_eq!(rows[0]["remaining-sites"], 1);
+    assert_eq!(rows[1]["scope"], "test");
+    assert_eq!(
+        rows[1]["sites"],
+        json!([{"file": "gamma/tests/probe.rs", "line": 3}])
+    );
+    let text = gosanja(root, &["structure", "check", path_text(&path)]);
+    assert_status(&text, 1);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("gamma -> alpha (production)"));
+    assert!(text.contains("1 more sites"));
+    assert!(!text.contains("0 more sites"));
 }
 
 #[test]
@@ -693,7 +753,7 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
     let root = tmp.path();
     let policy = DIRECTIONS.replace(
         "include = [\".\"]",
-        "include = [\".\"]\nexclude = [\"beta/ignored/\"]",
+        "include = [\"alpha/\", \"beta/\", \"unassigned/\"]\nexclude = [\"beta/ignored/\", \"outside/\"]",
     );
     fs::write(root.join("gosanja.toml"), policy).expect("policy");
     let config_only = |path: &str| {
@@ -715,7 +775,8 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
     assert_eq!(report["format-version"], 1);
     assert_eq!(report["mode"], "config-only");
     assert_eq!(report["subject"], "alpha/new.rs");
-    assert_eq!(report["scope"], "included");
+    assert_eq!(report["policy-scope"], "included");
+    assert!(report.get("scope").is_none());
     assert_eq!(report["modules"][0]["name"], "alpha");
     assert_eq!(report["rules"][0]["membership"], json!(["alpha"]));
     assert_eq!(
@@ -730,13 +791,16 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
         assert!(report["rules"][0].get(key).is_none(), "unexpected {key}");
     }
     let unmatched = config_only("unassigned/file.rs");
-    assert_eq!(unmatched["scope"], "included");
+    assert_eq!(unmatched["policy-scope"], "included");
     assert_eq!(unmatched["rules"][0]["membership"], json!([]));
     assert_eq!(unmatched["rules"][0]["allowed"], json!([]));
     let excluded = config_only("beta/ignored/file.rs");
-    assert_eq!(excluded["scope"], "excluded");
+    assert_eq!(excluded["policy-scope"], "excluded");
     assert_eq!(excluded["rules"][0]["membership"], json!([]));
     assert_eq!(excluded["rules"][0]["allowed"], json!([]));
+    let outside = config_only("outside/file.rs");
+    assert_eq!(outside["policy-scope"], "not-included");
+    assert_eq!(outside["rules"][0]["membership"], json!([]));
 
     let text = gosanja(
         root,
@@ -793,6 +857,15 @@ fn config_only_validates_arguments_and_keeps_config_errors() {
     assert_status(&gosanja(root, &args), 3);
     fs::write(root.join("gosanja.toml"), "bad declaration").expect("policy");
     assert_status(&gosanja(root, &args), 2);
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    for (path, diagnostic) in [
+        ("alpha", "use snapshot explain for a declared module"),
+        ("src/", "file path without a trailing slash"),
+    ] {
+        let output = gosanja(root, &["structure", "explain", "--config-only", path]);
+        assert_status(&output, 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+    }
 }
 
 #[test]
@@ -859,11 +932,7 @@ fn snapshot_identity_covers_relations_and_timings_keep_check_stdout() {
     let input = &guide["inputs"]["current"];
     let id = input["snapshot-id"].as_str().expect("snapshot id");
     assert_eq!(id.strip_prefix("sha256:").expect("digest prefix").len(), 64);
-    assert!(input.get("manifest-created-unix-ms").is_some());
-    assert_eq!(
-        explain(root, &copy, "beta")["inputs"]["current"]["snapshot-id"],
-        id
-    );
+    assert_eq!(explain(root, &copy, "beta"), guide);
     assert_ne!(
         explain(root, &changed, "beta")["inputs"]["current"]["snapshot-id"],
         id
@@ -909,6 +978,18 @@ fn snapshot_identity_covers_relations_and_timings_keep_check_stdout() {
     let timings: Value = serde_json::from_slice(&config.stderr).expect("config timings");
     assert!(timings.get("current").is_none());
     assert!(timings["evaluate-us"].is_u64());
+}
+
+#[test]
+fn snapshot_identity_matches_the_rust_basic_golden_digest() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), CYCLES).expect("policy");
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+    assert_eq!(
+        explain(root, &golden, "src/lib.rs")["inputs"]["current"]["snapshot-id"],
+        "sha256:cd76f8a4c1ec34c18306efeefc203225f88cd954daf29695f99685f13d80103b"
+    );
 }
 
 fn explain(root: &Path, snapshot: &Path, subject: &str) -> Value {
