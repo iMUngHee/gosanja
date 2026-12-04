@@ -19,6 +19,9 @@ async function openMap(page: Page, snapshot: string) {
 }
 
 async function drill(page: Page, path: string) {
+  const properties = page.getByRole("button", { name: "Map properties" });
+  if ((await properties.getAttribute("aria-expanded")) !== "true")
+    await properties.click();
   const list = page.getByRole("list", { name: "Directory summary" });
   await list.getByTitle(path, { exact: true }).click();
   await expect(
@@ -29,12 +32,155 @@ async function drill(page: Page, path: string) {
 }
 
 async function openEdge(page: Page, name: string) {
-  await page.getByText("Map edges", { exact: true }).click();
+  const properties = page.getByRole("button", { name: "Map properties" });
+  if ((await properties.getAttribute("aria-expanded")) !== "true")
+    await properties.click();
+  const list = page.getByText("Map edges", { exact: true });
+  if ((await list.evaluate((node) => node.closest("details")?.open)) !== true)
+    await list.click();
   await page
     .getByRole("region", { name: "Map edges" })
     .getByRole("button", { name })
     .press("Enter");
   return page.getByRole("region", { name: "Reference sites" });
+}
+
+test("the Structure map fills the default workspace under the header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/rust-basic/");
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toBeVisible();
+  const bounds = await canvas.boundingBox();
+  const workspace = await page.locator(".structure-layout").boundingBox();
+  expect(bounds?.width).toBeGreaterThanOrEqual(1036);
+  expect(bounds?.height).toBeCloseTo(workspace?.height ?? 0, 0);
+  await expect(page.locator(".structure-layout .tree-panel")).toBeHidden();
+  await expect(
+    page.getByRole("region", { name: "Source evidence" }),
+  ).toBeHidden();
+});
+
+for (const locale of ["en", "ko"]) {
+  test(
+    "Structure controls and reference rows fit in " + locale,
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1480, height: 960 });
+      await openMap(page, "/snap/rust-basic/");
+      await drill(page, "src");
+      const evidence = await openEdge(page, "lib.rs → views.rs");
+      const sites = evidence.locator(".structure-site-list > li");
+      await sites.first().locator(".text-button").click();
+      await page
+        .getByLabel("Attach source file", { exact: true })
+        .setInputFiles(resolve(fixtures, "rust-basic/src/lib.rs"));
+      await expect(page.locator(".source-code mark.reference")).toHaveText(
+        "views",
+      );
+      await page
+        .getByRole("combobox", { name: "Language" })
+        .selectOption(locale);
+      const layout = page.locator(".structure-map-first");
+      for (const [width, height] of [
+        [1480, 960],
+        [740, 480],
+        [390, 850],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const measure = () =>
+          layout.evaluate((section) => {
+            const row = section.querySelector(
+              ".structure-site-list > li:last-child",
+            )!;
+            row.scrollIntoView({ block: "nearest" });
+            let collisions = 0;
+            let clippedRows = 0;
+            const rect = (child: Element) => child.getBoundingClientRect();
+            for (const group of section.querySelectorAll(
+              ".map-workspace-actions, .structure-map-tools, .structure-site-controls, " +
+                ".structure-site-list > li, .source-heading, .source-toolbar, .source-find",
+            )) {
+              const boxes = Array.from(group.children, rect).filter(
+                (box) => box.width > 1 && box.height > 1,
+              );
+              for (let i = 0; i < boxes.length; i++) {
+                for (const later of boxes.slice(i + 1)) {
+                  const first = boxes[i];
+                  if (
+                    Math.min(first.right, later.right) -
+                      Math.max(first.left, later.left) >
+                      0.5 &&
+                    Math.min(first.bottom, later.bottom) -
+                      Math.max(first.top, later.top) >
+                      0.5
+                  )
+                    collisions++;
+                }
+              }
+            }
+            const path = section.querySelector(".source-heading code")!;
+            const pathText = document.createRange();
+            pathText.selectNodeContents(path);
+            const pathLines = new Set(
+              Array.from(pathText.getClientRects(), (box) => Math.round(box.y)),
+            ).size;
+            const rowBox = rect(row);
+            for (const selector of [
+              ".structure-site-list",
+              ".structure-properties-pane",
+            ]) {
+              const pane = rect(section.querySelector(selector)!);
+              if (
+                rowBox.top < pane.top - 0.5 ||
+                rowBox.bottom > pane.bottom + 0.5
+              )
+                clippedRows++;
+            }
+            const slot = rect(section);
+            const source = rect(section.querySelector(".source-panel")!);
+            const actions = rect(
+              section.querySelector(".map-workspace-actions")!,
+            );
+            const properties = rect(
+              section.querySelector(".structure-properties-pane")!,
+            );
+            return {
+              collisions,
+              clippedRows,
+              pathLines,
+              controlsVisible: actions.top >= slot.top,
+              readerFitsWorkspace:
+                Math.abs(slot.width - source.width - 16) < 1 ||
+                (source.right <= properties.left &&
+                  Math.abs(slot.width - source.width - properties.width - 32) <
+                    1),
+            };
+          });
+        let result = await measure();
+        await expect
+          .poll(async () => {
+            result = await measure();
+            return result;
+          })
+          .toEqual({
+            collisions: 0,
+            clippedRows: 0,
+            pathLines: 1,
+            controlsVisible: true,
+            readerFitsWorkspace: true,
+          });
+        console.log(JSON.stringify({ locale, width, height, ...result }));
+        if (captures)
+          await page.screenshot({
+            path: resolve(
+              captures,
+              "structure-controls-" + locale + "-" + width + ".png",
+            ),
+          });
+      }
+    },
+  );
 }
 
 for (const dpr of [1, 2]) {
@@ -48,32 +194,18 @@ for (const dpr of [1, 2]) {
     }) => {
       await openMap(page, "/snap/rust-basic/");
       const canvas = page.locator(".structure-canvas");
-      await expect(canvas).toHaveAttribute("data-zoom", /.+/);
-      const point = await canvas.evaluate((element: HTMLCanvasElement) => {
+      await page.getByRole("button", { name: "Fit map" }).click();
+      await expect(canvas).toHaveAttribute("data-zoom", "1.25");
+      const point = await canvas.evaluate((element) => {
         const rect = element.getBoundingClientRect();
-        const value = getComputedStyle(element)
-          .getPropertyValue("--surface")
-          .trim();
-        const color = value
-          .slice(1)
-          .match(/../g)!
-          .map((hex) => Number.parseInt(hex, 16));
-        const data = element
-          .getContext("2d")!
-          .getImageData(0, 0, element.width, element.height).data;
-        let x = 0;
-        let y = 0;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (!color.every((channel, index) => channel === data[i + index]))
-            continue;
-          x += (i / 4) % element.width;
-          y += Math.floor(i / 4 / element.width);
-          count++;
-        }
+        const tools = element
+          .closest(".structure-canvas-host")!
+          .querySelector(".structure-map-tools")!
+          .getBoundingClientRect();
+        // Fit centers this fixture's only root card below the map controls.
         return {
-          x: ((x / count) * rect.width) / element.width,
-          y: ((y / count) * rect.height) / element.height,
+          x: rect.width / 2,
+          y: (rect.height + tools.bottom - rect.top) / 2,
         };
       });
       await canvas.hover({ position: point });
@@ -163,9 +295,13 @@ test("structure and verified source share selection across a narrow pane change"
     .toBe(true);
   await canvas.click({ position: rendered.edge ?? undefined });
   const sites = page.getByRole("region", { name: "Reference sites" });
+  const firstSite = sites.getByRole("button", { name: "src/lib.rs:3:9" });
+  await expect(firstSite).toBeVisible();
   await expect(
-    sites.getByRole("button", { name: "src/lib.rs:3:9" }),
-  ).toHaveAttribute("aria-current", "location");
+    page.getByRole("region", { name: "Source evidence" }),
+  ).toBeHidden();
+  await firstSite.click();
+  await expect(firstSite).toHaveAttribute("aria-current", "location");
   await page
     .getByLabel("Attach source file", { exact: true })
     .setInputFiles(resolve(fixtures, "rust-basic/src/lib.rs"));
@@ -187,18 +323,54 @@ test("structure and verified source share selection across a narrow pane change"
   await expect(panes.getByRole("button", { name: "Details" })).toBeInViewport({
     ratio: 1,
   });
-  await panes.getByRole("button", { name: "Structure map" }).click();
+  const source = panes.getByRole("button", { name: "Source", exact: true });
+  const evidence = page.getByRole("region", { name: "Source evidence" });
+  const zoom = await canvas.getAttribute("data-zoom");
+  await evidence.getByLabel("Find in source").press("Escape");
+  await expect(source).toBeFocused();
+  await expect(evidence).toBeHidden();
+  await source.click();
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await expect(canvas).toHaveAttribute("data-zoom", zoom!);
+  await source.click();
   await sites.getByRole("button", { name: "Next reference site" }).click();
   await expect(
     sites.getByRole("button", { name: "src/lib.rs:5:9" }),
   ).toHaveAttribute("aria-current", "location");
-  await panes.getByRole("button", { name: "Source", exact: true }).click();
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
   if (captures)
     await page.screenshot({
       path: resolve(captures, "structure-reference-narrow.png"),
     });
+});
+
+test("Fit keeps a dense scope readable and exposes the rest through scrolling", async ({
+  page,
+}) => {
+  test.skip(
+    !corpus,
+    "Set GOSANJA_STRUCTURE_CORPUS to the paired snapshots and source roots.",
+  );
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/structure-typescript/");
+  await drill(page, "packages");
+  await page.getByRole("button", { name: "Map properties" }).click();
+  await page.getByRole("button", { name: "Fit map" }).click();
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+  const horizontal = page.getByRole("slider", {
+    name: "Scroll map horizontally",
+  });
+  await expect(horizontal).toHaveValue("0");
+  const drawing = () =>
+    canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+  const start = await drawing();
+  await horizontal.press("End");
+  await expect.poll(drawing).not.toBe(start);
+  await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+  await horizontal.press("Home");
+  await expect.poll(drawing).toBe(start);
 });
 
 test("hiding tests clears a vanished boundary edge and keeps its verified source", async ({
@@ -239,6 +411,7 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await page.reload();
   await expect(rootSites).toContainText("6 shown · 0 hidden");
   await drill(page, "meter");
+  await page.getByRole("button", { name: "Outside references" }).click();
   const incoming = page.getByRole("region", { name: "Used from outside" });
   const edge = incoming.getByRole("button", {
     name: "external_test.go → meter.go 3",
@@ -246,6 +419,7 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await edge.click();
   const evidence = page.getByRole("region", { name: "Reference sites" });
   await expect(evidence).toContainText("3 shown · 0 hidden");
+  await evidence.locator(".structure-site-list .text-button").first().click();
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
   ).toContainText("external_test.go");
@@ -279,9 +453,13 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await page.goBack();
   await expect(page.getByLabel("Include tests")).toBeChecked();
+  await page.getByRole("button", { name: "Outside references" }).click();
   await expect(edge).toHaveAttribute("aria-pressed", "true");
   await page.goForward();
   await expect(page.getByLabel("Include tests")).not.toBeChecked();
+  const drawer = page.getByRole("button", { name: "Outside references" });
+  if ((await drawer.getAttribute("aria-expanded")) !== "true")
+    await drawer.click();
   await expect(edge).toHaveCount(0);
   await page.getByLabel("Include tests").check();
   await expect(edge).toBeVisible();
@@ -290,6 +468,7 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     name: "flow.go → meter.go 21",
   });
   await production.click();
+  await evidence.locator(".structure-site-list .text-button").first().click();
   const site = evidence.locator('[aria-current="location"]');
   await expect(site).toHaveCount(1);
   await evidence.getByRole("button", { name: "Next reference site" }).click();
@@ -301,7 +480,11 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     .locator(".source-path");
   await expect(sourcePath).toContainText(selected ?? "");
   await page.getByLabel("Include tests").uncheck();
-  await expect(production).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.locator("#structure-panel-outside .structure-edge").filter({
+      hasText: "flow.go → meter.go",
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(
     page.getByText(
       "The test filter changed. Select a reference site to open it.",
@@ -369,6 +552,7 @@ test("a late root view cannot replace a directory opened from the tree", async (
   await page.getByRole("button", { name: "Structure", exact: true }).click();
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-structure-delay", "held");
+  await page.getByRole("button", { name: "File tree", exact: true }).click();
   await page
     .getByRole("list", { name: "Directory children" })
     .getByRole("button", { name: "src", exact: true })
@@ -459,6 +643,7 @@ test("a definition keeps its neighbor provenance while opening the recorded site
 }) => {
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/rust-basic/");
+  await page.getByRole("button", { name: "File tree", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "Search definitions" });
   await search.fill("render");
   await search.press("Enter");
@@ -466,6 +651,7 @@ test("a definition keeps its neighbor provenance while opening the recorded site
     .getByRole("list", { name: "Recorded results" })
     .getByRole("button", { name: "render", exact: true })
     .click();
+  await page.getByRole("button", { name: "Map properties" }).click();
   await page.getByRole("button", { name: "Definition neighbors" }).click();
   await page
     .getByRole("button", { name: "Used from outside", exact: true })
@@ -576,9 +762,6 @@ for (const project of projects) {
       });
       await page.getByRole("button", { name: "Reveal selection" }).click();
       if (project.name === "typescript") {
-        await expect(
-          page.getByRole("button", { name: "Widen map" }),
-        ).toHaveAttribute("aria-pressed", "true");
         await expect
           .poll(() =>
             page
@@ -671,6 +854,7 @@ test("a fresh session restores an applied group and its scope from the address",
         .getByRole("navigation", { name: "Map scope" })
         .getByText("validate", { exact: true }),
     ).toHaveAttribute("aria-current", "location");
+    await bookmarked.getByRole("button", { name: "Map properties" }).click();
     await expect(
       bookmarked.getByRole("list", { name: "Directory summary" }),
     ).toContainText("crates/core/src/validate/token_sites.rs");

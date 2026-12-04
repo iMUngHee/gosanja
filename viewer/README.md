@@ -50,17 +50,25 @@ clipboard access.
 ## Explore snapshot structure
 
 Open **Structure** to see recorded files and directories as a directed map. Double-click
-a card to open it, or use the file tree and the map's HTML lists. Pan and zoom the map,
-or use **Reveal selection** to bring a selected card or edge into view. Zoom stops at
-53% so that independent edges stay distinguishable. On narrow screens, the pane switch
-keeps the current scope and reference selection as you move between the map and source.
+a card to open it, or open **File tree** to browse paths and **Map properties** for
+scope details. **Fit map** fits the scope while keeping names readable at 53% zoom
+or higher. Scroll, drag, or use the visible scroll controls to see the rest of a large
+map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
+**Reveal selection** to find the selected card or edge.
 
 Select a directed edge on the map or in a list to see its recorded reference sites.
-Incoming and outgoing lists show edges that cross the current scope. Step through the
-sites, attach the indexed source, and use **Open target** where the snapshot records an
-exact target. The map includes all recorded reference kinds and includes tests by
-default. Changing **Include tests** reports the number of hidden observations. Coverage
-reports external and unassigned references separately.
+Open **Outside references** for incoming and outgoing edges that cross the current
+scope. Select a site to open the reader below the map. In a short, wide window, the
+reader and an open drawer sit side by side under the map. Attach the recorded source
+to verify its contents and use **Open target** where the snapshot records an exact target.
+Close the reader or a drawer with Escape to return focus to its button. The current
+scope, selection, camera and attached source are kept when panels close.
+
+Counts that do not fit beside an edge are reported as omitted labels. Hover the
+edge or open its list entry to see the count. The map includes all recorded
+reference kinds and includes tests by default. Changing **Include tests** reports
+the number of hidden observations. Coverage reports external and unassigned
+references separately.
 
 Review the recorded definition locations under **Grouping suggestions** before applying
 a group. Use **Remove group** to return its files to directory placement. A bookmark

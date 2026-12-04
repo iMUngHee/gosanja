@@ -857,7 +857,7 @@ mark.point {
   outline: none;
 }
 .dashboard-layout,
-.structure-layout,
+.structure-layout:not(.structure-map-first),
 .confidence-layout {
   display: grid;
   height: 100%;
@@ -870,14 +870,14 @@ mark.point {
 .dashboard-layout.has-drawer {
   grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.75fr);
 }
-.structure-layout {
+.structure-layout:not(.structure-map-first) {
   grid-template-columns: minmax(192px, 0.64fr) minmax(0, 1.35fr) minmax(
       265px,
       1fr
     );
 }
 @media (min-width: 1001px) {
-  .structure-layout.source-evidence-open {
+  .structure-layout.source-evidence-open:not(.structure-map-first) {
     grid-template-columns: minmax(174px, 0.65fr) minmax(0, 2fr) minmax(
         247px,
         0.85fr
@@ -1026,43 +1026,114 @@ mark.point {
   display: none;
 }
 
-.structure-map-column {
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.app-workspace:has(> .structure-map-first) {
+  padding: 0;
 }
 
-.structure-map-column > .panel {
-  flex: none;
-  padding: 10px;
-  gap: 8px;
+.structure-map-first
+  :is(
+    .structure-map-column,
+    .structure-inspector,
+    .structure-data,
+    .structure-map-top,
+    .structure-scene,
+    .structure-canvas-host
+  ) {
+  display: contents;
 }
 
-.structure-map-column > .structure-inspector {
-  --map-height: clamp(180px, calc(100dvh - 550px), 62dvh);
-  overflow: visible;
-  position: relative;
+.structure-map-first .structure-inspector > h1 {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
 }
 
-.structure-inspector h1 {
-  font-size: 1.05rem;
-  letter-spacing: normal;
-}
-
-.structure-map-top {
+.structure-map-first
+  :is(.structure-breadcrumbs, .structure-map-tools, .structure-offscreen) {
+  z-index: 1;
+  justify-self: start;
+  max-inline-size: calc(100% - 16px);
+  padding: 4px 6px;
+  margin: 4px 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   background: var(--paper);
-  display: grid;
-  gap: 8px;
 }
 
-.structure-data {
+.structure-map-first .structure-breadcrumbs {
+  grid-row: scope;
+  grid-column: 1;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.structure-map-first .structure-map-tools {
+  grid-row: controls;
+  grid-column: 1;
+}
+
+.structure-map-tools input[type="range"] {
+  width: 5rem;
+  padding-inline: 0;
+}
+
+.structure-map-notices {
+  grid-row: notice;
+  grid-column: 1;
+  z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  justify-items: start;
+  pointer-events: none;
+}
+
+.structure-map-first .tree-panel:not([hidden]) {
+  display: grid;
+  justify-self: start;
+  width: min(340px, calc(100% - 16px));
+}
+
+.structure-map-first
+  :is(
+    .structure-outside-pane,
+    .structure-properties-pane,
+    .structure-details-drawer
+  ) {
+  justify-self: end;
+  width: min(460px, calc(100% - 16px));
+}
+
+.structure-map-first .source-panel:not([hidden]) {
+  display: flex;
+}
+
+.structure-map-first .source-panel .source {
+  flex-shrink: 0;
+}
+
+.structure-map-first .source-heading p {
+  white-space: nowrap;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.structure-map-first .source-heading .identifier {
+  white-space: inherit;
+}
+
+.structure-map-first .structure-site-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.structure-map-first .structure-site-list .text-button {
+  flex: 1 1 12rem;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .structure-properties-pane {
@@ -1083,28 +1154,6 @@ mark.point {
   color: var(--muted);
   font-size: 0.81rem;
   margin: 0;
-}
-
-.structure-inspector:has(.structure-data) > .structure-progress {
-  position: absolute;
-  inset-block-start: 10px;
-  inset-inline-end: 10px;
-  z-index: 2;
-  max-width: 60%;
-  background: var(--paper);
-}
-
-.structure-connected .tree-panel {
-  padding: 14px;
-}
-
-.structure-connected .tree-panel .input-action {
-  flex-direction: column;
-  align-items: start;
-}
-
-.structure-connected .tree-panel input::placeholder {
-  font-size: 0.81rem;
 }
 
 .structure-group-path {
@@ -1138,20 +1187,8 @@ mark.point {
   gap: 4px 12px;
 }
 
-.structure-scene {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-}
-
 .structure-boundary {
-  flex: 0 1 clamp(65px, 19%, 105px);
   min-width: 0;
-  max-height: var(--map-height);
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 5px;
 }
 
 .structure-boundary:not(:has(li)) {
@@ -1163,19 +1200,11 @@ mark.point {
   font-size: 0.86rem;
 }
 
-.structure-canvas-host {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 6px;
-  position: relative;
-}
-
 .structure-card-tooltip {
   position: absolute;
   z-index: 1;
-  inset-block-start: 8px;
   inset-inline-start: 8px;
+  inset-block-end: 8px;
   max-inline-size: calc(100% - 16px);
   padding: 3px 6px;
   margin: 0;
@@ -1190,7 +1219,6 @@ mark.point {
 .structure-canvas {
   display: block;
   width: 100%;
-  height: var(--map-height);
   background: var(--canvas);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -1281,155 +1309,29 @@ mark.point {
   color: var(--muted);
 }
 
-@media (min-width: 1001px) and (min-height: 660px) {
-  .structure-map-column > .structure-inspector:has(.structure-data) {
-    flex: 0 0 100%;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .structure-data {
-    flex: 1;
-    min-block-size: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .structure-map-top {
-    flex: 1;
-    min-block-size: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .structure-scene {
-    flex: 1;
-    min-block-size: 0;
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-    grid-template-rows: minmax(0, 1fr) auto auto;
-    container-type: inline-size;
-  }
-
-  .structure-canvas-host {
-    display: contents;
-  }
-
-  .structure-canvas {
-    grid-area: 1 / 2;
-    block-size: 100%;
-    min-block-size: 0;
-  }
-
-  .structure-boundary {
-    grid-row: 1;
-    inline-size: clamp(65px, 18cqw, 105px);
-    max-block-size: none;
-  }
-
-  .structure-boundary:first-child {
-    grid-column: 1;
-  }
-
-  .structure-boundary:last-child {
-    grid-column: 3;
-  }
-
-  .structure-map-tools {
-    grid-area: 2 / 1 / auto / -1;
-  }
-
-  .structure-offscreen {
-    grid-area: 3 / 1 / auto / -1;
-  }
-
-  .structure-card-tooltip,
-  .structure-canvas-host > p[role] {
-    position: relative;
-    grid-area: 1 / 2;
-    inset: auto;
-    align-self: start;
-    justify-self: start;
-    margin: 8px;
-  }
-
-  .structure-properties-pane {
-    flex: 0 0 clamp(154px, 27%, 300px);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-}
-
-@media (min-width: 1001px) {
-  .structure-layout.structure-connected {
-    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1fr) minmax(
-        0,
-        1.24fr
-      );
-  }
-
-  .structure-layout.structure-connected:has(.map-wide) {
-    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1.62fr) minmax(
-        250px,
-        0.62fr
-      );
-  }
-}
-
 @media (max-width: 1000px) {
   .app-workspace:has(> .pane-switch) {
     display: flex;
     flex-direction: column;
   }
-  .structure-layout {
+  .structure-layout:not(.structure-map-first) {
     grid-template-columns: minmax(0, 1fr);
     flex: 1;
     height: auto;
   }
-  .structure-layout > .panel {
+  .structure-layout:not(.structure-map-first) > .panel {
     display: none;
   }
-  .show-tree > .tree-panel,
-  .show-summary > .map-panel,
-  .show-details > .detail-panel {
+  .show-tree:not(.structure-map-first) > .tree-panel,
+  .show-summary:not(.structure-map-first) > .map-panel,
+  .show-details:not(.structure-map-first) > .detail-panel {
     display: grid;
   }
-  .structure-layout > .source-panel.panel {
+  .structure-layout:not(.structure-map-first) > .source-panel.panel {
     display: none;
   }
-  .show-summary > .source-panel.panel {
+  .show-summary:not(.structure-map-first) > .source-panel.panel {
     display: flex;
-  }
-  .structure-connected .structure-map-column {
-    display: none;
-  }
-  .structure-connected.show-map > .structure-map-column,
-  .structure-connected.show-details > .structure-map-column {
-    display: flex;
-  }
-  .structure-connected.show-map > .structure-map-column > .detail-panel,
-  .structure-connected.show-details
-    > .structure-map-column
-    > .structure-inspector {
-    display: none;
-  }
-  .structure-connected.show-summary > .structure-source-empty {
-    display: grid;
-  }
-  .structure-scene {
-    flex-wrap: wrap;
-  }
-  .structure-boundary {
-    flex: 1 1 calc(50% - 6px);
-    max-height: 150px;
-  }
-  .structure-canvas-host {
-    order: -1;
-    flex-basis: 100%;
-  }
-  .structure-map-tools .structure-widen {
-    display: none;
   }
   .pane-switch {
     display: grid;
@@ -1538,10 +1440,10 @@ mark.point {
 }
 
 @media (max-width: 480px) {
-  .application:has(.structure-connected) {
+  .application:has(.structure-map-first) {
     grid-template-columns: minmax(62px, 18vw) minmax(0, 1fr);
   }
-  .application:has(.structure-connected) .app-rail .nav-link {
+  .application:has(.structure-map-first) .app-rail .nav-link {
     flex-direction: column;
     gap: 2px;
     font-size: 11px;

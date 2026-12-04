@@ -27,6 +27,8 @@ export function korean(): Catalog {
       panes: { Tree: "트리", Summary: "요약", Details: "상세" },
       structure: {
         map: "구조 지도",
+        outside: "바깥 참조",
+        properties: "지도 속성",
         loading: "구조를 읽는 중…",
         loadingSites: "참조 위치를 읽는 중…",
         sceneFailed:
@@ -35,12 +37,18 @@ export function korean(): Catalog {
         zoomIn: "확대",
         zoomOut: "축소",
         fit: "지도 맞춤",
+        scrollAcross: "지도 가로 스크롤",
+        scrollDown: "지도 세로 스크롤",
         reveal: "선택 항목 찾기",
-        widen: "지도 넓게",
         offscreen: (count) =>
           "카드 " +
           formatNumber(count) +
-          "개가 화면 밖에 걸쳐 있습니다. 지도를 이동해 확인하세요.",
+          "개가 화면 밖에 걸쳐 있습니다. 스크롤하거나 지도를 이동해 확인하세요.",
+        omittedMapLabels: (count) =>
+          "이 배율에서 라벨 " +
+          formatNumber(count) +
+          "개 생략. 목록에서 확인하거나 화살표에 마우스를 올리세요.",
+        selectedMapCount: (count) => "선택한 방향 · " + count,
         revealClipped:
           "읽을 수 있는 배율에서 양끝을 한꺼번에 볼 수 없습니다. 지도를 이동해 각각 확인하세요.",
         root: "프로젝트 루트",
@@ -68,7 +76,6 @@ export function korean(): Catalog {
           "저장한 그룹 " + formatNumber(count) + "개를 열 수 없습니다.",
         longBookmark: "이 작업을 하면 북마크가 너무 길어집니다.",
         mapNeedsAll: "구조 지도를 열려면 빌드 대상 필터를 해제하세요.",
-        chooseSource: "파일이나 참조를 선택하면 원문을 볼 수 있습니다.",
         sites: "참조 위치",
         target: "대상 열기",
         earlier: "이전 참조 위치",

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { MapScene as Scene } from "../bindings/gosanja_map.js";
 import type { StructureMapView } from "../bindings/gosanja_web.js";
 import { useDisplay } from "./display-text.js";
@@ -7,6 +7,7 @@ import {
   cardBounds,
   cardsOutside,
   geometryBounds,
+  measureCardWidths,
   paintMap,
   zoomMultiplier,
 } from "./map-painter.js";
@@ -30,10 +31,13 @@ function loadMap() {
 type ActiveScene = {
   map: Scene;
   geometry: MapGeometry;
+  bounds?: Bounds;
   minimum: number;
   kinds: Bindings["MapSelection"];
   fileCounts: number[];
 };
+
+type ScrollAxis = { maximum: number; position: number };
 
 export function StructureMap({
   view,
@@ -51,6 +55,7 @@ export function StructureMap({
   const { messages, formatNumber } = useDisplay();
   const labels = messages.structure;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const active = useRef<ActiveScene>(undefined);
   const selected = useRef(selection);
   selected.current = selection;
@@ -61,16 +66,25 @@ export function StructureMap({
   const [pending, setPending] = useState(true);
   const [failure, setFailure] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [wide, setWide] = useState(false);
   const [outside, setOutside] = useState(0);
+  const [scroll, setScroll] = useState<[ScrollAxis, ScrollAxis]>();
+  const [omittedLabels, setOmittedLabels] = useState(0);
   const [revealClipped, setRevealClipped] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<number>();
+  const [hoveredEdge, setHoveredEdge] = useState<number>();
   const frame = useRef(0);
-  const pendingReveal = useRef(false);
   const pointer = useRef<[number, number] | undefined>(undefined);
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
     undefined,
   );
+
+  function topInset(surface: HTMLCanvasElement) {
+    const top = surface.getBoundingClientRect().top;
+    return Math.max(
+      0,
+      (controls.current?.getBoundingClientRect().bottom ?? top) - top,
+    );
+  }
 
   function repaint() {
     if (frame.current) return;
@@ -95,6 +109,33 @@ export function StructureMap({
         surface.dataset.zoom = String(camera.zoom);
         const cropped = cardsOutside(current.geometry, camera, size);
         setOutside((old) => (old === cropped ? old : cropped));
+        if (current.bounds) {
+          const { left, top, right, bottom } = current.bounds;
+          const reserved = topInset(surface);
+          const axis = (
+            begin: number,
+            end: number,
+            translation: number,
+            room: number,
+            inset: number,
+          ) => {
+            const maximum = Math.max(
+              0,
+              Math.ceil((end - begin) * camera.zoom - room + 28),
+            );
+            const offset = Math.round(
+              inset + 14 - (begin * camera.zoom + translation),
+            );
+            return {
+              maximum,
+              position: Math.max(0, Math.min(maximum, offset)),
+            };
+          };
+          setScroll([
+            axis(left, right, camera.x, width, 0),
+            axis(top, bottom, camera.y, height - reserved, reserved),
+          ]);
+        }
         const hovered =
           pointer.current && camera.selection === current.kinds.Edge
             ? { kind: "edge" as const, id: camera.id }
@@ -104,7 +145,8 @@ export function StructureMap({
             ? camera.id
             : undefined,
         );
-        paintMap(
+        setHoveredEdge(hovered?.id);
+        const labelCounts = paintMap(
           context,
           size,
           backing,
@@ -130,6 +172,7 @@ export function StructureMap({
           selected.current,
           hovered,
         );
+        setOmittedLabels(labelCounts.omitted);
       } finally {
         camera.free();
       }
@@ -150,8 +193,7 @@ export function StructureMap({
   }
 
   function fit() {
-    const geometry = active.current?.geometry;
-    const bounds = geometry && geometryBounds(geometry);
+    const bounds = active.current?.bounds;
     setRevealClipped(false);
     if (bounds) fitBounds(bounds, true);
   }
@@ -161,11 +203,13 @@ export function StructureMap({
     if (!current || !canvas.current) return;
     const { width, height } = canvas.current.getBoundingClientRect();
     if (width < 1 || height < 1) return;
+    const reserved = topInset(canvas.current);
+    const availableHeight = Math.max(1, height - reserved);
     const state = current.map.state();
     const preferred = Math.min(
       fromOrigin ? 1.25 : state.zoom,
       (width - 28) / (bounds.right - bounds.left),
-      (height - 28) / (bounds.bottom - bounds.top),
+      (availableHeight - 28) / (bounds.bottom - bounds.top),
     );
     current.map.zoom_at(
       0,
@@ -182,7 +226,8 @@ export function StructureMap({
       offset(width, (bounds.right - bounds.left) * fitted.zoom) -
         bounds.left * fitted.zoom -
         fitted.x,
-      offset(height, (bounds.bottom - bounds.top) * fitted.zoom) -
+      reserved +
+        offset(availableHeight, (bounds.bottom - bounds.top) * fitted.zoom) -
         bounds.top * fitted.zoom -
         fitted.y,
     );
@@ -197,13 +242,27 @@ export function StructureMap({
     void loadMap()
       .then((bindings) => {
         if (!alive) return;
+        const surface = canvas.current;
+        const context = surface?.getContext("2d");
+        const minimum = bindings.label_minimum_zoom();
+        const widths =
+          surface && context
+            ? measureCardWidths(
+                context,
+                view.nodes.map(({ node }) => node.name),
+                minimum,
+                getComputedStyle(surface).getPropertyValue("--mono").trim(),
+              )
+            : [];
         const map = new bindings.MapScene({
           revision,
-          nodes: view.nodes.map(({ node, rank, ordinal }) => ({
+          readable: true,
+          nodes: view.nodes.map(({ node, rank, ordinal }, index) => ({
             id: node.id,
             rank,
             ordinal,
             label: node.name,
+            width: widths[index],
           })),
           edges: view.edges
             .filter((edge) => !edge.incoming && !edge.outgoing)
@@ -219,6 +278,15 @@ export function StructureMap({
           if (!packed) throw new Error("Map geometry was not initialized");
           try {
             const nodes = packed.nodes;
+            const geometry = {
+              nodes,
+              cards: packed.cards,
+              edges: packed.edges,
+              points: packed.points,
+              edge_label_positions: packed.edge_label_positions,
+              node_labels: packed.node_labels,
+              edge_labels: packed.edge_labels,
+            };
             const files = new Map(
               view.nodes.map(({ node, counts }) => [
                 node.id,
@@ -227,21 +295,14 @@ export function StructureMap({
             );
             active.current = {
               map,
-              minimum: bindings.label_minimum_zoom(),
+              bounds: geometryBounds(geometry),
+              geometry,
+              minimum,
               kinds: bindings.MapSelection,
               fileCounts: Array.from(
                 { length: nodes.length / 3 },
                 (_, i) => files.get(nodes[i * 3]) ?? 0,
               ),
-              geometry: {
-                nodes,
-                cards: packed.cards,
-                edges: packed.edges,
-                points: packed.points,
-                edge_label_positions: packed.edge_label_positions,
-                node_labels: packed.node_labels,
-                edge_labels: packed.edge_labels,
-              },
             };
           } finally {
             packed.free();
@@ -272,7 +333,18 @@ export function StructureMap({
   useEffect(() => {
     const surface = canvas.current;
     if (!surface) return;
-    const resize = new ResizeObserver(repaint);
+    let size = surface.getBoundingClientRect();
+    const resize = new ResizeObserver(() => {
+      const next = surface.getBoundingClientRect();
+      if (size.width && size.height && next.width && next.height) {
+        active.current?.map.pan(
+          (next.width - size.width) / 2,
+          (next.height - size.height) / 2,
+        );
+      }
+      size = next;
+      repaint();
+    });
     resize.observe(surface);
     const theme = new MutationObserver(repaint);
     theme.observe(document.documentElement, {
@@ -288,13 +360,24 @@ export function StructureMap({
     }
     resolution.addEventListener("change", changeDpr);
     const wheel = (event: WheelEvent) => {
-      if (!active.current) return;
+      const current = active.current;
+      if (!current) return;
       event.preventDefault();
       const rect = surface.getBoundingClientRect();
-      zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, [
-        event.clientX - rect.left,
-        event.clientY - rect.top,
-      ]);
+      if (event.ctrlKey || event.metaKey) {
+        zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, [
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+        ]);
+        return;
+      }
+      const unit = [1, 16, rect.height][event.deltaMode] ?? 1;
+      const dx = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+      current.map.pan(
+        -dx * unit,
+        event.shiftKey && !event.deltaX ? 0 : -event.deltaY * unit,
+      );
+      repaint();
     };
     surface.addEventListener("wheel", wheel, { passive: false });
     return () => {
@@ -323,7 +406,7 @@ export function StructureMap({
     return item;
   }
 
-  function reveal(allowWiden: boolean) {
+  function reveal(reportClipping: boolean) {
     const current = active.current;
     if (!current || !canvas.current || !selection) return;
     const { width, height } = canvas.current.getBoundingClientRect();
@@ -347,16 +430,6 @@ export function StructureMap({
       const fits = (bounds: Bounds) =>
         (bounds.right - bounds.left) * current.minimum <= width - 28 &&
         (bounds.bottom - bounds.top) * current.minimum <= height - 28;
-      if (
-        allowWiden &&
-        !wide &&
-        (cards.right - cards.left) * current.minimum > width - 28 &&
-        matchMedia("(min-width: 1001px)").matches
-      ) {
-        pendingReveal.current = true;
-        setWide(true);
-        return;
-      }
       const route = { ...cards };
       const first = edges[edge + 3] * 2;
       const end = first + edges[edge + 4] * 2;
@@ -366,17 +439,11 @@ export function StructureMap({
         route.right = Math.max(route.right, points[i]);
         route.bottom = Math.max(route.bottom, points[i + 1]);
       }
-      setRevealClipped(allowWiden && !fits(cards));
+      setRevealClipped(reportClipping && !fits(cards));
       fitBounds(fits(route) ? route : cards);
     }
     repaint();
   }
-
-  useLayoutEffect(() => {
-    if (!pendingReveal.current || !wide) return;
-    pendingReveal.current = false;
-    reveal(true);
-  }, [wide]);
 
   useEffect(() => {
     setRevealClipped(false);
@@ -385,10 +452,30 @@ export function StructureMap({
 
   const hoveredName = view.nodes.find(({ node }) => node.id === hoveredCard)
     ?.node.name;
+  const hoveredCount = view.edges.find((edge) => edge.id === hoveredEdge)
+    ?.counts.shown;
+  const selectedCount =
+    selection?.kind === "edge"
+      ? view.edges.find((edge) => edge.id === selection.id)?.counts.shown
+      : undefined;
+  function scrollTo(axis: number, offset: number) {
+    const current = active.current;
+    const surface = canvas.current;
+    if (!current?.bounds || !surface) return;
+    const { left, top } = current.bounds;
+    const camera = current.map.state();
+    const x = axis === 0 ? 14 - left * camera.zoom - camera.x - offset : 0;
+    const y =
+      axis === 1
+        ? topInset(surface) + 14 - top * camera.zoom - camera.y - offset
+        : 0;
+    camera.free();
+    current.map.pan(x, y);
+    repaint();
+  }
+
   return (
-    <div
-      class={wide ? "structure-canvas-host map-wide" : "structure-canvas-host"}
-    >
+    <div class="structure-canvas-host">
       {pending && (
         <p class="muted" role="status">
           {labels.loading}
@@ -404,7 +491,7 @@ export function StructureMap({
       )}
       <canvas
         ref={canvas}
-        class="structure-canvas"
+        class="structure-canvas map-workspace-surface"
         aria-label={labels.map}
         tabIndex={0}
         hidden={!view.nodes.length}
@@ -464,13 +551,13 @@ export function StructureMap({
           }
         }}
       />
-      {hoveredName && (
+      {(hoveredName || hoveredCount !== undefined) && (
         <p class="structure-card-tooltip" role="tooltip">
-          {hoveredName}
+          {hoveredName ?? formatNumber(hoveredCount!)}
         </p>
       )}
       {!!view.nodes.length && (
-        <div class="detail-actions structure-map-tools">
+        <div class="detail-actions structure-map-tools" ref={controls}>
           <button
             class="quiet"
             aria-label={labels.zoomIn}
@@ -497,20 +584,51 @@ export function StructureMap({
           >
             {labels.reveal}
           </button>
-          <button
-            class="quiet structure-widen"
-            aria-pressed={wide}
-            onClick={() => setWide(!wide)}
-          >
-            {labels.widen}
-          </button>
+          {scroll?.map(({ maximum, position }, axis) =>
+            maximum ? (
+              <input
+                type="range"
+                key={axis}
+                aria-label={
+                  axis === 0 ? labels.scrollAcross : labels.scrollDown
+                }
+                title={axis === 0 ? labels.scrollAcross : labels.scrollDown}
+                min={0}
+                max={maximum}
+                value={position}
+                onInput={(event) =>
+                  scrollTo(axis, event.currentTarget.valueAsNumber)
+                }
+              />
+            ) : null,
+          )}
         </div>
       )}
-      {(revealClipped || !!outside) && (
-        <p class="structure-offscreen">
-          {revealClipped ? labels.revealClipped : labels.offscreen(outside)}
-        </p>
-      )}
+      {!pending &&
+        (omittedLabels > 0 ||
+          selectedCount !== undefined ||
+          revealClipped ||
+          !!outside) && (
+          <div class="structure-map-notices">
+            {omittedLabels > 0 && (
+              <p class="structure-offscreen" data-omitted={omittedLabels}>
+                {labels.omittedMapLabels(omittedLabels)}
+              </p>
+            )}
+            {selectedCount !== undefined && (
+              <p class="structure-offscreen">
+                {labels.selectedMapCount(formatNumber(selectedCount))}
+              </p>
+            )}
+            {(revealClipped || !!outside) && (
+              <p class="structure-offscreen">
+                {revealClipped
+                  ? labels.revealClipped
+                  : labels.offscreen(outside)}
+              </p>
+            )}
+          </div>
+        )}
     </div>
   );
 }

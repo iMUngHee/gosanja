@@ -26,6 +26,10 @@ change may break compatibility, and an entry here says so when it does.
   Readers that support only 1.0 and 1.1 reject 1.2. Use `--reference-sites`
   for those readers.
 
+- Give the Structure map the workspace, with collapsible file and reference
+  drawers and an on-demand source reader. Size cards for their names, spread
+  crowded layers, and report edge counts whose labels need more room.
+
 ## 0.5.0
 
 When upgrading from 0.4.0, keep using snapshot schema 0.9, diff schema 0.8,

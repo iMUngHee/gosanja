@@ -37,6 +37,8 @@ export function StructureInspector({
   siteCleared,
   definition,
   sourceSelected,
+  drawer,
+  onProperties,
   onSource,
   onDefinition,
 }: {
@@ -47,6 +49,8 @@ export function StructureInspector({
   siteCleared: boolean;
   definition?: string;
   sourceSelected: boolean;
+  drawer?: string;
+  onProperties: () => void;
   onSource: (
     location: Location | { file: string },
     intent?: "site" | "neighbor" | "open",
@@ -301,12 +305,17 @@ export function StructureInspector({
     setSelectedCard(undefined);
     setPanel(undefined);
     setCleared(false);
-    selectSite({
-      ...bookmark,
-      scope: view?.scope.scope ?? root,
-      edge: { from: nodeKey(from), to: nodeKey(to) },
-      site: 0,
-    });
+    if (
+      !onBookmark({
+        ...bookmark,
+        scope: view?.scope.scope ?? root,
+        edge: { from: nodeKey(from), to: nodeKey(to) },
+        site: undefined,
+      })
+    )
+      return;
+    openSelectedSite.current = false;
+    onProperties();
   }
 
   function selectSite(next: StructureBookmark) {
@@ -337,6 +346,7 @@ export function StructureInspector({
     if (bookmark.edge)
       onBookmark({ ...bookmark, edge: undefined, site: undefined });
     if (!node.scope) onSource({ file: node.path });
+    else onProperties();
   }
 
   function toggleGroup(owner: string) {
@@ -391,6 +401,13 @@ export function StructureInspector({
     <li key={index}>
       <button
         class="text-button"
+        title={
+          location.file +
+          ":" +
+          (location.line + 1) +
+          ":" +
+          ((location.column ?? 0) + 1)
+        }
         aria-current={
           bookmark.site === index && !!page ? "location" : undefined
         }
@@ -413,9 +430,9 @@ export function StructureInspector({
       class="panel structure-inspector"
       aria-labelledby="structure-map-title"
     >
-      <div class="panel-header">
-        <h1 id="structure-map-title">{labels.map}</h1>
-      </div>
+      <h1 class="visually-hidden" id="structure-map-title">
+        {labels.map}
+      </h1>
       {problem && (
         <>
           <ProblemNotice problem={problem} />
@@ -456,11 +473,6 @@ export function StructureInspector({
               </p>
             )}
             <div class="structure-scene">
-              {list(
-                view.edges.filter((item) => item.incoming),
-                labels.inputs,
-                true,
-              )}
               <StructureMap
                 view={view}
                 revision={loaded.revision}
@@ -477,17 +489,34 @@ export function StructureInspector({
                   if (node && item.kind === "card") open(node);
                 }}
               />
-              {list(
-                view.edges.filter((item) => item.outgoing),
-                labels.outputs,
-                true,
-              )}
             </div>
+          </div>
+          <div
+            class="panel structure-outside-pane"
+            id="structure-panel-outside"
+            data-map-drawer="outside"
+            hidden={drawer !== "outside"}
+          >
+            {list(
+              view.edges.filter((item) => item.incoming),
+              labels.inputs,
+              true,
+            )}
+            {list(
+              view.edges.filter((item) => item.outgoing),
+              labels.outputs,
+              true,
+            )}
+          </div>
+          <div
+            class="panel structure-properties-pane"
+            id="structure-panel-properties"
+            data-map-drawer="properties"
+            hidden={drawer !== "properties"}
+          >
             <p class="muted">
               {labels.edgeDirection} {labels.allKinds}
             </p>
-          </div>
-          <div class="structure-properties-pane">
             {!view.edges.length && <p class="empty">{labels.noEdges}</p>}
             {(cleared || siteCleared) && (
               <p role="status">

@@ -37,6 +37,8 @@ const messages = {
   panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
   structure: {
     map: "Structure map",
+    outside: "Outside references",
+    properties: "Map properties",
     loading: "Reading structure…",
     loadingSites: "Reading reference sites…",
     sceneFailed:
@@ -45,11 +47,16 @@ const messages = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     fit: "Fit map",
+    scrollAcross: "Scroll map horizontally",
+    scrollDown: "Scroll map vertically",
     reveal: "Reveal selection",
-    widen: "Widen map",
     offscreen: (count: number) =>
       counted(count, "card extends", "cards extend") +
-      " outside the map view. Pan to see more.",
+      " outside the map view. Scroll or pan to see more.",
+    omittedMapLabels: (count: number) =>
+      counted(count, "label omitted", "labels omitted") +
+      " at this zoom. Counts are available in the list and on hover.",
+    selectedMapCount: (count: string) => "Selected direction · " + count,
     revealClipped:
       "Both endpoints cannot fit at readable scale. Pan to see each endpoint.",
     root: "Project root",
@@ -73,7 +80,6 @@ const messages = {
       counted(count, "saved group unavailable", "saved groups unavailable"),
     longBookmark: "This action would make the bookmark too long.",
     mapNeedsAll: "Clear the build target filter to open the structure map.",
-    chooseSource: "Select a file or reference to inspect its source.",
     sites: "Reference sites",
     target: "Open target",
     earlier: "Previous reference site",

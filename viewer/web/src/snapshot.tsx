@@ -17,6 +17,7 @@ import type { CachedSource } from "./source.js";
 import type { Navigation, StructureBookmark } from "./address.js";
 import { navigationLimit } from "./address.js";
 import { StructureInspector } from "./structure-inspector.js";
+import { MapWorkspace } from "./map-workspace.js";
 
 const rootFiles: Route = { kind: "files", directory: "" };
 const allGaps: Route = { kind: "gaps", file: undefined, entity: undefined };
@@ -32,6 +33,7 @@ const lookups: [
 ];
 
 type Pane = "Tree" | "Map" | "Summary" | "Details";
+type StructureDrawer = "tree" | "outside" | "properties" | "details";
 type Directory = { path: string; offset: number; previous: number[] };
 const projectRoot: Directory = { path: "", offset: 0, previous: [] };
 
@@ -78,6 +80,25 @@ export function Snapshot({
   );
   const [drawer, setDrawer] = useState(
     initial?.section === "Overview" && initial.route.kind !== "files",
+  );
+  const [structureDrawer, setStructureDrawer] = useState<
+    StructureDrawer | undefined
+  >(() => {
+    if (initial?.section !== "Structure" || initial.target) return;
+    if (initial.structure?.edge) return "properties";
+    if (
+      initial.route.kind !== "files" &&
+      (initial.route.kind !== "file" || initial.offset)
+    )
+      return "details";
+  });
+  const [sourceOpen, setSourceOpen] = useState(
+    initial?.section === "Structure" &&
+      (initial.route.kind === "file" ||
+        !!initial.focus ||
+        (initial.route.kind === "relationships" &&
+          initial.parent?.route.kind === "entity" &&
+          !!initial.parent.focus)),
   );
   const [directory, setDirectory] = useState<Directory>({
     ...projectRoot,
@@ -158,6 +179,7 @@ export function Snapshot({
   const openFile =
     sourceFocus?.file ??
     (screen.route.kind === "file" ? screen.route.path : undefined);
+  const sourceVisible = !!openFile && (!!target || sourceOpen);
   const entityFile = view?.facts.find(
     (fact) => fact.label.id === "file",
   )?.value;
@@ -413,11 +435,24 @@ export function Snapshot({
     if (!saved && !view) return;
     if (saved && saved.offsetParent === null) {
       const panel = saved.closest(".panel");
+      if (
+        !target &&
+        section === "Structure" &&
+        panel?.classList.contains("tree-panel") &&
+        structureDrawer !== "tree"
+      ) {
+        setStructureDrawer("tree");
+        return;
+      }
       if (panel?.classList.contains("detail-panel") && pane !== "Details") {
         setPane("Details");
         return;
       }
-      if (panel?.classList.contains("tree-panel") && pane !== "Tree") {
+      if (
+        target &&
+        panel?.classList.contains("tree-panel") &&
+        pane !== "Tree"
+      ) {
         setPane("Tree");
         return;
       }
@@ -426,30 +461,35 @@ export function Snapshot({
     restore.current = undefined;
     if (saved) saved.focus();
     else heading.current?.focus();
-  }, [view, tree, section, pane]);
+  }, [view, tree, section, pane, target, structureDrawer]);
 
   useLayoutEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      if (workspace.current?.closest("[hidden]")) return;
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k")
         return;
       event.preventDefault();
-      if (section === "Structure" && pane === "Tree")
+      if (
+        section === "Structure" &&
+        (target ? pane === "Tree" : structureDrawer === "tree")
+      )
         searchField.current?.focus();
       else {
         focusSearch.current = true;
         setSection("Structure");
-        setPane("Tree");
+        if (target) setPane("Tree");
+        else setStructureDrawer("tree");
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [section, pane]);
+  }, [section, pane, target, structureDrawer]);
 
   useLayoutEffect(() => {
     if (!focusSearch.current) return;
     focusSearch.current = false;
     searchField.current?.focus();
-  }, [section, pane]);
+  }, [section, pane, structureDrawer]);
 
   useEffect(() => {
     if (!selectedFile || section !== "Structure") return;
@@ -479,6 +519,8 @@ export function Snapshot({
       setDirectory(projectRoot);
     } else if (next === "Structure") {
       setPane(target ? "Summary" : "Map");
+      setStructureDrawer(undefined);
+      setSourceOpen(false);
       setScreen({
         route: { kind: "files", directory: directory.path },
         offset: 0,
@@ -555,10 +597,18 @@ export function Snapshot({
       });
       setSection("Structure");
       setDrawer(false);
+      setSourceOpen(true);
     } else if (section === "Overview") setDrawer(true);
     if (!keepPane) {
       setPane(path ? "Summary" : "Details");
       focusDetail.current = true;
+      if (
+        !target &&
+        (path || section === "Structure") &&
+        next.route.kind !== "file" &&
+        next.route.kind !== "files"
+      )
+        setStructureDrawer("details");
     }
   }
 
@@ -685,7 +735,7 @@ export function Snapshot({
       return;
     replaceNavigation.current = intent === "site";
     setStructure(current);
-    navigate(next, intent === "site");
+    navigate(next, true);
   }
 
   function showRow(row: Row) {
@@ -839,10 +889,10 @@ export function Snapshot({
       }
       heading={heading}
       overview={overview}
-      canGoBack={!!parentRoute && !openFile}
+      canGoBack={!!parentRoute && !sourceVisible}
       source={attached}
       previews={previews}
-      sourceOpen={!!openFile}
+      sourceOpen={sourceVisible}
       sitePending={sitePending}
       siteProblem={siteProblem}
       siteFilterNotice={siteFilterNotice}
@@ -961,35 +1011,83 @@ export function Snapshot({
         )}
         {section === "Structure" && (
           <>
-            <nav class="pane-switch" aria-label={messages.structurePanes}>
-              {(
-                (target
-                  ? ["Tree", "Summary", "Details"]
-                  : ["Tree", "Map", "Summary", "Details"]) as Pane[]
-              ).map((tab) => (
-                <button
-                  class="quiet"
-                  key={tab === "Summary" && openFile ? "Source" : tab}
-                  aria-current={pane === tab ? "page" : undefined}
-                  onClick={() => setPane(tab)}
-                >
-                  {tab === "Map"
-                    ? messages.structure.map
-                    : tab === "Summary" && (openFile || !target)
+            {target && (
+              <nav class="pane-switch" aria-label={messages.structurePanes}>
+                {(["Tree", "Summary", "Details"] as const).map((tab) => (
+                  <button
+                    class="quiet"
+                    key={tab}
+                    aria-current={pane === tab ? "page" : undefined}
+                    onClick={() => setPane(tab)}
+                  >
+                    {tab === "Summary" && openFile
                       ? messages.source
                       : messages.panes[tab]}
-                </button>
-              ))}
-            </nav>
-            <div
-              class={
+                  </button>
+                ))}
+              </nav>
+            )}
+            <MapWorkspace
+              className={
                 "structure-layout show-" +
                 pane.toLowerCase() +
                 (openFile ? " source-evidence-open" : "") +
-                (target ? "" : " structure-connected")
+                (target ? "" : " map-workspace structure-map-first")
               }
+              drawer={target ? undefined : structureDrawer}
+              sourceOpen={!target && !!openFile && sourceOpen}
+              dismissDrawer={() => setStructureDrawer(undefined)}
+              dismissSource={() => setSourceOpen(false)}
             >
-              <section class="tree-panel panel" aria-labelledby="tree-title">
+              {!target && (
+                <nav
+                  class="map-workspace-actions"
+                  aria-label={messages.structurePanes}
+                >
+                  {(
+                    [
+                      ["tree", messages.fileTree],
+                      ["outside", messages.structure.outside],
+                      ["properties", messages.structure.properties],
+                      ["details", messages.panes.Details],
+                    ] as const
+                  ).map(([drawer, label]) => (
+                    <button
+                      class="quiet"
+                      data-map-toggle={drawer}
+                      key={drawer}
+                      aria-controls={"structure-panel-" + drawer}
+                      aria-expanded={structureDrawer === drawer}
+                      onClick={() =>
+                        setStructureDrawer(
+                          structureDrawer === drawer ? undefined : drawer,
+                        )
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    class="quiet"
+                    data-map-toggle="source"
+                    aria-controls={
+                      openFile ? "structure-panel-source" : undefined
+                    }
+                    aria-expanded={!!openFile && sourceOpen}
+                    disabled={!openFile}
+                    onClick={() => setSourceOpen(!sourceOpen)}
+                  >
+                    {messages.source}
+                  </button>
+                </nav>
+              )}
+              <section
+                class="tree-panel panel"
+                id="structure-panel-tree"
+                data-map-drawer="tree"
+                aria-labelledby="tree-title"
+                hidden={!target && structureDrawer !== "tree"}
+              >
                 <h2 id="tree-title">{messages.fileTree}</h2>
                 <nav class="lookups" aria-label={messages.browseSnapshot}>
                   {lookups.map(([label, route]) => (
@@ -1143,6 +1241,8 @@ export function Snapshot({
                     hideTests={hideTests}
                     siteCleared={structureSiteCleared}
                     sourceSelected={!!openFile}
+                    drawer={structureDrawer}
+                    onProperties={() => setStructureDrawer("properties")}
                     definition={
                       screen.route.kind === "entity"
                         ? screen.route.key
@@ -1153,12 +1253,22 @@ export function Snapshot({
                       go({ kind: "entity", key }, location)
                     }
                   />
-                  {details}
+                  <div
+                    class="structure-details-drawer"
+                    id="structure-panel-details"
+                    data-map-drawer="details"
+                    hidden={structureDrawer !== "details"}
+                  >
+                    {details}
+                  </div>
                 </div>
               )}
               {openFile ? (
                 <section
                   class="map-panel panel source-panel"
+                  id="structure-panel-source"
+                  data-map-drawer="source"
+                  hidden={!target && !sourceOpen}
                   aria-label={messages.sourceEvidence}
                 >
                   <div class="source-panel-controls">
@@ -1190,14 +1300,7 @@ export function Snapshot({
                     }
                   />
                 </section>
-              ) : !target ? (
-                <section
-                  class="panel structure-source-empty"
-                  aria-label={messages.sourceEvidence}
-                >
-                  <p class="empty">{messages.structure.chooseSource}</p>
-                </section>
-              ) : (
+              ) : target ? (
                 <section
                   class="map-panel panel"
                   aria-labelledby="structure-title"
@@ -1273,9 +1376,9 @@ export function Snapshot({
                     </>
                   )}
                 </section>
-              )}
+              ) : null}
               {target && details}
-            </div>
+            </MapWorkspace>
           </>
         )}
         {section === "Confidence" && (
