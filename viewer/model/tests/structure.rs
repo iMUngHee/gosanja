@@ -1094,6 +1094,31 @@ fn grouping_suggestions_keep_the_inner_group_and_count_overlaps_across_pages() {
 }
 
 #[test]
+fn grouping_suggestions_prefer_the_deepest_owner_in_a_three_file_chain() {
+    let files = ["src/lib.rs", "src/a.rs", "src/a/b.rs"];
+    let entities = vec![
+        container("lib", files[0], None),
+        container("a", files[1], Some("lib")),
+        container("b", files[2], Some("a")),
+    ];
+    let snapshot = build_snapshot(
+        files.map(file).to_vec(),
+        entities,
+        vec![],
+        vec![],
+        "present",
+        false,
+    );
+    let page = snapshot
+        .grouping_suggestions(PageRequest::default())
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].owner.key, "a");
+    assert_eq!(page.items[0].members[0].key, "b");
+    assert_eq!(page.withheld_for_overlap, 1);
+}
+
+#[test]
 fn grouping_suggestions_require_concrete_unambiguous_container_anchors() {
     let files = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs", "g.rs"];
     let mut first = container("first", files[0], None);
