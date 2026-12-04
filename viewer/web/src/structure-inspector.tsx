@@ -73,6 +73,8 @@ export function StructureInspector({
 }) {
   const { messages, formatNumber, text } = useDisplay();
   const labels = messages.structure;
+  const edgeDirection =
+    mapDirection === "right" ? labels.edgeDirectionRight : labels.edgeDirection;
   const [loaded, setLoaded] = useState<Loaded>();
   const [problem, setProblem] = useState<Problem>();
   const [selectedCard, setSelectedCard] = useState<number>();
@@ -658,13 +660,7 @@ export function StructureInspector({
             </div>
             {!!view.nodes.length && (
               <section class="structure-legend" aria-label={labels.legend}>
-                <span
-                  title={
-                    mapDirection === "right"
-                      ? labels.edgeDirectionRight
-                      : labels.edgeDirection
-                  }
-                >
+                <span title={edgeDirection}>
                   {mapDirection === "right"
                     ? labels.legendDirectionRight
                     : labels.legendDirection}
@@ -714,7 +710,7 @@ export function StructureInspector({
             data-map-drawer="properties"
             hidden={drawer !== "properties"}
           >
-            <p class="muted">{labels.edgeDirection}</p>
+            <p class="muted">{edgeDirection}</p>
             {trunk.length > 1 &&
               list(
                 visible.filter((item) => trunk.includes(item.id)),

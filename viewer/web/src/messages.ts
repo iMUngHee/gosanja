@@ -41,7 +41,7 @@ const messages = {
     properties: "Map properties",
     legend: "Legend",
     legendDirection: "Dependencies flow downward",
-    legendDirectionRight: "Dependencies flow from left to right",
+    legendDirectionRight: "Dependencies flow rightward",
     edgeDirectionRight:
       "Layers read from left to right. Arrows point to the referenced item.",
     mapDirection: "Map direction",

@@ -971,19 +971,29 @@ export function Snapshot({
           {themePicker}
           {languagePicker}
           {section === "Structure" && (
-            <select
-              aria-label={messages.structure.mapDirection}
-              class="theme-picker map-direction-picker"
-              value={mapDirection}
-              onChange={(event) =>
-                onMapDirection(
-                  event.currentTarget.value === "right" ? "right" : "down",
-                )
-              }
-            >
-              <option value="down">{messages.structure.topToBottom}</option>
-              <option value="right">{messages.structure.leftToRight}</option>
-            </select>
+            <span class="map-direction-picker">
+              <select
+                aria-label={messages.structure.mapDirection}
+                class="theme-picker"
+                title={
+                  mapDirection === "right"
+                    ? messages.structure.leftToRight
+                    : messages.structure.topToBottom
+                }
+                value={mapDirection}
+                onChange={(event) =>
+                  onMapDirection(
+                    event.currentTarget.value === "right" ? "right" : "down",
+                  )
+                }
+              >
+                <option value="down">{messages.structure.topToBottom}</option>
+                <option value="right">{messages.structure.leftToRight}</option>
+              </select>
+              <span class="compact-map-direction" aria-hidden="true">
+                {mapDirection === "right" ? "→" : "↓"}
+              </span>
+            </span>
           )}
           <button
             class="quiet"

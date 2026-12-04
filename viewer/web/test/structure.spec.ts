@@ -214,12 +214,12 @@ test("Structure direction follows the bookmark and keeps selected reference evid
   ).toHaveAttribute("aria-current", "location");
   const evidence = page.getByRole("region", { name: "Source evidence" });
   await expect(evidence).toBeVisible();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   const historyLength = await page.evaluate(() => history.length);
   const route = new URL(page.url()).searchParams.get("view");
   await picker.selectOption("right");
-  await expect(
-    page.getByText("Dependencies flow from left to right"),
-  ).toBeVisible();
+  await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
   await expect(page.locator(".structure-canvas")).toHaveAttribute(
     "data-initial-fit",
     "complete",
@@ -238,8 +238,13 @@ test("Structure direction follows the bookmark and keeps selected reference evid
   await expect(evidence).toBeVisible();
   await page.goBack();
   await expect(picker).toHaveValue("down");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "Tokyo Night",
+  );
   await page.goForward();
   await expect(picker).toHaveValue("right");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
 
   const other = await browser.newPage();
   try {
@@ -280,23 +285,83 @@ test("the direction control changes the fitted axis and remains reachable in Kor
     page.getByRole("slider", { name: "Scroll map vertically" }),
   ).toBeHidden();
   await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
-  await expect(page.getByText("의존 방향은 왼쪽에서 오른쪽으로")).toBeVisible();
-  const localizedPicker = page.getByRole("combobox", { name: "지도 방향" });
-  for (const [width, height] of [
-    [740, 480],
-    [390, 844],
+  const properties = page.getByRole("button", { name: "Map properties" });
+  await properties.click();
+  await expect(
+    page.getByText(
+      "Layers read from left to right. Arrows point to the referenced item.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await properties.click();
+
+  const header = page.locator(".app-bar");
+  const language = page.getByRole("combobox", { name: /Language|화면 언어/ });
+  for (const [locale, pickerName] of [
+    ["en", "Map direction"],
+    ["ko", "지도 방향"],
   ]) {
-    await page.setViewportSize({ width, height });
-    await expect(localizedPicker).toBeVisible();
-    const box = await localizedPicker.boundingBox();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-    expect(
-      await page.locator("html").evaluate((root) => root.scrollWidth),
-    ).toBe(width);
+    await language.selectOption(locale);
+    const control = page.getByRole("combobox", {
+      name: pickerName,
+      exact: true,
+    });
+    for (const [width, height] of [
+      [740, 480],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(control).toBeVisible();
+      await expect
+        .poll(() =>
+          header.evaluate((element) => {
+            const outside = element.getBoundingClientRect();
+            const controls = Array.from(
+              element.querySelectorAll(
+                ":scope > select, .app-actions > :is(label, select, button, .hidden-count, .map-direction-picker)",
+              ),
+            );
+            return controls.every((control, index) => {
+              const a = control.getBoundingClientRect();
+              return (
+                a.left >= outside.left &&
+                a.right <= outside.right &&
+                controls.slice(index + 1).every((other) => {
+                  const b = other.getBoundingClientRect();
+                  return (
+                    a.right <= b.left + 0.5 ||
+                    b.right <= a.left + 0.5 ||
+                    a.bottom <= b.top + 0.5 ||
+                    b.bottom <= a.top + 0.5
+                  );
+                })
+              );
+            });
+          }),
+        )
+        .toBe(true);
+      const glyph = header.locator(".compact-map-direction");
+      await expect(glyph).toBeVisible();
+      await expect(glyph).toHaveText("→");
+      await expect(control.locator("option:checked")).toHaveText(
+        locale === "ko" ? "왼쪽에서 오른쪽으로" : "Left to right",
+      );
+      if (width === 390)
+        expect((await header.boundingBox())?.height).toBeLessThan(160);
+      expect(
+        await page.locator("html").evaluate((root) => root.scrollWidth),
+      ).toBe(width);
+    }
   }
-  await localizedPicker.selectOption("down");
+  await expect(page.getByText("의존 방향은 왼쪽에서 오른쪽으로")).toBeVisible();
+  await page.getByRole("button", { name: "지도 속성", exact: true }).click();
+  await expect(
+    page.getByText(
+      "왼쪽에서 오른쪽으로 층을 읽습니다. 화살표는 참조 대상을 가리킵니다.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page.getByRole("combobox", { name: "지도 방향" }).selectOption("down");
   await expect(page.getByText("의존 방향은 위에서 아래로")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   expect(new URL(page.url()).searchParams.has("map-direction")).toBe(false);
@@ -327,9 +392,7 @@ test("a new scope reveals its selected card after a pending direction change", a
     await openMap(page, "/snap/pending-direction/");
     const picker = page.getByRole("combobox", { name: "Map direction" });
     await picker.selectOption("right");
-    await expect(
-      page.getByText("Dependencies flow from left to right"),
-    ).toBeVisible();
+    await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
     await drill(page, "workspace");
     const select = page.getByRole("combobox", { name: "Select card" });
     await select.selectOption({ label: "step19" });

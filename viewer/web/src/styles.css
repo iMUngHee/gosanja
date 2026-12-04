@@ -838,6 +838,13 @@ mark.point {
   border-radius: 6px;
   background: var(--paper);
 }
+.map-direction-picker {
+  position: relative;
+  display: inline-flex;
+}
+.compact-map-direction {
+  display: none;
+}
 .language-picker {
   display: flex;
   align-items: center;
@@ -1527,6 +1534,46 @@ mark.point {
   .structure-map-first .structure-notice-copy {
     display: block;
   }
+
+  .application:has(.structure-map-first)
+    .app-actions
+    > button
+    .app-action-label {
+    display: none;
+  }
+}
+
+@media (max-width: 600px), (600px <= width <= 1000px) and (max-height: 600px) {
+  .application:has(.structure-map-first) .language-picker > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .map-direction-picker .theme-picker {
+    appearance: none;
+    inline-size: 3rem;
+  }
+
+  .compact-map-direction {
+    position: absolute;
+    inset: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border-radius: 5px;
+    background: var(--paper);
+    pointer-events: none;
+    font-size: 16px;
+  }
+
+  .compact-map-direction::after {
+    content: "⌄";
+    color: var(--muted);
+  }
 }
 
 @media (600px <= width <= 1000px) and (max-height: 600px) {
@@ -1544,11 +1591,8 @@ mark.point {
     width: auto;
     flex-wrap: nowrap;
     justify-content: end;
+    gap: 6px;
     margin-inline-start: auto;
-  }
-
-  .application:has(.structure-map-first) .map-direction-picker {
-    max-inline-size: 7rem;
   }
 
   .application:has(.structure-map-first) .app-action-label,
