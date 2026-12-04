@@ -154,6 +154,19 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
     page.locator(".compare-code .token-keyword").first(),
   ).toBeAttached();
   const code = page.locator(".compare-code");
+  const wrap = page.getByRole("checkbox", { name: "Wrap", exact: true });
+  await expect(wrap).toBeChecked();
+  await expect(code).toHaveClass(/\bwrap\b/);
+  await expect
+    .poll(() =>
+      code
+        .locator("code[data-side]")
+        .evaluateAll((lines) =>
+          lines.every((line) => line.scrollWidth <= line.clientWidth),
+        ),
+    )
+    .toBe(true);
+
   await expect
     .poll(() => code.evaluate((node) => node.scrollHeight > node.clientHeight))
     .toBe(true);
@@ -161,7 +174,12 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
     node.scrollTop = node.scrollHeight;
   });
   await expect(code.locator(".compare-gutter").last()).toHaveText("57");
-  await page.getByRole("checkbox", { name: "Wrap", exact: true }).check();
+  await wrap.uncheck();
+  await expect(code).not.toHaveClass(/\bwrap\b/);
+  await expect(code.locator('[data-focus="definition"]')).toHaveText(
+    "old_name",
+  );
+  await wrap.check();
   await expect(code).toHaveClass(/\bwrap\b/);
   await expect(code.locator('[data-focus="definition"]')).toHaveText(
     "old_name",

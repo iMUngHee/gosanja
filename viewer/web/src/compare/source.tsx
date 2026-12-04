@@ -71,7 +71,9 @@ export function CompareSource({
   const [folders, setFolders] = useState<
     Partial<Record<Side, ReadonlyMap<string, File>>>
   >({});
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(
+    () => matchMedia("(max-width: 34rem)").matches,
+  );
   const [bodyOnly, setBodyOnly] = useState(false);
   const [extent, setExtent] = useState({ width: 0, height: 0 });
   const [scroll, setScroll] = useState(0);
