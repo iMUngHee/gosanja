@@ -3,6 +3,7 @@
 mod neighbors;
 mod pagination;
 mod projection;
+mod relation_kinds;
 mod suggestions;
 mod tree;
 mod view;
@@ -16,9 +17,10 @@ use gosanja_structure_graph::Placement;
 
 use crate::SnapshotModel;
 use crate::load::valid_path;
-use crate::snapshot_evidence::SnapshotEvidence;
+use crate::snapshot_evidence::{SnapshotEvidence, placement_files};
 
 use projection::FileProjection;
+use relation_kinds::{RelationProjection, reference_kind};
 use tree::Tree;
 
 pub use gosanja_structure_graph::{ModuleRule, NodeOrder, SiteBasis};
@@ -28,6 +30,10 @@ pub use crate::snapshot_evidence::{TestPath, TestView};
 pub use neighbors::{
     DefinitionNeighbor, DefinitionNeighborPage, DefinitionNeighbors, NeighborEvidence,
     NeighborEvidencePage,
+};
+pub use relation_kinds::{
+    CallFacts, CallFactsStatus, ExternalRelation, ExternalRelationsPage, RelationFactCounts,
+    RelationKind, RelationKindCount, UnmappedRelationDirections, UnplacedRelationFacts,
 };
 pub use suggestions::{GroupingAnchor, GroupingSuggestion, GroupingSuggestionPage};
 pub use view::{
@@ -153,6 +159,7 @@ pub struct StructureModel<'a> {
 struct StructureData {
     tree: Tree,
     projection: FileProjection,
+    relation_facts: RelationProjection,
     test_paths: Vec<TestPath>,
 }
 
@@ -165,11 +172,33 @@ impl StructureData {
             .map_err(|_| StructureError::InvalidModuleRule)?;
         let evidence = SnapshotEvidence::new(snapshot, &options.test_paths);
         let tree = Tree::new(snapshot, &placement, &evidence);
-        let projection = FileProjection::new(snapshot, &tree, &evidence, options.sites);
+        let placements: Vec<_> = placement_files(snapshot)
+            .into_iter()
+            .map(|path| {
+                path.and_then(|path| snapshot.file_index(path))
+                    .map(|index| tree.files[index])
+            })
+            .collect();
+        let kinds: Vec<_> = snapshot
+            .tables
+            .entities
+            .iter()
+            .map(|entity| reference_kind(entity.kind.as_deref()))
+            .collect();
+        let projection = FileProjection::new(
+            snapshot,
+            &tree,
+            &evidence,
+            options.sites,
+            &placements,
+            &kinds,
+        );
+        let relation_facts = RelationProjection::new(snapshot, &tree, &evidence, &placements);
         Ok((
             Arc::new(Self {
                 tree,
                 projection,
+                relation_facts,
                 test_paths: options.test_paths.clone(),
             }),
             evidence,

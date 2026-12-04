@@ -37,6 +37,12 @@ try {
   assert.equal(structure.view.scope.path, "src");
   const edge = structure.view.edges.find((row) => !row.incoming && !row.outgoing);
   assert(edge);
+  assert.equal(structure.view.call_facts.status, "absent");
+  assert(!edge.kind_counts.some(({ kind }) => kind === "call"));
+  assert.equal(
+    edge.kind_counts.reduce((sum, row) => sum + row.counts.shown, 0),
+    edge.counts.shown,
+  );
   const sites = session.structure({
     ...scope, hint: structure.view.scope.id,
     action: { kind: "sites", edge: edge.id, from: edge.from, to: edge.to, offset: 0 },
@@ -79,6 +85,37 @@ try {
   });
   assert(reopened.view.nodes.some(({ node }) => node.path === "flow.go"));
   assert(!reopened.view.nodes.some(({ node }) => node.path === "src"));
+
+  const tsFixture = join(dirname(dirname(fixture)), "ts-flow", "expected");
+  session.begin(await readFile(join(tsFixture, "manifest.json")));
+  for (const name of limits.files.slice(1)) {
+    session.read_table(name, await readFile(join(tsFixture, name)));
+  }
+  session.finish();
+  const root = { ...scope, scope: { kind: "directory", path: "" } };
+  const ts = session.structure({ ...root, action: { kind: "view" } }).view;
+  assert.equal(ts.call_facts.status, "partial");
+  assert.deepEqual(ts.call_facts.layers, [
+    { scope: ".", layer: "syntax", state: "present" },
+    { scope: ".", layer: "calls", state: "absent" },
+  ]);
+  const src = ts.nodes.find(({ node }) => node.path === "src").node.id;
+  const packages = ts.nodes.find(({ node }) => node.path === "packages").node.id;
+  const direction = ts.edges.find(({ from, to }) => from === src && to === packages);
+  assert.deepEqual(direction.counts, { shown: 11, hidden: 0 });
+  assert.deepEqual(direction.kind_counts, [
+    { kind: "call", counts: { shown: 2, hidden: 0 } },
+    { kind: "type", counts: { shown: 1, hidden: 0 } },
+    { kind: "constant", counts: { shown: 0, hidden: 0 } },
+    { kind: "other", counts: { shown: 10, hidden: 0 } },
+  ]);
+  assert.deepEqual(ts.unmapped_relation_directions.directions, { shown: 0, hidden: 0 });
+  const outside = session.structure({
+    ...root, action: { kind: "external-relations", offset: 0 },
+  });
+  assert.equal(outside.kind, "external-relations");
+  assert.deepEqual(outside.facts, ts.external_relation_facts);
+  assert(outside.items.some((item) => item.package.name && item.facts.calls.shown > 0));
 } finally {
   session.free();
 }

@@ -1,11 +1,14 @@
 use std::fmt::Write;
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Layer, LayerState, RefRole};
 use gosanja_viewer_model::structure::{
-    Endpoint, ModuleRule, NodeId, NodeKind, OwnedStructure, Scope, SelectionCount, SiteBasis,
-    StructureError, StructureModel, StructureOptions, StructureQuery, TestPath, TestView, View,
+    CallFactsStatus, Endpoint, ModuleRule, NodeId, NodeKind, OwnedStructure, RelationKind, Scope,
+    SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
+    TestPath, TestView, View,
 };
 use gosanja_viewer_model::{
     CoverageIssue, CoverageStatus, Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel,
@@ -66,11 +69,29 @@ fn external() -> Value {
 }
 
 fn build_snapshot(
+    files: Vec<Value>,
+    entities: Vec<Value>,
+    externals: Vec<Value>,
+    relations: Vec<Value>,
+    base: &str,
+    reversed: bool,
+) -> SnapshotModel {
+    build_snapshot_with_layers(
+        files,
+        entities,
+        externals,
+        relations,
+        &json!({"base":base,"syntax":"not-requested","build":"present","calls":"not-requested"}),
+        reversed,
+    )
+}
+
+fn build_snapshot_with_layers(
     mut files: Vec<Value>,
     mut entities: Vec<Value>,
     externals: Vec<Value>,
     mut relations: Vec<Value>,
-    base: &str,
+    layers: &Value,
     reversed: bool,
 ) -> SnapshotModel {
     if reversed {
@@ -81,7 +102,7 @@ fn build_snapshot(
     let mut loader = SnapshotBuilder::begin(&serde_json::to_vec(&json!({
         "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":"fixture"},
         "project":{"name":"structure-test"},"scopes":[{"path":".","indexers":[],
-            "layers":{"base":base,"syntax":"not-requested","build":"present","calls":"not-requested"},"builds":[]}],
+            "layers":layers,"builds":[]}],
         "counts":{"files":files.len(),"entities":entities.len(),"externals":externals.len(),"relations":relations.len(),
             "syntax":0,"gaps":0,"targets":0,"dropped_local_references":0}
     })).unwrap(), Limits::default()).unwrap();
@@ -396,6 +417,298 @@ fn tied_sites_without_target_definitions_sort_by_exact_target() {
         assert_eq!(item.to, target);
         assert_eq!(item.site.target, None);
     }
+}
+
+fn recorded_snapshot(name: &str) -> SnapshotModel {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name)
+        .join("expected");
+    let manifest = fs::read(directory.join("manifest.json")).unwrap();
+    let mut builder = SnapshotBuilder::begin(&manifest, Limits::default()).unwrap();
+    for table in Table::ALL {
+        let bytes = fs::read(directory.join(table.file_name())).unwrap();
+        builder.read_table(table, &bytes).unwrap();
+    }
+    builder.finish().unwrap()
+}
+
+#[test]
+fn recorded_relationships_partition_reference_sites_and_count_calls_separately() {
+    for (fixture, from, to, references, types, calls, coverage) in [
+        (
+            "rust-flow",
+            "app",
+            "kit",
+            13,
+            2,
+            3,
+            CallFactsStatus::Partial,
+        ),
+        (
+            "ts-flow",
+            "src",
+            "packages",
+            11,
+            1,
+            2,
+            CallFactsStatus::Partial,
+        ),
+    ] {
+        let snapshot = recorded_snapshot(fixture);
+        let graph = snapshot
+            .structure(&StructureOptions {
+                sites: SiteBasis::All,
+                ..StructureOptions::default()
+            })
+            .unwrap();
+        let view = graph.view(StructureQuery::default()).unwrap();
+        let edge = view
+            .edges()
+            .iter()
+            .find(|edge| {
+                edge.from == Endpoint::Child(child(&view, from))
+                    && edge.to == Endpoint::Child(child(&view, to))
+            })
+            .unwrap();
+        let shown = |kind| {
+            edge.relation_kind_counts()
+                .iter()
+                .find(|entry| entry.kind == kind)
+                .unwrap()
+                .counts
+                .shown
+        };
+        assert_eq!(edge.references.shown, references);
+        assert_eq!(shown(RelationKind::Type), types);
+        assert_eq!(shown(RelationKind::Constant), 0);
+        assert_eq!(shown(RelationKind::Other), references - types);
+        assert_eq!(shown(RelationKind::Call), calls);
+        assert_eq!(view.call_facts.status, coverage);
+        assert!(view.call_facts.layers.iter().any(|layer| {
+            layer.layer == Layer::Calls
+                && layer.state
+                    == if fixture == "ts-flow" {
+                        LayerState::Absent
+                    } else {
+                        LayerState::Present
+                    }
+        }));
+        if fixture == "rust-flow" {
+            assert!(view.call_facts.limitations > 0);
+        }
+    }
+}
+
+#[test]
+fn missing_call_layers_keep_the_call_count_unavailable() {
+    let snapshot = recorded_snapshot("rust-basic");
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let view = open(&graph, child(&root, "src"));
+    assert_eq!(view.call_facts.status, CallFactsStatus::Absent);
+    let edge = view
+        .edges()
+        .iter()
+        .find(|edge| {
+            edge.from == Endpoint::Child(child(&view, "src/lib.rs"))
+                && edge.to == Endpoint::Child(child(&view, "src/views.rs"))
+        })
+        .unwrap();
+    assert!(
+        edge.relation_kind_counts()
+            .iter()
+            .all(|entry| entry.kind != RelationKind::Call)
+    );
+}
+
+fn relationship_fixture() -> SnapshotModel {
+    let mut test_file = file("app/check.rs");
+    test_file["test"] = json!("file");
+    let mut constant = entity("constant", "core/lib.rs", 1);
+    constant["kind"] = json!("rust:constant");
+    let mut alias = entity("alias", "core/lib.rs", 2);
+    alias["kind"] = json!("rust:type-alias");
+    let mut tool = external();
+    tool["key"] = json!("tool");
+    tool["symbol"] = json!("tool");
+    let call = |from, to, sites| {
+        json!({"from":from,"to":to,"rel":"call","src":"adapter:fixture/calls",
+            "mechanism":"static","resolution":"direct","sites":sites,"evidence":[{}]})
+    };
+    let mut located_call = call("ghost", "target", json!([]));
+    located_call["evidence"] = json!([{"file":"core/lib.rs","line":4,"col":0}]);
+    build_snapshot_with_layers(
+        vec![
+            file("app/main.rs"),
+            test_file,
+            file("core/lib.rs"),
+            file("aux/lib.rs"),
+        ],
+        vec![
+            entity("main", "app/main.rs", 0),
+            entity("check", "app/check.rs", 0),
+            constant,
+            alias,
+            entity("target", "aux/lib.rs", 0),
+            json!({"key":"ghost","name":"ghost","virtual":true,"src":"scip:fixture"}),
+        ],
+        vec![external(), tool],
+        vec![
+            relation("main", "constant", json!([["app/main.rs", 1, 0, 1, 1]])),
+            relation("check", "constant", json!([["app/check.rs", 1, 0, 1, 1]])),
+            relation("check", "alias", json!([["app/check.rs", 2, 0, 2, 1]])),
+            call(
+                "main",
+                "constant",
+                json!([["app/main.rs", 2, 0, 2, 1], ["app/main.rs", 3, 0, 3, 1]]),
+            ),
+            json!({"from":"main","to":"target","rel":"implements","src":"scip:fixture","sites":[["app/main.rs",0,0,0,1]]}),
+            json!({"from":"main","to":"outside","rel":"implements","src":"scip:fixture","sites":[["app/main.rs",0,0,0,1]]}),
+            call("main", "outside", json!([])),
+            call("check", "tool", json!([])),
+            call("check", "constant", json!([])),
+            located_call,
+            call("target", "check", json!([])),
+            call("main", "ghost", json!([])),
+            call("ghost", "constant", json!([])),
+            call("ghost", "outside", json!([])),
+        ],
+        &json!({"base":"present","syntax":"not-requested","build":"present","calls":"present"}),
+        false,
+    )
+}
+
+#[test]
+fn relationship_rows_keep_distinct_direction_and_attribution_counts() {
+    let snapshot = relationship_fixture();
+    let graph = snapshot
+        .structure(&StructureOptions {
+            sites: SiteBasis::All,
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    let hidden_tests = StructureQuery {
+        tests: TestView::HideTests,
+        ..StructureQuery::default()
+    };
+    let view = graph.view(hidden_tests).unwrap();
+    let [edge] = view.edges() else {
+        panic!("expected one recorded reference direction")
+    };
+    assert_eq!(
+        edge.references,
+        SelectionCount {
+            shown: 1,
+            hidden: 2
+        }
+    );
+    for (kind, shown, hidden) in [
+        (RelationKind::Call, 1, 1),
+        (RelationKind::Constant, 1, 1),
+        (RelationKind::Type, 0, 1),
+        (RelationKind::Other, 0, 0),
+    ] {
+        assert_eq!(
+            edge.relation_kind_counts()
+                .iter()
+                .find(|row| row.kind == kind)
+                .unwrap()
+                .counts,
+            SelectionCount { shown, hidden }
+        );
+    }
+    assert_eq!(
+        view.edge_sites(edge.id, PageRequest::default())
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(view.call_facts.status, CallFactsStatus::Complete);
+    assert_eq!(
+        view.unmapped_relation_directions.directions,
+        SelectionCount {
+            shown: 2,
+            hidden: 1
+        }
+    );
+    assert_eq!(
+        view.unmapped_relation_directions.facts.calls,
+        SelectionCount {
+            shown: 1,
+            hidden: 1
+        }
+    );
+    assert_eq!(view.unmapped_relation_directions.facts.implements.shown, 1);
+    assert_eq!(view.unplaced_relation_facts.source.calls.shown, 1);
+    assert_eq!(view.unplaced_relation_facts.target.calls.shown, 1);
+    assert_eq!(view.unplaced_relation_facts.root.calls.shown, 1);
+    let app = graph
+        .view(StructureQuery {
+            scope: Scope::Node(child(&view, "app")),
+            ..hidden_tests
+        })
+        .unwrap();
+    assert_eq!(app.unplaced_relation_facts.source.calls.shown, 1);
+    assert_eq!(app.unplaced_relation_facts.target.calls.shown, 0);
+    assert_eq!(app.unplaced_relation_facts.root.calls.shown, 0);
+    assert_eq!(
+        app.unmapped_relation_directions.directions,
+        SelectionCount {
+            shown: 1,
+            hidden: 2
+        }
+    );
+    assert_eq!(app.unmapped_relation_directions.facts.calls.shown, 0);
+}
+
+#[test]
+fn external_relationship_pages_keep_exact_keys_and_hidden_totals() {
+    let snapshot = relationship_fixture();
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let hidden_tests = StructureQuery {
+        tests: TestView::HideTests,
+        ..StructureQuery::default()
+    };
+    let view = graph.view(hidden_tests).unwrap();
+    assert_eq!(
+        view.external_relation_facts.calls,
+        SelectionCount {
+            shown: 1,
+            hidden: 1
+        }
+    );
+    assert_eq!(view.external_relation_facts.implements.shown, 1);
+    let first = graph
+        .external_relations(
+            StructureQuery::default(),
+            PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        )
+        .unwrap();
+    let second = graph
+        .external_relations(
+            StructureQuery::default(),
+            PageRequest {
+                offset: 1,
+                limit: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(first.items[0].key, "outside");
+    assert_eq!(first.items[0].package.name, "dependency");
+    assert_eq!(first.items[0].facts.implements.shown, 1);
+    assert_eq!(first.next_offset, Some(1));
+    assert_eq!(second.items[0].key, "tool");
+    assert_eq!(second.next_offset, None);
+    let filtered = graph
+        .external_relations(hidden_tests, PageRequest::default())
+        .unwrap();
+    assert_eq!(filtered.items.len(), 1);
+    assert_eq!(filtered.facts, view.external_relation_facts);
 }
 
 fn reference_fixture(reversed: bool) -> SnapshotModel {

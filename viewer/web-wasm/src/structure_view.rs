@@ -3,16 +3,17 @@ use std::sync::Arc;
 
 use gosanja_schema::position::Site;
 use gosanja_viewer_model::structure::{
-    DefinitionLocation, DefinitionNeighbor, Endpoint, GroupingAnchor, GroupingSuggestion,
-    ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind, OwnedStructure, Scope,
-    ScopeDependency, SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions,
-    StructureQuery, TestView, Totals, View,
+    CallFacts, CallFactsStatus, DefinitionLocation, DefinitionNeighbor, Endpoint, ExternalRelation,
+    GroupingAnchor, GroupingSuggestion, ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind,
+    OwnedStructure, RelationFactCounts, RelationKind, RelationKindCount, Scope, ScopeDependency,
+    SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
+    TestView, Totals, UnplacedRelationFacts, View,
 };
 use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{CoverageInfo, DisplayMessage, Location, LocationKind, Problem};
+use crate::dto::{CoverageInfo, DisplayMessage, Location, LocationKind, Problem, word};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Tsify)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -52,6 +53,9 @@ pub enum StructureAction {
     Dependencies {
         offset: usize,
     },
+    ExternalRelations {
+        offset: usize,
+    },
     Suggestions {
         offset: usize,
     },
@@ -84,6 +88,11 @@ pub enum StructureReply {
         unknown: StructureCount,
         next: Option<usize>,
     },
+    ExternalRelations {
+        items: Vec<StructureExternalRelation>,
+        facts: StructureRelationFactCounts,
+        next: Option<usize>,
+    },
     Suggestions {
         items: Vec<StructureSuggestion>,
         withheld: usize,
@@ -110,6 +119,10 @@ pub struct StructureMapView {
     pub coverage: CoverageInfo,
     pub external: StructureCount,
     pub unassigned: StructureCount,
+    pub call_facts: StructureCallFacts,
+    pub unmapped_relation_directions: StructureUnmappedRelationDirections,
+    pub external_relation_facts: StructureRelationFactCounts,
+    pub unplaced_relation_facts: StructureUnplacedRelationFacts,
     pub missing_groups: Vec<String>,
     pub scope_unavailable: bool,
 }
@@ -162,6 +175,154 @@ pub struct StructureEdge {
     pub incoming: bool,
     pub outgoing: bool,
     pub counts: StructureCount,
+    pub kind_counts: Vec<StructureKindCount>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum StructureRelationKind {
+    Call,
+    Implements,
+    Type,
+    Constant,
+    Other,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureKindCount {
+    pub kind: StructureRelationKind,
+    pub counts: StructureCount,
+}
+
+impl From<RelationKindCount> for StructureKindCount {
+    fn from(value: RelationKindCount) -> Self {
+        let kind = match value.kind {
+            RelationKind::Call => StructureRelationKind::Call,
+            RelationKind::Implements => StructureRelationKind::Implements,
+            RelationKind::Type => StructureRelationKind::Type,
+            RelationKind::Constant => StructureRelationKind::Constant,
+            RelationKind::Other => StructureRelationKind::Other,
+        };
+        Self {
+            kind,
+            counts: value.counts.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum StructureCallFactsStatus {
+    Complete,
+    Partial,
+    Absent,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureCallLayer {
+    pub scope: String,
+    pub layer: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureCallFacts {
+    pub status: StructureCallFactsStatus,
+    pub layers: Vec<StructureCallLayer>,
+    pub limitations: usize,
+}
+
+impl From<&CallFacts<'_>> for StructureCallFacts {
+    fn from(facts: &CallFacts<'_>) -> Self {
+        let status = match facts.status {
+            CallFactsStatus::Complete => StructureCallFactsStatus::Complete,
+            CallFactsStatus::Partial => StructureCallFactsStatus::Partial,
+            CallFactsStatus::Absent => StructureCallFactsStatus::Absent,
+        };
+        let layers = facts
+            .layers
+            .iter()
+            .map(|layer| StructureCallLayer {
+                scope: layer.scope.into(),
+                layer: word(layer.layer),
+                state: word(layer.state),
+            })
+            .collect();
+        Self {
+            status,
+            layers,
+            limitations: facts.limitations,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureRelationFactCounts {
+    pub calls: StructureCount,
+    pub implements: StructureCount,
+}
+
+impl From<RelationFactCounts> for StructureRelationFactCounts {
+    fn from(facts: RelationFactCounts) -> Self {
+        Self {
+            calls: facts.calls.into(),
+            implements: facts.implements.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureUnmappedRelationDirections {
+    pub directions: StructureCount,
+    pub calls: StructureCount,
+    pub implements: StructureCount,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureUnplacedRelationFacts {
+    pub source: StructureRelationFactCounts,
+    pub target: StructureRelationFactCounts,
+    pub root: StructureRelationFactCounts,
+}
+
+impl From<UnplacedRelationFacts> for StructureUnplacedRelationFacts {
+    fn from(facts: UnplacedRelationFacts) -> Self {
+        Self {
+            source: facts.source.into(),
+            target: facts.target.into(),
+            root: facts.root.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureExternalPackage {
+    pub manager: String,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureExternalRelation {
+    pub key: String,
+    pub symbol: String,
+    pub package: StructureExternalPackage,
+    pub facts: StructureRelationFactCounts,
+}
+
+impl From<ExternalRelation<'_>> for StructureExternalRelation {
+    fn from(entry: ExternalRelation<'_>) -> Self {
+        Self {
+            key: entry.key.into(),
+            symbol: entry.symbol.into(),
+            package: StructureExternalPackage {
+                manager: entry.package.manager.clone(),
+                name: entry.package.name.clone(),
+                version: entry.package.version.clone(),
+            },
+            facts: entry.facts.into(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -339,6 +500,12 @@ fn map_view(
                 incoming,
                 outgoing,
                 counts: edge.references.into(),
+                kind_counts: edge
+                    .relation_kind_counts()
+                    .iter()
+                    .copied()
+                    .map(Into::into)
+                    .collect(),
             }
         })
         .collect();
@@ -366,6 +533,14 @@ fn map_view(
         coverage: view.coverage.snapshot.clone().into(),
         external: view.coverage.scope_external.into(),
         unassigned: view.coverage.scope_unassigned.into(),
+        call_facts: (&view.call_facts).into(),
+        unmapped_relation_directions: StructureUnmappedRelationDirections {
+            directions: view.unmapped_relation_directions.directions.into(),
+            calls: view.unmapped_relation_directions.facts.calls.into(),
+            implements: view.unmapped_relation_directions.facts.implements.into(),
+        },
+        external_relation_facts: view.external_relation_facts.into(),
+        unplaced_relation_facts: view.unplaced_relation_facts.into(),
         missing_groups,
         scope_unavailable,
     }
@@ -552,6 +727,14 @@ fn project_scope(
             Ok(StructureReply::Dependencies {
                 items: result.items.into_iter().map(Into::into).collect(),
                 unknown: result.without_definition.into(),
+                next: result.next_offset,
+            })
+        }
+        StructureAction::ExternalRelations { offset } => {
+            let result = graph.external_relations(query(scope()?), page(offset))?;
+            Ok(StructureReply::ExternalRelations {
+                items: result.items.into_iter().map(Into::into).collect(),
+                facts: result.facts.into(),
                 next: result.next_offset,
             })
         }

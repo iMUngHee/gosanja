@@ -8,10 +8,10 @@ use gosanja_schema::{
 use gosanja_structure_graph::{Counts, Reference, SiteBasis, project};
 
 use crate::SnapshotModel;
-use crate::snapshot_evidence::{SnapshotEvidence, placement_files};
+use crate::snapshot_evidence::SnapshotEvidence;
 
 use super::tree::Tree;
-use super::{DefinitionLocation, EdgeReferenceSite, NodeId, ReferenceSite};
+use super::{DefinitionLocation, EdgeReferenceSite, NodeId, ReferenceSite, RelationKind};
 
 #[derive(Debug)]
 pub(super) struct FileProjection {
@@ -27,6 +27,8 @@ pub(super) struct FileEdge {
     pub sites: Vec<ProjectedSite>,
     pub roles: Vec<(Option<RefRole>, Counts)>,
     pub provenance: Vec<(usize, Counts)>,
+    pub types: Counts,
+    pub constants: Counts,
 }
 
 impl FileEdge {
@@ -36,15 +38,23 @@ impl FileEdge {
         to: NodeId,
         counts: Counts,
         mut sites: Vec<ProjectedSite>,
+        kinds: &[RelationKind],
     ) -> Self {
         let mut roles = BTreeMap::<_, Counts>::new();
         let mut provenance = BTreeMap::<&str, (usize, Counts)>::new();
+        let mut types = Counts::default();
+        let mut constants = Counts::default();
         for site in &sites {
             let row = &snapshot.relations[site.row];
             let count = Counts {
                 recorded: 1,
                 production: usize::from(!site.test),
             };
+            match kinds[row.to as usize] {
+                RelationKind::Type => add(&mut types, count),
+                RelationKind::Constant => add(&mut constants, count),
+                _ => {}
+            }
             let (_, by_source) = provenance
                 .entry(&row.src)
                 .or_insert((site.row, Counts::default()));
@@ -69,6 +79,8 @@ impl FileEdge {
             sites,
             roles: roles.into_iter().collect(),
             provenance: provenance.into_values().collect(),
+            types,
+            constants,
         }
     }
 }
@@ -114,12 +126,10 @@ impl FileProjection {
         tree: &Tree,
         evidence: &SnapshotEvidence<'_>,
         basis: SiteBasis,
+        target_files: &[Option<NodeId>],
+        kinds: &[RelationKind],
     ) -> Self {
         let file_id = |path: &str| snapshot.file_index(path).map(|index| tree.files[index]);
-        let target_files: Vec<_> = placement_files(snapshot)
-            .into_iter()
-            .map(|path| path.and_then(file_id))
-            .collect();
         // Reserve vertices for counted references with unavailable or external target files.
         let external = tree.nodes.len();
         let unplaced = external + 1;
@@ -201,6 +211,7 @@ impl FileProjection {
                     NodeId(to),
                     edge.counts,
                     sites,
+                    kinds,
                 ));
             }
         }
@@ -224,7 +235,7 @@ impl FileProjection {
     }
 }
 
-fn add(total: &mut Counts, part: Counts) {
+pub(super) fn add(total: &mut Counts, part: Counts) {
     total.recorded += part.recorded;
     total.production += part.production;
 }
