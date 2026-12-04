@@ -27,6 +27,12 @@ async function chooseBundles(page: Page, diff = resolve(fixture, "expected")) {
 test("compare opens a matched pair and verifies a selected source on mobile", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    window.addEventListener("error", (event) => {
+      if (event.message.includes("ResizeObserver loop"))
+        document.documentElement.dataset.resizeError = "true";
+    });
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/viewer/?lang=en");
   await page
@@ -90,6 +96,12 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
     node.scrollTop = node.scrollHeight;
   });
   await expect(code.locator(".compare-gutter").last()).toHaveText("57");
+  await page.getByRole("checkbox", { name: "Wrap", exact: true }).check();
+  await expect(code).toHaveClass(/\bwrap\b/);
+  await expect(code.locator('[data-focus="definition"]')).toHaveText(
+    "old_name",
+  );
+  await expect(page.locator("html")).not.toHaveAttribute("data-resize-error");
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBe(390);

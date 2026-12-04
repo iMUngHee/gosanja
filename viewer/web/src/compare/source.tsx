@@ -264,26 +264,38 @@ export function CompareSource({
 
   useLayoutEffect(() => {
     if (!wrap || !windowRows.current) return;
-    const observer = new ResizeObserver((entries) => {
+    const heights = new Map<number, number>();
+    let frame = 0;
+    const applyHeights = () => {
+      frame = 0;
       const next = new Map(measured);
       let changed = false;
-      for (const entry of entries) {
-        const row = Number(entry.target.getAttribute("data-row"));
-        const height = entry.borderBoxSize[0]?.blockSize ?? lineHeight;
+      for (const [row, height] of heights) {
         if (height >= lineHeight && height !== (next.get(row) ?? lineHeight)) {
           changed = true;
           next.set(row, height);
         }
       }
+      heights.clear();
       if (!changed) return;
       const position = (code.current?.scrollTop ?? 0) * scale;
       const row = rowAt(position);
       preserveScroll.current = { row, inset: position - rowTop(row) };
       setMeasured(next);
+    };
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const row = Number(entry.target.getAttribute("data-row"));
+        heights.set(row, entry.borderBoxSize[0]?.blockSize ?? lineHeight);
+      }
+      if (!frame) frame = requestAnimationFrame(applyHeights);
     });
     for (const row of windowRows.current.children)
       observer.observe(row, { box: "border-box" });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [wrap, start, end, extent.width, measured]);
 
   function scrollSide(side: Side, offset: number) {
