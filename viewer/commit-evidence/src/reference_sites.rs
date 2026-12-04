@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::Rel;
-use gosanja_viewer_model::{SnapshotModel, SourceView};
+use gosanja_viewer_model::SnapshotModel;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -144,6 +144,7 @@ impl ReferenceSection {
         };
         let bytes = serde_json::to_vec(&item)?.len() + 1;
         if bytes > *remaining {
+            *remaining = 0;
             self.omit(Reason::ByteLimit, 1);
             return Ok(());
         }
@@ -258,9 +259,9 @@ struct Measure<'a, 'b, 'paths> {
 }
 
 struct FileHistory<'a> {
-    view: SourceView<'a>,
+    path: &'a str,
     bytes: &'a [u8],
-    lines: Vec<&'a [u8]>,
+    lines: Vec<&'a str>,
     endpoint: Patch,
     patches: Vec<(usize, Rc<Patch>)>,
 }
@@ -330,9 +331,9 @@ impl Measure<'_, '_, '_> {
                 patches.push((rank, diff));
             }
             Ok(FileHistory {
-                view,
+                path,
                 bytes,
-                lines: git::lines(bytes).collect(),
+                lines: view.text().split_terminator('\n').collect(),
                 endpoint,
                 patches,
             })
@@ -389,16 +390,14 @@ impl Measure<'_, '_, '_> {
         line: u32,
         proofs: &mut Proofs,
     ) -> TraceResult<Rc<Vec<LineCommit>>> {
-        let span = file.view.range(range).map_err(|_| Reason::RangeInvalid)?;
-        let token = &file.bytes[span.start.offset..span.end.offset];
         let text = file
             .lines
             .get((line - 1) as usize)
             .ok_or(Reason::RangeInvalid)?;
+        let columns = range.0[1] as usize..range.0[3] as usize;
+        let token = text.get(columns.clone()).ok_or(Reason::RangeInvalid)?;
         let (rank, edit) = edit_for_site(side, line, &file.patches)?;
-        if edit.text != *text
-            || edit.text.get(range.0[1] as usize..range.0[3] as usize) != Some(token)
-        {
+        if edit.text != text.as_bytes() || edit.text.get(columns) != Some(token.as_bytes()) {
             return Err(Reason::LineMappingAmbiguous);
         }
         let opposite = if side == Side::Old {
@@ -410,6 +409,9 @@ impl Measure<'_, '_, '_> {
             return Err(Reason::UnverifiedMovement);
         }
         for path in &self.text_paths[rank] {
+            if !comparable_languages(file.path, path) {
+                continue;
+            }
             let patch = self.context.parent_patch(rank, path)?;
             if contains_edit(&patch, opposite, token) {
                 return Err(Reason::UnverifiedMovement);
@@ -418,7 +420,7 @@ impl Measure<'_, '_, '_> {
         proofs
             .entry(line)
             .or_insert_with(|| {
-                let path = file.view.path();
+                let path = file.path;
                 let (records, method) = if side == Side::Old {
                     (
                         self.context.old_records(path, line, line, file.bytes)?,
@@ -445,10 +447,52 @@ impl Measure<'_, '_, '_> {
     }
 }
 
-fn contains_edit(patch: &Patch, sign: Sign, token: &[u8]) -> bool {
-    patch.hunks.iter().flat_map(|hunk| &hunk.edits).any(|edit| {
-        edit.sign == sign && edit.text.windows(token.len()).any(|window| window == token)
+fn contains_edit(patch: &Patch, sign: Sign, token: &str) -> bool {
+    patch
+        .hunks
+        .iter()
+        .flat_map(|hunk| &hunk.edits)
+        .any(|edit| edit.sign == sign && contains_token(&edit.text, token))
+}
+
+fn contains_token(line: &[u8], token: &str) -> bool {
+    let Ok(line) = std::str::from_utf8(line) else {
+        return line
+            .windows(token.len())
+            .any(|window| window == token.as_bytes());
+    };
+    let is_identifier =
+        |character: char| character.is_alphanumeric() || matches!(character, '_' | '$');
+    let check_start = token.chars().next().is_some_and(is_identifier);
+    let check_end = token.chars().next_back().is_some_and(is_identifier);
+    line.match_indices(token).any(|(at, _)| {
+        let end = at + token.len();
+        (!check_start || !line[..at].chars().next_back().is_some_and(is_identifier))
+            && (!check_end || !line[end..].chars().next().is_some_and(is_identifier))
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    Rust,
+    Go,
+    JavaScript,
+    DocumentationOrData,
+}
+
+fn comparable_languages(source: &str, candidate: &str) -> bool {
+    let language = |path: &str| match std::path::Path::new(path).extension()?.to_str()? {
+        "rs" => Some(Language::Rust),
+        "go" => Some(Language::Go),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some(Language::JavaScript),
+        "md" | "rst" | "adoc" | "json" | "jsonl" | "toml" | "yaml" | "yml" => {
+            Some(Language::DocumentationOrData)
+        }
+        _ => None,
+    };
+    language(source)
+        .zip(language(candidate))
+        .is_none_or(|(left, right)| left == right)
 }
 
 enum Line<'a> {
@@ -536,5 +580,30 @@ mod tests {
         assert_eq!(section.reasons.get(&Reason::ByteLimit), Some(&1));
         assert_eq!(section.counts.ambiguous, 0);
         assert_eq!(section.items.len(), 0);
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn projects_unchanged_lines_after_a_multi_line_replacement() {
+        let diff = patch::parse(
+            b"diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -4,3 +4,2 @@\n-one\n-two\n-three\n+new one\n+new two\n",
+            "file",
+        ).unwrap();
+        assert!(matches!(
+            project(&diff, Side::Old, 3),
+            Some(Line::Mapped(3))
+        ));
+        assert!(matches!(
+            project(&diff, Side::Old, 7),
+            Some(Line::Mapped(6))
+        ));
+        assert!(matches!(
+            project(&diff, Side::New, 6),
+            Some(Line::Mapped(7))
+        ));
+        assert!(matches!(
+            project(&diff, Side::New, 5),
+            Some(Line::Edited(_))
+        ));
     }
 }

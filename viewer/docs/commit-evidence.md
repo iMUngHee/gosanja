@@ -173,9 +173,12 @@ ordered by lookup key, with Old before New.
 An unchanged line maps across the endpoint patch without an edit. Its reference
 sites contribute to `counts.unchanged` and are omitted from `items`. A changed
 line must survive exact coordinate and byte checks against the first-parent
-patch selected by the trace. The producer checks for surviving or moved token
-bytes in opposite edits of the endpoint file patch and the textual first-parent
-patches of the selected commit. Possible movement yields `unverified_movement`.
+patch selected by the trace. The producer checks for surviving or moved tokens
+in opposite edits of the endpoint file patch and the textual first-parent patches
+of the selected commit. An identifier edge must meet an identifier boundary.
+Cross-file checks skip paths with clearly different filename language families
+and recognized documentation or data files when the site's language is known.
+Unknown extensions remain eligible. Possible movement yields `unverified_movement`.
 Old requires a matching direct first parent and a verified deletion. New uses
 range history and the same merge qualification as definition evidence. These
 observations establish textual edits at recorded sites. Symbol resolution at
@@ -190,13 +193,16 @@ produces `unavailable` coverage with `path_coverage_incomplete`, or
 `unsupported_history` when the first-parent interval cannot be established.
 
 Site collection runs after the 1.0 sections. It uses up to 8,000 additional Git
-commands within the same 24,000-command global budget. `git_calls` records that
-additional work. The section allows up to 25,000 items and 16 MiB within the
-64 MiB attachment limit, and bounds cached patch history per file. It visits
+commands within the same 24,000-command global budget. `git_calls` counts that
+additional work, including unsuccessful commands. The section allows up to
+25,000 items and 16 MiB within the 64 MiB attachment limit. Patch history per file
+also has a limit. The producer visits
 first sites before remaining sites and uses stable side, path and relation
 ordering within each pass. Budget exhaustion and other work limits produce
 `truncated` coverage with counted `trace_limit`, `entry_limit` or `byte_limit`
-reasons. A missing site can still use the independently labeled file history.
+reasons. The producer stops site Git work when the next item exceeds the byte
+allowance. Rename boundaries can retain ambiguous items and consume the site
+allowance. A missing site can still use the independently labeled file history.
 
 ### Interval file changes
 
