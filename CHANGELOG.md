@@ -6,34 +6,83 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-- Browse snapshot structure in a layered map and open an arrow's recorded references
-  alongside verified source. The map supports scope navigation, grouping suggestions
-  and English and Korean controls.
-- Add a static web viewer for browsing snapshots and inspecting verified source files.
-- Add English and Korean display languages for the web viewer. The viewer follows
-  browser preferences by default and shares explicit language choices in its URL.
-- Add experimental `gosanja structure check` and `gosanja structure explain` commands.
-  The commands read validated snapshots and a `gosanja.toml` policy to report permitted
-  dependency directions, cycle regression, and the scope of observed evidence.
-  The policy and report formats start at experimental version 1.
-- Report internal and unresolved workspace package direction counts with source evidence.
-  The repository's self-check now uses that report and its `gosanja.toml` package policy.
-- Add `gosanja_core::validate::read_checked` to return parsed snapshot rows with
-  their validation diagnostics.
-- Add a repository-internal Rust viewer model for native and WebAssembly with snapshot
-  queries and source verification. The versioned snapshots retain their interfaces.
-- Add opt-in commit evidence attachment 1.1 with verified edits at recorded reference
-  sites. Existing commands keep emitting 1.0. Readers of 1.1 can join the site, status
-  and coverage to the exact comparison snapshots.
-- Report ambiguous commit evidence in both 1.0 and 1.1 when repeated lines
-  let a Git hunk move across a recorded location. Old evidence checks line
-  alignment in both directions. New evidence uses forward line history.
-- Place named file groups under their common directory in the snapshot structure model.
-  Add queries for definition neighbors, outgoing dependencies and optional grouping
-  suggestions with recorded evidence.
-- Expose the original reference keys, roles and provenance on scoped viewer model edges,
-  with counts by role and provenance and a paginated reference query.
-- Reuse an owned snapshot structure projection across browser queries for the same grouping.
+## 0.5.0
+
+When upgrading from 0.4.0, keep using snapshot schema 0.9, diff schema 0.8,
+and adapters implementing contract 0.8. Existing bundles at those versions
+can be opened without re-indexing. The Rust adapter follows the workspace
+version. The Go and TypeScript adapters are 0.2.0 and 0.1.0.
+
+### Snapshot viewer
+
+The static web viewer opens a snapshot from local files or a URL. Open
+**Structure** to explore files and directories in a layered map. Select a
+directed arrow to see its recorded reference sites, then attach the indexed
+source to read the original lines. Use **Open target** where the snapshot
+records an exact definition. The viewer checks each attached file's size and
+SHA-256 before displaying its source. It also shows snapshot gaps and coverage.
+
+Build and host the viewer using the instructions in [viewer/README.md](viewer/README.md).
+Keep the static asset directory together and serve it over HTTP(S). To load a
+snapshot from a different origin, allow the viewer's origin to read the bundle
+through CORS. The viewer follows the browser's display language preference,
+supports English and Korean, and includes explicit language choices in the URL.
+
+The in-tree Rust model supports native and WebAssembly hosts. It reads the
+complete snapshot bundle and exposes coverage with query results. Structure
+queries group files, suggest groupings and page through definition neighbors,
+dependencies and reference sites. Edges expose original keys, roles and
+provenance. The browser reuses the projection across queries for the same
+grouping. For large scopes, the viewer computes only the requested page of
+structure references. Existing filtering, ordering and results are preserved.
+Comparison queries read a diff plus its input snapshots and provide review
+groups, coverage and source anchors.
+
+### Structure policy
+
+Add experimental `gosanja structure check` and `gosanja structure explain`.
+Checks read a validated snapshot and a `gosanja.toml` policy to report
+dependency directions, cycle regressions and the coverage supporting each
+finding. Supply a previous snapshot from the same engine and snapshot schema
+for regression checks. Use `structure explain` to inspect a module or file.
+The experimental policy and JSON report start at version 1. The repository's
+self-check uses the report to check workspace package directions with source
+evidence, including unresolved targets. See [docs/structure-policy.md](docs/structure-policy.md)
+for policy and exit codes.
+
+### Rust validation API
+
+Consumers can call `gosanja_core::validate::read_checked` to obtain parsed rows
+and diagnostics from the same validation pass. Check the returned diagnostics
+before using the rows. Callers that only need diagnostics can keep using
+`validate`.
+
+### Git commit evidence
+
+The native `gosanja-commit-evidence` producer writes a JSON attachment for two
+snapshots and their diff. Use Git 2.45 or later and pass the exact comparison
+bundles and their source revisions. The producer follows the New revision's
+first-parent history and verifies source identity before using line evidence.
+
+The default attachment is version 1.0 and carries definition evidence. Use
+`--reference-sites` to emit version 1.1 with evidence for recorded reference
+locations. Readers of 1.1 can join each site and its status to the exact
+comparison bundles.
+
+Attribution checks unindented Myers, indented Myers and indented Histogram
+patch alignments. For Old evidence,
+the check uses both patch directions. For New evidence, the contributing
+edits must agree across the three forward alignments. If a relevant line or
+edit maps differently, the producer withholds attribution. When regenerating
+1.0 attachments, some formerly attributed entries now report
+`line_mapping_ambiguous`. The 1.0 JSON layout stays compatible. See
+[viewer/docs/commit-evidence.md](viewer/docs/commit-evidence.md) for the
+attachment and coverage rules.
+
+### Documentation
+
+The README opening explains how maintainers of agent-written code can use
+snapshots to understand dependencies and check release candidates.
 
 ## 0.4.0
 
