@@ -129,6 +129,7 @@ export function Details({
             class="detail-title"
             tabIndex={-1}
             ref={heading}
+            aria-label={directory === "" ? undefined : view.title}
           >
             {directory === "" ? (
               messages.projectFiles
@@ -136,10 +137,12 @@ export function Details({
               directory !== undefined ||
               view.title.includes("/") ? (
               <PathLabel path={view.title} />
-            ) : (
+            ) : screen.route.kind === "entity" ? (
               <span class="identifier" title={view.title}>
                 {view.title}
               </span>
+            ) : (
+              view.title
             )}
           </h2>
           {!sourceOpen && (

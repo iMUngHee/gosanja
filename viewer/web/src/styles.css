@@ -969,6 +969,13 @@ mark.point {
 .detail-title .source-path {
   display: block;
 }
+.detail-title .source-path > span {
+  display: inline-block;
+  max-inline-size: 100%;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .detail-panel h3 {
   font-size: 15px;
   margin: 0;
