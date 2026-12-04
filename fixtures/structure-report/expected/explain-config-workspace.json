@@ -1,0 +1,1 @@
+{"format-version":1,"mode":"config-only","subject":"alpha/new.rs","policy-scope":"included","modules":[{"name":"alpha","paths":["alpha/"],"package":{"manager":"cargo","name":"alpha"}}],"rules":[{"name":"workspace","group-by":"workspace-package","allowed":[{"from":"alpha","to":"beta","scope":"all"}]}]}

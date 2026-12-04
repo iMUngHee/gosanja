@@ -1,0 +1,295 @@
+# Structure report schema 0.1
+
+The report gives the result of applying a structure policy to recorded facts
+or explains what the policy declares for a path. This specification governs
+`gosanja structure` JSON on standard output and the command's exit codes.
+The [policy guide](../docs/structure-policy.md) describes the TOML declaration,
+human-readable output, and optional `--timings` diagnostics on standard error.
+
+## Version and encoding
+
+The [report schema](schema/structure-report.schema.json) defines the three
+forms. Each report has an integer `format-version`. Revision **1**
+identifies structure report schema **0.1** for normative writers. Every
+published schema version, including a minor, has a distinct wire integer.
+Readers select a supported integer before interpreting fields and ignore
+unknown members of a supported report. A missing required field, unknown
+revision or unknown value of a closed enumeration makes a report invalid.
+Minor compatibility applies only to readers that recognize the new wire
+integer. A strict reader that knows only an older integer rejects it.
+The report describes one result as a whole.
+
+The CLI writes one UTF-8 JSON object followed by LF. Object member order
+carries no meaning. For the same input bytes, policy and invocation, a writer
+produces the same report bytes. Standard error may carry separate diagnostics.
+
+The experimental `v0.5.0` CLI also wrote revision 1. Its snapshot explanation
+predates `snapshot-id`, rule guidance and declaration-only explanations.
+Such explanations fail the normative schema. Experimental check reports can
+have the same shape as normative check reports. Use the CLI build or
+installation release for writer provenance. The integer and schema validation
+alone cannot establish the writer of an archived revision 1 report.
+The first release shipping this specification identifies the normative writer
+in its release notes.
+
+## Invocation and exit codes
+
+| Command with `--format json` | Produced report | Result exits |
+| --- | --- | --- |
+| `structure check SNAPSHOT [--previous PREVIOUS]` | Snapshot report for the whole configured check. | `0` for `no-observed-violations`, `1` for `violation`, `4` for `indeterminate`. |
+| `structure explain SNAPSHOT SUBJECT [--previous PREVIOUS]` | Snapshot explanation for a module name or repository-relative file. | `0` when it produces the explanation. Its `status` may still be `violation` or `indeterminate`. |
+| `structure explain --config-only FILE` | Declaration-only explanation. The file may be new or outside policy scope. | `0` when it produces the declaration report. |
+
+Both check and explain use exit `2` for invalid usage, an invalid policy
+declaration, or a snapshot whose manifest declares an unsupported schema
+version. Declaration-only explain also refuses an exact declared module
+name or a trailing-slash path with exit `2`.
+
+Exit `3` covers an unreadable policy, unreadable or invalid snapshot input
+(including a missing or malformed schema declaration), an unknown snapshot
+subject or a subject that no rule can place, and a report write failure
+when diagnostics can be written. Input failures happen before any report
+is written. If standard error is unwritable, including when writing
+`--timings` after a complete report, the exit status is unspecified and
+the command may terminate abnormally. Exact diagnostic wording is for humans.
+
+## Snapshot reports
+
+A check writes `format-version`, `status`, `inputs` and `rules`. A snapshot
+explanation also writes `module` with the requested subject, including a
+file path when the subject is a file. It writes `modules` when at least one
+declaration matches. Each entry gives `name`, declared `paths`, optional
+`description`, and the indexed in-scope `files` that matched. A file can
+match more than one module. The writer orders modules by name, files by path,
+and rules by name.
+
+`status` is one of the three closed values in the exit-code table. It is the
+most severe rule result in the report, with `violation` taking precedence
+over `indeterminate`, and `indeterminate` over `no-observed-violations`. A
+report can contain both confirmed violations and held directions.
+`no-observed-violations` concerns the evidence and rules evaluated.
+
+### Inputs
+
+`inputs.current` describes the snapshot that was read. `inputs.previous`
+describes the additional snapshot when supplied. Each input has these members.
+
+- `schema`, the **snapshot** schema version as a string.
+- `tool` with the snapshot producer's `name` and `version`. This is distinct
+  from the CLI version that produced the report.
+- `scopes` in snapshot path order. A scope gives `path` (relative root or
+  `.`), optional `adapter` (`name`, `version`, `contract`), `indexers`
+  (each with `name` and `version`), `layers` (`base`, `syntax`, `calls`,
+  `build`) and `builds`. A build has `id` and may contain `toolchain`,
+  `target`, `profile` or `features`. These are recorded provenance. Layer
+  states are snapshot-origin strings, such as `present`, `absent`, `failed`
+  and, for optional layers, `not-requested`.
+- `snapshot-id` on **explanation inputs**. It is `sha256:` followed by
+  64 lowercase hex digits. The writer hashes the loaded files in the order
+  `manifest.json`, `files.jsonl`, `entities.jsonl`,
+  `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`, `targets.jsonl`,
+  and `gaps.jsonl`. For each file the hash input is its UTF-8 filename,
+  a zero byte, and a presence byte (0 for absent, 1 for present). A present
+  file is followed by its byte length as an unsigned 64-bit big-endian
+  integer and then its loaded bytes. The ID identifies the snapshot
+  contents. Freshness against a checkout is a separate question.
+
+### Rules and directions
+
+Every rule reports `name`, `status`, `coverage` and a `violations` array.
+`allowed` lists declared permissions and is omitted when empty. Snapshot
+explain selects permissions that touch the explained groups. Each permission
+has `from`, `to` and `scope` (`all` or `test`), ordered by source, target
+and scope. Endpoints are group names or file paths according to grouping.
+An `all` permission covers both production and test evidence. A `test`
+permission covers only test evidence.
+
+Each violation reports `kind`, `from`, `to`, `scope`, `sites`,
+`remaining-sites` and `remaining-cycle-edges`. A
+`forbidden-dependency` has scope `production` or `test` and
+`remaining-cycle-edges: 0`. Direction violations are ordered by source,
+target and then production before test. A `cycle-regression` has scope
+`all`. Its top-level evidence names a new direction in the cycle. Its
+`cycle` array gives up to 12 directions in traversal order around the
+cycle, each with its own scope `all` and site evidence.
+`remaining-cycle-edges` counts the additional directions in that path.
+
+Site evidence consists of up to three distinct selected sites ordered by
+file and range and `remaining-sites`, the number left out. A source site
+is `{file, line}` with a repository-relative file and a one-based line.
+Distinct ranges on the same line can yield repeated displayed locations.
+For a rule using `reference-site = "first"`, selection takes the first
+recorded site per relation before counting distinct sites. For `all`, it
+takes every recorded site that the rule selects.
+
+An explanation includes `group-by` (`file`, `module` or
+`workspace-package`), `reference-site` (`first` or `all`), `incoming`
+and `remaining-incoming` for each emitted rule. The incoming directions
+enter the explained groups from outside those groups. They respect rule
+relation, placement and test filters. A module or package row describes
+its group even when the subject is a file. A file-grouped row requires the
+rule to place the target file. The writer emits at most 20 directions ordered
+by source then target. Each has `from`, `to` and site evidence. The rule's
+`remaining-incoming` counts omitted directions. The list is present even
+when empty. The corresponding verdict and evidence limits are in
+`violations` and `coverage`.
+
+### Coverage and held directions
+
+Coverage gives policy selectors `include` and `exclude`, observed `files`
+and `groups`, `observed-pairs` (distinct observed ordered directions),
+`held`, `gap-rows` (counts by recorded gap kind), `notes`, and `previous`
+(notices from previous cycle evidence, empty when there are none). Check
+also gives `excluded-files`, the number of indexed files excluded from
+the policy scope. It counts both `excluded` and `not-included` paths.
+For snapshot explain the file and group counts describe
+the selected groups and the observed pairs touch those groups.
+Selectors may be an exact relative path, a directory prefix with trailing
+slash, or `.` for the root.
+
+`held.count` counts distinct ordered directions whose decision needs more
+evidence. An empty detail list is omitted.
+
+| Field | Meaning |
+| --- | --- |
+| `scope` | Boolean for a scope-wide hold on directions between distinct groups. |
+| `only-production` | Boolean restricting held directions to production evidence. |
+| `incident` | Groups for which both incoming and outgoing directions are held. |
+| `outgoing` | Groups whose outgoing directions are held. |
+| `pairs` | Additional held directions with `from`, `to`, and scope `all` or `production`. |
+| `touching` | For explanations, retain directions that touch these selected groups. |
+| `except` | Fully permitted directions to remove from the hold, with scope `all`. |
+| `test-permitted` | Directions where permission for scope `test` leaves only production evidence held. |
+
+A notice has `reason` and `groups`. It may carry `path`, `line`, `gap`,
+`layer`, `code` and `occurrences`. Notice reasons and snapshot-origin
+labels are extensible text. Examples include `unassigned-file`,
+`overlapping-groups`, `empty-group` and `required-layer-unavailable`. A
+consumer uses `status` for the overall verdict. A gap such as an unresolved
+import can limit observation without giving a resolved direction.
+
+### Cycle comparison and workspace evidence
+
+A cycle rule has `comparison`. It reports the observed `current` and
+`previous` totals for `nodes-in-cycles` and `edges-in-cycles`, and the
+sorted member lists of `added-components` and `removed-components`.
+The cycle metrics describe the whole rule scope, including in an explanation.
+`observed-comparison` is `violation` or `no-observed-violations` from the
+observed totals. The rule's final `status` can also consider comparability
+and missing evidence. Without a previous snapshot, `previous` and
+`observed-comparison` are both present as null and both component arrays
+are empty. `reason` is required when `previous` is null and optional
+otherwise. It explains an indeterminate comparison in human-readable
+language, and its wording may change.
+`allowed` is unrelated to identifying whether a rule is a cycle comparison.
+
+An allowed-dependencies workspace-package rule has `workspace` with four
+arrays.
+
+- `internal` and `unresolved-external` describe observed directions by
+  `from`, `to`, and `scope` (`production` or `test`). Each row has a
+  positive `count` of selected occurrences, a representative source
+  `site`, and a Boolean `forbidden` under the rule. An external row
+  uses a recorded target that matches a declared package identity. An
+  unresolved row may record a forbidden direction without making it a
+  confirmed violation.
+- `undeclared-packages` lists package `manager` and `name` with a
+  representative definition `site`.
+- `holds` lists `reason` and optional `path`, `line`, `gap`, or
+  `record`. A record's `file` names the snapshot file and its `line`
+  is the one-based record number, such as row 1 of `gaps.jsonl`.
+
+## Declaration-only reports
+
+A declaration explanation writes `format-version`, `mode: "config-only"`,
+`subject`, `policy-scope`, `modules` and `rules`. The subject is the
+requested repository-relative file. `policy-scope` is `included` when an
+include selector matches and no exclude selector matches, `excluded` when
+both match, and `not-included` when no include selector matches. The last
+case applies even if an exclude selector matches.
+
+`modules` lists matching declarations in name order. Each has `name`,
+`paths`, optional `description`, and optional `package` (`manager` and
+`name`). Each rule has `name`, `group-by` and `allowed`. For file and
+module groupings, `membership` is populated only when `policy-scope` is
+`included`. It lists the included file itself for file grouping and the
+matching module names in sorted order for module grouping. An excluded or
+not-included path produces an empty array, as does an included path under
+module grouping when no module matches. Workspace-package
+rules omit `membership` because actual package membership requires
+snapshot evidence. Each rule's `allowed` array contains permissions
+touching the matching in-scope file or declared groups and can be empty.
+The report describes declarations before snapshot evaluation.
+
+## Scope fields and closed values
+
+The scope fields are identified by their full report paths.
+
+| Path | Meaning |
+| --- | --- |
+| `rules[].allowed[].scope` | Permission for `all` evidence or `test` evidence only. |
+| `rules[].violations[].scope` | `production` or `test` evidence for a forbidden dependency, or `all` for a cycle regression. |
+| `rules[].violations[].cycle[].scope` | `all` for a direction in the displayed cycle. |
+| `rules[].coverage.held.scope` | Boolean indicating a scope-wide hold. |
+| `rules[].coverage.held.pairs[].scope` | `all` or `production` for an explicitly held direction. |
+| `rules[].coverage.held.except[].scope` | `all` evidence is permitted, removing the direction from the hold. |
+| `rules[].coverage.held.test-permitted[].scope` | `test` evidence is permitted, leaving production evidence held. |
+| `rules[].workspace.internal[].scope`, `rules[].workspace.unresolved-external[].scope` | `production` or `test` for the evidence counted by the row. |
+| `inputs.current.scopes`, `inputs.previous.scopes` | Arrays of indexed snapshot scopes with their provenance. |
+
+The string-valued scope fields in the table are closed. The remaining
+closed enumerations of the report are listed below.
+
+| Path | Values |
+| --- | --- |
+| `status`, `rules[].status` | `no-observed-violations`, `indeterminate`, `violation` |
+| `rules[].violations[].kind` | `forbidden-dependency`, `cycle-regression` |
+| `rules[].group-by` | `file`, `module`, `workspace-package` |
+| `rules[].reference-site` | `first`, `all` |
+| `policy-scope` | `included`, `excluded`, `not-included` |
+| `mode` | `config-only` |
+| `rules[].comparison.observed-comparison` | `no-observed-violations`, `violation`, or JSON null when the previous snapshot is absent |
+
+The following values are extensible strings.
+
+- `reason`, `gap` and `layer` in `rules[].coverage.notes[]` and
+  `rules[].coverage.previous[]`.
+- The keys of `rules[].coverage.gap-rows`, which name gap kinds.
+- The layer states under `inputs.current.scopes[].layers` and
+  `inputs.previous.scopes[].layers`.
+- `reason` and `gap` in `rules[].workspace.holds[]`.
+
+Consumers can display unfamiliar values and use the report's status to
+interpret its verdict.
+
+## Examples and regeneration
+
+| Command result | Exact output |
+| --- | --- |
+| Check passed | [check-pass.json](../fixtures/structure-report/expected/check-pass.json) |
+| Check with a violation | [check-violation.json](../fixtures/structure-report/expected/check-violation.json) |
+| Check held for missing previous input | [check-held.json](../fixtures/structure-report/expected/check-held.json) |
+| Held directions with permissions and coverage detail | [check-held-directions.json](../fixtures/structure-report/expected/check-held-directions.json) |
+| Cycle comparison | [check-cycle.json](../fixtures/structure-report/expected/check-cycle.json) |
+| Cycle regression with a path of observed directions | [check-cycle-regression.json](../fixtures/structure-report/expected/check-cycle-regression.json) |
+| Workspace-package check | [check-workspace.json](../fixtures/structure-report/expected/check-workspace.json) |
+| Workspace hold and undeclared package | [check-workspace-held.json](../fixtures/structure-report/expected/check-workspace-held.json) |
+| Snapshot explanation with a reported violation | [explain-snapshot.json](../fixtures/structure-report/expected/explain-snapshot.json) |
+| Declaration explanations | [included](../fixtures/structure-report/expected/explain-config-included.json), [excluded](../fixtures/structure-report/expected/explain-config-excluded.json), [not included](../fixtures/structure-report/expected/explain-config-not-included.json) |
+| Workspace-package declaration explanation | [explain-config-workspace.json](../fixtures/structure-report/expected/explain-config-workspace.json) |
+
+The [CLI tests](../crates/cli/tests/structure_policy.rs) run the executable
+against synthetic snapshots and policies. They compare raw stdout to these
+goldens and assert the corresponding exit codes. Use the same tests to
+capture fresh output outside the checkout.
+
+```sh
+scratch=$(mktemp -d)
+GOSANJA_STRUCTURE_GOLDEN_OUT="$scratch" cargo test --locked -p gosanja --test structure_policy
+diff -ru fixtures/structure-report/expected "$scratch"
+```
+
+Review any differences before replacing the checked-in reports. The capture
+mode writes each output once and refuses to overwrite a file. A change to
+snapshot provenance or contents can change a golden's data values without
+changing the report schema.

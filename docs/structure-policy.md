@@ -17,9 +17,10 @@ module's description, declared paths, resolved files, allowed directions, observ
 violations, incoming dependency evidence, and relevant evidence gaps. For a
 file, it names every matching module. Use `--config-only` for a declaration
 explanation without a snapshot.
-Both commands accept `--format text` (default) and
-`--format json`. The snapshot, diff and adapter contract versions are independent
-of this experimental TOML and JSON format version.
+Both commands accept `--format text` (default) and `--format json`. The
+[structure report specification](../spec/structure.md) defines the JSON
+reports and exit codes. The policy's TOML `format-version` is independent of
+the report version.
 
 ## Scope and groups
 
@@ -91,88 +92,32 @@ test-entity-and-ancestors = true
 non-increasing = ["nodes-in-cycles", "edges-in-cycles"]
 ```
 
-`check` exits 0 when no violations are observed in the checked scope and 1 when
-a violation is confirmed. Exit 4 means missing or incomparable evidence could
-change a required result. A confirmed violation takes precedence over a held
-direction. The report still contains both. An invalid declaration or an
-unsupported version exits 2. Unreadable or invalid inputs exit 3. `explain`
-exits 0 when it can produce the requested report.
-
-Each report includes the scope, observed file and direction counts, and known
-gaps. The checks use the internal relations that the snapshot established.
-An unresolved import or unattributed reference can represent a missing source
-dependency, but the snapshot gives no resolved direction for either. Such gaps
-are reported as limits to observation. Missing scoped documents or unavailable
-required layers can hold the affected directions. Violations report the recorded
-reference file and one-based line with a count of additional sites.
-
-The JSON output includes `format-version`, `status`, `inputs` and `rules`. Each
-rule reports `coverage`, `violations` and, for cycle rules, `comparison`. A
-release script can keep the machine-readable report alongside its decision on an
-indeterminate result.
-
-An allowed-dependencies rule grouped by `workspace-package` also reports `workspace`.
-`internal` and `unresolved-external` list counts by direction and test or production
-scope, with a representative site. An external target contributes to this report
-when its recorded SCIP manager and package match a declaration. The report also
-lists `undeclared-packages` with a representative definition and `holds` with
-their source locations or the snapshot record that reports the missing evidence.
-The repository's self-check fails on a forbidden internal or unresolved direction,
-an undeclared package, or a held judgment. A workspace relation with no site holds
-the package check because its source scope cannot be classified.
-
-The dependency result's `coverage.held.count` counts distinct ordered directions.
-`scope` holds all directions between different groups. `incident` holds directions
-touching any listed group and `outgoing` holds directions from the listed groups.
-`pairs` adds individual directions. `except` removes fully permitted directions.
-`test-permitted` and `only-production` limit affected directions to production
-references. An `explain` report restricts the result to directions that touch
-its `touching` groups. Cycle metrics compare the whole rule scope.
+Use [the check exit code](../spec/structure.md#invocation-and-exit-codes) to
+distinguish a passing check, a confirmed violation and an indeterminate
+result. A check uses internal relations established by the snapshot. Missing
+in-scope documents or unavailable required layers can hold affected directions.
+Read coverage and the reported sites to see what the snapshot established.
+A gap such as an unresolved import can limit observation without identifying a
+dependency direction. A workspace relation without a site holds the
+repository's package self-check because the site is needed to classify its
+scope.
 
 ## Read an explanation as JSON
 
-For a snapshot explanation, `rules[].group-by` is `file`, `module`, or
-`workspace-package`. `rules[].reference-site` is `first` or `all`.
-`rules[].incoming` lists observed directions entering the selected groups
-from outside those groups, ordered by source then target. An incoming row
-respects the rule's configured relation, placement and test filters. A module
-or package row describes that group even when the subject
-is a file. A file row requires the policy to resolve the target file. Use
-`coverage` and `violations` for missing evidence and for policy judgments
-about the observed directions.
+An explanation combines declared membership and permissions with recorded
+incoming directions and representative sites. Inspect the snapshot ID in
+`inputs` to identify the artifact read for the answer. See the
+[snapshot report fields](../spec/structure.md#snapshot-reports) for grouping,
+selection, evidence limits and provenance.
 
-Each rule shows up to 20 incoming directions and counts further ones in
-`remaining-incoming`. Each direction shows up to three distinct selected
-sites, ordered by file and range, with one-based line numbers. Two distinct
-ranges on the same line can produce the same displayed location. `remaining-sites`
-counts the distinct sites left out. For `reference-site = "first"`, the
-projection selects the first site of each relation before counting distinct
-sites. `all` selects every recorded site before counting. An empty list is
-displayed as `none` in text.
+For a human-readable report, use `--format text` or omit `--format`.
+Text shows representative sites with one-based line numbers and counts
+omitted directions or sites. An empty incoming list is shown as `none`.
 
 ```sh
 gosanja structure explain snapshot src/catalog.rs --format json |
     jq '{modules, inputs, rules: [.rules[] | {name, allowed, incoming}]}'
 ```
-
-### Snapshot identity
-
-`inputs.current` and, when provided, `inputs.previous` describe the inputs.
-They carry the snapshot schema, producer tool and version, and the indexed
-scopes. Each scope carries its adapter and indexer information, layer
-availability and recorded `builds`. A build has a `profile` when the adapter
-recorded one. Snapshot explanations add `snapshot-id` to each input.
-
-The ID is `sha256:` followed by 64 lowercase hex digits. The hash uses the
-loaded bytes of these files in order: `manifest.json`, `files.jsonl`,
-`entities.jsonl`, `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`,
-`targets.jsonl`, and `gaps.jsonl`. For each entry the input to SHA-256 is the
-UTF-8 filename, a zero byte, and a presence byte (0 for absent, 1 for
-present). For a present file this is followed by its length as an unsigned
-64-bit big-endian integer and then the file bytes.
-
-The snapshot ID describes the artifact read by the command. It makes no
-claim about how the recorded evidence compares to a current source tree.
 
 ### Declaration-only output
 
@@ -180,31 +125,17 @@ claim about how the recorded evidence compares to a current source tree.
 gosanja structure explain --config-only src/catalog/new.rs --format json
 ```
 
-This accepts a repository-relative file path even when the file does not
-exist. `mode` is `config-only` and `subject` is the requested path.
-`policy-scope` is `included` for a path that matches an include selector
-and no exclude selector, `excluded` for a path that matches both, or
-`not-included` for a path that matches no include selector. `modules` lists
-matching declarations. Each rule
-shows its grouping and the declared `allowed` directions that touch the
-path's matching groups in scope. For `file`, `membership` names the path
-itself if in scope. For `module`, it names all matching groups in scope and
-is empty if none applies. For `workspace-package`, the path can match the
-declared package paths, while actual package membership requires a snapshot.
-The `membership` field is absent for that grouping.
-
-The output has no verdict, snapshot inputs, incoming rows or observed
-coverage. Text shows the same declared information. An unmatched or
-out-of-scope file path exits 0. Invalid usage, a declared module name, a
-path with a trailing slash, or a rejected policy exits 2. An unreadable
-policy exits 3. Supply the file path with `--config-only` and omit positional
-arguments and `--previous`.
+Supply a repository-relative file path, including a path that does not
+exist yet. Omit positional arguments and `--previous`. Use this form to
+read declared scope and permissions before indexing. The
+[declaration report](../spec/structure.md#declaration-only-reports) covers
+the policy's three path-scope results and how rule grouping affects membership.
 
 ## Command timings
 
 Add `--timings` to either structure command to write a JSON record to
-standard error when a report is produced. Standard output and the verdict's
-exit code are unchanged. For example:
+standard error when a report is produced. When both streams are writable,
+standard output and the verdict's exit code are unchanged.
 
 ```sh
 gosanja structure check snapshot --format json --timings >check.json 2>timings.json

@@ -54,7 +54,7 @@ impl Schemas {
                 .expect("schema registers");
             count += 1;
         }
-        assert_eq!(count, 18, "the specification names eighteen schemas");
+        assert_eq!(count, 19, "the specification names nineteen schemas");
         Self {
             registry: registry
                 .prepare()
@@ -1214,6 +1214,101 @@ fn jsx_requires_a_tag_and_target_and_reserves_the_tag_for_jsx() {
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
 const DIFF_SCHEMA: &str = "0.8";
+
+fn structure_golden(name: &str) -> Value {
+    read_structure_golden(&structure_golden_dir().join(name))
+}
+
+fn structure_golden_dir() -> PathBuf {
+    repository().join("fixtures/structure-report/expected")
+}
+
+fn read_structure_golden(path: &Path) -> Value {
+    let bytes = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[test]
+fn structure_report_goldens_pass_their_schema() {
+    let schemas = Schemas::load();
+    let mut paths: Vec<_> = fs::read_dir(structure_golden_dir())
+        .expect("structure report golden directory")
+        .map(|entry| entry.expect("structure report golden entry").path())
+        .collect();
+    assert!(!paths.is_empty(), "structure report goldens");
+    paths.sort_unstable();
+    for path in paths {
+        schemas.assert_valid("structure-report", &read_structure_golden(&path));
+    }
+}
+
+#[test]
+fn structure_reports_allow_extensions_and_optional_evidence() {
+    let schemas = Schemas::load();
+    let mut explanation = structure_golden("explain-snapshot.json");
+    explanation.as_object_mut().unwrap().remove("modules");
+    explanation["later-field"] = json!({"origin":"consumer test"});
+    explanation["inputs"]["previous"] = explanation["inputs"]["current"].clone();
+    explanation["inputs"]["current"]["scopes"][0]["layers"]["syntax"] = json!("later-state");
+    let rule = &mut explanation["rules"][0];
+    rule["coverage"]["held"] = json!({
+        "count":3,"scope":false,"only-production":false,
+        "incident":["beta"],"outgoing":["gamma"],"touching":["alpha"],
+        "pairs":[{"from":"gamma","to":"alpha","scope":"production"}],
+        "except":[{"from":"alpha","to":"beta","scope":"all"}],
+        "test-permitted":[{"from":"beta","to":"alpha","scope":"test"}]
+    });
+    rule["coverage"]["notes"] = json!([
+        {"reason":"later-reason","path":".","gap":"later-gap","layer":"later-layer","groups":[]}
+    ]);
+    rule["coverage"]["gap-rows"] = json!({"later-gap":1});
+    schemas.assert_valid("structure-report", &explanation);
+
+    let mut workspace = structure_golden("check-workspace-held.json");
+    workspace["rules"][0]["workspace"]["holds"][0]["record"]["line"] = json!(0);
+    schemas.assert_invalid("structure-report", &workspace);
+
+    let mut config = structure_golden("explain-config-workspace.json");
+    config["rules"][0]["membership"] = json!([]);
+    schemas.assert_invalid("structure-report", &config);
+}
+
+#[test]
+fn structure_report_schema_rejects_unknown_control_values_and_mixed_forms() {
+    let schemas = Schemas::load();
+    let check = structure_golden("check-pass.json");
+    for (field, value) in [
+        ("format-version", json!(2)),
+        ("status", json!("unrecognized-verdict")),
+        ("module", json!("alpha")),
+        ("mode", json!("config-only")),
+    ] {
+        let mut invalid = check.clone();
+        invalid[field] = value;
+        schemas.assert_invalid("structure-report", &invalid);
+    }
+    let mut invalid = structure_golden("explain-config-included.json");
+    invalid["policy-scope"] = json!("unknown");
+    schemas.assert_invalid("structure-report", &invalid);
+
+    let explanation = structure_golden("explain-snapshot.json");
+    let mut invalid = explanation.clone();
+    invalid["rules"][0]["incoming"][0]["sites"][0]["line"] = json!(0);
+    schemas.assert_invalid("structure-report", &invalid);
+    let mut invalid = explanation.clone();
+    invalid["inputs"]["current"]["snapshot-id"] = json!(null);
+    schemas.assert_invalid("structure-report", &invalid);
+    let mut invalid = explanation;
+    invalid["rules"][0]["incoming"][0]["scope"] = json!("all");
+    schemas.assert_invalid("structure-report", &invalid);
+
+    let mut held = structure_golden("check-held.json");
+    held["rules"][0]["comparison"]
+        .as_object_mut()
+        .unwrap()
+        .remove("previous");
+    schemas.assert_invalid("structure-report", &held);
+}
 
 #[test]
 fn diff_schema_version_accepts_0_8_and_refuses_0_7() {

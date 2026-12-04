@@ -21,7 +21,7 @@ gosanja is a Rust engine that builds a deterministic map of a codebase from comp
 
 ## Versioning
 
-Four versions move independently. The workspace release is the SemVer package version in the root `Cargo.toml`. The snapshot schema, adapter contract, and diff schema have separate `major.minor` versions and change classes in `spec/README.md`. Record each interface change in `CHANGELOG.md` and explain what readers or adapter authors need to change.
+Five versions move independently. The workspace release is the SemVer package version in the root `Cargo.toml`. The snapshot schema, adapter contract, diff schema, and structure report schema have separate `major.minor` versions and change classes in `spec/README.md`. Record each interface change in `CHANGELOG.md` and explain what readers or adapter authors need to change.
 
 Measure release compatibility against the previous release's documented CLI, public Rust API, and supported file formats and adapter contract. Apply the largest bump required by the changes in the release.
 

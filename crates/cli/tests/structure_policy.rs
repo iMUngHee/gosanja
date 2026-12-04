@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -181,12 +182,44 @@ fn assert_status(output: &Output, expected: i32) {
 }
 
 fn check(root: &Path, current: &Path, previous: Option<&Path>, code: i32) -> Value {
+    check_report(root, current, previous, code, None)
+}
+
+fn check_report(
+    root: &Path,
+    current: &Path,
+    previous: Option<&Path>,
+    code: i32,
+    golden: Option<&str>,
+) -> Value {
     let mut args = vec!["structure", "check", path_text(current), "--format", "json"];
     if let Some(previous) = previous {
         args.extend(["--previous", path_text(previous)]);
     }
-    let output = gosanja(root, &args);
-    assert_status(&output, code);
+    report_json(&gosanja(root, &args), code, golden)
+}
+
+fn report_json(output: &Output, status: i32, golden: Option<&str>) -> Value {
+    assert_status(output, status);
+    if let Some(golden) = golden {
+        if let Some(directory) = std::env::var_os("GOSANJA_STRUCTURE_GOLDEN_OUT") {
+            let path = PathBuf::from(directory).join(golden);
+            fs::File::create_new(path)
+                .expect("create capture in scratch directory")
+                .write_all(&output.stdout)
+                .expect("capture report stdout");
+        } else {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/structure-report/expected")
+                .join(golden);
+            let expected = fs::read_to_string(fixture).expect("read report golden");
+            assert_eq!(
+                str::from_utf8(&output.stdout).expect("UTF-8 report"),
+                expected,
+                "{golden}"
+            );
+        }
+    }
     serde_json::from_slice(&output.stdout).expect("JSON result")
 }
 
@@ -237,7 +270,7 @@ fn workspace_report_separates_internal_and_unresolved_package_evidence() {
         m["counts"]["relations"] = json!(4);
         m["counts"]["externals"] = json!(2);
     });
-    let report = check(root, &current, None, 0);
+    let report = check_report(root, &current, None, 0, Some("check-workspace.json"));
     let workspace = &report["rules"][0]["workspace"];
     assert_eq!(
         workspace["internal"],
@@ -297,7 +330,7 @@ fn workspace_report_locates_omitted_packages_and_held_observations() {
         vec![],
         &[json!({"gap":"source-unavailable","file":"beta/missing.rs","src":"scip:fixture"})],
     );
-    let report = check(root, &current, None, 4);
+    let report = check_report(root, &current, None, 4, Some("check-workspace-held.json"));
     let workspace = &report["rules"][0]["workspace"];
     assert_eq!(
         workspace["undeclared-packages"],
@@ -350,7 +383,7 @@ fn coverage_states() {
         vec![permitted.clone()],
         std::slice::from_ref(&note),
     );
-    let observed = check(root, &complete, None, 0);
+    let observed = check_report(root, &complete, None, 0, Some("check-pass.json"));
     assert_eq!(observed["status"], "no-observed-violations");
     let reported_note = &observed["rules"][0]["coverage"]["notes"][0];
     assert_eq!(reported_note["gap"], "unattributed-references");
@@ -363,7 +396,7 @@ fn coverage_states() {
         vec![permitted.clone()],
         &[gap.clone(), note.clone()],
     );
-    let report = check(root, &partial, None, 4);
+    let report = check_report(root, &partial, None, 4, Some("check-held-directions.json"));
     assert_eq!(report["status"], "indeterminate");
     let held = &report["rules"][0]["coverage"]["held"];
     assert_eq!(held["count"], 3);
@@ -458,7 +491,7 @@ fn cycle_comparison() {
         ],
         &[],
     );
-    let report = check(root, &after, Some(&before), 0);
+    let report = check_report(root, &after, Some(&before), 0, Some("check-cycle.json"));
     let comparison = &report["rules"][0]["comparison"];
     assert_eq!(
         comparison["added-components"],
@@ -468,7 +501,10 @@ fn cycle_comparison() {
         comparison["removed-components"],
         json!([["alpha/lib.rs", "beta/lib.rs"]])
     );
-    assert_eq!(check(root, &after, None, 4)["status"], "indeterminate");
+    assert_eq!(
+        check_report(root, &after, None, 4, Some("check-held.json"))["status"],
+        "indeterminate"
+    );
     update_manifest(&before, |manifest| {
         manifest["scopes"][0]["indexers"][0]["version"] = json!("2.0.0");
     });
@@ -527,10 +563,17 @@ fn nodes_in_cycles_take_precedence_over_internal_edges() {
         comparison["current"],
         json!({"nodes-in-cycles":3,"edges-in-cycles":6})
     );
-    let report = check(root, &before, Some(&after), 1);
-    let cycle = report["rules"][0]["violations"][0]["cycle"]
-        .as_array()
-        .expect("cycle evidence");
+    let report = check_report(
+        root,
+        &before,
+        Some(&after),
+        1,
+        Some("check-cycle-regression.json"),
+    );
+    let violation = &report["rules"][0]["violations"][0];
+    assert_eq!(violation["kind"], "cycle-regression");
+    assert_eq!(violation["remaining-cycle-edges"], 0);
+    let cycle = violation["cycle"].as_array().expect("cycle evidence");
     assert_eq!(cycle.len(), 4);
     for (edge, next) in cycle.iter().zip(cycle.iter().cycle().skip(1)) {
         assert_eq!(edge["to"], next["from"]);
@@ -597,12 +640,9 @@ fn missing_syntax_does_not_turn_a_test_only_permission_into_a_violation() {
     );
 }
 
-#[test]
-fn evidence_and_guidance() {
-    let tmp = tempfile::tempdir().expect("scratch");
-    let root = tmp.path();
+fn evidence_fixture(root: &Path) -> PathBuf {
     fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
-    let snapshot = snapshot(
+    snapshot(
         root,
         "current",
         &[FILES[0], FILES[1], FILES[3]],
@@ -613,8 +653,15 @@ fn evidence_and_guidance() {
         &[
             json!({"gap":"unattributed-references","file":"beta/lib.rs","count":12,"src":"core:reference-in-body"}),
         ],
-    );
-    let report = check(root, &snapshot, None, 1);
+    )
+}
+
+#[test]
+fn evidence_and_guidance() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let snapshot = evidence_fixture(root);
+    let report = check_report(root, &snapshot, None, 1, Some("check-violation.json"));
     assert!(report["inputs"]["current"].get("snapshot-id").is_none());
     assert!(report["rules"][0].get("incoming").is_none());
     assert!(report["rules"][0].get("group-by").is_none());
@@ -628,16 +675,6 @@ fn evidence_and_guidance() {
     let text = gosanja(root, &["structure", "check", path_text(&snapshot)]);
     assert_status(&text, 1);
     assert!(String::from_utf8_lossy(&text.stdout).contains("observed violation"));
-    for format in ["text", "json"] {
-        let args = [
-            "structure",
-            "check",
-            path_text(&snapshot),
-            "--format",
-            format,
-        ];
-        assert_eq!(gosanja(root, &args).stdout, gosanja(root, &args).stdout);
-    }
     let args = ["structure", "explain", path_text(&snapshot), "alpha"];
     let guide = gosanja(root, &args);
     assert_status(&guide, 0);
@@ -655,7 +692,13 @@ fn evidence_and_guidance() {
         assert!(guide.contains(expected), "{expected} is missing in {guide}");
     }
     assert!(!guide.contains("more incoming directions"));
-    let report = explain(root, &snapshot, "alpha/lib.rs");
+    let report = explain_report(
+        root,
+        &snapshot,
+        "alpha/lib.rs",
+        Some("explain-snapshot.json"),
+    );
+    assert_eq!(report["status"], "violation");
     assert_eq!(report["modules"][0]["name"], "alpha");
     assert_eq!(report["modules"][0]["paths"], json!(["alpha/"]));
     assert_eq!(report["modules"][0]["files"], json!(["alpha/lib.rs"]));
@@ -697,6 +740,25 @@ fn evidence_and_guidance() {
         explain(root, &snapshot, "gamma")["rules"][0]["incoming"],
         json!([])
     );
+}
+
+#[test]
+fn violating_check_is_deterministic_in_text_and_json() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let snapshot = evidence_fixture(root);
+    for format in ["text", "json"] {
+        let args = [
+            "structure",
+            "check",
+            path_text(&snapshot),
+            "--format",
+            format,
+        ];
+        let output = gosanja(root, &args);
+        assert_status(&output, 1);
+        assert_eq!(output.stdout, gosanja(root, &args).stdout);
+    }
 }
 
 #[test]
@@ -756,7 +818,7 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
         "include = [\"alpha/\", \"beta/\", \"unassigned/\"]\nexclude = [\"beta/ignored/\", \"outside/\"]",
     );
     fs::write(root.join("gosanja.toml"), policy).expect("policy");
-    let config_only = |path: &str| {
+    let config_only = |path: &str, golden| {
         let output = gosanja(
             root,
             &[
@@ -768,10 +830,9 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
                 "json",
             ],
         );
-        assert_status(&output, 0);
-        serde_json::from_slice::<Value>(&output.stdout).expect("declaration JSON")
+        report_json(&output, 0, golden)
     };
-    let report = config_only("alpha/new.rs");
+    let report = config_only("alpha/new.rs", Some("explain-config-included.json"));
     assert_eq!(report["format-version"], 1);
     assert_eq!(report["mode"], "config-only");
     assert_eq!(report["subject"], "alpha/new.rs");
@@ -790,15 +851,15 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
         assert!(report.get(key).is_none(), "unexpected {key}");
         assert!(report["rules"][0].get(key).is_none(), "unexpected {key}");
     }
-    let unmatched = config_only("unassigned/file.rs");
+    let unmatched = config_only("unassigned/file.rs", None);
     assert_eq!(unmatched["policy-scope"], "included");
     assert_eq!(unmatched["rules"][0]["membership"], json!([]));
     assert_eq!(unmatched["rules"][0]["allowed"], json!([]));
-    let excluded = config_only("beta/ignored/file.rs");
+    let excluded = config_only("beta/ignored/file.rs", Some("explain-config-excluded.json"));
     assert_eq!(excluded["policy-scope"], "excluded");
     assert_eq!(excluded["rules"][0]["membership"], json!([]));
     assert_eq!(excluded["rules"][0]["allowed"], json!([]));
-    let outside = config_only("outside/file.rs");
+    let outside = config_only("outside/file.rs", Some("explain-config-not-included.json"));
     assert_eq!(outside["policy-scope"], "not-included");
     assert_eq!(outside["rules"][0]["membership"], json!([]));
 
@@ -822,6 +883,15 @@ fn config_only_explains_declared_paths_without_a_snapshot() {
     );
     assert_status(&unmatched, 0);
     assert!(String::from_utf8_lossy(&unmatched.stdout).contains("no declared membership"));
+
+    fs::write(root.join("gosanja.toml"), WORKSPACE).expect("workspace policy");
+    let workspace = config_only("alpha/new.rs", Some("explain-config-workspace.json"));
+    assert_eq!(
+        workspace["modules"][0]["package"],
+        json!({"manager":"cargo","name":"alpha"})
+    );
+    assert_eq!(workspace["rules"][0]["group-by"], "workspace-package");
+    assert!(workspace["rules"][0].get("membership").is_none());
 }
 
 #[test]
@@ -986,13 +1056,19 @@ fn snapshot_identity_matches_the_rust_basic_golden_digest() {
     let root = tmp.path();
     fs::write(root.join("gosanja.toml"), CYCLES).expect("policy");
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+    let report = explain(root, &golden, "src/lib.rs");
+    assert!(report.get("modules").is_none());
     assert_eq!(
-        explain(root, &golden, "src/lib.rs")["inputs"]["current"]["snapshot-id"],
+        report["inputs"]["current"]["snapshot-id"],
         "sha256:cd76f8a4c1ec34c18306efeefc203225f88cd954daf29695f99685f13d80103b"
     );
 }
 
 fn explain(root: &Path, snapshot: &Path, subject: &str) -> Value {
+    explain_report(root, snapshot, subject, None)
+}
+
+fn explain_report(root: &Path, snapshot: &Path, subject: &str, golden: Option<&str>) -> Value {
     let output = gosanja(
         root,
         &[
@@ -1004,8 +1080,7 @@ fn explain(root: &Path, snapshot: &Path, subject: &str) -> Value {
             "json",
         ],
     );
-    assert_status(&output, 0);
-    serde_json::from_slice(&output.stdout).expect("guide JSON")
+    report_json(&output, 0, golden)
 }
 
 #[test]

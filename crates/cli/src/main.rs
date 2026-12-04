@@ -35,7 +35,7 @@ const USAGE: &str = "usage:
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
                             [--config <path>] [--format text|json] [--timings]
   gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]
-The structure commands and their policy and report formats are experimental.
+Structure policy syntax is experimental. JSON reports and exit codes are specified in spec/structure.md.
 An adapter argument that is absolute or holds a path separator is a program; any other is the
 name of an installed adapter. To run a program found on PATH, give its path.";
 

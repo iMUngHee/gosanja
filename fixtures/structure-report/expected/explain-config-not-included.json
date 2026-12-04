@@ -1,0 +1,1 @@
+{"format-version":1,"mode":"config-only","subject":"outside/file.rs","policy-scope":"not-included","modules":[],"rules":[{"name":"directions","group-by":"module","membership":[],"allowed":[]}]}

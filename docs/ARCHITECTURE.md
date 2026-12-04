@@ -28,14 +28,15 @@ origin. The facts come from compilers and indexers. Nothing is guessed.
                          diff (five files)
 ```
 
-Three interfaces are specified and versioned, and everything else is free to change:
+Gosanja specifies and versions four interfaces.
 
-- the [snapshot](../spec/snapshot.md), which is what consumers read;
-- the [adapter contract](../spec/adapter-contract.md), which is what a language adapter is
+- The [snapshot](../spec/snapshot.md) is what consumers read.
+- The [adapter contract](../spec/adapter-contract.md) defines what a language adapter is
   asked for and writes: it produces only the layers the engine asks for, and the snapshot
-  records a layer that was not asked for as `not-requested`;
-- the [diff](../spec/diff.md), the differences between two snapshots, which is what a consumer
-  of change reads.
+  records a layer that was not asked for as `not-requested`.
+- The [diff](../spec/diff.md) describes the differences between two snapshots.
+- The [structure report](../spec/structure.md) specifies the JSON reports
+  and exit codes of the structure commands.
 
 ## Why it is cut this way
 
@@ -123,10 +124,11 @@ Core modules:
 | `diff::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
 
 The command line depends on core and schema. Core's workspace dependency is schema.
-The command line shares the schema-backed structure graph with the viewer. The CLI's
-[experimental structure commands](structure-policy.md) validate snapshots, interpret
-project policy, and report observed violations and gaps. The graph receives resolved
-module IDs and recorded sites. The CLI owns TOML parsing and evidence coverage judgments.
+The command line shares the schema-backed structure graph with the viewer. The structure
+commands validate snapshots, interpret [experimental project policy](structure-policy.md),
+and report observed violations and gaps under the [structure report specification](../spec/structure.md).
+The graph receives resolved module IDs and recorded sites. The CLI owns TOML parsing
+and evidence coverage judgments.
 
 ## Snapshot viewer
 

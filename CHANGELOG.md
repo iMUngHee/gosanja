@@ -13,6 +13,11 @@ change may break compatibility, and an entry here says so when it does.
   `structure explain`. Use `explain --config-only` to read declared file scope,
   membership and permitted directions without a snapshot. Structure commands
   can emit a separate JSON timing record with `--timings`.
+- Publish [structure report schema 0.1](spec/structure.md) for the JSON reports
+  and exit codes of `structure check` and `structure explain` (initial minor
+  publication). The current JSON still uses `format-version: 1`. For reports
+  from experimental writers, verify the report shape as well as the integer.
+  The explanation from gosanja 0.5.0 lacks fields required by the normative schema.
 - Fit the rail on narrow screens and show explanations for unavailable
   screens below its buttons. Keep Overview tiles and paths readable beside
   an open drawer, and give recorded gaps more room to show their full titles.

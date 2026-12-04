@@ -1,0 +1,1 @@
+{"format-version":1,"mode":"config-only","subject":"alpha/new.rs","policy-scope":"included","modules":[{"name":"alpha","paths":["alpha/"],"description":"Owns the entry point."}],"rules":[{"name":"directions","group-by":"module","membership":["alpha"],"allowed":[{"from":"alpha","to":"beta","scope":"all"},{"from":"beta","to":"alpha","scope":"test"}]}]}

@@ -1,16 +1,17 @@
 # gosanja specifications
 
-Three interfaces of gosanja are specified here and are normative:
+Four interfaces of gosanja are specified here and are normative:
 
 | Document | Interface | Version |
 | --- | --- | --- |
 | [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.9 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
 | [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.8 |
+| [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schema 0.1 |
 
-The JSON Schemas under [schema/](schema/) define the shape of every file. Where a document and
-a schema disagree, that is a defect in both: report it, and until it is fixed the schema decides
-the shape and the document decides the meaning.
+The JSON Schemas under [schema/](schema/) define the shapes of files and command reports.
+Where a document and a schema disagree, report the defect. Until it is fixed the schema
+decides the shape and the document decides the meaning.
 
 A snapshot change that affects the in-tree viewer reader or its tests updates them in the
 same commit as the specification, schemas, goldens and changelog.
@@ -23,11 +24,13 @@ same commit as the specification, schemas, goldens and changelog.
 - A range is `[startLine, startCol, endLine, endCol]`. Lines and columns are zero-based and the
   end is exclusive. In a snapshot, columns count UTF-8 bytes. In adapter output, columns count
   the unit the adapter declares, and the engine converts them.
-- A version is `major.minor`, two non-negative integers.
-- Field order in a JSON object carries no meaning. The engine writes fields in the order the
-  documents list them so that its output is byte-identical between runs.
+- An interface version is `major.minor`, two non-negative integers. Structure reports
+  encode the version as an integer `format-version` with a documented mapping.
+- Field order in a JSON object carries no meaning. The file writers use the order
+  specified in their interface documents. Structure reports use a deterministic
+  serialization order without requiring an order for readers.
 
-## Four independent versions
+## Five independent versions
 
 | Version | Where it is recorded | Governs |
 | --- | --- | --- |
@@ -35,6 +38,7 @@ same commit as the specification, schemas, goldens and changelog.
 | snapshot schema | `schema` in `manifest.json` | every file of a snapshot |
 | adapter contract | `contract` in an adapter's manifest and `result.json` | `describe`, `index` and every file an adapter writes |
 | diff schema | `schema` in a diff's `manifest.json` | every file of a diff |
+| structure report schema | `format-version` in a JSON report, integer 1 for schema 0.1 | `structure` JSON and command exit codes |
 
 A release may change without any interface changing, and the reverse. A diff records the
 schema of the two snapshots it compares; reading a snapshot of another schema is refused.
@@ -47,7 +51,7 @@ schema of the two snapshots it compares; reading a snapshot of another schema is
 | Add a value to a closed enumeration | minor |
 | Remove a field, change its type or meaning, or make an optional field required | major |
 | Remove or rename a value of a closed enumeration | major |
-| Change a sort order, an escaping rule or the key format | major |
+| Change a sort order, an escaping rule, the key format or an exit code's meaning | major |
 
 While the major version is 0, a minor change may also break compatibility. The changelog says so
 for each such change.
@@ -59,6 +63,10 @@ The current versions were classified this way:
   the same outline (minor). The engine requires a 0.8 adapter and a 0.9 snapshot.
 - **Diff schema 0.8.** A side's `schema` is 0.9 (minor under major 0). The existing
   outline count map can include `jsx`. A 0.8 reader refuses a 0.7 diff.
+- **Structure report schema 0.1.** Initial minor publication of the existing JSON
+  and exit codes as a normative contract. The wire revision remains integer 1.
+  The [structure report](structure.md) documents the compatibility boundary
+  with experimental writers that also use 1.
 
 Previous changes:
 
@@ -162,6 +170,11 @@ reads a snapshot or a diff.
    for adapter output means discarding the layer.
 
 The engine implements rules 2 to 5 in one function, `gosanja_schema::compat`.
+
+Structure report readers select a supported integer `format-version`, validate
+the report's form and ignore unknown members in that revision. Each published
+schema version has a distinct integer. An unknown value in a closed enumeration
+invalidates the report as a whole. See the [structure report's version rules](structure.md#version-and-encoding).
 
 ## Changing a specification
 

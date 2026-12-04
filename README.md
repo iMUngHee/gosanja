@@ -32,8 +32,9 @@ and test evidence. A TypeScript adapter gives the base graph, syntactic facts an
 projects of TypeScript and JavaScript code. The snapshot is at version 0.9, the
 adapter contract at 0.8 and the diff at 0.8.
 
-The structure policy is experimental. `gosanja structure check` applies `gosanja.toml` to a
-snapshot and reports confirmed violations and judgments held for insufficient evidence.
+The structure policy is experimental. Its JSON reports and exit codes follow the
+[structure report specification](spec/structure.md). `gosanja structure check` applies
+`gosanja.toml` to a snapshot and reports confirmed violations and judgments held for insufficient evidence.
 A release script can use its exit status. `gosanja structure explain` shows the applicable
 rules and source evidence for a module or file. See the
 [structure policy guide](docs/structure-policy.md).
