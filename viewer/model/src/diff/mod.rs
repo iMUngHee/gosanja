@@ -21,8 +21,8 @@ pub use impact::{
 };
 pub use load::{DiffBuilder, DiffTable};
 pub use modules::{
-    ClusterDependency, EdgePolicy, ModuleEdge, ModuleId, ModuleNode, ModuleProfile, ModuleRule,
-    ModuleTotals, TreemapEntity,
+    ClusterDependency, EdgePolicy, ModuleEdge, ModuleId, ModuleNode, ModuleProfile,
+    ModuleReference, ModuleRule, ModuleTotals, TreemapEntity,
 };
 
 /// Optional caller policies. The default applies no language-specific classification.
@@ -31,6 +31,13 @@ pub struct DiffOptions {
     pub modules: ModuleProfile,
     pub visibility: Vec<VisibilityRule>,
     pub test_paths: Vec<TestPath>,
+}
+
+/// One of the measured snapshot sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareSide {
+    Old,
+    New,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +221,7 @@ impl DiffModel {
         options: &DiffOptions,
     ) -> Result<Self, LoadError> {
         let sides = snapshots.map(|snapshot| SnapshotEvidence::new(snapshot, &options.test_paths));
-        let mut graph = modules::Graph::build(&sides, &options.modules)?;
+        let mut graph = modules::Graph::build(&sides, &options.modules, pairs)?;
         let impacts = impact::entities(&tables, pairs, &sides, &mut graph, &options.visibility);
         let candidates = impact::candidates(&tables.candidates, &sides, &graph);
         let coverage = [TestView::Include, TestView::HideTests].map(|test_view| {
@@ -494,6 +501,69 @@ impl DiffModel {
             request,
             self.coverage(view),
         )
+    }
+
+    /// Page the recorded first sites that contribute to an inter-module direction.
+    ///
+    /// The same test predicate, placement and first-site projection supply both
+    /// this page and the selected side's direction count. A row without usable
+    /// placement is represented by comparison coverage.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid limit or either unknown module.
+    pub fn edge_sites(
+        &self,
+        side: CompareSide,
+        from: ModuleId,
+        to: ModuleId,
+        view: TestView,
+        request: PageRequest,
+    ) -> Result<DiffPage<'_, &ModuleReference>, DiffQueryError> {
+        self.graph.check_module(Some(from))?;
+        self.graph.check_module(Some(to))?;
+        let index = match side {
+            CompareSide::Old => 0,
+            CompareSide::New => 1,
+        };
+        let sites = self.graph.sites[index]
+            .get(&(from, to))
+            .into_iter()
+            .flatten();
+        page(
+            sites.map(|item| {
+                let tags = Tags {
+                    test_only: item.test,
+                    ..Tags::default()
+                };
+                (item, tags, view.accepts(item.test))
+            }),
+            request,
+            self.coverage(view),
+        )
+    }
+
+    /// Recorded paths for the selected direction and test view, per snapshot side.
+    ///
+    /// # Errors
+    /// Returns an error for either unknown module.
+    pub fn edge_paths(
+        &self,
+        from: ModuleId,
+        to: ModuleId,
+        view: TestView,
+    ) -> Result<[Vec<&str>; 2], DiffQueryError> {
+        self.graph.check_module(Some(from))?;
+        self.graph.check_module(Some(to))?;
+        Ok(self.graph.sites.each_ref().map(|edges| {
+            let mut paths = Vec::new();
+            for item in edges.get(&(from, to)).into_iter().flatten() {
+                if view.accepts(item.test) && paths.last().copied() != Some(item.path.as_ref()) {
+                    paths.push(item.path.as_ref());
+                }
+            }
+            paths
+        }))
     }
 
     /// # Errors

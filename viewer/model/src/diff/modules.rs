@@ -1,10 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::index::Relation;
 use crate::load::valid_path;
-use crate::{LoadError, LoadErrorKind};
+use crate::{LoadError, LoadErrorKind, SnapshotModel};
 use gosanja_schema::diff::{EntityCounts, Excluded};
-use gosanja_schema::snapshot::{EntityRow, ExternalRow, Rel};
+use gosanja_schema::position::Range;
+use gosanja_schema::snapshot::{EntityRow, ExternalRow, RefRole, Rel};
 use gosanja_structure_graph::{LayoutEdge, Placement, Reference, SiteBasis, order, project};
 
 pub use gosanja_structure_graph::ModuleRule;
@@ -128,6 +130,19 @@ impl ModuleEdge {
     }
 }
 
+/// The first recorded source site of one counted module reference row.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModuleReference {
+    pub path: Arc<str>,
+    pub range: Range,
+    pub from: Arc<str>,
+    pub to: Arc<str>,
+    pub roles: Box<[RefRole]>,
+    pub test: bool,
+    pub counterpart_from: Option<Arc<str>>,
+    pub retained: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreemapEntity {
     pub module: ModuleId,
@@ -174,6 +189,7 @@ pub(super) struct Graph {
     pub edges: Vec<ModuleEdge>,
     pub treemap: Vec<TreemapEntity>,
     pub filtered_packages: Option<PackageChanges>,
+    pub sites: [BTreeMap<(ModuleId, ModuleId), Vec<ModuleReference>>; 2],
     file_modules: [Vec<ModuleId>; 2],
     unassigned: [[usize; 2]; 2],
     pub unassigned_entities: [usize; 2],
@@ -195,10 +211,52 @@ fn profile_error(detail: &str) -> LoadError {
     )
 }
 
+fn reference_roles(row: &Relation) -> u16 {
+    row.roles
+        .iter()
+        .flatten()
+        .fold(0, |bits, role| bits | (1 << (*role as u8)))
+}
+
+struct ReferencePeers<'a> {
+    snapshot: &'a SnapshotModel,
+    partners: &'a [Option<usize>],
+    references: HashSet<(usize, usize, u16)>,
+}
+
+impl<'a> ReferencePeers<'a> {
+    fn new(snapshot: &'a SnapshotModel, partners: &'a [Option<usize>]) -> Self {
+        let references = snapshot
+            .relations
+            .iter()
+            .filter(|row| row.rel == Rel::Ref)
+            .map(|row| (row.from as usize, row.to as usize, reference_roles(row)))
+            .collect();
+        Self {
+            snapshot,
+            partners,
+            references,
+        }
+    }
+
+    fn of(&self, relation: &Relation) -> (Option<&'a str>, bool) {
+        let Some(origin) = self.partners[relation.from as usize] else {
+            return (None, false);
+        };
+        let EntityRow { key: symbol, .. } = &self.snapshot.tables.entities[origin];
+        let retained = self.partners[relation.to as usize].is_some_and(|target| {
+            self.references
+                .contains(&(origin, target, reference_roles(relation)))
+        });
+        (Some(symbol.as_str()), retained)
+    }
+}
+
 impl Graph {
     pub fn build(
         sides: &[SnapshotEvidence<'_>; 2],
         profile: &ModuleProfile,
+        pairs: &[Pair],
     ) -> Result<Self, LoadError> {
         let placement = Placement::new(&profile.rules, valid_path)
             .map_err(|_| profile_error("invalid or duplicate module rule"))?;
@@ -267,12 +325,13 @@ impl Graph {
             edges: Vec::new(),
             treemap: Vec::new(),
             filtered_packages: None,
+            sites: Default::default(),
             file_modules,
             unassigned: [[0; 2]; 2],
             unassigned_entities: [0; 2],
             entity_modules,
         };
-        graph.count(sides, profile.allowed_dependencies.as_deref());
+        graph.count(sides, profile.allowed_dependencies.as_deref(), pairs);
         order_modules(
             &mut graph.modules,
             &mut graph.edges,
@@ -316,10 +375,23 @@ impl Graph {
         counts
     }
 
-    fn count(&mut self, sides: &[SnapshotEvidence<'_>; 2], allowed: Option<&[ClusterDependency]>) {
+    fn count(
+        &mut self,
+        sides: &[SnapshotEvidence<'_>; 2],
+        allowed: Option<&[ClusterDependency]>,
+        pairs: &[Pair],
+    ) {
+        let mut partners = sides
+            .each_ref()
+            .map(|side| vec![None; side.snapshot.entities.len()]);
+        for pair in pairs {
+            if let [Some(old), Some(new)] = pair.indexes {
+                partners[0][old] = Some(new);
+                partners[1][new] = Some(old);
+            }
+        }
         let mut edges = BTreeMap::<(ModuleId, ModuleId), References>::new();
         for (i, side) in sides.iter().enumerate() {
-            let snapshot = side.snapshot;
             for (file, module) in self.file_modules[i].iter().enumerate() {
                 let node = &mut self.modules[module.0 as usize];
                 let [total, prod] = side.file_lines(file);
@@ -331,44 +403,7 @@ impl Graph {
                         node.without_tests.file_lines[i].saturating_add(prod);
                 }
             }
-            let references = snapshot
-                .relations
-                .iter()
-                .filter(|relation| relation.rel == Rel::Ref)
-                .filter_map(|relation| {
-                    let target = relation.to as usize;
-                    let entity = snapshot.tables.entities.get(target)?;
-                    Some(Reference {
-                        target_module: self
-                            .assign_entity(i, target)
-                            .map(|module| module.0 as usize),
-                        target_kind: entity.kind.as_deref(),
-                        sites: relation.sites.as_deref().unwrap_or_default(),
-                        endpoint_is_test: side.relation_endpoints_are_test(relation),
-                    })
-                });
-            let projection = project(references, SiteBasis::First, &[], false, |site| {
-                let source = snapshot
-                    .file_index(site.file())
-                    .map(|file| self.file_modules[i][file].0 as usize);
-                let test = side.site_is_test(site.file(), Some(site.range().start().0));
-                (source, test)
-            });
-            self.unassigned[i] = [
-                projection.unassigned.recorded,
-                projection.unassigned.production,
-            ];
-            for ((from, to), edge) in projection.edges {
-                if from != to {
-                    let counts = edges
-                        .entry((self.modules[from].id, self.modules[to].id))
-                        .or_default();
-                    counts.all[i] = u32::try_from(edge.counts.recorded)
-                        .expect("at most one site per validated reference row");
-                    counts.production[i] = u32::try_from(edge.counts.production)
-                        .expect("at most one site per validated reference row");
-                }
-            }
+            self.count_references(side, i, (sides[1 - i].snapshot, &partners[i]), &mut edges);
         }
         self.edges = edges
             .into_iter()
@@ -405,6 +440,88 @@ impl Graph {
                 }
             })
             .collect();
+    }
+
+    fn count_references(
+        &mut self,
+        side: &SnapshotEvidence<'_>,
+        i: usize,
+        other: (&SnapshotModel, &[Option<usize>]),
+        edges: &mut BTreeMap<(ModuleId, ModuleId), References>,
+    ) {
+        let snapshot = side.snapshot;
+        let mut rows_by_site = HashMap::new();
+        let references = snapshot
+            .relations
+            .iter()
+            .filter(|relation| relation.rel == Rel::Ref)
+            .filter_map(|relation| {
+                let target = relation.to as usize;
+                let entity = snapshot.tables.entities.get(target)?;
+                let positions = relation.sites.as_deref().unwrap_or_default();
+                if let Some(site) = positions.first() {
+                    rows_by_site.insert(std::ptr::from_ref(site), relation);
+                }
+                Some(Reference {
+                    target_module: self
+                        .assign_entity(i, target)
+                        .map(|module| module.0 as usize),
+                    target_kind: entity.kind.as_deref(),
+                    sites: positions,
+                    endpoint_is_test: side.relation_endpoints_are_test(relation),
+                })
+            });
+        let projection = project(references, SiteBasis::First, &[], true, |site| {
+            let source = snapshot
+                .file_index(site.file())
+                .map(|file| self.file_modules[i][file].0 as usize);
+            let test = side.site_is_test(site.file(), Some(site.range().start().0));
+            (source, test)
+        });
+        self.unassigned[i] = [
+            projection.unassigned.recorded,
+            projection.unassigned.production,
+        ];
+        let peers = ReferencePeers::new(other.0, other.1);
+        let mut strings: HashMap<&str, Arc<str>> = HashMap::new();
+        let mut intern =
+            |value| Arc::clone(strings.entry(value).or_insert_with(|| Arc::from(value)));
+        for ((from, to), edge) in projection.edges {
+            if from != to {
+                let pair = (self.modules[from].id, self.modules[to].id);
+                let counts = edges.entry(pair).or_default();
+                counts.all[i] = u32::try_from(edge.counts.recorded)
+                    .expect("at most one site per validated reference row");
+                counts.production[i] = u32::try_from(edge.counts.production)
+                    .expect("at most one site per validated reference row");
+                let mut sites = edge
+                    .sites
+                    .into_iter()
+                    .map(|observation| {
+                        // Equal ranges can belong to different rows. The borrowed site keeps its row identity.
+                        let relation = rows_by_site[&std::ptr::from_ref(observation.site)];
+                        let entity = |id| {
+                            let EntityRow { key: symbol, .. } =
+                                &snapshot.tables.entities[id as usize];
+                            symbol.as_str()
+                        };
+                        let (partner, retained) = peers.of(relation);
+                        ModuleReference {
+                            path: intern(observation.site.file()),
+                            range: observation.site.range(),
+                            from: intern(entity(relation.from)),
+                            to: intern(entity(relation.to)),
+                            roles: relation.roles.as_deref().unwrap_or_default().into(),
+                            test: observation.test,
+                            counterpart_from: partner.map(&mut intern),
+                            retained,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                sites.sort_unstable();
+                self.sites[i].insert(pair, sites);
+            }
+        }
     }
 
     pub fn add_entity(

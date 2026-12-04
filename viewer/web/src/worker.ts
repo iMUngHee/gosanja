@@ -13,9 +13,15 @@ import type { Input, Problem } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
 import type { Tokens } from "./source-syntax.js";
 
+import {
+  CompareWorker,
+  type CompareCommand,
+  type CompareReply,
+} from "./compare/worker.ts";
+
 export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 
-export type Command = { id: number } & (
+export type SnapshotCommand = { id: number } & (
   | { kind: "open"; input: Input }
   | { kind: "query"; query: Request }
   | { kind: "structure"; query: StructureRequest }
@@ -27,7 +33,7 @@ export type Command = { id: number } & (
   | { kind: "detach" }
 );
 
-export type Reply = { id: number } & (
+export type SnapshotReply = { id: number } & (
   | {
       kind: "progress";
       file: string;
@@ -50,6 +56,16 @@ export type Reply = { id: number } & (
   | { kind: "error"; problem: Problem }
 );
 
+export type Command = SnapshotCommand | (CompareCommand & { id: number });
+export type Reply = SnapshotReply | (CompareReply & { id: number });
+const comparison = new CompareWorker();
+
+function comparisonCommand(
+  command: Command,
+): command is CompareCommand & { id: number } {
+  return command.kind.startsWith("compare");
+}
+
 let session: Session | undefined;
 let syntax: { revision: number; source: SourceSyntax } | undefined;
 let queue = Promise.resolve();
@@ -65,6 +81,10 @@ function cancelSyntax() {
 async function dispatch(command: Command) {
   const send = (message: Payload<Reply>) =>
     self.postMessage({ ...message, id: command.id });
+  if (comparisonCommand(command)) {
+    await comparison.dispatch(command, command.id, send);
+    return;
+  }
   try {
     if (command.kind === "open") {
       cancelSyntax();

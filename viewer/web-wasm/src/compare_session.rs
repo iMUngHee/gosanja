@@ -1,0 +1,407 @@
+//! Owns the two source models and the admitted comparison.
+
+use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, CompareView};
+use crate::dto::{DisplayMessage as M, LimitName, Problem};
+use crate::source::{Attachment, SourceEvidence, SourceRequest};
+use gosanja_schema::snapshot::EntityRow;
+use gosanja_viewer_model::{
+    Limits, SnapshotBuilder, SnapshotModel, Table,
+    diff::{
+        ClusterDependency, DiffBuilder, DiffModel, DiffOptions, DiffTable, ModuleProfile,
+        ModuleRule, TestPath, VisibilityRule,
+    },
+};
+use serde::Deserialize;
+use tsify::{Ts, Tsify};
+use wasm_bindgen::prelude::*;
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(rename_all = "camelCase")]
+pub enum CompareBundle {
+    Old,
+    New,
+    Diff,
+}
+
+#[derive(Debug, Default, Deserialize, Tsify)]
+#[serde(default)]
+pub struct CompareProfile {
+    rules: Vec<CompareModuleRule>,
+    allowed_dependencies: Option<Vec<CompareClusterDependency>>,
+    visibility: Vec<CompareVisibilityRule>,
+    test_paths: Vec<CompareTestPath>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+struct CompareModuleRule {
+    path: String,
+    prefix: bool,
+    module: String,
+    cluster: String,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+struct CompareClusterDependency {
+    from: String,
+    to: String,
+    test_only: bool,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum CompareVisibilityRule {
+    Written {
+        token: String,
+        entity_kind: Option<String>,
+        public: bool,
+    },
+    Inherited {
+        child_kind: String,
+        parent_kind: String,
+        parent_token: String,
+        public: bool,
+    },
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+enum CompareTestPath {
+    DirectoryComponent(String),
+    FileName(String),
+}
+
+impl From<CompareProfile> for DiffOptions {
+    fn from(value: CompareProfile) -> Self {
+        Self {
+            modules: ModuleProfile {
+                rules: value
+                    .rules
+                    .into_iter()
+                    .map(|rule| ModuleRule {
+                        path: rule.path,
+                        prefix: rule.prefix,
+                        module: rule.module,
+                        cluster: rule.cluster,
+                    })
+                    .collect(),
+                allowed_dependencies: value.allowed_dependencies.map(|values| {
+                    values
+                        .into_iter()
+                        .map(|rule| ClusterDependency {
+                            from: rule.from,
+                            to: rule.to,
+                            test_only: rule.test_only,
+                        })
+                        .collect()
+                }),
+            },
+            visibility: value
+                .visibility
+                .into_iter()
+                .map(|rule| match rule {
+                    CompareVisibilityRule::Written {
+                        token,
+                        entity_kind,
+                        public,
+                    } => VisibilityRule::Written {
+                        token,
+                        kind: entity_kind,
+                        public,
+                    },
+                    CompareVisibilityRule::Inherited {
+                        child_kind,
+                        parent_kind,
+                        parent_token,
+                        public,
+                    } => VisibilityRule::Inherited {
+                        child_kind,
+                        parent_kind,
+                        parent_token,
+                        public,
+                    },
+                })
+                .collect(),
+            test_paths: value
+                .test_paths
+                .into_iter()
+                .map(|rule| match rule {
+                    CompareTestPath::DirectoryComponent(value) => {
+                        TestPath::DirectoryComponent(value)
+                    }
+                    CompareTestPath::FileName(value) => TestPath::FileName(value),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize, Tsify)]
+pub struct CompareLocation {
+    path: String,
+    range: [u32; 4],
+    body: Option<[u32; 4]>,
+}
+
+#[derive(Debug, serde::Serialize, Tsify)]
+pub struct CompareLocations {
+    items: Vec<CompareLocation>,
+}
+
+#[derive(Debug)]
+struct Comparison {
+    snapshots: [SnapshotModel; 2],
+    diff: DiffModel,
+}
+
+#[wasm_bindgen]
+#[derive(Debug, Default)]
+pub struct CompareSession {
+    snapshots: [Option<SnapshotBuilder>; 2],
+    diff: Option<DiffBuilder>,
+    comparison: Option<Comparison>,
+}
+
+#[wasm_bindgen]
+impl CompareSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn diff_files() -> Vec<String> {
+        std::iter::once("manifest.json")
+            .chain(DiffTable::ALL.map(DiffTable::file_name))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn read(
+        &mut self,
+        role: Ts<CompareBundle>,
+        file: &str,
+        bytes: &[u8],
+    ) -> Result<(), JsValue> {
+        let role = role.to_rust().map_err(invalid_request)?;
+        let limits = Limits::default();
+        if self.comparison.is_some() {
+            return Err(Problem::new("comparison", M::InvalidRequest).into());
+        }
+        let manifest = file == "manifest.json";
+        if let CompareBundle::Diff = role {
+            if manifest && self.diff.is_none() {
+                self.diff =
+                    Some(DiffBuilder::begin(bytes, limits).map_err(|error| Problem::load(&error))?);
+            } else {
+                let table = DiffTable::ALL
+                    .into_iter()
+                    .find(|table| table.file_name() == file)
+                    .ok_or_else(unknown_table)?;
+                self.diff
+                    .as_mut()
+                    .ok_or_else(not_begun)?
+                    .read_table(table, bytes)
+                    .map_err(|error| Problem::load(&error))?;
+            }
+        } else {
+            let side = usize::from(matches!(role, CompareBundle::New));
+            if manifest && self.snapshots[side].is_none() {
+                self.snapshots[side] = Some(
+                    SnapshotBuilder::begin(bytes, limits).map_err(|error| Problem::load(&error))?,
+                );
+            } else {
+                let table = Table::ALL
+                    .into_iter()
+                    .find(|table| table.file_name() == file)
+                    .ok_or_else(unknown_table)?;
+                self.snapshots[side]
+                    .as_mut()
+                    .ok_or_else(not_begun)?
+                    .read_table(table, bytes)
+                    .map_err(|error| Problem::load(&error))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self, profile: Option<Ts<CompareProfile>>) -> Result<(), JsValue> {
+        let options = profile
+            .map(|profile| profile.to_rust())
+            .transpose()
+            .map_err(invalid_request)?
+            .unwrap_or_default()
+            .into();
+        let [old, new] = std::mem::take(&mut self.snapshots);
+        let diff = self.diff.take().ok_or_else(not_begun)?;
+        let finish = |built: Option<SnapshotBuilder>| -> Result<SnapshotModel, Problem> {
+            built
+                .ok_or_else(not_begun)?
+                .finish()
+                .map_err(|error| Problem::load(&error))
+        };
+        let snapshots = [finish(old)?, finish(new)?];
+        let diff = diff
+            .finish(&snapshots[0], &snapshots[1], &options)
+            .map_err(|error| Problem::load(&error))?;
+        self.comparison = Some(Comparison { snapshots, diff });
+        Ok(())
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn query(&self, request: Ts<CompareRequest>) -> Result<Ts<CompareView>, JsValue> {
+        let request = request.to_rust().map_err(invalid_request)?;
+        compare_view::view(&self.comparison()?.diff, request)
+            .map_err(invalid_request)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn verify_source(
+        &self,
+        side: Ts<CompareSide>,
+        path: String,
+        bytes: Vec<u8>,
+        request: Ts<SourceRequest>,
+    ) -> Result<Ts<SourceEvidence>, JsValue> {
+        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let request = request.to_rust().map_err(invalid_request)?;
+        let limit = Limits::default().source_bytes;
+        if bytes.len() > limit {
+            return Err(Problem::limit(
+                &path,
+                LimitName::SourceBytes,
+                limit as u64,
+                bytes.len() as u64,
+            )
+            .into());
+        }
+        let verified = model.verify_source(path.clone(), bytes).map_err(|error| {
+            let mut problem = Problem::from(error);
+            problem.file = Some(path);
+            problem
+        })?;
+        Attachment(verified)
+            .evidence(model, &request)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn has_file(&self, side: Ts<CompareSide>, path: &str) -> Result<bool, JsValue> {
+        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        Ok(model.file_row(path).is_some())
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn source_candidates(
+        &self,
+        side: Ts<CompareSide>,
+        entity: &str,
+    ) -> Result<Ts<CompareLocations>, JsValue> {
+        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let value = CompareLocations {
+            items: model
+                .source_candidates(entity)
+                .into_iter()
+                .flatten()
+                .map(|candidate| CompareLocation {
+                    path: candidate.file.to_owned(),
+                    range: candidate.name.0,
+                    body: candidate.body.map(|range| range.0),
+                })
+                .collect(),
+        };
+        value.into_ts().map_err(|error| {
+            Problem::new("binding", M::BindingFailed)
+                .with_diagnostic(error.to_string())
+                .into()
+        })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn verify_evidence_anchor(
+        &self,
+        side: Ts<CompareSide>,
+        entity: &str,
+        value: Option<Ts<CompareAnchor>>,
+    ) -> Result<bool, JsValue> {
+        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let anchor = value
+            .map(|anchor| anchor.to_rust())
+            .transpose()
+            .map_err(invalid_request)?;
+        if model.entity(entity).detail.is_none() {
+            return Ok(false);
+        }
+        let Some(anchor) = anchor else {
+            return Ok(true);
+        };
+        let Some(file) = model.file_row(&anchor.path) else {
+            return Ok(false);
+        };
+        let Some(lookup) = model.entity(&anchor.definition_key).detail else {
+            return Ok(false);
+        };
+        let EntityRow {
+            def: Some(definition),
+            member_of,
+            ..
+        } = lookup.row
+        else {
+            return Ok(false);
+        };
+        Ok(
+            (entity == anchor.definition_key || member_of.as_deref() == Some(entity))
+                && definition.file == anchor.path
+                && definition.name.0 == anchor.name
+                && definition.body.map(|body| body.0) == anchor.body
+                && file.bytes == anchor.file_bytes
+                && file.sha256.eq_ignore_ascii_case(&anchor.file_sha256),
+        )
+    }
+}
+
+impl CompareSession {
+    fn comparison(&self) -> Result<&Comparison, Problem> {
+        self.comparison
+            .as_ref()
+            .ok_or_else(|| Problem::new("comparison", M::SnapshotRequired))
+    }
+}
+
+fn not_begun() -> Problem {
+    Problem::new("comparison", M::BeginSnapshot)
+}
+fn unknown_table() -> Problem {
+    Problem::new("table-order", M::UnknownTable)
+}
+fn invalid_request(error: impl std::fmt::Display) -> Problem {
+    Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+}

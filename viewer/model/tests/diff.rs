@@ -2,9 +2,9 @@
 mod fixture;
 
 use gosanja_viewer_model::diff::{
-    CandidateHold, DiffBuilder, DiffFilter, DiffOptions, DiffQueryError, DiffTable, EdgePolicy,
-    ImpactKind, ImpactRow, ModuleRule, Observation, RawDiffRow, SurfaceClassification,
-    TestEvidence, TestView, VisibilityRule,
+    CandidateHold, CompareSide, DiffBuilder, DiffFilter, DiffOptions, DiffQueryError, DiffTable,
+    EdgePolicy, ImpactKind, ImpactRow, ModuleId, ModuleRule, Observation, RawDiffRow,
+    SurfaceClassification, TestEvidence, TestView, VisibilityRule,
 };
 use gosanja_viewer_model::{Limits, LoadErrorKind, PageRequest, SnapshotBuilder, Table};
 use serde_json::json;
@@ -406,6 +406,118 @@ fn diff_module_graph_and_treemap() {
     assert_eq!(root.weight(TestView::Include), None);
     let worker = tree.items.iter().find(|row| row.name == "worker").unwrap();
     assert_eq!(worker.weight(TestView::Include), Some(5));
+}
+
+#[test]
+fn module_reference_pages_use_the_same_first_sites_as_the_counts() {
+    use gosanja_schema::{position::Range, snapshot::RefRole};
+
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let all = PageRequest::default();
+    for tests in [TestView::Include, TestView::HideTests] {
+        for edge in model.edges(tests, all).unwrap().items {
+            for (index, side) in [CompareSide::Old, CompareSide::New].into_iter().enumerate() {
+                let sites = model
+                    .edge_sites(side, edge.from, edge.to, tests, all)
+                    .unwrap();
+                assert_eq!(sites.items.len(), edge.counts(tests)[index] as usize);
+                assert_eq!(
+                    sites.visibility.test_only,
+                    (edge.recorded[index] - edge.without_tests[index]) as usize
+                );
+                for (offset, expected) in sites.items.iter().enumerate() {
+                    let one = model
+                        .edge_sites(
+                            side,
+                            edge.from,
+                            edge.to,
+                            tests,
+                            PageRequest { offset, limit: 1 },
+                        )
+                        .unwrap();
+                    assert_eq!(one.items, [*expected]);
+                    assert_eq!(
+                        one.next_offset,
+                        (offset + 1 < sites.items.len()).then_some(offset + 1)
+                    );
+                }
+            }
+        }
+    }
+    let modules = model.modules(TestView::Include, all).unwrap().items;
+    let module = |path| modules.iter().find(|m| m.path == path).unwrap().id;
+    let sites = model
+        .edge_sites(
+            CompareSide::New,
+            module("app/main"),
+            module("schema/api"),
+            TestView::Include,
+            all,
+        )
+        .unwrap();
+    let site = sites
+        .items
+        .iter()
+        .find(|site| site.roles.as_ref() == [RefRole::Read])
+        .unwrap();
+    assert_eq!(
+        (site.path.as_ref(), site.from.as_ref(), site.to.as_ref()),
+        ("app/main", "root", "enum")
+    );
+    assert_eq!(site.range, Range([2, 0, 2, 1]));
+    assert_eq!(site.counterpart_from.as_deref(), Some("root"));
+    assert!(!site.retained);
+    assert!(sites.items.iter().any(|site| site.retained));
+    assert_eq!(
+        model
+            .edge_paths(module("app/main"), module("schema/api"), TestView::Include)
+            .unwrap(),
+        [vec!["app/main"], vec!["app/main"]],
+    );
+    assert!(
+        model
+            .edge_sites(
+                CompareSide::Old,
+                ModuleId(u32::MAX),
+                module("schema/api"),
+                TestView::Include,
+                all
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn counted_reference_identity_uses_the_recorded_role_set() {
+    let (mut old, mut new, packet) = example();
+    old.tables[4][0]["roles"] = json!(["read"]);
+    let added = new.tables[4]
+        .iter_mut()
+        .find(|row| row["roles"] == json!(["read"]))
+        .unwrap();
+    added["roles"] = json!(["read", "read"]);
+
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let view = TestView::Include;
+    let page = PageRequest::default();
+    let modules = model.modules(view, page).unwrap().items;
+    let module = |path| modules.iter().find(|row| row.path == path).unwrap().id;
+    let sites = model
+        .edge_sites(
+            CompareSide::New,
+            module("app/main"),
+            module("schema/api"),
+            view,
+            page,
+        )
+        .unwrap();
+    let repeated_role = sites
+        .items
+        .iter()
+        .find(|site| site.roles.len() == 2)
+        .unwrap();
+    assert!(repeated_role.retained);
 }
 
 #[test]

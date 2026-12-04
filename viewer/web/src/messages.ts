@@ -1,3 +1,4 @@
+import { englishCompare } from "./compare/catalog.ts";
 import { korean } from "./messages.ko.ts";
 
 const numbers = new Intl.NumberFormat("en");
@@ -12,6 +13,7 @@ function counted(value: number, one: string, other: string) {
 }
 
 const messages = {
+  compare: englishCompare,
   menu: {
     Overview: "Overview",
     Structure: "Structure",
@@ -29,8 +31,6 @@ const messages = {
     Compare: "Compare",
   },
   unavailableMenu: {
-    Compare:
-      "Open a single snapshot in this version. Comparing two snapshots is not available yet.",
     Cycles: "Cycle analysis requires the module map.",
     Rules: "Rules require the module graph and a project policy.",
   },

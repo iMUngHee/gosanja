@@ -1,10 +1,26 @@
 import type { NoticeLabel, Problem } from "./input.ts";
-import type { Command, Payload, Reply } from "./worker.ts";
+import type {
+  Command,
+  Payload,
+  Reply,
+  SnapshotCommand,
+  SnapshotReply,
+} from "./worker.ts";
 
+import type { CompareSend } from "./compare/request.ts";
+import type { CompareReply } from "./compare/worker.ts";
+
+type SnapshotResult = Exclude<SnapshotReply, { kind: "progress" | "error" }>;
+type CompareResult = Awaited<ReturnType<CompareSend>>;
+type Result = SnapshotResult | CompareResult;
 export type Send = (
-  command: Payload<Command>,
-) => Promise<Exclude<Reply, { kind: "progress" | "error" }>>;
+  command: Payload<SnapshotCommand>,
+) => Promise<SnapshotResult>;
 export type Progress = Extract<Reply, { kind: "progress" }>;
+export type CompareProgress = Extract<
+  CompareReply,
+  { kind: "compareProgress" }
+>;
 
 export class BrowserWorker {
   private worker: Worker;
@@ -13,12 +29,16 @@ export class BrowserWorker {
   private pending = new Map<
     number,
     {
-      resolve: (reply: Awaited<ReturnType<Send>>) => void;
+      resolve: (reply: Result) => void;
       reject: (problem: Problem) => void;
     }
   >();
 
-  constructor(worker: Worker, progress: (reply: Progress) => void) {
+  constructor(
+    worker: Worker,
+    progress: (reply: Progress) => void,
+    compareProgress?: (reply: CompareProgress) => void,
+  ) {
     this.worker = worker;
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       const request = this.pending.get(data.id);
@@ -27,15 +47,24 @@ export class BrowserWorker {
         progress(data);
         return;
       }
+      if (data.kind === "compareProgress") {
+        compareProgress?.(data);
+        return;
+      }
       this.pending.delete(data.id);
-      if (data.kind === "error") request.reject(data.problem);
+      if (data.kind === "error" || data.kind === "compareError")
+        request.reject(data.problem);
       else request.resolve(data);
     };
     this.worker.onerror = () => this.close("workerFailed");
     this.worker.onmessageerror = () => this.close("workerUnreadable");
   }
 
-  send: Send = (command) => {
+  send: Send = (command) => this.transmit(command) as Promise<SnapshotResult>;
+  compare: CompareSend = (command) =>
+    this.transmit(command) as Promise<CompareResult>;
+
+  private transmit(command: Payload<Command>): Promise<Result> {
     if (this.closed) return Promise.reject(this.closed);
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
@@ -50,7 +79,7 @@ export class BrowserWorker {
         } satisfies Problem);
       }
     });
-  };
+  }
 
   close(label: NoticeLabel = "requestCancelled") {
     if (this.closed) return;

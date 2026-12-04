@@ -27,6 +27,9 @@ import { readAddress, themes, writeAddress, writeLanguage } from "./address.js";
 import type { Navigation } from "./address.js";
 import { BrowserWorker } from "./browser-worker.js";
 import type { Progress } from "./browser-worker.js";
+import { CompareEntry } from "./compare/entry.tsx";
+import { useCompareText } from "./compare/messages.ts";
+import type { CompareProgress } from "./browser-worker.js";
 export type { Send } from "./browser-worker.js";
 import type { CachedSource } from "./source.js";
 
@@ -61,6 +64,12 @@ function Viewer({
   setLanguage: (language: Locale | undefined) => void;
 }) {
   const { messages, text } = useDisplay();
+  const { labels: comparisonLabels } = useCompareText();
+  const [comparing, setComparing] = useState(
+    () => new URL(location.href).searchParams.get("mode") === "compare",
+  );
+  const [compareWorker, setCompareWorker] = useState<BrowserWorker>();
+  const [compareProgress, setCompareProgress] = useState<CompareProgress>();
   const explicitLanguage = useRef<Locale | "auto" | undefined>(undefined);
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
@@ -305,6 +314,55 @@ function Viewer({
     }
   }
 
+  useEffect(() => {
+    function restore() {
+      setComparing(
+        new URL(location.href).searchParams.get("mode") === "compare",
+      );
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
+  function selectMode(value: boolean) {
+    const url = new URL(location.href);
+    if (value) url.searchParams.set("mode", "compare");
+    else url.searchParams.delete("mode");
+    if (url.href !== location.href)
+      globalThis.history.pushState(globalThis.history.state, "", url);
+    setComparing(value);
+  }
+
+  useEffect(() => {
+    if (!comparing || compareWorker) return;
+    setCompareWorker(
+      new BrowserWorker(
+        new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
+        () => {},
+        setCompareProgress,
+      ),
+    );
+  }, [comparing, compareWorker]);
+  useEffect(() => () => compareWorker?.close(), [compareWorker]);
+
+  const compareButton = (
+    <button type="button" onClick={() => selectMode(true)}>
+      {comparisonLabels.title}
+    </button>
+  );
+  const themePicker = (
+    <select
+      aria-label={messages.theme}
+      class="theme-picker"
+      value={theme}
+      onChange={(event) => setTheme(themes[event.currentTarget.selectedIndex])}
+    >
+      {themes.map((name) => (
+        <option key={name}>{name}</option>
+      ))}
+    </select>
+  );
+
   const languagePicker = (
     <label class="language-picker">
       <span>{messages.displayLanguage}</span>
@@ -329,12 +387,13 @@ function Viewer({
     </label>
   );
 
-  return (
+  const snapshotContent = (
     <>
       {!overview && (
         <header class="masthead">
           <Brand />
           {languagePicker}
+          {compareButton}
         </header>
       )}
       {overview && worker.current ? (
@@ -366,21 +425,9 @@ function Viewer({
               ))}
             </select>
           }
+          openCompare={() => selectMode(true)}
           languagePicker={languagePicker}
-          themePicker={
-            <select
-              aria-label={messages.theme}
-              class="theme-picker"
-              value={theme}
-              onChange={(event) => {
-                setTheme(themes[event.currentTarget.selectedIndex]);
-              }}
-            >
-              {themes.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          }
+          themePicker={themePicker}
           openAnother={() => {
             if (input.current) {
               chooserReturn.current = {
@@ -536,6 +583,34 @@ function Viewer({
           </section>
         </main>
       )}
+    </>
+  );
+
+  return (
+    <>
+      {compareWorker && (
+        <div hidden={!comparing}>
+          <header class="masthead">
+            <Brand />
+            {languagePicker}
+            {themePicker}
+            <button type="button" onClick={() => selectMode(false)}>
+              {messages.openSnapshot}
+            </button>
+          </header>
+          <CompareEntry
+            send={compareWorker.compare}
+            progress={compareProgress}
+            theme={theme}
+          />
+        </div>
+      )}
+      <div
+        hidden={comparing}
+        style={comparing ? undefined : { display: "contents" }}
+      >
+        {snapshotContent}
+      </div>
     </>
   );
 }

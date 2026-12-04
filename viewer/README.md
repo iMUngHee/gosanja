@@ -1,6 +1,6 @@
 # Gosanja viewer
 
-The web viewer opens one snapshot as a static app. The overview starts with the
+The static web viewer opens individual snapshots and release comparisons. The overview starts with the
 project's file tree and recorded counts at each path. Open a file to reach its
 definitions, then follow relationships or inspect gaps. Browse targets, layers and
 external package uses separately. Attach the original file to inspect code
@@ -82,6 +82,40 @@ Coverage reports external and unassigned references separately.
 Review the recorded definition locations under **Grouping suggestions** before applying
 a group. Use **Remove group** to return its files to directory placement. A bookmark
 restores the groups you applied and the selected scope when you reopen the same snapshot.
+
+## Compare releases
+
+Choose **Compare releases** on the open screen or **Compare** in the snapshot
+navigation. Supply the Old and New snapshot bundles and the structural diff
+produced from them. Choose folders or enter their base URLs. The viewer admits
+all three bundles together and preserves the previous comparison if opening the
+replacement fails. A comparison requires HTTPS or a loopback origin so the
+worker can compute the SHA-256 hashes of the original bundle bytes.
+
+The four impact groups show public surface, module directions, rename candidates
+and internal changes. The module map and treemap share the active test selection. When labels collide
+at the current zoom, the map reports the omitted count. The direction list
+still includes their counts, and hovering or selecting an edge shows its count.
+Open a direction to inspect its original first reference sites. Include tests by
+default, or turn on **Hide tests** to use the recorded test classification. A
+comparison profile can set module rules, cluster dependencies, visibility rules
+and test paths. With the default profile, file directories supply the modules and
+the viewer leaves language-specific visibility unclassified.
+
+Attach the Old and New source directories independently. A file becomes visible
+after its size and SHA-256 match the selected snapshot. The paired panes retain
+the original file line numbers and align changed lines when the alignment fits
+within the viewer's limits. Use **Body** to focus on recorded body ranges or
+**Copy original file** for the verified text.
+
+**Attach commit evidence** accepts the [version 1.0 attachment](docs/commit-evidence.md).
+The worker checks the ordered hashes of all 21 bundle files and resolves each
+anchor against its snapshot. Enter both full commit IDs to check them independently of the attachment.
+Otherwise, the viewer labels the displayed Git revisions as attachment-reported.
+Definition evidence with a verified definition span can report line counts.
+Whole-file anchors and module directions report file history. Ambiguous and
+unavailable entries carry separate states. Path coverage describes limits on
+history, and **Paths outside the snapshot indexes** checks both sides of a rename.
 
 ## Build and host the web viewer
 

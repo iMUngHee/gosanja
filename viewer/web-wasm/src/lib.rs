@@ -1,6 +1,8 @@
 //! Browser bindings for the read-only snapshot model.
 #![forbid(unsafe_code)]
 
+mod compare_session;
+mod compare_view;
 mod dto;
 mod query;
 mod relation_view;

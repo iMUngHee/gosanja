@@ -84,6 +84,7 @@ cargo build --offline --locked --release --target "$wasm_target" \
 artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl")
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_web "$artifact"
 node web-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_web.js" "$fixtures/rust-basic/expected"
+node web-wasm/tests/compare-smoke.mjs "$web/bindings/gosanja_web.js" "$fixtures/diff-basic"
 map_artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl" gosanja_viewer_map_wasm)
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_map "$map_artifact"
 node map-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_map.js" "$web/bindings/gosanja_map_bg.wasm"

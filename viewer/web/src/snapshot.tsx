@@ -49,6 +49,7 @@ export function Snapshot({
   themePicker,
   languagePicker,
   openAnother,
+  openCompare,
 }: {
   overview: View;
   send: Send;
@@ -61,6 +62,7 @@ export function Snapshot({
   themePicker: ComponentChild;
   languagePicker: ComponentChild;
   openAnother: () => void;
+  openCompare: () => void;
 }) {
   const { messages, text, formatNumber } = useDisplay();
   const unavailable: Partial<Record<Section, string>> =
@@ -988,7 +990,8 @@ export function Snapshot({
                   unavailable[entry] ? "nav-reason-" + entry : undefined
                 }
                 onClick={() => {
-                  if (!unavailable[entry]) choose(entry);
+                  if (entry === "Compare") openCompare();
+                  else if (!unavailable[entry]) choose(entry);
                 }}
               >
                 <AtlasIcon name={entry} />

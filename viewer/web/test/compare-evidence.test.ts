@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import {
+  definitionEvidence,
+  intervalFileEvidence,
+  readCommitEvidence,
+  sameAnchor,
+  unindexedHistory,
+  type BundleDigests,
+  type DefinitionAnchor,
+} from "../src/compare/commit-evidence.ts";
+import { readComparison } from "../src/compare/input.ts";
+
+const hash = "a".repeat(64);
+const oldOid = "1".repeat(40);
+const newOid = "2".repeat(40);
+const authored = "A recorded subject";
+const oldFiles = [
+  "manifest.json",
+  "files.jsonl",
+  "entities.jsonl",
+  "externals.jsonl",
+  "targets.jsonl",
+  "relations.jsonl",
+  "syntax.jsonl",
+  "gaps.jsonl",
+];
+const diffFiles = [
+  "manifest.json",
+  "entities.jsonl",
+  "externals.jsonl",
+  "relations.jsonl",
+  "candidates.jsonl",
+];
+
+const digests: BundleDigests = {
+  old: oldFiles.map((name) => [name, hash]),
+  new: oldFiles.map((name) => [name, hash]),
+  diff: diffFiles.map((name) => [name, hash]),
+};
+
+const anchor: DefinitionAnchor = {
+  definition_key: "written",
+  path: "src/new.rs",
+  name: [1, 3, 1, 10],
+  body: [1, 0, 2, 1],
+  file_bytes: 19,
+  file_sha256: hash,
+};
+
+function asBytes(value: unknown) {
+  return new TextEncoder().encode(JSON.stringify(value) + "\n");
+}
+
+function input() {
+  return {
+    format: "gosanja-commit-evidence",
+    version: "1.0",
+    object_format: "sha1",
+    git_version: "2.56.0",
+    history: "first-parent-interval",
+    revisions: { old: oldOid, new: newOid },
+    bundles: structuredClone(digests),
+    entries: [
+      {
+        side: "new",
+        entity_key: "group",
+        anchor: { ...anchor, anchor_scope: "definition" },
+        status: "attributed",
+        reason: null as string | null,
+        commits: [
+          {
+            oid: newOid,
+            subject: authored,
+            added: 1,
+            removed: 0,
+            methods: ["line_history"],
+            file_scope: "narrow",
+          },
+        ],
+      },
+    ],
+    interval_commits: {
+      coverage: "complete",
+      reasons: [],
+      items: [
+        {
+          oid: newOid,
+          subject: authored,
+          path_coverage: "complete",
+          paths: [
+            {
+              old_path: "src/old.rs",
+              new_path: anchor.path,
+              added: 1,
+              removed: 0,
+              binary: false,
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+const verify = (side: string, key: string, raw: DefinitionAnchor | null) =>
+  side === "new" && key === "group" && raw !== null && sameAnchor(raw, anchor);
+
+test("joins an exact group anchor and retains independent, side-scoped file history", () => {
+  const stored = readCommitEvidence(asBytes(input()), digests, verify);
+  const result = definitionEvidence(stored, "new", "group", [anchor]);
+  assert.equal(result.kind, "definitionLine");
+  if (result.kind === "definitionLine") {
+    assert.equal(result.commits[0]?.oid, newOid);
+    assert.equal(result.commits[0]?.added, 1);
+  }
+  assert.deepEqual(
+    definitionEvidence(stored, "new", "group", [
+      { ...anchor, name: [1, 4, 1, 10] },
+    ]),
+    { kind: "none" },
+  );
+  assert.equal(stored.revisionSource, "attachment");
+  assert.deepEqual(
+    intervalFileEvidence(stored, [
+      { side: "old", path: "src/old.rs" },
+      { side: "new", path: anchor.path },
+    ]).map(({ oid }) => oid),
+    [newOid],
+  );
+  assert.deepEqual(
+    intervalFileEvidence(stored, [{ side: "old", path: anchor.path }]),
+    [],
+  );
+});
+
+test("keeps whole-file and ambiguous claims distinct from definition lines", () => {
+  const value = input();
+  value.entries[0]!.anchor.anchor_scope = "whole_file";
+  const bound = readCommitEvidence(
+    asBytes(value),
+    digests,
+    verify,
+    value.revisions,
+  );
+  assert.deepEqual(definitionEvidence(bound, "new", "group", [anchor]), {
+    kind: "file",
+    commits: [{ oid: newOid, subject: authored }],
+  });
+  assert.equal(bound.revisionSource, "input");
+  value.entries[0]!.status = "ambiguous";
+  value.entries[0]!.reason = "line_mapping_ambiguous";
+  value.entries[0]!.commits = [];
+  assert.deepEqual(
+    definitionEvidence(
+      readCommitEvidence(asBytes(value), digests, verify),
+      "new",
+      "group",
+      [anchor],
+    ),
+    {
+      kind: "ambiguous",
+      reason: "line_mapping_ambiguous",
+    },
+  );
+});
+
+test("refuses a swapped bundle, incorrect anchor or revision, and duplicate entry", () => {
+  const reordered = input();
+  reordered.bundles.diff.reverse();
+  assert.throws(() => readCommitEvidence(asBytes(reordered), digests, verify), {
+    code: "attachmentBundleMismatch",
+  });
+  assert.throws(
+    () =>
+      readCommitEvidence(asBytes(input()), digests, verify, {
+        old: oldOid,
+        new: oldOid,
+      }),
+    { code: "attachmentRevisionMismatch" },
+  );
+  const misplaced = input();
+  misplaced.entries[0]!.anchor = {
+    ...misplaced.entries[0]!.anchor,
+    file_bytes: 90,
+  };
+  assert.throws(() => readCommitEvidence(asBytes(misplaced), digests, verify), {
+    code: "attachmentAnchorMismatch",
+  });
+  const repeated = input();
+  repeated.entries.push(repeated.entries[0]!);
+  assert.throws(() => readCommitEvidence(asBytes(repeated), digests, verify), {
+    code: "invalidAttachment",
+  });
+});
+
+test("hashes three local bundles in canonical order without reinterpreting their bytes", async () => {
+  const file = (root: string, name: string, bytes: string) => ({
+    path: root + "/" + name,
+    file: new File([bytes], name),
+  });
+  const make = (root: string, names: string[]) => ({
+    files: names.map((name, index) =>
+      file(root, name, index ? "" : root + "\r\n"),
+    ),
+  });
+  const admission = {
+    files: oldFiles,
+    snapshot_bytes: 100,
+    table_bytes: 100,
+    record_bytes: 100,
+    records: 100,
+    source_bytes: 100,
+  };
+  const progress: number[] = [];
+  const admitted: string[] = [];
+  const opened = await readComparison(
+    {
+      old: make("before", oldFiles),
+      new: make("after", oldFiles),
+      diff: make("diff", diffFiles),
+    },
+    admission,
+    diffFiles,
+    (side, name) => admitted.push(side + "/" + name),
+    ({ index }) => progress.push(index),
+  );
+  assert.equal(admitted.length, 21);
+  assert.deepEqual(
+    progress,
+    Array.from({ length: 21 }, (_, index) => index),
+  );
+  assert.equal(opened.bytes, 21);
+  assert.deepEqual(opened.digests.old[0], [
+    "manifest.json",
+    createHash("sha256").update("before\r\n").digest("hex"),
+  ]);
+  assert.deepEqual(opened.digests.diff[4], [
+    "candidates.jsonl",
+    createHash("sha256").digest("hex"),
+  ]);
+});
+
+test("outside-path history checks both sides of each rename", () => {
+  const stored = readCommitEvidence(asBytes(input()), digests, verify);
+  const indexedNew = (side: string, path: string) =>
+    side === "new" && path === anchor.path;
+  assert.deepEqual(unindexedHistory(stored, indexedNew), []);
+  const indexedOld = (side: string, path: string) =>
+    side === "old" && path === "src/old.rs";
+  assert.deepEqual(unindexedHistory(stored, indexedOld), []);
+  assert.deepEqual(
+    unindexedHistory(stored, () => false),
+    [
+      { path: anchor.path, commits: 1 },
+      { path: "src/old.rs", commits: 1 },
+    ],
+  );
+});

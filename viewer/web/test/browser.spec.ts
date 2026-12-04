@@ -660,7 +660,7 @@ test("shortcut search, file tree and reference sequence share the selected locat
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Compare", exact: true }),
-  ).toHaveAttribute("aria-disabled", "true");
+  ).toBeEnabled();
   await page.keyboard.press("Control+k");
   const search = page.getByRole("searchbox");
   await expect(search).toBeFocused();

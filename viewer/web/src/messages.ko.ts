@@ -1,3 +1,4 @@
+import { koreanCompare } from "./compare/catalog.ts";
 import type { Catalog } from "./messages.ts";
 
 export function korean(): Catalog {
@@ -16,11 +17,10 @@ export function korean(): Catalog {
   return {
     formatNumber,
     messages: {
+      compare: koreanCompare,
       menu: sections,
       sections,
       unavailableMenu: {
-        Compare:
-          "이 버전에서는 스냅샷을 한 개씩 열 수 있습니다. 두 스냅샷 간 비교는 아직 지원하지 않습니다.",
         Cycles: "순환을 분석하려면 모듈 지도가 필요합니다.",
         Rules: "규칙을 확인하려면 모듈 그래프와 프로젝트 정책이 필요합니다.",
       },
