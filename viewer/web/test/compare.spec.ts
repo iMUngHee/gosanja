@@ -164,6 +164,31 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
   await expect(page.locator(".compare-source-pane")).toBeHidden();
 });
 
+test("the changes and direction remain reachable in a short window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 740, height: 480 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByRole("button", { name: "Compare releases", exact: true })
+    .click();
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  const verdict = page.getByText(
+    "12 definitions added, 7 removed, 4 changed.",
+    { exact: false },
+  );
+  await expect(verdict).toBeInViewport();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Module dependencies/ }).click();
+  await page.locator(".compare-change-list button").first().click();
+  const direction = page.getByRole("heading", { name: "src/bin → src" });
+  await direction.scrollIntoViewIfNeeded();
+  await expect(direction).toBeInViewport();
+});
+
 test("a rejected comparison keeps the prior comparison available", async ({
   page,
 }) => {

@@ -120,6 +120,10 @@ export function CompareScreen({
   onOpenAnother: () => void;
 }) {
   const { labels, number, locale } = useCompareText();
+  const screen = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    screen.current?.scrollIntoView({ block: "start", inline: "nearest" });
+  }, []);
   const [initial] = useState(() => readCompareAddress());
   const [saved] = useState(() => savedSelection(bundle, history.state));
   const bookmarkForBundle = (bookmark?: CompareBookmark) =>
@@ -482,7 +486,7 @@ export function CompareScreen({
     ) ?? [];
   const revisionIds = revisions ?? summary?.revisions;
   return (
-    <main class="compare-screen">
+    <main class="compare-screen" ref={screen}>
       <header class="compare-heading">
         <h1>{labels.title}</h1>
         {controls}

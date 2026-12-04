@@ -10,11 +10,16 @@
   grid-template-rows: auto minmax(0, 1fr);
   gap: 8px;
 }
-.compare-app-workspace {
+.app-workspace.compare-app-workspace {
   overflow: auto;
 }
 .compare-entry-screen {
   height: 100%;
+}
+@media (max-height: 640px) {
+  .compare-screen {
+    grid-template-rows: max-content minmax(24rem, 1fr);
+  }
 }
 @media (max-width: 40rem) {
   .application.compare-application {
