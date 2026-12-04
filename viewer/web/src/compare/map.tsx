@@ -12,6 +12,7 @@ import {
   geometryBounds,
   measureCardWidths,
   paintMap,
+  returningEdges,
 } from "../map-painter.ts";
 import type { MapGeometry, MapItem } from "../map-painter.ts";
 import { directionLabel } from "./changes.tsx";
@@ -25,10 +26,12 @@ type Scene = {
   kinds: Bindings["MapSelection"];
 };
 let loading: Promise<Bindings> | undefined;
-const rowsPerColumn = 9;
-type CanvasHit = { card?: number; directions: number[] };
+const cardsPerRow = 5;
+type DirectionHit = { ids: readonly number[]; hidden: number };
+type CanvasHit = { card: number } | { directions: DirectionHit };
+const noDirections: DirectionHit = { ids: [], hidden: 0 };
 
-function columnGroups(modules: readonly CompareModule[]) {
+function moduleGroups(modules: readonly CompareModule[]) {
   const grouped = new Map<number, Map<string, CompareModule[]>>();
   for (const module of modules) {
     let layer = grouped.get(module.layer);
@@ -74,8 +77,8 @@ export function CompareMap({
   const [zoom, setZoom] = useState<number>();
   const [omittedLabels, setOmittedLabels] = useState(0);
   const [minimumReferences, setMinimumReferences] = useState(1);
-  const [hovered, setHovered] = useState<readonly number[]>([]);
-  const [picked, setPicked] = useState<readonly number[]>([]);
+  const [hovered, setHovered] = useState(noDirections);
+  const [picked, setPicked] = useState(noDirections);
   const pickedList = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -109,8 +112,8 @@ export function CompareMap({
     setScene(undefined);
     setZoom(undefined);
     setOmittedLabels(0);
-    setHovered([]);
-    setPicked([]);
+    setHovered(noDirections);
+    setPicked(noDirections);
     if (modules.length === 0) return;
     const format = new Intl.NumberFormat(locale);
     loading ??= import("../../bindings/gosanja_map.js")
@@ -127,15 +130,15 @@ export function CompareMap({
         if (!alive) return;
         const minimum = bindings.label_minimum_zoom();
         let nextRank = 0;
-        const columns = columnGroups(modules).flatMap((group) => {
+        const rows = moduleGroups(modules).flatMap((group) => {
           const rank = nextRank;
-          const count = Math.ceil(group.length / rowsPerColumn);
-          const rows = Math.ceil(group.length / count);
+          const count = Math.ceil(group.length / cardsPerRow);
+          const cards = Math.ceil(group.length / count);
           nextRank += count;
           return group.map(({ id, path, cluster }, i) => ({
             id,
-            rank: rank + Math.floor(i / rows),
-            ordinal: i % rows,
+            rank: rank + Math.floor(i / cards),
+            ordinal: i % cards,
             label: (path.startsWith(cluster + "/")
               ? path.slice(cluster.length + 1)
               : path
@@ -149,7 +152,7 @@ export function CompareMap({
         const widths = measure
           ? measureCardWidths(
               measure,
-              columns.map(({ label }) => label),
+              rows.map(({ label }) => label),
               minimum,
               font,
             )
@@ -158,7 +161,8 @@ export function CompareMap({
           revision: 1,
           readable: true,
           bundled: true,
-          nodes: columns.map((node, index) => ({
+          top_down: true,
+          nodes: rows.map((node, index) => ({
             ...node,
             width: widths[index],
           })),
@@ -175,16 +179,7 @@ export function CompareMap({
         const packed = map.take_packed();
         if (!packed) throw new Error("Missing module map geometry");
         try {
-          const branches = new Map<
-            number,
-            { trunk: number; atTarget: boolean }
-          >();
-          for (let index = 0; index < packed.branches.length; index += 3) {
-            branches.set(packed.branches[index]!, {
-              trunk: packed.branches[index + 1]!,
-              atTarget: packed.branches[index + 2] === 1,
-            });
-          }
+          const { edges: routes, points } = packed;
           activeMap.current = map;
           setScene({
             map,
@@ -193,12 +188,13 @@ export function CompareMap({
             geometry: {
               nodes: packed.nodes,
               cards: packed.cards,
-              edges: packed.edges,
-              points: packed.points,
+              edges: routes,
+              points,
               edge_label_positions: packed.edge_label_positions,
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,
-              branches,
+              shared_corridors: packed.shared_corridors,
+              dashed_edges: returningEdges(routes, points),
               muted_edges: new Set(
                 edges.flatMap(({ counts }, id) =>
                   counts[0] === counts[1] ? [id] : [],
@@ -223,8 +219,10 @@ export function CompareMap({
     if (scene && scene.map === activeMap.current)
       scene.map.set_hidden_edges(Uint32Array.from(hidden));
   }, [scene, hidden]);
+  useEffect(() => setPicked(noDirections), [hidden]);
   useEffect(() => {
-    if (picked.length > 1) pickedList.current?.querySelector("button")?.focus();
+    if (picked.ids.length > 1)
+      pickedList.current?.querySelector("button")?.focus();
   }, [picked]);
   useEffect(() => {
     if (!host.current) return;
@@ -298,22 +296,27 @@ export function CompareMap({
   const drawable = pixels <= 16_000_000;
   const groups = useMemo(() => {
     if (!scene) return [];
-    const bands = new Map<string, { x: number; width: number; name: string }>();
+    const bands = new Map<
+      string,
+      { x: number; y: number; width: number; name: string }
+    >();
     const { nodes, cards } = scene.geometry;
     for (let i = 0; i < nodes.length; i += 3) {
       const module = moduleById.get(nodes[i]!);
       if (!module) continue;
       const group = JSON.stringify([module.layer, module.cluster]);
       const x = cards[(i / 3) * 4]!;
+      const y = cards[(i / 3) * 4 + 1]!;
       const right = x + cards[(i / 3) * 4 + 2]!;
       const band = bands.get(group);
-      if (band) {
+      if (band && band.y === y) {
         const start = Math.min(band.x, x);
         band.width = Math.max(band.x + band.width, right) - start;
         band.x = start;
-      } else
+      } else if (!band || y < band.y)
         bands.set(group, {
           x,
+          y,
           width: right - x,
           name: module.cluster,
         });
@@ -371,9 +374,9 @@ export function CompareMap({
           mono: css("--mono"),
         },
         selected,
-        hovered.length !== 1 || edgeId >= 0
+        hovered.ids.length !== 1 || edgeId >= 0
           ? undefined
-          : { kind: "edge", id: hovered[0]! },
+          : { kind: "edge", id: hovered.ids[0]! },
       );
       setOmittedLabels(labelCounts.omitted);
     }
@@ -401,26 +404,41 @@ export function CompareMap({
     (x: number, y: number): CanvasHit | undefined => {
       if (!scene || scene.map !== activeMap.current || !canvas.current) return;
       const rect = canvas.current.getBoundingClientRect();
-      scene.map.pick(x - rect.left, y - rect.top);
-      const state = scene.map.state();
-      const item =
-        state.selection === scene.kinds.Card
-          ? { card: state.id, directions: [] }
-          : { directions: [...scene.map.picked_edges()] };
+      const { map, kinds } = scene;
+      const target: [number, number] = [x - rect.left, y - rect.top];
+      map.pick(...target);
+      const state = map.state();
+      const card = state.selection === kinds.Card ? state.id : undefined;
       state.free();
-      return item;
+      if (card !== undefined) return { card };
+      const ids = [...map.picked_edges()];
+      if (!ids.length || !hidden.size)
+        return { directions: { ids, hidden: 0 } };
+      map.set_hidden_edges(new Uint32Array());
+      try {
+        map.pick(...target);
+        const hiddenCount = map
+          .picked_edges()
+          .filter((id) => hidden.has(id)).length;
+        return { directions: { ids, hidden: hiddenCount } };
+      } finally {
+        map.set_hidden_edges(Uint32Array.from(hidden));
+      }
     },
-    [scene],
+    [scene, hidden],
   );
 
   const updateHover = useCallback(() => {
     const at = pointer.current;
-    const next =
+    const hit =
       at && document.elementFromPoint(at.x, at.y) === canvas.current
-        ? (itemAt(at.x, at.y)?.directions ?? [])
-        : [];
+        ? itemAt(at.x, at.y)
+        : undefined;
+    const next = hit && "directions" in hit ? hit.directions : noDirections;
     setHovered((prior) =>
-      prior.length === next.length && prior.every((id, i) => id === next[i])
+      prior.hidden === next.hidden &&
+      prior.ids.length === next.ids.length &&
+      prior.ids.every((id, i) => id === next.ids[i])
         ? prior
         : next,
     );
@@ -429,31 +447,13 @@ export function CompareMap({
     updateHover();
     document.addEventListener("scroll", updateHover, true);
     return () => document.removeEventListener("scroll", updateHover, true);
-  }, [updateHover, hidden, left, scale]);
-  const hoveredDirections = hovered.flatMap((id) =>
+  }, [updateHover, left, scale]);
+  const hoveredDirections = hovered.ids.flatMap((id) =>
     edges[id] && !hidden.has(id) ? [edges[id]!] : [],
   );
-  const pickedDirections = picked.flatMap((id) =>
+  const pickedDirections = picked.ids.flatMap((id) =>
     edges[id] && !hidden.has(id) ? [edges[id]!] : [],
   );
-  function sharedDirections(ids: readonly number[]) {
-    const trunks = new Set(
-      ids
-        .map((id) => geometry?.branches?.get(id)?.trunk)
-        .filter((id) => id !== undefined),
-    );
-    const visible: CompareEdge[] = [];
-    let hiddenCount = 0;
-    for (const [id, branch] of geometry?.branches ?? []) {
-      if (!trunks.has(branch.trunk) || !edges[id]) continue;
-      if (hidden.has(id)) hiddenCount++;
-      else visible.push(edges[id]);
-    }
-    return { visible, hiddenCount };
-  }
-  const shared = sharedDirections([edgeId]);
-  const hiddenPicked = sharedDirections(picked).hiddenCount;
-  const hiddenHovered = sharedDirections(hovered).hiddenCount;
   const incoming =
     activeModule === undefined
       ? []
@@ -494,7 +494,7 @@ export function CompareMap({
             <button
               type="button"
               onClick={() => {
-                setPicked([]);
+                setPicked(noDirections);
                 onEdge(edge);
               }}
             >
@@ -576,16 +576,21 @@ export function CompareMap({
               ref={canvas}
               onClick={(event) => {
                 const item = itemAt(event.clientX, event.clientY);
-                if (item?.card !== undefined) {
-                  setPicked([]);
+                if (!item) return;
+                if ("card" in item) {
+                  setPicked(noDirections);
                   onModule(item.card);
-                } else if (
-                  item?.directions.length === 1 &&
-                  edges[item.directions[0]!]
-                ) {
-                  setPicked([]);
-                  onEdge(edges[item.directions[0]!]!);
-                } else setPicked(item?.directions ?? []);
+                } else {
+                  const { directions } = item;
+                  const edge =
+                    directions.ids.length === 1
+                      ? edges[directions.ids[0]!]
+                      : undefined;
+                  if (edge) {
+                    setPicked(noDirections);
+                    onEdge(edge);
+                  } else setPicked(directions);
+                }
               }}
               onPointerMove={(event) => {
                 pointer.current = { x: event.clientX, y: event.clientY };
@@ -593,7 +598,7 @@ export function CompareMap({
               }}
               onPointerLeave={() => {
                 pointer.current = undefined;
-                setHovered([]);
+                setHovered(noDirections);
               }}
               data-module-count={modules.length}
               data-change-labels={
@@ -608,6 +613,7 @@ export function CompareMap({
                 title={group.name}
                 style={{
                   left: `${left + group.x * scale}px`,
+                  top: `${top + group.y * scale - 26}px`,
                   width: `${group.width * scale}px`,
                 }}
               >
@@ -625,19 +631,19 @@ export function CompareMap({
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             event.preventDefault();
-            setPicked([]);
+            setPicked(noDirections);
             host.current?.focus();
           }}
         >
           <strong>
             {labels.sharedDirections} · {number.format(pickedDirections.length)}{" "}
             · {showCounts(pickedDirections)}
-            {showHidden(hiddenPicked)}
+            {showHidden(picked.hidden)}
           </strong>
           <button
             type="button"
             onClick={() => {
-              setPicked([]);
+              setPicked(noDirections);
               host.current?.focus();
             }}
           >
@@ -669,11 +675,11 @@ export function CompareMap({
       <div class="compare-map-hover">
         {hoveredDirections.length > 0 && (
           <p class="compare-map-count" role="tooltip">
-            {(hoveredDirections.length > 1 || hiddenHovered > 0) && (
+            {(hoveredDirections.length > 1 || hovered.hidden > 0) && (
               <>{labels.directionCount(hoveredDirections.length)} · </>
             )}
             {showCounts(hoveredDirections)}
-            {showHidden(hiddenHovered)}
+            {showHidden(hovered.hidden)}
           </p>
         )}
       </div>
@@ -696,13 +702,6 @@ export function CompareMap({
           <p class="compare-map-count">
             {labels.selectedMapCount} · {showCounts([activeEdge])}
           </p>
-          {shared.visible.length + shared.hiddenCount > 1 && (
-            <p class="compare-map-count">
-              {labels.sharedDirections} · {number.format(shared.visible.length)}{" "}
-              · {showCounts(shared.visible)}
-              {showHidden(shared.hiddenCount)}
-            </p>
-          )}
           {edgeId >= 0 && hidden.has(edgeId) && (
             <p class="compare-map-count">{labels.selectedDirectionHidden}</p>
           )}
