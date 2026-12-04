@@ -15,9 +15,17 @@ Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
 
 Press **Ctrl+K** or **Command+K** to focus definition search. Opening a source
 location selects its file in the tree. In relationship evidence, **Previous
-site** and **Next site** step through the recorded locations. Desktop source
-starts with wrapping off. Enable **Wrap lines** to keep continuations aligned
+site** and **Next site** step through the recorded locations. Source starts
+with wrapping off. Enable **Wrap lines** to keep continuations aligned
 with the line's indentation.
+
+Choose the source project folder to attach files as you browse. The viewer
+uses the relative paths returned by the browser. In Chromium's directory
+picker exercised through Playwright, a large checkout with pnpm's
+symbolic links returned a partial file list and omitted ordinary source files.
+A copy without those links returned the full list. If the file count and
+paths in the error suggest an incomplete list, attach the file directly or
+choose a source-only copy with the same project-relative paths.
 
 The browser address carries the current view and theme. A same-origin snapshot
 reopens from the saved URL. For a snapshot on another origin, the viewer fills

@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readAddress } from "../src/address.ts";
+import { BrowserWorker } from "../src/browser-worker.ts";
+import { autoOpenSnapshot, sourceFolderFiles } from "../src/input.ts";
+import { SourceText } from "../src/source-text.ts";
+
+test("opens same-origin bookmarks automatically and leaves other origins to the form", () => {
+  const origin = "https://viewer.example";
+  const base = origin + "/viewer/";
+  assert.equal(autoOpenSnapshot("/snap", base, origin), origin + "/snap/");
+  assert.equal(
+    autoOpenSnapshot("https://elsewhere.example/snap", base, origin),
+    undefined,
+  );
+  assert.equal(
+    autoOpenSnapshot("https://viewer.example:444/snap", base, origin),
+    undefined,
+  );
+  assert.throws(() => autoOpenSnapshot("javascript:alert(1)", base, origin));
+});
+
+test("decodes typed route ancestry and excludes bookmark display labels", () => {
+  const query = new URLSearchParams({
+    theme: "Dracula",
+    snapshot: "/snap/",
+    view: JSON.stringify({
+      section: "Structure",
+      directory: "src",
+      route: { kind: "related-sites", key: "item", incoming: true },
+      owner: { kind: "entity", key: "item" },
+      parent: {
+        route: { kind: "relationships", key: "item", incoming: true },
+        offset: 5,
+      },
+      site: { route: { kind: "sites", id: 2 }, offset: 7, total: 7 },
+      target: { id: "target", label: "forged" },
+      relationship: "forged",
+      focus: { file: "src/lib.rs", line: 5, column: -1 },
+    }),
+  });
+  const address = readAddress(query.toString());
+  assert.equal(address.theme, "Dracula");
+  assert.equal(address.snapshot, "/snap/");
+  assert.equal(address.navigation?.target, "target");
+  assert.equal(
+    (address.navigation as Record<string, unknown>)?.relationship,
+    undefined,
+  );
+  assert.equal(address.navigation?.site, undefined);
+  assert.equal(address.navigation?.focus?.column, undefined);
+  assert.deepEqual(address.navigation?.owner, { kind: "entity", key: "item" });
+  assert.equal(address.navigation?.parent?.offset, 5);
+  assert.equal(readAddress("view=%7B").navigation, undefined);
+});
+
+test("closing the worker rejects pending and later requests with the same reason", async () => {
+  let terminated = 0;
+  let sent = 0;
+  const worker = {
+    postMessage() {
+      sent++;
+    },
+    terminate() {
+      terminated++;
+    },
+  };
+  const connection = new BrowserWorker(worker as Worker, () => {});
+  const pending = connection.send({ kind: "detach" });
+  connection.close("closed");
+  connection.close("another reason");
+  await assert.rejects(pending, { kind: "worker", message: "closed" });
+  await assert.rejects(connection.send({ kind: "detach" }), {
+    kind: "worker",
+    message: "closed",
+  });
+  assert.equal(sent, 1);
+  assert.equal(terminated, 1);
+});
+
+test("source row indexes include empty and trailing lines and restore CRLF after selection", () => {
+  const source = new SourceText("x🦀\r\n\r\nz\n");
+  assert.deepEqual(source.starts, [0, 5, 7, 9]);
+  assert.deepEqual(
+    source.starts.map((_, index) => source.line(index)),
+    ["x🦀", "", "z", ""],
+  );
+  assert.equal(source.lineAt(source.text.length), 3);
+  assert.deepEqual(new SourceText("").starts, [0]);
+  assert.equal(source.copiedSelection(0, 4), "x🦀\r\n");
+  assert.equal(source.copiedSelection(4, 6), "\r\nz");
+  assert.equal(source.copiedSelection(0, 7), source.text);
+});
+
+test("folder inputs preserve nested relative paths without taking the selected root name", () => {
+  const file = (path: string) =>
+    Object.defineProperty(
+      new File(["text"], path.split("/").at(-1)!),
+      "webkitRelativePath",
+      { value: path },
+    );
+  const nested = file("project/src/nested/lib.rs");
+  const top = file("project/lib.rs");
+  assert.deepEqual(
+    [...sourceFolderFiles([nested, top, file("standalone")])],
+    [
+      ["src/nested/lib.rs", nested],
+      ["lib.rs", top],
+    ],
+  );
+});

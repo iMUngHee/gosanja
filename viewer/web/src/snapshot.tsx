@@ -12,7 +12,7 @@ import type {
 import type { Send } from "./app.js";
 import { Brand, Dashboard, Confidence, sections } from "./dashboard.js";
 import type { Section } from "./dashboard.js";
-import { Details, EvidenceNav } from "./details.js";
+import { Details, EvidenceNav, PathLabel } from "./details.js";
 import type { Screen, SitePosition } from "./details.js";
 import { problemFrom } from "./input.js";
 import { ProblemNotice } from "./notice.js";
@@ -78,11 +78,19 @@ export function Snapshot({
     route: initial?.route ?? rootFiles,
     offset: initial?.offset ?? 0,
     focus: initial?.focus,
-    relationship: initial?.relationship,
+    owner: initial?.owner,
+    parent: initial?.parent,
     site: initial?.site,
     previous: [],
   });
   const [view, setView] = useState<View>();
+  const [ownerView, setOwnerView] = useState<{ route: Route; view: View }>();
+  const [fileView, setFileView] = useState<{ path: string; view: View }>();
+  const [attached, setAttached] = useState<CachedSource>();
+  const [folderRevision, setFolderRevision] = useState(0);
+  const [previews, setPreviews] = useState(
+    new Map<string, Map<number, string>>(),
+  );
   const [problem, setProblem] = useState<Problem>();
   const [search, setSearch] = useState(
     initial?.route.kind === "search" ? initial.route.text : "",
@@ -111,11 +119,26 @@ export function Snapshot({
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
   const focusDetail = useRef(false);
+  const owner =
+    screen.owner ??
+    (screen.route.kind === "relationships" ||
+    screen.route.kind === "related-sites"
+      ? { kind: "entity" as const, key: screen.route.key }
+      : undefined);
+  const ownerIdentity = JSON.stringify(owner);
   const sourceFocus =
     screen.focus ??
+    (screen.route.kind === "relationships" &&
+    screen.parent?.route.kind === "entity"
+      ? screen.parent.focus
+      : undefined) ??
     (screen.route.kind === "entity"
       ? view?.rows.find((row) => row.location?.kind === "definition")?.location
-      : undefined);
+      : ownerIdentity === JSON.stringify(ownerView?.route)
+        ? ownerView?.view.rows.find(
+            (row) => row.location?.kind === "definition",
+          )?.location
+        : undefined);
   const openFile =
     sourceFocus?.file ??
     (screen.route.kind === "file" ? screen.route.path : undefined);
@@ -125,6 +148,27 @@ export function Snapshot({
       ? (screen.focus?.file ??
         view?.facts.find((fact) => fact.label === "File")?.value)
       : undefined);
+  const siteList =
+    screen.route.kind === "sites" || screen.route.kind === "related-sites";
+  const parentRoute =
+    screen.parent?.route ??
+    (screen.route.kind === "related-sites"
+      ? {
+          kind: "relationships" as const,
+          key: screen.route.key,
+          incoming: screen.route.incoming,
+        }
+      : owner) ??
+    (screen.route.kind === "files"
+      ? screen.route.directory
+        ? {
+            kind: "files" as const,
+            directory: screen.route.directory.split("/").slice(0, -1).join("/"),
+          }
+        : undefined
+      : screen.route.kind === "entity" && openFile
+        ? { kind: "file" as const, path: openFile }
+        : { kind: "files" as const, directory: directory.path });
 
   useLayoutEffect(() => workspace.current?.focus(), []);
 
@@ -140,12 +184,121 @@ export function Snapshot({
         route: section === "Overview" && !drawer ? rootFiles : screen.route,
         offset: screen.offset,
         focus: screen.focus,
-        relationship: screen.relationship,
+        owner: screen.owner,
+        parent: screen.parent,
         site: screen.site,
         hideTests,
         target,
       });
   }, [section, directory.path, screen, hideTests, target, drawer, onNavigate]);
+
+  useEffect(() => {
+    if (!owner) return;
+    let current = true;
+    void send({
+      kind: "query",
+      query: { route: owner, offset: 0, target, hide_tests: hideTests },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "result")
+          setOwnerView({ route: owner, view: reply.view });
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [ownerIdentity, send, target, hideTests]);
+
+  useEffect(() => {
+    if (!openFile || screen.route.kind !== "entity") return;
+    let current = true;
+    void send({
+      kind: "query",
+      query: {
+        route: { kind: "file", path: openFile },
+        offset: 0,
+        target,
+        hide_tests: hideTests,
+      },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "result")
+          setFileView({ path: openFile, view: reply.view });
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [openFile, screen.route.kind, send, target, hideTests]);
+
+  useEffect(() => {
+    if (
+      !siteList ||
+      !view?.total ||
+      !view.rows.length ||
+      (screen.route.kind !== "related-sites" && screen.route.kind !== "sites")
+    )
+      return;
+    const savedIndex = (screen.site?.offset ?? screen.offset) - screen.offset;
+    const index =
+      savedIndex >= 0 && savedIndex < view.rows.length ? savedIndex : 0;
+    const selected = view.rows[index];
+    if (
+      screen.site?.total === view.total &&
+      screen.site.offset === screen.offset + index &&
+      JSON.stringify(screen.focus) === JSON.stringify(selected.location) &&
+      screen.relationship === selected.detail
+    )
+      return;
+    setScreen({
+      ...screen,
+      focus: selected.location,
+      relationship: selected.detail,
+      site: {
+        route: screen.route,
+        offset: screen.offset + index,
+        total: view.total,
+        unavailable: !selected.location,
+      },
+    });
+  }, [view, screen, siteList]);
+
+  useEffect(() => {
+    setPreviews(new Map());
+    if (!siteList || !view || !sourceFolder.current) return;
+    const folder = sourceFolder.current;
+    const linesByFile = new Map<string, Set<number>>();
+    for (const row of view.rows) {
+      if (!row.location) continue;
+      const { file, line } = row.location;
+      if (file === attached?.path || !folder.has(file)) continue;
+      const lines = linesByFile.get(file);
+      if (lines) lines.add(line);
+      else linesByFile.set(file, new Set([line]));
+    }
+    let current = true;
+    void (async () => {
+      for (const [path, recorded] of linesByFile) {
+        const file = folder.get(path);
+        if (!current || !file) return;
+        const lines = [...recorded];
+        try {
+          const reply = await send({ kind: "source-lines", path, file, lines });
+          if (current && reply.kind === "source-lines") {
+            const values = new Map(
+              lines.map((line, index) => [line, reply.snippets[index]]),
+            );
+            setPreviews((previous) => new Map(previous).set(path, values));
+          }
+        } catch {
+          // The independently verified snippet is optional for this row.
+        }
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [siteList, view, folderRevision, attached, send]);
 
   useEffect(() => {
     if (section !== "Overview" && section !== "Structure") return;
@@ -164,7 +317,7 @@ export function Snapshot({
             ? { kind: "overview" }
             : { kind: "files", directory: directory.path },
         offset: directory.offset,
-        target: target?.id,
+        target,
         hide_tests: hideTests,
       },
     })
@@ -191,7 +344,7 @@ export function Snapshot({
         route: screen.route,
         offset: screen.offset,
         hide_tests: hideTests,
-        target: target?.id,
+        target,
       },
     })
       .then((reply) => {
@@ -335,11 +488,30 @@ export function Snapshot({
       focus: location,
       site,
       relationship,
+      owner:
+        route.kind === "relationships" ||
+        route.kind === "related-sites" ||
+        route.kind === "sites"
+          ? screen.route.kind === "entity" || screen.route.kind === "external"
+            ? screen.route
+            : owner
+          : undefined,
+      parent:
+        site && siteList
+          ? screen.parent
+          : { route: screen.route, offset: screen.offset, focus: screen.focus },
     });
   }
 
   function show(next: Screen) {
     resetSite();
+    if (
+      next.owner &&
+      view &&
+      JSON.stringify(next.owner) === JSON.stringify(screen.route)
+    ) {
+      setOwnerView({ route: next.owner, view });
+    }
     if (next.route !== screen.route || next.offset !== screen.offset)
       setView(undefined);
     setScreen(next);
@@ -362,21 +534,26 @@ export function Snapshot({
   }
 
   function back() {
+    if (!parentRoute) return;
     const entry = trail.current.pop();
-    if (!entry) return;
-    restore.current = entry.focusId;
-    resetSite();
-    if (
-      entry.screen.route !== screen.route ||
-      entry.screen.offset !== screen.offset
-    )
-      setView(undefined);
-    setDirectory(entry.directory);
-    setSection(entry.section);
-    setDrawer(entry.drawer);
-    setPane(entry.pane);
-    setScreen(entry.screen);
-    focusDetail.current = true;
+    restore.current = entry?.focusId;
+    const parent = screen.parent;
+    show({
+      route: parentRoute,
+      offset: parent?.offset ?? 0,
+      focus: parent?.focus,
+      owner:
+        parentRoute.kind === "relationships" ||
+        parentRoute.kind === "related-sites"
+          ? owner
+          : undefined,
+      parent: entry?.screen.parent,
+      previous: [],
+    });
+    if (parentRoute.kind === "files") {
+      setDirectory({ path: parentRoute.directory, offset: 0, previous: [] });
+      setPane("Summary");
+    }
   }
 
   function folder(path: string) {
@@ -387,7 +564,7 @@ export function Snapshot({
 
   function showRow(row: Row) {
     if (row.target) {
-      setTarget({ id: row.target, label: row.label });
+      setTarget(row.target);
       setDirectory(projectRoot);
       go(rootFiles);
       setPane("Summary");
@@ -446,7 +623,7 @@ export function Snapshot({
         query: {
           route: site.route,
           offset,
-          target: target?.id,
+          target,
           hide_tests: hideTests,
         },
       });
@@ -457,6 +634,7 @@ export function Snapshot({
       const visibleInList =
         withinPage >= 0 && withinPage < (view?.rows.length ?? 0);
       const next: Screen = {
+        ...screen,
         route: site.route,
         focus,
         offset: visibleInList ? screen.offset : offset,
@@ -523,7 +701,10 @@ export function Snapshot({
       problem={problem}
       heading={heading}
       overview={overview}
-      canGoBack={trail.current.length > 0 && !openFile}
+      canGoBack={!!parentRoute && !openFile}
+      source={attached}
+      previews={previews}
+      definitions={fileView?.path === openFile ? fileView?.view : undefined}
       sourceOpen={!!openFile}
       sitePending={sitePending}
       siteProblem={siteProblem}
@@ -695,7 +876,11 @@ export function Snapshot({
                 </form>
                 {target && (
                   <div class="target-filter">
-                    <span>Target: {target.label}</span>
+                    <span>
+                      {tree?.target_label
+                        ? messages.selectedTarget(tree.target_label)
+                        : messages.targetFilter}
+                    </span>
                     <button
                       class="quiet"
                       onClick={() => {
@@ -749,7 +934,9 @@ export function Snapshot({
                         <AtlasIcon
                           name={row.route?.kind === "files" ? "folder" : "file"}
                         />{" "}
-                        {row.label.split("/").at(-1)}
+                        <PathLabel
+                          path={row.label.split("/").at(-1) ?? row.label}
+                        />
                       </button>
                     </li>
                   ))}
@@ -761,7 +948,7 @@ export function Snapshot({
                   aria-label={messages.sourceEvidence}
                 >
                   <div class="source-panel-controls">
-                    {trail.current.length > 0 && (
+                    {parentRoute && (
                       <button class="quiet source-back" onClick={back}>
                         <AtlasIcon name="back" /> {messages.back}
                       </button>
@@ -782,6 +969,11 @@ export function Snapshot({
                     cachedSource={cachedSource}
                     sourceFolder={sourceFolder}
                     wrapSource={wrapSource}
+                    hideTests={hideTests}
+                    onAttachment={setAttached}
+                    onFolder={() =>
+                      setFolderRevision((previous) => previous + 1)
+                    }
                   />
                 </section>
               ) : (
@@ -817,7 +1009,7 @@ export function Snapshot({
                                   class="text-button"
                                   onClick={() => showRow(row)}
                                 >
-                                  {row.label}
+                                  <PathLabel path={row.label} />
                                 </button>
                                 {row.detail && (
                                   <span class="row-detail">{row.detail}</span>

@@ -1,9 +1,11 @@
 use gosanja_schema::position::Range;
-use gosanja_viewer_model::{Column, SnapshotModel, SourceView, VerifiedSource};
+use gosanja_viewer_model::{
+    Column, SnapshotModel, SourceLayer, SourceView, VerifiedSource, diff::TestView,
+};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{CoverageInfo, Location, Problem, Route, Row};
+use crate::dto::{CoverageInfo, Location, LocationKind, Problem, Route, Row};
 
 #[derive(Debug)]
 pub(crate) struct Attachment(pub VerifiedSource);
@@ -39,7 +41,78 @@ pub struct VisualAnchor {
     pub end: Option<[u32; 2]>,
 }
 
+#[derive(Debug, Serialize, Tsify)]
+pub struct SourceMarkers {
+    pub rows: Vec<Row>,
+}
+
 impl Attachment {
+    pub fn markers(
+        &self,
+        model: &SnapshotModel,
+        hide_tests: bool,
+    ) -> Result<SourceMarkers, Problem> {
+        let source = model
+            .verified_source(&self.0)
+            .map_err(|error| Problem::new("source", error.to_string()))?;
+        let path = source.path();
+        let visibility = model.test_visibility(if hide_tests {
+            TestView::HideTests
+        } else {
+            TestView::Include
+        });
+        let mut rows = Vec::new();
+        for span in source.spans() {
+            let line = span.recorded.start().0;
+            if span.anchor.is_err() || !visibility.includes_position(path, Some(line)) {
+                continue;
+            }
+            let (mut row, kind) = match span.layer {
+                SourceLayer::DefinitionName { entity }
+                    if visibility.includes_entity(&entity.key) =>
+                {
+                    (
+                        Row::link(
+                            &entity.name,
+                            Route::Entity {
+                                key: entity.key.clone(),
+                            },
+                        ),
+                        LocationKind::Definition,
+                    )
+                }
+                SourceLayer::Relation { id, .. } if visibility.includes_relation(id) => {
+                    (Row::new("Reference"), LocationKind::Reference)
+                }
+                SourceLayer::Gap(gap) if visibility.includes_gap(gap) => {
+                    (Row::new("Gap"), LocationKind::Gap)
+                }
+                _ => continue,
+            };
+            row.location = Some(Location::range(path, span.recorded).with_kind(kind));
+            rows.push(row);
+        }
+        for observation in source.call_observations() {
+            let site = observation.evidence;
+            let Some(line) = site.line else { continue };
+            if observation.anchor.is_ok()
+                && visibility.includes_relation(observation.relation)
+                && visibility.includes_position(path, Some(line))
+            {
+                let mut row = Row::new("Reference");
+                row.location = Some(Location {
+                    file: path.into(),
+                    line,
+                    column: site.col,
+                    end: site.end,
+                    kind: Some(LocationKind::Reference),
+                });
+                rows.push(row);
+            }
+        }
+        Ok(SourceMarkers { rows })
+    }
+
     pub fn evidence(
         &self,
         model: &SnapshotModel,
@@ -122,7 +195,7 @@ fn resolve_anchor(source: &SourceView<'_>, focus: &Location) -> Result<VisualAnc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::{LocationKind, Request};
+    use crate::dto::Request;
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
     #[test]

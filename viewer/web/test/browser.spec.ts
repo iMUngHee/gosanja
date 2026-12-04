@@ -120,6 +120,7 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
   });
   await page.goto("/viewer/?snapshot=" + encodeURIComponent(remote));
   await expect(page.getByLabel("Snapshot base URL")).toHaveValue(remote);
+  await expect(page.getByRole("status")).toContainText("different site");
   await expect(page.getByRole("button", { name: "Open URL" })).toBeEnabled();
   expect(requests).toEqual([]);
   await page.getByRole("button", { name: "Open URL" }).click();
@@ -246,6 +247,13 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await expect
     .poll(() => codeViewport.evaluate((viewport) => viewport.clientHeight))
     .toBeGreaterThan(110);
+  const findHeight = await page
+    .getByLabel("Find in source")
+    .evaluate((field) => field.getBoundingClientRect().height);
+  const nextHeight = await page
+    .getByRole("button", { name: "Next match" })
+    .evaluate((button) => button.getBoundingClientRect().height);
+  expect(Math.abs(findHeight - nextHeight)).toBeLessThanOrEqual(1);
   if (capture)
     await page.screenshot({
       path: resolve(capture, "source-short.png"),
@@ -605,16 +613,15 @@ test("shortcut search, file tree and reference sequence share the selected locat
   await expect(match).toContainText("src/lib.rs");
   await match.getByRole("button", { name: "crate", exact: true }).click();
   await page.getByRole("button", { name: "Outgoing relationships" }).click();
+  const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
+  await expect(sourceEvidence).toContainText("src/lib.rs");
+  await expect(sourceEvidence).toContainText("Choose the project folder");
   await results
     .getByRole("button", {
       name: "crate → views",
       exact: true,
     })
     .click();
-  const first = results
-    .getByRole("button", { name: "Recorded range", exact: true })
-    .first();
-  await first.click();
   const controls = page.getByRole("navigation", {
     name: "Relationship evidence",
   });
@@ -627,6 +634,9 @@ test("shortcut search, file tree and reference sequence share the selected locat
     .getByLabel("Attach source file", { exact: true })
     .setInputFiles(resolve(fixtures, "rust-basic", "src/lib.rs"));
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
+  await expect(results.locator(".site-preview").first()).toContainText(
+    "mod views",
+  );
   const source = page.locator("section.source");
   const revision = await source.getAttribute("data-source-revision");
   if (!revision) throw new Error("Verified source has no attachment revision");
@@ -645,6 +655,7 @@ test("shortcut search, file tree and reference sequence share the selected locat
   await page.getByRole("button", { name: "Next match" }).click();
   await page.getByRole("button", { name: "Select and copy source" }).click();
   const nextSite = controls.getByRole("button", { name: "Next site" });
+  const initialHistory = await page.evaluate(() => history.length);
   await nextSite.click();
   await expect(controls).toContainText(/2 \/ [3-9][0-9]*/);
   await expect(nextSite).toBeFocused();
@@ -698,14 +709,43 @@ test("shortcut search, file tree and reference sequence share the selected locat
   await expect(controls).toContainText("3 / 3");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
-    results.getByRole("button", { name: "Recorded range", exact: true }).nth(2),
+    page.getByRole("heading", { name: "Outgoing relationships" }),
+  ).toBeVisible();
+  await expect(
+    results.getByRole("button", { name: "crate → views", exact: true }),
   ).toBeFocused();
-  await expect(page.getByText("SHA-256 verified")).toHaveCount(0);
+  await expect(sourceEvidence).toContainText("src/lib.rs");
+  expect(await page.evaluate(() => history.length)).toBe(initialHistory + 1);
+  await page.reload();
+  await expect(
+    sourceEvidence.getByRole("button", { name: "Back", exact: true }),
+  ).toBeVisible();
   await tree.getByRole("button", { name: "views.rs", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "src/views.rs", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("SHA-256 verified")).toHaveCount(0);
+});
+
+test("opening the first snapshot creates a browser entry and restores the chooser on Back", async ({
+  page,
+}) => {
+  await page.goto("/viewer/");
+  await openUrl(page, "/snap/rust-basic/");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.getByRole("button", { name: "Open another" }).click();
+  await page
+    .getByLabel("Choose snapshot folder")
+    .setInputFiles(resolve(fixtures, "rust-basic", "expected"));
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 });
 
 test("directory input and URL bookmarks survive reload and switch in memory", async ({
@@ -725,6 +765,11 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await find.fill("render");
   await find.press("Enter");
   await page.getByRole("button", { name: "render", exact: true }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Definitions in file" })
+      .getByRole("button", { name: "render", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
   await page.getByRole("button", { name: "Definition body" }).click();
   const sourceFolder = page.getByLabel("Choose source folder", { exact: true });
   const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
@@ -740,8 +785,15 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
   await expect(sourceFolder).toHaveAttribute("webkitdirectory", "");
+  await sourceFolder.setInputFiles(resolve(fixtures, "rust-basic", "src"));
+  await expect(sourceEvidence.getByRole("alert")).toContainText(
+    /The browser supplied .* It did not supply src\/views\.rs/,
+  );
   await sourceFolder.setInputFiles(resolve(fixtures, "rust-basic"));
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await expect(
+    sourceEvidence.locator(".line-markers button").first(),
+  ).toBeVisible();
   const tree = page.getByRole("list", { name: "Directory children" });
   await tree.getByRole("button", { name: "lib.rs", exact: true }).click();
   await expect(page.getByText("SHA-256 verified")).toBeVisible();

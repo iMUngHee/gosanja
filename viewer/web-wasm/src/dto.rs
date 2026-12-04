@@ -169,6 +169,8 @@ pub struct View {
     pub total: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
 }
 
 impl View {
@@ -184,6 +186,7 @@ impl View {
             next: None,
             total: None,
             excluded: None,
+            target_label: None,
         }
     }
 
@@ -208,6 +211,8 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<Route>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
@@ -224,6 +229,7 @@ impl Row {
             offset: None,
             count: None,
             detail: None,
+            container: None,
             route: None,
             location: None,
             target: None,

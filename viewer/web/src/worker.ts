@@ -1,6 +1,7 @@
 import init, { admission, Session } from "../bindings/gosanja_web.js";
 import type {
   Problem,
+  Row,
   Request,
   SourceRequest,
   SourceEvidence,
@@ -19,6 +20,8 @@ export type Command = { id: number } & (
   | { kind: "query"; query: Request }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
   | { kind: "source"; source: SourceRequest }
+  | { kind: "markers"; hideTests: boolean }
+  | { kind: "source-lines"; path: string; file: File; lines: number[] }
   | { kind: "syntax"; revision: number; start: number; lines: number }
   | { kind: "detach" }
 );
@@ -39,6 +42,8 @@ export type Reply = { id: number } & (
       attachment?: { revision: number; text: string };
     }
   | { kind: "syntax"; tokens: Tokens }
+  | { kind: "markers"; rows: Row[] }
+  | { kind: "source-lines"; snippets: string[] }
   | { kind: "detached" }
   | { kind: "error"; problem: Problem }
 );
@@ -140,6 +145,24 @@ async function dispatch(command: Command) {
           evidence: session.source_evidence(command.source),
         });
         break;
+      case "markers":
+        send({
+          kind: "markers",
+          rows: session.source_markers(command.hideTests).rows,
+        });
+        break;
+      case "source-lines": {
+        const { path, file, lines } = command;
+        const maximum = admission().source_bytes;
+        if (file.size > maximum)
+          throw beyondLimit(path, "source bytes", maximum, file.size);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        send({
+          kind: "source-lines",
+          snippets: session.source_lines(path, bytes, Uint32Array.from(lines)),
+        });
+        break;
+      }
       case "syntax":
         if (syntax?.revision !== command.revision) {
           send({ kind: "syntax", tokens: [] });

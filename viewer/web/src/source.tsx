@@ -11,7 +11,7 @@ import type {
 import type { Send } from "./app.js";
 import { Coverage, PathLabel, positionLabel } from "./details.js";
 import { AtlasIcon } from "./icons.js";
-import { directoryPicker, problemFrom } from "./input.js";
+import { directoryPicker, problemFrom, sourceFolderFiles } from "./input.js";
 import { ProblemNotice } from "./notice.js";
 import { SourceCode } from "./source-code.js";
 import { SourceText } from "./source-text.js";
@@ -22,10 +22,13 @@ type Props = {
   path: string;
   focus?: Location;
   send: Send;
-  onEntity: (route: Route) => void;
+  onEntity: (route: Route, focus?: Location) => void;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   wrapSource: RefObject<boolean>;
+  hideTests: boolean;
+  onAttachment: (source?: CachedSource) => void;
+  onFolder: () => void;
 };
 
 export function SourcePane({
@@ -36,6 +39,9 @@ export function SourcePane({
   cachedSource,
   sourceFolder,
   wrapSource,
+  hideTests,
+  onAttachment,
+  onFolder,
 }: Props) {
   const [observation, setObservation] = useState<{
     focus?: Location;
@@ -56,11 +62,30 @@ export function SourcePane({
   const [selection, setSelection] = useState<[number, number]>();
   const [copyMessage, setCopyMessage] = useState<string>();
   const [jump, setJump] = useState<{ line: number }>();
+  const [markers, setMarkers] = useState<SourceEvidence["matches"]>([]);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const text = attachment?.text;
   const evidence =
     observation?.focus === focus ? observation?.evidence : undefined;
+
+  useEffect(() => {
+    onAttachment(attachment);
+  }, [attachment, onAttachment]);
+
+  useEffect(() => {
+    setMarkers([]);
+    if (!attachment) return;
+    let current = true;
+    void send({ kind: "markers", hideTests })
+      .then((reply) => {
+        if (current && reply.kind === "markers") setMarkers(reply.rows);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [attachment, hideTests, send]);
 
   useEffect(() => {
     if (attachment && !evidence) {
@@ -143,6 +168,7 @@ export function SourcePane({
     generation.current++;
     if (cachedSource.current?.path === path) cachedSource.current = undefined;
     sourceFolder.current = undefined;
+    onFolder();
     clearSource();
     setProblem(undefined);
     setBusy(false);
@@ -257,21 +283,21 @@ export function SourcePane({
             aria-label={messages.chooseSourceFolder}
             disabled={busy}
             onChange={(event) => {
-              const files = new Map(
-                Array.from(event.currentTarget.files ?? [], (file) => {
-                  const relative = file.webkitRelativePath;
-                  return [relative.slice(relative.indexOf("/") + 1), file];
-                }),
-              );
+              const files = sourceFolderFiles(event.currentTarget.files ?? []);
               event.currentTarget.value = "";
               if (!files.size) return;
               sourceFolder.current = files;
+              onFolder();
               const file = files.get(path);
               if (file) void read({ focus, inspect: undefined }, file);
               else
                 setProblem({
                   kind: "source",
-                  message: messages.sourceMissingFromFolder,
+                  message: messages.sourceMissingFromFolder(
+                    files.size,
+                    path,
+                    files.keys().next().value,
+                  ),
                   file: path,
                 });
             }}
@@ -318,6 +344,9 @@ export function SourcePane({
       </div>
       {busy && <p role="status">{messages.checkingSource}</p>}
       {problem && <ProblemNotice problem={problem} />}
+      {!attachment && !busy && (
+        <p class="muted">{messages.sourceFolderPrompt}</p>
+      )}
       {attachment && text && (
         <>
           {evidence?.anchor_error && (
@@ -399,6 +428,8 @@ export function SourcePane({
               match={hit === undefined ? undefined : [hit, query.length]}
               jump={jump}
               wrap={wrap}
+              markers={markers}
+              onEntity={onEntity}
             />
           )}
           <details class="source-metadata">

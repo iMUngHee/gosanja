@@ -12,6 +12,8 @@ import type {
 import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
 import type { RefObject } from "preact";
+import type { Navigation } from "./address.js";
+import type { CachedSource } from "./source.js";
 
 export type Screen = {
   route: Route;
@@ -19,6 +21,8 @@ export type Screen = {
   previous: number[];
   focus?: Location;
   relationship?: string;
+  owner?: Navigation["owner"];
+  parent?: Navigation["parent"];
   site?: SitePosition;
 };
 
@@ -31,6 +35,9 @@ export type SitePosition = {
 
 export function Details({
   screen,
+  source,
+  previews,
+  definitions,
   view,
   problem,
   heading,
@@ -48,6 +55,9 @@ export function Details({
   close,
 }: {
   screen: Screen;
+  source?: CachedSource;
+  previews: ReadonlyMap<string, ReadonlyMap<number, string>>;
+  definitions?: View;
   view?: View;
   problem?: Problem;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -66,6 +76,37 @@ export function Details({
 }) {
   const directory =
     screen.route.kind === "files" ? screen.route.directory : undefined;
+  const sites =
+    screen.route.kind === "sites" || screen.route.kind === "related-sites";
+  const selectedDefinition =
+    screen.route.kind === "entity"
+      ? screen.route.key
+      : screen.owner?.kind === "entity"
+        ? screen.owner.key
+        : undefined;
+  const fileDefinitions = screen.route.kind === "file" ? view : definitions;
+  const selectedLocation = view?.rows.find(
+    (row) => row.location?.kind === "definition",
+  )?.location;
+  const definitionRows =
+    fileDefinitions &&
+    screen.route.kind === "entity" &&
+    view &&
+    selectedLocation &&
+    !fileDefinitions.rows.some(
+      (row) =>
+        row.route?.kind === "entity" && row.route.key === selectedDefinition,
+    )
+      ? [
+          ...fileDefinitions.rows,
+          {
+            label: view.title,
+            route: screen.route,
+            location: selectedLocation,
+            provenance: [],
+          },
+        ].sort((a, b) => (a.location?.line ?? 0) - (b.location?.line ?? 0))
+      : fileDefinitions?.rows;
   const currentSite = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     currentSite.current?.scrollIntoView({
@@ -114,7 +155,13 @@ export function Details({
             tabIndex={-1}
             ref={heading}
           >
-            {directory === "" ? messages.projectFiles : view.title}
+            {directory === "" ? (
+              messages.projectFiles
+            ) : screen.route.kind === "file" || directory !== undefined ? (
+              <PathLabel path={view.title} />
+            ) : (
+              view.title
+            )}
           </h2>
           {!sourceOpen && (
             <EvidenceNav
@@ -162,78 +209,131 @@ export function Details({
               ))}
             </nav>
           )}
-          {screen.route.kind === "file" && (
-            <h3 class="section-title">{messages.definitionsInFile}</h3>
-          )}
-          {directory === undefined && view.rows.length > 0 && (
-            <ul class="rows" aria-label={messages.recordedResults}>
-              {view.rows.map((row, index) => (
-                <li
-                  key={index}
-                  ref={
-                    screen.site?.offset === screen.offset + index
-                      ? currentSite
-                      : undefined
-                  }
-                  aria-current={
-                    screen.site?.offset === screen.offset + index
-                      ? "location"
-                      : undefined
-                  }
-                >
-                  <div>
-                    {row.route || row.location || row.target ? (
-                      <button
-                        id={"row-" + index}
-                        class="text-button"
-                        onClick={() => rowAction(row)}
-                      >
-                        {row.label}
-                      </button>
-                    ) : (
-                      <strong>{row.label}</strong>
-                    )}
-                    {row.badge && <span class="kind-badge">{row.badge}</span>}
-                    {row.detail && row.detail !== row.location?.file && (
-                      <span class="row-detail">{row.detail}</span>
-                    )}
-                    {!!row.provenance.length && (
-                      <details class="row-provenance">
-                        <summary>{messages.evidenceSources}</summary>
-                        <ul>
-                          {row.provenance.map((source) => (
-                            <li key={source}>
-                              <code>{source}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
-                  {row.location &&
-                    (row.route ? (
-                      <button
-                        id={"location-" + index}
-                        class="quiet"
-                        onClick={() => {
-                          if (row.location)
-                            go(
-                              { kind: "file", path: row.location.file },
-                              row.location,
-                            );
-                        }}
-                      >
-                        <PathLabel path={positionLabel(row.location)} />
-                      </button>
-                    ) : (
-                      <span class="location">
-                        <PathLabel path={positionLabel(row.location)} />
+          {definitionRows && (
+            <section aria-label={messages.definitionsInFile}>
+              <h3 class="section-title">{messages.definitionsInFile}</h3>
+              <ul class="rows file-definitions">
+                {definitionRows.map((row, index) => (
+                  <li key={index}>
+                    <button
+                      class="text-button"
+                      aria-current={
+                        row.route?.kind === "entity" &&
+                        row.route.key === selectedDefinition
+                          ? "location"
+                          : undefined
+                      }
+                      onClick={() => rowAction(row)}
+                    >
+                      {row.label}
+                    </button>
+                    {row.location && (
+                      <span class="muted">
+                        {messages.lineNumber(row.location.line + 1)}
                       </span>
-                    ))}
-                </li>
-              ))}
-            </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
+          {directory === undefined &&
+            screen.route.kind !== "file" &&
+            view.rows.length > 0 && (
+              <ul class="rows" aria-label={messages.recordedResults}>
+                {view.rows.map((row, index) => {
+                  const snippet =
+                    sites && row.location
+                      ? source?.path === row.location.file
+                        ? source.text.line(row.location.line)
+                        : previews
+                            .get(row.location.file)
+                            ?.get(row.location.line)
+                      : undefined;
+                  return (
+                    <li
+                      key={index}
+                      ref={
+                        screen.site?.offset === screen.offset + index
+                          ? currentSite
+                          : undefined
+                      }
+                      aria-current={
+                        screen.site?.offset === screen.offset + index
+                          ? "location"
+                          : undefined
+                      }
+                    >
+                      <div>
+                        {row.route || row.location || row.target ? (
+                          <button
+                            id={"row-" + index}
+                            class="text-button"
+                            onClick={() => rowAction(row)}
+                          >
+                            {sites && row.location ? (
+                              (row.container ?? fileLine(row.location))
+                            ) : row.label.includes("/") ? (
+                              <PathLabel path={row.label} />
+                            ) : (
+                              row.label
+                            )}
+                          </button>
+                        ) : (
+                          <strong>{row.label}</strong>
+                        )}
+                        {row.badge && (
+                          <span class="kind-badge">
+                            {row.badge.replace(
+                              /\bref\b/g,
+                              messages.referenceKind,
+                            )}
+                          </span>
+                        )}
+                        {row.detail && row.detail !== row.location?.file && (
+                          <span class="row-detail">{row.detail}</span>
+                        )}
+                        {snippet !== undefined && (
+                          <code class="site-preview">{snippet}</code>
+                        )}
+                        {!!row.provenance.length && (
+                          <details class="row-provenance">
+                            <summary>{messages.evidenceSources}</summary>
+                            <ul>
+                              {row.provenance.map((source) => (
+                                <li key={source}>
+                                  <code>{source}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
+                      {row.location &&
+                        (row.route ? (
+                          <button
+                            id={"location-" + index}
+                            class="quiet"
+                            onClick={() => {
+                              if (row.location)
+                                go(
+                                  { kind: "file", path: row.location.file },
+                                  row.location,
+                                );
+                            }}
+                          >
+                            <PathLabel path={positionLabel(row.location)} />
+                          </button>
+                        ) : (
+                          <span class="location">
+                            <PathLabel path={positionLabel(row.location)} />
+                          </span>
+                        ))}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           {directory === undefined && view.total === 0 && (
             <p class="empty">
               {(view.excluded ?? 0) > 0
@@ -338,13 +438,13 @@ export function ScopeList({ overview }: { overview: View }) {
 }
 export function positionLabel(location: Location) {
   return (
-    location.file +
-    ":" +
-    formatNumber(location.line + 1) +
-    (location.column === undefined
-      ? ""
-      : ":" + formatNumber(location.column + 1))
+    fileLine(location) +
+    (location.column === undefined ? "" : ":" + (location.column + 1))
   );
+}
+
+function fileLine(location: Location) {
+  return location.file + ":" + (location.line + 1);
 }
 
 export function PathLabel({ path }: { path: string }) {
@@ -357,7 +457,7 @@ export function PathLabel({ path }: { path: string }) {
             {part}
             {index + 1 < parts.length ? "/" : ""}
           </span>
-          <wbr />
+          {index + 1 < parts.length && <wbr />}
         </Fragment>
       ))}
     </span>
@@ -372,7 +472,12 @@ function Facts({ view }: { view: View }) {
       {facts.map((item) => (
         <div key={item.label}>
           <dt>{item.label}</dt>
-          <dd>{item.value}</dd>
+          <dd>
+            {/^(Recorded |Hidden |Sites$)/.test(item.label) &&
+            /^\d+$/.test(item.value)
+              ? formatNumber(Number(item.value))
+              : item.value}
+          </dd>
         </div>
       ))}
     </dl>

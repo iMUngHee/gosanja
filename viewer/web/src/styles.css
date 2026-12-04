@@ -548,10 +548,16 @@ progress {
   align-items: end;
   gap: 8px;
 }
-.source-find input {
+.source-find input[type="search"],
+.source-find .quiet {
+  block-size: 30px;
+}
+.source-find input[type="search"] {
   flex: 1 1 120px;
   min-width: 0;
   max-width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
 }
 .source-toolbar {
   gap: 5px;
@@ -566,6 +572,26 @@ progress {
 }
 .source-path > span {
   white-space: nowrap;
+  hyphens: none;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.site-preview {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.detail-panel.panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+.rows .location {
+  min-width: 0;
+  max-width: 100%;
+}
+.file-definitions [aria-current] {
+  border-inline-start: 2px solid var(--indigo);
+  padding-inline-start: 5px;
 }
 .file-summary {
   padding: 8px 10px;
@@ -630,6 +656,25 @@ progress {
   color: var(--muted);
   border-right: 1px solid var(--line);
   user-select: none;
+}
+.line-markers {
+  min-width: 38px;
+  padding-inline: 4px;
+  display: flex;
+  gap: 2px;
+  align-items: start;
+  color: var(--muted);
+}
+.line-markers .atlas-icon {
+  width: 10px;
+  height: 10px;
+}
+.line-markers button {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  color: var(--indigo);
 }
 .source-code mark {
   color: inherit;
@@ -893,6 +938,49 @@ mark.point {
     background: var(--pale);
   }
 }
+@media (max-height: 540px) and (max-width: 1000px) {
+  .source-panel.panel {
+    padding: 7px;
+    gap: 4px;
+  }
+  .source-panel .source {
+    gap: 4px;
+  }
+  .source-panel .source > :not(.source-code, .source-copy),
+  .source-panel-controls {
+    flex-shrink: 0;
+  }
+  .source-heading,
+  .source-panel-controls {
+    row-gap: 3px;
+  }
+  .source-heading h2 {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .source-panel-controls .row-detail {
+    margin: 0;
+  }
+  .source-code,
+  .source-copy {
+    min-height: 110px;
+  }
+  .source-panel-controls .quiet,
+  .source-toolbar .quiet,
+  .source-toolbar .file-button,
+  .source-find .quiet,
+  .source-find input[type="search"] {
+    min-height: 25px;
+    padding-block: 2px;
+  }
+  .source-find .quiet,
+  .source-find input[type="search"] {
+    block-size: 25px;
+  }
+}
 @media (max-width: 680px) {
   .application {
     grid-template-columns: 96px minmax(0, 1fr);
@@ -962,6 +1050,12 @@ mark.point {
 }
 @media (forced-colors: active) {
   .nav-link[aria-current] {
+    border-color: Highlight;
+  }
+  .nav-link[aria-disabled="true"] {
+    color: GrayText;
+  }
+  .file-definitions [aria-current] {
     border-color: Highlight;
   }
   .source-code mark {

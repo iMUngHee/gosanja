@@ -66,7 +66,37 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
             }),
         route => listings(model, route, &visibility, page),
     };
-    result.map_err(|error| Problem::new("query", error.to_string()))
+    let mut result = result.map_err(|error| Problem::new("query", error.to_string()))?;
+    if matches!(
+        request.route,
+        Route::Sites { .. } | Route::RelatedSites { .. }
+    ) {
+        for row in &mut result.rows {
+            if let Some(location) = &row.location {
+                let point = Range::new(
+                    location.line,
+                    location.column.unwrap_or(0),
+                    location.line,
+                    location.column.unwrap_or(0),
+                );
+                row.container = model
+                    .definitions_in_file(&location.file)
+                    .filter_map(|entity| {
+                        let body = entity.def.as_ref()?.body?;
+                        body.contains(point).then_some((body, &entity.name))
+                    })
+                    .max_by_key(|(body, _)| {
+                        (
+                            body.0[0],
+                            body.0[1],
+                            std::cmp::Reverse((body.0[2], body.0[3])),
+                        )
+                    })
+                    .map(|(_, name)| name.clone());
+            }
+        }
+    }
+    Ok(result)
 }
 
 fn navigation(
@@ -178,6 +208,20 @@ fn directory_view(
             all.gaps.saturating_sub(counts.gaps).to_string(),
         );
     }
+    if let Some(key) = selection.target {
+        let mut offset = 0;
+        loop {
+            let targets = model.targets(PageRequest { offset, limit: 200 })?;
+            if let Some(target) = targets.items.iter().find(|target| target.key == key) {
+                view.target_label = Some(target.name.clone());
+                break;
+            }
+            let Some(next) = targets.next_offset else {
+                break;
+            };
+            offset = next;
+        }
+    }
     if directory.is_empty() {
         view.links
             .push(Row::link("List all indexed files", Route::FlatFiles));
@@ -246,7 +290,7 @@ fn listings(
                 page,
             )?;
             let baseline = visibility.hides_tests().then_some(result.total + excluded);
-            project("Gaps", result, gap_row, baseline)
+            project("Gaps", result, |gap| gap_row(model, gap), baseline)
         }
         Route::Relationships { key, incoming } => {
             crate::relation_view::related(model, key, *incoming, visibility, page, false)?
@@ -537,9 +581,13 @@ fn file(
     }
     view.fact("Recorded definitions", counts.definitions.to_string());
     view.fact("Recorded gaps", counts.gaps.to_string());
-    view.rows = model
+    let mut definitions: Vec<_> = model
         .definitions_in_file(path)
         .filter(|row| visibility.includes_entity(&row.key))
+        .collect();
+    definitions.sort_by_key(|row| row.def.as_ref().map(|def| def.name));
+    view.rows = definitions
+        .into_iter()
         .skip(page.offset)
         .take(page.limit)
         .map(entity_row)
@@ -689,13 +737,119 @@ pub(crate) fn site_row(site: RelationSite<'_>) -> Row {
     }
 }
 
-fn gap_row(gap: &GapRow) -> Row {
+fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     let mut row = Row::new(word(gap.gap)).with_provenance(&gap.src);
-    if let Some(file) = &gap.file {
+    let entities: Vec<_> = gap
+        .keys
+        .iter()
+        .flatten()
+        .filter_map(|key| model.entity(key).detail.map(|detail| detail.row))
+        .collect();
+    if !entities.is_empty() {
+        row.detail = Some(
+            entities
+                .iter()
+                .map(|entity| entity.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    let definition = entities
+        .iter()
+        .filter_map(|entity| entity.def.as_ref())
+        .find(|def| gap.file.as_ref().is_none_or(|file| *file == def.file));
+    if let Some(file) = gap
+        .file
+        .as_ref()
+        .or_else(|| gap.anchor.as_ref().map(|anchor| &anchor.file))
+        .or_else(|| definition.map(|def| &def.file))
+    {
         row.route = Some(Route::File { path: file.clone() });
-        if let Some(range) = gap.range {
-            row.location = Some(Location::range(file, range).with_kind(LocationKind::Gap));
-        }
+        row.location = if let Some(range) = gap.range {
+            Some(Location::range(file, range).with_kind(LocationKind::Gap))
+        } else if let Some(anchor) = gap.anchor.as_ref().filter(|anchor| anchor.file == *file) {
+            Some(Location {
+                file: file.clone(),
+                line: anchor.line,
+                column: anchor.col,
+                end: None,
+                kind: Some(LocationKind::Gap),
+            })
+        } else {
+            definition.map(|def| Location::range(file, def.name).with_kind(LocationKind::Gap))
+        };
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
+
+    #[test]
+    fn visible_directory_counts_agree_with_files_and_gaps_queries() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/go-flow/expected");
+        let read = |name| std::fs::read(fixture.join(name)).unwrap();
+        let mut builder =
+            SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+        for table in Table::ALL {
+            builder.read_table(table, &read(table.file_name())).unwrap();
+        }
+        let model = builder.finish().unwrap();
+        let query = |route, hide_tests| {
+            view(
+                &model,
+                &Request {
+                    route,
+                    offset: 0,
+                    target: None,
+                    hide_tests,
+                },
+            )
+            .unwrap()
+        };
+        let directory = |hide_tests| {
+            query(
+                Route::Files {
+                    directory: String::new(),
+                },
+                hide_tests,
+            )
+        };
+        let all = directory(false);
+        let visible = directory(true);
+        let count = |view: &View, label| {
+            view.facts
+                .iter()
+                .find(|fact| fact.label == label)
+                .unwrap()
+                .value
+                .parse::<usize>()
+                .unwrap()
+        };
+        let gaps = query(
+            Route::Gaps {
+                file: None,
+                entity: None,
+            },
+            true,
+        );
+        let files = query(Route::FlatFiles, true);
+        assert_eq!(count(&all, "Recorded gaps"), 12);
+        assert_eq!(gaps.total, Some(count(&visible, "Recorded gaps")));
+        assert_eq!(gaps.excluded, Some(count(&visible, "Hidden gaps")));
+        assert!(count(&visible, "Hidden gaps") > 0);
+        assert_eq!(
+            count(&visible, "Recorded gaps") + count(&visible, "Hidden gaps"),
+            count(&all, "Recorded gaps")
+        );
+        assert_eq!(files.excluded, Some(count(&visible, "Hidden files")));
+        assert_eq!(files.total, Some(count(&visible, "Recorded files")));
+        assert_eq!(
+            count(&visible, "Recorded definitions") + count(&visible, "Hidden definitions"),
+            count(&all, "Recorded definitions")
+        );
+    }
 }

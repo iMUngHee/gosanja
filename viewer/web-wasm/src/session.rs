@@ -1,11 +1,13 @@
 use gosanja_schema::snapshot::Manifest;
-use gosanja_viewer_model::{Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table};
+use gosanja_viewer_model::{
+    Column, Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table, VerifiedSource,
+};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
 use crate::dto::{Problem, Request, View};
 use crate::query;
-use crate::source::{Attachment, SourceEvidence, SourceRequest};
+use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
 
 #[wasm_bindgen]
 #[derive(Debug, Default)]
@@ -111,25 +113,47 @@ impl Session {
 
     pub fn attach_source(&mut self, path: String, bytes: Vec<u8>) -> Result<(), JsValue> {
         self.attachment = None;
-        if bytes.len() > Limits::default().source_bytes {
-            return Err(Problem::limit(
-                &path,
-                "source bytes",
-                Limits::default().source_bytes as u64,
-                bytes.len() as u64,
-            )
-            .into());
-        }
-        let verified = self
-            .model()?
-            .verify_source(path.clone(), bytes)
-            .map_err(|error| {
-                let mut problem = Problem::new("source", error.to_string());
-                problem.file = Some(path);
-                problem
-            })?;
+        let verified = self.verify(path, bytes)?;
         self.attachment = Some(Attachment(verified));
         Ok(())
+    }
+
+    pub fn source_markers(&self, hide_tests: bool) -> Result<Ts<SourceMarkers>, JsValue> {
+        self.attachment
+            .as_ref()
+            .ok_or_else(|| Problem::new("source", "Attach source for this file."))?
+            .markers(self.model()?, hide_tests)?
+            .into_ts()
+            .map_err(|error| Problem::new("binding", error.to_string()).into())
+    }
+
+    pub fn source_lines(
+        &self,
+        path: String,
+        bytes: Vec<u8>,
+        lines: &[u32],
+    ) -> Result<Vec<String>, JsValue> {
+        let verified = self.verify(path, bytes)?;
+        let source = self
+            .model()?
+            .verified_source(&verified)
+            .map_err(|error| Problem::new("source", error.to_string()))?;
+        Ok(lines
+            .iter()
+            .map(|&line| {
+                let Ok(position) = source.position(line, Column::Utf8(0)) else {
+                    return String::new();
+                };
+                source.text()[position.offset..]
+                    .split('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('\r')
+                    .chars()
+                    .take(240)
+                    .collect()
+            })
+            .collect())
     }
 
     #[expect(
@@ -159,6 +183,24 @@ impl Session {
 }
 
 impl Session {
+    fn verify(&self, path: String, bytes: Vec<u8>) -> Result<VerifiedSource, Problem> {
+        if bytes.len() > Limits::default().source_bytes {
+            return Err(Problem::limit(
+                &path,
+                "source bytes",
+                Limits::default().source_bytes as u64,
+                bytes.len() as u64,
+            ));
+        }
+        self.model()?
+            .verify_source(path.clone(), bytes)
+            .map_err(|error| {
+                let mut problem = Problem::new("source", error.to_string());
+                problem.file = Some(path);
+                problem
+            })
+    }
+
     fn model(&self) -> Result<&SnapshotModel, Problem> {
         self.model
             .as_ref()

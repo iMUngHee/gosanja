@@ -122,6 +122,23 @@ export function baseUrl(value: string, origin: string): URL {
   return url;
 }
 
+export function autoOpenSnapshot(value: string, base: string, origin: string) {
+  const url = baseUrl(value, base);
+  return url.origin === origin ? url.href : undefined;
+}
+
+export function sourceFolderFiles(
+  files: Iterable<File>,
+): ReadonlyMap<string, File> {
+  const paths = new Map<string, File>();
+  for (const file of files) {
+    const relative = file.webkitRelativePath;
+    const slash = relative.indexOf("/");
+    if (slash > 0) paths.set(relative.slice(slash + 1), file);
+  }
+  return paths;
+}
+
 export function beyondLimit(
   file: string,
   name: string,

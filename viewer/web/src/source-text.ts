@@ -1,11 +1,14 @@
 export class SourceText {
   readonly starts: number[] = [];
 
-  constructor(readonly text: string) {
-    if (text.length) this.starts.push(0);
+  readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+    this.starts.push(0);
     for (
       let newline = text.indexOf("\n");
-      newline >= 0 && newline + 1 < text.length;
+      newline >= 0;
       newline = text.indexOf("\n", newline + 1)
     ) {
       this.starts.push(newline + 1);

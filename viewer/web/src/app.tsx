@@ -9,6 +9,7 @@ import {
 import type { Problem, View } from "../bindings/gosanja_web.js";
 import {
   baseUrl,
+  autoOpenSnapshot,
   directoryPicker,
   droppedFiles,
   localFiles,
@@ -21,69 +22,10 @@ import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
 import { readAddress, themes, writeAddress } from "./address.js";
 import type { Navigation } from "./address.js";
-import type { Command, Payload, Reply } from "./worker.js";
+import { BrowserWorker } from "./browser-worker.js";
+import type { Progress } from "./browser-worker.js";
+export type { Send } from "./browser-worker.js";
 import type { CachedSource } from "./source.js";
-
-export type Send = (
-  command: Payload<Command>,
-) => Promise<Exclude<Reply, { kind: "progress" | "error" }>>;
-type Progress = Extract<Reply, { kind: "progress" }>;
-
-class BrowserWorker {
-  private worker = new Worker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-  });
-  private sequence = 0;
-  private closed?: Problem;
-  private pending = new Map<
-    number,
-    {
-      resolve: (reply: Awaited<ReturnType<Send>>) => void;
-      reject: (problem: Problem) => void;
-    }
-  >();
-
-  constructor(progress: (reply: Progress) => void) {
-    this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-      const request = this.pending.get(data.id);
-      if (!request) return;
-      if (data.kind === "progress") {
-        progress(data);
-        return;
-      }
-      this.pending.delete(data.id);
-      if (data.kind === "error") request.reject(data.problem);
-      else request.resolve(data);
-    };
-    this.worker.onerror = () => this.close(messages.workerFailed);
-    this.worker.onmessageerror = () => this.close(messages.workerUnreadable);
-  }
-
-  send: Send = (command) => {
-    if (this.closed) return Promise.reject(this.closed);
-    const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      try {
-        this.worker.postMessage({ ...command, id });
-      } catch {
-        this.pending.delete(id);
-        reject({
-          kind: "worker",
-          message: messages.workerTransferFailed,
-        } satisfies Problem);
-      }
-    });
-  };
-
-  close(message = messages.requestCancelled) {
-    if (this.closed) return;
-    this.closed = { kind: "worker", message };
-    this.worker.terminate();
-    for (const request of this.pending.values()) request.reject(this.closed);
-    this.pending.clear();
-  }
-}
 
 export function App() {
   const [bookmark] = useState(readAddress);
@@ -91,6 +33,7 @@ export function App() {
   const worker = useRef<BrowserWorker | undefined>(undefined);
   const generation = useRef(0);
   const input = useRef<Input | undefined>(undefined);
+  const inputIndex = useRef<number | undefined>(undefined);
   const originalSelection = useRef(bookmark.navigation);
   const base = useRef<string | undefined>(undefined);
   const navigation = useRef(bookmark.navigation);
@@ -109,8 +52,10 @@ export function App() {
   const wrapSource = useRef(false);
   const [history, setHistory] = useState<{ input: Input; title: string }[]>([]);
   const [overview, setOverview] = useState<View>();
+  const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [progress, setProgress] = useState<Progress>();
+  const errorNotice = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [url, setUrl] = useState(bookmark.snapshot ?? "");
@@ -122,13 +67,23 @@ export function App() {
         previous &&
         (previous.section !== next.section ||
           previous.hideTests !== next.hideTests ||
-          previous.target?.id !== next.target?.id ||
+          previous.target !== next.target ||
           previous.offset !== next.offset ||
           JSON.stringify(previous.route) !== JSON.stringify(next.route) ||
           JSON.stringify(previous.focus) !== JSON.stringify(next.focus) ||
           previous.site?.offset !== next.site?.offset);
       navigation.current = next;
-      writeAddress(theme, base.current, next, advance ? "push" : "replace");
+      const sameSite =
+        previous &&
+        next.site &&
+        JSON.stringify(previous.route) === JSON.stringify(next.route);
+      writeAddress(
+        theme,
+        base.current,
+        next,
+        advance && !sameSite ? "push" : "replace",
+        inputIndex.current,
+      );
     },
     [theme],
   );
@@ -137,36 +92,79 @@ export function App() {
   useEffect(() => {
     if (!bookmark.snapshot) return;
     try {
-      const saved = baseUrl(bookmark.snapshot, document.baseURI);
-      if (saved.origin === location.origin) void open({ base: saved.href });
+      const saved = autoOpenSnapshot(
+        bookmark.snapshot,
+        document.baseURI,
+        location.origin,
+      );
+      if (saved) void open({ base: saved }, false);
+      else setExternalBookmark(true);
     } catch (error) {
       setProblem(problemFrom(error, messages.savedUrlFailed));
     }
   }, []);
 
   useLayoutEffect(() => {
+    if (!overview && problem) errorNotice.current?.focus();
+  }, [overview, problem]);
+
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    if (overview) writeAddress(theme, base.current, navigation.current);
+    if (overview)
+      writeAddress(
+        theme,
+        base.current,
+        navigation.current,
+        "replace",
+        inputIndex.current,
+      );
   }, [theme, overview]);
 
   useEffect(() => {
-    function restoreAddress() {
+    function restoreAddress(event: PopStateEvent) {
       const saved = readAddress();
+      const index =
+        typeof event.state?.input === "number" ? event.state.input : undefined;
       setTheme(saved.theme);
       setUrl(saved.snapshot ?? "");
       navigation.current = saved.navigation;
-      if (saved.navigation && overview && saved.snapshot === base.current) {
+      if (
+        saved.navigation &&
+        overview &&
+        saved.snapshot === base.current &&
+        index === inputIndex.current
+      ) {
         setInitialNavigation(saved.navigation);
         setNavigationRevision((revision) => revision + 1);
         return;
       }
       originalSelection.current = saved.navigation;
-      const previous = history.find(
+      const previous = index === undefined ? undefined : history[index];
+      const visitedUrl = history.find(
         (entry) => "base" in entry.input && entry.input.base === saved.snapshot,
       );
       base.current = undefined;
-      if (previous) void open(previous.input);
-      else reset();
+      if (previous || visitedUrl)
+        void open((previous ?? visitedUrl)!.input, false);
+      else {
+        input.current = undefined;
+        inputIndex.current = undefined;
+        setExternalBookmark(false);
+        reset();
+        if (saved.snapshot) {
+          try {
+            const automatic = autoOpenSnapshot(
+              saved.snapshot,
+              document.baseURI,
+              location.origin,
+            );
+            if (automatic) void open({ base: automatic }, false);
+            else setExternalBookmark(true);
+          } catch (error) {
+            setProblem(problemFrom(error, messages.savedUrlFailed));
+          }
+        }
+      }
     }
     window.addEventListener("popstate", restoreAddress);
     return () => window.removeEventListener("popstate", restoreAddress);
@@ -184,8 +182,9 @@ export function App() {
     setProblem(undefined);
   }
 
-  async function open(next: Input) {
+  async function open(next: Input, record = true) {
     reset();
+    setExternalBookmark(false);
     const current = generation.current;
     input.current = next;
     setBusy(true);
@@ -193,9 +192,12 @@ export function App() {
     performance.clearMarks("gosanja:snapshot-ready");
     performance.mark("gosanja:snapshot-start");
     try {
-      const browser = new BrowserWorker((reply) => {
-        if (current === generation.current) setProgress(reply);
-      });
+      const browser = new BrowserWorker(
+        new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
+        (reply) => {
+          if (current === generation.current) setProgress(reply);
+        },
+      );
       worker.current = browser;
       const reply = await browser.send({ kind: "open", input: next });
       if (current === generation.current && reply.kind === "loaded") {
@@ -206,11 +208,21 @@ export function App() {
         navigation.current = originalSelection.current;
         setInitialNavigation(originalSelection.current);
         originalSelection.current = undefined;
+        const knownIndex = history.findIndex((entry) => entry.input === next);
+        inputIndex.current = knownIndex < 0 ? history.length : knownIndex;
         setHistory((previous) =>
           previous.some((entry) => entry.input === next)
             ? previous
             : [...previous, { input: next, title: reply.view.title }],
         );
+        if (record)
+          writeAddress(
+            theme,
+            base.current,
+            navigation.current,
+            "push",
+            inputIndex.current,
+          );
         setOverview(reply.view);
         performance.mark("gosanja:snapshot-ready", {
           detail: { bytes: reply.bytes, linearBytes: reply.linear_bytes },
@@ -294,6 +306,7 @@ export function App() {
               };
             }
             input.current = undefined;
+            inputIndex.current = undefined;
             base.current = undefined;
             navigation.current = undefined;
             writeAddress(theme, undefined, undefined, "push");
@@ -402,7 +415,14 @@ export function App() {
                 </button>
               </div>
             )}
-            {problem && <ProblemNotice problem={problem} />}
+            {externalBookmark && (
+              <p role="status">{messages.externalBookmark}</p>
+            )}
+            {problem && (
+              <div tabIndex={-1} ref={errorNotice}>
+                <ProblemNotice problem={problem} />
+              </div>
+            )}
             {chooserReturn.current && !busy && (
               <button
                 class="quiet"

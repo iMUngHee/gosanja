@@ -9,14 +9,15 @@ export type Navigation = {
   route: Route;
   offset: number;
   focus?: Location;
-  relationship?: string;
+  owner?: Extract<Route, { kind: "entity" | "external" }>;
+  parent?: { route: Route; offset: number; focus?: Location };
   site?: {
     route: Extract<Route, { kind: "sites" | "related-sites" }>;
     offset: number;
     total: number;
   };
   hideTests?: boolean;
-  target?: { id: string; label: string };
+  target?: string;
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -118,8 +119,8 @@ function readLocation(value: unknown): Location | undefined {
   };
 }
 
-export function readAddress() {
-  const search = new URLSearchParams(location.search);
+export function readAddress(query = location.search) {
+  const search = new URLSearchParams(query);
   const theme =
     themes.find((name) => name === search.get("theme")) ?? themes[0];
   let navigation: Navigation | undefined;
@@ -136,34 +137,43 @@ export function readAddress() {
           section === "Confidence")
       ) {
         const site = record(data.site);
-        const siteRoute = routeFrom(site.route);
         const offset = natural(site.offset);
         const total = natural(site.total);
         const target = record(data.target);
+        const owner = routeFrom(data.owner);
+        const parent = record(data.parent);
+        const parentRoute = routeFrom(parent.route);
         navigation = {
           route,
           section,
           directory: typeof data.directory === "string" ? data.directory : "",
           offset: natural(data.offset) ?? 0,
           focus: readLocation(data.focus),
-          relationship:
-            typeof data.relationship === "string"
-              ? data.relationship
+          owner:
+            owner?.kind === "entity" || owner?.kind === "external"
+              ? owner
               : undefined,
+          parent: parentRoute
+            ? {
+                route: parentRoute,
+                offset: natural(parent.offset) ?? 0,
+                focus: readLocation(parent.focus),
+              }
+            : undefined,
           site:
-            siteRoute &&
-            (siteRoute.kind === "sites" ||
-              siteRoute.kind === "related-sites") &&
+            (route.kind === "sites" || route.kind === "related-sites") &&
             offset !== undefined &&
             total !== undefined &&
             offset < total
-              ? { route: siteRoute, offset, total }
+              ? { route, offset, total }
               : undefined,
           hideTests: data.hideTests === true,
           target:
-            typeof target.id === "string" && typeof target.label === "string"
-              ? { id: target.id, label: target.label }
-              : undefined,
+            typeof data.target === "string"
+              ? data.target
+              : typeof target.id === "string"
+                ? target.id
+                : undefined,
         };
       }
     } catch {
@@ -178,6 +188,7 @@ export function writeAddress(
   snapshot?: string,
   navigation?: Navigation,
   mode: "push" | "replace" = "replace",
+  input?: number,
 ) {
   const url = new URL(location.href);
   if (theme === themes[0]) url.searchParams.delete("theme");
@@ -186,8 +197,9 @@ export function writeAddress(
   else url.searchParams.delete("snapshot");
   if (navigation) url.searchParams.set("view", JSON.stringify(navigation));
   else url.searchParams.delete("view");
-  if (url.href !== location.href) {
-    if (mode === "push") history.pushState(null, "", url);
-    else history.replaceState(null, "", url);
+  if (url.href !== location.href || history.state?.input !== input) {
+    const state = { input };
+    if (mode === "push") history.pushState(state, "", url);
+    else history.replaceState(state, "", url);
   }
 }

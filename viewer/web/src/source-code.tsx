@@ -7,10 +7,16 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
-import type { Location, VisualAnchor } from "../bindings/gosanja_web.js";
+import type {
+  Location,
+  Route,
+  Row,
+  VisualAnchor,
+} from "../bindings/gosanja_web.js";
 import type { Send } from "./app.js";
 import type { Tokens } from "./source-syntax.js";
 import type { SourceText } from "./source-text.js";
+import { AtlasIcon } from "./icons.js";
 
 const rowHeight = 19.5;
 const overscan = 10;
@@ -25,6 +31,8 @@ type Props = {
   match?: [start: number, length: number];
   jump?: { line: number };
   wrap: boolean;
+  markers: Row[];
+  onEntity: (route: Route, focus?: Location) => void;
 };
 
 export function SourceCode({
@@ -36,6 +44,8 @@ export function SourceCode({
   match,
   jump,
   wrap,
+  markers,
+  onEntity,
 }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const windowRows = useRef<HTMLDivElement>(null);
@@ -47,10 +57,18 @@ export function SourceCode({
     end: number;
     tokens: Tokens;
   }>();
-  const eof =
-    anchor?.line === source.starts.length &&
-    (source.text.length === 0 || source.text.endsWith("\n"));
-  const count = source.starts.length + Number(eof);
+  const count = source.starts.length;
+  const markersByLine = useMemo(() => {
+    const index = new Map<number, Row[]>();
+    for (const marker of markers) {
+      const line = marker.location?.line;
+      if (line === undefined) continue;
+      const rows = index.get(line);
+      if (rows) rows.push(marker);
+      else index.set(line, [marker]);
+    }
+    return index;
+  }, [markers]);
 
   useLayoutEffect(() => {
     const box = viewport.current;
@@ -66,7 +84,7 @@ export function SourceCode({
   const offsets = useMemo(() => {
     if (!wrap) return undefined;
     const positions = new Float64Array(count + 1);
-    const columns = Math.max(1, Math.floor((extent.width - 72) / 8));
+    const columns = Math.max(1, Math.floor((extent.width - 110) / 8));
     for (let line = 0; line < count; line++) {
       const text = source.line(line);
       const indent = Math.min(Math.floor(columns / 3), indentation(text));
@@ -160,6 +178,7 @@ export function SourceCode({
           {Array.from({ length: end - start }, (_, index) => {
             const number = start + index;
             const line = source.line(number);
+            const evidence = markersByLine.get(number);
             const words =
               syntax && number >= syntax.start && number < syntax.end
                 ? syntax.tokens[number - syntax.start]
@@ -172,6 +191,40 @@ export function SourceCode({
               <div class="code-line" data-line={number} key={number}>
                 <span class="line-number" aria-hidden="true">
                   {number + 1}
+                </span>
+                <span class="line-markers">
+                  {evidence
+                    ?.filter((row) => row.location?.kind === "definition")
+                    .map((row, slot) => (
+                      <button
+                        type="button"
+                        class="line-definition"
+                        key={slot}
+                        aria-label={row.label}
+                        title={row.label}
+                        onClick={() => {
+                          if (row.route) onEntity(row.route, row.location);
+                        }}
+                      >
+                        <AtlasIcon name="definition" />
+                      </button>
+                    ))}
+                  {(["reference", "gap"] as const).map((kind) => {
+                    const count =
+                      evidence?.filter((row) => row.location?.kind === kind)
+                        .length ?? 0;
+                    return count > 0 ? (
+                      <span
+                        key={kind}
+                        class={"line-" + kind}
+                        role="img"
+                        title={messages.sourceMarker(kind, count)}
+                        aria-label={messages.sourceMarker(kind, count)}
+                      >
+                        <AtlasIcon name={kind} />
+                      </span>
+                    ) : null;
+                  })}
                 </span>
                 <code
                   style={

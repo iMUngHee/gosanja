@@ -24,6 +24,16 @@ try {
   const request = { route: { kind: "search", text: "" }, offset: 0, hide_tests: false };
   assert.equal(session.query(request).total, 0);
   assert.throws(() => session.query({ ...request, route: { kind: "unrecognized" } }), { kind: "request" });
+  const source = await readFile(join(dirname(fixture), "src/views.rs"));
+  const library = await readFile(join(dirname(fixture), "src/lib.rs"));
+  session.attach_source("src/views.rs", source);
+  assert(session.source_markers(false).rows.some((row) => row.label === "render" &&
+    row.location?.kind === "definition"));
+  assert.deepEqual(session.source_lines("src/lib.rs", library, Uint32Array.of(2)), ["pub mod views;"]);
+  const changed = Uint8Array.from(library);
+  changed[0] ^= 1;
+  assert.throws(() => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)), { kind: "source" });
+  assert(session.source_markers(false).rows.some((row) => row.location?.file === "src/views.rs"));
 } finally {
   session.free();
 }
