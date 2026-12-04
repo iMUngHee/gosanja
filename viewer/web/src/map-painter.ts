@@ -141,17 +141,23 @@ function shorten(context: PaintContext, text: string, limit: number) {
   if (context.measureText(text).width <= limit) return text;
   if (context.measureText("…").width > limit) return "";
   const chars = Array.from(text);
+  const shortened = (length: number) => {
+    const first = Math.ceil(length / 2);
+    const last = Math.floor(length / 2);
+    return (
+      chars.slice(0, first).join("") +
+      "…" +
+      (last ? chars.slice(-last).join("") : "")
+    );
+  };
   let left = 0;
   let right = chars.length;
   while (left < right) {
     const length = Math.ceil((left + right) / 2);
-    if (
-      context.measureText(chars.slice(0, length).join("") + "…").width <= limit
-    )
-      left = length;
+    if (context.measureText(shortened(length)).width <= limit) left = length;
     else right = length - 1;
   }
-  return chars.slice(0, left).join("") + "…";
+  return shortened(left);
 }
 
 export function paintMap(
@@ -226,28 +232,30 @@ export function paintMap(
     context.lineWidth = (active ? 2.5 : 1) / zoom;
     context.stroke();
     context.fillStyle = colors.text;
-    const inset = 4 / zoom;
+    const inset = 2 / zoom;
     const detail = details?.[index] ?? "";
     const detailFont = 9 / zoom;
-    const twoLines = !!detail && height >= labelFont + detailFont + inset;
-    context.font = detailFont + "px " + colors.mono;
-    const detailWidth = context.measureText(detail).width;
+    const inside = !!detail && height >= labelFont + detailFont + 2 * inset;
     if (detail) {
-      context.fillText(
-        detail,
-        twoLines ? cardX + inset : box.right - inset - detailWidth,
-        twoLines ? cardY + height / 2 + labelFont / 2 : cardY + height / 2,
-      );
+      context.font = detailFont + "px " + colors.mono;
+      const detailText = shorten(context, detail, width - 2 * inset);
+      const detailY = inside
+        ? cardY + height / 2 + labelFont / 2
+        : box.bottom + detailFont / 2;
+      context.fillText(detailText, cardX + inset, detailY);
+      if (!inside)
+        blockers.push({
+          left: cardX + inset,
+          top: box.bottom,
+          right: cardX + inset + context.measureText(detailText).width,
+          bottom: box.bottom + detailFont,
+        });
     }
     context.font = labelFont + "px " + colors.mono;
     context.fillText(
-      shorten(
-        context,
-        labels[index],
-        width - 2 * inset - (detail && !twoLines ? detailWidth + inset : 0),
-      ),
+      shorten(context, labels[index], width - 2 * inset),
       cardX + inset,
-      cardY + height / 2 - (twoLines ? detailFont / 2 : 0),
+      cardY + height / 2 - (inside ? detailFont / 2 : 0),
     );
   }
   paintEdgeLabels(

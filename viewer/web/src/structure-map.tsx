@@ -56,12 +56,15 @@ export function StructureMap({
   selected.current = selection;
   const format = useRef(formatNumber);
   format.current = formatNumber;
+  const formatFiles = useRef(labels.cardFiles);
+  formatFiles.current = labels.cardFiles;
   const [pending, setPending] = useState(true);
   const [failure, setFailure] = useState(false);
   const [retry, setRetry] = useState(0);
   const [wide, setWide] = useState(false);
   const [outside, setOutside] = useState(0);
   const [revealClipped, setRevealClipped] = useState(false);
+  const [hoveredCard, setHoveredCard] = useState<number>();
   const frame = useRef(0);
   const pendingReveal = useRef(false);
   const pointer = useRef<[number, number] | undefined>(undefined);
@@ -96,6 +99,11 @@ export function StructureMap({
           pointer.current && camera.selection === current.kinds.Edge
             ? { kind: "edge" as const, id: camera.id }
             : undefined;
+        setHoveredCard(
+          pointer.current && camera.selection === current.kinds.Card
+            ? camera.id
+            : undefined,
+        );
         paintMap(
           context,
           size,
@@ -103,7 +111,7 @@ export function StructureMap({
           {
             ...current.geometry,
             node_details: current.fileCounts.map((count) =>
-              format.current(count),
+              formatFiles.current(count),
             ),
             edge_labels: current.geometry.edge_labels.map((count) =>
               format.current(Number(count)),
@@ -243,7 +251,9 @@ export function StructureMap({
           throw error;
         }
         setPending(false);
-        fit();
+        requestAnimationFrame(() => {
+          if (alive) fit();
+        });
       })
       .catch(() => {
         if (!alive) return;
@@ -373,6 +383,8 @@ export function StructureMap({
     if (selection?.kind === "edge" && !pending) reveal(false);
   }, [selection?.kind, selection?.id, pending]);
 
+  const hoveredName = view.nodes.find(({ node }) => node.id === hoveredCard)
+    ?.node.name;
   return (
     <div
       class={wide ? "structure-canvas-host map-wide" : "structure-canvas-host"}
@@ -452,6 +464,11 @@ export function StructureMap({
           }
         }}
       />
+      {hoveredName && (
+        <p class="structure-card-tooltip" role="tooltip">
+          {hoveredName}
+        </p>
+      )}
       {!!view.nodes.length && (
         <div class="detail-actions structure-map-tools">
           <button

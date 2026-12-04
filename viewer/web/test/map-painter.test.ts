@@ -94,7 +94,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     ]);
     assert.deepEqual(vertices.at(-2), [100, 90]);
     assert((vertices.at(-1)?.[0] as number) < 100);
-    assert(captions.some(([label]) => label.endsWith("…")));
+    assert(captions.some(([label]) => label.includes("…")));
     assert(captions.every(([, , , maxWidth]) => maxWidth === undefined));
     const count = captions.find(([label]) => label === "7");
     assert(count);

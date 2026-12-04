@@ -65,6 +65,8 @@ const messages = {
     counts: (shown: number, hidden: number) =>
       formatNumber(shown) + " shown · " + formatNumber(hidden) + " hidden",
     files: "Files",
+    cardFiles: (count: number) => counted(count, "file", "files"),
+    outsideScope: "Outside this scope",
     inside: "Internal references",
     missingScope: "That scope is unavailable. Showing the project root.",
     missingGroups: (count: number) =>
@@ -77,7 +79,6 @@ const messages = {
     earlier: "Previous reference site",
     later: "Next reference site",
     siteShort: "Site",
-    pageShort: "Page",
     earlierPage: "Previous page",
     nextPage: "Next page",
     sitePage: (page: number, total: number) =>
@@ -160,6 +161,7 @@ const messages = {
   includeTests: "Include tests",
   counting: "Counting…",
   hiddenCountUnavailable: "Hidden count unavailable",
+  countingHiddenFiles: "Counting hidden files…",
   fileTree: "File tree",
   browseSnapshot: "Browse snapshot",
   files: "Files",
@@ -168,7 +170,7 @@ const messages = {
   externals: "Externals",
   gaps: "Gaps",
   searchDefinitions: "Search definitions",
-  definitionPlaceholder: "Name, key, or symbol",
+  definitionPlaceholder: "Name or symbol",
   find: "Find",
   clearTarget: "Clear target",
   parentFolder: "Parent folder",

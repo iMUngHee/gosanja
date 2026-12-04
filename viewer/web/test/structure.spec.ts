@@ -76,6 +76,8 @@ for (const dpr of [1, 2]) {
           y: ((y / count) * rect.height) / element.height,
         };
       });
+      await canvas.hover({ position: point });
+      await expect(page.getByRole("tooltip")).toHaveText("src");
       await canvas.dblclick({ position: point });
       await expect(
         page
@@ -111,8 +113,55 @@ test("structure and verified source share selection across a narrow pane change"
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
   const canvas = page.locator(".structure-canvas");
-  await expect(canvas).toHaveAttribute("data-zoom", /.+/);
-  await canvas.click();
+  const rendered: { edge?: { x: number; y: number } | null } = {};
+  await expect
+    .poll(async () => {
+      rendered.edge = await canvas.evaluate((element: HTMLCanvasElement) => {
+        if (!element.dataset.zoom) return null;
+        const context = element.getContext("2d");
+        if (!context) throw new Error("Expected map pixels");
+        const { width, height } = element;
+        const rect = element.getBoundingClientRect();
+        const pix = context.getImageData(0, 0, width, height).data;
+        const style = getComputedStyle(element);
+        const color = (name: string) =>
+          (style.getPropertyValue(name).trim().slice(1).match(/../g) ?? []).map(
+            (hex) => Number.parseInt(hex, 16),
+          );
+        const line = color("--source-function");
+        const background = color("--canvas");
+        let best: [number, number, number] = [0, 0, 0];
+        for (let y = 0; y < height; y++) {
+          let count = 0;
+          for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            const mix =
+              (pix[i + 2] - background[2]) / (line[2] - background[2]);
+            const edge =
+              mix > 0.45 &&
+              mix <= 1 &&
+              line.every(
+                (channel, index) =>
+                  Math.abs(
+                    background[index] +
+                      (channel - background[index]) * mix -
+                      pix[i + index],
+                  ) < 5,
+              );
+            count = edge ? count + 1 : 0;
+            if (count > best[2]) best = [x, y, count];
+          }
+        }
+        if (best[2] < 5) return null;
+        return {
+          x: ((best[0] - best[2] / 2) * rect.width) / width,
+          y: (best[1] * rect.height) / height,
+        };
+      });
+      return !!rendered.edge;
+    })
+    .toBe(true);
+  await canvas.click({ position: rendered.edge ?? undefined });
   const sites = page.getByRole("region", { name: "Reference sites" });
   await expect(
     sites.getByRole("button", { name: "src/lib.rs:3:9" }),
@@ -155,6 +204,34 @@ test("structure and verified source share selection across a narrow pane change"
 test("hiding tests clears a vanished boundary edge and keeps its verified source", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const deferred: Array<() => void> = [];
+    let released = false;
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(send, worker, args) {
+        const [command] = args;
+        if (
+          !released &&
+          command.kind === "query" &&
+          command.query.hide_tests &&
+          ["files", "flat-files"].includes(command.query.route.kind)
+        ) {
+          deferred.push(() => Reflect.apply(send, worker, args));
+          return;
+        }
+        return Reflect.apply(send, worker, args);
+      },
+    });
+    document.addEventListener(
+      "release-filter-queries",
+      () => {
+        released = true;
+        for (const send of deferred) send();
+        deferred.length = 0;
+      },
+      { once: true },
+    );
+  });
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/go-flow/");
   const rootSites = await openEdge(page, "flow_test.go → flow.go 6");
@@ -178,6 +255,17 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
 
   await page.getByLabel("Include tests").uncheck();
+  await expect(page.getByText("Counting hidden files…")).toBeVisible();
+  const tree = page.locator(".file-tree");
+  await expect(tree).toHaveAttribute("aria-busy", "true");
+  await expect(tree).toContainText("flow.go");
+  if (captures)
+    await page.screenshot({
+      path: resolve(captures, "structure-filter-busy.png"),
+    });
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("release-filter-queries")),
+  );
   await expect(evidence).toHaveCount(0);
   await expect(edge).toHaveCount(0);
   await expect(
@@ -198,6 +286,33 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await page.getByLabel("Include tests").check();
   await expect(edge).toBeVisible();
   await expect(edge).toHaveAttribute("aria-pressed", "false");
+  const production = incoming.getByRole("button", {
+    name: "flow.go → meter.go 21",
+  });
+  await production.click();
+  const site = evidence.locator('[aria-current="location"]');
+  await expect(site).toHaveCount(1);
+  await evidence.getByRole("button", { name: "Next reference site" }).click();
+  await expect(site).toHaveCount(1);
+  const selected = (await site.textContent())?.trim();
+  expect(selected).toBeTruthy();
+  const sourcePath = page
+    .getByRole("region", { name: "Source evidence" })
+    .locator(".source-path");
+  await expect(sourcePath).toContainText(selected ?? "");
+  await page.getByLabel("Include tests").uncheck();
+  await expect(production).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByText(
+      "The test filter changed. Select a reference site to open it.",
+    ),
+  ).toBeVisible();
+  await expect(evidence.locator(".structure-site-list")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(site).toHaveCount(0);
+  await expect(sourcePath).toContainText(selected ?? "");
 });
 
 async function holdStructureReply(page: Page, mode: "root" | "second-page") {

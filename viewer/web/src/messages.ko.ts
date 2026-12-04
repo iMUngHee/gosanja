@@ -60,6 +60,8 @@ export function korean(): Catalog {
           formatNumber(hidden) +
           "건",
         files: "파일",
+        cardFiles: (count) => "파일 " + formatNumber(count) + "개",
+        outsideScope: "현재 범위 밖",
         inside: "내부 참조",
         missingScope: "저장한 범위를 열 수 없어 프로젝트 루트를 표시합니다.",
         missingGroups: (count) =>
@@ -72,9 +74,8 @@ export function korean(): Catalog {
         earlier: "이전 참조 위치",
         later: "다음 참조 위치",
         siteShort: "위치",
-        pageShort: "쪽",
-        earlierPage: "이전 페이지",
-        nextPage: "다음 페이지",
+        earlierPage: "이전 쪽",
+        nextPage: "다음 쪽",
         sitePage: (page, total) =>
           formatNumber(total) + "쪽 중 " + formatNumber(page) + "쪽",
         more: "더 보기",
@@ -144,6 +145,7 @@ export function korean(): Catalog {
       includeTests: "테스트 포함",
       counting: "집계 중…",
       hiddenCountUnavailable: "숨긴 항목 수를 확인할 수 없습니다",
+      countingHiddenFiles: "숨긴 파일 수를 세는 중…",
       fileTree: "파일 트리",
       browseSnapshot: "스냅샷 탐색",
       files: "파일",
@@ -152,7 +154,7 @@ export function korean(): Catalog {
       externals: "외부 심볼",
       gaps: "근거 공백",
       searchDefinitions: "정의 검색",
-      definitionPlaceholder: "이름, 키 또는 심볼",
+      definitionPlaceholder: "이름 또는 심볼",
       find: "검색",
       clearTarget: "대상 필터 지우기",
       parentFolder: "상위 폴더",

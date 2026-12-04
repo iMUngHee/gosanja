@@ -1065,9 +1065,16 @@ mark.point {
   gap: 8px;
 }
 
+.structure-properties-pane {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
 .structure-data[aria-busy="true"],
 .structure-site-list[aria-busy="true"],
-.hidden-count[aria-busy="true"] {
+.file-tree[aria-busy="true"] {
   opacity: 0.58;
 }
 
@@ -1161,6 +1168,23 @@ mark.point {
   min-width: 0;
   display: grid;
   gap: 6px;
+  position: relative;
+}
+
+.structure-card-tooltip {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  max-inline-size: calc(100% - 16px);
+  padding: 3px 6px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--text);
+  pointer-events: none;
+  overflow-wrap: anywhere;
 }
 
 .structure-canvas {
@@ -1224,11 +1248,12 @@ mark.point {
 
 .structure-site-controls {
   align-items: center;
-  font-size: 0.81rem;
+  font-size: 0.88rem;
 }
 
 .structure-site-controls .quiet {
   padding-inline: 6px;
+  min-height: 36px;
 }
 
 .structure-properties,
@@ -1257,15 +1282,82 @@ mark.point {
 }
 
 @media (min-width: 1001px) and (min-height: 660px) {
-  .structure-map-top {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    padding-block: 6px;
+  .structure-map-column > .structure-inspector:has(.structure-data) {
+    flex: 0 0 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
-  .structure-map-column {
-    scroll-padding-top: min(66dvh, calc(100dvh - 295px));
+  .structure-data {
+    flex: 1;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .structure-map-top {
+    flex: 1;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .structure-scene {
+    flex: 1;
+    min-block-size: 0;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    container-type: inline-size;
+  }
+
+  .structure-canvas-host {
+    display: contents;
+  }
+
+  .structure-canvas {
+    grid-area: 1 / 2;
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .structure-boundary {
+    grid-row: 1;
+    inline-size: clamp(65px, 18cqw, 105px);
+    max-block-size: none;
+  }
+
+  .structure-boundary:first-child {
+    grid-column: 1;
+  }
+
+  .structure-boundary:last-child {
+    grid-column: 3;
+  }
+
+  .structure-map-tools {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  .structure-offscreen {
+    grid-area: 3 / 1 / auto / -1;
+  }
+
+  .structure-card-tooltip,
+  .structure-canvas-host > p[role] {
+    position: relative;
+    grid-area: 1 / 2;
+    inset: auto;
+    align-self: start;
+    justify-self: start;
+    margin: 8px;
+  }
+
+  .structure-properties-pane {
+    flex: 0 0 clamp(154px, 27%, 300px);
+    overflow: auto;
+    overscroll-behavior: contain;
   }
 }
 

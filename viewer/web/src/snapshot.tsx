@@ -85,6 +85,7 @@ export function Snapshot({
   });
   const [tree, setTree] = useState<View | undefined>(overview);
   const [treeProblem, setTreeProblem] = useState<Problem>();
+  const [treePending, setTreePending] = useState(false);
   const [screen, setScreen] = useState<Screen>({
     route: initial?.route ?? rootFiles,
     offset: initial?.offset ?? 0,
@@ -320,9 +321,10 @@ export function Snapshot({
     setTreeProblem(undefined);
     if (!directory.path && !directory.offset && !hideTests && !target) {
       setTree(overview);
+      setTreePending(false);
       return;
     }
-    setTree(undefined);
+    setTreePending(true);
     void send({
       kind: "query",
       query: {
@@ -340,6 +342,9 @@ export function Snapshot({
       })
       .catch((error: unknown) => {
         if (current) setTreeProblem(problemFrom(error, "fileTreeFailed"));
+      })
+      .finally(() => {
+        if (current) setTreePending(false);
       });
     return () => {
       current = false;
@@ -863,11 +868,14 @@ export function Snapshot({
               checked={!hideTests}
               onChange={(event) => {
                 resetSite();
+                const hiding = !event.currentTarget.checked;
+                setHiddenPending(hiding);
+                if (!hiding) setHidden(0);
                 if (structure?.edge && structure.site !== undefined) {
                   setStructure({ ...structure, site: undefined });
                   setStructureSiteCleared(true);
                 }
-                setHideTests(!event.currentTarget.checked);
+                setHideTests(hiding);
                 setDirectory({ ...directory, offset: 0, previous: [] });
                 if (screen.site) {
                   setSiteFilterNotice(true);
@@ -883,9 +891,11 @@ export function Snapshot({
             {messages.includeTests}
           </label>
           <span class="hidden-count" role="status" aria-busy={hiddenPending}>
-            {hidden === undefined
-              ? messages.hiddenCountUnavailable
-              : messages.filesHidden(hidden)}
+            {hiddenPending
+              ? messages.countingHiddenFiles
+              : hidden === undefined
+                ? messages.hiddenCountUnavailable
+                : messages.filesHidden(hidden)}
           </span>
           {themePicker}
           {languagePicker}
@@ -1067,7 +1077,12 @@ export function Snapshot({
                     {messages.parentFolder}
                   </button>
                 )}
-                <ul class="file-tree" aria-label={messages.directoryChildren}>
+                <ul
+                  class="file-tree"
+                  aria-label={messages.directoryChildren}
+                  aria-busy={treePending}
+                  inert={treePending}
+                >
                   {selectedFile &&
                     tree &&
                     !tree.rows.some(

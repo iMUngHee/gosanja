@@ -487,371 +487,394 @@ export function StructureInspector({
               {labels.edgeDirection} {labels.allKinds}
             </p>
           </div>
-          {!view.edges.length && <p class="empty">{labels.noEdges}</p>}
-          {(cleared || siteCleared) && (
-            <p role="status">
-              {cleared ? labels.selectionCleared : labels.siteCleared}
-            </p>
-          )}
-          {edge && (
-            <section class="structure-evidence" aria-label={labels.sites}>
-              <h3>{labels.sites}</h3>
-              <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
-              <div class="detail-actions structure-site-controls">
-                <button
-                  class="quiet"
-                  aria-label={labels.earlier}
-                  title={labels.earlier}
-                  disabled={site === 0 || !page || bookmark.site === undefined}
-                  onClick={() => selectSite({ ...bookmark, site: site - 1 })}
-                >
-                  ‹ {labels.siteShort}
-                </button>
-                <button
-                  class="quiet"
-                  aria-label={labels.later}
-                  title={labels.later}
-                  disabled={
-                    !page ||
-                    (bookmark.site !== undefined &&
-                      site + 1 >= edge.counts.shown)
-                  }
-                  onClick={() =>
-                    selectSite({
-                      ...bookmark,
-                      site: bookmark.site === undefined ? 0 : site + 1,
-                    })
-                  }
-                >
-                  {labels.siteShort} ›
-                </button>
-                <button
-                  class="quiet"
-                  aria-label={labels.earlierPage}
-                  title={labels.earlierPage}
-                  disabled={!page || siteOffset === 0}
-                  onClick={() =>
-                    selectSite({
-                      ...bookmark,
-                      site: Math.max(0, siteOffset - 50),
-                    })
-                  }
-                >
-                  ‹ {labels.pageShort}
-                </button>
-                <span>
-                  {labels.sitePage(
-                    Math.floor(siteOffset / 50) + 1,
-                    Math.ceil(edge.counts.shown / 50),
-                  )}
-                </span>
-                <button
-                  class="quiet"
-                  aria-label={labels.nextPage}
-                  title={labels.nextPage}
-                  disabled={page?.next == null}
-                  onClick={() =>
-                    selectSite({ ...bookmark, site: siteOffset + 50 })
-                  }
-                >
-                  {labels.pageShort} ›
-                </button>
-              </div>
-              {loadingSites && (
-                <p class="structure-progress" role="status">
-                  {labels.loadingSites}
-                </p>
-              )}
-              {displayedSites && (
-                <ol
-                  class="structure-edges structure-site-list"
-                  start={displayedSites.offset + 1}
-                  aria-busy={loadingSites}
-                  inert={!page}
-                >
-                  {displayedSites.result.items.map((item, index) =>
-                    siteButton(item, displayedSites.offset + index),
-                  )}
-                </ol>
-              )}
-            </section>
-          )}
-          <div class="structure-properties">
-            {card && <h3 title={card.node.path}>{card.node.name}</h3>}
-            {card?.node.scope && (
-              <button class="quiet" onClick={() => open(card.node)}>
-                {labels.open}
-              </button>
-            )}
-            {counts && (
-              <dl class="structure-counts">
-                <div>
-                  <dt>{labels.files}</dt>
-                  <dd>
-                    {labels.counts(counts.files.shown, counts.files.hidden)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{labels.inside}</dt>
-                  <dd>
-                    {labels.counts(
-                      counts.internal.shown,
-                      counts.internal.hidden,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{labels.inputs}</dt>
-                  <dd>
-                    {labels.counts(
-                      counts.incoming.shown,
-                      counts.incoming.hidden,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{labels.outputs}</dt>
-                  <dd>
-                    {labels.counts(
-                      counts.outgoing.shown,
-                      counts.outgoing.hidden,
-                    )}
-                  </dd>
-                </div>
-              </dl>
-            )}
-            <details class="structure-index">
-              <summary>
-                {labels.coverage}: {labels.coverageStatus[view.coverage.status]}
-              </summary>
-              <p>
-                {labels.external}:{" "}
-                {labels.counts(view.external.shown, view.external.hidden)}
+          <div class="structure-properties-pane">
+            {!view.edges.length && <p class="empty">{labels.noEdges}</p>}
+            {(cleared || siteCleared) && (
+              <p role="status">
+                {cleared ? labels.selectionCleared : labels.siteCleared}
               </p>
-              <p>
-                {labels.unassigned}:{" "}
-                {labels.counts(view.unassigned.shown, view.unassigned.hidden)}
-              </p>
-              {view.coverage.notes.map((note, index) => (
-                <p key={index}>{text(note)}</p>
-              ))}
-            </details>
-          </div>
-          <details class="structure-index structure-scroll-list">
-            <summary>{labels.allEdges}</summary>
-            {list(
-              view.edges.filter((item) => !item.incoming && !item.outgoing),
-              labels.allEdges,
             )}
-          </details>
-          <details class="structure-index structure-scroll-list" open>
-            <summary>{labels.files}</summary>
-            <ul class="structure-edges" aria-label={messages.directorySummary}>
-              {view.nodes.map(({ node }) => (
-                <li key={node.id}>
-                  <button
-                    class="text-button"
-                    title={node.path}
-                    aria-pressed={card?.node.id === node.id}
-                    onClick={() => open(node)}
-                  >
-                    {node.scope ? node.name : node.path}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </details>
-          <div class="detail-actions">
-            {(["dependencies", "suggestions", "neighbors"] as const).map(
-              (kind) => (
-                <button
-                  class="quiet"
-                  key={kind}
-                  aria-pressed={panel === kind}
-                  disabled={kind === "neighbors" && !activeDefinition}
-                  onClick={() => {
-                    setPanel(panel === kind ? undefined : kind);
-                    setOffset(0);
-                    setNeighbor(undefined);
-                  }}
-                >
-                  {labels[kind]}
-                </button>
-              ),
-            )}
-          </div>
-          {detailProblem && <ProblemNotice problem={detailProblem} />}
-          {panel === "neighbors" && (
-            <div class="detail-actions">
-              <button
-                class="quiet"
-                aria-pressed={incoming}
-                onClick={() => {
-                  setIncoming(true);
-                  setNeighbor(undefined);
-                  setOffset(0);
-                }}
-              >
-                {labels.inputs}
-              </button>
-              <button
-                class="quiet"
-                aria-pressed={!incoming}
-                onClick={() => {
-                  setIncoming(false);
-                  setNeighbor(undefined);
-                  setOffset(0);
-                }}
-              >
-                {labels.outputs}
-              </button>
-              {neighbor && (
-                <button
-                  class="quiet"
-                  onClick={() => {
-                    setNeighbor(undefined);
-                    setOffset(0);
-                  }}
-                >
-                  {messages.back}
-                </button>
-              )}
-            </div>
-          )}
-          {currentPanel?.kind === "suggestions" && (
-            <section aria-label={labels.suggestions}>
-              <p>{labels.groupsWithheld(currentPanel.withheld)}</p>
-              <ul class="structure-edges">
-                {currentPanel.items.map((item) => (
-                  <li key={item.owner.location.file}>
-                    <button
-                      class="text-button"
-                      title={item.owner.location.file}
-                      onClick={() => onSource(item.owner.location)}
-                    >
-                      <span>{item.owner.name}</span>
-                      <span class="structure-group-path">
-                        {item.owner.location.file}
-                      </span>
-                    </button>
-                    <ul class="structure-edges">
-                      {item.members.map((member) => (
-                        <li key={member.location.file}>
-                          <button
-                            class="text-button"
-                            title={member.location.file}
-                            onClick={() => onSource(member.location)}
-                          >
-                            <span>{member.name}</span>
-                            <span class="structure-group-path">
-                              {member.location.file}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                    <button
-                      class="quiet"
-                      onClick={() => toggleGroup(item.owner.location.file)}
-                    >
-                      {bookmark.groups.includes(item.owner.location.file)
-                        ? labels.removeGroup
-                        : labels.applyGroup}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {(currentPanel?.kind === "dependencies" ||
-            currentPanel?.kind === "neighbors") && (
-            <section aria-label={labels[currentPanel.kind]}>
-              {currentPanel.kind === "dependencies" && (
-                <p>
-                  {labels.unknown}:{" "}
-                  {labels.counts(
-                    currentPanel.unknown.shown,
-                    currentPanel.unknown.hidden,
-                  )}
-                </p>
-              )}
-              <ul class="structure-edges">
-                {currentPanel.items.map(({ key, location, name, sites }) => (
-                  <li key={key}>
-                    {location ? (
-                      <button
-                        class="text-button"
-                        title={key}
-                        onClick={() => onDefinition(key, location)}
-                      >
-                        {name}
-                      </button>
-                    ) : (
-                      <span title={key}>{name}</span>
-                    )}{" "}
-                    {labels.counts(sites.shown, sites.hidden)}
-                    {currentPanel.kind === "neighbors" && (
-                      <button
-                        class="quiet"
-                        onClick={() => {
-                          setNeighbor(key);
-                          setOffset(0);
-                        }}
-                      >
-                        {labels.sites}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {currentPanel?.kind === "neighbor-sites" && (
-            <ol class="structure-edges">
-              {currentPanel.items.map(
-                ({ location, from, to, provenance }, index) => (
-                  <li key={offset + index}>
-                    {location ? (
-                      <button
-                        class="text-button"
-                        onClick={() => onSource(location, "neighbor")}
-                      >
-                        {location.file}:{location.line + 1}
-                      </button>
-                    ) : (
-                      <span>{labels.noPosition}</span>
-                    )}
-                    <div class="muted">
-                      {labels.originalEndpoints}: {from} → {to}
-                    </div>
-                    <code>{provenance}</code>
-                  </li>
-                ),
-              )}
-            </ol>
-          )}
-          {currentPanel && "items" in currentPanel && (
-            <>
-              {!currentPanel.items.length && (
-                <p class="empty">{labels.noRows}</p>
-              )}
-              <div class="detail-actions">
-                {!!offset && (
+            {edge && (
+              <section class="structure-evidence" aria-label={labels.sites}>
+                <h3>{labels.sites}</h3>
+                <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
+                <div class="detail-actions structure-site-controls">
                   <button
                     class="quiet"
-                    onClick={() => setOffset(Math.max(0, offset - 50))}
+                    aria-label={labels.earlier}
+                    title={labels.earlier}
+                    disabled={
+                      site === 0 || !page || bookmark.site === undefined
+                    }
+                    onClick={() => selectSite({ ...bookmark, site: site - 1 })}
+                  >
+                    ‹ {labels.siteShort}
+                  </button>
+                  <button
+                    class="quiet"
+                    aria-label={labels.later}
+                    title={labels.later}
+                    disabled={
+                      !page ||
+                      (bookmark.site !== undefined &&
+                        site + 1 >= edge.counts.shown)
+                    }
+                    onClick={() =>
+                      selectSite({
+                        ...bookmark,
+                        site: bookmark.site === undefined ? 0 : site + 1,
+                      })
+                    }
+                  >
+                    {labels.siteShort} ›
+                  </button>
+                  <button
+                    class="quiet"
+                    aria-label={labels.earlierPage}
+                    title={labels.earlierPage}
+                    disabled={!page || siteOffset === 0}
+                    onClick={() =>
+                      selectSite({
+                        ...bookmark,
+                        site: Math.max(0, siteOffset - 50),
+                      })
+                    }
                   >
                     {labels.earlierPage}
                   </button>
+                  <span>
+                    {labels.sitePage(
+                      Math.floor(siteOffset / 50) + 1,
+                      Math.ceil(edge.counts.shown / 50),
+                    )}
+                  </span>
+                  <button
+                    class="quiet"
+                    aria-label={labels.nextPage}
+                    title={labels.nextPage}
+                    disabled={page?.next == null}
+                    onClick={() =>
+                      selectSite({ ...bookmark, site: siteOffset + 50 })
+                    }
+                  >
+                    {labels.nextPage}
+                  </button>
+                </div>
+                {loadingSites && (
+                  <p class="structure-progress" role="status">
+                    {labels.loadingSites}
+                  </p>
                 )}
-                {nextPage != null && (
-                  <button class="quiet" onClick={() => setOffset(nextPage)}>
-                    {labels.more}
+                {displayedSites && (
+                  <ol
+                    class="structure-edges structure-site-list"
+                    start={displayedSites.offset + 1}
+                    aria-busy={loadingSites}
+                    inert={!page}
+                  >
+                    {displayedSites.result.items.map((item, index) =>
+                      siteButton(item, displayedSites.offset + index),
+                    )}
+                  </ol>
+                )}
+              </section>
+            )}
+            <div class="structure-properties">
+              {card && <h3 title={card.node.path}>{card.node.name}</h3>}
+              {card?.node.scope && (
+                <button class="quiet" onClick={() => open(card.node)}>
+                  {labels.open}
+                </button>
+              )}
+              {counts && (
+                <dl class="structure-counts">
+                  <div>
+                    <dt>{labels.files}</dt>
+                    <dd>
+                      {labels.counts(counts.files.shown, counts.files.hidden)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{labels.inside}</dt>
+                    <dd>
+                      {labels.counts(
+                        counts.internal.shown,
+                        counts.internal.hidden,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{labels.inputs}</dt>
+                    <dd>
+                      {labels.counts(
+                        counts.incoming.shown,
+                        counts.incoming.hidden,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{labels.outputs}</dt>
+                    <dd>
+                      {labels.counts(
+                        counts.outgoing.shown,
+                        counts.outgoing.hidden,
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+              <details class="structure-index">
+                <summary>
+                  {labels.coverage}:{" "}
+                  {labels.coverageStatus[view.coverage.status]}
+                </summary>
+                <p>
+                  {labels.external}:{" "}
+                  {labels.counts(view.external.shown, view.external.hidden)}
+                </p>
+                <p>
+                  {labels.unassigned}:{" "}
+                  {labels.counts(view.unassigned.shown, view.unassigned.hidden)}
+                </p>
+                {view.coverage.notes.map((note, index) => (
+                  <p key={index}>{text(note)}</p>
+                ))}
+              </details>
+            </div>
+            <details class="structure-index structure-scroll-list">
+              <summary>{labels.allEdges}</summary>
+              {list(
+                view.edges.filter((item) => !item.incoming && !item.outgoing),
+                labels.allEdges,
+              )}
+            </details>
+            <details class="structure-index structure-scroll-list" open>
+              <summary>{labels.files}</summary>
+              <ul
+                class="structure-edges"
+                aria-label={messages.directorySummary}
+              >
+                {view.nodes.map(({ node }) => (
+                  <li key={node.id}>
+                    <button
+                      class="text-button"
+                      title={node.path}
+                      aria-pressed={card?.node.id === node.id}
+                      onClick={() => open(node)}
+                    >
+                      {node.scope ? node.name : node.path}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+            <div class="detail-actions">
+              {(["dependencies", "suggestions", "neighbors"] as const).map(
+                (kind) => (
+                  <button
+                    class="quiet"
+                    key={kind}
+                    aria-pressed={panel === kind}
+                    disabled={kind === "neighbors" && !activeDefinition}
+                    onClick={() => {
+                      setPanel(panel === kind ? undefined : kind);
+                      setOffset(0);
+                      setNeighbor(undefined);
+                    }}
+                  >
+                    {labels[kind]}
+                  </button>
+                ),
+              )}
+            </div>
+            {detailProblem && <ProblemNotice problem={detailProblem} />}
+            {panel === "neighbors" && (
+              <div class="detail-actions">
+                <button
+                  class="quiet"
+                  aria-pressed={incoming}
+                  onClick={() => {
+                    setIncoming(true);
+                    setNeighbor(undefined);
+                    setOffset(0);
+                  }}
+                >
+                  {labels.inputs}
+                </button>
+                <button
+                  class="quiet"
+                  aria-pressed={!incoming}
+                  onClick={() => {
+                    setIncoming(false);
+                    setNeighbor(undefined);
+                    setOffset(0);
+                  }}
+                >
+                  {labels.outputs}
+                </button>
+                {neighbor && (
+                  <button
+                    class="quiet"
+                    onClick={() => {
+                      setNeighbor(undefined);
+                      setOffset(0);
+                    }}
+                  >
+                    {messages.back}
                   </button>
                 )}
               </div>
-            </>
-          )}
+            )}
+            {currentPanel?.kind === "suggestions" && (
+              <section aria-label={labels.suggestions}>
+                <p>{labels.groupsWithheld(currentPanel.withheld)}</p>
+                <ul class="structure-edges">
+                  {currentPanel.items.map((item) => {
+                    const scope = view.scope.scope ?? root;
+                    const locations = [item.owner, ...item.members];
+                    const outside =
+                      scope.kind === "group"
+                        ? item.owner.location.file !== scope.owner
+                        : !!scope.path &&
+                          locations.some(
+                            ({ location }) =>
+                              !location.file.startsWith(scope.path + "/"),
+                          );
+                    return (
+                      <li key={item.owner.location.file}>
+                        <button
+                          class="text-button"
+                          title={item.owner.location.file}
+                          onClick={() => onSource(item.owner.location)}
+                        >
+                          <span>{item.owner.name}</span>
+                          <span class="structure-group-path">
+                            {item.owner.location.file}
+                          </span>
+                        </button>
+                        {outside && (
+                          <span class="muted">{labels.outsideScope}</span>
+                        )}
+                        <ul class="structure-edges">
+                          {item.members.map((member) => (
+                            <li key={member.location.file}>
+                              <button
+                                class="text-button"
+                                title={member.location.file}
+                                onClick={() => onSource(member.location)}
+                              >
+                                <span>{member.name}</span>
+                                <span class="structure-group-path">
+                                  {member.location.file}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        <button
+                          class="quiet"
+                          onClick={() => toggleGroup(item.owner.location.file)}
+                        >
+                          {bookmark.groups.includes(item.owner.location.file)
+                            ? labels.removeGroup
+                            : labels.applyGroup}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+            {(currentPanel?.kind === "dependencies" ||
+              currentPanel?.kind === "neighbors") && (
+              <section aria-label={labels[currentPanel.kind]}>
+                {currentPanel.kind === "dependencies" && (
+                  <p>
+                    {labels.unknown}:{" "}
+                    {labels.counts(
+                      currentPanel.unknown.shown,
+                      currentPanel.unknown.hidden,
+                    )}
+                  </p>
+                )}
+                <ul class="structure-edges">
+                  {currentPanel.items.map(({ key, location, name, sites }) => (
+                    <li key={key}>
+                      {location ? (
+                        <button
+                          class="text-button"
+                          title={key}
+                          onClick={() => onDefinition(key, location)}
+                        >
+                          {name}
+                        </button>
+                      ) : (
+                        <span title={key}>{name}</span>
+                      )}{" "}
+                      {labels.counts(sites.shown, sites.hidden)}
+                      {currentPanel.kind === "neighbors" && (
+                        <button
+                          class="quiet"
+                          onClick={() => {
+                            setNeighbor(key);
+                            setOffset(0);
+                          }}
+                        >
+                          {labels.sites}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {currentPanel?.kind === "neighbor-sites" && (
+              <ol class="structure-edges">
+                {currentPanel.items.map(
+                  ({ location, from, to, provenance }, index) => (
+                    <li key={offset + index}>
+                      {location ? (
+                        <button
+                          class="text-button"
+                          onClick={() => onSource(location, "neighbor")}
+                        >
+                          {location.file}:{location.line + 1}
+                        </button>
+                      ) : (
+                        <span>{labels.noPosition}</span>
+                      )}
+                      <div class="muted">
+                        {labels.originalEndpoints}: {from} → {to}
+                      </div>
+                      <code>{provenance}</code>
+                    </li>
+                  ),
+                )}
+              </ol>
+            )}
+            {currentPanel && "items" in currentPanel && (
+              <>
+                {!currentPanel.items.length && (
+                  <p class="empty">{labels.noRows}</p>
+                )}
+                <div class="detail-actions">
+                  {!!offset && (
+                    <button
+                      class="quiet"
+                      onClick={() => setOffset(Math.max(0, offset - 50))}
+                    >
+                      {labels.earlierPage}
+                    </button>
+                  )}
+                  {nextPage != null && (
+                    <button class="quiet" onClick={() => setOffset(nextPage)}>
+                      {labels.more}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </section>
