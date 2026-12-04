@@ -41,7 +41,7 @@ jq -r --argjson status "$status" --arg grouping "$grouping" \
         [$coverage.notes[] |
             select(.reason == "unassigned-file" or .reason == "overlapping-groups"
                 or .reason == "empty-group")] as $unowned |
-        ($missing[] | "self-check: production source missing from policy scope: \(.)" | diagnostic),
+        ($missing[] | "self-check: production source absent from the snapshot or outside policy scope: \(.)" | diagnostic),
         ($unowned[] | "self-check: \(.reason) \(location)" | diagnostic),
         (if $grouping == "module" then
             (.violations[] |

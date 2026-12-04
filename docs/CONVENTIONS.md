@@ -204,9 +204,10 @@ lists the roots, declarations and coverage. The report covers the following chec
   a defect of the change or a finding about the engine.
 - **Layering.** `gosanja structure check` evaluates each candidate against its declaration.
   The root package section counts internal relations and unresolved targets in declared
-  packages separately. The script also checks production source coverage and Cargo path
-  dependencies crossing the two Rust workspaces. A forbidden direction, held judgment,
-  unowned file, missing production source or undeclared scoped package fails the check.
+  packages separately. The script also checks production source coverage, browser binding
+  imports and Cargo dependencies crossing the two Rust workspaces. A forbidden direction,
+  held judgment, unowned file, missing production source or undeclared scoped package fails
+  the check.
 - **Coupling.** The pairs of source modules whose references to each other grew, largest
   growth first. Rust groups top-level files and directories under a crate's `src/`, Go
   groups by directory, and TypeScript groups top-level files and directories under

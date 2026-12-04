@@ -225,6 +225,12 @@ echo "== rust and viewer-rust: Cargo workspace boundary"
 jq -nr --slurpfile engine "$work/cargo-engine.json" --slurpfile viewer "$work/cargo-viewer.json" \
     -f "$jqdir/check-local-dependencies.jq" || failed=1
 
+adapter_unchanged() {
+    git diff --quiet "$base" -- "$1" ":(exclude)$1/gosanja.toml" || return 1
+    untracked=$(git ls-files --others --exclude-standard -- "$1" ":(exclude)$1/gosanja.toml") || exit 1
+    [ -z "$untracked" ]
+}
+
 go_adapter=$work/bin/gosanja-adapter-go
 mkdir -p "$work/bin"
 (
@@ -234,7 +240,7 @@ mkdir -p "$work/bin"
 )
 index "$here/adapters/go" "$work/go.new" --adapter "$go_adapter"
 policy go adapters/go/ "$work/go.new" "$here/adapters/go/gosanja.toml" "$work/cargo-engine.json" module
-if git diff --quiet "$base" -- adapters/go ':(exclude)adapters/go/gosanja.toml'; then
+if adapter_unchanged adapters/go; then
     printf '\n== go: adapter sources did not change; no comparison\n'
 elif [ ! -f "$work/base/adapters/go/go.mod" ]; then
     printf '\n== go: base has no adapter module; no comparison\n'
@@ -264,7 +270,7 @@ index "$ts_new" "$work/typescript.new" --adapter "$ts_adapter" --cache "$work/ts
 policy typescript adapters/typescript/ "$work/typescript.new" "$here/adapters/typescript/gosanja.toml" \
     "$work/cargo-engine.json" module
 
-if git diff --quiet "$base" -- adapters/typescript ':(exclude)adapters/typescript/gosanja.toml'; then
+if adapter_unchanged adapters/typescript; then
     printf '\n== typescript: adapter sources did not change; no comparison\n'
 elif [ ! -f "$ts_base/package-lock.json" ]; then
     printf '\n== typescript: base has no dependency lock; no comparison\n'
@@ -302,8 +308,14 @@ web_wasm=$(node viewer/web-wasm/tests/wasm-artifact.mjs "$work/web-build.jsonl")
 map_wasm=$(node viewer/web-wasm/tests/wasm-artifact.mjs "$work/web-build.jsonl" gosanja_viewer_map_wasm)
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_web "$web_wasm"
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_map "$map_wasm"
+run_jq "$work/web-tsconfig.json" \
+    '.include += ["bindings/gosanja_web.d.ts", "bindings/gosanja_map.d.ts"]' "$web/tsconfig.json"
+mv "$work/web-tsconfig.json" "$web/tsconfig.json"
 index "$web" "$work/viewer-web.new" --adapter "$ts_adapter" --cache "$work/ts-cache"
 policy viewer-web viewer/web/ "$work/viewer-web.new" "$here/viewer/web/gosanja.toml" \
     "$work/cargo-viewer.json" module
+"$gosanja" structure explain "$work/viewer-web.new" web-shared \
+    --config "$here/viewer/web/gosanja.toml" --format json >"$work/web-shared.json"
+node "$jqdir/check-web-binding-types.mjs" "$web" "$work/web-shared.json" "$ts_new" || failed=1
 
 exit "$failed"

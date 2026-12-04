@@ -27,27 +27,27 @@ description = "Produces Go build facts."
 [[module]]
 name = "syntax"
 paths = ["internal/syntax/"]
-description = "Defines the adapter result and layer contract."
+description = "Extracts written declarations and other syntax facts from indexed Go files."
 
 [[module]]
 name = "contract"
 paths = ["internal/contract/"]
-description = "Constructs the indexer process environment."
+description = "Defines the adapter result and layer contract."
 
 [[module]]
 name = "env"
 paths = ["internal/env/"]
-description = "Validates and normalises analysed paths."
+description = "Constructs the environment of Go processes started by the adapter."
 
 [[module]]
 name = "paths"
 paths = ["internal/paths/"]
-description = "Reads and normalises SCIP data."
+description = "Checks whether paths belong to the analysed root and normalises them."
 
 [[module]]
 name = "scipindex"
 paths = ["internal/scipindex/"]
-description = "Produces Go syntax facts."
+description = "Reads and normalises the SCIP index written by scip-go."
 
 [[rule]]
 name = "module-layering"

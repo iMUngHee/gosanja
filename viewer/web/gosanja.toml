@@ -1,7 +1,7 @@
 format-version = 1
 
 [scope]
-include = ["src/", "vite.config.ts"]
+include = ["src/", "vite.config.ts", "bindings/gosanja_web.d.ts", "bindings/gosanja_map.d.ts"]
 
 [[module]]
 name = "web-ui"
@@ -45,6 +45,16 @@ name = "web-build"
 paths = ["vite.config.ts"]
 description = "Configures the Vite build."
 
+[[module]]
+name = "web-wasm-bindings"
+paths = ["bindings/gosanja_web.d.ts"]
+description = "Declares the browser APIs generated from the viewer model."
+
+[[module]]
+name = "map-wasm-bindings"
+paths = ["bindings/gosanja_map.d.ts"]
+description = "Declares the browser APIs generated from the map layout engine."
+
 [[rule]]
 name = "module-layering"
 kind = "allowed-dependencies"
@@ -54,5 +64,9 @@ reference-site = "all"
 allowed = [
   { from = "web-ui", to = "web-shared" },
   { from = "web-ui", to = "web-worker" },
+  { from = "web-ui", to = "web-wasm-bindings" },
+  { from = "web-ui", to = "map-wasm-bindings" },
   { from = "web-worker", to = "web-shared" },
+  { from = "web-worker", to = "web-wasm-bindings" },
+  { from = "web-shared", to = "web-wasm-bindings" },
 ]
