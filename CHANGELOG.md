@@ -26,7 +26,8 @@ change may break compatibility, and an entry here says so when it does.
   sites. Existing commands keep emitting 1.0. Readers of 1.1 can join the site, status
   and coverage to the exact comparison snapshots.
 - Report ambiguous commit evidence in both 1.0 and 1.1 when repeated lines
-  let a Git hunk move across a recorded location.
+  let a Git hunk move across a recorded location. Old evidence checks line
+  alignment in both directions. New evidence uses forward line history.
 - Place named file groups under their common directory in the snapshot structure model.
   Add queries for definition neighbors, outgoing dependencies and optional grouping
   suggestions with recorded evidence.
