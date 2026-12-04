@@ -33,6 +33,7 @@ export function korean(): Catalog {
         legendDirection: "의존 방향은 위에서 아래로",
         legendCycle: "순환에서 되돌아가는 방향",
         legendShared: "공통 선",
+        legendMixed: "종류가 섞인 선은 민트색",
         legendReferenceCount: "참조 수",
         relationKinds: {
           call: "호출",
@@ -67,7 +68,7 @@ export function korean(): Catalog {
         unplacedFacts: "양끝을 모두 배치하지 못한 관계 사실",
         "external-relations": "외부 관계 사실",
         legendTrunk:
-          "여러 방향이 공통 선을 씁니다. 종류가 섞이면 민트색으로 표시됩니다. 선을 누르면 해당 방향을 볼 수 있습니다.",
+          "여러 방향이 공통 선을 씁니다. 선을 누르면 해당 방향을 볼 수 있습니다.",
         legendCounts: "갈래 옆 숫자는 그 방향의 참조 위치 수입니다.",
         references: (count) => "참조 " + formatNumber(count) + "곳",
         omittedFileCounts: (count) =>

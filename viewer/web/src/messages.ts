@@ -43,6 +43,7 @@ const messages = {
     legendDirection: "Dependencies flow downward",
     legendCycle: "Cycle return direction",
     legendShared: "Shared route",
+    legendMixed: "Mixed kinds in mint",
     legendReferenceCount: "Number of references",
     relationKinds: {
       call: "Call",
@@ -83,7 +84,7 @@ const messages = {
     unplacedFacts: "Relationship facts without a placed endpoint",
     "external-relations": "External relationship facts",
     legendTrunk:
-      "A shared line connects several directions. Mint marks a combination of kinds. Select the line to see its directions.",
+      "A shared line connects several directions. Select the line to see its directions.",
     legendCounts:
       "A number beside a branch counts references in that direction.",
     references: (count: number) => counted(count, "reference", "references"),

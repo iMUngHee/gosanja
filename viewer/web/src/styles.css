@@ -33,10 +33,10 @@
   --source-mark: color-mix(in srgb, var(--amber) 26%, var(--surface));
   --source-reference: var(--indigo);
   --source-gap: var(--red);
-  --map-kind-type: var(--source-type);
-  --map-kind-constant: #bd8ac7;
+  --map-kind-type: #b0e8f8;
+  --map-kind-constant: #c080f8;
   --map-kind-other: var(--muted);
-  --map-kind-mixed: #96d9b1;
+  --map-kind-mixed: #60e0b0;
 }
 :root[data-theme="Catppuccin"] {
   --canvas: #11111b;
@@ -58,9 +58,9 @@
   --source-comment: #9399b2;
   --source-type: #f9e2af;
   --source-function: #89b4fa;
-  --map-kind-type: var(--indigo);
-  --map-kind-constant: var(--source-literal);
-  --map-kind-mixed: #7ea38d;
+  --map-kind-type: #c8e8f8;
+  --map-kind-constant: #f8b888;
+  --map-kind-mixed: #78a890;
 }
 :root[data-theme="Dracula"] {
   --canvas: #21222c;
@@ -82,8 +82,9 @@
   --source-comment: #6272a4;
   --source-type: #8be9fd;
   --source-function: #50fa7b;
-  --map-kind-constant: var(--source-literal);
-  --map-kind-mixed: #5ac199;
+  --map-kind-type: #90d8f8;
+  --map-kind-constant: #c090f8;
+  --map-kind-mixed: #68b8a8;
 }
 
 *,
@@ -1047,7 +1048,7 @@ mark.point {
     [controls] auto
     [notice] auto
     [incoming] auto
-    [content] minmax(0, 1fr)
+    [content] var(--structure-map-track, minmax(0, 1fr))
     [legend] auto
     [outgoing] auto
     [drawer] auto
@@ -1108,7 +1109,6 @@ mark.point {
   border-block-start-style: dashed;
 }
 .structure-legend .legend-shared::before {
-  --legend-ink: var(--map-kind-mixed);
   border-block-start-width: 3px;
 }
 
@@ -1186,6 +1186,7 @@ mark.point {
 }
 
 .structure-boundary-summary {
+  grid-column: 1 / -1;
   z-index: 1;
   justify-self: center;
   display: flex;
@@ -1211,12 +1212,8 @@ mark.point {
 .structure-outside-name {
   min-width: 0;
   max-inline-size: 100%;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
   font-family: var(--mono);
-}
-.structure-outside-name > span {
-  white-space: nowrap;
 }
 
 .structure-map-first .structure-map-notices {
@@ -1278,7 +1275,9 @@ mark.point {
 
 @media (min-width: 1001px) {
   .structure-map-first:has([data-map-drawer="source"]:not([hidden])) {
-    --structure-reader-track: minmax(0, 0.47fr);
+    --structure-map-track: minmax(50%, 2fr);
+    /* The reader takes all remaining space when the map hits its minimum. */
+    --structure-reader-track: minmax(0, 1fr);
   }
 
   .structure-map-first [data-map-drawer="source"]:not([hidden]) {
@@ -1294,11 +1293,6 @@ mark.point {
 
   .structure-map-first .tree-panel:not([hidden]) {
     justify-self: start;
-  }
-
-  .structure-map-first:has(.tree-panel[data-map-drawer]:not([hidden]))
-    .structure-map-viewport {
-    margin-inline-start: var(--structure-drawer-width);
   }
 
   .structure-map-first:has(
@@ -1318,15 +1312,12 @@ mark.point {
 }
 
 .structure-map-first
-  :is(
-    .map-workspace-actions .atlas-icon,
-    .structure-map-options-toggle,
-    .structure-back-to-map
-  ) {
+  :is(.map-workspace-actions .atlas-icon, .structure-map-options-toggle),
+.structure-map-first .structure-back-to-map {
   display: none;
 }
 
-@media (max-width: 1000px) {
+@media (width < 1400px) {
   .structure-map-first.map-workspace-toolbar {
     grid-template-columns: max-content minmax(0, 1fr);
   }
@@ -1357,15 +1348,11 @@ mark.point {
   }
 
   .structure-map-first
-    :is(
-      .map-workspace-actions .atlas-icon,
-      .structure-map-options-toggle,
-      .structure-back-to-map
-    ) {
+    :is(.map-workspace-actions .atlas-icon, .structure-map-options-toggle) {
     display: inline-flex;
   }
 
-  .structure-map-first :is(.structure-action-label, .map-workspace-boundary) {
+  .structure-map-first .structure-action-label {
     display: none;
   }
 
@@ -1402,18 +1389,58 @@ mark.point {
     scrollbar-width: thin;
   }
 
-  .structure-map-first .structure-legend {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
-  }
-
   .structure-map-first .structure-map-notices {
     min-height: 24px;
   }
+}
 
-  .structure-map-first .structure-notice-copy {
-    display: block;
+@media (1000px < width < 1400px) {
+  .structure-map-first.map-workspace-toolbar {
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+  }
+
+  .structure-map-first .structure-breadcrumbs {
+    grid-row: actions;
+    grid-column: 3;
+    align-self: start;
+    min-width: 0;
+  }
+}
+
+@media (width > 1000px) and (max-height: 800px) {
+  .structure-map-first:has([data-map-drawer="source"]:not([hidden]))
+    .map-workspace-boundary {
+    display: none;
+  }
+
+  .structure-map-first .source-panel {
+    padding: 12px;
+  }
+}
+
+@media (width > 1000px) and (max-height: 600px) {
+  .structure-map-first:has([data-map-drawer="source"]:not([hidden]))
+    .structure-legend {
+    gap: 2px 10px;
+  }
+
+  .structure-map-first .source-panel {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .structure-map-first .map-workspace-boundary {
+    display: none;
+  }
+
+  .structure-map-first .structure-back-to-map {
+    display: inline-flex;
+  }
+
+  .structure-map-first .structure-legend {
+    gap: 1px 9px;
+    padding-block: 2px;
   }
 
   .structure-map-first.map-workspace-toolbar
@@ -1434,6 +1461,12 @@ mark.point {
       [data-map-drawer]:not([data-map-drawer="source"])
     ) {
     visibility: hidden;
+  }
+}
+
+@media (max-width: 600px) {
+  .structure-map-first .structure-notice-copy {
+    display: block;
   }
 }
 
@@ -1480,6 +1513,11 @@ mark.point {
     margin-inline-start: 0;
   }
 
+  .structure-map-first
+    :is(.map-workspace-actions, .structure-map-tools, .structure-breadcrumbs) {
+    padding-block: 2px;
+  }
+
   .structure-map-first .structure-breadcrumbs .text-button {
     min-height: 30px;
     white-space: nowrap;
@@ -1515,7 +1553,6 @@ mark.point {
 .structure-map-first .structure-site-list .text-button {
   min-width: 0;
   text-align: start;
-  overflow-x: auto;
 }
 
 .structure-site-address {
@@ -1525,6 +1562,13 @@ mark.point {
 .structure-site-address .source-path {
   display: inline;
   overflow: visible;
+}
+
+.structure-site-address .source-path > span {
+  display: inline-block;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .structure-site-address > span:last-child {
@@ -1821,6 +1865,18 @@ mark.point {
 @media (max-width: 480px) {
   .application:has(.structure-map-first) {
     grid-template-columns: minmax(62px, 18vw) minmax(0, 1fr);
+  }
+  .structure-map-first :is(.map-workspace-actions, .structure-map-tools) {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .structure-map-first .map-workspace-actions {
+    margin-inline-start: 4px;
+  }
+  .structure-map-first .structure-map-tools {
+    max-inline-size: calc(100% - 6px);
+    margin-inline: 2px 4px;
+    flex-wrap: wrap;
   }
   .application:has(.structure-map-first) .app-rail .nav-link {
     flex-direction: column;

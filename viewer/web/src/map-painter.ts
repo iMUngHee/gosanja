@@ -38,7 +38,10 @@ export type Bounds = {
   right: number;
   bottom: number;
 };
-type PaintBlocker = Bounds & { segment?: number };
+type PaintBlocker = Bounds & {
+  segment?: number;
+  route?: Bounds & { segment?: number };
+};
 type PaintContext = Pick<
   CanvasRenderingContext2D,
   | "setTransform"
@@ -247,11 +250,8 @@ export function paintMap(
   const visible = visibleWorld(camera, size);
   const routes = geometry.shared_corridors
     ? paintCorridors(context, geometry, zoom, colors, focusedEdge)
-    : {
-        obstacles: paintEdges(context, geometry, zoom, colors, focusedEdge),
-        sharedArrivals: undefined,
-      };
-  const blockers = routes.obstacles.filter((box) => overlaps(box, visible));
+    : paintEdges(context, geometry, zoom, colors, focusedEdge);
+  const blockers = routes.filter((box) => overlaps(box, visible));
   const { cards, nodes, node_labels: labels, node_details: details } = geometry;
   let fileCountsOmitted = 0;
   for (let i = 0; i < cards.length; i += 4) {
@@ -320,7 +320,6 @@ export function paintMap(
     geometry,
     visible,
     blockers,
-    routes.sharedArrivals,
     zoom,
     colors,
     focusedEdge,
@@ -521,7 +520,6 @@ function paintCorridors(
 ) {
   const { edges, points, hidden_edges, muted_edges, dashed_edges } = geometry;
   const obstacles: PaintBlocker[] = [];
-  const sharedArrivals = new Set<number>();
   type Part = {
     id: number;
     point: number;
@@ -595,11 +593,6 @@ function paintCorridors(
         if (at > previous && members.size) {
           const parts = [...members];
           const active = style(parts);
-          if (parts.length > 1) {
-            for (const member of parts) {
-              if (member.terminal) sharedArrivals.add(member.id);
-            }
-          }
           const from: [number, number] = along
             ? [fixed, previous]
             : [previous, fixed];
@@ -615,6 +608,10 @@ function paintCorridors(
           obstacles.push({
             ...lineBounds(from, to, context.lineWidth / 2),
             segment: (active ?? parts[0]).point,
+            route: {
+              ...lineBounds(from, to, 0),
+              segment: parts.length === 1 ? parts[0].point : undefined,
+            },
           });
         }
         if (start) members.add(part);
@@ -629,7 +626,7 @@ function paintCorridors(
   }
   context.globalAlpha = 1;
   context.setLineDash([]);
-  return { obstacles, sharedArrivals };
+  return obstacles;
 }
 
 function segmentBounds(points: Float64Array, end: number, inset = 0): Bounds {
@@ -658,7 +655,6 @@ function paintEdgeLabels(
   geometry: MapGeometry,
   visible: Bounds,
   blockers: PaintBlocker[],
-  sharedArrivals: ReadonlySet<number> | undefined,
   zoom: number,
   colors: MapColors,
   focusedEdge?: number,
@@ -712,17 +708,14 @@ function paintEdgeLabels(
     const subject = labels[index];
     const id = edges[index * 5];
     if (!subject || geometry.hidden_edges?.has(id)) return;
-    const width = context.measureText(subject).width + 2 * padding;
+    const metrics = context.measureText(subject);
+    const width = metrics.width + 2 * padding;
     const active = id === focusedEdge;
     const edgeOffset = index * 5;
     const first = edges[edgeOffset + 3] * 2;
     const end = first + edges[edgeOffset + 4] * 2;
     const branch = geometry.branches?.get(id);
-    const from = geometry.shared_corridors
-      ? end - 4
-      : branch?.atTarget === false
-        ? first + 4
-        : first;
+    const from = branch?.atTarget === false ? first + 4 : first;
     const to = branch?.atTarget ? end - 4 : end;
     const anchors: {
       x: number;
@@ -754,11 +747,12 @@ function paintEdgeLabels(
       });
     }
     if (!segments.length) return;
-    if (sharedArrivals?.has(id) && !active) {
-      counts.omitted++;
-      return;
-    }
-    segments.sort((a, b) => Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy));
+    segments.sort(
+      (a, b) =>
+        (geometry.shared_corridors
+          ? Number(b.point === to - 2) - Number(a.point === to - 2)
+          : 0) || Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy),
+    );
     for (const { x, y, dx, dy, point } of segments.slice(0, 4)) {
       const acrossX =
         dx === 0
@@ -808,6 +802,41 @@ function paintEdgeLabels(
           )
         )
           continue;
+        if (geometry.shared_corridors) {
+          const midY =
+            y +
+            (metrics.actualBoundingBoxDescent -
+              metrics.actualBoundingBoxAscent) /
+              2;
+          const gap = 4 / zoom;
+          const reach = Math.hypot(x - link.x, midY - link.y) + gap;
+          const nearby = new Set(
+            stripsFor({
+              left: x - reach,
+              right: x + reach,
+              top: midY - reach,
+              bottom: midY + reach,
+            }).flat(),
+          );
+          let nearest = Infinity;
+          let secondNearest = Infinity;
+          let owner: number | undefined;
+          for (const { route } of nearby) {
+            if (!route) continue;
+            const distance = Math.hypot(
+              Math.max(route.left - x, 0, x - route.right),
+              Math.max(route.top - midY, 0, midY - route.bottom),
+            );
+            if (distance < nearest) {
+              secondNearest = nearest;
+              nearest = distance;
+              owner = route.segment;
+            } else {
+              secondNearest = Math.min(secondNearest, distance);
+            }
+          }
+          if (owner !== link.segment || secondNearest - nearest < gap) continue;
+        }
         block(lead);
         context.globalAlpha =
           active || focusedEdge === undefined ? 1 : mutedRouteOpacity;

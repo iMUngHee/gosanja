@@ -182,7 +182,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   strokes.length = 0;
   assert.deepEqual(
     paintMap(context, size, size, shared, sharedCamera, colors),
-    { drawn: 0, omitted: 2 },
+    { drawn: 2, omitted: 0 },
   );
   const sharedArrival = () =>
     strokes.filter(
@@ -209,7 +209,34 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       kind: "edge",
       id: 1,
     }),
-    { drawn: 1, omitted: 1 },
+    { drawn: 2, omitted: 0 },
+  );
+  const neighbouringArrivals: MapGeometry = {
+    ...shared,
+    edges: Uint32Array.of(1, 10, 11, 0, 2, 2, 12, 13, 2, 2),
+    points: Float64Array.of(80, 12, 80, 96, 83, 12, 83, 96),
+    edge_label_positions: new Float64Array(4),
+    edge_labels: ["12", "34"],
+  };
+  assert.deepEqual(
+    paintMap(context, size, size, neighbouringArrivals, sharedCamera, colors),
+    { drawn: 0, omitted: 2 },
+  );
+  const coincidentArrivals = {
+    ...neighbouringArrivals,
+    points: Float64Array.of(80, 12, 80, 96, 80, 12, 80, 96),
+  };
+  assert.deepEqual(
+    paintMap(context, size, size, coincidentArrivals, sharedCamera, colors),
+    { drawn: 0, omitted: 2 },
+  );
+  const separatedArrivals = {
+    ...neighbouringArrivals,
+    points: Float64Array.of(80, 12, 80, 96, 88, 12, 88, 96),
+  };
+  assert.deepEqual(
+    paintMap(context, size, size, separatedArrivals, sharedCamera, colors),
+    { drawn: 2, omitted: 0 },
   );
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);

@@ -34,7 +34,7 @@ async function drill(page: Page, path: string) {
   await expect(page.locator(".structure-canvas")).toBeFocused();
 }
 
-async function openEdge(page: Page, name: string) {
+async function openEdge(page: Page, name: string | RegExp) {
   const properties = page.getByRole("button", { name: "Map properties" });
   if ((await properties.getAttribute("aria-expanded")) !== "true")
     await properties.click();
@@ -53,6 +53,38 @@ async function initialFitCenter(canvas: Locator) {
   return canvas.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { x: rect.width / 2, y: rect.height / 2 };
+  });
+}
+
+function textFits(groups: Locator) {
+  return groups.evaluateAll((elements) =>
+    elements.map((element) => {
+      const bounds = element.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return (
+        element.scrollWidth <= element.clientWidth &&
+        Array.from(range.getClientRects()).every(
+          (text) =>
+            text.left >= bounds.left - 0.5 &&
+            text.right <= bounds.right + 0.5 &&
+            text.top >= bounds.top - 0.5 &&
+            text.bottom <= bounds.bottom + 0.5,
+        )
+      );
+    }),
+  );
+}
+
+function cameraInScreen(canvas: Locator) {
+  return canvas.evaluate((surface: HTMLCanvasElement) => {
+    const { a, e, f } = surface.getContext("2d")!.getTransform();
+    const { left, top, width, height } = surface.getBoundingClientRect();
+    return [
+      (a * width) / surface.width,
+      left + (e * width) / surface.width,
+      top + (f * height) / surface.height,
+    ];
   });
 }
 
@@ -124,6 +156,106 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
   const legend = toolbar.getByRole("region", { name: "Legend" });
   await expect(legend.getByText("Cycle return direction")).toBeVisible();
   await expect(legend.getByText("Number of references")).toBeVisible();
+  await expect(legend.getByText("Mixed kinds in mint")).toBeVisible();
+  const samples = await legend.evaluate((element) =>
+    [".legend-shared", '[data-kind="other"]'].map((selector) => {
+      const ink = getComputedStyle(
+        element.querySelector(selector)!,
+        "::before",
+      );
+      return [
+        ink.borderTopColor,
+        Number.parseFloat(ink.borderTopWidth),
+      ] as const;
+    }),
+  );
+  expect(samples[0][0]).toBe(samples[1][0]);
+  expect(samples[0][1]).toBeGreaterThan(samples[1][1]);
+});
+
+test("the file tree keeps the map in place on desktop and compact screens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/go-flow/");
+  await drill(page, "meter");
+  const canvas = page.locator(".structure-canvas");
+  const tree = page.getByRole("button", { name: "File tree", exact: true });
+  for (const [width, height] of [
+    [1480, 960],
+    [1366, 768],
+    [1280, 720],
+    [1001, 480],
+    [740, 480],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        canvas.evaluate((surface: HTMLCanvasElement) => {
+          const bounds = surface.getBoundingClientRect();
+          return (
+            surface.width === Math.round(bounds.width * devicePixelRatio) &&
+            surface.height === Math.round(bounds.height * devicePixelRatio)
+          );
+        }),
+      )
+      .toBe(true);
+    await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+    const before = await cameraInScreen(canvas);
+    for (const expanded of ["true", "false"]) {
+      await tree.click();
+      await expect(tree).toHaveAttribute("aria-expanded", expanded);
+      await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+      await expect
+        .poll(
+          async () =>
+            Math.max(
+              ...(await cameraInScreen(canvas)).map((coordinate, index) =>
+                Math.abs(coordinate - before[index]),
+              ),
+            ),
+          { message: `tree expanded ${expanded} at ${width}×${height}` },
+        )
+        .toBeLessThan(0.005);
+    }
+  }
+});
+
+test("a long outside module name wraps inside its boundary button", async ({
+  page,
+}) => {
+  const name = "module".repeat(43) + ".go";
+  await page.route("**/snap/long-outside/*", async (route) => {
+    const response = await route.fetch({
+      url: route.request().url().replace("/long-outside/", "/go-flow/"),
+    });
+    await route.fulfill({
+      response,
+      body: (await response.text()).replaceAll("external_test.go", name),
+    });
+  });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await openMap(page, "/snap/long-outside/");
+  await drill(page, "meter");
+  const label = page
+    .locator(".structure-outside-name")
+    .filter({ hasText: name });
+  await expect(label).toBeVisible();
+  const layout = await label.evaluate((element) => {
+    const boundary = element.closest("button")!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lines = Array.from(range.getClientRects());
+    return {
+      wraps: new Set(lines.map((line) => line.top)).size > 1,
+      fits: lines.every(
+        (line) => line.left >= boundary.left && line.right <= boundary.right,
+      ),
+      scrolls: element.scrollWidth > element.clientWidth,
+    };
+  });
+  expect(layout).toEqual({ wraps: true, fits: true, scrolls: false });
 });
 
 for (const locale of ["en", "ko"]) {
@@ -175,6 +307,9 @@ for (const locale of ["en", "ko"]) {
       const layout = page.locator(".structure-map-first");
       for (const [width, height] of [
         [1480, 960],
+        [1366, 768],
+        [1100, 650],
+        [1001, 480],
         [740, 480],
         [390, 850],
       ]) {
@@ -476,18 +611,8 @@ test("structure and verified source share selection across a narrow pane change"
   await expect(canvas).toBeVisible();
   await expect(notice).toBeInViewport({ ratio: 1 });
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-  const camera = () =>
-    canvas.evaluate((surface: HTMLCanvasElement) => {
-      const { a, e, f } = surface.getContext("2d")!.getTransform();
-      const { width, height } = surface.getBoundingClientRect();
-      return [
-        (a * width) / surface.width,
-        (e * width) / surface.width,
-        (f * height) / surface.height,
-      ];
-    });
   // The rounded backing size can introduce subpixel error in CSS coordinates.
-  const before = await camera();
+  const before = await cameraInScreen(canvas);
   const properties = panes.getByRole("button", { name: "Map properties" });
   for (const _ of [0, 1]) {
     await properties.click();
@@ -495,7 +620,7 @@ test("structure and verified source share selection across a narrow pane change"
     await expect
       .poll(async () =>
         Math.max(
-          ...(await camera()).map((coordinate, index) =>
+          ...(await cameraInScreen(canvas)).map((coordinate, index) =>
             Math.abs(coordinate - before[index]),
           ),
         ),
@@ -1160,19 +1285,29 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
   page,
 }) => {
   await page.addInitScript(() => {
-    const stroke = CanvasRenderingContext2D.prototype.stroke;
-    CanvasRenderingContext2D.prototype.stroke = function (path?: Path2D) {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const { beginPath, lineTo, stroke } = prototype;
+    const segments = new WeakMap<CanvasRenderingContext2D, number>();
+    prototype.beginPath = function () {
+      segments.set(this, 0);
+      return beginPath.call(this);
+    };
+    prototype.lineTo = function (x, y) {
+      segments.set(this, (segments.get(this) ?? 0) + 1);
+      return lineTo.call(this, x, y);
+    };
+    prototype.stroke = function (path?: Path2D) {
       const canvas = this.canvas;
-      const mixed = getComputedStyle(canvas)
-        .getPropertyValue("--map-kind-mixed")
-        .trim();
       const width = this.lineWidth * Number(canvas.dataset.zoom);
       if (
         canvas.matches(".structure-canvas") &&
-        this.strokeStyle === mixed &&
-        Math.abs(width - 1.25) < 0.01
+        segments.get(this) === 1 &&
+        (Math.abs(width - 1.25) < 0.01 || Math.abs(width - 2.4) < 0.01) &&
+        this.strokeStyle ===
+          getComputedStyle(canvas).getPropertyValue("--map-kind-mixed").trim()
       ) {
-        canvas.dataset.testMixedDirection = "true";
+        if (width < 2) canvas.dataset.testMixedDirection = "true";
+        else canvas.dataset.testMixedSharedLine = "true";
       }
       if (path) return stroke.call(this, path);
       return Reflect.apply(stroke, this, []);
@@ -1215,6 +1350,148 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
   await expect(
     kinds.getByText(/can describe the same relationship/),
   ).toBeVisible();
+
+  await openMap(page, "/snap/go-flow/");
+  await expect(page.locator(".structure-canvas")).toHaveAttribute(
+    "data-test-mixed-shared-line",
+    "true",
+  );
+});
+
+test("route kinds and selection retain distinct inks in every theme", async ({
+  page,
+}) => {
+  await openMap(page, "/snap/go-flow/");
+  const legend = page.getByRole("region", { name: "Legend" });
+  const names = [
+    "background",
+    "type",
+    "constant",
+    "other",
+    "mixed",
+    "selection",
+  ];
+  const session = await page.context().newCDPSession(page);
+  const linear = (value: number) => {
+    const channel = value / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const oklab = (pixel: number[]) => {
+    const [r, g, b] = pixel.map(linear);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
+  const distance = (a: number[], b: number[]) =>
+    100 * Math.hypot(...a.map((value, index) => value - b[index]));
+  const luminance = (pixel: number[]) => {
+    const [r, g, b] = pixel.map(linear);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  await legend.evaluate((element) => {
+    const swatches = document.createElement("canvas");
+    swatches.id = "route-swatches";
+    swatches.width = 60;
+    swatches.height = 20;
+    swatches.style.position = "fixed";
+    swatches.style.inset = "0 auto auto 0";
+    swatches.style.zIndex = "100";
+    element.append(swatches);
+  });
+  const swatches = page.locator("#route-swatches");
+  for (const theme of ["Tokyo Night", "Catppuccin", "Dracula"]) {
+    await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await swatches.evaluate((canvas: HTMLCanvasElement) => {
+      const context = canvas.getContext("2d")!;
+      const theme = getComputedStyle(canvas);
+      const colors = [
+        theme.getPropertyValue("--canvas"),
+        ...["type", "constant", "other", "mixed"].map(
+          (kind) =>
+            getComputedStyle(
+              canvas.parentElement!.querySelector(`[data-kind="${kind}"]`)!,
+              "::before",
+            ).borderTopColor,
+        ),
+        theme.getPropertyValue("--amber"),
+      ];
+      context.fillStyle = colors[0].trim();
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      colors.forEach((color, column) => {
+        context.fillStyle = color.trim();
+        context.globalAlpha = 1;
+        context.fillRect(column * 10, 0, 10, 10);
+        context.globalAlpha = 0.72;
+        context.fillRect(column * 10, 10, 10, 10);
+      });
+      context.globalAlpha = 1;
+    });
+    for (const mode of ["none", "protanopia", "deuteranopia", "tritanopia"]) {
+      await session.send("Emulation.setEmulatedVisionDeficiency", {
+        type: mode,
+      });
+      const png = (await swatches.screenshot({ scale: "css" })).toString(
+        "base64",
+      );
+      const rows = await page.evaluate(async (encoded) => {
+        const bytes = Uint8Array.from(atob(encoded), (byte) =>
+          byte.charCodeAt(0),
+        );
+        const bitmap = await createImageBitmap(
+          new Blob([bytes], { type: "image/png" }),
+        );
+        const context = new OffscreenCanvas(
+          bitmap.width,
+          bitmap.height,
+        ).getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        return [5, 15].map((y) =>
+          Array.from({ length: 6 }, (_, index) =>
+            Array.from(
+              context.getImageData(index * 10 + 5, y, 1, 1).data,
+            ).slice(0, 3),
+          ),
+        );
+      }, png);
+      const [normal, faded] = rows.map((row) => row.map(oklab));
+      const contrastBase = luminance(rows[0][0]) + 0.05;
+      for (let ink = 1; ink < names.length - 1; ink++) {
+        const name = [theme, mode, names[ink]].join(" / ");
+        expect(
+          (luminance(rows[1][ink]) + 0.05) / contrastBase,
+          name,
+        ).toBeGreaterThanOrEqual(4);
+        expect(
+          distance(faded[ink], normal[5]),
+          name + " / selection",
+        ).toBeGreaterThanOrEqual(8);
+        for (let other = ink + 1; other < names.length; other++) {
+          const pair = name + " / " + names[other];
+          expect(
+            distance(normal[ink], normal[other]),
+            pair,
+          ).toBeGreaterThanOrEqual(8);
+          if (other < names.length - 1)
+            expect(
+              distance(faded[ink], faded[other]),
+              pair + " faded",
+            ).toBeGreaterThanOrEqual(7);
+        }
+      }
+    }
+    await session.send("Emulation.setEmulatedVisionDeficiency", {
+      type: "none",
+    });
+  }
+  await session.detach();
 });
 
 test("a definition keeps its neighbor provenance while opening the recorded site", async ({
@@ -1281,6 +1558,83 @@ for (const project of projects) {
         "Set GOSANJA_STRUCTURE_CORPUS to the paired snapshots and source roots.",
       );
       test.setTimeout(80_000);
+      await page.addInitScript(() => {
+        const prototype = CanvasRenderingContext2D.prototype;
+        const { beginPath, fillRect, moveTo, lineTo, stroke, fillText } =
+          prototype;
+        type Point = [number, number];
+        const paths = new WeakMap<CanvasRenderingContext2D, Point[]>();
+        const routes: [Point, Point][] = [];
+        prototype.beginPath = function () {
+          paths.set(this, []);
+          return beginPath.call(this);
+        };
+        prototype.moveTo = function (x, y) {
+          paths.get(this)?.push([x, y]);
+          return moveTo.call(this, x, y);
+        };
+        prototype.lineTo = function (x, y) {
+          paths.get(this)?.push([x, y]);
+          return lineTo.call(this, x, y);
+        };
+        prototype.fillRect = function (x, y, width, height) {
+          const canvas = this.canvas;
+          if (
+            canvas.matches(".structure-canvas") &&
+            width === canvas.width &&
+            height === canvas.height
+          ) {
+            routes.length = 0;
+            canvas.dataset.testLabelCount = "0";
+            canvas.dataset.testAmbiguousLabels = "0";
+          }
+          return fillRect.call(this, x, y, width, height);
+        };
+        prototype.stroke = function (path?: Path2D) {
+          const line = paths.get(this);
+          if (this.canvas.matches(".structure-canvas") && line?.length === 2)
+            routes.push([line[0], line[1]]);
+          if (path) return stroke.call(this, path);
+          return Reflect.apply(stroke, this, []);
+        };
+        prototype.fillText = function (text, x, y, maxWidth) {
+          const canvas = this.canvas;
+          if (
+            canvas.matches(".structure-canvas") &&
+            this.textAlign === "center"
+          ) {
+            const metrics = this.measureText(text);
+            const midY =
+              y +
+              (metrics.actualBoundingBoxDescent -
+                metrics.actualBoundingBoxAscent) /
+                2;
+            const distances = routes
+              .map(([[ax, ay], [bx, by]]) =>
+                Math.hypot(
+                  Math.max(Math.min(ax, bx) - x, 0, x - Math.max(ax, bx)),
+                  Math.max(Math.min(ay, by) - midY, 0, midY - Math.max(ay, by)),
+                ),
+              )
+              .sort((a, b) => a - b);
+            const zoom =
+              (this.getTransform().a * canvas.getBoundingClientRect().width) /
+              canvas.width;
+            canvas.dataset.testLabelCount = String(
+              Number(canvas.dataset.testLabelCount) + 1,
+            );
+            if (
+              distances.length > 1 &&
+              (distances[1] - distances[0]) * zoom < 3.999
+            )
+              canvas.dataset.testAmbiguousLabels = String(
+                Number(canvas.dataset.testAmbiguousLabels) + 1,
+              );
+          }
+          if (maxWidth === undefined) return fillText.call(this, text, x, y);
+          return fillText.call(this, text, x, y, maxWidth);
+        };
+      });
       if (project.name === "typescript") {
         await page.addInitScript(() => {
           const prototype = CanvasRenderingContext2D.prototype;
@@ -1333,6 +1687,64 @@ for (const project of projects) {
       await page.setViewportSize({ width: 1480, height: 960 });
       await openMap(page, "/snap/structure-" + project.name + "/");
       for (const path of project.drill) await drill(page, path);
+      const surface = page.locator(".structure-canvas");
+      await expect(surface).toHaveAttribute("data-initial-fit", "complete");
+      await expect(surface).toHaveAttribute(
+        "data-test-label-count",
+        /^[1-9]\d*$/,
+      );
+      await expect(surface).toHaveAttribute("data-test-ambiguous-labels", "0");
+      const legend = page.getByRole("region", { name: /Legend|범례/ });
+      const language = page.getByRole("combobox", { name: /Language|언어/ });
+      for (const locale of ["ko", "en"]) {
+        await language.selectOption(locale);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        for (const [width, height] of [
+          [740, 480],
+          [390, 844],
+        ]) {
+          await page.setViewportSize({ width, height });
+          await expect(legend).toBeVisible();
+          await expect.poll(() => textFits(legend)).toEqual([true]);
+          const controls = page.locator(
+            ".map-workspace-actions button, .structure-map-tools > button",
+          );
+          for (const button of await controls.all())
+            await expect(button).toBeInViewport({ ratio: 1 });
+          if (width === 740) {
+            await expect
+              .poll(() =>
+                page.locator(".structure-canvas").evaluate((canvas) => {
+                  const { width, height } = canvas.getBoundingClientRect();
+                  return (width * height) / (innerWidth * innerHeight);
+                }),
+              )
+              .toBeGreaterThanOrEqual(0.6);
+          }
+        }
+      }
+      await page.setViewportSize({ width: 1480, height: 960 });
+      if (project.name === "typescript") {
+        const longPaths = await openEdge(
+          page,
+          /^eslint-plugin → types [\d,]+$/,
+        );
+        await longPaths.getByRole("button", { name: "Next page" }).click();
+        const path = longPaths
+          .getByRole("button", {
+            name: /adjacent-overload-signatures\.ts:71:22/,
+          })
+          .first();
+        for (const [width, height] of [
+          [1480, 960],
+          [1001, 480],
+        ]) {
+          await page.setViewportSize({ width, height });
+          await expect(path).toBeVisible();
+          await expect.poll(() => textFits(path)).toEqual([true]);
+        }
+        await page.setViewportSize({ width: 1480, height: 960 });
+      }
       const sites = await openEdge(page, project.edge);
       const expectedSite = sites.getByRole("button", {
         name: project.file + ":" + project.position,
@@ -1347,6 +1759,52 @@ for (const project of projects) {
         project.token,
       );
       await expect(expectedSite).toHaveAttribute("aria-current", "location");
+      for (const [width, height] of [
+        [1480, 960],
+        [1366, 768],
+        [1280, 720],
+        [1100, 650],
+        [1001, 480],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await expect
+          .poll(
+            () =>
+              page.locator(".structure-map-first").evaluate((layout) => {
+                const bounds = layout.getBoundingClientRect();
+                const map = layout.querySelector(".structure-canvas")!;
+                const source = layout.querySelector(".source-panel")!;
+                const reader = source.getBoundingClientRect();
+                const padding = getComputedStyle(source);
+                return {
+                  mapTakesHalf:
+                    map.getBoundingClientRect().height >= bounds.height / 2,
+                  readerFits:
+                    source.clientHeight -
+                      Number.parseFloat(padding.paddingTop) -
+                      Number.parseFloat(padding.paddingBottom) >=
+                      48 &&
+                    reader.top >= bounds.top &&
+                    reader.bottom <= bounds.bottom + 0.5,
+                };
+              }),
+            { message: `${project.name} reader at ${width}×${height}` },
+          )
+          .toEqual({ mapTakesHalf: true, readerFits: true });
+        if (width === 1001) {
+          await expect(
+            page.locator(".structure-map-notices [data-omitted]"),
+          ).toBeVisible();
+          await expect
+            .poll(() =>
+              textFits(
+                page.locator(".structure-legend, .structure-notice-copy"),
+              ),
+            )
+            .toEqual([true, true]);
+        }
+      }
+      await page.setViewportSize({ width: 1480, height: 960 });
       const focus = sites.getByRole("button", { name: "Next reference site" });
       await focus.click();
       await expect(expectedSite).not.toHaveAttribute(

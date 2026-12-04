@@ -438,7 +438,7 @@ export function StructureInspector({
               {target?.name.split(/(?<=[/_.-])/u).map((part, index) => (
                 <Fragment key={index}>
                   {index > 0 && <wbr />}
-                  <span>{part}</span>
+                  {part}
                 </Fragment>
               ))}
             </span>
@@ -672,7 +672,7 @@ export function StructureInspector({
                     {formatNumber(referenceTotals[kind])}
                   </span>
                 ))}
-                <span data-kind="mixed">{labels.relationKinds.mixed}</span>
+                <span data-kind="mixed">{labels.legendMixed}</span>
                 <span title={labels.kindCountsNote}>
                   {view.call_facts.observed_call_rows
                     ? labels.callCount(callsOnMap)
