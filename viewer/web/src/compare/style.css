@@ -19,6 +19,10 @@
 }
 .compare-screen[data-map-first] .compare-map-workspace {
   --compare-overview-chrome: 116px;
+  --compare-overview-height: max(
+    12rem,
+    calc(100cqh - var(--compare-overview-chrome))
+  );
   height: auto;
   align-content: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
@@ -27,10 +31,7 @@
     [tools] auto
     [quick] auto
     [notice] minmax(25px, auto)
-    [content] var(
-      --compare-map-track,
-      max(12rem, calc(100cqh - var(--compare-overview-chrome)))
-    )
+    [content] var(--compare-map-track, var(--compare-overview-height))
     [scope] auto
     [context] auto
     [incoming] auto
@@ -97,10 +98,7 @@
     grid-template-rows:
       [actions] minmax(36px, auto)
       [quick] minmax(24px, auto)
-      [content] var(
-        --compare-map-track,
-        max(12rem, calc(100cqh - var(--compare-overview-chrome)))
-      )
+      [content] var(--compare-map-track, var(--compare-overview-height))
       [scope] auto
       [context] auto
       [incoming] auto
@@ -489,6 +487,12 @@
   background: var(--canvas);
   border-radius: 0 0 8px 8px;
 }
+.compare-map-overview-frame {
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: var(--compare-overview-height);
+  visibility: hidden;
+}
 .compare-map-sheet {
   position: relative;
 }
@@ -501,6 +505,9 @@
 .compare-crate-band {
   position: absolute;
   inset-inline-start: 6px;
+  max-block-size: var(--compare-band-space);
+  max-block-size: round(down, var(--compare-band-space), 1lh);
+  overflow: hidden;
   color: var(--text);
   overflow-wrap: anywhere;
   font: 0.75rem/1.4 var(--mono);

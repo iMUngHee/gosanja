@@ -305,10 +305,7 @@ test("a filtered mobile bookmark shows active counts and keeps map controls in v
   const legend = page.getByLabel("지도 범례", { exact: true });
   await legend.click();
   const groups = page.getByRole("list", { name: "모듈 묶음" });
-  await expect(groups).toBeVisible();
-  await groups.getByRole("button").first().click();
-  await expect(groups).toBeHidden();
-  await expect(page.locator(".compare-map-scroll")).toBeFocused();
+  await expect(groups).toHaveCount(0);
 });
 
 test("a rejected comparison keeps the prior comparison available", async ({
@@ -366,20 +363,13 @@ test.describe("Compare at DPR 2", () => {
           return [
             node.width === box.width * 2,
             node.height === box.height * 2,
-            box.left > sheet.left && Math.abs(box.right - sheet.right) < 1,
+            box.left === sheet.left && box.right === sheet.right,
             box.height === sheet.height,
           ];
         }),
       )
       .toEqual([true, true, true, true]);
-    await expect
-      .poll(() =>
-        page
-          .locator(".compare-crate-band")
-          .first()
-          .evaluate((node) => Number.parseFloat(getComputedStyle(node).left)),
-      )
-      .toBeGreaterThan(0);
+    await expect(page.locator(".compare-crate-band")).toHaveCount(0);
     const language = page.locator(
       ".compare-application .language-picker select",
     );
@@ -487,7 +477,7 @@ test("map hover and click follow the canvas after scrolling under the pointer", 
   await expect(page).not.toHaveURL(/compareSelection=/);
 });
 
-test("map group captions avoid canvas ink and the wheel moves the map", async ({
+test("the wheel pans the map and zooms at the pointer with Control", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1120, height: 600 });
@@ -495,42 +485,7 @@ test("map group captions avoid canvas ink and the wheel moves the map", async ({
   await chooseBundles(page);
   await page.getByRole("button", { name: "Open comparison" }).click();
   const canvas = page.locator(".compare-map-sheet canvas");
-  const groups = page.locator(".compare-crate-band");
-  await expect(groups.first()).toBeVisible();
-  await expect
-    .poll(() =>
-      canvas.evaluate((surface: HTMLCanvasElement) => {
-        const ctx = surface.getContext("2d")!;
-        const [r, g, b, alpha] = ctx.getImageData(0, 0, 1, 1).data;
-        if (!alpha) return ["The map is waiting for its first paint"];
-        const frame = surface.getBoundingClientRect();
-        const sx = surface.width / frame.width;
-        const sy = surface.height / frame.height;
-        return Array.from(
-          surface.parentElement!.querySelectorAll(".compare-crate-band"),
-        )
-          .filter((title) => {
-            const box = title.getBoundingClientRect();
-            const left = Math.max(box.left, frame.left);
-            const right = Math.min(box.right, frame.right);
-            const top = Math.max(box.top, frame.top);
-            const bottom = Math.min(box.bottom, frame.bottom);
-            if (left >= right || top >= bottom) return false;
-            const pixels = ctx.getImageData(
-              Math.round((left - frame.left) * sx),
-              Math.round((top - frame.top) * sy),
-              Math.max(1, Math.round((right - left) * sx)),
-              Math.max(1, Math.round((bottom - top) * sy)),
-            ).data;
-            for (let i = 0; i < pixels.length; i += 4)
-              if (pixels[i] !== r || pixels[i + 1] !== g || pixels[i + 2] !== b)
-                return true;
-            return false;
-          })
-          .map((title) => title.textContent);
-      }),
-    )
-    .toEqual([]);
+  await expect(canvas).toBeVisible();
 
   const host = page.locator(".compare-map-scroll");
   const canvasWidth = await canvas.evaluate(
@@ -577,6 +532,105 @@ test("map group captions avoid canvas ink and the wheel moves the map", async ({
     .poll(() => host.evaluate((node) => node.scrollTop))
     .not.toBe(top);
   expect((await view()).scale).toBeCloseTo(zoomed.scale);
+});
+
+test.describe("Compare in a Danish browser", () => {
+  test.use({ locale: "da-DK" });
+
+  test("desktop map group captions stay in their bands and the legend shows their full names", async ({
+    page,
+  }) => {
+    const names = [
+      "Ab",
+      "Packages/another-long-package/very-long-package-name/layer-0",
+      "_packages/another-long-package/very-long-package-name/layer-0",
+      "aa",
+      "packages/another-long-package/very-long-package-name/layer-0",
+      "zpackages/another-long-package/very-long-package-name/layer-0",
+      "\uE000/another-long-package/very-long-package-name/layer-0",
+      "\u{10000}/another-long-package/very-long-package-name/layer-0",
+    ];
+    await page.addInitScript((names) => {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...options) {
+        const route =
+          message.kind === "compareQuery" && message.query.route.kind;
+        if (route !== "modules" && route !== "edges") {
+          Reflect.apply(post, this, [message, ...options]);
+          return;
+        }
+        const items =
+          route === "edges"
+            ? []
+            : [...names].reverse().map((name, id) => ({
+                id,
+                path: "module-" + id,
+                cluster: name,
+                layer: 0,
+                order: 0,
+                lines: ["12", "12"],
+                changes: { added: 0, removed: 0, changed: 0 },
+              }));
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: {
+                id: message.id,
+                kind: "compareResult",
+                view: { kind: route, page: { items } },
+              },
+            }),
+          ),
+        );
+      };
+    }, names);
+
+    await page.setViewportSize({ width: 1480, height: 700 });
+    await page.goto("/viewer/?mode=compare&lang=en");
+    await chooseBundles(page);
+    await page.getByRole("button", { name: "Open comparison" }).click();
+    expect(await page.evaluate(() => navigator.language)).toBe("da-DK");
+    const groups = page.locator(".compare-crate-band");
+    await expect(groups).toHaveText(names);
+    const language = page.locator(
+      ".compare-application .language-picker select",
+    );
+    await language.selectOption("ko");
+    await expect(page.getByLabel("지도 범례", { exact: true })).toBeVisible();
+    await expect(groups).toHaveText(names);
+    await language.selectOption("en");
+    const zoomOut = page.getByRole("button", { name: "Zoom out" });
+    for (let step = 0; step < 4; step++) await zoomOut.click();
+    await expect(page.locator(".compare-map-zoom")).toHaveText("53%");
+    for (const width of [1480, 1001]) {
+      await page.setViewportSize({ width, height: 700 });
+      await expect
+        .poll(() =>
+          groups.evaluateAll((titles) => {
+            const canvas = titles[0]?.parentElement?.querySelector("canvas");
+            if (!canvas) return false;
+            const frame = canvas.getBoundingClientRect();
+            const boxes = titles.map((title) => title.getBoundingClientRect());
+            return boxes.every(
+              (box, index) =>
+                box.height > 0 &&
+                box.right <= frame.left &&
+                (index === 0 || boxes[index - 1]!.bottom <= box.top),
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    const legend = page.getByLabel("Map legend", { exact: true });
+    const list = page.getByRole("list", { name: "Module groups" });
+    await legend.click();
+    await expect(list.getByRole("button")).toHaveText(names);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(list.getByRole("button")).toHaveText(names);
+    await list.getByRole("button").last().click();
+    await expect(list).toBeHidden();
+    await expect(page.locator(".compare-map-scroll")).toBeFocused();
+  });
 });
 
 test("shared direction counts exclude a closer hidden-only stroke at a crossing", async ({
@@ -724,6 +778,50 @@ test("desktop drawers preserve the comparison map camera", async ({ page }) => {
     .poll(async () => (await size()).height)
     .toBeLessThan(overviewSize.height);
   await expect.poll(pose).toEqual(before);
+
+  const bookmark = page.url();
+  expect(bookmark).toContain("comparePane=both");
+  await page.goto(bookmark);
+  await chooseBundles(page);
+  await page.getByRole("button", { name: "Open comparison" }).click();
+  await expect(page.locator(".compare-source-pane")).toBeVisible();
+  await expect(page.locator(".compare-change-pane")).toBeVisible();
+  await expect.poll(async () => (await pose()).scale).toBe(before.scale);
+  await page.getByRole("button", { name: "Fit map" }).click();
+  await expect
+    .poll(async () => (await pose()).scale)
+    .toBeLessThan(before.scale);
+});
+
+test("opening a reference and switching the language preserves the 1480px map zoom", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await page.goto("/viewer/?mode=compare&lang=en");
+  await chooseBundles(page);
+  await page.getByRole("button", { name: "Open comparison" }).click();
+  await expect(page.locator(".compare-map-sheet canvas")).toBeVisible();
+  const zoom = page.locator(".compare-map-zoom");
+  const startingZoom = await zoom.innerText();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(zoom).not.toHaveText(startingZoom);
+  const selectedZoom = await zoom.innerText();
+
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Module dependencies/ }).click();
+  await page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "src/bin → src" })
+    .click();
+  await page.locator(".compare-reference-list button").first().click();
+  await expect(page.locator(".compare-source-pane")).toBeVisible();
+  await expect(zoom).toHaveText(selectedZoom);
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await expect(
+    page.getByRole("heading", { name: "릴리스 비교", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".compare-map-sheet canvas")).toBeVisible();
+  await expect(zoom).toHaveText(selectedZoom);
 });
 
 test("direction rows and details share exact site evidence and preserve selection on Back", async ({
