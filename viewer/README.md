@@ -96,6 +96,7 @@ A completeness-affecting gap of unknown scope applies conservatively to every
 plausible scope. Hiding tests removes recorded test rows and preserves navigation
 ancestors and unmarked rows. Coverage reports missing test evidence where applicable.
 Offset pages default to 50 rows and accept limits from 1 through 200.
+`SnapshotModel::visible_unplaced_gap_count` counts gaps without a recorded file under the given test filter.
 
 Attach source with `SnapshotModel::source`. Its size and SHA-256 must match the file
 row before the viewer decodes it. Source coordinates preserve CRLF and expose UTF-8

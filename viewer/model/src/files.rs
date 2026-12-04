@@ -66,9 +66,9 @@ impl TestVisibility<'_> {
                 return true;
             };
             let entity = &self.model.tables.entities[id];
-            if let Some(definition) = &entity.def {
+            if entity.def.is_some() {
                 has_definition = true;
-                if self.includes_position(&definition.file, None) {
+                if self.includes_entity(key) {
                     return true;
                 }
             } else if !entity.group {
@@ -149,6 +149,16 @@ impl SnapshotModel {
             model: self,
             evidence: (tests == TestView::HideTests).then(|| SnapshotEvidence::new(self, &[])),
         }
+    }
+
+    /// Counts visible gaps without a recorded file, which do not belong to a directory row.
+    #[must_use]
+    pub fn visible_unplaced_gap_count(&self, visibility: &TestVisibility<'_>) -> usize {
+        self.tables
+            .gaps
+            .iter()
+            .filter(|gap| gap.file.is_none() && visibility.includes_gap(gap))
+            .count()
     }
 
     /// A file's recorded definitions, in model order. Declaration-only rows keep

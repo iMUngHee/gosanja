@@ -226,6 +226,9 @@ fn directory_view(
         }
     }
     if directory.is_empty() {
+        if selection.target.is_none() {
+            view.unplaced_gaps = Some(model.visible_unplaced_gap_count(visibility));
+        }
         view.links
             .push(Row::link("List all indexed files", Route::FlatFiles));
     } else {
@@ -799,6 +802,7 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gosanja_schema::{contract::Anchor, snapshot::GapKind};
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
     fn fixture(name: &str, extra_gaps: &[GapRow]) -> SnapshotModel {
@@ -901,7 +905,7 @@ mod tests {
     #[test]
     fn collision_gaps_hidden_in_test_files_agree_across_views() {
         let gap = |other: &str| {
-            let mut row = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
+            let mut row = GapRow::new(GapKind::SymbolCollision, "test");
             row.keys = Some(
                 [
                     "npm:ts-flow:src/`imports.test.ts`/loadShapes.",
@@ -915,16 +919,29 @@ mod tests {
         };
         let test_only = gap("npm:ts-flow:src/`imports.test.ts`/samples.");
         let mixed = gap("npm:ts-flow:src/`shapes.ts`/Shape#~1");
+        let mut anchored = mixed.clone();
+        anchored.anchor = Some(Anchor {
+            file: "src/imports.test.ts".into(),
+            line: 0,
+            col: None,
+            name: None,
+        });
+        let unknown = gap("npm:ts-flow:src/`imports.test.ts`/unknown.");
         let control = fixture("ts-flow", &[]);
-        let model = fixture("ts-flow", &[test_only, mixed]);
-        let query = |model: &SnapshotModel, route| {
+        let model = fixture("ts-flow", &[test_only, mixed, anchored]);
+        assert!(
+            model
+                .test_visibility(TestView::HideTests)
+                .includes_gap(&unknown)
+        );
+        let query = |model: &SnapshotModel, route, hide_tests| {
             view(
                 model,
                 &Request {
                     route,
                     offset: 0,
                     target: None,
-                    hide_tests: true,
+                    hide_tests,
                 },
             )
             .unwrap()
@@ -933,17 +950,17 @@ mod tests {
             file: None,
             entity: None,
         };
-        let baseline = query(&control, gaps.clone());
-        let listing = query(&model, gaps);
+        let baseline = query(&control, gaps.clone(), true);
+        let listing = query(&model, gaps.clone(), true);
         assert_eq!(listing.total, baseline.total.map(|count| count + 1));
-        assert_eq!(listing.excluded, baseline.excluded.map(|count| count + 1));
+        assert_eq!(listing.excluded, baseline.excluded.map(|count| count + 2));
         for route in [
             Route::Overview,
             Route::Files {
                 directory: String::new(),
             },
         ] {
-            let summary = query(&model, route);
+            let summary = query(&model, route, true);
             let count = |label| {
                 summary
                     .facts
@@ -957,6 +974,56 @@ mod tests {
             assert_eq!(count("Recorded gaps"), listing.total);
             assert_eq!(count("Hidden gaps"), listing.excluded);
         }
+        for (tests, hide_tests, extra_unplaced) in [
+            (TestView::Include, false, 3),
+            (TestView::HideTests, true, 1),
+        ] {
+            let visibility = model.test_visibility(tests);
+            let unplaced = model.visible_unplaced_gap_count(&visibility);
+            assert_eq!(
+                unplaced,
+                control.visible_unplaced_gap_count(&control.test_visibility(tests))
+                    + extra_unplaced
+            );
+            let (_, children) = model.visible_directory_counts("", &visibility, None);
+            let directory_gaps = children.values().map(|child| child.gaps).sum::<usize>();
+            assert_eq!(
+                query(&model, gaps.clone(), hide_tests).total,
+                Some(directory_gaps + unplaced),
+            );
+            assert_eq!(
+                query(&model, Route::Overview, hide_tests).unplaced_gaps,
+                Some(unplaced),
+            );
+        }
+    }
+
+    #[test]
+    fn collision_gap_retains_members_with_only_declarations() {
+        let model = fixture("go-flow", &[]);
+        let mut declared = GapRow::new(GapKind::SymbolCollision, "test");
+        declared.keys = Some(vec![
+            "gomod:example.com/goflow:`example.com/goflow`/TestFlow().".into(),
+            "gomod:example.com/goflow:`example.com/goflow`/".into(),
+        ]);
+        assert!(
+            model
+                .test_visibility(TestView::HideTests)
+                .includes_gap(&declared)
+        );
+    }
+
+    #[test]
+    fn collision_gap_hides_test_members_in_a_production_file() {
+        let model = fixture("rust-calls", &[]);
+        let visibility = model.test_visibility(TestView::HideTests);
+        let mut inline_tests = GapRow::new(GapKind::SymbolCollision, "test");
+        inline_tests.keys = Some(vec![
+            "cargo:calls-lib:only_in_test().".into(),
+            "cargo:calls-lib:call_only_in_test().".into(),
+        ]);
+        assert!(visibility.includes_position("calls-lib/src/lib.rs", None));
+        assert!(!visibility.includes_gap(&inline_tests));
     }
 
     #[test]

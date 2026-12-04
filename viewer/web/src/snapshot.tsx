@@ -988,7 +988,7 @@ export function Snapshot({
                           : " · " + messages.excluded(tree.excluded)}
                         .
                       </p>
-                      {tree.rows.length ? (
+                      {tree.rows.length || tree.unplaced_gaps ? (
                         <ul class="rows" aria-label={messages.directorySummary}>
                           {tree.rows.map((row, index) => (
                             <li key={index}>
@@ -1008,6 +1008,11 @@ export function Snapshot({
                               </div>
                             </li>
                           ))}
+                          {!!tree.unplaced_gaps && (
+                            <li class="muted">
+                              {messages.unplacedGaps(tree.unplaced_gaps)}
+                            </li>
+                          )}
                         </ul>
                       ) : (
                         <p class="empty">{messages.noPaths}</p>

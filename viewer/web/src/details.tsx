@@ -228,14 +228,11 @@ export function Details({
                 {view.rows.map((row, index) => {
                   const label = row.relationship ? (
                     <span class="relationship-label">
-                      <span class="identifier" title={row.relationship.source}>
+                      <span title={row.relationship.source}>
                         {row.relationship.source}
+                        <span aria-hidden="true"> →</span>
                       </span>
-                      <span aria-hidden="true">→</span>
-                      <span
-                        class="relationship-target"
-                        title={row.relationship.target}
-                      >
+                      <span title={row.relationship.target}>
                         {row.relationship.target}
                       </span>
                     </span>
@@ -313,12 +310,28 @@ export function Details({
                           )}
                         {row.relationship && (
                           <span class="row-detail relationship-files">
-                            <PathLabel path={row.relationship.source_file} />
-                            <span aria-hidden="true">→</span>
-                            <PathLabel path={row.relationship.target_file} />
-                            {row.count !== undefined && (
-                              <span>{messages.siteCount(row.count)}</span>
-                            )}
+                            <span
+                              class="relationship-path"
+                              title={row.relationship.source_file}
+                            >
+                              {shortRelationshipPath(
+                                row.relationship.source_file,
+                              )}
+                              <span aria-hidden="true"> →</span>
+                            </span>
+                            <span class="relationship-destination">
+                              <span
+                                class="relationship-path"
+                                title={row.relationship.target_file}
+                              >
+                                {shortRelationshipPath(
+                                  row.relationship.target_file,
+                                )}
+                              </span>
+                              {row.count !== undefined && (
+                                <span>· {messages.siteCount(row.count)}</span>
+                              )}
+                            </span>
                           </span>
                         )}
                         {row.gap_count !== undefined && (
@@ -542,6 +555,11 @@ function SitePreview({ line, location }: { line: string; location: Location }) {
       </code>
     </div>
   );
+}
+
+function shortRelationshipPath(path: string) {
+  const parts = path.split("/");
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : path;
 }
 
 export function PathLabel({ path }: { path: string }) {

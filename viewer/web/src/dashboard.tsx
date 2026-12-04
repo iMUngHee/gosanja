@@ -108,6 +108,11 @@ export function Dashboard({
                 </div>
               </li>
             ))}
+            {!!overview.unplaced_gaps && (
+              <li class="muted">
+                {messages.unplacedGaps(overview.unplaced_gaps)}
+              </li>
+            )}
           </ul>
           {rows.length === 0 && <p class="muted">{messages.noPaths}</p>}
           {(previous || overview.next !== undefined) && (

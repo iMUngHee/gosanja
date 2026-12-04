@@ -628,21 +628,24 @@ progress {
 .relationship-label,
 .relationship-files {
   display: flex;
+  flex-wrap: wrap;
   min-inline-size: 0;
-  gap: 4px;
+  gap: 0 4px;
   align-items: baseline;
 }
-.relationship-label > .identifier {
+.relationship-label > span,
+.relationship-path {
+  max-inline-size: 100%;
   min-inline-size: 0;
-}
-.relationship-target {
-  flex: none;
-  max-inline-size: calc(100% - 2rem);
   overflow-x: auto;
   white-space: nowrap;
 }
-.relationship-files {
-  flex-wrap: wrap;
+.relationship-destination {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  max-inline-size: 100%;
+  white-space: nowrap;
 }
 .site-preview mark {
   color: inherit;

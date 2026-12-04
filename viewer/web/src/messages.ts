@@ -191,6 +191,7 @@ export const messages = {
     counted(count, kind, kind + "s"),
   sitePreview: "Verified source line",
   siteCount: (count: number) => counted(count, "site", "sites"),
+  // The binding encodes the recorded u64 as decimal to preserve every digit.
   referenceCount: (count: string) =>
     numbers.format(BigInt(count)) +
     (count === "1" ? " reference" : " references"),
@@ -214,6 +215,8 @@ export const messages = {
   filesHidden: (count: number) => counted(count, "file hidden", "files hidden"),
   recordedPaths: (count: number) =>
     counted(count, "recorded path", "recorded paths"),
+  unplacedGaps: (count: number) =>
+    counted(count, "gap without a file", "gaps without a file"),
   results: (count: number) => counted(count, "result", "results"),
   lines: (count: number) => counted(count, "line", "lines"),
   excluded: (count: number) => formatNumber(count) + " excluded",
