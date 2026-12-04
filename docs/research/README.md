@@ -20,6 +20,7 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [graph-layout-references.md](graph-layout-references.md) | 2026-12-04 | Layered graph methods, route ambiguity and reader studies, editor precedents, and a deterministic structure-map evaluation plan |
 | [rust-public-reference-recall.md](rust-public-reference-recall.md) | 2026-12-04 | Reference site and exact-target recall on stratified samples from ripgrep and memchr, including an omitted macro reference, collision groups, and a recheck of target disagreements |
 | [code-health-baselines.md](code-health-baselines.md) | 2026-12-04 | How quality gates compare regressions, what dependency and complexity metrics count, what published studies observed, and which analysis gaps tools expose |
 | [typescript-adapter-measurements.md](typescript-adapter-measurements.md) | 2026-11-25, 2026-11-30 | What the pinned scip-typescript 0.6.2 and TypeScript 6.0.3 need, write and decide: why the pin stops at TypeScript 6, the lock's licences, which configured files become documents, the configuration errors that stop or skip a project, identities of referenced projects without a named package.json, extents, constructors, merged declarations, locals and object-literal members, positions after a byte order mark or a lone CR, the parser's public diagnostics; and the adapter on a public project of 1,443 files, with its time and peak memory |
