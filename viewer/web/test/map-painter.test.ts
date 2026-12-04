@@ -313,6 +313,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
           : shared.points,
       muted_edges: new Set([2, 3]),
       role_opacity: 0.72,
+      edge_labels: ["12", "34", "56"],
     };
     const size = { width: 250, height: 250 };
     const segment = (from: number[], to: number[]) =>
@@ -335,25 +336,32 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     assert.deepEqual(roleBranch(), [["plum", 0.72]], direction);
     assert.equal(labelOpacity.get("34"), 0.72, direction);
 
-    strokes.length = 0;
     const matching = { kind: "edge" as const, id: 1 };
-    paintMap(
-      context,
-      size,
-      size,
-      filtered,
-      sharedCamera,
-      colors,
-      undefined,
-      matching,
-      {
-        directions: new Set([matching.id]),
-        routeOpacity: 0.24,
-        cardOpacity: 0.32,
-      },
-    );
-    assert.deepEqual(trunk(), [[colors.active, 1]], direction);
-    assert.deepEqual(roleBranch(), [["plum", 0.24]], direction);
+    for (const [roleOpacity, focusOpacity, expected] of [
+      [0.72, 0.24, 0.24],
+      [0.5, 0.8, 0.5],
+    ]) {
+      strokes.length = 0;
+      labelOpacity.clear();
+      paintMap(
+        context,
+        size,
+        size,
+        { ...filtered, role_opacity: roleOpacity },
+        sharedCamera,
+        colors,
+        undefined,
+        matching,
+        {
+          directions: new Set([matching.id]),
+          routeOpacity: focusOpacity,
+          cardOpacity: 0.32,
+        },
+      );
+      assert.deepEqual(trunk(), [[colors.active, 1]], direction);
+      assert.deepEqual(roleBranch(), [["plum", expected]], direction);
+      assert.equal(labelOpacity.get("56"), expected, direction);
+    }
 
     strokes.length = 0;
     labelOpacity.clear();

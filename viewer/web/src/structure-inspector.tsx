@@ -438,30 +438,30 @@ export function StructureInspector({
   const counts = card?.counts ?? view?.counts;
   const directions = view?.edges ?? [];
   const thresholds = [
-    ...new Set([0, ...directions.map((item) => item.counts.shown)]),
+    ...new Set([0, minimum, ...directions.map(shownFor)]),
   ].sort((a, b) => a - b);
   const hidden = new Set(
     directions
-      .filter((item) => item.counts.shown < minimum)
+      .filter((item) => shownFor(item) < minimum)
       .map((item) => item.id),
   );
   const visible = directions.filter((item) => !hidden.has(item.id));
-  const incomingDirections = visible.filter(
-    (item) => item.incoming && (role === undefined || shownFor(item) > 0),
-  );
-  const outgoingDirections = visible.filter(
-    (item) => item.outgoing && (role === undefined || shownFor(item) > 0),
-  );
+  const incomingDirections = visible.filter((item) => item.incoming);
+  const outgoingDirections = visible.filter((item) => item.outgoing);
   const roleTotals = role
-    ? directions.reduce(
+    ? visible.reduce(
         (total, item) => {
           const shown = shownFor(item);
           total.shown += shown;
-          total.hidden += item.counts.shown - shown;
+          total.mismatched += item.counts.shown - shown;
           total.tests += item.counts.hidden;
+          if (shown === 0) {
+            if (item.incoming || item.outgoing) total.dimmedOutside++;
+            else total.dimmedMap++;
+          }
           return total;
         },
-        { shown: 0, hidden: 0, tests: 0 },
+        { shown: 0, mismatched: 0, tests: 0, dimmedMap: 0, dimmedOutside: 0 },
       )
     : undefined;
   const outsideCount = incomingDirections.length + outgoingDirections.length;
@@ -488,10 +488,15 @@ export function StructureInspector({
       >
         <strong>{atStart ? labels.inputs : labels.outputs}</strong>
         <span>{labels.directionCount(edges.length)}</span>
-        {names.slice(0, 3).map(([id]) => {
+        {names.slice(0, 3).map(([id, shown]) => {
           const target = nodes.get(id);
           return (
-            <span class="structure-outside-name" key={id} title={target?.path}>
+            <span
+              class="structure-outside-name"
+              data-role-context={role && shown === 0 ? "" : undefined}
+              key={id}
+              title={target?.path}
+            >
               {target?.name.split(/(?<=[/_.-])/u).map((part, index) => (
                 <Fragment key={index}>
                   {index > 0 && <wbr />}
@@ -684,8 +689,12 @@ export function StructureInspector({
                   roleTotals &&
                   labels.roleFilterCounts(
                     roleTotals.shown,
-                    roleTotals.hidden,
+                    roleTotals.mismatched,
                     roleTotals.tests,
+                    {
+                      map: roleTotals.dimmedMap,
+                      outside: roleTotals.dimmedOutside,
+                    },
                   )
                 }
                 roleControl={
@@ -830,7 +839,8 @@ export function StructureInspector({
                   {role
                     ? labels.roleFilterCounts(
                         shownSites,
-                        edge.counts.shown - shownSites,
+                        page?.unmatched_by_role ??
+                          edge.counts.shown - shownSites,
                         edge.counts.hidden,
                       )
                     : labels.counts(edge.counts.shown, edge.counts.hidden)}

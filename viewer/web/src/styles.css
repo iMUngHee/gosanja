@@ -37,7 +37,7 @@
   --map-kind-constant: #c080f8;
   --map-kind-other: var(--muted);
   --map-kind-mixed: #60e0b0;
-  --map-role-context-opacity: 0.72;
+  --map-role-context-opacity: 0.579;
   --map-unrelated-route-opacity: 0.24;
   --map-unrelated-card-opacity: 0.32;
 }
@@ -1426,6 +1426,10 @@ mark.point {
   position: absolute;
 }
 
+.structure-role-menu-status {
+  display: none;
+}
+
 .structure-map-first
   :is(.map-workspace-actions .atlas-icon, .structure-map-options-toggle),
 .structure-map-first .structure-back-to-map {
@@ -1489,6 +1493,21 @@ mark.point {
 
   .structure-map-first .structure-map-options[data-expanded="true"] {
     display: flex;
+  }
+
+  .structure-role-map-status {
+    display: none;
+  }
+
+  .structure-role-menu-status {
+    display: block;
+    inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .structure-map-tools .structure-map-options-toggle[data-role-active="true"] {
+    color: var(--amber);
+    border-color: var(--amber);
   }
 
   .structure-map-first
@@ -1857,7 +1876,8 @@ mark.point {
   font-variant-numeric: tabular-nums;
 }
 
-.structure-edge[data-role-context]:not([aria-pressed="true"]) {
+.structure-edge[data-role-context]:not([aria-pressed="true"]),
+.structure-outside-name[data-role-context] {
   color: var(--muted);
 }
 

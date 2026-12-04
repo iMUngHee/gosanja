@@ -457,8 +457,6 @@ impl From<SelectionCount> for StructureCount {
 pub struct StructureSite {
     pub location: Location,
     pub target: Option<Location>,
-    pub from: String,
-    pub to: String,
     pub roles: Option<Vec<StructureRole>>,
     pub provenance: String,
 }
@@ -468,8 +466,6 @@ impl From<EdgeReferenceSite<'_>> for StructureSite {
         Self {
             location: site_location(item.site.site),
             target: item.site.target.map(definition_location),
-            from: item.from.into(),
-            to: item.to.into(),
             roles: item
                 .roles
                 .map(|roles| roles.iter().copied().map(Into::into).collect()),
@@ -585,8 +581,9 @@ fn project_sites(
             .iter()
             .find(|entry| entry.role.map_or(StructureRole::Roleless, Into::into) == role)
             .map_or(0, |entry| entry.references.shown);
+        let limit = request.limit.min(shown.saturating_sub(offset));
         let mut sites = Vec::new();
-        let mut raw = (offset < shown).then_some(0);
+        let mut raw = (limit > 0).then_some(0);
         let mut skip = offset;
         while let Some(raw_offset) = raw {
             let batch = view.edge_reference_sites(
@@ -605,12 +602,12 @@ fn project_sites(
                     skip -= 1;
                 } else {
                     sites.push(site);
-                    if sites.len() == request.limit {
+                    if sites.len() == limit {
                         break;
                     }
                 }
             }
-            raw = batch.next_offset.filter(|_| sites.len() < request.limit);
+            raw = batch.next_offset.filter(|_| sites.len() < limit);
         }
         let end = offset + sites.len();
         (sites, shown, (end < shown).then_some(end))
@@ -1008,8 +1005,6 @@ mod tests {
         assert_eq!(items[0].location.line, 2);
         assert_eq!(items[0].location.column, Some(8));
         assert_eq!(items[0].target.as_ref().unwrap().file, "src/views.rs");
-        assert_eq!(items[0].from, "cargo:demo:crate/");
-        assert_eq!(items[0].to, "cargo:demo:views/");
         assert_eq!(items[0].roles.as_deref(), Some([].as_slice()));
         assert_eq!(items[0].provenance, "core:reference-in-body");
         for (from, to) in [
@@ -1153,11 +1148,12 @@ mod tests {
             assert_eq!(counts.shown, 205);
             assert_eq!(unmatched_by_role, 205);
             assert_eq!(next, expected_next);
-            assert!(
-                items
-                    .iter()
-                    .all(|item| item.to == "cargo:demo:views/render().")
-            );
+            assert!(items.iter().all(|item| {
+                item.location.file == "src/lib.rs"
+                    && item.location.line == 4
+                    && item.location.column == Some(15)
+                    && item.roles.as_deref() == Some(&[StructureRole::Read, StructureRole::Write])
+            }));
         }
     }
 
@@ -1270,10 +1266,9 @@ mod tests {
             assert_eq!(items.len(), expected.len() - offset);
             assert_eq!(next, None);
             for (item, raw) in items.iter().zip(&expected[offset..]) {
-                assert_eq!(item.from, raw.from);
-                assert_eq!(item.to, raw.to);
                 assert_eq!(item.provenance, raw.provenance);
                 assert_eq!(item.location, site_location(raw.site.site));
+                assert_eq!(item.target, raw.site.target.map(definition_location));
                 assert_eq!(
                     item.roles,
                     raw.roles

@@ -681,26 +681,27 @@ export function StructureMap({
     roleMatches?.get(id) ?? counts.shown;
   const hoveredDescription =
     hoveredDirection &&
-    (roleMatches
-      ? labels.references(shownFor(hoveredDirection))
-      : [
-          labels.references(hoveredDirection.counts.shown) +
-            " (" +
-            hoveredDirection.reference_kinds
-              .filter(({ counts }) => counts.shown > 0)
-              .map(
-                ({ kind, counts }) =>
-                  labels.relationKinds[kind] + " " + formatNumber(counts.shown),
-              )
-              .join(", ") +
-            ")",
-          view.call_facts.observed_call_rows
-            ? labels.callCount(hoveredDirection.independent_facts.calls.shown)
-            : labels.callFacts.absent,
-          labels.implementationCount(
-            hoveredDirection.independent_facts.implements.shown,
-          ),
-        ].join(" · "));
+    [
+      roleMatches && labels.roleMatchedReferences(shownFor(hoveredDirection)),
+      labels.references(hoveredDirection.counts.shown) +
+        " (" +
+        hoveredDirection.reference_kinds
+          .filter(({ counts }) => counts.shown > 0)
+          .map(
+            ({ kind, counts }) =>
+              labels.relationKinds[kind] + " " + formatNumber(counts.shown),
+          )
+          .join(", ") +
+        ")",
+      view.call_facts.observed_call_rows
+        ? labels.callCount(hoveredDirection.independent_facts.calls.shown)
+        : labels.callFacts.absent,
+      labels.implementationCount(
+        hoveredDirection.independent_facts.implements.shown,
+      ),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const sharedIds =
     hoveredDirections.length > 1 ? new Set(hoveredDirections) : undefined;
   const sharedDirections = sharedIds
@@ -853,7 +854,12 @@ export function StructureMap({
             aria-label={labels.mapOptions}
             aria-expanded={optionsOpen}
             aria-controls="structure-map-options"
-            title={labels.mapOptions}
+            data-role-active={roleStatus !== undefined}
+            title={
+              roleStatus
+                ? labels.mapOptions + " · " + roleStatus
+                : labels.mapOptions
+            }
             onClick={() => setOptionsOpen(!optionsOpen)}
           >
             <AtlasIcon name="filter" />
@@ -914,13 +920,22 @@ export function StructureMap({
             )}
             <div class="structure-role-in-options">{roleControl}</div>
             {action}
+            <span
+              class="structure-role-status structure-role-menu-status"
+              role="status"
+            >
+              {roleStatus}
+            </span>
           </div>
         </div>
       )}
       <div class="structure-map-notices map-workspace-notices">
         <div class="structure-role-desktop">{roleControl}</div>
         <div class="structure-notice-copy">
-          <span class="structure-role-status" role="status">
+          <span
+            class="structure-role-status structure-role-map-status"
+            role="status"
+          >
             {roleStatus}
           </span>
           {sharedDirections.length > 1 ? (
@@ -938,7 +953,9 @@ export function StructureMap({
                 {sharedDirections.map((edge) => (
                   <li key={edge.id}>
                     {names?.get(edge.from)} → {names?.get(edge.to)} ·{" "}
-                    {labels.references(shownFor(edge))}
+                    {roleMatches
+                      ? labels.roleMatchedReferences(shownFor(edge))
+                      : labels.references(edge.counts.shown)}
                   </li>
                 ))}
               </ul>

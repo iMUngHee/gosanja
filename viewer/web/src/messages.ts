@@ -146,11 +146,35 @@ const messages = {
       "forward-definition": "Forward definition",
       unknown: "Unknown role",
     },
-    roleFilterCounts: (shown: number, hidden: number, tests: number) =>
+    roleMatchedReferences: (count: number) =>
+      formatNumber(count) +
+      (count === 1
+        ? " reference matches the role"
+        : " references match the role"),
+    roleFilterCounts: (
+      shown: number,
+      mismatched: number,
+      tests: number,
+      dimmed?: { map: number; outside: number },
+    ) =>
       formatNumber(shown) +
-      " shown · " +
-      formatNumber(hidden) +
-      " hidden by role" +
+      " sites shown · " +
+      formatNumber(mismatched) +
+      " role mismatches" +
+      (dimmed
+        ? " · " +
+          formatNumber(dimmed.map) +
+          (dimmed.map === 1
+            ? " map direction dimmed"
+            : " map directions dimmed") +
+          (dimmed.outside
+            ? " · " +
+              formatNumber(dimmed.outside) +
+              (dimmed.outside === 1
+                ? " outside direction dimmed"
+                : " outside directions dimmed")
+            : "")
+        : "") +
       (tests ? " · " + formatNumber(tests) + " hidden by the test filter" : ""),
     noRoleSites: "No sites on this arrow match this role.",
     recordedRoleEvidence: "Recorded roles and provenance",

@@ -1273,7 +1273,7 @@ async function routeScope(
   page: Page,
   scope: string,
   paths: string[],
-  directions: [number, number, number?][],
+  directions: [number, number, number?, string[]?][],
   kinds?: string[],
 ) {
   const fixture = resolve(fixtures, "rust-basic/expected");
@@ -1295,10 +1295,11 @@ async function routeScope(
     name: "module-" + index,
     def: { ...definition.def, file: path },
   }));
-  const relations = directions.map(([from, to, count = 1]) => ({
+  const relations = directions.map(([from, to, count = 1, roles]) => ({
     from: "module-" + from,
     to: "module-" + to,
     rel: "ref",
+    roles,
     sites: Array.from({ length: count }, (_, index) => [
       files[from].path,
       0,
@@ -1534,7 +1535,7 @@ test("a role filter ignores a late site reply and restores matching evidence", a
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-structure-delay", "held");
   await filter.selectOption("read");
-  await expect(evidence).toContainText("0 shown · 3 hidden by role");
+  await expect(evidence).toContainText("0 sites shown · 3 role mismatches");
   await expect(evidence).toContainText(
     "No sites on this arrow match this role.",
   );
@@ -1543,7 +1544,7 @@ test("a role filter ignores a late site reply and restores matching evidence", a
   await expect(evidence.locator(".structure-site-list li")).toHaveCount(0);
 
   await filter.selectOption("roleless");
-  await expect(evidence).toContainText("3 shown · 0 hidden by role");
+  await expect(evidence).toContainText("3 sites shown · 0 role mismatches");
   const site = evidence.getByRole("button", { name: "src/lib.rs:3:9" });
   await site.click();
   await page
@@ -1582,10 +1583,16 @@ test("the Korean role filter fits and keeps focus at narrow widths", async ({
     await expect(filter).toBeVisible();
     await filter.focus();
     await expect(filter).toBeFocused();
+    await filter.selectOption("");
+    const canvas = page.locator(".structure-canvas");
+    await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+    const before = await canvas.boundingBox();
     await filter.selectOption("roleless");
-    await expect(page.locator(".structure-role-status")).toContainText(
-      "표시 3건 · 역할로 숨김 0건",
+    await expect(page.locator(".structure-role-status:visible")).toContainText(
+      "참조 위치 3건 표시 · 역할 불일치 0건 · 지도에서 흐린 방향 0개",
     );
+    await expect(options).toHaveAttribute("data-role-active", "true");
+    await expect.poll(() => canvas.boundingBox()).toEqual(before);
     await filter.scrollIntoViewIfNeeded();
     const bounds = await filter.boundingBox();
     expect(bounds?.x).toBeGreaterThanOrEqual(0);
@@ -1598,6 +1605,52 @@ test("the Korean role filter fits and keeps focus at narrow widths", async ({
         path: resolve(captures, "role-filter-ko-" + width + ".png"),
       });
   }
+});
+
+test("role counts use the cutoff and keep outside context directions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await routeScope(
+    page,
+    "role-cutoff",
+    ["src/a.rs", "src/b.rs", "src/c.rs", "outside.rs"],
+    [
+      [0, 1, 8],
+      [2, 1, 2, ["read"]],
+      [2, 3, 3],
+    ],
+  );
+  await openMap(page, "/snap/role-cutoff/");
+  await drill(page, "src");
+  await page
+    .getByRole("combobox", { name: "Reference role" })
+    .selectOption("read");
+  const status = page.locator(".structure-role-map-status");
+  await expect(status).toHaveText(
+    "2 sites shown · 11 role mismatches · 1 map direction dimmed · 1 outside direction dimmed",
+  );
+  const outside = page.getByRole("button", { name: "Outside references" });
+  await expect(outside.locator("data")).toHaveText("· 1");
+  await outside.click();
+  const context = page.getByRole("button", {
+    name: "c.rs → outside.rs 0",
+    exact: true,
+  });
+  await expect(context).toHaveAttribute("data-role-context", "");
+  await context.click();
+  await expect(
+    page.getByRole("region", { name: "Reference sites" }),
+  ).toContainText("0 sites shown · 3 role mismatches");
+  const threshold = page.getByRole("slider", { name: "Minimum references" });
+  await threshold.press("End");
+  await expect(threshold).toHaveAttribute("aria-valuetext", "2");
+  await expect(page.locator(".structure-hidden-directions")).toHaveText(
+    "2 hidden",
+  );
+  await expect(status).toHaveText(
+    "2 sites shown · 0 role mismatches · 0 map directions dimmed",
+  );
 });
 
 test("a late root view cannot replace a directory opened from the tree", async ({
@@ -1942,8 +1995,8 @@ test("route kinds and selection retain distinct inks in every theme", async ({
   await legend.evaluate((element) => {
     const swatches = document.createElement("canvas");
     swatches.id = "route-swatches";
-    swatches.width = 60;
-    swatches.height = 20;
+    swatches.width = 70;
+    swatches.height = 30;
     swatches.style.position = "fixed";
     swatches.style.inset = "0 auto auto 0";
     swatches.style.zIndex = "100";
@@ -1956,6 +2009,9 @@ test("route kinds and selection retain distinct inks in every theme", async ({
     await swatches.evaluate((canvas: HTMLCanvasElement) => {
       const context = canvas.getContext("2d")!;
       const theme = getComputedStyle(canvas);
+      const roleOpacity = Number(
+        theme.getPropertyValue("--map-role-context-opacity"),
+      );
       const colors = [
         theme.getPropertyValue("--canvas"),
         ...["type", "constant", "other", "mixed"].map(
@@ -1966,6 +2022,7 @@ test("route kinds and selection retain distinct inks in every theme", async ({
             ).borderTopColor,
         ),
         theme.getPropertyValue("--amber"),
+        theme.getPropertyValue("--text"),
       ];
       context.fillStyle = colors[0].trim();
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -1973,8 +2030,11 @@ test("route kinds and selection retain distinct inks in every theme", async ({
         context.fillStyle = color.trim();
         context.globalAlpha = 1;
         context.fillRect(column * 10, 0, 10, 10);
+        // Keep the fixed faded sample for the route palette checks.
         context.globalAlpha = 0.72;
         context.fillRect(column * 10, 10, 10, 10);
+        context.globalAlpha = roleOpacity;
+        context.fillRect(column * 10, 20, 10, 10);
       });
       context.globalAlpha = 1;
     });
@@ -1997,8 +2057,8 @@ test("route kinds and selection retain distinct inks in every theme", async ({
           bitmap.height,
         ).getContext("2d")!;
         context.drawImage(bitmap, 0, 0);
-        return [5, 15].map((y) =>
-          Array.from({ length: 6 }, (_, index) =>
+        return [5, 15, 25].map((y) =>
+          Array.from({ length: 7 }, (_, index) =>
             Array.from(
               context.getImageData(index * 10 + 5, y, 1, 1).data,
             ).slice(0, 3),
@@ -2007,12 +2067,20 @@ test("route kinds and selection retain distinct inks in every theme", async ({
       }, png);
       const [normal, faded] = rows.map((row) => row.map(oklab));
       const contrastBase = luminance(rows[0][0]) + 0.05;
+      expect(
+        (luminance(rows[2][6]) + 0.05) / contrastBase,
+        theme + " / " + mode + " / role count",
+      ).toBeGreaterThanOrEqual(3);
       for (let ink = 1; ink < names.length - 1; ink++) {
         const name = [theme, mode, names[ink]].join(" / ");
         expect(
           (luminance(rows[1][ink]) + 0.05) / contrastBase,
           name,
         ).toBeGreaterThanOrEqual(4);
+        expect(
+          (luminance(rows[2][ink]) + 0.05) / contrastBase,
+          name + " / role context",
+        ).toBeGreaterThanOrEqual(3);
         expect(
           distance(faded[ink], normal[5]),
           name + " / selection",
@@ -2329,9 +2397,9 @@ for (const project of projects) {
       await filter.selectOption(project.role);
       await expect(sites).toContainText(
         shown.toLocaleString("en-US") +
-          " shown · " +
+          " sites shown · " +
           (all - shown).toLocaleString("en-US") +
-          " hidden by role",
+          " role mismatches",
       );
       await expect(page.locator(".source-code mark.reference")).toHaveText(
         project.token,

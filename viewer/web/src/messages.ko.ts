@@ -131,12 +131,22 @@ export function korean(): Catalog {
           "forward-definition": "전방 선언",
           unknown: "알 수 없는 역할",
         },
-        roleFilterCounts: (shown, hidden, tests) =>
-          "표시 " +
+        roleMatchedReferences: (count) =>
+          "역할이 일치하는 참조 " + formatNumber(count) + "건",
+        roleFilterCounts: (shown, mismatched, tests, dimmed) =>
+          "참조 위치 " +
           formatNumber(shown) +
-          "건 · 역할로 숨김 " +
-          formatNumber(hidden) +
+          "건 표시 · 역할 불일치 " +
+          formatNumber(mismatched) +
           "건" +
+          (dimmed
+            ? " · 지도에서 흐린 방향 " +
+              formatNumber(dimmed.map) +
+              "개" +
+              (dimmed.outside
+                ? " · 바깥에서 흐린 방향 " + formatNumber(dimmed.outside) + "개"
+                : "")
+            : "") +
           (tests ? " · 테스트 필터로 숨김 " + formatNumber(tests) + "건" : ""),
         noRoleSites: "이 화살표에는 선택한 역할의 참조 위치가 없습니다.",
         recordedRoleEvidence: "기록된 역할과 출처",

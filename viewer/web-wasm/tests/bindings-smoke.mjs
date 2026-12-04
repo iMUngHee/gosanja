@@ -56,8 +56,6 @@ try {
   });
   assert.equal(sites.items.length, edge.counts.shown);
   assert(sites.items.some((item) => item.location.file === "src/lib.rs"));
-  assert.equal(sites.items[0].from, "cargo:demo:crate/");
-  assert.equal(sites.items[0].to, "cargo:demo:views/");
   assert.deepEqual(sites.items[0].roles, []);
   assert.equal(sites.items[0].provenance, "core:reference-in-body");
   const noReadSites = session.structure({

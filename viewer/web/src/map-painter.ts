@@ -721,8 +721,10 @@ function paintCorridors(
           context.moveTo(...from);
           context.lineTo(...to);
           context.stroke();
-          const activeParts =
-            focusCounts && focused
+          const labelParts =
+            focusCounts &&
+            focused &&
+            (active || geometry.role_opacity === undefined)
               ? parts.filter((part) => focused.has(part.id))
               : parts;
           obstacles.push({
@@ -732,9 +734,8 @@ function paintCorridors(
             route: {
               ...lineBounds(from, to, 0),
               segment:
-                activeParts.length === 1 ? activeParts[0].point : undefined,
-              direction:
-                activeParts.length === 1 ? activeParts[0].id : undefined,
+                labelParts.length === 1 ? labelParts[0].point : undefined,
+              direction: labelParts.length === 1 ? labelParts[0].id : undefined,
             },
           });
         }
