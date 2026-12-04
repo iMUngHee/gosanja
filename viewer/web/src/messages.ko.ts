@@ -119,7 +119,7 @@ export function korean(): Catalog {
         allEdges: "지도 간선",
         noEdges: "이 범위 안의 항목 사이에 기록된 참조가 없습니다.",
         edgeDirection:
-          "층은 위에서 아래로 이어집니다. 화살촉은 참조 대상을 가리킵니다.",
+          "층은 위에서 아래로 이어집니다. 화살표는 참조 대상을 가리킵니다.",
         counts: (shown, hidden) =>
           "표시 " +
           formatNumber(shown) +
