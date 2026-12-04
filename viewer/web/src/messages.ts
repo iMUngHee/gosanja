@@ -39,6 +39,21 @@ const messages = {
     map: "Structure map",
     outside: "Outside references",
     properties: "Map properties",
+    legend: "Legend",
+    legendTrunk:
+      "A shared line connects several directions. Select it to see those directions.",
+    legendCounts:
+      "A number beside a branch counts references in that direction.",
+    references: (count: number) => counted(count, "reference", "references"),
+    omittedFileCounts: (count: number) =>
+      counted(count, "card file count omitted", "card file counts omitted"),
+    trunkDirections: "Directions on this shared line",
+    threshold: "Minimum references",
+    thresholdAll: "All",
+    hiddenDirections: (count: number) => formatNumber(count) + " hidden",
+    outsideMore: (count: number) => "+" + formatNumber(count) + " more",
+    directionCount: (count: number) =>
+      counted(count, "direction", "directions"),
     loading: "Reading structure…",
     loadingSites: "Reading reference sites…",
     sceneFailed:

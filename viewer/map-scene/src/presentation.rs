@@ -2,11 +2,12 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use crate::{
     EdgeInput, LayoutError, NodeInput, Scene,
-    order::{self, MAX_OPTIMIZED_EDGES},
+    order::{self, MAX_OPTIMIZED_EDGES, SearchBudget},
     scope_requires_groups,
 };
 
 const CROWDED_RANK: usize = 6;
+const MAX_CARD_WIDTH: f64 = 65_536.0;
 
 impl Scene {
     /// Lays out a map with optional world-space minimum widths keyed by card ID.
@@ -21,15 +22,29 @@ impl Scene {
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
     ) -> Result<Self, LayoutError> {
+        Self::layout_with_ring_option(nodes, edges, widths, true)
+    }
+
+    /// Computes the same readable layout while optionally skipping the ring candidate.
+    ///
+    /// # Errors
+    ///
+    /// Rejects repeated IDs, overlapping slots and edges with missing endpoints.
+    pub fn layout_with_ring_option(
+        nodes: Vec<NodeInput>,
+        edges: Vec<EdgeInput>,
+        widths: &BTreeMap<u32, f64>,
+        ring_arcs: bool,
+    ) -> Result<Self, LayoutError> {
         let fixed = Self::fixed(nodes, edges)?;
-        let mut scene = disperse(fixed)?;
+        let mut scene = disperse(fixed, ring_arcs)?;
         crate::spacing::expand(&mut scene);
         widen_columns(&mut scene, widths);
         Ok(scene)
     }
 }
 
-fn disperse(fixed: Scene) -> Result<Scene, LayoutError> {
+fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
@@ -47,7 +62,7 @@ fn disperse(fixed: Scene) -> Result<Scene, LayoutError> {
         })
         .collect();
     if !ranks.iter().any(|rank| rank.len() >= CROWDED_RANK) {
-        return Ok(order::refine_with_budget(fixed, 4, &rings));
+        return Ok(choose_rings(fixed, SearchBudget::FULL, &rings, ring_arcs));
     }
 
     let edges: Vec<_> = fixed
@@ -60,9 +75,10 @@ fn disperse(fixed: Scene) -> Result<Scene, LayoutError> {
         *incoming.entry(edge.target).or_default() += 1;
     }
     let semantic: BTreeMap<_, _> = ranks.iter().flatten().map(|node| (node.id, node)).collect();
-    let mut best = order::refine_with_budget(fixed, 1, &rings);
+    let (original_budget, split_budget) = SearchBudget::FULL.split(4);
+    let mut best = choose_rings(fixed, original_budget, &rings, ring_arcs);
     let split = Scene::fixed(split(&ranks, &incoming, &rings), edges)?;
-    let candidate = order::refine_with_budget(split, 3, &rings);
+    let candidate = choose_rings(split, split_budget, &rings, ring_arcs);
     if order::score(&candidate).cmp(order::score(&best)).is_lt() {
         best = candidate;
         best.uses_fixed_order = false;
@@ -71,6 +87,23 @@ fn disperse(fixed: Scene) -> Result<Scene, LayoutError> {
         card.node = semantic[&card.node.id].clone();
     }
     Ok(best)
+}
+
+fn choose_rings(fixed: Scene, budget: SearchBudget, rings: &[Vec<u32>], ring_arcs: bool) -> Scene {
+    if rings.is_empty() {
+        return order::refine_with_budget(fixed, budget, rings);
+    }
+    let (plain_budget, ring_budget) = budget.split(2);
+    if !ring_arcs {
+        return order::refine_with_budget(fixed, plain_budget, &[]);
+    }
+    let plain = order::refine_with_budget(fixed.clone(), plain_budget, &[]);
+    let with_rings = order::refine_with_budget(fixed, ring_budget, rings);
+    if order::score(&plain).cmp(order::score(&with_rings)).is_lt() {
+        plain
+    } else {
+        with_rings
+    }
 }
 
 fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
@@ -181,7 +214,7 @@ fn widen_columns(scene: &mut Scene, widths: &BTreeMap<u32, f64>) {
             .iter()
             .filter_map(|card| widths.get(&card.node.id).copied())
             .filter(|value| value.is_finite())
-            .map(|value| value.min(f64::from(u32::MAX)))
+            .map(|value| value.min(MAX_CARD_WIDTH))
             .fold(width, f64::max);
         if wanted > width {
             let extra = wanted - width;

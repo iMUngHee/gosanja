@@ -29,6 +29,19 @@ export function korean(): Catalog {
         map: "구조 지도",
         outside: "바깥 참조",
         properties: "지도 속성",
+        legend: "범례",
+        legendTrunk:
+          "여러 방향이 공통 선을 씁니다. 공통 선을 누르면 해당 방향을 볼 수 있습니다.",
+        legendCounts: "갈래 옆 숫자는 그 방향의 참조 위치 수입니다.",
+        references: (count) => "참조 " + formatNumber(count) + "곳",
+        omittedFileCounts: (count) =>
+          "카드 " + formatNumber(count) + "개의 파일 수 생략",
+        trunkDirections: "공통 선의 방향",
+        threshold: "최소 참조 수",
+        thresholdAll: "전부",
+        hiddenDirections: (count) => "숨김 " + formatNumber(count) + "개",
+        outsideMore: (count) => "외 " + formatNumber(count) + "개",
+        directionCount: (count) => "방향 " + formatNumber(count) + "개",
         loading: "구조를 읽는 중…",
         loadingSites: "참조 위치를 읽는 중…",
         sceneFailed:

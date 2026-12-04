@@ -1,3 +1,4 @@
+import type { ComponentChild } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { MapScene as Scene } from "../bindings/gosanja_map.js";
 import type { StructureMapView } from "../bindings/gosanja_web.js";
@@ -32,6 +33,7 @@ type ActiveScene = {
   map: Scene;
   geometry: MapGeometry;
   bounds?: Bounds;
+  initialFit: boolean;
   minimum: number;
   kinds: Bindings["MapSelection"];
   fileCounts: number[];
@@ -43,13 +45,19 @@ export function StructureMap({
   view,
   revision,
   selection,
+  hiddenEdges,
+  action,
   onSelect,
+  onTrunk,
   onOpen,
 }: {
   view: StructureMapView;
   revision: number;
   selection?: MapItem;
+  hiddenEdges: ReadonlySet<number>;
+  action: ComponentChild;
   onSelect: (item: MapItem) => void;
+  onTrunk: (ids: number[]) => void;
   onOpen: (item: MapItem) => void;
 }) {
   const { messages, formatNumber } = useDisplay();
@@ -59,6 +67,8 @@ export function StructureMap({
   const active = useRef<ActiveScene>(undefined);
   const selected = useRef(selection);
   selected.current = selection;
+  const hidden = useRef(hiddenEdges);
+  hidden.current = hiddenEdges;
   const format = useRef(formatNumber);
   format.current = formatNumber;
   const formatFiles = useRef(labels.cardFiles);
@@ -69,6 +79,7 @@ export function StructureMap({
   const [outside, setOutside] = useState(0);
   const [scroll, setScroll] = useState<[ScrollAxis, ScrollAxis]>();
   const [omittedLabels, setOmittedLabels] = useState(0);
+  const [omittedFiles, setOmittedFiles] = useState(0);
   const [revealClipped, setRevealClipped] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<number>();
   const [hoveredEdge, setHoveredEdge] = useState<number>();
@@ -80,9 +91,31 @@ export function StructureMap({
 
   function topInset(surface: HTMLCanvasElement) {
     const top = surface.getBoundingClientRect().top;
+    const inputs = surface
+      .closest(".structure-map-top")
+      ?.querySelector(".structure-inputs");
     return Math.max(
       0,
       (controls.current?.getBoundingClientRect().bottom ?? top) - top,
+      (inputs?.getBoundingClientRect().bottom ?? top) - top,
+    );
+  }
+
+  function bottomInset(surface: HTMLCanvasElement) {
+    const outputs = surface
+      .closest(".structure-map-top")
+      ?.querySelector(".structure-outputs");
+    const bottom = surface.getBoundingClientRect().bottom;
+    return outputs
+      ? Math.max(0, bottom - outputs.getBoundingClientRect().top)
+      : 0;
+  }
+
+  function trunkMatches(current: ActiveScene, id: number) {
+    const trunk = current.geometry.branches?.get(id)?.trunk;
+    if (trunk === undefined) return [];
+    return [...current.map.picked_edges()].filter(
+      (edge) => current.geometry.branches?.get(edge)?.trunk === trunk,
     );
   }
 
@@ -131,13 +164,30 @@ export function StructureMap({
               position: Math.max(0, Math.min(maximum, offset)),
             };
           };
-          setScroll([
+          const next = [
             axis(left, right, camera.x, width, 0),
-            axis(top, bottom, camera.y, height - reserved, reserved),
-          ]);
+            axis(
+              top,
+              bottom,
+              camera.y,
+              height - reserved - bottomInset(surface),
+              reserved,
+            ),
+          ] as const;
+          setScroll((old) =>
+            old?.every(
+              (value, index) =>
+                value.maximum === next[index].maximum &&
+                value.position === next[index].position,
+            )
+              ? old
+              : [...next],
+          );
         }
         const hovered =
-          pointer.current && camera.selection === current.kinds.Edge
+          pointer.current &&
+          camera.selection === current.kinds.Edge &&
+          trunkMatches(current, camera.id).length < 2
             ? { kind: "edge" as const, id: camera.id }
             : undefined;
         setHoveredCard(
@@ -152,6 +202,7 @@ export function StructureMap({
           backing,
           {
             ...current.geometry,
+            hidden_edges: hidden.current,
             node_details: current.fileCounts.map((count) =>
               formatFiles.current(count),
             ),
@@ -173,6 +224,8 @@ export function StructureMap({
           hovered,
         );
         setOmittedLabels(labelCounts.omitted);
+        setOmittedFiles(labelCounts.fileCountsOmitted ?? 0);
+        if (current.initialFit) surface.dataset.initialFit = "complete";
       } finally {
         camera.free();
       }
@@ -204,7 +257,10 @@ export function StructureMap({
     const { width, height } = canvas.current.getBoundingClientRect();
     if (width < 1 || height < 1) return;
     const reserved = topInset(canvas.current);
-    const availableHeight = Math.max(1, height - reserved);
+    const availableHeight = Math.max(
+      1,
+      height - reserved - bottomInset(canvas.current),
+    );
     const state = current.map.state();
     const preferred = Math.min(
       fromOrigin ? 1.25 : state.zoom,
@@ -232,11 +288,14 @@ export function StructureMap({
         fitted.y,
     );
     fitted.free();
+    if (fromOrigin) current.initialFit = true;
     repaint();
   }
 
   useEffect(() => {
     let alive = true;
+    canvas.current?.removeAttribute("data-zoom");
+    canvas.current?.removeAttribute("data-initial-fit");
     setPending(true);
     setFailure(false);
     void loadMap()
@@ -257,6 +316,7 @@ export function StructureMap({
         const map = new bindings.MapScene({
           revision,
           readable: true,
+          bundled: true,
           nodes: view.nodes.map(({ node, rank, ordinal }, index) => ({
             id: node.id,
             rank,
@@ -274,10 +334,21 @@ export function StructureMap({
             })),
         });
         try {
+          map.set_hidden_edges(Uint32Array.from(hidden.current));
           const packed = map.take_packed();
           if (!packed) throw new Error("Map geometry was not initialized");
           try {
             const nodes = packed.nodes;
+            const branches = new Map<
+              number,
+              { trunk: number; atTarget: boolean }
+            >();
+            const records = packed.branches;
+            for (let i = 0; i < records.length; i += 3)
+              branches.set(records[i], {
+                trunk: records[i + 1],
+                atTarget: records[i + 2] === 1,
+              });
             const geometry = {
               nodes,
               cards: packed.cards,
@@ -286,6 +357,7 @@ export function StructureMap({
               edge_label_positions: packed.edge_label_positions,
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,
+              branches,
             };
             const files = new Map(
               view.nodes.map(({ node, counts }) => [
@@ -297,6 +369,7 @@ export function StructureMap({
               map,
               bounds: geometryBounds(geometry),
               geometry,
+              initialFit: false,
               minimum,
               kinds: bindings.MapSelection,
               fileCounts: Array.from(
@@ -312,9 +385,7 @@ export function StructureMap({
           throw error;
         }
         setPending(false);
-        requestAnimationFrame(() => {
-          if (alive) fit();
-        });
+        fit();
       })
       .catch(() => {
         if (!alive) return;
@@ -343,6 +414,7 @@ export function StructureMap({
         );
       }
       size = next;
+      if (active.current && !active.current.initialFit) fit();
       repaint();
     });
     resize.observe(surface);
@@ -390,6 +462,11 @@ export function StructureMap({
 
   useEffect(repaint, [selection, formatNumber]);
 
+  useEffect(() => {
+    active.current?.map.set_hidden_edges(Uint32Array.from(hiddenEdges));
+    repaint();
+  }, [hiddenEdges]);
+
   function pick(event: MouseEvent) {
     const current = active.current;
     if (!current || !canvas.current) return;
@@ -408,10 +485,14 @@ export function StructureMap({
 
   function reveal(reportClipping: boolean) {
     const current = active.current;
-    if (!current || !canvas.current || !selection) return;
-    const { width, height } = canvas.current.getBoundingClientRect();
+    const surface = canvas.current;
+    if (!current || !surface || !selection) return;
+    const { width, height } = surface.getBoundingClientRect();
+    const top = topInset(surface);
+    const room = Math.max(1, height - top - bottomInset(surface));
     if (selection.kind === "card") {
-      current.map.center_card(selection.id, width, height);
+      current.map.center_card(selection.id, width, room);
+      current.map.pan(0, top);
     } else {
       const { edges, points } = current.geometry;
       const edge = edges.findIndex(
@@ -429,7 +510,7 @@ export function StructureMap({
       };
       const fits = (bounds: Bounds) =>
         (bounds.right - bounds.left) * current.minimum <= width - 28 &&
-        (bounds.bottom - bounds.top) * current.minimum <= height - 28;
+        (bounds.bottom - bounds.top) * current.minimum <= room - 28;
       const route = { ...cards };
       const first = edges[edge + 3] * 2;
       const end = first + edges[edge + 4] * 2;
@@ -524,7 +605,13 @@ export function StructureMap({
           drag.current = undefined;
           if (start?.moved) return;
           const item = pick(event);
-          if (item) onSelect(item);
+          if (!item) return;
+          const matches =
+            item.kind === "edge" && active.current
+              ? trunkMatches(active.current, item.id)
+              : [];
+          if (matches.length > 1) onTrunk(matches);
+          else onSelect(item);
         }}
         onPointerCancel={() => {
           drag.current = undefined;
@@ -553,11 +640,14 @@ export function StructureMap({
       />
       {(hoveredName || hoveredCount !== undefined) && (
         <p class="structure-card-tooltip" role="tooltip">
-          {hoveredName ?? formatNumber(hoveredCount!)}
+          {hoveredName ?? labels.references(hoveredCount!)}
         </p>
       )}
       {!!view.nodes.length && (
-        <div class="detail-actions structure-map-tools" ref={controls}>
+        <div
+          class="detail-actions structure-map-tools map-workspace-controls"
+          ref={controls}
+        >
           <button
             class="quiet"
             aria-label={labels.zoomIn}
@@ -602,17 +692,24 @@ export function StructureMap({
               />
             ) : null,
           )}
+          {action}
         </div>
       )}
       {!pending &&
         (omittedLabels > 0 ||
+          omittedFiles > 0 ||
           selectedCount !== undefined ||
           revealClipped ||
           !!outside) && (
-          <div class="structure-map-notices">
+          <div class="structure-map-notices map-workspace-notices">
             {omittedLabels > 0 && (
               <p class="structure-offscreen" data-omitted={omittedLabels}>
                 {labels.omittedMapLabels(omittedLabels)}
+              </p>
+            )}
+            {omittedFiles > 0 && (
+              <p class="structure-offscreen">
+                {labels.omittedFileCounts(omittedFiles)}
               </p>
             )}
             {selectedCount !== undefined && (

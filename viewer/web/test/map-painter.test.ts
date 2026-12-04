@@ -119,6 +119,48 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     colors,
   );
   assert(captions.some(([label]) => label === longName));
+
+  captions.length = 0;
+  const routedLabel: MapGeometry = {
+    nodes: new Uint32Array(),
+    cards: new Float64Array(),
+    node_labels: [],
+    edges: Uint32Array.of(1, 10, 11, 0, 2, 2, 12, 13, 2, 2),
+    points: Float64Array.of(20, 87, 150, 87, 0, 75, 120, 75),
+    edge_label_positions: Float64Array.of(60, 87, 60, 75),
+    edge_labels: ["777", ""],
+  };
+  const unzoomed = { x: 0, y: 0, zoom: 1 };
+  assert.equal(
+    paintMap(context, size, size, routedLabel, unzoomed, colors).drawn,
+    1,
+  );
+  const label = captions.find(([text]) => text === "777");
+  assert(label && Math.abs(label[2] - 75) > 6);
+  const relocated = {
+    ...routedLabel,
+    edge_label_positions: Float64Array.of(1000, 1000, 60, 75),
+  };
+  assert.equal(
+    paintMap(context, size, size, relocated, unzoomed, colors).drawn,
+    1,
+  );
+  assert.equal(
+    paintMap(
+      context,
+      size,
+      size,
+      {
+        ...geometry,
+        cards: Float64Array.of(10, 20, 91, 36, 120, 20, 80, 63),
+        node_details: ["1 file", "2 files"],
+      },
+      { x: 0, y: 0, zoom: 0.53 },
+      colors,
+    ).fileCountsOmitted,
+    1,
+  );
+
   const crowdedLabels = Array.from(
     { length: 20 },
     (_, index) => `10 → ${10 + index}`,

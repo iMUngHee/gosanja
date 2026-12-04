@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{
     EdgeInput, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene, Selection,
@@ -63,6 +63,20 @@ fn readable_columns_keep_semantic_slots_and_stretch_routes_to_measured_cards() {
 }
 
 #[test]
+fn readable_column_uses_its_widest_measurement_and_bounds_extreme_hints() {
+    let widths = BTreeMap::from([(1, 190.0), (3, 475.0), (4, f64::MAX)]);
+    let nodes = vec![node(1, 0, 0), node(3, 0, 1), node(4, 1, 0)];
+    let scene = Scene::layout_readable(nodes, Vec::new(), &widths).unwrap();
+    let [first, second, capped] = scene.cards() else {
+        panic!("expected all measured cards");
+    };
+    for card in [first, second] {
+        assert!((card.size[0] - 475.0).abs() < 1e-6);
+    }
+    assert!((capped.size[0] - 65_536.0).abs() < 1e-6);
+}
+
+#[test]
 fn readable_layout_disperses_a_crowded_rank_without_changing_its_card_slots() {
     let nodes: Vec<_> = (0..8)
         .map(|id| match id {
@@ -117,6 +131,88 @@ fn readable_small_cycles_put_the_return_and_forward_arcs_on_opposite_banks() {
     assert!(first.points.iter().any(|point| point[0] > right));
     assert!(second.points.iter().any(|point| point[0] > right));
     assert!(returning.points.iter().any(|point| point[0] < left));
+}
+
+#[test]
+fn four_card_cycle_uses_directed_order_and_a_separate_return() {
+    let scene = Scene::layout_readable(
+        vec![node(3, 1, 0), node(1, 1, 1), node(4, 1, 2), node(2, 1, 3)],
+        vec![edge(1, 3, 1), edge(2, 1, 2), edge(3, 2, 4), edge(4, 4, 3)],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let mut cards: Vec<_> = scene.cards().iter().collect();
+    cards.sort_unstable_by(|a, b| a.origin[1].total_cmp(&b.origin[1]));
+    assert_eq!(
+        cards.iter().map(|card| card.node.id).collect::<Vec<_>>(),
+        [3, 1, 2, 4]
+    );
+    let left = cards[0].origin[0];
+    let right = left + cards[0].size[0];
+    assert!(
+        scene.connections()[..3]
+            .iter()
+            .all(|edge| edge.points.iter().any(|point| point[0] > right))
+    );
+    assert!(
+        scene.connections()[3]
+            .points
+            .iter()
+            .any(|point| point[0] < left)
+    );
+}
+
+#[test]
+fn a_shared_trunk_preserves_its_individual_branch_hits() {
+    let nodes = vec![node(0, 0, 0), node(1, 1, 0), node(2, 1, 1), node(3, 1, 2)];
+    let edges = vec![edge(10, 0, 1), edge(11, 0, 2), edge(12, 0, 3)];
+    let mut scene = Scene::layout_readable(nodes.clone(), edges.clone(), &BTreeMap::new()).unwrap();
+    let mut reversed = Scene::layout_readable(
+        nodes.into_iter().rev().collect(),
+        edges.into_iter().rev().collect(),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let branches = scene.bundle_directions();
+    assert_eq!(branches, reversed.bundle_directions());
+    assert_eq!(scene, reversed);
+    assert!(branches.len() >= 2);
+    let direction = branches[0].edge;
+    let connection = scene
+        .connections()
+        .iter()
+        .find(|path| path.edge.id == direction)
+        .unwrap();
+    let midpoint =
+        |a: [f64; 2], b: [f64; 2]| [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])];
+    let map = MapView::default();
+    let trunk = midpoint(connection.points[0], connection.points[1]);
+    let (_, hits) = map.hit_filtered(&scene, trunk, &BTreeSet::new());
+    assert_eq!(
+        hits,
+        branches
+            .iter()
+            .map(|branch| branch.edge)
+            .collect::<Vec<_>>()
+    );
+    for branch in branches {
+        let connection = scene
+            .connections()
+            .iter()
+            .find(|path| path.edge.id == branch.edge)
+            .unwrap();
+        let last = connection.points.len() - 1;
+        let point = midpoint(connection.points[last - 1], connection.points[last]);
+        assert_eq!(
+            map.hit_filtered(&scene, point, &BTreeSet::new()).1,
+            [branch.edge]
+        );
+        assert!(
+            !map.hit_filtered(&scene, point, &BTreeSet::from([branch.edge]))
+                .1
+                .contains(&branch.edge)
+        );
+    }
 }
 
 #[test]

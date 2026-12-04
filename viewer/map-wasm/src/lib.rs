@@ -1,10 +1,10 @@
 //! Browser bindings for the pure map scene.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{
-    EdgeInput, LABEL_MINIMUM_ZOOM, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene,
-    Selection, Theme,
+    Branch, EdgeInput, LABEL_MINIMUM_ZOOM, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView, NodeInput,
+    Scene, Selection, Theme,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
 use serde::Deserialize;
@@ -45,6 +45,10 @@ pub struct MapInput {
     edges: Vec<MapEdge>,
     #[serde(default)]
     readable: bool,
+    #[serde(default)]
+    bundled: bool,
+    #[serde(default)]
+    ring_arcs: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -93,6 +97,9 @@ pub struct PackedScene {
     pub edge_label_positions: Float64Array,
     #[wasm_bindgen(readonly)]
     pub edge_labels: Array<JsString>,
+    /// Consecutive records of edge ID, trunk ID and terminal (0 source, 1 target).
+    #[wasm_bindgen(readonly)]
+    pub branches: Uint32Array,
 }
 
 #[derive(Debug)]
@@ -168,6 +175,9 @@ pub fn scope_starts_grouped(child_count: f64) -> Result<bool, JsError> {
 pub struct MapScene {
     scene: Scene,
     view: MapView,
+    branches: Vec<Branch>,
+    hidden: BTreeSet<u32>,
+    hits: Vec<u32>,
     unpacked_revision: Option<u32>,
 }
 
@@ -233,16 +243,25 @@ impl MapScene {
                 label: edge.label,
             })
             .collect();
-        let scene = if fixed {
+        let mut scene = if fixed {
             Scene::layout_fixed(nodes, edges)
         } else if input.readable {
-            Scene::layout_readable(nodes, edges, &widths)
+            Scene::layout_with_ring_option(nodes, edges, &widths, input.ring_arcs.unwrap_or(true))
         } else {
             Scene::layout(nodes, edges)
+        }
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        let branches = if input.bundled && !fixed {
+            scene.bundle_directions()
+        } else {
+            Vec::new()
         };
         Ok(Self {
-            scene: scene.map_err(|error| JsError::new(&error.to_string()))?,
+            scene,
             view: MapView::default(),
+            branches,
+            hidden: BTreeSet::new(),
+            hits: Vec::new(),
             unpacked_revision: Some(input.revision),
         })
     }
@@ -284,6 +303,11 @@ impl MapScene {
             edge_label_positions.extend(connection.label_at);
             edge_labels.push(&JsString::from(connection.edge.label.as_str()));
         }
+        let branches: Vec<_> = self
+            .branches
+            .iter()
+            .flat_map(|branch| [branch.edge, branch.trunk, u32::from(branch.at_target)])
+            .collect();
         self.unpacked_revision = None;
         Ok(Some(PackedScene {
             revision,
@@ -295,6 +319,7 @@ impl MapScene {
             points: Float64Array::from(points.as_slice()),
             edge_label_positions: Float64Array::from(edge_label_positions.as_slice()),
             edge_labels,
+            branches: Uint32Array::from(branches.as_slice()),
         }))
     }
 
@@ -316,7 +341,18 @@ impl MapScene {
     }
 
     pub fn pick(&mut self, x: f64, y: f64) {
-        self.view.pick(&self.scene, [x, y]);
+        let (selection, hits) = self.view.hit_filtered(&self.scene, [x, y], &self.hidden);
+        self.view.select(&self.scene, selection);
+        self.hits = hits;
+    }
+
+    pub fn set_hidden_edges(&mut self, ids: Vec<u32>) {
+        self.hidden = ids.into_iter().collect();
+    }
+
+    #[must_use]
+    pub fn picked_edges(&self) -> Uint32Array {
+        Uint32Array::from(self.hits.as_slice())
     }
 
     pub fn center_card(&mut self, id: u32, width: f64, height: f64) -> bool {

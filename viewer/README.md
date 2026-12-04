@@ -56,19 +56,22 @@ or higher. Scroll, drag, or use the visible scroll controls to see the rest of a
 map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
-Select a directed edge on the map or in a list to see its recorded reference sites.
-Open **Outside references** for incoming and outgoing edges that cross the current
-scope. Select a site to open the reader below the map. In a short, wide window, the
+Select a directed edge on the map or in a list to see its recorded reference sites
+and open the first site in the reader. A shared line lists its individual directions.
+The boxes above and below the map summarize outside targets and open the outside
+reference drawer. Choose another site to move the reader to it. In a short, wide window, the
 reader and an open drawer sit side by side under the map. Attach the recorded source
 to verify its contents and use **Open target** where the snapshot records an exact target.
 Close the reader or a drawer with Escape to return focus to its button. The current
 scope, selection, camera and attached source are kept when panels close.
 
-Counts that do not fit beside an edge are reported as omitted labels. Hover the
-edge or open its list entry to see the count. The map includes all recorded
-reference kinds and includes tests by default. Changing **Include tests** reports
-the number of hidden observations. Coverage reports external and unassigned
-references separately.
+Numbers beside branches count references in that direction. The legend explains
+shared lines and the map reports branch labels and card file counts omitted for
+space. Hover a branch or open its list entry to see its count. The map starts with
+all reference kinds and tests visible. **Minimum references** filters directions
+by their displayed counts and reports how many it hides. Changing **Include
+tests** reports the number of hidden observations. Coverage reports external and
+unassigned references separately.
 
 Review the recorded definition locations under **Grouping suggestions** before applying
 a group. Use **Remove group** to return its files to directory placement. A bookmark

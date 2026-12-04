@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::{Point, Scene};
 
 const MIN_ZOOM: f64 = 0.16;
@@ -106,30 +108,50 @@ impl MapView {
     /// Shared edge segments break ties by ascending edge ID.
     #[must_use]
     pub fn hit(&self, scene: &Scene, viewport: Point) -> Option<Selection> {
+        self.hit_filtered(scene, viewport, &BTreeSet::new()).0
+    }
+
+    /// Picks a card or reports every visible direction equally close to the pointer.
+    #[must_use]
+    pub fn hit_filtered(
+        &self,
+        scene: &Scene,
+        viewport: Point,
+        hidden: &BTreeSet<u32>,
+    ) -> (Option<Selection>, Vec<u32>) {
         let [x, y] = self.camera.world_point(viewport);
         for card in &scene.cards {
             let [left, top] = card.origin;
             if (left..=left + card.size[0]).contains(&x) && (top..=top + card.size[1]).contains(&y)
             {
-                return Some(Selection::Card(card.node.id));
+                return (Some(Selection::Card(card.node.id)), Vec::new());
             }
         }
         let tolerance = EDGE_HIT_PIXELS / self.camera.zoom();
-        let mut best = None::<(f64, u32)>;
+        let mut best = tolerance * tolerance;
+        let mut hits = Vec::new();
         for connection in &scene.connections {
-            for segment in connection.points.windows(2) {
-                let [a, b] = [segment[0], segment[1]];
-                let dx = x - x.clamp(a[0].min(b[0]), a[0].max(b[0]));
-                let dy = y - y.clamp(a[1].min(b[1]), a[1].max(b[1]));
-                let squared = dx * dx + dy * dy;
-                if squared <= tolerance * tolerance
-                    && best.is_none_or(|(distance, _)| squared < distance)
-                {
-                    best = Some((squared, connection.edge.id));
-                }
+            if hidden.contains(&connection.edge.id) {
+                continue;
+            }
+            let squared = connection
+                .points
+                .array_windows()
+                .map(|&[a, b]| {
+                    let dx = x - x.clamp(a[0].min(b[0]), a[0].max(b[0]));
+                    let dy = y - y.clamp(a[1].min(b[1]), a[1].max(b[1]));
+                    dx * dx + dy * dy
+                })
+                .fold(f64::INFINITY, f64::min);
+            if squared < best {
+                best = squared;
+                hits.clear();
+            }
+            if squared.total_cmp(&best).is_eq() {
+                hits.push(connection.edge.id);
             }
         }
-        best.map(|(_, id)| Selection::Edge(id))
+        (hits.first().copied().map(Selection::Edge), hits)
     }
 
     pub fn pick(&mut self, scene: &Scene, viewport: Point) -> Option<Selection> {

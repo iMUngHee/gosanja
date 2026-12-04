@@ -1063,15 +1063,8 @@ mark.point {
 }
 
 .structure-map-first .structure-breadcrumbs {
-  grid-row: scope;
-  grid-column: 1;
   align-items: center;
   overflow-wrap: anywhere;
-}
-
-.structure-map-first .structure-map-tools {
-  grid-row: controls;
-  grid-column: 1;
 }
 
 .structure-map-tools input[type="range"] {
@@ -1079,9 +1072,60 @@ mark.point {
   padding-inline: 0;
 }
 
+.structure-threshold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.81rem;
+}
+
+.structure-threshold input[type="range"] {
+  width: 4rem;
+}
+
+.structure-hidden-directions {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 0.81rem;
+}
+
+.structure-hidden-directions[data-active="true"] {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.structure-boundary-summary {
+  z-index: 1;
+  justify-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  max-width: calc(100% - 16px);
+  min-height: 28px;
+  margin: 4px 8px;
+  padding: 3px 7px;
+  font-size: 0.78rem;
+}
+
+.structure-inputs {
+  grid-row: incoming;
+}
+
+.structure-outputs {
+  grid-row: outgoing;
+}
+
+.structure-outside-name {
+  max-width: min(24vw, 14rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+
 .structure-map-notices {
-  grid-row: notice;
-  grid-column: 1;
   z-index: 1;
   display: grid;
   justify-items: start;

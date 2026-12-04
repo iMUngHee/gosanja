@@ -63,7 +63,7 @@ impl fmt::Display for LayoutError {
 
 impl Error for LayoutError {}
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub(crate) cards: Vec<Card>,
     pub(crate) connections: Vec<Connection>,

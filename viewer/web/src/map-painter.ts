@@ -7,6 +7,8 @@ export type MapGeometry = {
   node_labels: readonly string[];
   node_details?: readonly string[];
   edge_labels: readonly string[];
+  branches?: ReadonlyMap<number, { trunk: number; atTarget: boolean }>;
+  hidden_edges?: ReadonlySet<number>;
 };
 
 export type Camera = { x: number; y: number; zoom: number };
@@ -222,6 +224,7 @@ export function paintMap(
     focusedEdge,
   ).filter((box) => overlaps(box, visible));
   const { cards, nodes, node_labels: labels, node_details: details } = geometry;
+  let fileCountsOmitted = 0;
   for (let i = 0; i < cards.length; i += 4) {
     const cardX = cards[i];
     const cardY = cards[i + 1];
@@ -250,13 +253,15 @@ export function paintMap(
     const inset = cardInset(zoom);
     const detail = details?.[index] ?? "";
     const detailFont = 9 / zoom;
-    const inside = !!detail && height >= labelFont + detailFont + 2 * inset;
+    context.font = detailFont + "px " + colors.mono;
+    const inside =
+      !!detail &&
+      height >= labelFont + detailFont + 2 * inset &&
+      context.measureText(detail).width <= width - 2 * inset;
     if (inside) {
-      context.font = detailFont + "px " + colors.mono;
-      const detailText = shorten(context, detail, width - 2 * inset);
       const detailY = cardY + height / 2 + labelFont / 2;
-      context.fillText(detailText, cardX + inset, detailY);
-    }
+      context.fillText(detail, cardX + inset, detailY);
+    } else if (detail) fileCountsOmitted++;
     context.font = labelFont + "px " + colors.mono;
     context.fillText(
       shorten(context, labels[index], width - 2 * inset),
@@ -264,7 +269,7 @@ export function paintMap(
       cardY + height / 2 - (inside ? detailFont / 2 : 0),
     );
   }
-  return paintEdgeLabels(
+  const labelsPainted = paintEdgeLabels(
     context,
     geometry,
     visible,
@@ -273,6 +278,10 @@ export function paintMap(
     colors,
     focusedEdge,
   );
+  return {
+    ...labelsPainted,
+    ...(fileCountsOmitted ? { fileCountsOmitted } : {}),
+  };
 }
 
 function paintEdges(
@@ -285,22 +294,85 @@ function paintEdges(
   const { edges, points } = geometry;
   const obstacles: Bounds[] = [];
   const span = 8 / zoom;
+  const trunks = new Map<
+    number,
+    { x: number; y: number; spine: number; top: number; bottom: number }
+  >();
+  for (let i = 0; i < edges.length; i += 5) {
+    const id = edges[i];
+    const branch = geometry.branches?.get(id);
+    if (!branch || geometry.hidden_edges?.has(id)) continue;
+    const first = edges[i + 3] * 2;
+    const port = branch.atTarget ? first + (edges[i + 4] - 1) * 2 : first;
+    const step = branch.atTarget ? -2 : 2;
+    const [x, y] = [points[port], points[port + 1]];
+    const spine = points[port + step];
+    const fork = points[port + 2 * step + 1];
+    const trunk = trunks.get(branch.trunk);
+    if (trunk) {
+      trunk.top = Math.min(trunk.top, fork);
+      trunk.bottom = Math.max(trunk.bottom, fork);
+    } else {
+      trunks.set(branch.trunk, {
+        x,
+        y,
+        spine,
+        top: Math.min(y, fork),
+        bottom: Math.max(y, fork),
+      });
+    }
+  }
+  const clearance = 0.75 / zoom;
+  for (const { x, y, spine, top, bottom } of trunks.values()) {
+    context.globalAlpha = focusedEdge === undefined ? 1 : 0.22;
+    context.strokeStyle = colors.edge;
+    context.lineWidth = 2 * clearance;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(spine, y);
+    context.moveTo(spine, top);
+    context.lineTo(spine, bottom);
+    context.stroke();
+    obstacles.push(
+      {
+        left: Math.min(x, spine) - clearance,
+        right: Math.max(x, spine) + clearance,
+        top: y - clearance,
+        bottom: y + clearance,
+      },
+      {
+        left: spine - clearance,
+        right: spine + clearance,
+        top: top - clearance,
+        bottom: bottom + clearance,
+      },
+    );
+  }
+  const arrows = new Set<number>();
   const draw = (i: number) => {
     const id = edges[i];
+    if (geometry.hidden_edges?.has(id)) return;
     const start = edges[i + 3] * 2;
     const end = start + edges[i + 4] * 2;
     const active = id === focusedEdge;
+    const branch = geometry.branches?.get(id);
+    const drawStart = !active && branch?.atTarget === false ? start + 4 : start;
+    const drawEnd = !active && branch?.atTarget ? end - 4 : end;
     context.globalAlpha = active || focusedEdge === undefined ? 1 : 0.22;
     context.lineWidth = (active ? 3 : 1.25) / zoom;
     context.strokeStyle = active ? colors.active : colors.edge;
     context.beginPath();
-    context.moveTo(points[start], points[start + 1]);
+    context.moveTo(points[drawStart], points[drawStart + 1]);
     const clearance = (active ? 3 : 1.25) / zoom / 2;
-    for (let p = start + 2; p < end; p += 2) {
+    for (let p = drawStart + 2; p < drawEnd; p += 2) {
       obstacles.push(segmentBounds(points, p, clearance));
       context.lineTo(points[p], points[p + 1]);
     }
     context.stroke();
+    if (branch?.atTarget && !active) {
+      if (arrows.has(branch.trunk)) return;
+      arrows.add(branch.trunk);
+    }
     const x = points[end - 2];
     const y = points[end - 1];
     let previous = end - 4;
@@ -408,18 +480,22 @@ function paintEdgeLabels(
   context.textAlign = "center";
   const draw = (index: number) => {
     const subject = labels[index];
-    if (!subject) return;
+    const id = edges[index * 5];
+    if (!subject || geometry.hidden_edges?.has(id)) return;
     const width = context.measureText(subject).width + 2 * padding;
-    const active = edges[index * 5] === focusedEdge;
+    const active = id === focusedEdge;
     const edgeOffset = index * 5;
     const first = edges[edgeOffset + 3] * 2;
     const end = first + edges[edgeOffset + 4] * 2;
+    const branch = geometry.branches?.get(id);
+    const from = branch?.atTarget === false ? first + 4 : first;
+    const to = branch?.atTarget ? end - 4 : end;
     const anchors: [number, number][] = offsets.map(([dx, dy]) => [
       positions[index * 2] + dx * width,
       positions[index * 2 + 1] + dy * height,
     ]);
     const segments: { x: number; y: number; dx: number; dy: number }[] = [];
-    for (let point = first + 2; point < end; point += 2) {
+    for (let point = from + 2; point < to; point += 2) {
       if (!overlaps(segmentBounds(points, point, padding), visible)) continue;
       const x = points[point - 2];
       const y = points[point - 1];

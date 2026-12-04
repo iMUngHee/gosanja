@@ -104,6 +104,7 @@ export function Snapshot({
     ...projectRoot,
     path: initial?.directory ?? "",
   });
+  const [outsideCount, setOutsideCount] = useState(0);
   const [tree, setTree] = useState<View | undefined>(overview);
   const [treeProblem, setTreeProblem] = useState<Problem>();
   const [treePending, setTreePending] = useState(false);
@@ -1032,7 +1033,9 @@ export function Snapshot({
                 "structure-layout show-" +
                 pane.toLowerCase() +
                 (openFile ? " source-evidence-open" : "") +
-                (target ? "" : " map-workspace structure-map-first")
+                (target
+                  ? ""
+                  : " map-workspace map-workspace-toolbar structure-map-first")
               }
               drawer={target ? undefined : structureDrawer}
               sourceOpen={!target && !!openFile && sourceOpen}
@@ -1058,6 +1061,12 @@ export function Snapshot({
                       key={drawer}
                       aria-controls={"structure-panel-" + drawer}
                       aria-expanded={structureDrawer === drawer}
+                      aria-label={drawer === "outside" ? label : undefined}
+                      aria-describedby={
+                        drawer === "outside"
+                          ? "structure-outside-count"
+                          : undefined
+                      }
                       onClick={() =>
                         setStructureDrawer(
                           structureDrawer === drawer ? undefined : drawer,
@@ -1065,6 +1074,12 @@ export function Snapshot({
                       }
                     >
                       {label}
+                      {drawer === "outside" && (
+                        <data id="structure-outside-count" value={outsideCount}>
+                          {" "}
+                          {messages.structure.directionCount(outsideCount)}
+                        </data>
+                      )}
                     </button>
                   ))}
                   <button
@@ -1243,6 +1258,8 @@ export function Snapshot({
                     sourceSelected={!!openFile}
                     drawer={structureDrawer}
                     onProperties={() => setStructureDrawer("properties")}
+                    onOutside={() => setStructureDrawer("outside")}
+                    onOutsideCount={setOutsideCount}
                     definition={
                       screen.route.kind === "entity"
                         ? screen.route.key

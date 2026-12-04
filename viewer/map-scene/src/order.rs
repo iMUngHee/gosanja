@@ -12,18 +12,45 @@ const MAX_CANDIDATES: usize = 144;
 pub(crate) const MAX_OPTIMIZED_EDGES: usize = 96;
 const MAX_WORK: usize = 72_000_000;
 
-pub(crate) fn refine(fixed: Scene) -> Scene {
-    refine_with_budget(fixed, 4, &[])
+#[derive(Clone, Copy)]
+pub(crate) struct SearchBudget {
+    work: usize,
+    candidates: usize,
 }
 
-pub(crate) fn refine_with_budget(fixed: Scene, quarters: usize, rings: &[Vec<u32>]) -> Scene {
+impl SearchBudget {
+    pub(crate) const FULL: Self = Self {
+        work: MAX_WORK,
+        candidates: MAX_CANDIDATES,
+    };
+
+    pub(crate) fn split(self, divisor: usize) -> (Self, Self) {
+        let first = Self {
+            work: self.work / divisor,
+            candidates: self.candidates / divisor,
+        };
+        (
+            first,
+            Self {
+                work: self.work - first.work,
+                candidates: self.candidates - first.candidates,
+            },
+        )
+    }
+}
+
+pub(crate) fn refine(fixed: Scene) -> Scene {
+    refine_with_budget(fixed, SearchBudget::FULL, &[])
+}
+
+pub(crate) fn refine_with_budget(fixed: Scene, budget: SearchBudget, rings: &[Vec<u32>]) -> Scene {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
         return fixed;
     }
     let graph = Layered::new(&fixed, rings);
-    let limit = graph.candidate_budget(&fixed, quarters);
+    let limit = graph.candidate_budget(&fixed, budget);
     if limit == 0 {
         return fixed;
     }
@@ -159,7 +186,7 @@ struct Layered {
 }
 
 impl Layered {
-    fn candidate_budget(&self, fixed: &Scene, quarters: usize) -> usize {
+    fn candidate_budget(&self, fixed: &Scene, budget: SearchBudget) -> usize {
         let fixed_segments: usize = fixed
             .connections
             .iter()
@@ -169,8 +196,7 @@ impl Layered {
         // A leg has up to three segments. Lane insertion and reinsertion also
         // compare pairs of legs, and each trial rebuilds the scene.
         let work = 20 * legs * legs + 16 * (legs + self.layer_at.len());
-        ((MAX_WORK * quarters / 4).saturating_sub(fixed_segments * fixed_segments) / work)
-            .min(MAX_CANDIDATES * quarters / 4)
+        (budget.work.saturating_sub(fixed_segments * fixed_segments) / work).min(budget.candidates)
     }
 
     fn new(scene: &Scene, rings: &[Vec<u32>]) -> Self {
@@ -492,7 +518,10 @@ mod tests {
             })
             .collect();
         let raw = Scene::fixed(nodes.clone(), edges.clone()).unwrap();
-        assert_eq!(Layered::new(&raw, &[]).candidate_budget(&raw, 4), 0);
+        assert_eq!(
+            Layered::new(&raw, &[]).candidate_budget(&raw, SearchBudget::FULL),
+            0
+        );
         let scene = Scene::layout(nodes.clone(), edges.clone()).unwrap();
         assert!(scene.uses_fixed_order());
         assert_eq!(scene, Scene::layout_fixed(nodes, edges).unwrap());
@@ -521,7 +550,15 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        assert_eq!(Layered::new(&raw, &[]).candidate_budget(&raw, 4), 144);
+        let graph = Layered::new(&raw, &[]);
+        let (original, split) = SearchBudget::FULL.split(4);
+        let (plain, ring) = split.split(2);
+        assert_eq!(graph.candidate_budget(&raw, SearchBudget::FULL), 144);
+        assert_eq!(graph.candidate_budget(&raw, original), 36);
+        assert_eq!(graph.candidate_budget(&raw, plain), 54);
+        assert_eq!(graph.candidate_budget(&raw, ring), 54);
+        assert_eq!(original.work + plain.work + ring.work, MAX_WORK);
+        assert_eq!(original.work, 18_000_000);
     }
 
     #[test]

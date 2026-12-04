@@ -1,5 +1,6 @@
 //! Fixed-rank map geometry and interaction shared by browser and native painters.
 
+mod bundle;
 mod camera;
 mod layout;
 mod order;
@@ -8,6 +9,7 @@ mod routing;
 mod spacing;
 mod theme;
 
+pub use bundle::Branch;
 pub use camera::{Camera, MapView, Selection};
 pub use layout::{Card, Connection, EdgeInput, LayoutError, NodeInput, Scene};
 pub use theme::{Palette, Theme};

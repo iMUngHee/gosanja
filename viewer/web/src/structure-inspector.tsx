@@ -39,6 +39,8 @@ export function StructureInspector({
   sourceSelected,
   drawer,
   onProperties,
+  onOutside,
+  onOutsideCount,
   onSource,
   onDefinition,
 }: {
@@ -51,6 +53,8 @@ export function StructureInspector({
   sourceSelected: boolean;
   drawer?: string;
   onProperties: () => void;
+  onOutside: () => void;
+  onOutsideCount: (count: number) => void;
   onSource: (
     location: Location | { file: string },
     intent?: "site" | "neighbor" | "open",
@@ -62,6 +66,8 @@ export function StructureInspector({
   const [loaded, setLoaded] = useState<Loaded>();
   const [problem, setProblem] = useState<Problem>();
   const [selectedCard, setSelectedCard] = useState<number>();
+  const [minimum, setMinimum] = useState(0);
+  const [trunk, setTrunk] = useState<number[]>([]);
   const [sites, setSites] = useState<{
     request: string;
     edge: string;
@@ -104,6 +110,8 @@ export function StructureInspector({
     setProblem(undefined);
     setDetailProblem(undefined);
     setSelectedCard(undefined);
+    setMinimum(0);
+    setTrunk([]);
     void send({
       kind: "structure",
       query: {
@@ -303,23 +311,22 @@ export function StructureInspector({
     const to = nodes.get(item.to);
     if (!from || !to) return;
     setSelectedCard(undefined);
+    setTrunk([]);
     setPanel(undefined);
     setCleared(false);
     if (
-      !onBookmark({
+      selectSite({
         ...bookmark,
         scope: view?.scope.scope ?? root,
         edge: { from: nodeKey(from), to: nodeKey(to) },
-        site: undefined,
+        site: 0,
       })
     )
-      return;
-    openSelectedSite.current = false;
-    onProperties();
+      onProperties();
   }
 
   function selectSite(next: StructureBookmark) {
-    if (!onBookmark(next)) return;
+    if (!onBookmark(next)) return false;
     if (
       selectedSite &&
       next.edge?.from === bookmark.edge?.from &&
@@ -328,6 +335,7 @@ export function StructureInspector({
     )
       source.current(selectedSite.location, "site");
     else openSelectedSite.current = true;
+    return true;
   }
 
   function chooseMap(item: MapItem) {
@@ -342,6 +350,7 @@ export function StructureInspector({
 
   function chooseCard(node: StructureNode) {
     setSelectedCard(node.id);
+    setTrunk([]);
     setCleared(false);
     if (bookmark.edge)
       onBookmark({ ...bookmark, edge: undefined, site: undefined });
@@ -370,6 +379,56 @@ export function StructureInspector({
     currentPanel && "next" in currentPanel ? currentPanel.next : undefined;
   const card = view?.nodes.find((item) => item.node.id === selectedCard);
   const counts = card?.counts ?? view?.counts;
+  const directions = view?.edges ?? [];
+  const thresholds = [
+    ...new Set([0, ...directions.map((item) => item.counts.shown)]),
+  ].sort((a, b) => a - b);
+  const hidden = new Set(
+    directions
+      .filter((item) => item.counts.shown < minimum)
+      .map((item) => item.id),
+  );
+  const visible = directions.filter((item) => !hidden.has(item.id));
+  const incomingDirections = visible.filter((item) => item.incoming);
+  const outgoingDirections = visible.filter((item) => item.outgoing);
+  const outsideCount = incomingDirections.length + outgoingDirections.length;
+  useEffect(() => onOutsideCount(outsideCount), [onOutsideCount, outsideCount]);
+  const boundary = (edges: StructureEdge[], atStart: boolean) => {
+    if (!edges.length) return null;
+    const totals = new Map<number, number>();
+    for (const edge of edges) {
+      const target = atStart ? edge.from : edge.to;
+      totals.set(target, (totals.get(target) ?? 0) + edge.counts.shown);
+    }
+    const names = [...totals].sort(
+      ([a, left], [b, right]) => right - left || a - b,
+    );
+    return (
+      <button
+        class={
+          "quiet structure-boundary-summary map-workspace-boundary " +
+          (atStart ? "structure-inputs" : "structure-outputs")
+        }
+        onClick={onOutside}
+        aria-expanded={drawer === "outside"}
+        aria-controls="structure-panel-outside"
+      >
+        <strong>{atStart ? labels.inputs : labels.outputs}</strong>
+        <span>{labels.directionCount(edges.length)}</span>
+        {names.slice(0, 3).map(([id]) => {
+          const target = nodes.get(id);
+          return (
+            <span class="structure-outside-name" key={id} title={target?.path}>
+              {target?.name}
+            </span>
+          );
+        })}
+        {names.length > 3 && (
+          <span>{labels.outsideMore(names.length - 3)}</span>
+        )}
+      </button>
+    );
+  };
   const list = (edges: StructureEdge[], label: string, side = false) => (
     <section class={side ? "structure-boundary" : ""} aria-label={label}>
       {side && <h3>{label}</h3>}
@@ -412,7 +471,7 @@ export function StructureInspector({
           bookmark.site === index && !!page ? "location" : undefined
         }
         onClick={() => {
-          if (bookmark.site === index) source.current(location);
+          if (bookmark.site === index) source.current(location, "site");
           else selectSite({ ...bookmark, site: index });
         }}
       >
@@ -449,7 +508,10 @@ export function StructureInspector({
       {view && loaded && (
         <div class="structure-data" aria-busy={loadingView} inert={!viewReady}>
           <div class="structure-map-top">
-            <nav class="structure-breadcrumbs" aria-label={labels.breadcrumb}>
+            <nav
+              class="structure-breadcrumbs map-workspace-scope"
+              aria-label={labels.breadcrumb}
+            >
               {view.breadcrumbs.map((node) => (
                 <button
                   class="text-button"
@@ -472,10 +534,51 @@ export function StructureInspector({
                 {labels.missingGroups(view.missing_groups.length)}
               </p>
             )}
+            {boundary(incomingDirections, true)}
             <div class="structure-scene">
               <StructureMap
                 view={view}
                 revision={loaded.revision}
+                hiddenEdges={hidden}
+                action={
+                  <>
+                    <label class="structure-threshold">
+                      <span>{labels.threshold}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(1, thresholds.length - 1)}
+                        value={Math.max(0, thresholds.indexOf(minimum))}
+                        aria-valuetext={
+                          minimum ? formatNumber(minimum) : labels.thresholdAll
+                        }
+                        disabled={thresholds.length <= 1}
+                        onInput={(event) =>
+                          setMinimum(
+                            thresholds[event.currentTarget.valueAsNumber] ?? 0,
+                          )
+                        }
+                      />
+                      <output>
+                        {minimum ? formatNumber(minimum) : labels.thresholdAll}
+                      </output>
+                    </label>
+                    <output
+                      class="structure-hidden-directions"
+                      data-active={hidden.size > 0}
+                    >
+                      {labels.hiddenDirections(hidden.size)}
+                    </output>
+                    <details class="map-workspace-legend">
+                      <summary>{labels.legend}</summary>
+                      <div class="panel">
+                        <p>{labels.edgeDirection}</p>
+                        <p>{labels.legendTrunk}</p>
+                        <p>{labels.legendCounts}</p>
+                      </div>
+                    </details>
+                  </>
+                }
                 selection={
                   edge && !edge.incoming && !edge.outgoing
                     ? { kind: "edge", id: edge.id }
@@ -484,12 +587,17 @@ export function StructureInspector({
                       : undefined
                 }
                 onSelect={chooseMap}
+                onTrunk={(matches) => {
+                  setTrunk(matches);
+                  onProperties();
+                }}
                 onOpen={(item) => {
                   const node = nodes.get(item.id);
                   if (node && item.kind === "card") open(node);
                 }}
               />
             </div>
+            {boundary(outgoingDirections, false)}
           </div>
           <div
             class="panel structure-outside-pane"
@@ -497,16 +605,8 @@ export function StructureInspector({
             data-map-drawer="outside"
             hidden={drawer !== "outside"}
           >
-            {list(
-              view.edges.filter((item) => item.incoming),
-              labels.inputs,
-              true,
-            )}
-            {list(
-              view.edges.filter((item) => item.outgoing),
-              labels.outputs,
-              true,
-            )}
+            {list(incomingDirections, labels.inputs, true)}
+            {list(outgoingDirections, labels.outputs, true)}
           </div>
           <div
             class="panel structure-properties-pane"
@@ -517,6 +617,12 @@ export function StructureInspector({
             <p class="muted">
               {labels.edgeDirection} {labels.allKinds}
             </p>
+            {trunk.length > 1 &&
+              list(
+                visible.filter((item) => trunk.includes(item.id)),
+                labels.trunkDirections,
+                true,
+              )}
             {!view.edges.length && <p class="empty">{labels.noEdges}</p>}
             {(cleared || siteCleared) && (
               <p role="status">
@@ -673,7 +779,7 @@ export function StructureInspector({
             <details class="structure-index structure-scroll-list">
               <summary>{labels.allEdges}</summary>
               {list(
-                view.edges.filter((item) => !item.incoming && !item.outgoing),
+                visible.filter((item) => !item.incoming && !item.outgoing),
                 labels.allEdges,
               )}
             </details>

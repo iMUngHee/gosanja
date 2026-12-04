@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const corpus = process.env.GOSANJA_STRUCTURE_CORPUS;
@@ -45,6 +46,23 @@ async function openEdge(page: Page, name: string) {
   return page.getByRole("region", { name: "Reference sites" });
 }
 
+async function fitCenter(page: Page) {
+  const canvas = page.locator(".structure-canvas");
+  await page.getByRole("button", { name: "Fit map" }).click();
+  await expect(canvas).toHaveAttribute("data-zoom", "1.25");
+  return canvas.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const tools = element
+      .closest(".structure-canvas-host")!
+      .querySelector(".structure-map-tools")!
+      .getBoundingClientRect();
+    return {
+      x: rect.width / 2,
+      y: (rect.height + tools.bottom - rect.top) / 2,
+    };
+  });
+}
+
 test("the Structure map fills the default workspace under the header", async ({
   page,
 }) => {
@@ -60,6 +78,59 @@ test("the Structure map fills the default workspace under the header", async ({
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
   ).toBeHidden();
+});
+
+test("the compact toolbar and outside summaries keep the scope readable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/go-flow/");
+  await drill(page, "meter");
+  const toolbar = page.locator(".map-workspace-toolbar");
+  const heights = await toolbar.evaluate((workspace) =>
+    [
+      ".map-workspace-actions",
+      ".map-workspace-scope",
+      ".map-workspace-controls",
+    ]
+      .map((selector) =>
+        workspace.querySelector(selector)!.getBoundingClientRect(),
+      )
+      .map(({ top, height }) => ({ top, height })),
+  );
+  expect(new Set(heights.map(({ top }) => Math.round(top))).size).toBe(1);
+  expect(Math.max(...heights.map(({ height }) => height))).toBeLessThan(50);
+  const summary = toolbar.getByRole("button", {
+    name: /Used from outside.*external_test\.go/,
+  });
+  await summary.click();
+  await expect(
+    page
+      .getByRole("region", { name: "Used from outside" })
+      .getByRole("button", {
+        name: "external_test.go → meter.go 3",
+      }),
+  ).toBeVisible();
+  const threshold = page.getByRole("slider", { name: "Minimum references" });
+  const hidden = toolbar.locator(".structure-hidden-directions");
+  await expect(threshold).toHaveAttribute("aria-valuetext", "All");
+  await expect(hidden).toHaveText("0 hidden");
+  await expect(hidden).toHaveAttribute("data-active", "false");
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-zoom", /.+/);
+  const zoom = await canvas.getAttribute("data-zoom");
+  await threshold.press("End");
+  await expect(hidden).toHaveText(/[1-9]\d* hidden/);
+  await expect(hidden).toHaveAttribute("data-active", "true");
+  await expect(canvas).toHaveAttribute("data-zoom", zoom!);
+  await threshold.press("Home");
+  await expect(hidden).toHaveText("0 hidden");
+  await toolbar.getByText("Legend", { exact: true }).click();
+  await expect(
+    toolbar.getByText(
+      "A number beside a branch counts references in that direction.",
+    ),
+  ).toBeVisible();
 });
 
 for (const locale of ["en", "ko"]) {
@@ -194,20 +265,7 @@ for (const dpr of [1, 2]) {
     }) => {
       await openMap(page, "/snap/rust-basic/");
       const canvas = page.locator(".structure-canvas");
-      await page.getByRole("button", { name: "Fit map" }).click();
-      await expect(canvas).toHaveAttribute("data-zoom", "1.25");
-      const point = await canvas.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        const tools = element
-          .closest(".structure-canvas-host")!
-          .querySelector(".structure-map-tools")!
-          .getBoundingClientRect();
-        // Fit centers this fixture's only root card below the map controls.
-        return {
-          x: rect.width / 2,
-          y: (rect.height + tools.bottom - rect.top) / 2,
-        };
-      });
+      const point = await fitCenter(page);
       await canvas.hover({ position: point });
       await expect(page.getByRole("tooltip")).toHaveText("src");
       await canvas.dblclick({ position: point });
@@ -245,63 +303,20 @@ test("structure and verified source share selection across a narrow pane change"
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
   const canvas = page.locator(".structure-canvas");
-  const rendered: { edge?: { x: number; y: number } | null } = {};
-  await expect
-    .poll(async () => {
-      rendered.edge = await canvas.evaluate((element: HTMLCanvasElement) => {
-        if (!element.dataset.zoom) return null;
-        const context = element.getContext("2d");
-        if (!context) throw new Error("Expected map pixels");
-        const { width, height } = element;
-        const rect = element.getBoundingClientRect();
-        const pix = context.getImageData(0, 0, width, height).data;
-        const style = getComputedStyle(element);
-        const color = (name: string) =>
-          (style.getPropertyValue(name).trim().slice(1).match(/../g) ?? []).map(
-            (hex) => Number.parseInt(hex, 16),
-          );
-        const line = color("--source-function");
-        const background = color("--canvas");
-        let best: [number, number, number] = [0, 0, 0];
-        for (let y = 0; y < height; y++) {
-          let count = 0;
-          for (let x = 0; x < width; x++) {
-            const i = (y * width + x) * 4;
-            const mix =
-              (pix[i + 2] - background[2]) / (line[2] - background[2]);
-            const edge =
-              mix > 0.45 &&
-              mix <= 1 &&
-              line.every(
-                (channel, index) =>
-                  Math.abs(
-                    background[index] +
-                      (channel - background[index]) * mix -
-                      pix[i + index],
-                  ) < 5,
-              );
-            count = edge ? count + 1 : 0;
-            if (count > best[2]) best = [x, y, count];
-          }
-        }
-        if (best[2] < 5) return null;
-        return {
-          x: ((best[0] - best[2] / 2) * rect.width) / width,
-          y: (best[1] * rect.height) / height,
-        };
-      });
-      return !!rendered.edge;
-    })
-    .toBe(true);
-  await canvas.click({ position: rendered.edge ?? undefined });
+  // The fixtures place the only connection between these two cards at the center of Fit.
+  await canvas.click({ position: await fitCenter(page) });
   const sites = page.getByRole("region", { name: "Reference sites" });
   const firstSite = sites.getByRole("button", { name: "src/lib.rs:3:9" });
-  await expect(firstSite).toBeVisible();
+  await expect(firstSite).toHaveAttribute("aria-current", "location");
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
-  ).toBeHidden();
-  await firstSite.click();
-  await expect(firstSite).toHaveAttribute("aria-current", "location");
+  ).toBeVisible();
+  await expect
+    .poll(() => {
+      const view = new URL(page.url()).searchParams.get("view");
+      return view ? JSON.parse(view).structure?.site : undefined;
+    })
+    .toBe(0);
   await page
     .getByLabel("Attach source file", { exact: true })
     .setInputFiles(resolve(fixtures, "rust-basic/src/lib.rs"));
@@ -376,6 +391,91 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await expect.poll(horizontalPosition).toBeCloseTo(start, 0);
 });
 
+test("a measured long card keeps its full name and a reachable start", async ({
+  page,
+}) => {
+  const name = "module_" + "with_full_source_name_".repeat(8) + "entry.rs";
+  await page.route("**/snap/wide-name/*", async (route) => {
+    const response = await route.fetch({
+      url: route.request().url().replace("/wide-name/", "/rust-basic/"),
+    });
+    await route.fulfill({
+      response,
+      body: (await response.text()).replaceAll("src/lib.rs", "src/" + name),
+    });
+  });
+  await page.addInitScript((label) => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (
+      text,
+      x,
+      y,
+      maxWidth,
+    ) {
+      if (this.canvas.classList.contains("structure-canvas") && text === label)
+        this.canvas.dataset.fullNameDrawn = "true";
+      if (maxWidth === undefined) fillText.call(this, text, x, y);
+      else fillText.call(this, text, x, y, maxWidth);
+    };
+  }, name);
+  await page.setViewportSize({ width: 900, height: 820 });
+  await openMap(page, "/snap/wide-name/");
+  await drill(page, "src");
+  await page.getByRole("button", { name: "Map properties" }).click();
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+  await expect(canvas).toHaveAttribute("data-full-name-drawn", "true");
+  const slider = page.getByRole("slider", { name: "Scroll map horizontally" });
+  await expect(slider).toHaveValue("0");
+  const xOffset = () =>
+    canvas.evaluate(
+      (element: HTMLCanvasElement) =>
+        (element.getContext("2d")!.getTransform().e *
+          element.getBoundingClientRect().width) /
+        element.width,
+    );
+  const initial = await xOffset();
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await expect.poll(xOffset).toBeCloseTo(initial + 50, 0);
+});
+
+test("Fit respects height when the same rank is taller than the workspace", async ({
+  page,
+}) => {
+  const fixture = resolve(fixtures, "rust-basic/expected");
+  const manifest = JSON.parse(
+    await readFile(resolve(fixture, "manifest.json"), "utf8"),
+  );
+  const original = JSON.parse(
+    (await readFile(resolve(fixture, "files.jsonl"), "utf8")).split("\n")[0],
+  );
+  const files = Array.from({ length: 14 }, (_, index) => ({
+    ...original,
+    path: "module_" + index + ".rs",
+  }));
+  for (const key of Object.keys(manifest.counts)) manifest.counts[key] = 0;
+  manifest.counts.files = files.length;
+  await page.route("**/snap/tall-scope/*", (route) => {
+    const table = new URL(route.request().url()).pathname.split("/").at(-1);
+    const body =
+      table === "manifest.json"
+        ? JSON.stringify(manifest)
+        : table === "files.jsonl"
+          ? files.map((file) => JSON.stringify(file)).join("\n") + "\n"
+          : "";
+    return route.fulfill({ status: 200, body });
+  });
+  await page.setViewportSize({ width: 1480, height: 340 });
+  await openMap(page, "/snap/tall-scope/");
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+  await expect(
+    page.getByRole("slider", { name: "Scroll map vertically" }),
+  ).toHaveValue("0");
+});
+
 test("hiding tests clears a vanished boundary edge and keeps its verified source", async ({
   page,
 }) => {
@@ -422,7 +522,6 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await edge.click();
   const evidence = page.getByRole("region", { name: "Reference sites" });
   await expect(evidence).toContainText("3 shown · 0 hidden");
-  await evidence.locator(".structure-site-list .text-button").first().click();
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
   ).toContainText("external_test.go");
@@ -471,7 +570,6 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     name: "flow.go → meter.go 21",
   });
   await production.click();
-  await evidence.locator(".structure-site-list .text-button").first().click();
   const site = evidence.locator('[aria-current="location"]');
   await expect(site).toHaveCount(1);
   await evidence.getByRole("button", { name: "Next reference site" }).click();
