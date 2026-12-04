@@ -130,7 +130,7 @@ fn readable_layout_stacks_sparse_ranks_without_changing_their_semantics() {
         .unwrap()
     );
     let (pairs, remainder) = scene.cards().as_chunks::<2>();
-    assert!(remainder.is_empty());
+    assert_eq!(remainder, []);
     for (rank, pair) in pairs.iter().enumerate() {
         assert_eq!(pair[0].node, nodes[2 * rank]);
         assert_eq!(pair[1].node, nodes[2 * rank + 1]);

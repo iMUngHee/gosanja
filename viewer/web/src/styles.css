@@ -1042,7 +1042,7 @@ mark.point {
     [content] minmax(0, 1fr)
     [outgoing] auto
     [drawer] auto
-    [reader] auto;
+    [reader] var(--structure-reader-track, auto);
 }
 
 @media (min-width: 1400px) {
@@ -1192,7 +1192,7 @@ mark.point {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  min-height: 27px;
+  block-size: 27px;
   margin-inline: 8px;
   padding-inline: 7px;
   overflow: auto hidden;
@@ -1256,11 +1256,53 @@ mark.point {
   }
 }
 
+@media (max-width: 1000px) {
+  .structure-map-first.map-workspace-toolbar:has(
+      [data-map-drawer="source"]:not([hidden])
+    ) {
+    --structure-reader-track: minmax(0, 0.75fr);
+  }
+
+  .structure-map-first [data-map-drawer="source"]:not([hidden]) {
+    max-height: none;
+  }
+}
+
 @media (600px <= width <= 1000px) and (max-height: 600px) {
-  .structure-map-first:has([data-map-drawer="source"]:not([hidden]))
-    [data-map-drawer]:not([data-map-drawer="source"], [hidden]) {
+  .structure-map-first.map-workspace-toolbar:has(
+      [data-map-drawer="source"]:not([hidden])
+    ) {
+    --structure-reader-track: minmax(0, 1.15fr);
+  }
+
+  .structure-map-first.map-workspace-toolbar:has(
+      [data-map-drawer="source"]:not([hidden])
+    )
+    [data-map-drawer]:not([data-map-drawer="source"]):not([hidden]) {
     grid-row: reader;
-    max-height: var(--map-reader-height);
+    block-size: auto;
+    max-height: none;
+  }
+
+  .structure-map-first .map-workspace-actions .quiet,
+  .structure-map-first .structure-breadcrumbs .text-button,
+  .structure-map-first .structure-boundary-summary {
+    min-height: 25px;
+    padding-block: 2px;
+  }
+
+  .structure-map-first .structure-boundary-summary {
+    margin-block: 2px;
+  }
+
+  .structure-map-first .structure-map-tools {
+    gap: 3px 4px;
+    padding-block: 3px;
+    align-items: center;
+  }
+
+  .structure-map-first .structure-map-tools input[type="range"] {
+    width: 2rem;
   }
 }
 

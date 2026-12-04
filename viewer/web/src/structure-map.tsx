@@ -33,6 +33,7 @@ type ActiveScene = {
   map: Scene;
   geometry: MapGeometry;
   bounds?: Bounds;
+  viewport?: { width: number; height: number };
   initialFit: boolean;
   minimum: number;
   kinds: Bindings["MapSelection"];
@@ -193,7 +194,19 @@ export function StructureMap({
         );
         setOmittedLabels(labelCounts.omitted);
         setOmittedFiles(labelCounts.fileCountsOmitted ?? 0);
-        if (current.initialFit) surface.dataset.initialFit = "complete";
+        if (current.initialFit && !surface.dataset.initialFit) {
+          const viewport = current.viewport;
+          requestAnimationFrame(() => {
+            if (active.current !== current || current.viewport !== viewport)
+              return;
+            const rect = surface.getBoundingClientRect();
+            if (
+              viewport?.width === rect.width &&
+              viewport.height === rect.height
+            )
+              surface.dataset.initialFit = "complete";
+          });
+        }
       } finally {
         camera.free();
       }
@@ -224,6 +237,8 @@ export function StructureMap({
     if (!current || !canvas.current) return;
     const { width, height } = canvas.current.getBoundingClientRect();
     if (width < 1 || height < 1) return;
+    canvas.current.removeAttribute("data-initial-fit");
+    current.viewport = { width, height };
     const state = current.map.state();
     const preferred = Math.min(
       fromOrigin ? 3.4 : state.zoom,
@@ -367,17 +382,26 @@ export function StructureMap({
   useEffect(() => {
     const surface = canvas.current;
     if (!surface) return;
-    let size = surface.getBoundingClientRect();
     const resize = new ResizeObserver(() => {
-      const next = surface.getBoundingClientRect();
-      if (size.width && size.height && next.width && next.height) {
-        active.current?.map.pan(
-          (next.width - size.width) / 2,
-          (next.height - size.height) / 2,
-        );
+      const current = active.current;
+      const { width, height } = surface.getBoundingClientRect();
+      if (!current || !width || !height) return;
+      if (!current.initialFit) {
+        fit();
+        return;
       }
-      size = next;
-      if (active.current && !active.current.initialFit) fit();
+
+      // Fit already centers the camera for its measured viewport. Only pan
+      // for changes since the viewport the camera was last positioned for.
+      const previous = current.viewport;
+      if (previous?.width === width && previous.height === height) return;
+      surface.removeAttribute("data-initial-fit");
+      if (previous)
+        current.map.pan(
+          (width - previous.width) / 2,
+          (height - previous.height) / 2,
+        );
+      current.viewport = { width, height };
       repaint();
     });
     resize.observe(surface);

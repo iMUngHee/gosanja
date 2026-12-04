@@ -353,9 +353,12 @@ test("structure and verified source share selection across a narrow pane change"
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   await expect(canvas).toHaveAttribute("data-test-route-point", /.+/);
-  await canvas.click({
-    position: JSON.parse((await canvas.getAttribute("data-test-route-point"))!),
+  const point = await canvas.evaluate((element: HTMLCanvasElement) => {
+    const { x, y } = JSON.parse(element.dataset.testRoutePoint!);
+    const { left, top } = element.getBoundingClientRect();
+    return { x: left + x, y: top + y };
   });
+  await page.mouse.click(point.x, point.y);
   const sites = page.getByRole("region", { name: "Reference sites" });
   const firstSite = sites.getByRole("button", { name: "src/lib.rs:3:9" });
   await expect(firstSite).toHaveAttribute("aria-current", "location");
@@ -446,6 +449,23 @@ test("a measured long card keeps its full name and a reachable start", async ({
   page,
 }) => {
   const name = "module_" + "with_full_source_name_".repeat(8) + "entry.rs";
+  await page.addInitScript(() => {
+    const BrowserResizeObserver = ResizeObserver;
+    window.ResizeObserver = class extends BrowserResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const canvas = entries.find(({ target }) =>
+            target.matches(".structure-canvas"),
+          )?.target;
+          const hadFit =
+            canvas?.getAttribute("data-initial-fit") === "complete";
+          callback(entries, observer);
+          if (hadFit && !canvas?.hasAttribute("data-initial-fit"))
+            canvas?.setAttribute("data-fit-reset-on-resize", "true");
+        });
+      }
+    };
+  });
   await page.route("**/snap/wide-name/*", async (route) => {
     const response = await route.fetch({
       url: route.request().url().replace("/wide-name/", "/rust-basic/"),
@@ -487,6 +507,8 @@ test("a measured long card keeps its full name and a reachable start", async ({
     );
   const initial = await xOffset();
   await page.setViewportSize({ width: 1000, height: 820 });
+  await expect(canvas).toHaveAttribute("data-fit-reset-on-resize", "true");
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   await expect.poll(xOffset).toBeCloseTo(initial + 50, 0);
 });
 
