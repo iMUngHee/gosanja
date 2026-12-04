@@ -252,7 +252,11 @@ impl MapScene {
         }
         .map_err(|error| JsError::new(&error.to_string()))?;
         let branches = if input.bundled && !fixed {
-            scene.bundle_directions()
+            if input.readable {
+                scene.bundle_readable_directions()
+            } else {
+                scene.bundle_directions()
+            }
         } else {
             Vec::new()
         };

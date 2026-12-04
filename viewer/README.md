@@ -52,15 +52,17 @@ clipboard access.
 Open **Structure** to see recorded files and directories as a directed map. Double-click
 a card to open it, or open **File tree** to browse paths and **Map properties** for
 scope details. **Fit map** fits the scope while keeping names readable at 53% zoom
-or higher. Scroll, drag, or use the visible scroll controls to see the rest of a large
-map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
+or higher. It can stack adjacent sparse ranks in wide scopes and keeps independent
+lines at least four CSS pixels apart at that zoom. Scroll, drag, or use the visible
+scroll controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
 Select a directed edge on the map or in a list to see its recorded reference sites
 and open the first site in the reader. A shared line lists its individual directions.
 The boxes above and below the map summarize outside targets and open the outside
-reference drawer. Choose another site to move the reader to it. In a short, wide window, the
-reader and an open drawer sit side by side under the map. Attach the recorded source
+reference drawer. Choose another site to move the reader to it. Panels reserve their
+own space, and the reader opens below the map. In a short, wide window, the reader
+and an open drawer sit side by side under the map. Attach the recorded source
 to verify its contents and use **Open target** where the snapshot records an exact target.
 Close the reader or a drawer with Escape to return focus to its button. The current
 scope, selection, camera and attached source are kept when panels close.

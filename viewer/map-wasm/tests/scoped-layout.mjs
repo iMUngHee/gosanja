@@ -189,7 +189,11 @@ for (const file of inputs) {
     const bundledScore = measure(bundled.routes);
     assert.equal(bundled.branches, input.edges.length);
     assert.equal(bundledScore.sharedLength, 0);
-    assert.ok(bundledScore.minimumParallelGap === null || bundledScore.minimumParallelGap >= minimum_lane_pitch() - 1e-6);
+    assert.ok(
+      bundledScore.minimumParallelGap === null ||
+        bundledScore.minimumParallelGap * label_minimum_zoom() >= minimum_lane_pitch(),
+      `Parallel lane gap at readable Fit in ${input.scope}: ${bundledScore.minimumParallelGap}`,
+    );
     for (const result of [fixedScore, optimizedScore, readableScore]) {
       assert.equal(result.routedEdges, input.edges.length);
       assert.equal(result.sharedLength, 0);

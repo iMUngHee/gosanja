@@ -177,6 +177,7 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await openStructureDrawer(page, "Map properties");
   const summary = page.getByRole("list", { name: "Directory summary" });
   await summary.getByRole("button", { name: "src", exact: true }).click();
+  await openStructureDrawer(page, "Map properties");
   await summary
     .getByRole("button", { name: entity.def.file, exact: true })
     .click();
@@ -895,6 +896,7 @@ test("file definitions page in source order without pushing down entity details"
   await openStructureDrawer(page, "Map properties");
   const summary = page.getByRole("list", { name: "Directory summary" });
   await summary.getByRole("button", { name: "src", exact: true }).click();
+  await openStructureDrawer(page, "Map properties");
   await summary
     .getByRole("button", { name: "src/views.rs", exact: true })
     .click();

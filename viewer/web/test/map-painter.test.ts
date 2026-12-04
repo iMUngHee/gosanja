@@ -50,7 +50,14 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     fillText: (label, x, y, maxWidth) => {
       captions.push([label, x, y, maxWidth]);
     },
-    measureText: (value) => ({ width: value.length * 7 }) as TextMetrics,
+    measureText(value) {
+      const font = Number.parseFloat(this.font);
+      return {
+        width: value.length * 7,
+        actualBoundingBoxAscent: font * 0.55,
+        actualBoundingBoxDescent: font * 0.3,
+      } as TextMetrics;
+    },
     fillStyle: "",
     strokeStyle: "",
     font: "",
@@ -153,12 +160,19 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       {
         ...geometry,
         cards: Float64Array.of(10, 20, 91, 36, 120, 20, 80, 63),
-        node_details: ["1 file", "2 files"],
+        node_details: ["파일 1개", "파일 2개"],
       },
       { x: 0, y: 0, zoom: 0.53 },
       colors,
     ).fileCountsOmitted,
     1,
+  );
+  const name = captions.findLast(([text]) => text.startsWith("isola"));
+  const count = captions.findLast(([text]) => text === "파일 2개");
+  assert(name && count);
+  assert.ok(
+    count[2] - (9 / 0.53) * 0.55 >=
+      name[2] + (11 / 0.53) * 0.3 + 2 / 0.53 - 1e-6,
   );
 
   const crowdedLabels = Array.from(

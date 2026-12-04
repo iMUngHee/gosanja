@@ -1,10 +1,11 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
-use crate::{MINIMUM_LANE_PITCH, Point, Scene, layout::label_position};
+use crate::{MINIMUM_LANE_PITCH, Point, READABLE_LANE_PITCH, Scene, layout::label_position};
 
 const MAX_BUNDLE_CARDS: usize = 64;
 const MAX_BUNDLE_EDGES: usize = 256;
 const MAX_COMPARISONS: usize = 720_000;
+const MAX_ANCHORS_PER_TRUNK: usize = 4;
 
 /// An edge that shares its terminal approach with other directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,9 +36,9 @@ impl Segment {
         })
     }
 
-    fn crowds(self, other: Self) -> bool {
+    fn crowds(self, other: Self, pitch: f64) -> bool {
         self.vertical == other.vertical
-            && (self.axis - other.axis).abs() < MINIMUM_LANE_PITCH - 1e-6
+            && (self.axis - other.axis).abs() < pitch - 1e-6
             && self.span[0] < other.span[1]
             && other.span[0] < self.span[1]
     }
@@ -55,6 +56,15 @@ impl Scene {
     /// Shares terminal approaches where the branch can keep its original other end.
     /// Routing without bundles remains available through the ordinary scene constructors.
     pub fn bundle_directions(&mut self) -> Vec<Branch> {
+        self.bundle_at_pitch(MINIMUM_LANE_PITCH)
+    }
+
+    /// Shares terminal approaches while preserving readable Fit's lane spacing.
+    pub fn bundle_readable_directions(&mut self) -> Vec<Branch> {
+        self.bundle_at_pitch(READABLE_LANE_PITCH)
+    }
+
+    fn bundle_at_pitch(&mut self, pitch: f64) -> Vec<Branch> {
         if self.cards.len() > MAX_BUNDLE_CARDS || self.connections.len() > MAX_BUNDLE_EDGES {
             return Vec::new();
         }
@@ -98,7 +108,9 @@ impl Scene {
                 continue;
             }
             let mut best = None;
-            for &anchor in &indices {
+            // Search multiple groups within the overall budget even when a
+            // densely connected terminal offers many equivalent port choices.
+            for &anchor in indices.iter().take(MAX_ANCHORS_PER_TRUNK) {
                 if remaining == 0 {
                     break;
                 }
@@ -106,7 +118,8 @@ impl Scene {
                     .iter()
                     .map(|&index| (index, combined_path(self, index, anchor, at_target)))
                     .collect();
-                if let Some(crossings) = score(self, &replacements, at_target, &mut remaining)
+                if let Some(crossings) =
+                    score(self, &replacements, at_target, pitch, &mut remaining)
                     && best.as_ref().is_none_or(|(best, _)| crossings < *best)
                 {
                     best = Some((crossings, replacements));
@@ -165,6 +178,7 @@ fn score(
     scene: &Scene,
     paths: &[(usize, Vec<Point>)],
     at_target: bool,
+    pitch: f64,
     remaining: &mut usize,
 ) -> Option<usize> {
     let contains = |index| paths.iter().any(|(member, _)| *member == index);
@@ -212,7 +226,7 @@ fn score(
         }
         for &other in &segments[i + 1..] {
             *remaining = remaining.checked_sub(1)?;
-            if segment.crowds(other) {
+            if segment.crowds(other, pitch) {
                 return None;
             }
             crossings += usize::from(segment.crosses(other));
@@ -227,7 +241,7 @@ fn score(
                 .filter_map(|&pair| Segment::new(pair))
             {
                 *remaining = remaining.checked_sub(1)?;
-                if segment.crowds(other) {
+                if segment.crowds(other, pitch) {
                     return None;
                 }
                 crossings += usize::from(segment.crosses(other));

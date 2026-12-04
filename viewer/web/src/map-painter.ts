@@ -252,21 +252,38 @@ export function paintMap(
     context.fillStyle = colors.text;
     const inset = cardInset(zoom);
     const detail = details?.[index] ?? "";
-    const detailFont = 9 / zoom;
-    context.font = detailFont + "px " + colors.mono;
-    const inside =
-      !!detail &&
-      height >= labelFont + detailFont + 2 * inset &&
-      context.measureText(detail).width <= width - 2 * inset;
-    if (inside) {
-      const detailY = cardY + height / 2 + labelFont / 2;
-      context.fillText(detail, cardX + inset, detailY);
-    } else if (detail) fileCountsOmitted++;
-    context.font = labelFont + "px " + colors.mono;
+    const nameFont = labelFont + "px " + colors.mono;
+    context.font = nameFont;
+    const innerWidth = width - 2 * inset;
+    const name = shorten(context, labels[index], innerWidth);
+    const nameMetrics = context.measureText(name);
+    const nameHeight =
+      nameMetrics.actualBoundingBoxAscent +
+      nameMetrics.actualBoundingBoxDescent;
+    let textHeight = nameHeight;
+    let detailBaseline: number | undefined;
+    if (detail) {
+      context.font = 9 / zoom + "px " + colors.mono;
+      const metrics = context.measureText(detail);
+      const gap = 2 / zoom;
+      const combinedHeight =
+        nameHeight +
+        gap +
+        metrics.actualBoundingBoxAscent +
+        metrics.actualBoundingBoxDescent;
+      if (metrics.width <= innerWidth && combinedHeight <= height - 2 * inset) {
+        textHeight = combinedHeight;
+        detailBaseline = nameHeight + gap + metrics.actualBoundingBoxAscent;
+      } else fileCountsOmitted++;
+    }
+    const textTop = cardY + (height - textHeight) / 2;
+    if (detailBaseline !== undefined)
+      context.fillText(detail, cardX + inset, textTop + detailBaseline);
+    context.font = nameFont;
     context.fillText(
-      shorten(context, labels[index], width - 2 * inset),
+      name,
       cardX + inset,
-      cardY + height / 2 - (inside ? detailFont / 2 : 0),
+      textTop + nameMetrics.actualBoundingBoxAscent,
     );
   }
   const labelsPainted = paintEdgeLabels(

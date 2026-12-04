@@ -116,6 +116,31 @@ fn readable_layout_disperses_a_crowded_rank_without_changing_its_card_slots() {
 }
 
 #[test]
+fn readable_layout_stacks_sparse_ranks_without_changing_their_semantics() {
+    let nodes: Vec<_> = (0..8).map(|id| node(id, id, 0)).collect();
+    let edges: Vec<_> = (0..7).map(|id| edge(id, id, id + 1)).collect();
+    let scene = Scene::layout_readable(nodes.clone(), edges.clone(), &BTreeMap::new()).unwrap();
+    assert_eq!(
+        scene,
+        Scene::layout_readable(
+            nodes.iter().rev().cloned().collect(),
+            edges.iter().rev().cloned().collect(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    );
+    let (pairs, remainder) = scene.cards().as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (rank, pair) in pairs.iter().enumerate() {
+        assert_eq!(pair[0].node, nodes[2 * rank]);
+        assert_eq!(pair[1].node, nodes[2 * rank + 1]);
+        assert!(pair[0].origin[0].total_cmp(&pair[1].origin[0]).is_eq());
+        assert!(pair[0].origin[1].total_cmp(&pair[1].origin[1]).is_ne());
+    }
+    assert_eq!(scene.connections().len(), edges.len());
+}
+
+#[test]
 fn readable_small_cycles_put_the_return_and_forward_arcs_on_opposite_banks() {
     let scene = Scene::layout_readable(
         vec![node(9, 2, 2), node(5, 2, 1), node(1, 2, 0)],

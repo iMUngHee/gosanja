@@ -1,18 +1,20 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
 use crate::{
-    EdgeInput, LayoutError, NodeInput, Scene,
+    EdgeInput, LayoutError, NodeInput, READABLE_LANE_PITCH, Scene,
     order::{self, MAX_OPTIMIZED_EDGES, SearchBudget},
     scope_requires_groups,
 };
 
 const CROWDED_RANK: usize = 6;
+const WIDE_RANK_COUNT: usize = 8;
+const STACKED_COLUMN_LIMIT: usize = 4;
 const MAX_CARD_WIDTH: f64 = 65_536.0;
 
 impl Scene {
     /// Lays out a map with optional world-space minimum widths keyed by card ID.
-    /// Visual columns may subdivide a crowded input rank. Cards retain their supplied
-    /// IDs, ranks and ordinals in the resulting scene.
+    /// Visual columns may subdivide a crowded input rank or stack adjacent sparse
+    /// ranks. Cards retain their supplied IDs, ranks and ordinals.
     ///
     /// # Errors
     ///
@@ -38,7 +40,7 @@ impl Scene {
     ) -> Result<Self, LayoutError> {
         let fixed = Self::fixed(nodes, edges)?;
         let mut scene = disperse(fixed, ring_arcs)?;
-        crate::spacing::expand(&mut scene);
+        crate::spacing::expand_at_pitch(&mut scene, READABLE_LANE_PITCH);
         widen_columns(&mut scene, widths);
         Ok(scene)
     }
@@ -61,7 +63,8 @@ fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
                 .collect::<Vec<_>>()
         })
         .collect();
-    if !ranks.iter().any(|rank| rank.len() >= CROWDED_RANK) {
+    let crowded = ranks.iter().any(|rank| rank.len() >= CROWDED_RANK);
+    if !crowded && ranks.len() < WIDE_RANK_COUNT {
         return Ok(choose_rings(fixed, SearchBudget::FULL, &rings, ring_arcs));
     }
 
@@ -70,16 +73,37 @@ fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
         .iter()
         .map(|connection| connection.edge.clone())
         .collect();
-    let mut incoming = BTreeMap::<u32, usize>::new();
-    for edge in &edges {
-        *incoming.entry(edge.target).or_default() += 1;
-    }
+    let nodes = if crowded {
+        let mut incoming = BTreeMap::<u32, usize>::new();
+        for edge in &edges {
+            *incoming.entry(edge.target).or_default() += 1;
+        }
+        split(&ranks, &incoming, &rings)
+    } else {
+        // Stack adjacent sparse ranks in reading order to give wide scopes a
+        // candidate with fewer columns. Keep semantic ranks on the result.
+        let mut nodes = Vec::new();
+        let mut remaining = ranks.iter().peekable();
+        for column in 0_u32.. {
+            let Some(rank) = remaining.next() else { break };
+            let next = remaining.next_if(|next| rank.len() + next.len() <= STACKED_COLUMN_LIMIT);
+            for (ordinal, node) in (0_u32..).zip(rank.iter().chain(next.into_iter().flatten())) {
+                nodes.push(NodeInput {
+                    rank: column,
+                    ordinal,
+                    ..node.clone()
+                });
+            }
+        }
+        nodes
+    };
     let semantic: BTreeMap<_, _> = ranks.iter().flatten().map(|node| (node.id, node)).collect();
-    let (original_budget, split_budget) = SearchBudget::FULL.split(4);
+    let (original_budget, alternate_budget) = SearchBudget::FULL.split(4);
     let mut best = choose_rings(fixed, original_budget, &rings, ring_arcs);
-    let split = Scene::fixed(split(&ranks, &incoming, &rings), edges)?;
-    let candidate = choose_rings(split, split_budget, &rings, ring_arcs);
-    if order::score(&candidate).cmp(order::score(&best)).is_lt() {
+    let alternate = Scene::fixed(nodes, edges)?;
+    let candidate = choose_rings(alternate, alternate_budget, &rings, ring_arcs);
+    let score = order::score(&candidate).cmp(order::score(&best));
+    if score.is_lt() || (!crowded && score.is_eq()) {
         best = candidate;
         best.uses_fixed_order = false;
     }

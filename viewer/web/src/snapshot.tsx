@@ -62,7 +62,7 @@ export function Snapshot({
   languagePicker: ComponentChild;
   openAnother: () => void;
 }) {
-  const { messages, text } = useDisplay();
+  const { messages, text, formatNumber } = useDisplay();
   const unavailable: Partial<Record<Section, string>> =
     messages.unavailableMenu;
   const [section, setSection] = useState<Section>(
@@ -674,12 +674,12 @@ export function Snapshot({
   }
 
   function changeStructure(next: StructureBookmark, replace = false) {
-    const directory =
+    const directoryPath =
       next.scope.kind === "directory" ? next.scope.path : undefined;
     if (
       !acceptBookmark({
         structure: next,
-        ...(directory !== undefined && { directory }),
+        ...(directoryPath !== undefined && { directory: directoryPath }),
       })
     )
       return false;
@@ -687,10 +687,17 @@ export function Snapshot({
     setStructure(next);
     if (!replace) setStructureSiteCleared(false);
     if (
-      JSON.stringify(next.scope) !== JSON.stringify(structure?.scope) &&
-      next.scope.kind === "directory"
+      JSON.stringify(next.scope) !==
+      JSON.stringify(
+        structure?.scope ?? {
+          kind: "directory",
+          path: directory.path,
+        },
+      )
     ) {
-      setDirectory({ path: next.scope.path, offset: 0, previous: [] });
+      setStructureDrawer(undefined);
+      if (directoryPath !== undefined)
+        setDirectory({ path: directoryPath, offset: 0, previous: [] });
     }
     return true;
   }
@@ -1075,9 +1082,15 @@ export function Snapshot({
                     >
                       {label}
                       {drawer === "outside" && (
-                        <data id="structure-outside-count" value={outsideCount}>
-                          {" "}
-                          {messages.structure.directionCount(outsideCount)}
+                        <data
+                          id="structure-outside-count"
+                          value={outsideCount}
+                          aria-label={messages.structure.directionCount(
+                            outsideCount,
+                          )}
+                        >
+                          {" · "}
+                          {formatNumber(outsideCount)}
                         </data>
                       )}
                     </button>

@@ -65,6 +65,7 @@ const messages = {
     scrollAcross: "Scroll map horizontally",
     scrollDown: "Scroll map vertically",
     reveal: "Reveal selection",
+    dismissNotices: "Dismiss map notices",
     offscreen: (count: number) =>
       counted(count, "card extends", "cards extend") +
       " outside the map view. Scroll or pan to see more.",

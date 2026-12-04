@@ -11,6 +11,10 @@ struct Segment {
 }
 
 pub(crate) fn expand(scene: &mut Scene) {
+    expand_at_pitch(scene, MINIMUM_LANE_PITCH);
+}
+
+pub(crate) fn expand_at_pitch(scene: &mut Scene, pitch: f64) {
     if scene.connections.len() < 2 {
         return;
     }
@@ -31,7 +35,7 @@ pub(crate) fn expand(scene: &mut Scene) {
     }
 
     for axis in [0, 1] {
-        expand_axis(scene, axis);
+        expand_axis(scene, axis, pitch);
     }
     for edge in &mut scene.connections {
         edge.label_at = label_position(&edge.points);
@@ -43,7 +47,7 @@ fn continues(a: Point, b: Point, c: Point) -> bool {
         || (a[1].total_cmp(&b[1]).is_eq() && b[1].total_cmp(&c[1]).is_eq())
 }
 
-fn expand_axis(scene: &mut Scene, axis: usize) {
+fn expand_axis(scene: &mut Scene, axis: usize, pitch: f64) {
     let mut cuts = Vec::new();
     let mut segments = Vec::new();
     for (edge, connection) in scene.connections.iter().enumerate() {
@@ -82,7 +86,7 @@ fn expand_axis(scene: &mut Scene, axis: usize) {
     let mut remaining = segments.iter().peekable();
     for &cut in &cuts {
         if !mapped.is_empty() {
-            position += (cut - old).max(MINIMUM_LANE_PITCH);
+            position += (cut - old).max(pitch);
         }
         mapped.push(position);
         old = cut;
@@ -110,9 +114,9 @@ fn expand_axis(scene: &mut Scene, axis: usize) {
                 |Reverse(slot)| slot,
             );
             live.push(Reverse((coordinate_key(segment.end), slot)));
-            tracks.push((segment, position + f64::from(slot) * MINIMUM_LANE_PITCH));
+            tracks.push((segment, position + f64::from(slot) * pitch));
         }
-        position += f64::from(count.saturating_sub(1)) * MINIMUM_LANE_PITCH;
+        position += f64::from(count.saturating_sub(1)) * pitch;
     }
 
     let lookup = |coordinate: f64| {

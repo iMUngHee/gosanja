@@ -63,7 +63,6 @@ export function StructureMap({
   const { messages, formatNumber } = useDisplay();
   const labels = messages.structure;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const controls = useRef<HTMLDivElement>(null);
   const active = useRef<ActiveScene>(undefined);
   const selected = useRef(selection);
   selected.current = selection;
@@ -81,6 +80,7 @@ export function StructureMap({
   const [omittedLabels, setOmittedLabels] = useState(0);
   const [omittedFiles, setOmittedFiles] = useState(0);
   const [revealClipped, setRevealClipped] = useState(false);
+  const [noticesClosed, setNoticesClosed] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<number>();
   const [hoveredEdge, setHoveredEdge] = useState<number>();
   const frame = useRef(0);
@@ -88,28 +88,6 @@ export function StructureMap({
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
     undefined,
   );
-
-  function topInset(surface: HTMLCanvasElement) {
-    const top = surface.getBoundingClientRect().top;
-    const inputs = surface
-      .closest(".structure-map-top")
-      ?.querySelector(".structure-inputs");
-    return Math.max(
-      0,
-      (controls.current?.getBoundingClientRect().bottom ?? top) - top,
-      (inputs?.getBoundingClientRect().bottom ?? top) - top,
-    );
-  }
-
-  function bottomInset(surface: HTMLCanvasElement) {
-    const outputs = surface
-      .closest(".structure-map-top")
-      ?.querySelector(".structure-outputs");
-    const bottom = surface.getBoundingClientRect().bottom;
-    return outputs
-      ? Math.max(0, bottom - outputs.getBoundingClientRect().top)
-      : 0;
-  }
 
   function trunkMatches(current: ActiveScene, id: number) {
     const trunk = current.geometry.branches?.get(id)?.trunk;
@@ -144,35 +122,25 @@ export function StructureMap({
         setOutside((old) => (old === cropped ? old : cropped));
         if (current.bounds) {
           const { left, top, right, bottom } = current.bounds;
-          const reserved = topInset(surface);
           const axis = (
             begin: number,
             end: number,
             translation: number,
             room: number,
-            inset: number,
           ) => {
             const maximum = Math.max(
               0,
               Math.ceil((end - begin) * camera.zoom - room + 28),
             );
-            const offset = Math.round(
-              inset + 14 - (begin * camera.zoom + translation),
-            );
+            const offset = Math.round(14 - (begin * camera.zoom + translation));
             return {
               maximum,
               position: Math.max(0, Math.min(maximum, offset)),
             };
           };
           const next = [
-            axis(left, right, camera.x, width, 0),
-            axis(
-              top,
-              bottom,
-              camera.y,
-              height - reserved - bottomInset(surface),
-              reserved,
-            ),
+            axis(left, right, camera.x, width),
+            axis(top, bottom, camera.y, height),
           ] as const;
           setScroll((old) =>
             old?.every(
@@ -256,16 +224,11 @@ export function StructureMap({
     if (!current || !canvas.current) return;
     const { width, height } = canvas.current.getBoundingClientRect();
     if (width < 1 || height < 1) return;
-    const reserved = topInset(canvas.current);
-    const availableHeight = Math.max(
-      1,
-      height - reserved - bottomInset(canvas.current),
-    );
     const state = current.map.state();
     const preferred = Math.min(
-      fromOrigin ? 1.25 : state.zoom,
+      fromOrigin ? 3.4 : state.zoom,
       (width - 28) / (bounds.right - bounds.left),
-      (availableHeight - 28) / (bounds.bottom - bounds.top),
+      (height - 28) / (bounds.bottom - bounds.top),
     );
     current.map.zoom_at(
       0,
@@ -282,8 +245,7 @@ export function StructureMap({
       offset(width, (bounds.right - bounds.left) * fitted.zoom) -
         bounds.left * fitted.zoom -
         fitted.x,
-      reserved +
-        offset(availableHeight, (bounds.bottom - bounds.top) * fitted.zoom) -
+      offset(height, (bounds.bottom - bounds.top) * fitted.zoom) -
         bounds.top * fitted.zoom -
         fitted.y,
     );
@@ -297,6 +259,7 @@ export function StructureMap({
     canvas.current?.removeAttribute("data-zoom");
     canvas.current?.removeAttribute("data-initial-fit");
     setPending(true);
+    setNoticesClosed(false);
     setFailure(false);
     void loadMap()
       .then((bindings) => {
@@ -488,11 +451,8 @@ export function StructureMap({
     const surface = canvas.current;
     if (!current || !surface || !selection) return;
     const { width, height } = surface.getBoundingClientRect();
-    const top = topInset(surface);
-    const room = Math.max(1, height - top - bottomInset(surface));
     if (selection.kind === "card") {
-      current.map.center_card(selection.id, width, room);
-      current.map.pan(0, top);
+      current.map.center_card(selection.id, width, height);
     } else {
       const { edges, points } = current.geometry;
       const edge = edges.findIndex(
@@ -510,7 +470,7 @@ export function StructureMap({
       };
       const fits = (bounds: Bounds) =>
         (bounds.right - bounds.left) * current.minimum <= width - 28 &&
-        (bounds.bottom - bounds.top) * current.minimum <= room - 28;
+        (bounds.bottom - bounds.top) * current.minimum <= height - 28;
       const route = { ...cards };
       const first = edges[edge + 3] * 2;
       const end = first + edges[edge + 4] * 2;
@@ -520,8 +480,10 @@ export function StructureMap({
         route.right = Math.max(route.right, points[i]);
         route.bottom = Math.max(route.bottom, points[i + 1]);
       }
-      setRevealClipped(reportClipping && !fits(cards));
-      fitBounds(fits(route) ? route : cards);
+      const clipped = !fits(cards);
+      if (reportClipping && clipped) setNoticesClosed(false);
+      setRevealClipped(reportClipping && clipped);
+      fitBounds(clipped ? from : fits(route) ? route : cards);
     }
     repaint();
   }
@@ -546,10 +508,7 @@ export function StructureMap({
     const { left, top } = current.bounds;
     const camera = current.map.state();
     const x = axis === 0 ? 14 - left * camera.zoom - camera.x - offset : 0;
-    const y =
-      axis === 1
-        ? topInset(surface) + 14 - top * camera.zoom - camera.y - offset
-        : 0;
+    const y = axis === 1 ? 14 - top * camera.zoom - camera.y - offset : 0;
     camera.free();
     current.map.pan(x, y);
     repaint();
@@ -557,97 +516,91 @@ export function StructureMap({
 
   return (
     <div class="structure-canvas-host">
-      {pending && (
-        <p class="muted" role="status">
-          {labels.loading}
-        </p>
-      )}
-      {failure && (
-        <p role="alert">
-          {labels.sceneFailed}{" "}
-          <button class="quiet" onClick={() => setRetry(retry + 1)}>
-            {labels.retry}
-          </button>
-        </p>
-      )}
-      <canvas
-        ref={canvas}
-        class="structure-canvas map-workspace-surface"
-        aria-label={labels.map}
-        tabIndex={0}
-        hidden={!view.nodes.length}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          pointer.current = undefined;
-          drag.current = { x: event.clientX, y: event.clientY, moved: false };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const start = drag.current;
-          if (!start) {
-            const rect = event.currentTarget.getBoundingClientRect();
-            pointer.current = [
-              event.clientX - rect.left,
-              event.clientY - rect.top,
-            ];
+      <div class="structure-map-viewport">
+        {pending && (
+          <p class="muted" role="status">
+            {labels.loading}
+          </p>
+        )}
+        {failure && (
+          <p role="alert">
+            {labels.sceneFailed}{" "}
+            <button class="quiet" onClick={() => setRetry(retry + 1)}>
+              {labels.retry}
+            </button>
+          </p>
+        )}
+        <canvas
+          ref={canvas}
+          class="structure-canvas map-workspace-surface"
+          aria-label={labels.map}
+          tabIndex={0}
+          hidden={!view.nodes.length}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            pointer.current = undefined;
+            drag.current = { x: event.clientX, y: event.clientY, moved: false };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const start = drag.current;
+            if (!start) {
+              const rect = event.currentTarget.getBoundingClientRect();
+              pointer.current = [
+                event.clientX - rect.left,
+                event.clientY - rect.top,
+              ];
+              repaint();
+              return;
+            }
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (!start.moved && Math.hypot(dx, dy) < 4) return;
+            active.current?.map.pan(dx, dy);
+            drag.current = { x: event.clientX, y: event.clientY, moved: true };
             repaint();
-            return;
-          }
-          const dx = event.clientX - start.x;
-          const dy = event.clientY - start.y;
-          if (!start.moved && Math.hypot(dx, dy) < 4) return;
-          active.current?.map.pan(dx, dy);
-          drag.current = { x: event.clientX, y: event.clientY, moved: true };
-          repaint();
-        }}
-        onPointerUp={(event) => {
-          const start = drag.current;
-          drag.current = undefined;
-          if (start?.moved) return;
-          const item = pick(event);
-          if (!item) return;
-          const matches =
-            item.kind === "edge" && active.current
-              ? trunkMatches(active.current, item.id)
-              : [];
-          if (matches.length > 1) onTrunk(matches);
-          else onSelect(item);
-        }}
-        onPointerCancel={() => {
-          drag.current = undefined;
-        }}
-        onPointerLeave={() => {
-          pointer.current = undefined;
-          repaint();
-        }}
-        onDblClick={(event) => {
-          const item = pick(event);
-          if (item?.kind === "card") onOpen(item);
-        }}
-        onKeyDown={(event) => {
-          const delta = {
-            ArrowLeft: [32, 0],
-            ArrowRight: [-32, 0],
-            ArrowUp: [0, 32],
-            ArrowDown: [0, -32],
-          }[event.key];
-          if (delta) {
-            event.preventDefault();
-            active.current?.map.pan(delta[0], delta[1]);
+          }}
+          onPointerUp={(event) => {
+            const start = drag.current;
+            drag.current = undefined;
+            if (start?.moved) return;
+            const item = pick(event);
+            if (!item) return;
+            const matches =
+              item.kind === "edge" && active.current
+                ? trunkMatches(active.current, item.id)
+                : [];
+            if (matches.length > 1) onTrunk(matches);
+            else onSelect(item);
+          }}
+          onPointerCancel={() => {
+            drag.current = undefined;
+          }}
+          onPointerLeave={() => {
+            pointer.current = undefined;
             repaint();
-          }
-        }}
-      />
-      {(hoveredName || hoveredCount !== undefined) && (
-        <p class="structure-card-tooltip" role="tooltip">
-          {hoveredName ?? labels.references(hoveredCount!)}
-        </p>
-      )}
+          }}
+          onDblClick={(event) => {
+            const item = pick(event);
+            if (item?.kind === "card") onOpen(item);
+          }}
+          onKeyDown={(event) => {
+            const delta = {
+              ArrowLeft: [32, 0],
+              ArrowRight: [-32, 0],
+              ArrowUp: [0, 32],
+              ArrowDown: [0, -32],
+            }[event.key];
+            if (delta) {
+              event.preventDefault();
+              active.current?.map.pan(delta[0], delta[1]);
+              repaint();
+            }
+          }}
+        />
+      </div>
       {!!view.nodes.length && (
-        <div
-          class="detail-actions structure-map-tools map-workspace-controls"
-          ref={controls}
-        >
+        <div class="detail-actions structure-map-tools map-workspace-controls">
           <button
             class="quiet"
             aria-label={labels.zoomIn}
@@ -695,37 +648,52 @@ export function StructureMap({
           {action}
         </div>
       )}
-      {!pending &&
-        (omittedLabels > 0 ||
-          omittedFiles > 0 ||
-          selectedCount !== undefined ||
-          revealClipped ||
-          !!outside) && (
-          <div class="structure-map-notices map-workspace-notices">
-            {omittedLabels > 0 && (
-              <p class="structure-offscreen" data-omitted={omittedLabels}>
-                {labels.omittedMapLabels(omittedLabels)}
-              </p>
-            )}
-            {omittedFiles > 0 && (
-              <p class="structure-offscreen">
-                {labels.omittedFileCounts(omittedFiles)}
-              </p>
-            )}
-            {selectedCount !== undefined && (
-              <p class="structure-offscreen">
-                {labels.selectedMapCount(formatNumber(selectedCount))}
-              </p>
-            )}
-            {(revealClipped || !!outside) && (
-              <p class="structure-offscreen">
-                {revealClipped
-                  ? labels.revealClipped
-                  : labels.offscreen(outside)}
-              </p>
-            )}
-          </div>
+      <div class="structure-map-notices map-workspace-notices">
+        {(hoveredName || hoveredCount !== undefined) && (
+          <p class="structure-offscreen" role="tooltip">
+            {hoveredName ?? labels.references(hoveredCount!)}
+          </p>
         )}
+        {!pending &&
+          !noticesClosed &&
+          (omittedLabels > 0 ||
+            omittedFiles > 0 ||
+            selectedCount !== undefined ||
+            revealClipped ||
+            !!outside) && (
+            <>
+              {omittedLabels > 0 && (
+                <p class="structure-offscreen" data-omitted={omittedLabels}>
+                  {labels.omittedMapLabels(omittedLabels)}
+                </p>
+              )}
+              {omittedFiles > 0 && (
+                <p class="structure-offscreen">
+                  {labels.omittedFileCounts(omittedFiles)}
+                </p>
+              )}
+              {selectedCount !== undefined && (
+                <p class="structure-offscreen">
+                  {labels.selectedMapCount(formatNumber(selectedCount))}
+                </p>
+              )}
+              {(revealClipped || !!outside) && (
+                <p class="structure-offscreen">
+                  {revealClipped
+                    ? labels.revealClipped
+                    : labels.offscreen(outside)}
+                </p>
+              )}
+              <button
+                class="quiet"
+                type="button"
+                onClick={() => setNoticesClosed(true)}
+              >
+                {labels.dismissNotices}
+              </button>
+            </>
+          )}
+      </div>
     </div>
   );
 }

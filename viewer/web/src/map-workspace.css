@@ -169,6 +169,16 @@
     grid-row: actions;
     grid-column: 3;
     align-self: start;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .map-workspace-toolbar .map-workspace-actions {
+    align-self: start;
+  }
+
+  .map-workspace-toolbar .map-workspace-controls input[type="range"] {
+    width: 4rem;
   }
 
   .map-workspace-toolbar

@@ -67,6 +67,9 @@ export function StructureInspector({
   const [problem, setProblem] = useState<Problem>();
   const [selectedCard, setSelectedCard] = useState<number>();
   const [minimum, setMinimum] = useState(0);
+  const [legend, setLegend] = useState(false);
+  const mapArea = useRef<HTMLDivElement>(null);
+  const focusMap = useRef(false);
   const [trunk, setTrunk] = useState<number[]>([]);
   const [sites, setSites] = useState<{
     request: string;
@@ -103,6 +106,12 @@ export function StructureInspector({
   const view = loaded?.view;
   const viewReady = loaded?.request === scopeRequest;
   const loadingView = !viewReady && !problem;
+  useEffect(() => {
+    if (viewReady && focusMap.current) {
+      focusMap.current = false;
+      mapArea.current?.querySelector("canvas")?.focus();
+    }
+  }, [viewReady, scopeRequest]);
 
   useEffect(() => {
     let current = true;
@@ -302,7 +311,10 @@ export function StructureInspector({
       setCleared(false);
       setOffset(0);
       setNeighbor(undefined);
-      onBookmark({ scope: node.scope, groups: bookmark.groups });
+      if (onBookmark({ scope: node.scope, groups: bookmark.groups })) {
+        focusMap.current = true;
+        setLegend(false);
+      }
     } else onSource({ file: node.path });
   }
 
@@ -535,7 +547,7 @@ export function StructureInspector({
               </p>
             )}
             {boundary(incomingDirections, true)}
-            <div class="structure-scene">
+            <div class="structure-scene" ref={mapArea}>
               <StructureMap
                 view={view}
                 revision={loaded.revision}
@@ -569,14 +581,15 @@ export function StructureInspector({
                     >
                       {labels.hiddenDirections(hidden.size)}
                     </output>
-                    <details class="map-workspace-legend">
-                      <summary>{labels.legend}</summary>
-                      <div class="panel">
-                        <p>{labels.edgeDirection}</p>
-                        <p>{labels.legendTrunk}</p>
-                        <p>{labels.legendCounts}</p>
-                      </div>
-                    </details>
+                    <button
+                      class="quiet"
+                      type="button"
+                      aria-expanded={legend}
+                      aria-controls="structure-legend"
+                      onClick={() => setLegend(!legend)}
+                    >
+                      {labels.legend}
+                    </button>
                   </>
                 }
                 selection={
@@ -597,6 +610,17 @@ export function StructureInspector({
                 }}
               />
             </div>
+            {legend && (
+              <section
+                class="structure-legend"
+                id="structure-legend"
+                aria-label={labels.legend}
+              >
+                <p>{labels.edgeDirection}</p>
+                <p>{labels.legendTrunk}</p>
+                <p>{labels.legendCounts}</p>
+              </section>
+            )}
             {boundary(outgoingDirections, false)}
           </div>
           <div

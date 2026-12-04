@@ -53,6 +53,7 @@ export function korean(): Catalog {
         scrollAcross: "지도 가로 스크롤",
         scrollDown: "지도 세로 스크롤",
         reveal: "선택 항목 찾기",
+        dismissNotices: "지도 알림 닫기",
         offscreen: (count) =>
           "카드 " +
           formatNumber(count) +

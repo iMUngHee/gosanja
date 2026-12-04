@@ -30,6 +30,8 @@ async function drill(page: Page, path: string) {
       .getByRole("navigation", { name: "Map scope" })
       .getByTitle(path, { exact: true }),
   ).toHaveAttribute("aria-current", "location");
+  await expect(properties).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".structure-canvas")).toBeFocused();
 }
 
 async function openEdge(page: Page, name: string) {
@@ -50,14 +52,7 @@ async function initialFitCenter(canvas: Locator) {
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   return canvas.evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    const tools = element
-      .closest(".structure-canvas-host")!
-      .querySelector(".structure-map-tools")!
-      .getBoundingClientRect();
-    return {
-      x: rect.width / 2,
-      y: (rect.height + tools.bottom - rect.top) / 2,
-    };
+    return { x: rect.width / 2, y: rect.height / 2 };
   });
 }
 
@@ -69,9 +64,9 @@ test("the Structure map fills the default workspace under the header", async ({
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toBeVisible();
   const bounds = await canvas.boundingBox();
-  const workspace = await page.locator(".structure-layout").boundingBox();
+  const viewport = await page.locator(".structure-map-viewport").boundingBox();
   expect(bounds?.width).toBeGreaterThanOrEqual(1036);
-  expect(bounds?.height).toBeCloseTo(workspace?.height ?? 0, 0);
+  expect(bounds?.height).toBeCloseTo(viewport?.height ?? 0, 0);
   await expect(page.locator(".structure-layout .tree-panel")).toBeHidden();
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
@@ -214,9 +209,21 @@ for (const locale of ["en", "ko"]) {
             const properties = rect(
               section.querySelector(".structure-properties-pane")!,
             );
+            const canvas = rect(
+              section.querySelector(".structure-map-viewport")!,
+            );
+            const overlapsCanvas = (box: DOMRect) =>
+              Math.min(box.right, canvas.right) -
+                Math.max(box.left, canvas.left) >
+                0.5 &&
+              Math.min(box.bottom, canvas.bottom) -
+                Math.max(box.top, canvas.top) >
+                0.5;
             return {
               collisions,
               clippedRows,
+              mapUncovered: ![source, properties, actions].some(overlapsCanvas),
+              readerBelowMap: canvas.bottom <= source.top,
               pathLines,
               controlsVisible: actions.top >= slot.top,
               readerFitsWorkspace:
@@ -235,6 +242,8 @@ for (const locale of ["en", "ko"]) {
           .toEqual({
             collisions: 0,
             clippedRows: 0,
+            mapUncovered: true,
+            readerBelowMap: true,
             pathLines: 1,
             controlsVisible: true,
             readerFitsWorkspace: true,
@@ -298,11 +307,55 @@ test("structure and verified source share selection across a narrow pane change"
   page,
 }) => {
   await page.setViewportSize({ width: 1480, height: 960 });
+  await page.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const { fillRect, moveTo, lineTo } = prototype;
+    const positions = new WeakMap<CanvasRenderingContext2D, [number, number]>();
+    const longest = new WeakMap<CanvasRenderingContext2D, number>();
+    prototype.fillRect = function (x, y, width, height) {
+      if (
+        this.canvas.matches(".structure-canvas") &&
+        width === this.canvas.width &&
+        height === this.canvas.height
+      ) {
+        delete this.canvas.dataset.testRoutePoint;
+        longest.set(this, 0);
+      }
+      return fillRect.call(this, x, y, width, height);
+    };
+    prototype.moveTo = function (x, y) {
+      positions.set(this, [x, y]);
+      return moveTo.call(this, x, y);
+    };
+    prototype.lineTo = function (x, y) {
+      const previous = positions.get(this);
+      positions.set(this, [x, y]);
+      if (previous && this.canvas.matches(".structure-canvas")) {
+        const length = Math.abs(x - previous[0]);
+        if (previous[1] === y && length > (longest.get(this) ?? 0)) {
+          const point = this.getTransform().transformPoint({
+            x: (x + previous[0]) / 2,
+            y,
+          });
+          const rect = this.canvas.getBoundingClientRect();
+          longest.set(this, length);
+          this.canvas.dataset.testRoutePoint = JSON.stringify({
+            x: (point.x * rect.width) / this.canvas.width,
+            y: (point.y * rect.height) / this.canvas.height,
+          });
+        }
+      }
+      return lineTo.call(this, x, y);
+    };
+  });
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
   const canvas = page.locator(".structure-canvas");
-  // The fixtures place the only connection between these two cards at the center of Fit.
-  await canvas.click({ position: await initialFitCenter(canvas) });
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  await expect(canvas).toHaveAttribute("data-test-route-point", /.+/);
+  await canvas.click({
+    position: JSON.parse((await canvas.getAttribute("data-test-route-point"))!),
+  });
   const sites = page.getByRole("region", { name: "Reference sites" });
   const firstSite = sites.getByRole("button", { name: "src/lib.rs:3:9" });
   await expect(firstSite).toHaveAttribute("aria-current", "location");
@@ -368,7 +421,7 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/structure-typescript/");
   await drill(page, "packages");
-  await page.getByRole("button", { name: "Map properties" }).click();
+  await page.setViewportSize({ width: 900, height: 820 });
   await page.getByRole("button", { name: "Fit map" }).click();
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
@@ -419,7 +472,6 @@ test("a measured long card keeps its full name and a reachable start", async ({
   await page.setViewportSize({ width: 900, height: 820 });
   await openMap(page, "/snap/wide-name/");
   await drill(page, "src");
-  await page.getByRole("button", { name: "Map properties" }).click();
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
@@ -678,11 +730,13 @@ test("recorded grouping works with the checked-in Rust targets snapshot", async 
 }) => {
   await openMap(page, "/snap/rust-targets/");
   await drill(page, "src");
+  await page.getByRole("button", { name: "Map properties" }).click();
   const panel = page.getByRole("region", { name: "Grouping suggestions" });
   await page.getByRole("button", { name: "Grouping suggestions" }).click();
   await expect(panel).toContainText("src/a/child.rs");
   await panel.getByRole("button", { name: "Apply group" }).click();
   await drill(page, "a");
+  await page.getByRole("button", { name: "Map properties" }).click();
   await expect(
     page.getByRole("list", { name: "Directory summary" }),
   ).toContainText("src/a/child.rs");
@@ -801,6 +855,55 @@ for (const project of projects) {
         "Set GOSANJA_STRUCTURE_CORPUS to the paired snapshots and source roots.",
       );
       test.setTimeout(80_000);
+      if (project.name === "typescript") {
+        await page.addInitScript(() => {
+          const prototype = CanvasRenderingContext2D.prototype;
+          const { beginPath, fillRect, roundRect, stroke } = prototype;
+          const cards = new WeakMap<CanvasRenderingContext2D, number[]>();
+          prototype.beginPath = function () {
+            cards.delete(this);
+            return beginPath.call(this);
+          };
+          prototype.fillRect = function (x, y, width, height) {
+            if (
+              this.canvas.matches(".structure-canvas") &&
+              width === this.canvas.width &&
+              height === this.canvas.height
+            )
+              this.canvas.dataset.visibleEndpoints = "0";
+            return fillRect.call(this, x, y, width, height);
+          };
+          prototype.roundRect = function (x, y, width, height, radii) {
+            cards.set(this, [x, y, width, height]);
+            return roundRect.call(this, x, y, width, height, radii);
+          };
+          prototype.stroke = function (path?: Path2D) {
+            const card = cards.get(this);
+            if (card && this.canvas.matches(".structure-canvas")) {
+              if (this.lineWidth * Number(this.canvas.dataset.zoom) >= 2) {
+                const [x, y, width, height] = card;
+                const transform = this.getTransform();
+                const start = transform.transformPoint({ x, y });
+                const end = transform.transformPoint({
+                  x: x + width,
+                  y: y + height,
+                });
+                if (
+                  start.x >= 0 &&
+                  start.y >= 0 &&
+                  end.x <= this.canvas.width &&
+                  end.y <= this.canvas.height
+                )
+                  this.canvas.dataset.visibleEndpoints = String(
+                    Number(this.canvas.dataset.visibleEndpoints) + 1,
+                  );
+              }
+            }
+            if (path) return stroke.call(this, path);
+            return Reflect.apply(stroke, this, []);
+          };
+        });
+      }
       await page.setViewportSize({ width: 1480, height: 960 });
       await openMap(page, "/snap/structure-" + project.name + "/");
       for (const path of project.drill) await drill(page, path);
@@ -859,64 +962,31 @@ for (const project of projects) {
       await expect(page.locator(".structure-canvas")).toBeInViewport({
         ratio: 0.9,
       });
-      await page.getByRole("button", { name: "Reveal selection" }).click();
+      const reveal = page.getByRole("button", { name: "Reveal selection" });
+      await reveal.click();
       if (project.name === "typescript") {
-        await expect
-          .poll(() =>
-            page
-              .locator(".structure-canvas")
-              .evaluate((canvas: HTMLCanvasElement) => {
-                const { width, height } = canvas;
-                const rect = canvas.getBoundingClientRect();
-                const dpr = devicePixelRatio;
-                if (
-                  width !== Math.round(rect.width * dpr) ||
-                  height !== Math.round(rect.height * dpr)
-                )
-                  return 0;
-                const style = getComputedStyle(canvas);
-                const color = (name: string) =>
-                  (
-                    style.getPropertyValue(name).trim().slice(1).match(/../g) ??
-                    []
-                  ).map((hex) => Number.parseInt(hex, 16));
-                const amber = color("--amber");
-                const surface = color("--surface");
-                const pixels = canvas
-                  .getContext("2d")
-                  ?.getImageData(0, 0, width, height).data;
-                if (!pixels || amber.length !== 3 || surface.length !== 3)
-                  return 0;
-                const at = (x: number, y: number, rgb: number[]) =>
-                  rgb.every(
-                    (value, channel) =>
-                      Math.abs(pixels[(y * width + x) * 4 + channel] - value) <=
-                      4,
-                  );
-                const corners: Array<[number, number]> = [];
-                const inset = Math.round(5 * dpr);
-                for (let y = 0; y + inset < height; y++) {
-                  let length = 0;
-                  for (let x = 0; x < width; x++) {
-                    length =
-                      at(x, y, amber) && at(x, y + inset, surface)
-                        ? length + 1
-                        : 0;
-                    if (length !== Math.round(22 * dpr)) continue;
-                    if (
-                      !corners.some(
-                        ([px, py]) =>
-                          Math.abs(px - x) < 8 * dpr &&
-                          Math.abs(py - y) < 4 * dpr,
-                      )
-                    )
-                      corners.push([x, y]);
-                  }
-                }
-                return corners.length;
-              }),
-          )
-          .toBe(2);
+        const canvas = page.locator(".structure-canvas");
+        await expect(
+          page.getByText("Both endpoints cannot fit", { exact: false }),
+        ).toBeVisible();
+        await expect(canvas).toHaveAttribute("data-visible-endpoints", "1");
+        await page.getByRole("button", { name: "Dismiss map notices" }).click();
+        await expect(
+          page.getByText("Both endpoints cannot fit", { exact: false }),
+        ).toBeHidden();
+        await expect(page.locator(".structure-hidden-directions")).toHaveText(
+          "0 hidden",
+        );
+        const source = page
+          .getByRole("navigation", { name: "Structure panes" })
+          .getByRole("button", { name: "Source", exact: true });
+        await source.click();
+        await reveal.click();
+        await expect(canvas).toHaveAttribute("data-visible-endpoints", "2");
+        await source.click();
+        await expect(
+          page.getByRole("region", { name: "Source evidence" }),
+        ).toContainText(project.file);
       }
       if (captures)
         await page.screenshot({
@@ -937,6 +1007,7 @@ test("a fresh session restores an applied group and its scope from the address",
   await openMap(page, "/snap/structure-rust/");
   for (const path of ["crates", "crates/core", "crates/core/src"])
     await drill(page, path);
+  await page.getByRole("button", { name: "Map properties" }).click();
   await page.getByRole("button", { name: "Grouping suggestions" }).click();
   const suggestion = page
     .getByRole("region", { name: "Grouping suggestions" })
