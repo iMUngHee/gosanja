@@ -31,8 +31,8 @@ const messages = {
     Compare: "Compare",
   },
   unavailableMenu: {
-    Cycles: "Cycle analysis requires the module map.",
-    Rules: "Rules require the module graph and a project policy.",
+    Cycles: "The cycle analysis screen is unavailable in this version.",
+    Rules: "The rule checks screen is unavailable in this version.",
   },
   panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
   structure: {

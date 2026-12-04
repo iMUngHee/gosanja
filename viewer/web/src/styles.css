@@ -855,6 +855,7 @@ mark.point {
 }
 .app-rail nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
 }
 .app-workspace {
@@ -895,7 +896,7 @@ mark.point {
   }
 }
 .confidence-layout {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
 }
 .panel {
   min-width: 0;
@@ -913,7 +914,7 @@ mark.point {
 }
 .dashboard-tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: 9px;
 }
 .tile {
@@ -929,7 +930,9 @@ mark.point {
   border-radius: 7px;
   padding: 8px 12px;
   color: inherit;
-  overflow-wrap: anywhere;
+}
+.tile :is(strong, data) {
+  white-space: nowrap;
 }
 .tile data {
   font-size: 24px;
@@ -937,7 +940,7 @@ mark.point {
 }
 .widgets {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 10px;
 }
 .widget {
@@ -1012,6 +1015,20 @@ mark.point {
   vertical-align: bottom;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.source-path.wrap-path {
+  overflow: visible;
+}
+.source-path.wrap-path > span {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.confidence-layout .rows .identifier {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .detail-panel h3 {
   font-size: 15px;
@@ -1844,9 +1861,6 @@ mark.point {
   .app-workspace {
     padding: 6px;
   }
-  .dashboard-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .widgets {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1858,12 +1872,12 @@ mark.point {
   }
   .confidence-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(130px, 0.42fr) minmax(0, 0.58fr);
+    grid-template-rows: minmax(130px, 1fr) minmax(0, 2fr);
   }
 }
 
 @media (max-width: 480px) {
-  .application:is(:has(.structure-map-first), .compare-application) {
+  .application {
     grid-template-columns: minmax(62px, 18vw) minmax(0, 1fr);
   }
   .structure-map-first :is(.map-workspace-actions, .structure-map-tools) {
@@ -1878,22 +1892,20 @@ mark.point {
     margin-inline: 2px 4px;
     flex-wrap: wrap;
   }
-  .application:is(:has(.structure-map-first), .compare-application)
-    .app-rail
-    .nav-link {
-    flex-direction: column;
-    gap: 2px;
-    font-size: 11px;
-    text-align: center;
-  }
   .masthead {
     padding-inline: 12px;
     gap: 8px;
   }
+  .app-rail {
+    padding-inline: 2px;
+  }
   .app-rail .nav-link {
-    gap: 4px;
-    padding-inline: 4px;
-    font-size: 12px;
+    flex-direction: column;
+    gap: 2px;
+    padding-inline: 1px;
+    font-size: 11px;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
   .tile {
     padding-inline: 8px;
@@ -1904,7 +1916,6 @@ mark.point {
   }
   .tile data {
     font-size: clamp(18px, 6vw, 24px);
-    white-space: nowrap;
   }
   .open-page {
     padding-top: 24px;
@@ -1952,14 +1963,18 @@ mark.point {
   }
 }
 
+.app-rail .nav-item {
+  display: contents;
+}
 .nav-reason {
   display: none;
+  order: 1;
   padding: 4px 6px 8px;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.nav-item:is(:hover, :focus-within) .nav-reason {
+.nav-link:is(:hover, :focus) + .nav-reason {
   display: block;
 }
 .source-back {

@@ -21,8 +21,8 @@ export function korean(): Catalog {
       menu: sections,
       sections,
       unavailableMenu: {
-        Cycles: "순환을 분석하려면 모듈 지도가 필요합니다.",
-        Rules: "규칙을 확인하려면 모듈 그래프와 프로젝트 정책이 필요합니다.",
+        Cycles: "이 버전에는 순환 분석 화면이 없습니다.",
+        Rules: "이 버전에는 규칙 검사 화면이 없습니다.",
       },
       panes: { Tree: "트리", Summary: "요약", Details: "상세" },
       structure: {

@@ -6,6 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Fit the rail on narrow screens and show explanations for unavailable
+  screens below its buttons. Keep Overview tiles and paths readable beside
+  an open drawer, and give recorded gaps more room to show their full titles.
 - Apply repository structure policies to the Rust viewer, browser, Go adapter and
   TypeScript adapter on every self-check. Check production source coverage and path
   dependencies between the two Cargo workspaces.

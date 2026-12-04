@@ -1,6 +1,6 @@
 import { useDisplay } from "./display-text.js";
 import type { DisplayMessage, Row, View } from "../bindings/gosanja_web.js";
-import { ScopeList } from "./details.js";
+import { PathLabel, ScopeList } from "./details.js";
 import { AtlasIcon } from "./icons.js";
 
 export const sections = [
@@ -102,9 +102,14 @@ export function Dashboard({
                   <button
                     id={"preview-" + index}
                     class="text-button"
+                    aria-label={text(row.label)}
                     onClick={() => openItem(row)}
                   >
-                    {text(row.label)}
+                    {typeof row.label === "string" ? (
+                      <PathLabel path={row.label} wrap />
+                    ) : (
+                      text(row.label)
+                    )}
                   </button>
                   <span class="row-detail">
                     {row.detail && text(row.detail)}

@@ -911,6 +911,7 @@ export function Snapshot({
       sitePending={sitePending}
       siteProblem={siteProblem}
       siteFilterNotice={siteFilterNotice}
+      wrapPaths={section === "Overview" || section === "Confidence"}
       go={go}
       back={back}
       rowAction={showRow}

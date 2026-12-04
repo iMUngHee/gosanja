@@ -46,6 +46,7 @@ export function Details({
   sitePending,
   siteProblem,
   siteFilterNotice,
+  wrapPaths,
   overview,
   go,
   back,
@@ -65,6 +66,7 @@ export function Details({
   sitePending: boolean;
   siteProblem?: Problem;
   siteFilterNotice: boolean;
+  wrapPaths: boolean;
   overview: View;
   go: (route: Route, focus?: Location) => void;
   back: () => void;
@@ -138,7 +140,7 @@ export function Details({
             ) : screen.route.kind === "file" ||
               directory !== undefined ||
               (typeof view.title === "string" && view.title.includes("/")) ? (
-              <PathLabel path={text(view.title)} />
+              <PathLabel path={text(view.title)} wrap={wrapPaths} />
             ) : screen.route.kind === "entity" ? (
               <span class="identifier" title={text(view.title)}>
                 {text(view.title)}
@@ -171,7 +173,9 @@ export function Details({
           ) : (
             <Facts view={view} />
           )}
-          {view.coverage && <Coverage coverage={view.coverage} />}
+          {view.coverage && (
+            <Coverage coverage={view.coverage} wrapPaths={wrapPaths} />
+          )}
           {directory === "" && <ScopeList overview={overview} />}
           {view.links.length > 0 && (
             <nav class="view-links" aria-label={messages.relatedViews}>
@@ -246,11 +250,14 @@ export function Details({
                         {row.container}
                       </span>
                     ) : (
-                      <PathLabel path={fileLine(row.location)} />
+                      <PathLabel
+                        path={fileLine(row.location)}
+                        wrap={wrapPaths}
+                      />
                     )
                   ) : typeof row.label === "string" &&
                     row.label.includes("/") ? (
-                    <PathLabel path={row.label} />
+                    <PathLabel path={row.label} wrap={wrapPaths} />
                   ) : (
                     <span class="identifier" title={text(row.label)}>
                       {text(row.label)}
@@ -327,7 +334,7 @@ export function Details({
                               {typeof row.detail === "string" &&
                               row.detail.includes("/") &&
                               !row.detail.includes(" ") ? (
-                                <PathLabel path={row.detail} />
+                                <PathLabel path={row.detail} wrap={wrapPaths} />
                               ) : (
                                 text(row.detail)
                               )}
@@ -393,11 +400,17 @@ export function Details({
                                 );
                             }}
                           >
-                            <PathLabel path={positionLabel(row.location)} />
+                            <PathLabel
+                              path={positionLabel(row.location)}
+                              wrap={wrapPaths}
+                            />
                           </button>
                         ) : (
                           <span class="location">
-                            <PathLabel path={positionLabel(row.location)} />
+                            <PathLabel
+                              path={positionLabel(row.location)}
+                              wrap={wrapPaths}
+                            />
                           </span>
                         ))}
                     </li>
@@ -590,16 +603,19 @@ function shortRelationshipPath(path: string) {
   return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : path;
 }
 
-export function PathLabel({ path }: { path: string }) {
-  const parts = path.split("/");
+export function PathLabel({ path, wrap }: { path: string; wrap?: boolean }) {
+  const parts = wrap
+    ? (path.match(/[^/:]*[/:]|[^/:]+/g) ?? [])
+    : path
+        .split("/")
+        .map((part, index, all) =>
+          index + 1 < all.length ? part + "/" : part,
+        );
   return (
-    <span class="source-path" title={path}>
+    <span class={wrap ? "source-path wrap-path" : "source-path"} title={path}>
       {parts.map((part, index) => (
         <Fragment key={index}>
-          <span>
-            {part}
-            {index + 1 < parts.length ? "/" : ""}
-          </span>
+          <span>{part}</span>
           {index + 1 < parts.length && <wbr />}
         </Fragment>
       ))}
@@ -643,8 +659,14 @@ function Facts({ view }: { view: View }) {
   );
 }
 
-export function Coverage({ coverage }: { coverage: CoverageInfo }) {
-  const { messages, text } = useDisplay();
+export function Coverage({
+  coverage,
+  wrapPaths,
+}: {
+  coverage: CoverageInfo;
+  wrapPaths?: boolean;
+}) {
+  const { messages, text, gapDescription } = useDisplay();
   const label = {
     recorded: messages.recordedCoverage,
     partial: messages.missingEvidence,
@@ -664,7 +686,16 @@ export function Coverage({ coverage }: { coverage: CoverageInfo }) {
       {coverage.notes.length > 0 && (
         <ul>
           {coverage.notes.map((note, index) => (
-            <li key={index}>{text(note)}</li>
+            <li key={index}>
+              {wrapPaths && note.id === "gapNote" && note.path ? (
+                <>
+                  {note.code} · <PathLabel path={note.path} wrap /> ·{" "}
+                  {gapDescription(note.code)}
+                </>
+              ) : (
+                text(note)
+              )}
+            </li>
           ))}
         </ul>
       )}

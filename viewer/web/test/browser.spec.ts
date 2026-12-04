@@ -32,6 +32,196 @@ async function localBundle(fixture: string) {
     .map((name) => resolve(folder, name));
 }
 
+test("disabled rail reasons keep the next click on its original target", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/viewer/?lang=ko");
+  await page
+    .getByLabel("스냅샷 기본 URL", { exact: true })
+    .fill("/snap/rust-basic/");
+  await page.getByRole("button", { name: "URL 열기", exact: true }).click();
+  const rail = page.locator(".app-rail");
+  const links = rail.getByRole("button");
+  await expect(links).toHaveCount(6);
+  const overview = links.nth(0);
+  const confidence = links.nth(4);
+  const positions = () =>
+    links.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+  const original = await positions();
+  for (const [index, description] of [
+    [2, "이 버전에는 순환 분석 화면이 없습니다."],
+    [3, "이 버전에는 규칙 검사 화면이 없습니다."],
+  ] as const) {
+    const disabled = links.nth(index);
+    await expect(disabled).toBeDisabled();
+    await expect(disabled).toHaveAccessibleDescription(description);
+    if (index === 2) await disabled.hover();
+    else {
+      await links.nth(2).focus();
+      await page.keyboard.press("Tab");
+      await expect(disabled).toBeFocused();
+    }
+    const reasonId = await disabled.getAttribute("aria-describedby");
+    const reason = page.locator("#" + reasonId);
+    await expect(reason).toBeVisible();
+    expect(await positions()).toEqual(original);
+    expect(
+      await rail.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    const { x, y, width, height } = original[4];
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(confidence).toHaveAttribute("aria-current", "page");
+    await overview.click();
+  }
+});
+
+test("the compact rail fits and navigates the English snapshot screens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/viewer/?lang=en");
+  await openUrl(page, "/snap/rust-basic/");
+  const rail = page.locator(".app-rail");
+  for (const name of ["Overview", "Confidence", "Structure", "Overview"]) {
+    const entry = rail.getByRole("button", { name, exact: true });
+    await entry.click();
+    await expect(entry).toHaveAttribute("aria-current", "page");
+    expect(
+      await rail.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    if (name === "Structure") {
+      await expect(
+        page
+          .getByRole("region", { name: "Structure map", exact: true })
+          .getByLabel("Structure map", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        rail.getByRole("button", { name: "Cycles" }),
+      ).toHaveAccessibleDescription(
+        "The cycle analysis screen is unavailable in this version.",
+      );
+      await expect(
+        rail.getByRole("button", { name: "Rules" }),
+      ).toHaveAccessibleDescription(
+        "The rule checks screen is unavailable in this version.",
+      );
+    }
+    const labelLines = await entry.locator(".nav-label").evaluate((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    });
+    expect(labelLines).toBe(1);
+  }
+});
+
+test("opening the Overview drawer keeps tile labels and counts on one line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 740, height: 480 });
+  await page.goto("/viewer/");
+  await openUrl(page, "/snap/ts-flow/");
+  const files = page.getByRole("list", { name: "Project files and folders" });
+  await files.getByRole("button", { name: "src", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Selection details" }),
+  ).toBeVisible();
+  for (const width of [740, 1001]) {
+    await page.setViewportSize({ width, height: 480 });
+    const text = page.locator(".dashboard-tiles .tile :is(strong, data)");
+    await expect(text).toHaveCount(8);
+    const wrapped = await text.evaluateAll((labels) =>
+      labels.flatMap((label) => {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const tile = label.closest(".tile")!.getBoundingClientRect();
+        const rects = Array.from(range.getClientRects());
+        return rects.length === 1 && rects[0].right <= tile.right - 1
+          ? []
+          : [label.textContent];
+      }),
+    );
+    expect(wrapped).toEqual([]);
+  }
+  await page.getByRole("button", { name: "Close details" }).click();
+  await expect(
+    page.getByRole("region", { name: "Selection details" }),
+  ).toHaveCount(0);
+});
+
+test("Confidence shows complete open-call titles without horizontal scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/viewer/");
+  await openUrl(page, "/snap/ts-flow/");
+  await page.getByRole("button", { name: "Confidence", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Include tests" }).uncheck();
+  await page.getByRole("button", { name: "Open recorded gaps" }).click();
+  const details = page.getByRole("region", { name: "Selection details" });
+  const title = details
+    .getByText("A reported call could not be matched to a reference", {
+      exact: true,
+    })
+    .first();
+  await expect(title).toBeVisible();
+  const lines = await title.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBeGreaterThan(1);
+  const clipped = await details
+    .getByRole("list", { name: "Recorded results" })
+    .evaluate((list) => {
+      const panel = list.closest(".detail-panel")!;
+      return [
+        panel,
+        list,
+        ...list.querySelectorAll(".identifier, .source-path"),
+      ]
+        .filter((element) => element.scrollWidth > element.clientWidth + 1)
+        .map((element) => element.className);
+    });
+  expect(clipped).toEqual([]);
+});
+
+test("Confidence gives the gaps panel most of the width or height", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 740, height: 480 });
+  await page.goto("/viewer/");
+  await openUrl(page, "/snap/ts-flow/");
+  await page.getByRole("button", { name: "Confidence", exact: true }).click();
+  await page.getByRole("button", { name: "Open recorded gaps" }).click();
+  const scope = page.getByRole("region", { name: "Confidence", exact: true });
+  const gaps = page.getByRole("region", { name: "Selection details" });
+  await expect(
+    gaps.getByRole("list", { name: "Recorded results" }),
+  ).toBeVisible();
+  const wideScope = (await scope.boundingBox())!;
+  const wideGaps = (await gaps.boundingBox())!;
+  expect(wideGaps.x).toBeGreaterThanOrEqual(wideScope.x + wideScope.width);
+  expect(wideGaps.width).toBeGreaterThanOrEqual(wideScope.width * 1.8);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const narrowScope = (await scope.boundingBox())!;
+  const narrowGaps = (await gaps.boundingBox())!;
+  expect(narrowGaps.y).toBeGreaterThanOrEqual(
+    narrowScope.y + narrowScope.height,
+  );
+  expect(narrowGaps.height).toBeGreaterThan(narrowScope.height);
+});
+
 test("local chooser, drop and same- or cross-origin URLs open the deployed build", async ({
   page,
 }) => {
