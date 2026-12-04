@@ -65,7 +65,7 @@ const states = {
 type SourceSelection = Partial<Record<Side, SourceFocus>>;
 type CandidateLocations = Partial<Record<Side, CompareLocation[]>>;
 type Competitor = [old: string, after: string];
-const splitDrawers = "(min-width: 65rem)";
+const splitDrawers = "(min-width: 1001px)";
 type SavedSelection = {
   bundle: string;
   selection?: CompareRow;
@@ -122,6 +122,7 @@ export function CompareScreen({
   const { labels, number, locale } = useCompareText();
   const screen = useRef<HTMLElement>(null);
   const mapOptions = useRef<HTMLLabelElement>(null);
+  const summaryPanel = useRef<HTMLElement>(null);
   const [initial] = useState(() => readCompareAddress());
   const [saved] = useState(() => savedSelection(bundle, history.state));
   const bookmarkForBundle = (bookmark?: CompareBookmark) =>
@@ -150,6 +151,7 @@ export function CompareScreen({
   }, []);
   const changesOpen = pane === "changes" || (wide && pane === "both");
   const sourceOpen = pane === "source" || pane === "both";
+  const inspecting = changesOpen || sourceOpen;
   const [mapKind, setMapKind] = useState(initial.mapKind);
   const mapFirst = mapKind === "map" && pane === "map" && !bookmarkMissing;
   useLayoutEffect(() => {
@@ -390,6 +392,12 @@ export function CompareScreen({
     setPane(next);
   }
 
+  function chooseMap(kind: typeof mapKind) {
+    historyPush.current = mapKind !== kind || (!wide && inspecting);
+    setMapKind(kind);
+    if (!wide) setPane("map");
+  }
+
   function chooseModule(id: number) {
     clearSelection();
     select({ module: id < 0 ? undefined : id });
@@ -485,10 +493,25 @@ export function CompareScreen({
 
   const activeModule =
     state.module === undefined ? undefined : index.get(state.module);
+  const added = number.format(report.selected.added);
+  const removed = number.format(report.selected.removed);
+  const changed = number.format(report.selected.changed);
+  const directions = number.format(report.changed_edges);
   const verdict =
     locale === "ko"
-      ? `정의 ${number.format(report.selected.added)}개 추가, ${number.format(report.selected.removed)}개 삭제, ${number.format(report.selected.changed)}개 수정. 의존 방향 ${number.format(report.changed_edges)}개가 바뀌었습니다.`
-      : `${number.format(report.selected.added)} definitions added, ${number.format(report.selected.removed)} removed, ${number.format(report.selected.changed)} changed. ${number.format(report.changed_edges)} dependency directions changed.`;
+      ? `정의 ${added}개 추가, ${removed}개 삭제, ${changed}개 수정. 의존 방향 ${directions}개가 바뀌었습니다.`
+      : `${added} definitions added, ${removed} removed, ${changed} changed. ${directions} dependency directions changed.`;
+  const activeFilters = (
+    [
+      [state.hideTests, labels.testChanges, report.entities.test_only],
+      [
+        state.hideLines,
+        labels.outlineOnlyChanges,
+        report.entities.lines_outline_only,
+      ],
+      [state.hideHeld, labels.heldCandidates, report.held_candidates],
+    ] as const
+  ).filter(([enabled]) => enabled);
   const controlsKey = JSON.stringify(filter);
   const languageCoverage = new Set(report.languages.flat());
   const outsideLanguages =
@@ -500,6 +523,8 @@ export function CompareScreen({
     <main
       class="compare-screen"
       data-map-first={mapFirst || undefined}
+      data-inspecting={inspecting || undefined}
+      data-reader-open={sourceOpen || undefined}
       ref={screen}
     >
       <MapWorkspace
@@ -513,22 +538,17 @@ export function CompareScreen({
           <button
             class="quiet"
             type="button"
-            aria-pressed={mapKind === "map"}
-            onClick={() => {
-              historyPush.current = mapKind !== "map";
-              setMapKind("map");
-            }}
+            aria-label={labels.map}
+            aria-pressed={mapKind === "map" && (wide || !inspecting)}
+            onClick={() => chooseMap("map")}
           >
-            {labels.map}
+            {labels.shortMap}
           </button>
           <button
             class="quiet"
             type="button"
-            aria-pressed={mapKind === "treemap"}
-            onClick={() => {
-              historyPush.current = mapKind !== "treemap";
-              setMapKind("treemap");
-            }}
+            aria-pressed={mapKind === "treemap" && (wide || !inspecting)}
+            onClick={() => chooseMap("treemap")}
           >
             {labels.treemap}
           </button>
@@ -570,24 +590,41 @@ export function CompareScreen({
           >
             {labels.source}
           </button>
-          {mapFirst && (
-            <button
-              type="button"
-              class="quiet"
-              onClick={() => {
-                mapOptions.current
-                  ?.querySelector("select")
-                  ?.focus({ preventScroll: true });
-                mapOptions.current?.scrollIntoView({
-                  block: "start",
-                  inline: "nearest",
-                });
-              }}
-            >
-              {labels.summaryAndOptions}
-            </button>
-          )}
+          <button
+            type="button"
+            class="quiet"
+            aria-label={labels.summaryAndOptions}
+            onClick={() => {
+              const target = mapFirst
+                ? mapOptions.current
+                : summaryPanel.current;
+              const focus = mapFirst
+                ? mapOptions.current?.querySelector("select")
+                : target;
+              focus?.focus({ preventScroll: true });
+              target?.scrollIntoView({ block: "start", inline: "nearest" });
+            }}
+          >
+            {labels.summaryShort}
+          </button>
         </nav>
+        <div class="compare-quick-status">
+          <p title={verdict} aria-label={verdict}>
+            {labels.compactVerdict(added, removed, changed, directions)}
+          </p>
+          {activeFilters.length > 0 && (
+            <p class="compare-active-filters">
+              {labels.hiddenFilters} ·{" "}
+              {activeFilters
+                .map(([, label, count]) => label + " " + number.format(count))
+                .join(" · ")}
+            </p>
+          )}
+          {problem && <ProblemNotice problem={problem} />}
+          {bookmarkMissing && (
+            <p role="status">{labels.bookmarkSelectionMissing}</p>
+          )}
+        </div>
         <label class="compare-map-scope map-workspace-scope" ref={mapOptions}>
           {labels.moduleScope}
           <select
@@ -765,7 +802,7 @@ export function CompareScreen({
           />
         </div>
       </MapWorkspace>
-      <header class="compare-heading">
+      <header class="compare-heading" ref={summaryPanel} tabIndex={-1}>
         <div class="compare-heading-title">
           <h1>{labels.title}</h1>
           {controls}
@@ -928,10 +965,6 @@ export function CompareScreen({
             onChange={setSummary}
           />
         </div>
-        {problem && <ProblemNotice problem={problem} />}
-        {bookmarkMissing && (
-          <p role="status">{labels.bookmarkSelectionMissing}</p>
-        )}
       </header>
     </main>
   );

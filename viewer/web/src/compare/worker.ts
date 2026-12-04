@@ -18,7 +18,7 @@ import {
   intervalFileEvidence,
   readCommitEvidence,
   referenceEvidence,
-  summarizeReferenceEdits,
+  summarizeDirectionReferences,
   unindexedHistory,
   type BundleDigests,
   type CommitEvidence,
@@ -132,47 +132,31 @@ function directionEvidence(
   const cached = directions.get(key);
   if (cached) return cached;
   const filter = { hide_tests: hideTests };
-  const referenceStatus = { ambiguous: 0, unavailable: 0, unrecorded: 0 };
-  const siteRecords = evidence.referenceSites?.records.size;
-  function* matchedSites() {
-    for (const side of ["old", "new"] as const) {
-      let offset: number | undefined = 0;
-      do {
-        const view: CompareView = session.query({
+  let result: Evidence;
+  const referenceCoverage = evidence.referenceSites?.coverage;
+  const reference = referenceCoverage
+    ? summarizeDirectionReferences(evidence, (side, offset) => {
+        const view = session.query({
           route: { kind: "sites", side, from, to },
           filter,
           offset,
           limit: 200,
         });
         if (view.kind !== "sites") throw new Error("Unexpected reference page");
-        if (!siteRecords) {
-          referenceStatus.unrecorded += view.page.visibility.matching;
-          break;
-        }
-        for (const site of view.page.items) {
-          const proof = referenceEvidence(evidence, site);
-          if (proof.kind === "referenceLine")
-            yield { retained: site.retained, commits: proof.commits };
-          else if (proof.kind === "ambiguous" || proof.kind === "unavailable")
-            referenceStatus[proof.kind]++;
-          else if (proof.kind === "noRecord") referenceStatus.unrecorded++;
-        }
-        offset = view.page.next_offset;
-      } while (offset !== undefined);
-    }
-  }
-
-  let result: Evidence;
-  const referenceCoverage = evidence.referenceSites?.coverage;
-  const groups = referenceCoverage
-    ? summarizeReferenceEdits(matchedSites())
-    : {};
-  if (referenceCoverage && Object.keys(groups).length) {
+        return {
+          items: view.page.items,
+          matching: view.page.visibility.matching,
+          next: view.page.next_offset,
+        };
+      })
+    : undefined;
+  const referenceStatus = reference?.status;
+  if (reference && referenceCoverage && Object.keys(reference.groups).length) {
     result = {
       kind: "direction",
-      groups,
+      groups: reference.groups,
       referenceCoverage,
-      referenceStatus,
+      referenceStatus: reference.status,
     };
   } else {
     const view = session.query({
@@ -197,12 +181,12 @@ function directionEvidence(
           pathsCount: new Set([...old, ...next]).size,
           partial,
           referenceCoverage,
-          referenceStatus: referenceCoverage ? referenceStatus : undefined,
+          referenceStatus,
         }
       : {
           kind: "noRecord",
           referenceCoverage,
-          referenceStatus: referenceCoverage ? referenceStatus : undefined,
+          referenceStatus,
         };
   }
   // Limit cached directions for comparisons with many modules.

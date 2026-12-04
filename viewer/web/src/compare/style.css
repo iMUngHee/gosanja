@@ -5,10 +5,7 @@
 }
 .compare-screen {
   min-width: 0;
-  height: 100%;
-  display: grid;
-  grid-template-rows: max-content minmax(0, 1fr);
-  gap: 8px;
+  min-height: 100%;
 }
 .app-workspace.compare-app-workspace {
   overflow: auto;
@@ -20,28 +17,18 @@
 .app-workspace.compare-app-workspace:has(.compare-screen[data-map-first]) {
   padding: 0;
 }
-.compare-screen[data-map-first] {
-  display: block;
-  height: auto;
-  min-height: 100%;
-}
 .compare-screen[data-map-first] .compare-map-workspace {
-  --compare-overview-actions: 38px;
-  --compare-overview-hover: 22px;
+  --compare-overview-chrome: 116px;
   height: auto;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
   grid-template-rows:
-    [actions] var(--compare-overview-actions)
-    [hover] var(--compare-overview-hover)
-    [content] max(
-      12rem,
-      calc(
-        100cqh - var(--compare-overview-actions) - var(--compare-overview-hover)
-      )
-    )
+    [actions] minmax(36px, auto)
+    [tools] auto
+    [quick] auto
+    [notice] minmax(25px, auto)
+    [content] max(12rem, calc(100cqh - var(--compare-overview-chrome)))
     [scope] auto
-    [controls] auto
-    [notice] auto
+    [context] auto
     [incoming] auto
     [outgoing] auto
     [picker] auto
@@ -49,25 +36,28 @@
     [reader] auto;
 }
 .compare-screen[data-map-first] .map-workspace-actions {
-  flex-wrap: nowrap;
+  grid-column: 1 / -1;
   min-width: 0;
   max-width: calc(100% - 8px);
   margin: 0 4px;
   padding: 3px;
-  overflow: auto hidden;
+  overflow: visible;
 }
-.compare-screen[data-map-first] .map-workspace-actions > button {
+.compare-map-workspace .map-workspace-actions {
+  font-size: 0.83rem;
+}
+.compare-map-workspace .map-workspace-actions > button {
   flex: none;
-  min-height: 30px;
-  padding: 3px 6px;
+  min-height: 28px;
+  padding: 2px 5px;
 }
 .compare-screen[data-map-first] .map-workspace-scope {
   grid-area: scope / 1 / span 1 / -1;
 }
 .compare-screen[data-map-first] .map-workspace-controls {
-  grid-area: controls / 1 / span 1 / -1;
-  flex-wrap: nowrap;
-  overflow: auto hidden;
+  grid-area: tools / 1 / span 1 / -1;
+  gap: 2px 5px;
+  padding: 2px 4px;
 }
 .compare-screen[data-map-first] .map-workspace-controls > * {
   flex: none;
@@ -75,20 +65,48 @@
 .compare-screen[data-map-first] .compare-map-scroll {
   border-radius: 0;
 }
+.compare-screen[data-map-first] .compare-map-status {
+  grid-area: notice / 1;
+}
+.compare-screen[data-map-first] .compare-map-hover {
+  grid-area: notice / 2;
+}
 @media (40rem < width <= 940px) {
   .compare-application .app-actions {
     width: auto;
     margin-inline-start: auto;
   }
 }
-@media (min-width: 1001px) {
+@media (min-width: 680px) {
   .compare-screen[data-map-first] .compare-map-workspace {
-    --compare-overview-hover: 0px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, min(32%, 23rem));
+    --compare-overview-chrome: 60px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 25%);
+    grid-template-rows:
+      [actions] minmax(36px, auto)
+      [quick] minmax(24px, auto)
+      [content] max(12rem, calc(100cqh - var(--compare-overview-chrome)))
+      [scope] auto
+      [context] auto
+      [incoming] auto
+      [outgoing] auto
+      [picker] auto
+      [drawer] auto
+      [reader] auto;
+  }
+  .compare-screen[data-map-first] .map-workspace-actions {
+    grid-column: 1;
+  }
+  .compare-screen[data-map-first] .map-workspace-controls {
+    grid-area: actions / 2 / span 1 / -1;
+  }
+  .compare-screen[data-map-first] .compare-quick-status {
+    grid-column: 1;
+  }
+  .compare-screen[data-map-first] .compare-map-status {
+    grid-area: quick / 2;
   }
   .compare-screen[data-map-first] .compare-map-hover {
-    grid-area: actions / 2;
-    align-self: center;
+    grid-area: quick / 3;
   }
 }
 @media (max-width: 40rem) {
@@ -113,18 +131,12 @@
     grid-area: 2 / 2;
   }
   .compare-map-workspace .map-workspace-actions {
-    flex-wrap: nowrap;
     min-width: 0;
     max-width: calc(100% - 8px);
-    overflow-x: auto;
-    scrollbar-width: thin;
+    font-size: 0.84rem;
   }
   .compare-map-workspace .map-workspace-actions > * {
     flex: none;
-  }
-  .compare-map-workspace .map-workspace-actions button {
-    min-height: 30px;
-    padding: 3px 6px;
   }
 }
 .compare-heading,
@@ -159,12 +171,9 @@
 }
 .compare-heading {
   display: grid;
+  margin-block-start: 8px;
   padding: 7px 10px;
   gap: 4px;
-  grid-row: 1;
-}
-.compare-screen > .compare-map-workspace {
-  grid-row: 2;
 }
 .compare-heading p {
   margin: 0;
@@ -241,12 +250,15 @@
 .compare-map-workspace.map-workspace-toolbar {
   --compare-toolbar-rows: [actions] minmax(44px, auto) [scope] auto [controls]
     auto;
+  height: 100cqh;
   grid-template-rows:
     var(--compare-toolbar-rows)
+    [quick] auto
     [notice] auto
+    [context] auto
     [hover] auto
     [incoming] auto
-    [content] minmax(12rem, 1fr)
+    [content] var(--compare-map-track, minmax(12rem, 1fr))
     [outgoing] auto
     [picker] auto
     [drawer] auto
@@ -263,7 +275,16 @@
   grid-column: 1 / -1;
   min-height: min(var(--map-reader-height, 36dvh), 18rem);
 }
-@media (min-width: 65rem) {
+@media (min-width: 1001px) {
+  .compare-screen[data-reader-open] .compare-map-workspace {
+    --compare-map-track: max(12rem, 50cqh);
+    height: auto;
+    min-height: 100cqh;
+  }
+  .compare-screen[data-reader-open] .compare-source-pane {
+    min-height: min(25cqh, 16rem);
+    max-height: min(35cqh, 28rem);
+  }
   .compare-map-workspace {
     --compare-change-width: min(31rem, 36%);
   }
@@ -276,6 +297,33 @@
   .compare-map-workspace:has(.compare-change-pane:not([hidden]))
     :is(.compare-map-scroll, .compare-treemap-view) {
     margin-inline-end: var(--compare-change-width);
+  }
+}
+@media (max-width: 1000px) {
+  .compare-map-zoom {
+    display: none;
+  }
+  .compare-screen[data-inspecting] .compare-map-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      [actions] minmax(38px, auto)
+      [quick] auto [drawer] minmax(0, 1fr);
+    overflow: clip;
+  }
+  .compare-screen[data-inspecting]
+    :is(.compare-graph-pane, .compare-map-scope) {
+    display: none;
+  }
+  .compare-screen[data-inspecting]
+    .compare-map-workspace
+    [data-map-drawer]:not([hidden]) {
+    grid-area: drawer / 1;
+    align-self: stretch;
+    justify-self: stretch;
+    width: auto;
+    min-height: 0;
+    max-height: none;
+    block-size: auto;
   }
 }
 @media (680px <= width < 1400px) {
@@ -321,8 +369,10 @@
   gap: 5px;
   align-items: center;
 }
-.compare-map-minimum input {
-  width: 4rem;
+.compare-map-controls .compare-map-minimum input[type="range"] {
+  width: 3rem;
+  height: 28px;
+  padding: 2px 0;
 }
 .compare-shared-directions {
   grid-row: picker;
@@ -380,9 +430,12 @@
 .compare-map-controls label {
   min-width: 0;
 }
+.compare-map-controls {
+  font-size: 0.84rem;
+}
 .compare-map-controls .quiet {
   min-height: 28px;
-  padding: 3px 7px;
+  padding: 2px 5px;
 }
 .compare-map-legend .panel {
   position: static;
@@ -754,14 +807,30 @@
   margin: 4px 8px;
   font-size: 0.88rem;
 }
-.compare-map-status {
+.compare-quick-status {
+  grid-area: quick / 1 / span 1 / -1;
+  min-width: 0;
+  padding: 2px 8px;
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.compare-quick-status p {
+  margin: 0;
+}
+.compare-map-context {
+  grid-row: context;
+}
+.compare-map-status,
+.compare-map-context {
   display: block;
   align-self: start;
   min-width: 0;
   grid-column: 1 / -1;
-  padding: 3px 8px;
+  padding: 2px 8px;
+  font-size: 0.8rem;
 }
-.compare-map-status p {
+.compare-map-status p,
+.compare-map-context p {
   display: inline;
   margin: 0 8px 0 0;
   overflow-wrap: anywhere;
@@ -770,16 +839,12 @@
   grid-area: hover / 1 / span 1 / -1;
   min-height: 22px;
   padding-inline: 8px;
-  line-height: 22px;
-  white-space: nowrap;
-  overflow: auto hidden;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .compare-map-hover p {
   margin: 0;
 }
 .compare-map-notice > summary {
   display: list-item;
-  white-space: nowrap;
-  overflow: auto hidden;
-  scrollbar-width: thin;
 }

@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import type { CompareReference } from "../bindings/gosanja_web.js";
 import {
   definitionEvidence,
   intervalFileEvidence,
   leadingReferenceCommit,
   readCommitEvidence,
   referenceEvidence,
+  referenceSiteKey,
   sameAnchor,
   summarizeReferenceEdits,
+  summarizeDirectionReferences,
   unindexedHistory,
   type BundleDigests,
+  type CommitEvidence,
   type DefinitionAnchor,
   type ReferenceSite,
 } from "../src/compare/commit-evidence.ts";
@@ -43,6 +47,72 @@ const digests: BundleDigests = {
   new: oldFiles.map((name) => [name, hash]),
   diff: diffFiles.map((name) => [name, hash]),
 };
+
+test("direction coverage includes ambiguous and unavailable sites after the first page", () => {
+  const makeSites = (side: "old" | "new"): CompareReference[] =>
+    Array.from({ length: 205 }, (_, line) => ({
+      side,
+      from: "caller",
+      to: "callee",
+      roles: [],
+      path: "src/main.rs",
+      range: [line, 0, line, 1],
+      test: false,
+      counterpart_from: undefined,
+      retained: false,
+    }));
+  const sites = { old: makeSites("old"), new: makeSites("new") };
+  const attachment: CommitEvidence = {
+    revisions: { old: oldOid, new: newOid },
+    revisionSource: "input",
+    history: "first-parent-interval",
+    interval: { coverage: "complete", reasons: [], items: [] },
+    entries: { old: new Map(), new: new Map() },
+    files: { old: new Map(), new: new Map() },
+    referenceSites: {
+      coverage: "truncated",
+      omitted: 1,
+      records: new Map([
+        [
+          referenceSiteKey(sites.old[204]!),
+          { kind: "ambiguous", reason: "unverified_movement" },
+        ],
+        [
+          referenceSiteKey(sites.new[203]!),
+          { kind: "unavailable", reason: "file_missing" },
+        ],
+        [
+          referenceSiteKey(sites.new[0]!),
+          {
+            kind: "referenceLine",
+            commits: [{ oid: newOid, subject: authored, sites: 1 }],
+          },
+        ],
+      ]),
+    },
+  };
+  const queries: [string, number][] = [];
+  const result = summarizeDirectionReferences(attachment, (side, offset) => {
+    queries.push([side, offset]);
+    const items = sites[side].slice(offset, offset + 200);
+    const next = offset + items.length;
+    return {
+      items,
+      matching: sites[side].length,
+      next: next < sites[side].length ? next : undefined,
+    };
+  });
+  assert.deepEqual(queries, [
+    ["old", 0],
+    ["old", 200],
+    ["new", 0],
+    ["new", 200],
+  ]);
+  assert.deepEqual(result, {
+    groups: { changed: [{ oid: newOid, subject: authored, sites: 1 }] },
+    status: { ambiguous: 1, unavailable: 1, unrecorded: 407 },
+  });
+});
 
 const anchor: DefinitionAnchor = {
   definition_key: "written",

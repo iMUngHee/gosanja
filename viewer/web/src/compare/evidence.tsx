@@ -78,7 +78,24 @@ export function EvidenceAttachment({
       </label>
       {summary ? (
         <details class="compare-attachment-details">
-          <summary>{labels.evidence}</summary>
+          <summary>
+            {labels.evidence}
+            {summary.referenceCoverage === "truncated" && (
+              <> · {labels.partialReferenceHistory}</>
+            )}
+            {summary.referenceCoverage === "unavailable" && (
+              <> · {labels.unavailableReferenceHistory}</>
+            )}
+            {!!summary.omittedReferenceSites && (
+              <>
+                {" · "}
+                <span>
+                  {labels.omittedAttachmentSites} ·{" "}
+                  {number.format(summary.omittedReferenceSites)}
+                </span>
+              </>
+            )}
+          </summary>
           <button
             type="button"
             disabled={pending}
@@ -96,18 +113,6 @@ export function EvidenceAttachment({
               {summary.history === "unsupported-interval"
                 ? labels.unsupportedHistory
                 : labels.partialHistory}
-            </span>
-          )}
-          {summary.referenceCoverage === "truncated" && (
-            <span>{labels.partialReferenceHistory}</span>
-          )}
-          {summary.referenceCoverage === "unavailable" && (
-            <span>{labels.unavailableReferenceHistory}</span>
-          )}
-          {!!summary.omittedReferenceSites && (
-            <span>
-              {labels.omittedAttachmentSites} ·{" "}
-              {number.format(summary.omittedReferenceSites)}
             </span>
           )}
         </details>

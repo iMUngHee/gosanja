@@ -517,8 +517,13 @@ export function CompareMap({
         >
           −
         </button>
-        <button class="quiet" type="button" onClick={() => setZoom(undefined)}>
-          {labels.fitMap}
+        <button
+          class="quiet"
+          type="button"
+          aria-label={labels.fitMap}
+          onClick={() => setZoom(undefined)}
+        >
+          {labels.shortFitMap}
         </button>
         <button
           class="quiet"
@@ -528,7 +533,9 @@ export function CompareMap({
         >
           +
         </button>
-        <span>{number.format(Math.round(scale * 100))}%</span>
+        <span class="compare-map-zoom">
+          {number.format(Math.round(scale * 100))}%
+        </span>
         <label class="compare-map-minimum">
           <span>{labels.shortMinimumReferences}</span>
           <input
@@ -545,7 +552,9 @@ export function CompareMap({
           <span>{number.format(strength)}</span>
         </label>
         <details class="map-workspace-legend compare-map-legend">
-          <summary>{labels.mapLegend}</summary>
+          <summary aria-label={labels.mapLegend}>
+            {labels.shortMapLegend}
+          </summary>
           <div class="panel">
             <div data-direction="changed">{labels.changedDirection}</div>
             <div data-direction="unchanged">{labels.unchangedDirection}</div>
@@ -670,25 +679,10 @@ export function CompareMap({
       </div>
       <div class="compare-map-status map-workspace-notices">
         {(failed || !drawable) && <p role="status">{labels.mapUnavailable}</p>}
-        {activeEdge && (
-          <p class="compare-map-count">
-            {labels.selectedMapCount} · {showCounts([activeEdge])}
-          </p>
-        )}
-        {shared.visible.length + shared.hiddenCount > 1 && (
-          <p class="compare-map-count">
-            {labels.sharedDirections} · {number.format(shared.visible.length)} ·{" "}
-            {showCounts(shared.visible)}
-            {showHidden(shared.hiddenCount)}
-          </p>
-        )}
         {hidden.size > 0 && (
           <p class="compare-map-count">
             {labels.hiddenDirections} · {number.format(hidden.size)}
           </p>
-        )}
-        {edgeId >= 0 && hidden.has(edgeId) && (
-          <p class="compare-map-count">{labels.selectedDirectionHidden}</p>
         )}
         {scene && drawable && omittedLabels > 0 && (
           <details class="compare-map-notice">
@@ -697,6 +691,23 @@ export function CompareMap({
           </details>
         )}
       </div>
+      {activeEdge && (
+        <div class="compare-map-context">
+          <p class="compare-map-count">
+            {labels.selectedMapCount} · {showCounts([activeEdge])}
+          </p>
+          {shared.visible.length + shared.hiddenCount > 1 && (
+            <p class="compare-map-count">
+              {labels.sharedDirections} · {number.format(shared.visible.length)}{" "}
+              · {showCounts(shared.visible)}
+              {showHidden(shared.hiddenCount)}
+            </p>
+          )}
+          {edgeId >= 0 && hidden.has(edgeId) && (
+            <p class="compare-map-count">{labels.selectedDirectionHidden}</p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

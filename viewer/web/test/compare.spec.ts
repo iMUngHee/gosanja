@@ -202,6 +202,73 @@ test("the changes and direction remain reachable in a short window", async ({
   const direction = page.getByRole("heading", { name: "src/bin → src" });
   await direction.scrollIntoViewIfNeeded();
   await expect(direction).toBeInViewport();
+  const map = page.locator(".compare-map-scroll");
+  const changes = page.locator(".compare-change-pane");
+  const reader = page.locator(".compare-source-pane");
+  const workspace = (await page
+    .locator(".compare-entry-screen")
+    .boundingBox())!;
+  await expect(map).toBeHidden();
+  expect((await changes.boundingBox())!.height).toBeGreaterThan(
+    workspace.height * 0.75,
+  );
+
+  const mapButton = page.getByRole("button", {
+    name: "Module map",
+    exact: true,
+  });
+  const changesButton = page.getByRole("button", {
+    name: "Changes",
+    exact: true,
+  });
+  await mapButton.click();
+  await expect.poll(() => visibleMapShare(page)).toBeGreaterThan(0.6);
+  await changesButton.click();
+  await expect(direction).toBeVisible();
+  await page.locator(".compare-reference-list button").first().click();
+  await expect(reader).toBeVisible();
+  await expect(changes).toBeHidden();
+  await expect(map).toBeHidden();
+  expect((await reader.boundingBox())!.height).toBeGreaterThan(
+    workspace.height * 0.75,
+  );
+  await mapButton.click();
+  await expect(map).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(reader.locator(".compare-source-head").nth(1)).toContainText(
+    "src/bin/extra.rs",
+  );
+});
+
+test("a filtered mobile bookmark shows active counts and keeps map controls in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/viewer/?mode=compare&lang=en&compareHideHeld=1&compareHideLines=1",
+  );
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  const live = page.locator(".compare-active-filters");
+  await expect(live).toHaveText(
+    /line and outline changes \d+ · held candidates \d+/,
+  );
+  await expect(live).toBeInViewport();
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await expect(live).toHaveText(/줄·개요 변경 \d+ · 보류 후보 \d+/);
+  for (const label of ["원문", "요약 및 설정", "축소", "지도 맞추기", "확대"]) {
+    await expect(
+      page.getByRole("button", { name: label, exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+  }
+  await expect(
+    page.getByRole("slider", { name: "한쪽 이상에서 필요한 최소 참조 수" }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel("지도 범례", { exact: true })).toBeInViewport({
+    ratio: 1,
+  });
 });
 
 test("a rejected comparison keeps the prior comparison available", async ({
@@ -513,11 +580,10 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(row).toContainText("1 attributed site · 1 commit");
   await expect(row).toContainText("Partial reference-site coverage");
   const attachmentDetails = page.locator(".compare-attachment-details");
-  await attachmentDetails.locator(":scope > summary").click();
+  await expect(attachmentDetails).not.toHaveAttribute("open");
   await expect(
     attachmentDetails.getByText("Omitted sites in attachment · 1"),
   ).toBeVisible();
-  await attachmentDetails.locator(":scope > summary").click();
   await expect(detail).toContainText("Partial reference-site coverage");
   await expect(detail.locator(".compare-commit-list summary")).toContainText(
     "Exact reference subject",
@@ -540,6 +606,8 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(page.locator(".compare-source-pane")).toBeVisible();
   const map = await page.locator(".compare-map-scroll").boundingBox();
   const reader = await page.locator(".compare-source-pane").boundingBox();
+  const workspace = await page.locator(".compare-entry-screen").boundingBox();
+  expect(map!.height).toBeGreaterThanOrEqual(workspace!.height / 2 - 1);
   expect(reader!.y).toBeGreaterThanOrEqual(map!.y + map!.height);
   await expect(page).toHaveURL(/comparePane=both/);
   const bookmark = page.url();

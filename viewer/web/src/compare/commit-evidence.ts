@@ -413,6 +413,43 @@ export function referenceEvidence(
   );
 }
 
+export function summarizeDirectionReferences(
+  attachment: CommitEvidence,
+  read: (
+    side: Side,
+    offset: number,
+  ) => {
+    items: readonly (ReferenceSite & { retained?: boolean })[];
+    matching: number;
+    next?: number;
+  },
+) {
+  const status = { ambiguous: 0, unavailable: 0, unrecorded: 0 };
+  const hasRecords = attachment.referenceSites?.records.size;
+  function* attributedSites() {
+    for (const side of ["old", "new"] as const) {
+      let offset: number | undefined = 0;
+      do {
+        const page = read(side, offset);
+        if (!hasRecords) {
+          status.unrecorded += page.matching;
+          break;
+        }
+        for (const site of page.items) {
+          const proof = referenceEvidence(attachment, site);
+          if (proof.kind === "referenceLine")
+            yield { retained: site.retained, commits: proof.commits };
+          else if (proof.kind === "ambiguous" || proof.kind === "unavailable")
+            status[proof.kind]++;
+          else if (proof.kind === "noRecord") status.unrecorded++;
+        }
+        offset = page.next;
+      } while (offset !== undefined);
+    }
+  }
+  return { groups: summarizeReferenceEdits(attributedSites()), status };
+}
+
 function decodeReferenceSites(
   value: unknown,
   oidPattern: RegExp,
