@@ -223,6 +223,34 @@ export function Details({
             view.rows.length > 0 && (
               <ul class="rows" aria-label={messages.recordedResults}>
                 {view.rows.map((row, index) => {
+                  const label = row.relationship ? (
+                    <span class="relationship-label">
+                      <span class="identifier" title={row.relationship.source}>
+                        {row.relationship.source}
+                      </span>
+                      <span aria-hidden="true">→</span>
+                      <span
+                        class="relationship-target"
+                        title={row.relationship.target}
+                      >
+                        {row.relationship.target}
+                      </span>
+                    </span>
+                  ) : sites && row.location ? (
+                    row.container ? (
+                      <span class="identifier" title={row.container}>
+                        {row.container}
+                      </span>
+                    ) : (
+                      <PathLabel path={fileLine(row.location)} />
+                    )
+                  ) : row.label.includes("/") ? (
+                    <PathLabel path={row.label} />
+                  ) : (
+                    <span class="identifier" title={row.label}>
+                      {row.label}
+                    </span>
+                  );
                   const snippet =
                     sites && row.location
                       ? source?.path === row.location.file
@@ -250,26 +278,15 @@ export function Details({
                           <button
                             id={"row-" + index}
                             class="text-button"
+                            aria-label={
+                              row.relationship ? row.label : undefined
+                            }
                             onClick={() => rowAction(row)}
                           >
-                            {sites && row.location ? (
-                              row.container ? (
-                                <span class="identifier" title={row.container}>
-                                  {row.container}
-                                </span>
-                              ) : (
-                                <PathLabel path={fileLine(row.location)} />
-                              )
-                            ) : row.label.includes("/") ? (
-                              <PathLabel path={row.label} />
-                            ) : (
-                              <span class="identifier" title={row.label}>
-                                {row.label}
-                              </span>
-                            )}
+                            {label}
                           </button>
                         ) : (
-                          <strong>{row.label}</strong>
+                          <strong>{label}</strong>
                         )}
                         {row.badge && (
                           <span class="kind-badge">
@@ -291,6 +308,21 @@ export function Details({
                               )}
                             </span>
                           )}
+                        {row.relationship && (
+                          <span class="row-detail relationship-files">
+                            <PathLabel path={row.relationship.source_file} />
+                            <span aria-hidden="true">→</span>
+                            <PathLabel path={row.relationship.target_file} />
+                            {row.count !== undefined && (
+                              <span>{messages.siteCount(row.count)}</span>
+                            )}
+                          </span>
+                        )}
+                        {row.gap_count !== undefined && (
+                          <span class="row-detail">
+                            {messages.referenceCount(row.gap_count)}
+                          </span>
+                        )}
                         {snippet !== undefined && row.location && (
                           <SitePreview line={snippet} location={row.location} />
                         )}
@@ -461,31 +493,51 @@ function SitePreview({ line, location }: { line: string; location: Location }) {
     ];
   }, [line, location]);
   useLayoutEffect(() => {
-    if (!mark.current || !code.current) return;
     const box = code.current;
-    const left =
-      mark.current.getBoundingClientRect().left -
-      box.getBoundingClientRect().left +
-      box.scrollLeft;
-    box.scrollLeft = Math.max(0, left - 24);
+    if (!box) return;
+    const frame = box.parentElement!;
+    const update = () => {
+      frame.classList.toggle("clips-start", box.scrollLeft > 1);
+      frame.classList.toggle(
+        "clips-end",
+        box.scrollLeft + box.clientWidth + 1 < box.scrollWidth,
+      );
+    };
+    if (mark.current) {
+      const left =
+        mark.current.getBoundingClientRect().left -
+        box.getBoundingClientRect().left +
+        box.scrollLeft;
+      box.scrollLeft = Math.max(0, left - 24);
+    }
+    update();
+    box.addEventListener("scroll", update);
+    const observer = new ResizeObserver(update);
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", update);
+    };
   }, [line, start, end]);
   return (
-    <code
-      class="site-preview"
-      tabIndex={0}
-      ref={code}
-      aria-label={messages.sitePreview}
-    >
-      {start === undefined ? (
-        line
-      ) : (
-        <>
-          {line.slice(0, start)}
-          <mark ref={mark}>{line.slice(start, end)}</mark>
-          {line.slice(end)}
-        </>
-      )}
-    </code>
+    <div class="site-preview-frame">
+      <code
+        class="site-preview"
+        tabIndex={0}
+        ref={code}
+        aria-label={messages.sitePreview}
+      >
+        {start === undefined ? (
+          line
+        ) : (
+          <>
+            {line.slice(0, start)}
+            <mark ref={mark}>{line.slice(start, end)}</mark>
+            {line.slice(end)}
+          </>
+        )}
+      </code>
+    </div>
   );
 }
 

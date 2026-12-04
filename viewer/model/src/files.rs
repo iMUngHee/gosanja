@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use gosanja_schema::snapshot::{EntityRow, FileRow, GapRow};
+use gosanja_schema::snapshot::{EntityRow, FileRow, GapKind, GapRow};
 
 use crate::{
     RelationId, RelationSite, SnapshotModel,
@@ -48,12 +48,34 @@ impl TestVisibility<'_> {
         })
     }
 
-    /// Whether a gap is visible at its recorded file and position.
+    /// Whether a gap is visible at its recorded location or collision members.
     #[must_use]
     pub fn includes_gap(&self, gap: &GapRow) -> bool {
-        gap.file
-            .as_deref()
-            .is_none_or(|path| self.includes_position(path, gap.range.map(|range| range.start().0)))
+        if let Some(path) = gap.file.as_deref() {
+            return self.includes_position(path, gap.range.map(|range| range.start().0));
+        }
+        if !self.hides_tests() || gap.gap != GapKind::SymbolCollision {
+            return true;
+        }
+        if let Some(anchor) = &gap.anchor {
+            return self.includes_position(&anchor.file, Some(anchor.line));
+        }
+        let mut has_definition = false;
+        for key in gap.keys.iter().flatten() {
+            let Some(id) = self.model.entity_index(key) else {
+                return true;
+            };
+            let entity = &self.model.tables.entities[id];
+            if let Some(definition) = &entity.def {
+                has_definition = true;
+                if self.includes_position(&definition.file, None) {
+                    return true;
+                }
+            } else if !entity.group {
+                return true;
+            }
+        }
+        !has_definition
     }
 
     /// Whether the relationship has production endpoints and some visible or

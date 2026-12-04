@@ -598,7 +598,7 @@ test("shortcut search, file tree and reference sequence share the selected locat
   const padding = " ".repeat(280);
   const prefix = "src/lib.rs";
   const original = await readFile(resolve(root, prefix), "utf8");
-  const line = padding + "pub mod views; // complete line";
+  const line = padding + "pub mod views; // complete line " + "x".repeat(280);
   const library = Buffer.from(original.replace("pub mod views;", line));
   await page.route(
     /\/snap\/rust-basic\/(?:files|relations)\.jsonl$/,
@@ -680,6 +680,9 @@ test("shortcut search, file tree and reference sequence share the selected locat
     return token.left >= viewport.left && token.right <= viewport.right;
   });
   expect(visible).toBe(true);
+  await expect(results.locator(".site-preview-frame").first()).toHaveClass(
+    /clips-start.*clips-end/,
+  );
   const source = page.locator("section.source");
   const revision = await source.getAttribute("data-source-revision");
   if (!revision) throw new Error("Verified source has no attachment revision");
@@ -826,8 +829,8 @@ test("file definitions page in source order without pushing down entity details"
   const file = (await readFile(resolve(root, "files.jsonl"), "utf8"))
     .trim()
     .split("\n")[1];
-  const definitions = Array.from({ length: 61 }, (_, index) => {
-    const name = "sample" + String(60 - index).padStart(2, "0");
+  const definitions = Array.from({ length: 111 }, (_, index) => {
+    const name = "sample" + String(110 - index).padStart(3, "0");
     return {
       key: "cargo:demo:" + name + "().",
       kind: "rust:function",
@@ -866,9 +869,18 @@ test("file definitions page in source order without pushing down entity details"
     .click();
   const list = page.getByRole("region", { name: "Definitions in file" });
   await expect(list.getByRole("listitem")).toHaveCount(50);
-  await expect(list.getByRole("button").first()).toHaveText("sample60");
+  await expect(list.getByRole("button").first()).toHaveText("sample110");
+  await page.getByRole("button", { name: "More results" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(50);
   await page.getByRole("button", { name: "More results" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(11);
+  await page.reload();
+  await expect(list.getByRole("listitem")).toHaveCount(11);
+  await page.getByRole("button", { name: "Previous results" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(50);
+  await expect(
+    list.getByRole("button", { name: "sample110", exact: true }),
+  ).toHaveCount(0);
   await list.getByRole("button").last().click();
   await expect(
     page.getByRole("button", { name: "Definition name" }),

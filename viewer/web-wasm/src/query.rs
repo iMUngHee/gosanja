@@ -1,4 +1,6 @@
-use crate::dto::{Location, LocationKind, PackageId, Problem, Request, Route, Row, View, word};
+use crate::dto::{
+    Location, LocationKind, PackageId, Problem, RelationshipLabel, Request, Route, Row, View, word,
+};
 use gosanja_schema::{
     position::Range,
     snapshot::{EntityRow, GapRow, Package},
@@ -67,6 +69,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
         route => listings(model, route, &visibility, page),
     };
     let mut result = result.map_err(|error| Problem::new("query", error.to_string()))?;
+    result.previous = (request.offset > 0).then_some(request.offset.saturating_sub(PAGE_SIZE));
     if matches!(
         request.route,
         Route::Sites { .. } | Route::RelatedSites { .. }
@@ -684,14 +687,19 @@ fn located(label: impl Into<String>, file: &str, range: Range, kind: LocationKin
 }
 
 fn relation_row(model: &SnapshotModel, relation: Relationship<'_>) -> Row {
-    let (source, path) = crate::relation_view::display(model, relation.from);
-    let (target, _) = crate::relation_view::display(model, relation.to);
+    let (source, source_file) = crate::relation_view::display(model, relation.from);
+    let (target, target_file) = crate::relation_view::display(model, relation.to);
     let mut row = Row::link(
         format!("{source} → {target}"),
         Route::Sites { id: relation.id.0 },
     )
-    .with_badge(word(relation.kind))
-    .with_detail(path);
+    .with_badge(word(relation.kind));
+    row.relationship = Some(RelationshipLabel {
+        source,
+        target,
+        source_file,
+        target_file,
+    });
     row.provenance.push(relation.provenance.into());
     row
 }
@@ -753,6 +761,9 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
         names.into_iter().collect::<Vec<_>>().join(", ")
     };
     let mut row = Row::new(label).with_badge(kind).with_provenance(&gap.src);
+    if gap.gap == gosanja_schema::snapshot::GapKind::UnattributedReferences {
+        row.gap_count = gap.count.map(|count| count.to_string());
+    }
     let definition = entities
         .iter()
         .filter_map(|entity| entity.def.as_ref())
@@ -790,23 +801,35 @@ mod tests {
     use super::*;
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
-    fn fixture(name: &str) -> SnapshotModel {
+    fn fixture(name: &str, extra_gaps: &[GapRow]) -> SnapshotModel {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(name)
             .join("expected");
         let read = |name| std::fs::read(fixture.join(name)).unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&read("manifest.json")).unwrap();
+        let recorded = manifest["counts"]["gaps"].as_u64().unwrap();
+        manifest["counts"]["gaps"] = serde_json::json!(recorded + extra_gaps.len() as u64);
         let mut builder =
-            SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+            SnapshotBuilder::begin(&serde_json::to_vec(&manifest).unwrap(), Limits::default())
+                .unwrap();
         for table in Table::ALL {
-            builder.read_table(table, &read(table.file_name())).unwrap();
+            let mut bytes = read(table.file_name());
+            if table == Table::Gaps {
+                for gap in extra_gaps {
+                    serde_json::to_writer(&mut bytes, gap).unwrap();
+                    bytes.push(b'\n');
+                }
+            }
+            builder.read_table(table, &bytes).unwrap();
         }
         builder.finish().unwrap()
     }
 
     #[test]
     fn unlocated_collision_links_to_a_file_without_claiming_a_gap_position() {
-        let model = fixture("ts-flow");
+        let model = fixture("ts-flow", &[]);
         let mut gap = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
         gap.keys = Some(vec!["npm:ts-flow:src/`shapes.ts`/Shape#~1".into()]);
         let row = gap_row(&model, &gap);
@@ -819,7 +842,7 @@ mod tests {
 
     #[test]
     fn visible_directory_counts_agree_with_files_and_gaps_queries() {
-        let model = fixture("go-flow");
+        let model = fixture("go-flow", &[]);
         let query = |route, hide_tests| {
             view(
                 &model,
@@ -872,6 +895,88 @@ mod tests {
         assert_eq!(
             count(&visible, "Recorded definitions") + count(&visible, "Hidden definitions"),
             count(&all, "Recorded definitions")
+        );
+    }
+
+    #[test]
+    fn collision_gaps_hidden_in_test_files_agree_across_views() {
+        let gap = |other: &str| {
+            let mut row = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
+            row.keys = Some(
+                [
+                    "npm:ts-flow:src/`imports.test.ts`/loadShapes.",
+                    "npm:ts-flow:src/`shapes.ts`/Shape#",
+                    other,
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            );
+            row
+        };
+        let test_only = gap("npm:ts-flow:src/`imports.test.ts`/samples.");
+        let mixed = gap("npm:ts-flow:src/`shapes.ts`/Shape#~1");
+        let control = fixture("ts-flow", &[]);
+        let model = fixture("ts-flow", &[test_only, mixed]);
+        let query = |model: &SnapshotModel, route| {
+            view(
+                model,
+                &Request {
+                    route,
+                    offset: 0,
+                    target: None,
+                    hide_tests: true,
+                },
+            )
+            .unwrap()
+        };
+        let gaps = Route::Gaps {
+            file: None,
+            entity: None,
+        };
+        let baseline = query(&control, gaps.clone());
+        let listing = query(&model, gaps);
+        assert_eq!(listing.total, baseline.total.map(|count| count + 1));
+        assert_eq!(listing.excluded, baseline.excluded.map(|count| count + 1));
+        for route in [
+            Route::Overview,
+            Route::Files {
+                directory: String::new(),
+            },
+        ] {
+            let summary = query(&model, route);
+            let count = |label| {
+                summary
+                    .facts
+                    .iter()
+                    .find(|fact| fact.label == label)
+                    .unwrap()
+                    .value
+                    .parse::<usize>()
+                    .ok()
+            };
+            assert_eq!(count("Recorded gaps"), listing.total);
+            assert_eq!(count("Hidden gaps"), listing.excluded);
+        }
+    }
+
+    #[test]
+    fn directory_target_label_comes_from_the_snapshot() {
+        let model = fixture("go-flow", &[]);
+        let directory = view(
+            &model,
+            &Request {
+                route: Route::Files {
+                    directory: "meter".into(),
+                },
+                offset: 0,
+                target: Some("gomod:example.com/goflow:example.com/goflow/meter:package".into()),
+                hide_tests: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            directory.target_label.as_deref(),
+            Some("example.com/goflow/meter")
         );
     }
 }

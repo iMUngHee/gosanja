@@ -585,6 +585,32 @@ progress {
   overflow-wrap: normal;
   word-break: normal;
 }
+.site-preview-frame {
+  --preview-edge: var(--paper);
+  position: relative;
+  min-inline-size: 0;
+}
+.rows > li[aria-current="location"] .site-preview-frame {
+  --preview-edge: var(--pale);
+}
+.site-preview-frame::before,
+.site-preview-frame::after {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 12px;
+  z-index: 1;
+  pointer-events: none;
+}
+.site-preview-frame.clips-start::before {
+  content: "";
+  left: 0;
+  background: linear-gradient(to right, var(--preview-edge), transparent);
+}
+.site-preview-frame.clips-end::after {
+  content: "";
+  right: 0;
+  background: linear-gradient(to left, var(--preview-edge), transparent);
+}
 .site-preview {
   display: block;
   max-inline-size: 100%;
@@ -599,6 +625,25 @@ progress {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.relationship-label,
+.relationship-files {
+  display: flex;
+  min-inline-size: 0;
+  gap: 4px;
+  align-items: baseline;
+}
+.relationship-label > .identifier {
+  min-inline-size: 0;
+}
+.relationship-target {
+  flex: none;
+  max-inline-size: calc(100% - 2rem);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.relationship-files {
+  flex-wrap: wrap;
+}
 .site-preview mark {
   color: inherit;
   background: var(--pale);
@@ -611,6 +656,9 @@ progress {
 .file-definitions [aria-current] {
   border-inline-start: 2px solid var(--indigo);
   padding-inline-start: 5px;
+}
+.file-definitions li:has([aria-current]) {
+  background: var(--pale);
 }
 .file-summary {
   padding: 8px 10px;
@@ -896,8 +944,17 @@ mark.point {
   border-bottom: 1px solid var(--line);
 }
 .file-tree .text-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
   padding: 4px;
+}
+.file-tree .text-button > svg {
+  flex: none;
+}
+.file-tree .text-button .identifier {
+  min-inline-size: 0;
 }
 .file-tree [aria-current="location"] {
   background: var(--pale);
@@ -908,6 +965,9 @@ mark.point {
 }
 .detail-title {
   font-size: clamp(16px, 2vw, 22px);
+}
+.detail-title .source-path {
+  display: block;
 }
 .detail-panel h3 {
   font-size: 15px;

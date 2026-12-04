@@ -166,6 +166,8 @@ pub struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded: Option<usize>,
@@ -184,6 +186,7 @@ impl View {
             breadcrumb: Vec::new(),
             coverage: None,
             next: None,
+            previous: None,
             total: None,
             excluded: None,
             target_label: None,
@@ -199,6 +202,14 @@ impl View {
 }
 
 #[derive(Clone, Debug, Serialize, Tsify)]
+pub struct RelationshipLabel {
+    pub source: String,
+    pub target: String,
+    pub source_file: String,
+    pub target_file: String,
+}
+
+#[derive(Clone, Debug, Serialize, Tsify)]
 pub struct Row {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +219,10 @@ pub struct Row {
     pub offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_count: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relationship: Option<RelationshipLabel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,6 +243,8 @@ impl Row {
             provenance: Vec::new(),
             offset: None,
             count: None,
+            gap_count: None,
+            relationship: None,
             detail: None,
             container: None,
             route: None,

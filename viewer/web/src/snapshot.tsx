@@ -646,7 +646,9 @@ export function Snapshot({
 
   function detailsPage(forward: boolean) {
     if (forward && view?.next === undefined) return;
-    const offset = forward ? view!.next! : (screen.previous.at(-1) ?? 0);
+    const offset = forward
+      ? view!.next!
+      : (screen.previous.at(-1) ?? view?.previous ?? 0);
     const previous = forward
       ? [...screen.previous, screen.offset]
       : screen.previous.slice(0, -1);
@@ -903,6 +905,7 @@ export function Snapshot({
                         id={"tree-" + index}
                         class="text-button"
                         title={row.label}
+                        aria-label={row.label.split("/").at(-1) ?? row.label}
                         aria-current={
                           row.route?.kind === "file" &&
                           selectedFile === row.route.path
@@ -913,10 +916,10 @@ export function Snapshot({
                       >
                         <AtlasIcon
                           name={row.route?.kind === "files" ? "folder" : "file"}
-                        />{" "}
-                        <PathLabel
-                          path={row.label.split("/").at(-1) ?? row.label}
                         />
+                        <span class="identifier">
+                          {row.label.split("/").at(-1) ?? row.label}
+                        </span>
                       </button>
                     </li>
                   ))}

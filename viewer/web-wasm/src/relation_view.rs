@@ -5,7 +5,7 @@ use gosanja_viewer_model::{
     TestVisibility,
 };
 
-use crate::dto::{Location, Route, Row, View, word};
+use crate::dto::{Location, RelationshipLabel, Route, Row, View, word};
 use crate::query::site_row;
 
 type Sites = BTreeMap<(Option<Location>, String), (Row, bool)>;
@@ -123,10 +123,18 @@ pub(crate) fn related(
         } else {
             (&selected_path, &path)
         };
-        group.detail = Some(format!(
-            "{from_path} → {to_path} · {count} {}",
-            if count == 1 { "site" } else { "sites" }
-        ));
+        let (source, target) = if incoming {
+            (&name, &selected)
+        } else {
+            (&selected, &name)
+        };
+        group.relationship = Some(RelationshipLabel {
+            source: source.clone(),
+            target: target.clone(),
+            source_file: from_path.clone(),
+            target_file: to_path.clone(),
+        });
+        group.count = Some(count);
         if count > 0 {
             group.route = Some(route.clone());
         }

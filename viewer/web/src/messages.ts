@@ -190,6 +190,10 @@ export const messages = {
   sourceMarker: (kind: string, count: number) =>
     counted(count, kind, kind + "s"),
   sitePreview: "Verified source line",
+  siteCount: (count: number) => counted(count, "site", "sites"),
+  referenceCount: (count: string) =>
+    numbers.format(BigInt(count)) +
+    (count === "1" ? " reference" : " references"),
   snapshotRequired: "Open a snapshot first.",
   requestFailed: "The viewer could not finish this request.",
   oneBundle: "Choose one snapshot folder or its files.",
