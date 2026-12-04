@@ -9,6 +9,7 @@ export type MapGeometry = {
   edge_labels: readonly string[];
   branches?: ReadonlyMap<number, { trunk: number; atTarget: boolean }>;
   hidden_edges?: ReadonlySet<number>;
+  muted_edges?: ReadonlySet<number>;
 };
 
 export type Camera = { x: number; y: number; zoom: number };
@@ -24,6 +25,8 @@ export type MapColors = {
 };
 
 type Size = { width: number; height: number };
+// Preserve at least 3:1 against the canvas when de-emphasizing a direction.
+const mutedRouteOpacity = 0.72;
 export type Bounds = {
   left: number;
   top: number;
@@ -308,12 +311,19 @@ function paintEdges(
   colors: MapColors,
   focusedEdge?: number,
 ) {
-  const { edges, points } = geometry;
+  const { edges, points, muted_edges } = geometry;
   const obstacles: Bounds[] = [];
   const span = 8 / zoom;
   const trunks = new Map<
     number,
-    { x: number; y: number; spine: number; top: number; bottom: number }
+    {
+      x: number;
+      y: number;
+      spine: number;
+      top: number;
+      bottom: number;
+      muted: boolean;
+    }
   >();
   for (let i = 0; i < edges.length; i += 5) {
     const id = edges[i];
@@ -325,10 +335,12 @@ function paintEdges(
     const [x, y] = [points[port], points[port + 1]];
     const spine = points[port + step];
     const fork = points[port + 2 * step + 1];
+    const muted = muted_edges?.has(id) ?? false;
     const trunk = trunks.get(branch.trunk);
     if (trunk) {
       trunk.top = Math.min(trunk.top, fork);
       trunk.bottom = Math.max(trunk.bottom, fork);
+      trunk.muted &&= muted;
     } else {
       trunks.set(branch.trunk, {
         x,
@@ -336,12 +348,14 @@ function paintEdges(
         spine,
         top: Math.min(y, fork),
         bottom: Math.max(y, fork),
+        muted,
       });
     }
   }
   const clearance = 0.75 / zoom;
-  for (const { x, y, spine, top, bottom } of trunks.values()) {
-    context.globalAlpha = focusedEdge === undefined ? 1 : 0.22;
+  for (const { x, y, spine, top, bottom, muted } of trunks.values()) {
+    context.globalAlpha =
+      muted || focusedEdge !== undefined ? mutedRouteOpacity : 1;
     context.strokeStyle = colors.edge;
     context.lineWidth = 2 * clearance;
     context.beginPath();
@@ -375,7 +389,9 @@ function paintEdges(
     const branch = geometry.branches?.get(id);
     const drawStart = !active && branch?.atTarget === false ? start + 4 : start;
     const drawEnd = !active && branch?.atTarget ? end - 4 : end;
-    context.globalAlpha = active || focusedEdge === undefined ? 1 : 0.22;
+    const muted =
+      !active && (focusedEdge !== undefined || muted_edges?.has(id));
+    context.globalAlpha = muted ? mutedRouteOpacity : 1;
     context.lineWidth = (active ? 3 : 1.25) / zoom;
     context.strokeStyle = active ? colors.active : colors.edge;
     context.beginPath();

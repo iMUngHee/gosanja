@@ -25,8 +25,10 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   const fills: unknown[][] = [];
   const transforms: unknown[][] = [];
   const vertices: unknown[][] = [];
+  const routeOpacity: number[] = [];
   const captions: [string, number, number, number | undefined][] = [];
   const noop = () => {};
+  const routeColor = "#7aa2f7";
   const context: Parameters<typeof paintMap>[0] = {
     setTransform: (...args: unknown[]) => {
       transforms.push(args);
@@ -45,7 +47,9 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     },
     beginPath: noop,
     fill: noop,
-    stroke: noop,
+    stroke() {
+      if (this.strokeStyle === routeColor) routeOpacity.push(this.globalAlpha);
+    },
     strokeText: noop,
     fillText: (label, x, y, maxWidth) => {
       captions.push([label, x, y, maxWidth]);
@@ -73,7 +77,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     card: "gray",
     border: "white",
     text: "white",
-    edge: "blue",
+    edge: routeColor,
     active: "yellow",
     mono: "monospace",
   };
@@ -110,6 +114,18 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     assert(count);
     assert(count[2] < 82);
   }
+  routeOpacity.length = 0;
+  paintMap(
+    context,
+    size,
+    size,
+    { ...geometry, muted_edges: new Set([3]) },
+    { x: 4, y: 8, zoom: 0.75 },
+    colors,
+  );
+  assert.ok(routeOpacity.length > 0);
+  // At 60% opacity Tokyo Night's route exceeds 3:1 on its canvas.
+  assert.ok(routeOpacity.every((opacity) => opacity >= 0.6 && opacity < 1));
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);
   captions.length = 0;
