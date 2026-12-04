@@ -264,6 +264,8 @@ impl Layers {
             .map(|width| (width * 4.0).ceil() as i64)
             .collect();
         let links: Vec<_> = links.into_iter().collect();
+        // If the solver exhausts its budget, its last coordinates still satisfy
+        // the separation constraints and can be used without an optimality certificate.
         let (positions, _) = column_network::solve(&quantized, &rows, &links, 56, 40);
         let mut positions: Vec<_> = positions
             .into_iter()

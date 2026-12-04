@@ -173,6 +173,96 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
   expect(samples[0][1]).toBeGreaterThan(samples[1][1]);
 });
 
+test("English map controls fit on one row in a nested Structure scope", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await routeScope(
+    page,
+    "wide-toolbar",
+    ["packages/core/a.rs", "packages/core/long-module-option.rs"],
+    [[0, 1]],
+  );
+  await openMap(page, "/snap/wide-toolbar/");
+  await drill(page, "packages");
+  await drill(page, "packages/core");
+  const tools = page.locator(".structure-map-tools");
+  await expect(
+    tools.getByRole("combobox", { name: "Select card" }),
+  ).toBeVisible();
+  await expect(
+    tools.getByRole("slider", { name: "Minimum references" }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await tools.boundingBox())?.height)
+    .toBeLessThan(50);
+});
+
+test("visible cards keep their Korean file counts at 740 and 390 pixels", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const { fillRect, fillText, roundRect } = prototype;
+    prototype.fillRect = function (x, y, width, height) {
+      const canvas = this.canvas;
+      if (
+        canvas.matches(".structure-canvas") &&
+        width === canvas.width &&
+        height === canvas.height
+      ) {
+        canvas.dataset.testCards = "0";
+        canvas.dataset.testKoreanCounts = "0";
+      }
+      return fillRect.call(this, x, y, width, height);
+    };
+    prototype.roundRect = function (x, y, w, h, radii) {
+      const canvas = this.canvas;
+      if (canvas.matches(".structure-canvas"))
+        canvas.dataset.testCards = String(Number(canvas.dataset.testCards) + 1);
+      return roundRect.call(this, x, y, w, h, radii);
+    };
+    prototype.fillText = function (text, x, y, maxWidth) {
+      const canvas = this.canvas;
+      if (canvas.matches(".structure-canvas") && text === "파일 1개")
+        canvas.dataset.testKoreanCounts = String(
+          Number(canvas.dataset.testKoreanCounts) + 1,
+        );
+      return fillText.call(this, text, x, y, maxWidth);
+    };
+  });
+  await routeScope(
+    page,
+    "korean-card-counts",
+    Array.from(
+      { length: 14 },
+      (_, index) => String.fromCharCode(97 + index) + "/entry.rs",
+    ),
+    Array.from({ length: 13 }, (_, index) => [index, index + 1]),
+  );
+  await openMap(page, "/snap/korean-card-counts/");
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  const canvas = page.locator(".structure-canvas");
+  for (const [width, height] of [
+    [740, 480],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("button", { name: "지도 맞춤", exact: true }).click();
+    await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+    await expect
+      .poll(() =>
+        canvas.evaluate(
+          ({ dataset }) =>
+            Number(dataset.testCards) > 1 &&
+            dataset.testKoreanCounts === dataset.testCards,
+        ),
+      )
+      .toBe(true);
+    await expect(page.getByText(/카드.*파일 수 생략/)).toHaveCount(0);
+  }
+});
+
 test("the file tree keeps the map in place on desktop and compact screens", async ({
   page,
 }) => {
@@ -807,10 +897,6 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
   await expect(page.getByRole("tooltip")).toHaveText(/\d[\d,]* references?/);
   await expect(canvas).toHaveAttribute("data-test-shared-point", /.+/);
   const shared = await point("shared");
-  await page.mouse.move(shared.x, shared.y);
-  const hoverDirections = page.getByRole("tooltip").getByRole("listitem");
-  await expect.poll(() => hoverDirections.count()).toBeGreaterThan(1);
-  await expect(hoverDirections.first()).toHaveText(/→.+\d[\d,]* references?/);
   await page.mouse.click(shared.x, shared.y);
   const directions = page.getByRole("region", {
     name: "Directions on this shared line",
@@ -1318,13 +1404,20 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
 }) => {
   await page.addInitScript(() => {
     const prototype = CanvasRenderingContext2D.prototype;
-    const { beginPath, fillRect, lineTo, stroke } = prototype;
+    const { beginPath, fillRect, moveTo, lineTo, stroke } = prototype;
+    const begin = new WeakMap<CanvasRenderingContext2D, [number, number]>();
+    const end = new WeakMap<CanvasRenderingContext2D, [number, number]>();
     const segments = new WeakMap<CanvasRenderingContext2D, number>();
     prototype.beginPath = function () {
       segments.set(this, 0);
       return beginPath.call(this);
     };
+    prototype.moveTo = function (x, y) {
+      begin.set(this, [x, y]);
+      return moveTo.call(this, x, y);
+    };
     prototype.lineTo = function (x, y) {
+      end.set(this, [x, y]);
       segments.set(this, (segments.get(this) ?? 0) + 1);
       return lineTo.call(this, x, y);
     };
@@ -1334,8 +1427,10 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
         canvas.matches(".structure-canvas") &&
         width === canvas.width &&
         height === canvas.height
-      )
+      ) {
         delete canvas.dataset.testSharedOpacity;
+        delete canvas.dataset.testSharedPoint;
+      }
       return fillRect.call(this, x, y, width, height);
     };
     prototype.stroke = function (path?: Path2D) {
@@ -1349,7 +1444,20 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
           getComputedStyle(canvas).getPropertyValue("--map-kind-mixed").trim()
       ) {
         if (width < 2) canvas.dataset.testMixedDirection = "true";
-        else canvas.dataset.testSharedOpacity = String(this.globalAlpha);
+        else {
+          canvas.dataset.testSharedOpacity = String(this.globalAlpha);
+          const a = begin.get(this)!;
+          const b = end.get(this)!;
+          const point = this.getTransform().transformPoint({
+            x: (a[0] + b[0]) / 2,
+            y: (a[1] + b[1]) / 2,
+          });
+          const rect = canvas.getBoundingClientRect();
+          canvas.dataset.testSharedPoint = JSON.stringify({
+            x: (point.x * rect.width) / canvas.width,
+            y: (point.y * rect.height) / canvas.height,
+          });
+        }
       }
       if (path) return stroke.call(this, path);
       return Reflect.apply(stroke, this, []);
@@ -1399,7 +1507,7 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
     ["a/entry.rs", "b/entry.rs", "c/entry.rs", "d/entry.rs"],
     [
       [0, 1],
-      [0, 2],
+      [0, 2, 2],
       [3, 2],
     ],
     ["rust:function", "rust:struct", "rust:constant", "rust:function"],
@@ -1407,6 +1515,15 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
   await openMap(page, "/snap/shared-scope/");
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-test-shared-opacity", "1");
+  const sharedPoint = JSON.parse(
+    (await canvas.getAttribute("data-test-shared-point"))!,
+  );
+  await canvas.hover({ position: sharedPoint });
+  await expect(page.getByRole("tooltip").getByRole("listitem")).toHaveText([
+    "a → b · 1 reference",
+    "a → c · 2 references",
+  ]);
+  await page.mouse.move(0, 0);
   const select = page.getByRole("combobox", { name: "Select card" });
   await select.press("End");
   await expect(select.locator("option:checked")).toHaveText("d");
@@ -1822,10 +1939,6 @@ for (const project of projects) {
         /^[1-9]\d*$/,
       );
       await expect(surface).toHaveAttribute("data-test-ambiguous-labels", "0");
-      const tools = page.locator(".structure-map-tools");
-      await expect
-        .poll(async () => (await tools.boundingBox())?.height)
-        .toBeLessThan(50);
       const legend = page.getByRole("region", { name: /Legend|범례/ });
       const language = page.getByRole("combobox", { name: /Language|언어/ });
       for (const locale of ["ko", "en"]) {
@@ -1838,9 +1951,6 @@ for (const project of projects) {
           await page.setViewportSize({ width, height });
           await expect(legend).toBeVisible();
           await expect.poll(() => textFits(legend)).toEqual([true]);
-          await expect(
-            page.getByText(/카드.*파일 수 생략|card file counts? omitted/),
-          ).toHaveCount(0);
           const controls = page.locator(
             ".map-workspace-actions button, .structure-map-tools > button",
           );

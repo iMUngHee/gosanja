@@ -311,6 +311,33 @@ mod tests {
     }
 
     #[test]
+    fn exhaustion_after_a_pivot_keeps_the_improved_feasible_coordinates() {
+        let widths = [20; 8];
+        let rows = [vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]];
+        let links = [(0, 3), (4, 7)];
+        // Eight cards, two auxiliary vertices and the anchor give eleven
+        // vertices. There are four row, four weighted and ten anchor arcs.
+        let initial_work = 11 + 2 * 18;
+        let one_pivot = 5 * 11 + 18;
+        let (initial, _) = solve_with_budget(&widths, &rows, &links, 10, 8, initial_work);
+        let (partial, optimal) =
+            solve_with_budget(&widths, &rows, &links, 10, 8, initial_work + one_pivot);
+        let (solved, certified) = solve(&widths, &rows, &links, 10, 8);
+        let span = |x: &[i64]| links.iter().map(|&(a, b)| (x[a] - x[b]).abs()).sum::<i64>();
+        assert!(!optimal);
+        assert!(certified);
+        assert!(span(&solved) < span(&partial) && span(&partial) < span(&initial));
+        assert!(
+            rows.iter()
+                .all(|row| partial[row[1]] - partial[row[0]] >= 30)
+        );
+        assert_eq!(
+            (partial, optimal),
+            solve_with_budget(&widths, &rows, &links, 10, 8, initial_work + one_pivot)
+        );
+    }
+
+    #[test]
     fn same_order_and_opposing_arcs_have_a_certified_minimum() {
         let rows = [vec![0, 1], vec![2, 3]];
         let links = [(0, 3), (1, 2)];
