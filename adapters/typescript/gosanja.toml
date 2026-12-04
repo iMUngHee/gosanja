@@ -14,6 +14,11 @@ paths = ["src/base.ts"]
 description = "Runs the indexer and collects base facts and source inventory."
 
 [[module]]
+name = "base-admission"
+paths = ["src/base/"]
+description = "Admits index documents and rejects machine-dependent symbol identities."
+
+[[module]]
 name = "build"
 paths = ["src/build.ts"]
 description = "Describes build targets and produces build facts."
@@ -72,11 +77,15 @@ allowed = [
   { from = "runner", to = "contract-paths" },
   { from = "runner", to = "syntax" },
   { from = "runner", to = "indexer" },
+  { from = "base", to = "base-admission" },
   { from = "base", to = "contract-paths" },
   { from = "base", to = "indexer" },
   { from = "base", to = "project" },
   { from = "base", to = "scip-source" },
   { from = "base", to = "syntax" },
+  { from = "base-admission", to = "contract-paths" },
+  { from = "base-admission", to = "indexer" },
+  { from = "base-admission", to = "scip-source" },
   { from = "build", to = "contract-paths" },
   { from = "build", to = "project" },
   { from = "build", to = "scip-source" },
@@ -90,6 +99,7 @@ allowed = [
   { from = "pin", to = "indexer" },
   { from = "tests", to = "runner", scope = "test" },
   { from = "tests", to = "base", scope = "test" },
+  { from = "tests", to = "base-admission", scope = "test" },
   { from = "tests", to = "build", scope = "test" },
   { from = "tests", to = "project", scope = "test" },
   { from = "tests", to = "indexer", scope = "test" },
