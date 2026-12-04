@@ -14,12 +14,12 @@ change may break compatibility, and an entry here says so when it does.
   The lines must agree across alignments, remain stable under same-size hunk
   shifts, and appear in Git's range trace. This recovers one definition in the
   measured 0.3.0 to 0.4.0 comparison.
-- Structure views expose recorded call, implementation, type, constant and
-  other relationship counts, plus call coverage with its layer evidence. The
-  model and browser bindings can page external targets and report placed
-  directions without a visible reference edge and rows with unknown placement.
-  Reference counts, evidence pages and bookmarked reference selections keep
-  their existing meaning.
+- Structure views break down reference sites into type, constant and other.
+  Calls and implementations count separate recorded rows and can overlap
+  with those references. The model and browser bindings also expose call
+  coverage with its layer evidence, external target pages, directions without
+  a visible reference edge, and rows with unknown placement. Reference counts,
+  evidence pages and bookmarked reference selections keep their existing meaning.
 
 ## 0.5.0
 
