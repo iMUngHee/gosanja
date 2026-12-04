@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import type { MapScene } from "../../bindings/gosanja_map.js";
 import type { CompareEdge, CompareModule } from "../../bindings/gosanja_web.js";
 import {
@@ -20,28 +26,7 @@ type Scene = {
 };
 let loading: Promise<Bindings> | undefined;
 const rowsPerColumn = 9;
-const readableCardHeight = 15;
 type CanvasHit = { card?: number; directions: number[] };
-
-function fitVertical(geometry: MapGeometry, factor: number): MapGeometry {
-  if (factor >= 1) return geometry;
-  const cards = geometry.cards.slice();
-  for (let i = 0; i < cards.length; i += 4) {
-    cards[i + 1]! *= factor;
-    cards[i + 3]! *= factor;
-  }
-  const scaleY = (points: Float64Array) => {
-    const scaled = points.slice();
-    for (let i = 1; i < scaled.length; i += 2) scaled[i]! *= factor;
-    return scaled;
-  };
-  return {
-    ...geometry,
-    cards,
-    points: scaleY(geometry.points),
-    edge_label_positions: scaleY(geometry.edge_label_positions),
-  };
-}
 
 function columnGroups(modules: readonly CompareModule[]) {
   const grouped = new Map<number, Map<string, CompareModule[]>>();
@@ -94,16 +79,7 @@ export function CompareMap({
   const pickedList = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const pointer = useRef<
-    | {
-        x: number;
-        y: number;
-        geometry?: MapGeometry;
-        hidden: ReadonlySet<number>;
-        hit?: CanvasHit;
-      }
-    | undefined
-  >(undefined);
+  const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
   const moduleById = useMemo(
     () => new Map(modules.map((module) => [module.id, module])),
     [modules],
@@ -298,24 +274,7 @@ export function CompareMap({
         )
       : 1;
   const scale = zoom ?? fitted;
-  const vertical = useMemo(() => {
-    if (!scene || !bounds) return 1;
-    let smallest = Infinity;
-    for (let i = 3; i < scene.geometry.cards.length; i += 4)
-      smallest = Math.min(smallest, scene.geometry.cards[i]!);
-    return Math.min(
-      1,
-      Math.max(
-        readableCardHeight / (smallest * fitted),
-        (viewport.height - marginY - marginX) /
-          ((bounds.bottom - bounds.top) * fitted),
-      ),
-    );
-  }, [scene, bounds, fitted, viewport.height]);
-  const geometry = useMemo(
-    () => scene && fitVertical(scene.geometry, vertical),
-    [scene, vertical],
-  );
+  const geometry = scene?.geometry;
   const edgeId = activeEdge
     ? edges.findIndex(
         ({ from, to }) => from === activeEdge.from && to === activeEdge.to,
@@ -330,13 +289,11 @@ export function CompareMap({
   const height = bounds
     ? Math.max(
         Math.floor(viewport.height),
-        Math.ceil(
-          (bounds.bottom - bounds.top) * scale * vertical + marginY + marginX,
-        ),
+        Math.ceil((bounds.bottom - bounds.top) * scale + marginY + marginX),
       )
     : 1;
   const left = bounds ? marginX - bounds.left * scale : 0;
-  const top = bounds ? marginY - bounds.top * scale * vertical : 0;
+  const top = bounds ? marginY - bounds.top * scale : 0;
   const pixels = width * height;
   const drawable = pixels <= 16_000_000;
   const groups = useMemo(() => {
@@ -440,45 +397,63 @@ export function CompareMap({
     hidden,
   ]);
 
-  function itemAt(event: MouseEvent): CanvasHit | undefined {
-    if (!scene || scene.map !== activeMap.current || !canvas.current) return;
-    const rect = canvas.current.getBoundingClientRect();
-    const y = event.clientY - rect.top;
-    scene.map.pick(event.clientX - rect.left, top + (y - top) / vertical);
-    const state = scene.map.state();
-    const item =
-      state.selection === scene.kinds.Card
-        ? { card: state.id, directions: [] }
-        : { directions: [...scene.map.picked_edges()] };
-    state.free();
-    return item;
-  }
+  const itemAt = useCallback(
+    (x: number, y: number): CanvasHit | undefined => {
+      if (!scene || scene.map !== activeMap.current || !canvas.current) return;
+      const rect = canvas.current.getBoundingClientRect();
+      scene.map.pick(x - rect.left, y - rect.top);
+      const state = scene.map.state();
+      const item =
+        state.selection === scene.kinds.Card
+          ? { card: state.id, directions: [] }
+          : { directions: [...scene.map.picked_edges()] };
+      state.free();
+      return item;
+    },
+    [scene],
+  );
 
-  function pointerHit(event: MouseEvent) {
-    if (!scene || scene.map !== activeMap.current) return;
-    const prior = pointer.current;
-    return prior?.geometry === geometry &&
-      prior?.hidden === hidden &&
-      Math.abs(prior.x - event.clientX) <= 1 &&
-      Math.abs(prior.y - event.clientY) <= 1
-      ? prior.hit
-      : itemAt(event);
-  }
+  const updateHover = useCallback(() => {
+    const at = pointer.current;
+    const next =
+      at && document.elementFromPoint(at.x, at.y) === canvas.current
+        ? (itemAt(at.x, at.y)?.directions ?? [])
+        : [];
+    setHovered((prior) =>
+      prior.length === next.length && prior.every((id, i) => id === next[i])
+        ? prior
+        : next,
+    );
+  }, [itemAt]);
+  useEffect(() => {
+    updateHover();
+    document.addEventListener("scroll", updateHover, true);
+    return () => document.removeEventListener("scroll", updateHover, true);
+  }, [updateHover, hidden, left, scale]);
   const hoveredDirections = hovered.flatMap((id) =>
     edges[id] && !hidden.has(id) ? [edges[id]!] : [],
   );
   const pickedDirections = picked.flatMap((id) =>
     edges[id] && !hidden.has(id) ? [edges[id]!] : [],
   );
-  const selectedBranch =
-    edgeId >= 0 ? geometry?.branches?.get(edgeId) : undefined;
-  const shared = selectedBranch
-    ? edges.filter(
-        (_, index) =>
-          !hidden.has(index) &&
-          geometry?.branches?.get(index)?.trunk === selectedBranch.trunk,
-      )
-    : [];
+  function sharedDirections(ids: readonly number[]) {
+    const trunks = new Set(
+      ids
+        .map((id) => geometry?.branches?.get(id)?.trunk)
+        .filter((id) => id !== undefined),
+    );
+    const visible: CompareEdge[] = [];
+    let hiddenCount = 0;
+    for (const [id, branch] of geometry?.branches ?? []) {
+      if (!trunks.has(branch.trunk) || !edges[id]) continue;
+      if (hidden.has(id)) hiddenCount++;
+      else visible.push(edges[id]);
+    }
+    return { visible, hiddenCount };
+  }
+  const shared = sharedDirections([edgeId]);
+  const hiddenPicked = sharedDirections(picked).hiddenCount;
+  const hiddenHovered = sharedDirections(hovered).hiddenCount;
   const incoming =
     activeModule === undefined
       ? []
@@ -487,6 +462,16 @@ export function CompareMap({
     activeModule === undefined
       ? []
       : visibleEdges.filter(({ from }) => from === activeModule);
+  const hiddenIn =
+    activeModule === undefined
+      ? 0
+      : edges.filter(({ to }, id) => to === activeModule && hidden.has(id))
+          .length;
+  const hiddenOut =
+    activeModule === undefined
+      ? 0
+      : edges.filter(({ from }, id) => from === activeModule && hidden.has(id))
+          .length;
   const showCounts = (directions: readonly CompareEdge[]) => {
     let old = 0;
     let after = 0;
@@ -496,6 +481,11 @@ export function CompareMap({
     }
     return number.format(old) + " → " + number.format(after);
   };
+  function showHidden(count: number) {
+    return count
+      ? " · " + labels.hiddenDirections + " " + number.format(count)
+      : "";
+  }
   function directionList(directions: readonly CompareEdge[]) {
     return (
       <ul>
@@ -576,7 +566,7 @@ export function CompareMap({
             <canvas
               ref={canvas}
               onClick={(event) => {
-                const item = pointerHit(event);
+                const item = itemAt(event.clientX, event.clientY);
                 if (item?.card !== undefined) {
                   setPicked([]);
                   onModule(item.card);
@@ -589,21 +579,8 @@ export function CompareMap({
                 } else setPicked(item?.directions ?? []);
               }}
               onPointerMove={(event) => {
-                const item = itemAt(event);
-                pointer.current = {
-                  x: event.clientX,
-                  y: event.clientY,
-                  geometry,
-                  hidden,
-                  hit: item,
-                };
-                const next = item?.directions ?? [];
-                setHovered((prior) =>
-                  prior.length === next.length &&
-                  prior.every((id, i) => id === next[i])
-                    ? prior
-                    : next,
-                );
+                pointer.current = { x: event.clientX, y: event.clientY };
+                updateHover();
               }}
               onPointerLeave={() => {
                 pointer.current = undefined;
@@ -646,6 +623,7 @@ export function CompareMap({
           <strong>
             {labels.sharedDirections} · {number.format(pickedDirections.length)}{" "}
             · {showCounts(pickedDirections)}
+            {showHidden(hiddenPicked)}
           </strong>
           <button
             type="button"
@@ -662,10 +640,10 @@ export function CompareMap({
       {activeModule !== undefined &&
         (
           [
-            ["incoming", labels.incomingDirections, incoming],
-            ["outgoing", labels.outgoingDirections, outgoing],
+            ["incoming", labels.incomingDirections, incoming, hiddenIn],
+            ["outgoing", labels.outgoingDirections, outgoing, hiddenOut],
           ] as const
-        ).map(([position, label, directions]) => (
+        ).map(([position, label, directions, hiddenCount]) => (
           <details
             key={position}
             class="map-workspace-boundary compare-boundary-directions"
@@ -674,32 +652,34 @@ export function CompareMap({
             <summary>
               {label} · {number.format(directions.length)} ·{" "}
               {showCounts(directions)}
+              {showHidden(hiddenCount)}
             </summary>
             {directionList(directions)}
           </details>
         ))}
       <div class="compare-map-status map-workspace-notices">
         {(failed || !drawable) && <p role="status">{labels.mapUnavailable}</p>}
-        {hoveredDirections.length > 0 && (
-          <p class="compare-map-count" role="tooltip">
-            {hoveredDirections.length > 1 && (
-              <>
-                {labels.sharedDirections} ·{" "}
-                {number.format(hoveredDirections.length)} ·{" "}
-              </>
-            )}
-            {showCounts(hoveredDirections)}
-          </p>
-        )}
+        <div class="compare-map-hover">
+          {hoveredDirections.length > 0 && (
+            <p class="compare-map-count" role="tooltip">
+              {(hoveredDirections.length > 1 || hiddenHovered > 0) && (
+                <>{labels.directionCount(hoveredDirections.length)} · </>
+              )}
+              {showCounts(hoveredDirections)}
+              {showHidden(hiddenHovered)}
+            </p>
+          )}
+        </div>
         {activeEdge && (
           <p class="compare-map-count">
             {labels.selectedMapCount} · {showCounts([activeEdge])}
           </p>
         )}
-        {shared.length > 1 && (
+        {shared.visible.length + shared.hiddenCount > 1 && (
           <p class="compare-map-count">
-            {labels.sharedDirections} · {number.format(shared.length)} ·{" "}
-            {showCounts(shared)}
+            {labels.sharedDirections} · {number.format(shared.visible.length)} ·{" "}
+            {showCounts(shared.visible)}
+            {showHidden(shared.hiddenCount)}
           </p>
         )}
         {hidden.size > 0 && (

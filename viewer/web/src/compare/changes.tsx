@@ -214,9 +214,14 @@ export function ChangesPane({
       ? activeRow
       : rows[0] && rowId(rows[0]);
   useEffect(() => {
-    list.current
-      ?.querySelector("[aria-current=true]")
-      ?.scrollIntoView({ block: "nearest" });
+    const viewport = list.current;
+    const selected = viewport?.querySelector("[aria-current=true]");
+    if (!viewport || !selected) return;
+    const bounds = viewport.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    if (row.top < bounds.top) viewport.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom)
+      viewport.scrollTop += row.bottom - bounds.bottom;
   }, [activeRow]);
 
   return (

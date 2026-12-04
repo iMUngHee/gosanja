@@ -63,6 +63,11 @@ export const directionGroups = ["changed", "unconfirmed", "retained"] as const;
 export type DirectionGroup = (typeof directionGroups)[number];
 
 type Coverage = "complete" | "truncated" | "unavailable";
+export type DirectionReferenceStatus = {
+  ambiguous: number;
+  unavailable: number;
+  unrecorded: number;
+};
 export type ChangedPath = {
   old_path: string | null;
   new_path: string | null;
@@ -89,6 +94,7 @@ export type CommitEvidence = {
   referenceSites?: {
     coverage: Coverage;
     records: ReadonlyMap<string, ReferenceRecord>;
+    omitted: number;
   };
 };
 
@@ -100,6 +106,7 @@ export type Evidence =
       kind: "direction";
       groups: Partial<Record<DirectionGroup, readonly ReferenceCommit[]>>;
       referenceCoverage: Coverage;
+      referenceStatus: DirectionReferenceStatus;
     }
   | {
       kind: "fileContext";
@@ -107,8 +114,13 @@ export type Evidence =
       pathsCount: number;
       partial: boolean;
       referenceCoverage?: Coverage;
+      referenceStatus?: DirectionReferenceStatus;
     }
-  | { kind: "noRecord"; referenceCoverage?: Coverage }
+  | {
+      kind: "noRecord";
+      referenceCoverage?: Coverage;
+      referenceStatus?: DirectionReferenceStatus;
+    }
   | { kind: "noAttachment" | "pending" | "failed" | "competitor" };
 
 export function leadingReferenceCommit(commits: readonly ReferenceCommit[]) {
@@ -486,7 +498,7 @@ function decodeReferenceSites(
     (coverage === "unavailable" && (records.size !== 0 || unchanged !== 0))
   )
     return invalid();
-  return { coverage, records };
+  return { coverage, records, omitted };
 }
 
 function changedPath(value: unknown): ChangedPath {

@@ -273,6 +273,98 @@ test.describe("Compare at DPR 2", () => {
   });
 });
 
+test("map hover and click follow the canvas after scrolling under the pointer", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const context = CanvasRenderingContext2D.prototype;
+    const { moveTo, lineTo } = context;
+    const previous = new WeakMap<CanvasRenderingContext2D, [number, number]>();
+    context.moveTo = function (x, y) {
+      previous.set(this, [x, y]);
+      moveTo.call(this, x, y);
+    };
+    context.lineTo = function (x, y) {
+      const from = previous.get(this);
+      if (
+        from &&
+        this.canvas.closest(".compare-map-sheet") &&
+        from[1] === y &&
+        Math.abs(x - from[0]) > 20
+      ) {
+        const point = this.getTransform().transformPoint({
+          x: (x + from[0]) / 2,
+          y,
+        });
+        this.canvas.dataset.directionPoint = JSON.stringify([point.x, point.y]);
+      }
+      previous.set(this, [x, y]);
+      lineTo.call(this, x, y);
+    };
+  });
+  await page.setViewportSize({ width: 740, height: 480 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByRole("button", { name: "Compare releases", exact: true })
+    .click();
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  const host = page.locator(".compare-map-scroll");
+  const canvas = host.locator("canvas");
+  await expect(canvas).toBeVisible();
+  await host.evaluate((element) => {
+    element.style.maxHeight = "100px";
+    // Give the two-card fixture enough room to scroll before the click.
+    const space = document.createElement("div");
+    space.style.height = "100px";
+    element.append(space);
+  });
+  await host.scrollIntoViewIfNeeded();
+  for (let i = 0; i < 5; i++) {
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  }
+  await expect(canvas).toHaveAttribute("data-direction-point", /\[/);
+  await host.scrollIntoViewIfNeeded();
+  const scrollTop = await host.evaluate((element) => {
+    const canvas = element.querySelector("canvas")!;
+    const [x, y] = JSON.parse(canvas.dataset.directionPoint!);
+    element.scrollTop = Math.max(0, y - 30);
+    element.scrollLeft = Math.max(0, x - 90);
+    return element.scrollTop;
+  });
+  expect(scrollTop).toBeGreaterThan(20);
+  let point = { x: 0, y: 0 };
+  const tooltip = page.getByRole("tooltip");
+  await expect
+    .poll(async () => {
+      point = await canvas.evaluate((element) => {
+        const [x, y] = JSON.parse(element.dataset.directionPoint!);
+        const rect = element.getBoundingClientRect();
+        return { x: Math.round(rect.left + x), y: Math.round(rect.top + y) };
+      });
+      await page.mouse.move(point.x, point.y);
+      return tooltip.isVisible();
+    })
+    .toBe(true);
+  const canvasUnderPointer = await host.evaluate((element, { x, y }) => {
+    element.scrollTop = 0;
+    const canvas = element.querySelector("canvas")!;
+    canvas.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+    return document.elementFromPoint(x, y) === canvas;
+  }, point);
+  expect(canvasUnderPointer).toBe(true);
+  await expect(tooltip).toBeHidden();
+  await expect(page).not.toHaveURL(/compareSelection=/);
+});
+
 test("direction rows and details share exact site evidence and preserve selection on Back", async ({
   page,
 }) => {
@@ -405,6 +497,12 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(row).toContainText("References with unconfirmed counterparts");
   await expect(row).toContainText("1 attributed site · 1 commit");
   await expect(row).toContainText("Partial reference-site coverage");
+  const attachmentDetails = page.locator(".compare-attachment-details");
+  await attachmentDetails.locator(":scope > summary").click();
+  await expect(
+    attachmentDetails.getByText("Omitted sites in attachment · 1"),
+  ).toBeVisible();
+  await attachmentDetails.locator(":scope > summary").click();
   await expect(detail).toContainText("Partial reference-site coverage");
   await expect(detail.locator(".compare-commit-list summary")).toContainText(
     "Exact reference subject",
@@ -425,6 +523,9 @@ test("direction rows and details share exact site evidence and preserve selectio
   }
   await reference.click();
   await expect(page.locator(".compare-source-pane")).toBeVisible();
+  const map = await page.locator(".compare-map-scroll").boundingBox();
+  const reader = await page.locator(".compare-source-pane").boundingBox();
+  expect(reader!.y).toBeGreaterThanOrEqual(map!.y + map!.height);
   await expect(page).toHaveURL(/comparePane=both/);
   const bookmark = page.url();
   const fresh = await page.context().newPage();
@@ -443,6 +544,21 @@ test("direction rows and details share exact site evidence and preserve selectio
     await expect(fresh.locator(".compare-source-head").nth(1)).toContainText(
       "Reference line",
     );
+    const missing = new URL(bookmark);
+    const selection = JSON.parse(missing.searchParams.get("compareSelection")!);
+    selection.reference.path = "src/bin/missing.rs";
+    missing.searchParams.set("compareSelection", JSON.stringify(selection));
+    await fresh.goto(missing.href);
+    await chooseBundles(fresh);
+    await fresh
+      .getByRole("button", { name: "Open comparison", exact: true })
+      .click();
+    await expect(
+      fresh.getByText("The saved change or reference could not be found."),
+    ).toBeVisible();
+    await expect(
+      fresh.locator(".compare-change-list button[aria-current=true]"),
+    ).toContainText("src/bin → src");
   } finally {
     await fresh.close();
   }
@@ -450,6 +566,94 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(/comparePane=changes/);
+});
+
+test("direction rows keep commit-specific counts and complete subjects readable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...options) {
+      if (message.kind !== "compareEvidence" || !message.directions?.length) {
+        Reflect.apply(post, this, [message, ...options]);
+        return;
+      }
+      const evidence = {
+        kind: "direction",
+        groups: {
+          changed: [
+            {
+              oid: "3".repeat(40),
+              subject:
+                "Keep the whole reference attribution subject visible when the direction panel narrows",
+              sites: 21,
+            },
+            { oid: "4".repeat(40), subject: "Follow-up", sites: 5 },
+            { oid: "5".repeat(40), subject: "Another edit", sites: 4 },
+          ],
+        },
+        referenceCoverage: "truncated",
+        referenceStatus: { ambiguous: 33, unavailable: 2, unrecorded: 17 },
+      };
+      queueMicrotask(() =>
+        this.dispatchEvent(
+          new MessageEvent("message", {
+            data: {
+              id: message.id,
+              kind: "compareEvidenceResult",
+              definitions: [],
+              directions: message.directions.map(() => evidence),
+              sites: [],
+            },
+          }),
+        ),
+      );
+    };
+  });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByRole("button", { name: "Compare releases", exact: true })
+    .click();
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  await attachEvidence(page, {
+    format: "gosanja-commit-evidence",
+    version: "1.0",
+    object_format: "sha1",
+    git_version: "2.56.0",
+    history: "first-parent-interval",
+    revisions: { old: "1".repeat(40), new: "2".repeat(40) },
+    bundles: await comparisonDigests(),
+    entries: [],
+    interval_commits: { coverage: "complete", reasons: [], items: [] },
+  });
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Module dependencies/ }).click();
+  const row = page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "src/bin → src" });
+  await expect(row).toContainText("30 attributed sites · 3 commits");
+  const headline = row.locator(".compare-leading-proof");
+  await expect(headline).toContainText("21 attributed sites");
+  await expect(headline).toContainText("+2 commits");
+  await expect(row).toContainText("Ambiguous sites · 33");
+  await expect(row).toContainText("Unavailable sites · 2");
+  await expect(row).toContainText(
+    "Unrecorded sites · 17 (unchanged or omitted)",
+  );
+  const subject = headline.getByText(
+    /^Keep the whole reference attribution subject/,
+  );
+  await subject.scrollIntoViewIfNeeded();
+  await expect(subject).toBeInViewport();
+  await expect(headline).toHaveCSS("flex-wrap", "wrap");
+  await expect(subject).toHaveCSS("white-space", "normal");
+  expect(
+    await headline.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
 });
 
 test("definition evidence shows distinct attachment, request, record and competitor states", async ({
@@ -496,15 +700,17 @@ test("definition evidence shows distinct attachment, request, record and competi
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: /^Rename candidates/ }).click();
   await page.getByRole("searchbox").fill("old_name");
-  await page
+  const candidate = page
     .locator(".compare-change-list button")
-    .filter({ hasText: "0.798" })
-    .click();
+    .filter({ hasText: "0.798" });
+  await candidate.click();
+  const rowProof = candidate.locator(".compare-proof");
   const detail = page.locator(".compare-row-detail");
   const old = detail.locator(".compare-proof-sides > div").nth(0);
   const after = detail.locator(".compare-proof-sides > div").nth(1);
   await expect(old).toContainText("No attachment");
   await expect(after).toContainText("No attachment");
+  await expect(rowProof).toHaveAttribute("data-kind", "noAttachment");
   const evidence = {
     format: "gosanja-commit-evidence",
     version: "1.0",
@@ -531,6 +737,7 @@ test("definition evidence shows distinct attachment, request, record and competi
   await attachEvidence(page, evidence);
   await expect(old).toContainText("Reading evidence…");
   await expect(after).toContainText("Reading evidence…");
+  await expect(rowProof).toHaveAttribute("data-kind", "pending");
   await page.evaluate(() => {
     delete document.documentElement.dataset.compareEvidenceTest;
     window.dispatchEvent(new Event("resume-evidence"));
@@ -544,11 +751,24 @@ test("definition evidence shows distinct attachment, request, record and competi
   await attachEvidence(page, evidence);
   await expect(old).toContainText("Could not read evidence.");
   await expect(after).toContainText("Could not read evidence.");
+  await expect(rowProof).toHaveAttribute("data-kind", "failed");
   await detail.getByText(/^Competing candidates/).click();
   await detail
     .getByRole("button", { name: /old_name → added · Rank 2/ })
     .click();
   await expect(after).toContainText("Competing candidate selected");
+  await page.getByRole("button", { name: /^Internal changes/ }).click();
+  await page
+    .getByRole("searchbox", { name: "Find changes in this group" })
+    .fill("old_name");
+  const removed = page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "old_name" })
+    .filter({ hasText: "Removed" });
+  await removed.click();
+  await expect(
+    after.getByText("No matching record", { exact: true }),
+  ).toBeVisible();
 });
 
 test("the snapshot navigation opens Compare and browser Back restores the snapshot", async ({

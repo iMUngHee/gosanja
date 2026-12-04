@@ -7,6 +7,16 @@ include = ["src/", "vite.config.ts", "bindings/gosanja_web.d.ts", "bindings/gosa
 name = "web-ui"
 paths = [
   "src/app.tsx",
+  "src/compare/address.ts",
+  "src/compare/changes.tsx",
+  "src/compare/entry.tsx",
+  "src/compare/evidence.tsx",
+  "src/compare/map.tsx",
+  "src/compare/messages.ts",
+  "src/compare/open.tsx",
+  "src/compare/screen.tsx",
+  "src/compare/source.tsx",
+  "src/compare/treemap.tsx",
   "src/dashboard.tsx",
   "src/details.tsx",
   "src/icons.tsx",
@@ -26,6 +36,10 @@ description = "Renders viewer screens and handles interaction and map painting."
 name = "web-shared"
 paths = [
   "src/address.ts",
+  "src/compare/catalog.ts",
+  "src/compare/commit-evidence.ts",
+  "src/compare/input.ts",
+  "src/compare/source-alignment.ts",
   "src/display-text.ts",
   "src/input.ts",
   "src/locale.ts",
@@ -38,7 +52,7 @@ description = "Provides address, input, localisation and source text handling."
 
 [[module]]
 name = "web-worker"
-paths = ["src/worker.ts", "src/browser-worker.ts"]
+paths = ["src/worker.ts", "src/browser-worker.ts", "src/compare/worker.ts", "src/compare/request.ts"]
 description = "Loads snapshots and carries messages to and from the browser worker."
 
 [[module]]

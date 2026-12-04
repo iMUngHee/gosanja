@@ -77,6 +77,7 @@ type EvidenceSummary = Pick<
 > & {
   coverage: CommitEvidence["interval"]["coverage"];
   referenceCoverage?: NonNullable<CommitEvidence["referenceSites"]>["coverage"];
+  omittedReferenceSites?: number;
   reasons: CommitEvidence["interval"]["reasons"];
   entries: [number, number];
   intervalCommits: number;
@@ -131,6 +132,8 @@ function directionEvidence(
   const cached = directions.get(key);
   if (cached) return cached;
   const filter = { hide_tests: hideTests };
+  const referenceStatus = { ambiguous: 0, unavailable: 0, unrecorded: 0 };
+  const siteRecords = evidence.referenceSites?.records.size;
   function* matchedSites() {
     for (const side of ["old", "new"] as const) {
       let offset: number | undefined = 0;
@@ -142,10 +145,17 @@ function directionEvidence(
           limit: 200,
         });
         if (view.kind !== "sites") throw new Error("Unexpected reference page");
+        if (!siteRecords) {
+          referenceStatus.unrecorded += view.page.visibility.matching;
+          break;
+        }
         for (const site of view.page.items) {
           const proof = referenceEvidence(evidence, site);
           if (proof.kind === "referenceLine")
             yield { retained: site.retained, commits: proof.commits };
+          else if (proof.kind === "ambiguous" || proof.kind === "unavailable")
+            referenceStatus[proof.kind]++;
+          else if (proof.kind === "noRecord") referenceStatus.unrecorded++;
         }
         offset = view.page.next_offset;
       } while (offset !== undefined);
@@ -154,7 +164,7 @@ function directionEvidence(
 
   let result: Evidence;
   const referenceCoverage = evidence.referenceSites?.coverage;
-  const groups = evidence.referenceSites?.records.size
+  const groups = referenceCoverage
     ? summarizeReferenceEdits(matchedSites())
     : {};
   if (referenceCoverage && Object.keys(groups).length) {
@@ -162,6 +172,7 @@ function directionEvidence(
       kind: "direction",
       groups,
       referenceCoverage,
+      referenceStatus,
     };
   } else {
     const view = session.query({
@@ -186,8 +197,13 @@ function directionEvidence(
           pathsCount: new Set([...old, ...next]).size,
           partial,
           referenceCoverage,
+          referenceStatus: referenceCoverage ? referenceStatus : undefined,
         }
-      : { kind: "noRecord", referenceCoverage };
+      : {
+          kind: "noRecord",
+          referenceCoverage,
+          referenceStatus: referenceCoverage ? referenceStatus : undefined,
+        };
   }
   // Limit cached directions for comparisons with many modules.
   if (directions.size >= 512) directions.clear();
@@ -300,6 +316,7 @@ export class CompareWorker {
               history: evidence.history,
               coverage: evidence.interval.coverage,
               referenceCoverage: evidence.referenceSites?.coverage,
+              omittedReferenceSites: evidence.referenceSites?.omitted,
               reasons: evidence.interval.reasons,
               entries: [evidence.entries.old.size, evidence.entries.new.size],
               intervalCommits: evidence.interval.items.length,

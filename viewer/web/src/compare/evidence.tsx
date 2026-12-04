@@ -5,6 +5,7 @@ import {
   directionGroups,
   leadingReferenceCommit,
   type DirectionGroup,
+  type DirectionReferenceStatus,
   type Evidence,
   type ReferenceCommit,
 } from "./commit-evidence.ts";
@@ -30,7 +31,7 @@ export function EvidenceAttachment({
   summary?: EvidenceSummary;
   onChange: (summary?: EvidenceSummary) => void;
 }) {
-  const { labels } = useCompareText();
+  const { labels, number } = useCompareText();
   const [rejected, setRejected] = useState<EvidenceCode>();
   const [problem, setProblem] = useState<Problem>();
   const [pending, setPending] = useState(false);
@@ -76,7 +77,8 @@ export function EvidenceAttachment({
         />
       </label>
       {summary ? (
-        <>
+        <details class="compare-attachment-details">
+          <summary>{labels.evidence}</summary>
           <button
             type="button"
             disabled={pending}
@@ -102,9 +104,13 @@ export function EvidenceAttachment({
           {summary.referenceCoverage === "unavailable" && (
             <span>{labels.unavailableReferenceHistory}</span>
           )}
-        </>
-      ) : !pending ? (
-        <span>{labels.evidenceAbsent}</span>
+          {!!summary.omittedReferenceSites && (
+            <span>
+              {labels.omittedAttachmentSites} ·{" "}
+              {number.format(summary.omittedReferenceSites)}
+            </span>
+          )}
+        </details>
       ) : null}
       {pending && <span role="status">{labels.pending}</span>}
       {rejected && <p role="alert">{labels[rejected]}</p>}
@@ -132,6 +138,7 @@ export function EvidenceMark({
           );
         })}
         <ReferenceCoverage coverage={evidence.referenceCoverage} />
+        <ReferenceStatus status={evidence.referenceStatus} />
       </span>
     );
   if (kind === "fileContext")
@@ -142,6 +149,7 @@ export function EvidenceMark({
         </span>
         {evidence.partial && <span>{labels.partialHistory}</span>}
         <ReferenceCoverage coverage={evidence.referenceCoverage} />
+        <ReferenceStatus status={evidence.referenceStatus} />
       </span>
     );
   const label =
@@ -155,7 +163,10 @@ export function EvidenceMark({
     <span class="compare-proof" data-kind={kind}>
       <span>{label}</span>
       {kind === "noRecord" && (
-        <ReferenceCoverage coverage={evidence.referenceCoverage} />
+        <>
+          <ReferenceCoverage coverage={evidence.referenceCoverage} />
+          <ReferenceStatus status={evidence.referenceStatus} />
+        </>
       )}
       {"reason" in evidence && (
         <span>{labels.evidenceReasons[evidence.reason]}</span>
@@ -172,6 +183,30 @@ export function EvidenceMark({
           <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>
           <span title={commit.subject}>{commit.subject}</span>
         </>
+      )}
+    </span>
+  );
+}
+
+function ReferenceStatus({ status }: { status?: DirectionReferenceStatus }) {
+  const { labels, number } = useCompareText();
+  if (!status) return;
+  const entries = (
+    [
+      [labels.ambiguousSites, status.ambiguous],
+      [labels.unavailableSites, status.unavailable],
+    ] as const
+  ).filter(([, count]) => count > 0);
+  if (!entries.length && !status.unrecorded) return;
+  return (
+    <span class="compare-reference-status">
+      {entries.map(([label, count]) => (
+        <span key={label}>
+          {label} · {number.format(count)}
+        </span>
+      ))}
+      {status.unrecorded > 0 && (
+        <span>{labels.unrecordedSites(status.unrecorded)}</span>
       )}
     </span>
   );
@@ -200,10 +235,7 @@ function DirectionMark({
   const leading = leadingReferenceCommit(commits);
   const sites = commits.reduce((total, commit) => total + commit.sites, 0);
   return (
-    <span
-      class="compare-proof compare-direction-group"
-      data-kind="referenceLine"
-    >
+    <span class="compare-direction-group" data-kind="referenceLine">
       <span>{labels.directionProof[group]}</span>
       <span>
         {labels.siteCount(sites)} · {labels.commitCount(commits.length)}
@@ -248,6 +280,7 @@ export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
           );
         })}
         <ReferenceCoverage coverage={evidence.referenceCoverage} />
+        <ReferenceStatus status={evidence.referenceStatus} />
       </div>
     );
   if (!evidence || !("commits" in evidence) || evidence.commits.length === 0)
