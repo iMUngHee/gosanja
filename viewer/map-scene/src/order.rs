@@ -9,32 +9,36 @@ use crate::{
 
 const SWEEPS: usize = 12;
 const MAX_CANDIDATES: usize = 144;
-const MAX_OPTIMIZED_EDGES: usize = 96;
+pub(crate) const MAX_OPTIMIZED_EDGES: usize = 96;
 const MAX_WORK: usize = 72_000_000;
 
 pub(crate) fn refine(fixed: Scene) -> Scene {
+    refine_with_budget(fixed, 4, &[])
+}
+
+pub(crate) fn refine_with_budget(fixed: Scene, quarters: usize, rings: &[Vec<u32>]) -> Scene {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
         return fixed;
     }
-    let graph = Layered::new(&fixed);
-    let limit = graph.candidate_budget(&fixed);
+    let graph = Layered::new(&fixed, rings);
+    let limit = graph.candidate_budget(&fixed, quarters);
     if limit == 0 {
         return fixed;
     }
     let mut ranks = graph.initial.clone();
     let mut positions = vec![0; graph.layer_at.len()];
     let mut best_ranks = ranks.clone();
-    let mut best_score = score(&fixed);
+    let mut best_score = graph.ring_arcs.is_empty().then(|| score(&fixed));
     let mut best = None;
     let mut flipped = vec![false; graph.paths.len()];
     let mut examine = |trial: &[Vec<usize>], flipped: &[bool]| {
         let scene = graph.scene(&fixed, trial, flipped);
         let trial_score = score(&scene);
-        if trial_score.cmp(best_score).is_lt() {
+        if best_score.is_none_or(|score| trial_score.cmp(score).is_lt()) {
             best = Some(scene);
-            best_score = trial_score;
+            best_score = Some(trial_score);
             true
         } else {
             false
@@ -70,44 +74,46 @@ pub(crate) fn refine(fixed: Scene) -> Scene {
 
     let mut swap_sites = Vec::new();
     for (layer, rank) in best_ranks.iter().enumerate() {
-        swap_sites.extend((1..rank.len()).map(|slot| {
-            let degree = graph.neighbors[rank[slot - 1]].len() + graph.neighbors[rank[slot]].len();
-            (std::cmp::Reverse(degree), layer, slot)
-        }));
+        swap_sites.extend(
+            rank.array_windows()
+                .enumerate()
+                .filter(|&(_, &[left, right])| {
+                    !graph.ring_member(left) && !graph.ring_member(right)
+                })
+                .map(|(slot, &[left, right])| {
+                    let degree = graph.neighbors[left].len() + graph.neighbors[right].len();
+                    (std::cmp::Reverse(degree), layer, slot + 1)
+                }),
+        );
     }
     swap_sites.sort_unstable();
-    let arcs = &graph.arcs;
-    let slots: Vec<_> = swap_sites
-        .into_iter()
-        .map(|(_, layer, slot)| (layer, slot))
-        .collect();
-    let revisit = if arcs.is_empty() {
+    let revisit = if graph.arcs.is_empty() {
         0
     } else {
-        slots.len().min(limit / 6)
+        swap_sites.len().min(limit / 6)
     };
     let arc_limit = limit - revisit;
-    let swap_limit = arc_limit - (arcs.len() * 2).min(limit / 3);
-    let swap = |ranks: &mut [Vec<usize>], (layer, slot): (usize, usize)| {
+    let swap_limit = arc_limit - (graph.arcs.len() * 2).min(limit / 3);
+    let swap = |ranks: &mut [Vec<usize>], (_, layer, slot): (_, usize, usize)| {
         ranks[layer].swap(slot - 1, slot);
     };
     spent += improve(
         best_ranks.as_mut_slice(),
-        &slots,
+        &swap_sites,
         swap_limit.saturating_sub(spent),
         swap,
         |ranks| examine(ranks, &flipped),
     );
     spent += improve(
         flipped.as_mut_slice(),
-        arcs,
+        &graph.arcs,
         arc_limit.saturating_sub(spent),
         |sides, arc| sides[arc] = !sides[arc],
         |sides| examine(&best_ranks, sides),
     );
     improve(
         best_ranks.as_mut_slice(),
-        &slots,
+        &swap_sites,
         limit - spent,
         swap,
         |ranks| examine(ranks, &flipped),
@@ -148,10 +154,12 @@ struct Layered {
     arcs: Vec<usize>,
     layer_at: Vec<usize>,
     neighbors: Vec<Vec<usize>>,
+    ring_arcs: BTreeMap<usize, bool>,
+    ring_members: u32,
 }
 
 impl Layered {
-    fn candidate_budget(&self, fixed: &Scene) -> usize {
+    fn candidate_budget(&self, fixed: &Scene, quarters: usize) -> usize {
         let fixed_segments: usize = fixed
             .connections
             .iter()
@@ -161,10 +169,11 @@ impl Layered {
         // A leg has up to three segments. Lane insertion and reinsertion also
         // compare pairs of legs, and each trial rebuilds the scene.
         let work = 20 * legs * legs + 16 * (legs + self.layer_at.len());
-        (MAX_WORK.saturating_sub(fixed_segments * fixed_segments) / work).min(MAX_CANDIDATES)
+        ((MAX_WORK * quarters / 4).saturating_sub(fixed_segments * fixed_segments) / work)
+            .min(MAX_CANDIDATES * quarters / 4)
     }
 
-    fn new(scene: &Scene) -> Self {
+    fn new(scene: &Scene, rings: &[Vec<u32>]) -> Self {
         let mut start = 0;
         let mut layer_at = Vec::with_capacity(scene.cards.len());
         let slots: Vec<Vec<usize>> = scene
@@ -215,13 +224,47 @@ impl Layered {
             }
             paths.push(path);
         }
-        Self {
+        let mut graph = Self {
             slots,
             initial,
             paths,
             arcs,
             layer_at,
             neighbors,
+            ring_arcs: BTreeMap::new(),
+            ring_members: 0,
+        };
+        for ring in rings {
+            graph.place_ring(scene, ring);
+        }
+        graph
+            .arcs
+            .retain(|edge| !graph.ring_arcs.contains_key(edge));
+        graph
+    }
+
+    fn place_ring(&mut self, scene: &Scene, ring: &[u32]) {
+        let members: Vec<_> = ring.iter().map(|id| scene.indices[id]).collect();
+        let mask = members.iter().fold(0_u32, |mask, &node| mask | (1 << node));
+        self.ring_members |= mask;
+        let slots = &mut self.initial[self.layer_at[members[0]]];
+        for (slot, &member) in slots
+            .iter_mut()
+            .filter(|slot| members.contains(slot))
+            .zip(&members)
+        {
+            *slot = member;
+        }
+        for &edge in &self.arcs {
+            let source = self.paths[edge][0];
+            let target = self.paths[edge][1];
+            let Some(index) = members.iter().position(|&member| member == source) else {
+                continue;
+            };
+            let next = (index + 1) % members.len();
+            if members[next] == target {
+                self.ring_arcs.insert(edge, next != 0);
+            }
         }
     }
 
@@ -236,6 +279,9 @@ impl Layered {
             let layer = if forward { n } else { ranks.len() - n - 1 };
             let rank = &mut ranks[layer];
             rank.sort_unstable_by_key(|&id| {
+                if self.ring_member(id) {
+                    return (positions[id], positions[id], id);
+                }
                 let (sum, count) = self.neighbors[id]
                     .iter()
                     .fold((0, 0), |(sum, count), &peer| {
@@ -254,6 +300,10 @@ impl Layered {
             });
             set_positions(rank, positions);
         }
+    }
+
+    fn ring_member(&self, id: usize) -> bool {
+        id < crate::MAX_SCOPE_CARDS && self.ring_members & (1 << id) != 0
     }
 
     fn scene(&self, fixed: &Scene, ranks: &[Vec<usize>], flipped: &[bool]) -> Scene {
@@ -323,7 +373,7 @@ impl Layered {
             connections: fixed.connections.clone(),
             uses_fixed_order: false,
         };
-        routing::route(&mut scene, &self.paths, &vertices, flipped);
+        routing::route(&mut scene, &self.paths, &vertices, flipped, &self.ring_arcs);
         scene
     }
 }
@@ -335,13 +385,13 @@ fn set_positions(rank: &[usize], positions: &mut [usize]) {
 }
 
 #[derive(Clone, Copy)]
-struct Score {
+pub(crate) struct Score {
     crossings: usize,
     shared: f64,
 }
 
 impl Score {
-    fn cmp(self, other: Self) -> Ordering {
+    pub(crate) fn cmp(self, other: Self) -> Ordering {
         self.crossings
             .cmp(&other.crossings)
             .then_with(|| self.shared.total_cmp(&other.shared))
@@ -376,7 +426,7 @@ fn segment([ax, ay]: Point, [bx, by]: Point) -> Option<Segment> {
     }
 }
 
-fn score(scene: &Scene) -> Score {
+pub(crate) fn score(scene: &Scene) -> Score {
     let paths: Vec<Vec<_>> = scene
         .connections
         .iter()
@@ -442,7 +492,7 @@ mod tests {
             })
             .collect();
         let raw = Scene::fixed(nodes.clone(), edges.clone()).unwrap();
-        assert_eq!(Layered::new(&raw).candidate_budget(&raw), 0);
+        assert_eq!(Layered::new(&raw, &[]).candidate_budget(&raw, 4), 0);
         let scene = Scene::layout(nodes.clone(), edges.clone()).unwrap();
         assert!(scene.uses_fixed_order());
         assert_eq!(scene, Scene::layout_fixed(nodes, edges).unwrap());
@@ -471,7 +521,7 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        assert_eq!(Layered::new(&raw).candidate_budget(&raw), 144);
+        assert_eq!(Layered::new(&raw, &[]).candidate_budget(&raw, 4), 144);
     }
 
     #[test]
@@ -495,7 +545,7 @@ mod tests {
             })
             .collect();
         let fixed = Scene::fixed(nodes, edges).unwrap();
-        let graph = Layered::new(&fixed);
+        let graph = Layered::new(&fixed, &[]);
         assert_eq!(graph.paths.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4]);
         let scene = graph.scene(&fixed, &graph.initial, &[false, false]);
         assert!(score(&scene).shared < f64::EPSILON);

@@ -5,6 +5,7 @@ import {
   cardBounds,
   cardsOutside,
   geometryBounds,
+  measureCardWidths,
   paintMap,
   zoomMultiplier,
 } from "../src/map-painter.ts";
@@ -60,6 +61,15 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     globalAlpha: 1,
   };
   const size = { width: 250, height: 125 };
+  const colors = {
+    background: "black",
+    card: "gray",
+    border: "white",
+    text: "white",
+    edge: "blue",
+    active: "yellow",
+    mono: "monospace",
+  };
   for (const dpr of [1, 2]) {
     cards.length =
       fills.length =
@@ -67,22 +77,15 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       vertices.length =
       captions.length =
         0;
-    paintMap(
+    const coverage = paintMap(
       context,
       size,
       backingSize(size, dpr),
       geometry,
       { x: 4, y: 8, zoom: 0.75 },
-      {
-        background: "black",
-        card: "gray",
-        border: "white",
-        text: "white",
-        edge: "blue",
-        active: "yellow",
-        mono: "monospace",
-      },
+      colors,
     );
+    assert.deepEqual(coverage, { drawn: 1, omitted: 0 });
     assert.deepEqual(cards, [
       [10, 20, 91, 36, 5],
       [120, 20, 50, 63, 5],
@@ -100,6 +103,62 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     assert(count);
     assert(count[2] < 82);
   }
+  const longName = "rule-schema-to-typescript-types";
+  const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);
+  captions.length = 0;
+  paintMap(
+    context,
+    size,
+    size,
+    {
+      ...geometry,
+      cards: Float64Array.of(10, 20, measured, 36, 220, 20, 50, 63),
+      node_labels: [longName, "isolated"],
+    },
+    { x: 0, y: 0, zoom: 0.53 },
+    colors,
+  );
+  assert(captions.some(([label]) => label === longName));
+  const crowdedLabels = Array.from(
+    { length: 20 },
+    (_, index) => `10 → ${10 + index}`,
+  );
+  const crowded: MapGeometry = {
+    ...geometry,
+    edges: Uint32Array.from([
+      ...crowdedLabels.flatMap((_, index) => [index, 1, 2, 0, 4]),
+      crowdedLabels.length,
+      1,
+      2,
+      4,
+      2,
+    ]),
+    points: Float64Array.of(...geometry.points, 700, 800, 900, 800),
+    edge_label_positions: Float64Array.from([
+      ...crowdedLabels.flatMap(() => [60, 90]),
+      800,
+      800,
+    ]),
+    edge_labels: [...crowdedLabels, "outside"],
+  };
+  captions.length = 0;
+  const crowdedCoverage = paintMap(
+    context,
+    size,
+    size,
+    crowded,
+    { x: 0, y: 0, zoom: 1 },
+    colors,
+  );
+  assert(crowdedCoverage.omitted > 0);
+  assert.equal(
+    crowdedCoverage.drawn + crowdedCoverage.omitted,
+    crowdedLabels.length,
+  );
+  assert.equal(
+    crowdedCoverage.drawn,
+    captions.filter(([label]) => crowdedLabels.includes(label)).length,
+  );
   assert.deepEqual(geometryBounds(geometry), {
     left: 10,
     top: 20,

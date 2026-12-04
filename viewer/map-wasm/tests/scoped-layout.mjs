@@ -32,10 +32,12 @@ for (const file of inputs) {
   for (const input of snapshots) {
     const fixed = [],
       optimized = [],
+      readable = [],
       reference = [];
     for (let i = 0; i < 6; i++) {
       fixed.push(geometry(() => MapScene.fixed_order(input)));
       optimized.push(geometry(() => new MapScene(input)));
+      readable.push(geometry(() => new MapScene({ ...input, readable: true })));
       reference.push(await layered(elk, input));
     }
     const reversed = geometry(
@@ -51,6 +53,20 @@ for (const file of inputs) {
       assert.deepEqual(sample.routes, reversed.routes);
       assert.equal(sample.usesFixedOrder, reversed.usesFixedOrder);
     }
+    const readableReversed = geometry(
+      () =>
+        new MapScene({
+          ...input,
+          readable: true,
+          nodes: input.nodes.toReversed(),
+          edges: input.edges.toReversed(),
+        }),
+    );
+    for (const sample of readable) {
+      assert.deepEqual(sample.cards, readableReversed.cards);
+      assert.deepEqual(sample.routes, readableReversed.routes);
+      assert.equal(sample.usesFixedOrder, readableReversed.usesFixedOrder);
+    }
     const score = (samples) => ({
       ...measure(samples[0].routes),
       firstMs: samples[0].ms,
@@ -59,7 +75,8 @@ for (const file of inputs) {
     });
     const fixedScore = score(fixed);
     const optimizedScore = score(optimized);
-    for (const result of [fixedScore, optimizedScore]) {
+    const readableScore = score(readable);
+    for (const result of [fixedScore, optimizedScore, readableScore]) {
       assert.equal(result.routedEdges, input.edges.length);
       assert.equal(result.sharedLength, 0);
       assert.ok(
@@ -80,6 +97,7 @@ for (const file of inputs) {
         usesFixedOrder: optimized[0].usesFixedOrder,
         fixed: fixedScore,
         optimized: optimizedScore,
+        readable: readableScore,
         elk: score(reference),
       }),
     );

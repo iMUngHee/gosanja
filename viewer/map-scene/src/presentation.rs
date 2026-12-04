@@ -1,0 +1,213 @@
+use std::{cmp::Reverse, collections::BTreeMap};
+
+use crate::{
+    EdgeInput, LayoutError, NodeInput, Scene,
+    order::{self, MAX_OPTIMIZED_EDGES},
+    scope_requires_groups,
+};
+
+const CROWDED_RANK: usize = 6;
+
+impl Scene {
+    /// Lays out a map with optional world-space minimum widths keyed by card ID.
+    /// Visual columns may subdivide a crowded input rank. Cards retain their supplied
+    /// IDs, ranks and ordinals in the resulting scene.
+    ///
+    /// # Errors
+    ///
+    /// Rejects repeated IDs, overlapping node slots and edges with missing endpoints.
+    pub fn layout_readable(
+        nodes: Vec<NodeInput>,
+        edges: Vec<EdgeInput>,
+        widths: &BTreeMap<u32, f64>,
+    ) -> Result<Self, LayoutError> {
+        let fixed = Self::fixed(nodes, edges)?;
+        let mut scene = disperse(fixed)?;
+        crate::spacing::expand(&mut scene);
+        widen_columns(&mut scene, widths);
+        Ok(scene)
+    }
+}
+
+fn disperse(fixed: Scene) -> Result<Scene, LayoutError> {
+    if scope_requires_groups(fixed.cards.len())
+        || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
+    {
+        return Ok(order::refine(fixed));
+    }
+    let rings = small_cycles(&fixed);
+    let ranks: Vec<_> = fixed
+        .cards
+        .chunk_by(|a, b| a.node.rank == b.node.rank)
+        .map(|cards| {
+            cards
+                .iter()
+                .map(|card| card.node.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !ranks.iter().any(|rank| rank.len() >= CROWDED_RANK) {
+        return Ok(order::refine_with_budget(fixed, 4, &rings));
+    }
+
+    let edges: Vec<_> = fixed
+        .connections
+        .iter()
+        .map(|connection| connection.edge.clone())
+        .collect();
+    let mut incoming = BTreeMap::<u32, usize>::new();
+    for edge in &edges {
+        *incoming.entry(edge.target).or_default() += 1;
+    }
+    let semantic: BTreeMap<_, _> = ranks.iter().flatten().map(|node| (node.id, node)).collect();
+    let mut best = order::refine_with_budget(fixed, 1, &rings);
+    let split = Scene::fixed(split(&ranks, &incoming, &rings), edges)?;
+    let candidate = order::refine_with_budget(split, 3, &rings);
+    if order::score(&candidate).cmp(order::score(&best)).is_lt() {
+        best = candidate;
+        best.uses_fixed_order = false;
+    }
+    for card in &mut best.cards {
+        card.node = semantic[&card.node.id].clone();
+    }
+    Ok(best)
+}
+
+fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
+    let cards = &scene.cards;
+    let mut outgoing = vec![0_u32; cards.len()];
+    for connection in &scene.connections {
+        let source = scene.indices[&connection.edge.source];
+        let target = scene.indices[&connection.edge.target];
+        if source != target && cards[source].node.rank == cards[target].node.rank {
+            outgoing[source] |= 1 << target;
+        }
+    }
+    // Mutual reachability within a semantic rank identifies the original cycle.
+    // A visual split can make part of a larger component look like a small ring.
+    let mut reachable = outgoing.clone();
+    for middle in 0..cards.len() {
+        let from_middle = reachable[middle];
+        for targets in &mut reachable {
+            if *targets & (1 << middle) != 0 {
+                *targets |= from_middle;
+            }
+        }
+    }
+    let mut rings = Vec::new();
+    let mut assigned = 0_u32;
+    for start in 0..cards.len() {
+        if assigned & (1 << start) != 0 {
+            continue;
+        }
+        let members: Vec<_> = (0..cards.len())
+            .filter(|&node| {
+                reachable[start] & (1 << node) != 0 && reachable[node] & (1 << start) != 0
+            })
+            .collect();
+        let mask = members.iter().fold(0_u32, |mask, &node| mask | (1 << node));
+        assigned |= mask;
+        if !(2..=4).contains(&members.len())
+            || members
+                .iter()
+                .any(|&node| (outgoing[node] & mask).count_ones() != 1)
+        {
+            continue;
+        }
+        let mut next = start;
+        rings.push(
+            members
+                .iter()
+                .map(|_| {
+                    let id = cards[next].node.id;
+                    next = (outgoing[next] & mask).trailing_zeros() as usize;
+                    id
+                })
+                .collect(),
+        );
+    }
+    rings
+}
+
+fn split(
+    ranks: &[Vec<NodeInput>],
+    incoming: &BTreeMap<u32, usize>,
+    rings: &[Vec<u32>],
+) -> Vec<NodeInput> {
+    let mut rank_number = 0;
+    let mut nodes = Vec::new();
+    for rank in ranks {
+        if rank.len() < CROWDED_RANK
+            || rank
+                .iter()
+                .any(|node| rings.iter().any(|ring| ring.contains(&node.id)))
+        {
+            nodes.extend(rank.iter().cloned().map(|mut node| {
+                node.rank = rank_number;
+                node
+            }));
+            rank_number += 1;
+            continue;
+        }
+        let mut rank = rank.clone();
+        rank.sort_unstable_by_key(|node| {
+            Reverse((incoming.get(&node.id).copied().unwrap_or(0), node.id))
+        });
+        // Give the bank with heavier fan-in more channel space per card.
+        let first = rank.len() / 4;
+        let second = first + (rank.len() - first) / 2;
+        for column in [&rank[..first], &rank[first..second], &rank[second..]] {
+            for (ordinal, mut node) in (0_u32..).zip(column.iter().cloned()) {
+                node.rank = rank_number;
+                node.ordinal = ordinal;
+                nodes.push(node);
+            }
+            rank_number += 1;
+        }
+    }
+    nodes
+}
+
+fn widen_columns(scene: &mut Scene, widths: &BTreeMap<u32, f64>) {
+    let mut columns = Vec::new();
+    let mut shift = 0.0;
+    for cards in scene
+        .cards
+        .chunk_by(|a, b| a.origin[0].total_cmp(&b.origin[0]).is_eq())
+    {
+        let start = cards[0].origin[0];
+        let width = cards[0].size[0];
+        let wanted = cards
+            .iter()
+            .filter_map(|card| widths.get(&card.node.id).copied())
+            .filter(|value| value.is_finite())
+            .map(|value| value.min(f64::from(u32::MAX)))
+            .fold(width, f64::max);
+        if wanted > width {
+            let extra = wanted - width;
+            columns.push((start, width, extra, shift));
+            shift += extra;
+        }
+    }
+    // Expanding only the column interiors preserves port contact, crossings, and
+    // the pitch established by spacing, including for detours over a column.
+    let x = |position: f64| {
+        let before = columns.partition_point(|&(left, ..)| left < position);
+        let Some(previous) = before.checked_sub(1) else {
+            return position;
+        };
+        let (left, width, extra, shift) = columns[previous];
+        position + shift + extra * ((position - left) / width).min(1.0)
+    };
+    for card in &mut scene.cards {
+        let left = x(card.origin[0]);
+        card.size[0] = x(card.origin[0] + card.size[0]) - left;
+        card.origin[0] = left;
+    }
+    for connection in &mut scene.connections {
+        for point in &mut connection.points {
+            point[0] = x(point[0]);
+        }
+        connection.label_at = crate::layout::label_position(&connection.points);
+    }
+}

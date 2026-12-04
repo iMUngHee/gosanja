@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use gosanja_viewer_map_scene::{
     EdgeInput, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene, Selection,
 };
@@ -18,6 +20,62 @@ fn edge(id: u32, source: u32, target: u32) -> EdgeInput {
         target,
         label: format!("reference {id}"),
     }
+}
+
+#[test]
+fn readable_columns_keep_semantic_slots_and_stretch_routes_to_measured_cards() {
+    let nodes = vec![node(5, 2, 0), node(1, 1, 0), node(9, 0, 0)];
+    let edges = vec![edge(6, 9, 5), edge(17, 1, 5), edge(27, 5, 1)];
+    let widths = BTreeMap::from([(1, 318.0), (9, 165.0)]);
+    let scene = Scene::layout_readable(nodes.clone(), edges.clone(), &widths).unwrap();
+    assert_eq!(
+        scene,
+        Scene::layout_readable(
+            nodes.iter().rev().cloned().collect(),
+            edges.iter().rev().cloned().collect(),
+            &widths,
+        )
+        .unwrap()
+    );
+    for card in scene.cards() {
+        assert!(nodes.contains(&card.node));
+        assert!(card.size[0] >= widths.get(&card.node.id).copied().unwrap_or_default());
+    }
+    for connection in scene.connections() {
+        for (id, point) in [
+            (connection.edge.source, connection.points[0]),
+            (connection.edge.target, *connection.points.last().unwrap()),
+        ] {
+            let card = scene
+                .cards()
+                .iter()
+                .find(|card| card.node.id == id)
+                .unwrap();
+            assert!(
+                (point[0] - card.origin[0]).abs() < 1e-6
+                    || (point[0] - card.origin[0] - card.size[0]).abs() < 1e-6
+            );
+            assert!(point[1] > card.origin[1] && point[1] < card.origin[1] + card.size[1]);
+        }
+    }
+}
+
+#[test]
+fn readable_small_cycles_put_the_return_and_forward_arcs_on_opposite_banks() {
+    let scene = Scene::layout_readable(
+        vec![node(9, 2, 2), node(5, 2, 1), node(1, 2, 0)],
+        vec![edge(6, 1, 9), edge(17, 9, 5), edge(27, 5, 1)],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let left = scene.cards()[0].origin[0];
+    let right = left + scene.cards()[0].size[0];
+    let [first, second, returning] = scene.connections() else {
+        panic!("the ring uses all three edges");
+    };
+    assert!(first.points.iter().any(|point| point[0] > right));
+    assert!(second.points.iter().any(|point| point[0] > right));
+    assert!(returning.points.iter().any(|point| point[0] < left));
 }
 
 #[test]

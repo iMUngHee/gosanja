@@ -1,8 +1,10 @@
 //! Browser bindings for the pure map scene.
 
+use std::collections::BTreeMap;
+
 use gosanja_viewer_map_scene::{
-    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView,
-    NodeInput, Scene, Selection, Theme,
+    EdgeInput, LABEL_MINIMUM_ZOOM, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene,
+    Selection, Theme,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
 use serde::Deserialize;
@@ -41,6 +43,8 @@ pub struct MapInput {
     revision: u32,
     nodes: Vec<MapNode>,
     edges: Vec<MapEdge>,
+    #[serde(default)]
+    readable: bool,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -49,6 +53,8 @@ struct MapNode {
     rank: u32,
     ordinal: u32,
     label: String,
+    #[serde(default)]
+    width: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -178,7 +184,7 @@ impl MapScene {
     )]
     #[wasm_bindgen(constructor)]
     pub fn new(input: Ts<MapInput>) -> Result<Self, JsError> {
-        Self::from_input(&input, Scene::layout)
+        Self::from_input(&input, false)
     }
 
     /// Routes a scene in the input's original order for measurement.
@@ -191,16 +197,22 @@ impl MapScene {
         reason = "the wasm-bindgen ABI receives the JavaScript value"
     )]
     pub fn fixed_order(input: Ts<MapInput>) -> Result<Self, JsError> {
-        Self::from_input(&input, Scene::layout_fixed)
+        Self::from_input(&input, true)
     }
 
-    fn from_input(
-        input: &Ts<MapInput>,
-        layout: fn(Vec<NodeInput>, Vec<EdgeInput>) -> Result<Scene, LayoutError>,
-    ) -> Result<Self, JsError> {
+    fn from_input(input: &Ts<MapInput>, fixed: bool) -> Result<Self, JsError> {
         let input = input
             .to_rust()
             .map_err(|error| JsError::new(&error.to_string()))?;
+        let widths = if input.readable && !fixed {
+            input
+                .nodes
+                .iter()
+                .filter_map(|node| node.width.map(|width| (node.id, width)))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let nodes = input
             .nodes
             .into_iter()
@@ -221,8 +233,15 @@ impl MapScene {
                 label: edge.label,
             })
             .collect();
+        let scene = if fixed {
+            Scene::layout_fixed(nodes, edges)
+        } else if input.readable {
+            Scene::layout_readable(nodes, edges, &widths)
+        } else {
+            Scene::layout(nodes, edges)
+        };
         Ok(Self {
-            scene: layout(nodes, edges).map_err(|error| JsError::new(&error.to_string()))?,
+            scene: scene.map_err(|error| JsError::new(&error.to_string()))?,
             view: MapView::default(),
             unpacked_revision: Some(input.revision),
         })

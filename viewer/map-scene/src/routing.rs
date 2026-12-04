@@ -35,9 +35,10 @@ pub(crate) fn route(
     paths: &[Vec<usize>],
     vertices: &[Vertex],
     flipped: &[bool],
+    ring_arcs: &BTreeMap<usize, bool>,
 ) {
     let real = scene.cards.len();
-    let mut same_rank_right = arc_sides(paths, vertices);
+    let mut same_rank_right = arc_sides(paths, vertices, ring_arcs);
     for (side, &flip) in same_rank_right.iter_mut().zip(flipped) {
         *side ^= flip;
     }
@@ -136,7 +137,11 @@ fn on_right(vertices: &[Vertex], point: usize, other: usize, same_rank_right: bo
     }
 }
 
-fn arc_sides(paths: &[Vec<usize>], vertices: &[Vertex]) -> Vec<bool> {
+fn arc_sides(
+    paths: &[Vec<usize>],
+    vertices: &[Vertex],
+    ring_arcs: &BTreeMap<usize, bool>,
+) -> Vec<bool> {
     let mut endpoints = BTreeMap::<u32, [Vec<f64>; 2]>::new();
     let mut arcs = BTreeMap::<u32, Vec<(usize, f64, f64)>>::new();
     for (edge, path) in paths.iter().enumerate() {
@@ -168,7 +173,12 @@ fn arc_sides(paths: &[Vec<usize>], vertices: &[Vertex]) -> Vec<bool> {
                 let entries = columns.into_iter().flat_map(|cols| &cols[side]);
                 crossings.count() * 2 + entries.filter(|&&y| low < y && y < high).count()
             };
-            let side = usize::from(cost(1) <= cost(0));
+            let side = usize::from(
+                ring_arcs
+                    .get(&edge)
+                    .copied()
+                    .unwrap_or_else(|| cost(1) <= cost(0)),
+            );
             right[edge] = side == 1;
             assigned[side].push((low, high));
         }

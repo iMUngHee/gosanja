@@ -12,6 +12,7 @@ paths = [
   "src/icons.tsx",
   "src/main.tsx",
   "src/map-painter.ts",
+  "src/map-workspace.tsx",
   "src/notice.tsx",
   "src/snapshot.tsx",
   "src/source-code.tsx",

@@ -160,6 +160,21 @@ function shorten(context: PaintContext, text: string, limit: number) {
   return shortened(left);
 }
 
+const cardFont = (zoom: number) => Math.max(11 / zoom, 12);
+const cardInset = (zoom: number) => 2 / zoom;
+
+export function measureCardWidths(
+  context: Pick<PaintContext, "font" | "measureText">,
+  names: string[],
+  zoom: number,
+  mono: string,
+) {
+  context.font = cardFont(zoom) + "px " + mono;
+  return names.map((name) =>
+    Math.ceil(context.measureText(name).width + 2 * cardInset(zoom)),
+  );
+}
+
 export function paintMap(
   context: PaintContext,
   size: Size,
@@ -182,7 +197,7 @@ export function paintMap(
     (backing.width / size.width) * x,
     (backing.height / size.height) * y,
   );
-  const labelFont = Math.max(11 / zoom, 12);
+  const labelFont = cardFont(zoom);
   context.font = labelFont + "px " + colors.mono;
   context.textBaseline = "middle";
   context.lineJoin = "round";
@@ -232,24 +247,15 @@ export function paintMap(
     context.lineWidth = (active ? 2.5 : 1) / zoom;
     context.stroke();
     context.fillStyle = colors.text;
-    const inset = 2 / zoom;
+    const inset = cardInset(zoom);
     const detail = details?.[index] ?? "";
     const detailFont = 9 / zoom;
     const inside = !!detail && height >= labelFont + detailFont + 2 * inset;
-    if (detail) {
+    if (inside) {
       context.font = detailFont + "px " + colors.mono;
       const detailText = shorten(context, detail, width - 2 * inset);
-      const detailY = inside
-        ? cardY + height / 2 + labelFont / 2
-        : box.bottom + detailFont / 2;
+      const detailY = cardY + height / 2 + labelFont / 2;
       context.fillText(detailText, cardX + inset, detailY);
-      if (!inside)
-        blockers.push({
-          left: cardX + inset,
-          top: box.bottom,
-          right: cardX + inset + context.measureText(detailText).width,
-          bottom: box.bottom + detailFont,
-        });
     }
     context.font = labelFont + "px " + colors.mono;
     context.fillText(
@@ -258,7 +264,7 @@ export function paintMap(
       cardY + height / 2 - (inside ? detailFont / 2 : 0),
     );
   }
-  paintEdgeLabels(
+  return paintEdgeLabels(
     context,
     geometry,
     visible,
@@ -277,7 +283,7 @@ function paintEdges(
   focusedEdge?: number,
 ) {
   const { edges, points } = geometry;
-  const arrowTips: Bounds[] = [];
+  const obstacles: Bounds[] = [];
   const span = 8 / zoom;
   const draw = (i: number) => {
     const id = edges[i];
@@ -289,8 +295,11 @@ function paintEdges(
     context.strokeStyle = active ? colors.active : colors.edge;
     context.beginPath();
     context.moveTo(points[start], points[start + 1]);
-    for (let p = start + 2; p < end; p += 2)
+    const clearance = (active ? 3 : 1.25) / zoom / 2;
+    for (let p = start + 2; p < end; p += 2) {
+      obstacles.push(segmentBounds(points, p, clearance));
       context.lineTo(points[p], points[p + 1]);
+    }
     context.stroke();
     const x = points[end - 2];
     const y = points[end - 1];
@@ -305,7 +314,7 @@ function paintEdges(
       const dx = x - points[previous];
       const dy = y - points[previous + 1];
       const scale = (active ? 7 : 5) / (zoom * Math.hypot(dx, dy));
-      arrowTips.push({
+      obstacles.push({
         left: x - span,
         top: y - span,
         right: x + span,
@@ -331,7 +340,16 @@ function paintEdges(
   }
   if (activeOffset !== undefined) draw(activeOffset);
   context.globalAlpha = 1;
-  return arrowTips;
+  return obstacles;
+}
+
+function segmentBounds(points: Float64Array, end: number, inset = 0): Bounds {
+  return {
+    left: Math.min(points[end - 2], points[end]) - inset,
+    right: Math.max(points[end - 2], points[end]) + inset,
+    top: Math.min(points[end - 1], points[end + 1]) - inset,
+    bottom: Math.max(points[end - 1], points[end + 1]) + inset,
+  };
 }
 
 function paintEdgeLabels(
@@ -345,11 +363,37 @@ function paintEdgeLabels(
 ) {
   const {
     edges,
+    points,
     edge_labels: labels,
     edge_label_positions: positions,
   } = geometry;
   const height = 12 / zoom;
   const padding = 2 / zoom;
+  const stripHeight = 64 / zoom;
+  const strips: Bounds[][] = Array.from(
+    {
+      length: Math.max(
+        1,
+        Math.ceil((visible.bottom - visible.top) / stripHeight),
+      ),
+    },
+    () => [],
+  );
+  const stripsFor = (box: Bounds) => {
+    const first = Math.max(
+      0,
+      Math.floor((box.top - visible.top) / stripHeight),
+    );
+    const last = Math.min(
+      strips.length - 1,
+      Math.floor((box.bottom - visible.top) / stripHeight),
+    );
+    return strips.slice(first, last + 1);
+  };
+  const block = (box: Bounds) => {
+    for (const strip of stripsFor(box)) strip.push(box);
+  };
+  for (const box of blockers) block(box);
   const offsets = [
     [0, -1],
     [0, 1],
@@ -360,15 +404,42 @@ function paintEdgeLabels(
     [0, -2],
     [0, 2],
   ];
+  const counts = { drawn: 0, omitted: 0 };
   context.textAlign = "center";
   const draw = (index: number) => {
     const subject = labels[index];
     if (!subject) return;
     const width = context.measureText(subject).width + 2 * padding;
     const active = edges[index * 5] === focusedEdge;
-    for (const [dx, dy] of offsets) {
-      const x = positions[index * 2] + dx * width;
-      const y = positions[index * 2 + 1] + dy * height;
+    const edgeOffset = index * 5;
+    const first = edges[edgeOffset + 3] * 2;
+    const end = first + edges[edgeOffset + 4] * 2;
+    const anchors: [number, number][] = offsets.map(([dx, dy]) => [
+      positions[index * 2] + dx * width,
+      positions[index * 2 + 1] + dy * height,
+    ]);
+    const segments: { x: number; y: number; dx: number; dy: number }[] = [];
+    for (let point = first + 2; point < end; point += 2) {
+      if (!overlaps(segmentBounds(points, point, padding), visible)) continue;
+      const x = points[point - 2];
+      const y = points[point - 1];
+      segments.push({ x, y, dx: points[point] - x, dy: points[point + 1] - y });
+    }
+    if (!segments.length) return;
+    segments.sort((a, b) => Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy));
+    for (const { x, y, dx, dy } of segments.slice(0, 4)) {
+      const acrossX = dx === 0 ? width / 2 + padding : 0;
+      const acrossY = dy === 0 ? height / 2 + padding : 0;
+      for (const along of [0.5, 0.25, 0.75]) {
+        for (const side of [-1, 1]) {
+          anchors.push([
+            x + along * dx + side * acrossX,
+            y + along * dy + side * acrossY,
+          ]);
+        }
+      }
+    }
+    for (const [x, y] of anchors) {
       const box = {
         left: x - width / 2,
         top: y - height / 2,
@@ -380,18 +451,22 @@ function paintEdgeLabels(
         box.right > visible.right ||
         box.top < visible.top ||
         box.bottom > visible.bottom ||
-        blockers.some((other) => overlaps(box, other))
+        stripsFor(box).some((strip) =>
+          strip.some((other) => overlaps(box, other)),
+        )
       )
         continue;
-      blockers.push(box);
+      block(box);
       context.globalAlpha = active || focusedEdge === undefined ? 1 : 0.33;
       context.strokeStyle = colors.background;
       context.lineWidth = 3 / zoom;
       context.strokeText(subject, x, y);
       context.fillStyle = active ? colors.active : colors.text;
       context.fillText(subject, x, y);
-      break;
+      counts.drawn++;
+      return;
     }
+    counts.omitted++;
   };
   const focusedOffset =
     focusedEdge === undefined
@@ -403,4 +478,5 @@ function paintEdgeLabels(
   }
   context.globalAlpha = 1;
   context.textAlign = "start";
+  return counts;
 }
