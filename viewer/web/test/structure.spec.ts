@@ -443,14 +443,28 @@ test("structure and verified source share selection across a narrow pane change"
   const camera = () =>
     canvas.evaluate((surface: HTMLCanvasElement) => {
       const { a, e, f } = surface.getContext("2d")!.getTransform();
-      return [a, e, f];
+      const { width, height } = surface.getBoundingClientRect();
+      return [
+        (a * width) / surface.width,
+        (e * width) / surface.width,
+        (f * height) / surface.height,
+      ];
     });
+  // The rounded backing size can introduce subpixel error in CSS coordinates.
   const before = await camera();
   const properties = panes.getByRole("button", { name: "Map properties" });
   for (const _ of [0, 1]) {
     await properties.click();
     await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-    await expect.poll(camera).toEqual(before);
+    await expect
+      .poll(async () =>
+        Math.max(
+          ...(await camera()).map((coordinate, index) =>
+            Math.abs(coordinate - before[index]),
+          ),
+        ),
+      )
+      .toBeLessThan(0.005);
   }
   await source.click();
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
