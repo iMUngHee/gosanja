@@ -86,6 +86,22 @@ viewer/check.sh
     ts_run "$ts_node" indexer/pin.ts apply
     ts_run node_modules/.bin/prettier --check .
     ts_run node_modules/.bin/tsc --noEmit -p .
+    case "$word" in
+        v23.*)
+            echo "check.sh: skipping TypeScript adapter ESLint on Node 23, which ESLint 10 does not support" >&2
+            ;;
+        *)
+            ts_lint="$ts_scratch/eslint"
+            mkdir "$ts_lint"
+            cp tools/eslint/package.json tools/eslint/package-lock.json tools/eslint/eslint.config.mjs "$ts_lint/"
+            if ! ts_run "$ts_npm" --prefix "$ts_lint" ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then
+                echo "check.sh: TypeScript adapter ESLint install failed; prime the tool's lock with" >&2
+                echo "npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund" >&2
+                exit 1
+            fi
+            ts_run "$ts_node" "$ts_lint/node_modules/eslint/bin/eslint.js" --config "$ts_lint/eslint.config.mjs" src
+            ;;
+    esac
     ts_run "$ts_node" --test --test-reporter=spec 'test/**/*.test.ts'
 )
 

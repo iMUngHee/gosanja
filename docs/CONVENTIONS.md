@@ -131,8 +131,16 @@ types and licenses, and builds the static bundle in scratch.
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
 directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
-installs the lock offline with `npm ci --offline --ignore-scripts`, checks and applies the
-pinned scip-typescript patches, and runs `prettier --check`, `tsc --noEmit` and the tests. Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
+installs the adapter lock offline with `npm ci --offline --ignore-scripts`, checks and applies the
+pinned scip-typescript patches, and runs `prettier --check`, `tsc --noEmit` and the tests.
+On Node 22.23.4 through the end of the Node 22 series and on Node 24 or later,
+the gate also installs the separate `adapters/typescript/tools/eslint` lock offline
+in scratch and checks the adapter's `src/` for explicit `any` annotations.
+Prime this tool's cache once with
+`npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund`.
+On Node 23 the gate prints a skip for ESLint and runs the other adapter checks.
+
+Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
 GOWORK=off`, it checks that `go version` is Go 1.27.3, that `gofmt -l` prints nothing, and
 runs `go vet`, `go test -count=1 -v` and `go mod verify`. It checks the embedded
 scip-go pin and uses a C compiler to run the named bridge test under the
