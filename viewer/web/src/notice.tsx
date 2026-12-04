@@ -6,6 +6,13 @@ export function ProblemNotice({ problem }: { problem: Problem }) {
   const { messages, text, formatNumber, limitName } = useDisplay();
   const [copy, setCopy] = useState<{ diagnostic: string; success: boolean }>();
   const { message, limit, diagnostic } = problem;
+  const context = problem.file
+    ? problem.line === undefined
+      ? problem.file
+      : `${problem.file}:${problem.line}`
+    : undefined;
+  const diagnosticText =
+    diagnostic && context ? `${context}: ${diagnostic}` : diagnostic;
   const description =
     "id" in message
       ? text(message)
@@ -44,22 +51,28 @@ export function ProblemNotice({ problem }: { problem: Problem }) {
           )}
         </span>
       )}
-      {diagnostic && (
-        <>
-          <button
-            class="text-button"
-            onClick={() => void copyDiagnostic(diagnostic)}
-          >
-            {messages.copyDiagnostic}
-          </button>
-          {copy?.diagnostic === diagnostic && (
+      {diagnosticText && (
+        <details class="technical-diagnostic">
+          <summary>{messages.technicalDiagnostic}</summary>
+          <pre>
+            <code>{diagnosticText}</code>
+          </pre>
+          {navigator.clipboard && (
+            <button
+              class="text-button"
+              onClick={() => void copyDiagnostic(diagnosticText)}
+            >
+              {messages.copyDiagnostic}
+            </button>
+          )}
+          {copy?.diagnostic === diagnosticText && (
             <span role="status">
               {copy.success
                 ? messages.diagnosticCopied
                 : messages.diagnosticCopyFailed}
             </span>
           )}
-        </>
+        </details>
       )}
     </div>
   );

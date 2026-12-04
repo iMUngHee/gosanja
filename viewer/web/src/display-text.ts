@@ -30,7 +30,7 @@ type Label = Exclude<
 const labelPairs: Record<Label, readonly [en: string, ko: string]> = {
   attributes: ["Attributes", "속성"],
   browseTargets: ["Browse targets", "빌드 대상 찾기"],
-  callLine: ["Call line", "호출 행"],
+  callLine: ["Call line", "호출 줄"],
   callObservation: ["Call observation", "호출 관측"],
   callPoint: ["Call point", "호출 지점"],
   callRange: ["Call range", "호출 범위"],
@@ -60,7 +60,7 @@ const labelPairs: Record<Label, readonly [en: string, ko: string]> = {
   hiddenFiles: ["Hidden files", "숨긴 파일"],
   hiddenGaps: ["Hidden gaps", "숨긴 근거 공백"],
   hiddenRelationships: ["Hidden relationships", "숨긴 관계"],
-  incomingRelationships: ["Incoming relationships", "이 항목을 가리키는 관계"],
+  incomingRelationships: ["Incoming relationships", "이 항목을 참조하는 곳"],
   indexedFiles: ["Indexed files", "인덱싱된 파일"],
   key: ["Key", "키"],
   kind: ["Kind", "종류"],
@@ -72,7 +72,7 @@ const labelPairs: Record<Label, readonly [en: string, ko: string]> = {
     "이 엔티티의 구문 개요가 기록되지 않았습니다.",
   ],
   noRecordedDefinition: ["No recorded definition", "기록된 정의 없음"],
-  outgoingRelationships: ["Outgoing relationships", "이 항목이 가리키는 관계"],
+  outgoingRelationships: ["Outgoing relationships", "이 항목이 참조하는 대상"],
   outline: ["Outline", "구문 개요"],
   outsideScopes: ["Outside recorded scopes", "기록된 범위 밖"],
   parentFolder: ["Parent folder", "상위 폴더"],
@@ -181,7 +181,7 @@ const labelPairs: Record<Label, readonly [en: string, ko: string]> = {
   ],
   positionLine: [
     "The line is outside the source.",
-    "행 번호가 원문 범위를 벗어났습니다.",
+    "줄 번호가 원문 범위를 벗어났습니다.",
   ],
   positionColumn: [
     "The column is outside the line or inside a character.",
@@ -240,7 +240,7 @@ const layerStates: Record<string, readonly [string, string]> = {
   present: ["available", "있음"],
   absent: ["unavailable", "없음"],
   failed: ["failed", "실패"],
-  "not-requested": ["not requested", "요청하지 않음"],
+  "not-requested": ["not requested", "요청 안 함"],
   unknown: ["unknown", "알 수 없음"],
 };
 
@@ -285,11 +285,11 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
   ],
   "missing-layer": [
     "The adapter did not provide this optional layer",
-    "어댑터가 이 선택 계층을 제공하지 않음",
+    "어댑터가 선택 사항인 이 계층을 제공하지 않음",
   ],
   "failed-layer": [
     "An optional layer failed or returned invalid data",
-    "선택 계층이 실패했거나 잘못된 데이터를 반환함",
+    "선택 사항인 계층이 실패했거나 잘못된 데이터를 반환함",
   ],
   unanchored: [
     "An anchor matches no definition or more than one",
@@ -325,7 +325,7 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
   ],
   "ambiguous-impl": [
     "Written implementation evidence conflicts",
-    "구현에 대해 소스에 적힌 근거가 서로 충돌함",
+    "구현에 대해 원문에 적힌 근거가 서로 충돌함",
   ],
   "layer-diagnostic": [
     "The adapter reported a diagnostic for a completed layer",
@@ -339,6 +339,24 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
     "This viewer does not recognize the recorded gap kind",
     "이 뷰어에서 인식할 수 없는 근거 공백 종류",
   ],
+};
+
+const kindDescriptions: Record<string, readonly [string, string]> = {
+  constant: ["Constant declaration", "상수 선언"],
+  function: ["Function definition", "함수 정의"],
+  method: ["Method definition", "메서드 정의"],
+  class: ["Class declaration", "클래스 선언"],
+  interface: ["Interface declaration", "인터페이스 선언"],
+  module: ["Module", "모듈"],
+  file: ["Source file", "원문 파일"],
+  project: ["Project target", "프로젝트 대상"],
+  package: ["Package", "패키지"],
+  npm: ["npm package", "npm 패키지"],
+  type: ["Type declaration", "타입 선언"],
+  variable: ["Variable declaration", "변수 선언"],
+  struct: ["Structure declaration", "구조체 선언"],
+  enum: ["Enumeration declaration", "열거형 선언"],
+  recorded: ["Kind recorded in the snapshot", "스냅샷에 기록된 종류"],
 };
 
 const limits: Record<LimitName, readonly [string, string]> = {
@@ -392,7 +410,10 @@ function presentation(locale: Locale) {
         return `${value.manager} · ${value.version} · ${listed(value.symbols, "symbol", "심볼", "개")}`;
       case "layerSummary":
         return (["base", "syntax", "calls", "build"] as const)
-          .map((kind) => `${layer(kind)} ${state(value[kind])}`)
+          .map(
+            (kind) =>
+              `${layer(kind)}${locale === "ko" ? " 계층" : ""} ${state(value[kind])}`,
+          )
           .join(" · ");
       case "scopeLayer":
         return `${value.scope} · ${layer(value.layer)}`;
@@ -409,7 +430,7 @@ function presentation(locale: Locale) {
       case "testEvidenceUnavailable":
         return locale === "ko"
           ? `${value.scope} · 테스트 분류에 필요한 ${layer(value.layer)} 근거: ${state(value.state)}`
-          : `${value.scope} · test classification: ${layer(value.layer)} evidence ${state(value.state)}`;
+          : `${value.scope} · test classification: ${layer(value.layer).toLowerCase()} evidence ${state(value.state)}`;
       case "relationKinds":
         return value.kinds
           .map((kind) => relationLabels[kind]?.[index] ?? kind)
@@ -423,9 +444,23 @@ function presentation(locale: Locale) {
     ...catalog,
     text,
     gapDescription,
+    kindDescription: (kind: string) =>
+      (Object.hasOwn(kindDescriptions, kind)
+        ? kindDescriptions[kind]
+        : kindDescriptions.recorded)[index],
     limitName: (name: LimitName) => limits[name][index],
   };
 }
+
+export const displayLabels = {
+  labelPairs,
+  layerLabels,
+  layerStates,
+  relationLabels,
+  gapDescriptions,
+  kindDescriptions,
+  limits,
+};
 
 export const displays = { en: presentation("en"), ko: presentation("ko") };
 

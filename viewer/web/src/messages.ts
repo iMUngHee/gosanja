@@ -37,7 +37,7 @@ const messages = {
   panes: { Tree: "Tree", Summary: "Summary", Details: "Details" },
   snapshotPicker: "Switch snapshot",
   displayLanguage: "Language",
-  languageOption: { auto: "Browser default", en: "English", ko: "Korean" },
+  browserDefaultLanguage: "Browser default",
   theme: "Theme",
   pageTitle: "Gosanja snapshot viewer",
   openSnapshot: "Open a snapshot",
@@ -128,7 +128,6 @@ const messages = {
   fileSummary: "File summary",
   recordedResults: "Recorded results",
   evidenceSources: "Recorded by",
-  referenceKind: "reference",
   resultPages: "Result pages",
   previousResults: "Previous results",
   moreResults: "More results",
@@ -196,13 +195,14 @@ const messages = {
     numbers.format(BigInt(count)) +
     (count === "1" ? " reference" : " references"),
   snapshotRequired: "Open a snapshot first.",
+  technicalDiagnostic: "Technical diagnostic",
   copyDiagnostic: "Copy technical diagnostic",
   diagnosticCopied: "Diagnostic copied.",
   diagnosticCopyFailed: "The diagnostic could not be copied.",
   requestFailed: "The viewer could not finish this request.",
   oneBundle: "Choose one snapshot folder or its files.",
   duplicateFile: "More than one file has this name.",
-  missingFile: "The snapshot needs this file.",
+  missingFile: "This required file is missing.",
   dropOneFolder: "Drop one snapshot folder at a time.",
   directFolder: "Choose the folder containing the snapshot files directly.",
   invalidUrl: "Enter an HTTPS snapshot base URL or a path on this host.",
@@ -216,8 +216,12 @@ const messages = {
   hostStatus: (status: number) => "The host returned HTTP " + status + ".",
 
   filesHidden: (count: number) => counted(count, "file hidden", "files hidden"),
-  recordedPaths: (count: number) =>
-    counted(count, "recorded path", "recorded paths"),
+  directoryPaths: (total: number, excluded?: number) =>
+    counted(total, "recorded path", "recorded paths") +
+    (excluded === undefined
+      ? ""
+      : " · " + formatNumber(excluded) + " excluded") +
+    ".",
   unplacedGaps: (count: number) =>
     counted(count, "gap without a file", "gaps without a file"),
   results: (count: number) => counted(count, "result", "results"),
@@ -225,7 +229,7 @@ const messages = {
   excluded: (count: number) => formatNumber(count) + " excluded",
   excludedByFilters: (count: number) =>
     formatNumber(count) + " excluded by browse filters",
-  matchLine: (line: number) => "Match on line " + formatNumber(line),
+  matchLine: (line: number) => "Match on line " + line,
   indexingNotes: (count: number) =>
     counted(count, "indexing note describes", "indexing notes describe") +
     " what evidence is available for this selection.",
@@ -237,7 +241,7 @@ const messages = {
     formatNumber(total),
   sitePosition: (current: number, total: number) =>
     formatNumber(current) + " / " + formatNumber(total),
-  errorLine: (line: number) => " · line " + formatNumber(line),
+  errorLine: (line: number) => " · line " + line,
   limit: (
     name: string,
     maximum: string,

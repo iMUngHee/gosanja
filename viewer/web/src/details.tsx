@@ -73,7 +73,8 @@ export function Details({
   stepSite: (direction: -1 | 1) => void;
   close?: () => void;
 }) {
-  const { messages, text, gapDescription, formatNumber } = useDisplay();
+  const { messages, text, gapDescription, kindDescription, formatNumber } =
+    useDisplay();
   const directory =
     screen.route.kind === "files" ? screen.route.directory : undefined;
   const sites =
@@ -291,7 +292,16 @@ export function Details({
                           <strong>{label}</strong>
                         )}
                         {row.badge && (
-                          <span class="kind-badge">{text(row.badge)}</span>
+                          <span
+                            class="kind-badge"
+                            title={
+                              typeof row.badge === "string"
+                                ? kindDescription(row.badge)
+                                : undefined
+                            }
+                          >
+                            {text(row.badge)}
+                          </span>
                         )}
                         {row.gap_kind && (
                           <>

@@ -61,6 +61,7 @@ function Viewer({
   setLanguage: (language: Locale | undefined) => void;
 }) {
   const { messages, text } = useDisplay();
+  const explicitLanguage = useRef<Locale | undefined>(undefined);
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
     crypto.getRandomValues(new Uint32Array(4)).join("-"),
@@ -169,7 +170,11 @@ function Viewer({
           ? event.state.input
           : undefined;
       setTheme(saved.theme);
-      setLanguage(saved.language);
+      const restoredLanguage = saved.language ?? explicitLanguage.current;
+      if (saved.language === undefined && restoredLanguage !== undefined) {
+        writeLanguage(restoredLanguage);
+      }
+      setLanguage(restoredLanguage);
       setUrl(saved.snapshot ?? "");
       navigation.current = saved.navigation;
       if (
@@ -304,15 +309,18 @@ function Viewer({
         value={language ?? "auto"}
         onChange={(event) => {
           const selected = localeFrom(event.currentTarget.value);
+          explicitLanguage.current = selected;
           writeLanguage(selected);
           setLanguage(selected);
         }}
       >
-        {(["auto", "en", "ko"] as const).map((option) => (
-          <option key={option} value={option}>
-            {messages.languageOption[option]}
-          </option>
-        ))}
+        <option value="auto">{messages.browserDefaultLanguage}</option>
+        <option value="en" lang="en">
+          {"English"}
+        </option>
+        <option value="ko" lang="ko">
+          {"한국어"}
+        </option>
       </select>
     </label>
   );

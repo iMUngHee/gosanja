@@ -6,10 +6,10 @@ use gosanja_viewer_model::{
     TestVisibility,
 };
 
-use crate::dto::{Location, RelationshipLabel, Route, Row, View, word};
+use crate::dto::{DisplayText, Location, RelationshipLabel, Route, Row, View, word};
 use crate::query::site_row;
 
-type Sites = BTreeMap<(Option<Location>, Option<crate::dto::DisplayText>), (Row, bool)>;
+type Sites = BTreeMap<(Option<Location>, Option<DisplayText>), (Row, bool)>;
 
 #[derive(Default)]
 struct Peer {
@@ -114,7 +114,7 @@ pub(crate) fn related(
         } else {
             format!("{selected} → {name}")
         };
-        let mut group = Row::new(&caption).with_badge(M::RelationKinds {
+        let mut group = Row::new(DisplayText::recorded(&caption)).with_badge(M::RelationKinds {
             kinds: peer.kinds.into_iter().collect(),
         });
         group.offset = Some(sequence.len());
@@ -143,7 +143,7 @@ pub(crate) fn related(
         groups.push(group);
         for (_, (mut site, visible)) in peer.sites {
             if visible {
-                site.detail = Some((&caption).into());
+                site.detail = Some(DisplayText::recorded(&caption));
                 sequence.push(site);
             }
         }
@@ -215,7 +215,7 @@ fn extend_sites(
     }
 }
 
-pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, crate::dto::DisplayText) {
+pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, DisplayText) {
     model.entity(key).detail.map_or_else(
         || {
             (
@@ -226,7 +226,7 @@ pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, crate::dto::
         |detail| {
             let path = detail.row.def.as_ref().map_or_else(
                 || M::NoRecordedDefinition.into(),
-                |definition| (&definition.file).into(),
+                |definition| DisplayText::recorded(&definition.file),
             );
             (detail.row.name.clone(), path)
         },

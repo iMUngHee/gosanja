@@ -997,11 +997,7 @@ export function Snapshot({
                     <>
                       <p class="muted">
                         {tree.total !== undefined &&
-                          messages.recordedPaths(tree.total)}
-                        {tree.excluded === undefined
-                          ? ""
-                          : " · " + messages.excluded(tree.excluded)}
-                        .
+                          messages.directoryPaths(tree.total, tree.excluded)}
                       </p>
                       {tree.rows.length || tree.unplaced_gaps ? (
                         <ul class="rows" aria-label={messages.directorySummary}>

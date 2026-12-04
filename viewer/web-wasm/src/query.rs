@@ -1,6 +1,7 @@
 use crate::dto::DisplayMessage as M;
 use crate::dto::{
-    Location, LocationKind, PackageId, Problem, RelationshipLabel, Request, Route, Row, View, word,
+    DisplayText, Location, LocationKind, PackageId, Problem, RelationshipLabel, Request, Route,
+    Row, View, word,
 };
 use gosanja_schema::{
     position::Range,
@@ -61,7 +62,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
             .map(|(result, excluded)| {
                 let baseline = visibility.hides_tests().then_some(result.total + excluded);
                 project(
-                    &package.name,
+                    DisplayText::recorded(&package.name),
                     result,
                     |relation| relation_row(model, relation),
                     baseline,
@@ -178,7 +179,7 @@ fn directory_view(
         if directory.is_empty() {
             M::Files.into()
         } else {
-            crate::dto::DisplayText::from(directory)
+            DisplayText::recorded(directory)
         },
         result,
         |node| {
@@ -253,11 +254,12 @@ fn listings(
             M::Targets,
             model.targets(page)?,
             |target| {
-                Row::new(&target.name)
-                    .with_detail(format!(
-                        "{} · {} · {}",
-                        target.kind, target.scope, target.src
-                    ))
+                Row::new(DisplayText::recorded(&target.name))
+                    .with_badge(DisplayText::recorded(&target.kind))
+                    .with_detail(DisplayText::recorded(format!(
+                        "{} · {}",
+                        target.scope, target.src
+                    )))
                     .with_target(&target.key)
             },
             None,
@@ -268,7 +270,7 @@ fn listings(
             |entry| {
                 let package = entry.package;
                 Row::link(
-                    &package.name,
+                    DisplayText::recorded(&package.name),
                     Route::External {
                         package: PackageId {
                             manager: package.manager.clone(),
@@ -336,7 +338,7 @@ fn listings(
 }
 
 fn project<T>(
-    title: impl Into<crate::dto::DisplayText>,
+    title: impl Into<DisplayText>,
     page: Page<'_, T>,
     map: impl FnMut(T) -> Row,
     baseline: Option<usize>,
@@ -358,12 +360,12 @@ fn overview(
 ) -> Result<View, QueryError> {
     let manifest = model.manifest();
     let mut view = directory_view(model, "", selection, visibility, page)?;
-    view.title = (&manifest.project.name).into();
+    view.title = DisplayText::recorded(&manifest.project.name);
     view.links.push(Row::link(M::BrowseTargets, Route::Targets));
-    view.fact(M::SnapshotSchema, &manifest.schema);
+    view.fact(M::SnapshotSchema, DisplayText::recorded(&manifest.schema));
     view.fact(
         M::Producer,
-        format!("{} {}", manifest.tool.name, manifest.tool.version),
+        DisplayText::recorded(format!("{} {}", manifest.tool.name, manifest.tool.version)),
     );
     let counts = manifest.counts;
     let relationships = visibility.relation_count();
@@ -389,12 +391,14 @@ fn overview(
     for scope in &manifest.scopes {
         let layers = scope.layers;
         view.scopes
-            .push(Row::new(&scope.path).with_detail(M::LayerSummary {
-                base: word(layers.base),
-                syntax: word(layers.syntax),
-                calls: word(layers.calls),
-                build: word(layers.build),
-            }));
+            .push(
+                Row::new(DisplayText::recorded(&scope.path)).with_detail(M::LayerSummary {
+                    base: word(layers.base),
+                    syntax: word(layers.syntax),
+                    calls: word(layers.calls),
+                    build: word(layers.build),
+                }),
+            );
     }
     Ok(view)
 }
@@ -407,11 +411,11 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
         return view;
     };
     let row = detail.row;
-    let mut view = View::new(&row.name);
+    let mut view = View::new(DisplayText::recorded(&row.name));
     entity_identity(&mut view, row, key);
     if let Some(syntax) = detail.syntax {
         if let Some(visibility) = &syntax.visibility {
-            view.fact(M::Visibility, visibility);
+            view.fact(M::Visibility, DisplayText::recorded(visibility));
         }
         for (label, values) in [
             (M::Qualifiers, &syntax.qualifiers),
@@ -419,10 +423,10 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
             (M::Directives, &syntax.directives),
         ] {
             if let Some(values) = values {
-                view.fact(label, values.join(", "));
+                view.fact(label, DisplayText::recorded(values.join(", ")));
             }
         }
-        view.fact(M::SyntaxProvenance, &syntax.src);
+        view.fact(M::SyntaxProvenance, DisplayText::recorded(&syntax.src));
     }
     view.breadcrumb = detail.breadcrumb.into_iter().map(entity_row).collect();
     view.coverage = Some(lookup.coverage.into());
@@ -497,18 +501,21 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
 
 fn entity_identity(view: &mut View, row: &EntityRow, key: &str) {
     if let Some(definition) = &row.def {
-        view.fact(M::File, &definition.file);
+        view.fact(M::File, DisplayText::recorded(&definition.file));
     }
-    view.fact(M::Key, key);
-    view.fact(M::Provenance, &row.src);
+    view.fact(M::Key, DisplayText::recorded(key));
+    view.fact(M::Provenance, DisplayText::recorded(&row.src));
     if let Some(symbol) = &row.symbol {
-        view.fact(M::Symbol, symbol);
+        view.fact(M::Symbol, DisplayText::recorded(symbol));
     }
     if let Some(kind) = &row.kind {
-        view.fact(M::Kind, kind.rsplit(':').next().unwrap_or(kind));
+        view.fact(
+            M::Kind,
+            DisplayText::recorded(kind.rsplit(':').next().unwrap_or(kind)),
+        );
     }
     if let Some(test) = row.test {
-        view.fact(M::TestClassification, word(test));
+        view.fact(M::TestClassification, DisplayText::recorded(word(test)));
     }
 }
 
@@ -532,7 +539,7 @@ fn outline(
             let mut child = path.to_vec();
             child.push(index);
             index += 1;
-            let mut row = Row::new(word(node.k));
+            let mut row = Row::new(DisplayText::recorded(word(node.k)));
             if let Some(file) = file {
                 row.location = Some(Location::range(file, node.range));
             }
@@ -546,7 +553,7 @@ fn outline(
                     path: child,
                 });
             }
-            row.detail = node.detail.as_ref().map(Into::into);
+            row.detail = node.detail.as_ref().map(DisplayText::recorded);
             row
         },
         None,
@@ -572,16 +579,16 @@ fn file(
     visibility: &TestVisibility<'_>,
     page: PageRequest,
 ) -> View {
-    let mut view = View::new(path);
+    let mut view = View::new(DisplayText::recorded(path));
     match model.scope_of_file(path) {
-        Some(FileScope::Recorded(scope)) => view.fact(M::Scope, scope),
+        Some(FileScope::Recorded(scope)) => view.fact(M::Scope, DisplayText::recorded(scope)),
         Some(FileScope::OutsideScopes) => view.fact(M::Scope, M::OutsideScopes),
         None => view.fact(M::Scope, M::FileNotRecorded),
     }
     let counts = model.visible_file_structure(path, visibility);
     if let Some(row) = model.file_row(path) {
         if let Some(language) = &row.language {
-            view.fact(M::Language, language);
+            view.fact(M::Language, DisplayText::recorded(language));
         }
         view.fact(M::RecordedLines, M::number(&row.lines));
     }
@@ -616,7 +623,7 @@ fn file(
 
 fn entity_row(row: &EntityRow) -> Row {
     let mut entry = Row::link(
-        &row.name,
+        DisplayText::recorded(&row.name),
         Route::Entity {
             key: row.key.clone(),
         },
@@ -624,9 +631,9 @@ fn entity_row(row: &EntityRow) -> Row {
     entry.badge = row
         .kind
         .as_ref()
-        .map(|kind| kind.rsplit(':').next().unwrap_or(kind).into());
+        .map(|kind| DisplayText::recorded(kind.rsplit(':').next().unwrap_or(kind)));
     if let Some(def) = &row.def {
-        entry.detail = Some((&def.file).into());
+        entry.detail = Some(DisplayText::recorded(&def.file));
         entry.location =
             Some(Location::range(&def.file, def.name).with_kind(LocationKind::Definition));
     }
@@ -643,7 +650,7 @@ fn file_node(
         FileNode::Directory(path) => {
             let counts = counts.unwrap_or_default();
             Row::link(
-                path,
+                DisplayText::recorded(path),
                 Route::Files {
                     directory: path.into(),
                 },
@@ -656,13 +663,16 @@ fn file_node(
         }
         FileNode::GapOnly(path) => {
             let counts = model.visible_file_structure(path, visibility);
-            Row::link(path, Route::File { path: path.into() })
-                .with_detail(M::GapOnly { gaps: counts.gaps })
+            Row::link(
+                DisplayText::recorded(path),
+                Route::File { path: path.into() },
+            )
+            .with_detail(M::GapOnly { gaps: counts.gaps })
         }
         FileNode::File(row) => {
             let counts = model.visible_file_structure(&row.path, visibility);
             Row::link(
-                &row.path,
+                DisplayText::recorded(&row.path),
                 Route::File {
                     path: row.path.clone(),
                 },
@@ -676,12 +686,7 @@ fn file_node(
     }
 }
 
-fn located(
-    label: impl Into<crate::dto::DisplayText>,
-    file: &str,
-    range: Range,
-    kind: LocationKind,
-) -> Row {
+fn located(label: impl Into<DisplayText>, file: &str, range: Range, kind: LocationKind) -> Row {
     let mut row = Row::new(label);
     row.location = Some(Location::range(file, range).with_kind(kind));
     row
@@ -691,7 +696,7 @@ fn relation_row(model: &SnapshotModel, relation: Relationship<'_>) -> Row {
     let (source, source_file) = crate::relation_view::display(model, relation.from);
     let (target, target_file) = crate::relation_view::display(model, relation.to);
     let mut row = Row::link(
-        format!("{source} → {target}"),
+        DisplayText::recorded(format!("{source} → {target}")),
         Route::Sites { id: relation.id.0 },
     )
     .with_badge(M::RelationKinds {
@@ -763,9 +768,9 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     let names: std::collections::BTreeSet<_> =
         entities.iter().map(|entity| entity.name.as_str()).collect();
     let label = if names.is_empty() {
-        crate::dto::DisplayText::from(M::GapTitle { code: kind.clone() })
+        DisplayText::from(M::GapTitle { code: kind.clone() })
     } else {
-        names.into_iter().collect::<Vec<_>>().join(", ").into()
+        DisplayText::recorded(names.into_iter().collect::<Vec<_>>().join(", "))
     };
     let mut row = Row::new(label).with_provenance(&gap.src);
     row.gap_kind = Some(kind);
@@ -798,7 +803,7 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     {
         row.route = Some(Route::File { path: file.clone() });
         if row.location.is_none() {
-            row.detail = Some(file.into());
+            row.detail = Some(DisplayText::recorded(file));
         }
     }
     row
@@ -843,7 +848,7 @@ mod tests {
             .find(|fact| &fact.label == label)
             .unwrap()
             .value;
-        let crate::dto::DisplayText::Message(message) = value else {
+        let DisplayText::Message(message) = value else {
             panic!("expected numeric fact: {value:?}");
         };
         let M::Number { decimal } = message.as_ref() else {
@@ -858,9 +863,9 @@ mod tests {
         let mut gap = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
         gap.keys = Some(vec!["npm:ts-flow:src/`shapes.ts`/Shape#~1".into()]);
         let row = gap_row(&model, &gap);
-        assert_eq!(row.label, "Shape".into());
+        assert_eq!(row.label, DisplayText::recorded("Shape"));
         assert_eq!(row.gap_kind.as_deref(), Some("symbol-collision"));
-        assert_eq!(row.detail, Some("src/shapes.ts".into()));
+        assert_eq!(row.detail, Some(DisplayText::recorded("src/shapes.ts")));
         assert!(matches!(row.route, Some(Route::File { path }) if path == "src/shapes.ts"));
         assert!(row.location.is_none());
     }

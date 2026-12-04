@@ -24,21 +24,9 @@ pub enum DisplayText {
     Message(Box<DisplayMessage>),
 }
 
-impl From<&str> for DisplayText {
-    fn from(value: &str) -> Self {
+impl DisplayText {
+    pub(crate) fn recorded(value: impl Into<String>) -> Self {
         Self::Recorded(value.into())
-    }
-}
-
-impl From<&String> for DisplayText {
-    fn from(value: &String) -> Self {
-        Self::from(value.as_str())
-    }
-}
-
-impl From<String> for DisplayText {
-    fn from(value: String) -> Self {
-        Self::Recorded(value)
     }
 }
 

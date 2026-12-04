@@ -37,13 +37,15 @@ Use **Language** on the open screen or in the viewer header. **Browser default**
 uses the first supported language in the browser's preference list and falls back to
 English. Choosing English or Korean explicitly adds `lang=en` or `lang=ko` to the current
 address. Select **Browser default** to remove that preference. Bookmarks carry any explicit
-language choice together with the current view.
+language choice together with the current view. Going back to an address without a language
+keeps a language chosen in the same open document.
 
 The viewer localizes its controls, counts and descriptions. Recorded names, paths, source,
-provenance, schema values and gap codes keep their original spelling. Gap badges and coverage
-notes explain the recorded code in the display language. File, line and column coordinates
-use plain digits. **Copy technical diagnostic** preserves the producer's original error detail
-for troubleshooting.
+provenance, schema values and gap codes keep their original spelling. Kind badges and coverage
+notes explain recorded codes in the display language. File, line and column coordinates
+use plain digits. Open **Technical diagnostic** to read the original error detail along with
+the file and record number when available. The copy button appears when the browser supports
+clipboard access.
 
 ## Build and host the web viewer
 

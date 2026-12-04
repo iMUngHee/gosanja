@@ -1048,7 +1048,9 @@ async function expectLanguage(page: Page, locale: "en" | "ko") {
     const values: string[] = [];
     for (const node of document.querySelectorAll<HTMLElement>("body *")) {
       if (
-        node.closest("code, pre, [hidden], details:not([open]) > :not(summary)")
+        node.closest(
+          "code, pre, option[lang], [hidden], details:not([open]) > :not(summary)",
+        )
       )
         continue;
       if (!node.getClientRects().length && node.tagName !== "OPTION") continue;
@@ -1090,6 +1092,8 @@ for (const locale of ["en", "ko"] as const) {
         name: ko ? "화면 언어" : "Language",
       });
       await expect(picker).toHaveValue("auto");
+      await expect(picker.locator('option[value="en"]')).toHaveText("English");
+      await expect(picker.locator('option[value="ko"]')).toHaveText("한국어");
       await expect(
         page.getByRole("heading", {
           name: ko ? "스냅샷 열기" : "Open a snapshot",
@@ -1229,13 +1233,94 @@ test("Korean gap explanations and exact technical diagnostics are available", as
     const alert = page.getByRole("alert");
     await expect(alert).toContainText("스냅샷 파일에 잘못된 데이터가 있습니다");
     await expect(alert).toContainText("manifest.json");
+    const diagnostic = alert.locator("pre code");
+    await expect(diagnostic).toBeHidden();
+    await alert.getByText("기술 진단", { exact: true }).click();
+    await expect(diagnostic).toBeVisible();
+    const original = await diagnostic.innerText();
+    expect(original).toMatch(/EOF|end of file/i);
     await alert.getByRole("button", { name: "기술 진단 복사" }).click();
     await expect(alert.getByRole("status")).toHaveText("진단을 복사했습니다.");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-      /EOF|end of file/i,
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      original,
     );
     await expectLanguage(page, "ko");
+
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+    });
+    await page.reload();
+    await expect(alert).toContainText("manifest.json");
+    await alert.getByText("기술 진단", { exact: true }).click();
+    await expect(diagnostic).toHaveText(original);
+    await expect(
+      alert.getByRole("button", { name: "기술 진단 복사" }),
+    ).toHaveCount(0);
+
+    await page.route("**/snap/rust-basic/entities.jsonl", async (route) => {
+      const response = await route.fetch();
+      const records = (await response.text()).split("\n");
+      records[2] = "{";
+      await route.fulfill({ response, body: records.join("\n") });
+    });
+    await page.goto("/viewer/?snapshot=/snap/rust-basic/");
+    await expect(alert).toContainText("entities.jsonl · 3행");
+    await alert.getByText("기술 진단", { exact: true }).click();
+    await expect(diagnostic).toHaveText(/^entities\.jsonl:3: .+/);
   } finally {
     await context.close();
+  }
+});
+
+test("selected language survives navigation back to a bookmark without lang", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?snapshot=/snap/rust-basic/");
+  const structure = page.getByRole("button", {
+    name: "Structure",
+    exact: true,
+  });
+  await structure.click();
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  const entries = await page.evaluate(() => history.length);
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "개요", exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/lang=ko/);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+
+  await page.getByRole("combobox", { name: "화면 언어" }).selectOption("auto");
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Overview", exact: true }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("lang")).toBe(false);
+});
+
+test("both viewer headers fit at 740 by 480", async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 480 });
+  for (const locale of ["en", "ko"] as const) {
+    await page.goto(`/viewer/?snapshot=/snap/rust-basic/&lang=${locale}`);
+    await expect(
+      page.getByRole("combobox", {
+        name: locale === "en" ? "Language" : "화면 언어",
+      }),
+    ).toBeVisible();
+    const header = page.locator(".app-bar");
+    const fit = await header.evaluate((bar) => {
+      const controls = [...bar.querySelectorAll("button, select, label")];
+      return controls.every((control) => {
+        const { left, right } = control.getBoundingClientRect();
+        return left >= 0 && right <= innerWidth;
+      });
+    });
+    expect(fit).toBe(true);
+    if (capture) {
+      await page.screenshot({
+        path: resolve(capture, `overview-${locale}-740.png`),
+      });
+    }
   }
 });

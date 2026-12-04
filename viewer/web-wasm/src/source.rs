@@ -6,7 +6,7 @@ use gosanja_viewer_model::{
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{CoverageInfo, Location, LocationKind, Problem, Route, Row};
+use crate::dto::{CoverageInfo, DisplayText, Location, LocationKind, Problem, Route, Row};
 
 #[derive(Debug)]
 pub(crate) struct Attachment(pub VerifiedSource);
@@ -73,7 +73,7 @@ impl Attachment {
                 {
                     (
                         Row::link(
-                            &entity.name,
+                            DisplayText::recorded(&entity.name),
                             Route::Entity {
                                 key: entity.key.clone(),
                             },
@@ -142,12 +142,12 @@ impl Attachment {
                                 .collect::<Vec<_>>()
                                 .join(" › ");
                             Row::link(
-                                &entry.entity.name,
+                                DisplayText::recorded(&entry.entity.name),
                                 Route::Entity {
                                     key: entry.entity.key.clone(),
                                 },
                             )
-                            .with_detail(path)
+                            .with_detail(DisplayText::recorded(path))
                         })
                         .collect()
                 })
@@ -265,11 +265,11 @@ mod tests {
             directory: String::new(),
         });
         assert_eq!(view.total, Some(1));
-        assert_eq!(view.rows[0].label, "unicode.rs".into());
+        assert_eq!(view.rows[0].label, DisplayText::recorded("unicode.rs"));
         let detail = query(Route::File {
             path: "unicode.rs".into(),
         });
-        assert_eq!(detail.title, "unicode.rs".into());
+        assert_eq!(detail.title, DisplayText::recorded("unicode.rs"));
         assert_eq!(detail.total, Some(0));
     }
 }

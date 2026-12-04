@@ -314,6 +314,10 @@ progress {
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
+.technical-diagnostic pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .problem strong:empty {
   display: none;
 }
@@ -796,6 +800,14 @@ mark.point {
   min-width: 0;
   background: var(--chrome);
 }
+.app-actions .check,
+.app-actions .language-picker,
+.app-actions > button {
+  white-space: nowrap;
+}
+:lang(ko) {
+  word-break: keep-all;
+}
 .app-actions {
   display: flex;
   align-items: center;
@@ -1078,10 +1090,7 @@ mark.point {
     block-size: 25px;
   }
 }
-@media (max-width: 680px) {
-  .application {
-    grid-template-columns: 96px minmax(0, 1fr);
-  }
+@media (max-width: 940px) {
   .app-bar {
     flex-wrap: wrap;
     padding: 7px 8px;
@@ -1096,6 +1105,11 @@ mark.point {
   }
   .app-actions .quiet {
     margin-left: auto;
+  }
+}
+@media (max-width: 680px) {
+  .application {
+    grid-template-columns: 96px minmax(0, 1fr);
   }
   .app-rail {
     padding: 7px 4px;
@@ -1139,6 +1153,7 @@ mark.point {
     padding-inline: 8px;
   }
   .tile strong {
+    font-size: 13px;
     word-break: keep-all;
   }
   .tile data {

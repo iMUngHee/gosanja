@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { parsers } from "prettier/plugins/typescript";
 import { localeFrom, preferredLocale } from "../src/locale.ts";
 import { catalogs } from "../src/messages.ts";
-import { displays } from "../src/display-text.ts";
+import { displayLabels, displays } from "../src/display-text.ts";
 
 test("chooses the first supported browser language or falls back to English", () => {
   assert.equal(preferredLocale(["fr-CA", "ko-KR", "en"]), "ko");
@@ -67,5 +69,98 @@ test("displays typed counts, gap explanations and raw evidence in either languag
       `symbol-collision · src/lib.rs · ${gapDescription("symbol-collision")}`,
     );
     assert.equal(/[가-힣]/.test(note), locale === "ko");
+  }
+});
+
+test("line labels leave four-digit source coordinates ungrouped", () => {
+  for (const { messages } of Object.values(catalogs)) {
+    for (const format of [
+      messages.lineNumber,
+      messages.matchLine,
+      messages.errorLine,
+    ]) {
+      assert.match(format(1234), /1234/);
+    }
+  }
+  assert.equal(catalogs.ko.messages.filesHidden(1234), "파일 1,234개 숨김");
+});
+
+test("each static Korean message and display label contains Hangul", () => {
+  const untranslated = { typicalSnapshotUrl: "https://host.example/snapshot/" };
+  assert.equal(
+    catalogs.ko.messages.typicalSnapshotUrl,
+    untranslated.typicalSnapshotUrl,
+  );
+  const assertKorean = (table: object, prefix = "") => {
+    for (const [key, value] of Object.entries(table)) {
+      const name = prefix + key;
+      if (typeof value === "string" && !Object.hasOwn(untranslated, name)) {
+        assert.match(value, /\p{Script=Hangul}/u, name);
+      } else if (value !== null && typeof value === "object") {
+        assertKorean(value, name + ".");
+      }
+    }
+  };
+
+  assertKorean(catalogs.ko.messages);
+  for (const [table, labels] of Object.entries(displayLabels)) {
+    for (const [key, [, korean]] of Object.entries(labels)) {
+      assert.match(korean, /\p{Script=Hangul}/u, table + "." + key);
+    }
+  }
+});
+
+test("JSX labels use message tables except for the brand and language names", async () => {
+  const permittedLiterals = new Set([
+    "dashboard.tsx:Gosanja",
+    "app.tsx:English",
+    "app.tsx:한국어",
+  ]);
+  const labelAttributes = new Set([
+    "aria-label",
+    "aria-description",
+    "aria-placeholder",
+    "aria-roledescription",
+    "alt",
+    "placeholder",
+    "title",
+  ]);
+  const directory = new URL("../src/", import.meta.url);
+  for (const file of readdirSync(directory, { recursive: true })) {
+    if (!file.endsWith(".tsx")) continue;
+    const source = readFileSync(new URL(file, directory), "utf8");
+    const tree = await parsers.typescript.parse(source, { filepath: file });
+    const visit = (node: unknown, inLabel = false) => {
+      if (node === null || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const child of node) visit(child, inLabel);
+        return;
+      }
+      const item = node as Record<string, unknown>;
+      if (item.type === "JSXAttribute") {
+        const name = item.name as { name: string };
+        if (labelAttributes.has(name.name)) visit(item.value, true);
+        return;
+      }
+      if (item.type === "JSXText" || (inLabel && item.type === "Literal")) {
+        if (typeof item.value !== "string") return;
+        const value = item.value.trim();
+        if (/\p{L}/u.test(value)) {
+          assert(
+            permittedLiterals.has(file + ":" + value),
+            file + ": " + value,
+          );
+        }
+        return;
+      }
+      if (item.type === "JSXExpressionContainer") {
+        const expression = item.expression as { type: string };
+        if (expression.type === "Literal") visit(expression, true);
+        else visit(expression);
+        return;
+      }
+      for (const child of Object.values(item)) visit(child);
+    };
+    visit(tree);
   }
 });
