@@ -6,6 +6,10 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Browse snapshot structure in a layered map and open an arrow's recorded references
+  alongside verified source. The map supports scope navigation, grouping suggestions
+  and English and Korean controls.
+
 - Add a static web viewer for browsing snapshots and inspecting verified source files.
 - Add English and Korean display languages for the web viewer. The viewer follows
   browser preferences by default and shares explicit language choices in its URL.

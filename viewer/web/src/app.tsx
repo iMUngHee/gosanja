@@ -100,7 +100,7 @@ function Viewer({
   const [url, setUrl] = useState(bookmark.snapshot ?? "");
 
   const navigate = useCallback(
-    (next: Navigation) => {
+    (next: Navigation, replace = false) => {
       const previous = navigation.current;
       const advance =
         previous &&
@@ -108,6 +108,8 @@ function Viewer({
           previous.hideTests !== next.hideTests ||
           previous.target !== next.target ||
           previous.offset !== next.offset ||
+          JSON.stringify(previous.structure) !==
+            JSON.stringify(next.structure) ||
           JSON.stringify(previous.route) !== JSON.stringify(next.route) ||
           JSON.stringify(previous.focus) !== JSON.stringify(next.focus) ||
           previous.site?.offset !== next.site?.offset);
@@ -120,7 +122,7 @@ function Viewer({
         theme,
         base.current,
         next,
-        advance && !sameSite ? "push" : "replace",
+        advance && !sameSite && !replace ? "push" : "replace",
         inputIndex.current,
         documentId,
       );

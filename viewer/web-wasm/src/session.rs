@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 use crate::dto::{Problem, Request, View};
 use crate::query;
 use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
+use crate::structure_view::{self, StructureReply, StructureRequest};
 
 #[wasm_bindgen]
 #[derive(Debug, Default)]
@@ -108,6 +109,23 @@ impl Session {
             Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
         })?;
         query::view(self.model()?, &request)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn structure(&self, request: Ts<StructureRequest>) -> Result<Ts<StructureReply>, JsValue> {
+        let request = request.to_rust().map_err(|error| {
+            Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+        })?;
+        structure_view::project(self.model()?, request)?
             .into_ts()
             .map_err(|error| {
                 Problem::new("binding", M::BindingFailed)

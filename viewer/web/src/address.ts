@@ -1,6 +1,17 @@
-import type { Location, Route } from "../bindings/gosanja_web.js";
+import type {
+  Location,
+  Route,
+  StructureScope,
+} from "../bindings/gosanja_web.js";
 import { localeFrom } from "./locale.ts";
 import type { Locale } from "./locale.ts";
+
+export type StructureBookmark = {
+  scope: StructureScope;
+  groups: string[];
+  edge?: { from: string; to: string };
+  site?: number;
+};
 
 export const themes = ["Tokyo Night", "Catppuccin", "Dracula"] as const;
 export type Theme = (typeof themes)[number];
@@ -20,7 +31,10 @@ export type Navigation = {
   };
   hideTests?: boolean;
   target?: string;
+  structure?: StructureBookmark;
 };
+
+export const navigationLimit = 8192;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -121,13 +135,40 @@ function readLocation(value: unknown): Location | undefined {
   };
 }
 
+function structureFrom(value: unknown): StructureBookmark | undefined {
+  const saved = record(value);
+  const scope = record(saved.scope);
+  if (
+    !Array.isArray(saved.groups) ||
+    !saved.groups.every((entry) => typeof entry === "string")
+  )
+    return undefined;
+  const parsedScope =
+    scope.kind === "directory" && typeof scope.path === "string"
+      ? { kind: "directory" as const, path: scope.path }
+      : scope.kind === "group" && typeof scope.owner === "string"
+        ? { kind: "group" as const, owner: scope.owner }
+        : undefined;
+  if (!parsedScope) return undefined;
+  const edge = record(saved.edge);
+  return {
+    scope: parsedScope,
+    groups: [...new Set<string>(saved.groups)].sort(),
+    edge:
+      typeof edge.from === "string" && typeof edge.to === "string"
+        ? { from: edge.from, to: edge.to }
+        : undefined,
+    site: natural(saved.site),
+  };
+}
+
 export function readAddress(query = location.search) {
   const search = new URLSearchParams(query);
   const theme =
     themes.find((name) => name === search.get("theme")) ?? themes[0];
   let navigation: Navigation | undefined;
   const saved = search.get("view");
-  if (saved && saved.length < 8192) {
+  if (saved && saved.length < navigationLimit) {
     try {
       const data = record(JSON.parse(saved));
       const route = routeFrom(data.route);
@@ -170,6 +211,7 @@ export function readAddress(query = location.search) {
               ? { route, offset, total }
               : undefined,
           hideTests: data.hideTests === true,
+          structure: structureFrom(data.structure),
           target:
             typeof data.target === "string"
               ? data.target

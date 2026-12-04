@@ -72,6 +72,7 @@ web_run() {
     env -i PATH="$node_bin:$PATH" HOME="$scratch/npm-home" TMPDIR="$scratch" \
         npm_config_cache="$npm_cache" PLAYWRIGHT_BROWSERS_PATH="$browser_cache" \
         GOSANJA_FIXTURES="$fixtures" GOSANJA_CAPTURE_DIR="${GOSANJA_CAPTURE_DIR:-}" \
+        GOSANJA_STRUCTURE_CORPUS="${GOSANJA_STRUCTURE_CORPUS:-}" \
         GOSANJA_VIEWER_MANIFEST="$manifest" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
         RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" "$@"
 }
@@ -84,8 +85,8 @@ artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl")
 wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_web "$artifact"
 node web-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_web.js" "$fixtures/rust-basic/expected"
 map_artifact=$(node web-wasm/tests/wasm-artifact.mjs "$scratch/build.jsonl" gosanja_viewer_map_wasm)
-wasm-bindgen --target web --out-dir "$scratch/map" --out-name gosanja_map "$map_artifact"
-node map-wasm/tests/bindings-smoke.mjs "$scratch/map/gosanja_map.js" "$scratch/map/gosanja_map_bg.wasm"
+wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_map "$map_artifact"
+node map-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_map.js" "$web/bindings/gosanja_map_bg.wasm"
 
 cd "$web"
 if ! web_run npm ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then

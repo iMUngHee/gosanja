@@ -31,6 +31,21 @@ try {
     else session.read_table(name, bytes);
   }
   session.finish();
+  const scope = { scope: { kind: "directory", path: "src" }, groups: [], hide_tests: false };
+  const structure = session.structure({ ...scope, action: { kind: "view" } });
+  assert.equal(structure.kind, "view");
+  assert.equal(structure.view.scope.path, "src");
+  const edge = structure.view.edges.find((row) => !row.incoming && !row.outgoing);
+  assert(edge);
+  const sites = session.structure({
+    ...scope, hint: structure.view.scope.id,
+    action: { kind: "sites", edge: edge.id, from: edge.from, to: edge.to, offset: 0 },
+  });
+  assert.equal(sites.items.length, edge.counts.shown);
+  assert(sites.items.some((item) => item.location.file === "src/lib.rs"));
+  assert.throws(() => session.structure({
+    ...scope, action: { kind: "sites", edge: edge.id, from: edge.to, to: edge.from, offset: 0 },
+  }), { kind: "structure" });
   const page = session.query({ route: { kind: "overview" }, offset: 0, hide_tests: false });
   assert.deepEqual(page.facts.find(({ label }) => label.id === "entities"), {
     label: { id: "entities" },

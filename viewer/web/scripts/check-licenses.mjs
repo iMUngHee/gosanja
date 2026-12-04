@@ -63,10 +63,10 @@ if (process.argv[2] === "--notices") {
       )
       .map((pkg) => pkg.id),
   );
-  const entry = metadata.packages.find(
-    (pkg) => pkg.name === "gosanja-viewer-web",
-  );
-  const queue = [entry.id];
+  const entries = new Set(["gosanja-viewer-web", "gosanja-viewer-map-wasm"]);
+  const queue = metadata.packages
+    .filter((pkg) => entries.has(pkg.name))
+    .map((pkg) => pkg.id);
   const seen = new Set();
   for (const id of queue) {
     if (seen.has(id) || hostMacros.has(id)) continue;

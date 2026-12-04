@@ -6,6 +6,7 @@ mod query;
 mod relation_view;
 mod session;
 mod source;
+mod structure_view;
 
 use gosanja_viewer_model::{Limits, Table};
 use tsify::{Ts, Tsify};

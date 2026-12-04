@@ -1,0 +1,691 @@
+use std::collections::BTreeSet;
+
+use gosanja_schema::position::Site;
+use gosanja_viewer_model::structure::{
+    DefinitionLocation, DefinitionNeighbor, Endpoint, GroupingAnchor, GroupingSuggestion,
+    ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind, Scope, ScopeDependency,
+    SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
+    TestView, Totals, View,
+};
+use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
+use serde::{Deserialize, Serialize};
+use tsify::Tsify;
+
+use crate::dto::{CoverageInfo, DisplayMessage, Location, LocationKind, Problem};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum StructureScope {
+    Directory { path: String },
+    Group { owner: String },
+}
+
+impl StructureScope {
+    fn matches(&self, node: NodeInfo<'_>) -> bool {
+        match self {
+            Self::Directory { path } => node.kind == NodeKind::Directory && node.path == path,
+            Self::Group { owner } => node.kind == NodeKind::Group && node.cluster == owner,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct StructureRequest {
+    pub scope: StructureScope,
+    pub hint: Option<usize>,
+    pub groups: Vec<String>,
+    pub hide_tests: bool,
+    pub action: StructureAction,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum StructureAction {
+    View,
+    Sites {
+        edge: usize,
+        from: usize,
+        to: usize,
+        offset: usize,
+    },
+    Dependencies {
+        offset: usize,
+    },
+    Suggestions {
+        offset: usize,
+    },
+    Neighbors {
+        key: String,
+        incoming: bool,
+        offset: usize,
+    },
+    NeighborSites {
+        key: String,
+        neighbor: String,
+        incoming: bool,
+        offset: usize,
+    },
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum StructureReply {
+    View {
+        view: Box<StructureMapView>,
+    },
+    Sites {
+        items: Vec<StructureSite>,
+        counts: StructureCount,
+        next: Option<usize>,
+    },
+    Dependencies {
+        items: Vec<StructureDefinition>,
+        unknown: StructureCount,
+        next: Option<usize>,
+    },
+    Suggestions {
+        items: Vec<StructureSuggestion>,
+        withheld: usize,
+        next: Option<usize>,
+    },
+    Neighbors {
+        items: Vec<StructureDefinition>,
+        next: Option<usize>,
+    },
+    NeighborSites {
+        items: Vec<StructureNeighborSite>,
+        next: Option<usize>,
+    },
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureMapView {
+    pub scope: StructureNode,
+    pub breadcrumbs: Vec<StructureNode>,
+    pub nodes: Vec<StructureCard>,
+    pub edges: Vec<StructureEdge>,
+    pub outside: Vec<StructureNode>,
+    pub counts: StructureTotals,
+    pub coverage: CoverageInfo,
+    pub external: StructureCount,
+    pub unassigned: StructureCount,
+    pub missing_groups: Vec<String>,
+    pub scope_unavailable: bool,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureNode {
+    pub id: usize,
+    pub scope: Option<StructureScope>,
+    pub name: String,
+    pub path: String,
+}
+
+impl From<NodeInfo<'_>> for StructureNode {
+    fn from(node: NodeInfo<'_>) -> Self {
+        let (path, name) = if node.parent.is_some() {
+            (node.path, node.name)
+        } else {
+            ("", "")
+        };
+        let scope = match node.kind {
+            NodeKind::Directory => Some(StructureScope::Directory { path: path.into() }),
+            NodeKind::Group => Some(StructureScope::Group {
+                owner: node.cluster.into(),
+            }),
+            NodeKind::File => None,
+        };
+        Self {
+            id: node.id.0,
+            scope,
+            name: name.into(),
+            path: path.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureCard {
+    pub node: StructureNode,
+    pub rank: usize,
+    pub ordinal: usize,
+    pub component: usize,
+    pub counts: StructureTotals,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureEdge {
+    pub id: usize,
+    pub from: usize,
+    pub to: usize,
+    pub incoming: bool,
+    pub outgoing: bool,
+    pub counts: StructureCount,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureTotals {
+    pub files: StructureCount,
+    pub internal: StructureCount,
+    pub incoming: StructureCount,
+    pub outgoing: StructureCount,
+}
+
+impl From<Totals> for StructureTotals {
+    fn from(totals: Totals) -> Self {
+        Self {
+            files: totals.files.into(),
+            internal: totals.internal.into(),
+            incoming: totals.incoming.into(),
+            outgoing: totals.outgoing.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureCount {
+    pub shown: usize,
+    pub hidden: usize,
+}
+
+impl From<SelectionCount> for StructureCount {
+    fn from(count: SelectionCount) -> Self {
+        Self {
+            shown: count.shown,
+            hidden: count.hidden,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureSite {
+    pub location: Location,
+    pub target: Option<Location>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureNeighborSite {
+    pub location: Option<Location>,
+    pub from: String,
+    pub to: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureDefinition {
+    pub key: String,
+    pub name: String,
+    pub location: Option<Location>,
+    pub sites: StructureCount,
+    pub relations: Option<StructureCount>,
+}
+
+impl From<ScopeDependency<'_>> for StructureDefinition {
+    fn from(item: ScopeDependency<'_>) -> Self {
+        Self {
+            key: item.key.into(),
+            name: item.name.into(),
+            location: Some(definition_location(item.location)),
+            sites: item.references.into(),
+            relations: None,
+        }
+    }
+}
+
+impl From<DefinitionNeighbor<'_>> for StructureDefinition {
+    fn from(item: DefinitionNeighbor<'_>) -> Self {
+        Self {
+            key: item.key.into(),
+            name: item.name.into(),
+            location: item.location.map(definition_location),
+            sites: item.sites.into(),
+            relations: Some(item.relations.into()),
+        }
+    }
+}
+
+impl From<NeighborEvidence<'_>> for StructureNeighborSite {
+    fn from(item: NeighborEvidence<'_>) -> Self {
+        Self {
+            location: item.site.map(site_location),
+            from: item.from.into(),
+            to: item.to.into(),
+            provenance: item.provenance.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureSuggestion {
+    pub owner: StructureAnchor,
+    pub members: Vec<StructureAnchor>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureAnchor {
+    pub name: String,
+    pub location: Location,
+}
+
+impl From<GroupingAnchor<'_>> for StructureAnchor {
+    fn from(anchor: GroupingAnchor<'_>) -> Self {
+        Self {
+            name: anchor.name.into(),
+            location: definition_location(anchor.definition),
+        }
+    }
+}
+
+impl From<GroupingSuggestion<'_>> for StructureSuggestion {
+    fn from(suggestion: GroupingSuggestion<'_>) -> Self {
+        Self {
+            owner: suggestion.owner.into(),
+            members: suggestion.members.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+fn definition_location(definition: DefinitionLocation<'_>) -> Location {
+    Location::range(definition.file, definition.range).with_kind(LocationKind::Definition)
+}
+
+fn site_location(site: &Site) -> Location {
+    Location::range(site.file(), site.range()).with_kind(LocationKind::Reference)
+}
+
+fn page(offset: usize) -> PageRequest {
+    PageRequest { offset, limit: 50 }
+}
+
+fn endpoint_id(endpoint: Endpoint) -> usize {
+    match endpoint {
+        Endpoint::Child(id) | Endpoint::Outside(id) => id.0,
+    }
+}
+
+fn map_view(
+    graph: &StructureModel<'_>,
+    view: &View<'_>,
+    missing_groups: Vec<String>,
+    scope_unavailable: bool,
+) -> StructureMapView {
+    let mut breadcrumbs = Vec::new();
+    let mut cursor = view.scope.parent;
+    while let Some(parent) = cursor.and_then(|id| graph.node(id)) {
+        breadcrumbs.push(parent.into());
+        cursor = parent.parent;
+    }
+    breadcrumbs.reverse();
+    let mut outside = BTreeSet::new();
+    let edges = view
+        .edges()
+        .iter()
+        .map(|edge| {
+            let incoming = matches!(edge.from, Endpoint::Outside(_));
+            let outgoing = matches!(edge.to, Endpoint::Outside(_));
+            let from = endpoint_id(edge.from);
+            let to = endpoint_id(edge.to);
+            if incoming {
+                outside.insert(from);
+            }
+            if outgoing {
+                outside.insert(to);
+            }
+            StructureEdge {
+                id: edge.id,
+                from,
+                to,
+                incoming,
+                outgoing,
+                counts: edge.references.into(),
+            }
+        })
+        .collect();
+    StructureMapView {
+        scope: view.scope.into(),
+        breadcrumbs,
+        nodes: view
+            .nodes()
+            .iter()
+            .map(|item| StructureCard {
+                node: item.info.into(),
+                rank: item.order.layer,
+                ordinal: item.order.ordinal,
+                component: item.order.component,
+                counts: item.totals.into(),
+            })
+            .collect(),
+        edges,
+        outside: outside
+            .into_iter()
+            .filter_map(|id| graph.node(NodeId(id)))
+            .map(Into::into)
+            .collect(),
+        counts: view.totals.into(),
+        coverage: view.coverage.snapshot.clone().into(),
+        external: view.coverage.scope_external.into(),
+        unassigned: view.coverage.scope_unassigned.into(),
+        missing_groups,
+        scope_unavailable,
+    }
+}
+
+fn resolve_scope(
+    graph: &StructureModel<'_>,
+    wanted: &StructureScope,
+    hint: Option<usize>,
+) -> Result<Scope, StructureError> {
+    let path = match wanted {
+        StructureScope::Directory { path } if path.is_empty() => return Ok(Scope::Root),
+        StructureScope::Directory { path } | StructureScope::Group { owner: path } => path,
+    };
+    if let Some(node) = hint.and_then(|id| graph.node(NodeId(id)))
+        && wanted.matches(node)
+    {
+        return Ok(Scope::Node(node.id));
+    }
+    let mut scope = Scope::Root;
+    loop {
+        let view = graph.view(StructureQuery {
+            scope,
+            tests: TestView::Include,
+        })?;
+        if let Some(node) = view.nodes().iter().find(|node| wanted.matches(node.info)) {
+            return Ok(Scope::Node(node.info.id));
+        }
+        let next = view.nodes().iter().find(|node| {
+            node.info.kind == NodeKind::Directory
+                && path
+                    .strip_prefix(node.info.path)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        scope = Scope::Node(next.ok_or(StructureError::UnknownScope)?.info.id);
+    }
+}
+
+fn group_rules(
+    snapshot: &SnapshotModel,
+    groups: &[String],
+) -> Result<(Vec<ModuleRule>, Vec<String>), StructureError> {
+    let mut owners: BTreeSet<&str> = groups.iter().map(String::as_str).collect();
+    let mut rules = Vec::new();
+    let mut next = Some(0);
+    while let Some(offset) = next.filter(|_| !owners.is_empty()) {
+        let suggestions = snapshot.grouping_suggestions(page(offset))?;
+        next = suggestions.next_offset;
+        for suggestion in suggestions.items {
+            let owner = suggestion.owner;
+            if !owners.remove(owner.definition.file) {
+                continue;
+            }
+            rules.extend(
+                std::iter::once(owner)
+                    .chain(suggestion.members)
+                    .map(|anchor| ModuleRule {
+                        path: anchor.definition.file.into(),
+                        prefix: false,
+                        module: owner.name.into(),
+                        cluster: owner.definition.file.into(),
+                    }),
+            );
+        }
+    }
+    Ok((rules, owners.into_iter().map(str::to_owned).collect()))
+}
+
+fn direction(incoming: bool) -> Direction {
+    if incoming {
+        Direction::Incoming
+    } else {
+        Direction::Outgoing
+    }
+}
+
+pub(crate) fn project(
+    snapshot: &SnapshotModel,
+    request: StructureRequest,
+) -> Result<StructureReply, Problem> {
+    project_structure(snapshot, request).map_err(|error| {
+        Problem::new("structure", DisplayMessage::InvalidRequest).with_diagnostic(error.to_string())
+    })
+}
+
+fn project_structure(
+    snapshot: &SnapshotModel,
+    request: StructureRequest,
+) -> Result<StructureReply, StructureError> {
+    let scoped_action = match request.action {
+        StructureAction::Suggestions { offset } => {
+            let result = snapshot.grouping_suggestions(page(offset))?;
+            return Ok(StructureReply::Suggestions {
+                items: result.items.into_iter().map(Into::into).collect(),
+                withheld: result.withheld_for_overlap,
+                next: result.next_offset,
+            });
+        }
+        action => action,
+    };
+    let (modules, missing_groups) = group_rules(snapshot, &request.groups)?;
+    let graph = snapshot.structure(&StructureOptions {
+        sites: SiteBasis::All,
+        modules,
+        ..StructureOptions::default()
+    })?;
+    let tests = if request.hide_tests {
+        TestView::HideTests
+    } else {
+        TestView::Include
+    };
+    let scope = || resolve_scope(&graph, &request.scope, request.hint);
+    let query = |scope| StructureQuery { scope, tests };
+    match scoped_action {
+        StructureAction::View => {
+            let scope = scope();
+            let unavailable = scope.is_err();
+            let view = graph.view(query(scope.unwrap_or(Scope::Root)))?;
+            Ok(StructureReply::View {
+                view: Box::new(map_view(&graph, &view, missing_groups, unavailable)),
+            })
+        }
+        StructureAction::Sites {
+            edge,
+            from,
+            to,
+            offset,
+        } => {
+            let view = graph.view(query(scope()?))?;
+            let edge = view
+                .edges()
+                .get(edge)
+                .filter(|edge| endpoint_id(edge.from) == from && endpoint_id(edge.to) == to)
+                .ok_or(StructureError::UnknownEdge)?;
+            let result = view.edge_sites(edge.id, page(offset))?;
+            Ok(StructureReply::Sites {
+                items: result
+                    .items
+                    .into_iter()
+                    .map(|item| StructureSite {
+                        location: site_location(item.site),
+                        target: item.target.map(definition_location),
+                    })
+                    .collect(),
+                counts: result.counts.into(),
+                next: result.next_offset,
+            })
+        }
+        StructureAction::Dependencies { offset } => {
+            let result = graph.scope_dependencies(query(scope()?), page(offset))?;
+            Ok(StructureReply::Dependencies {
+                items: result.items.into_iter().map(Into::into).collect(),
+                unknown: result.without_definition.into(),
+                next: result.next_offset,
+            })
+        }
+        StructureAction::Neighbors {
+            key,
+            incoming,
+            offset,
+        } => {
+            let result = graph
+                .definition_neighbors(&key, direction(incoming), tests)?
+                .page(page(offset))?;
+            Ok(StructureReply::Neighbors {
+                items: result.items.into_iter().map(Into::into).collect(),
+                next: result.next_offset,
+            })
+        }
+        StructureAction::NeighborSites {
+            key,
+            neighbor,
+            incoming,
+            offset,
+        } => {
+            let result = graph
+                .definition_neighbors(&key, direction(incoming), tests)?
+                .evidence(&neighbor, page(offset))?;
+            Ok(StructureReply::NeighborSites {
+                items: result.items.into_iter().map(Into::into).collect(),
+                next: result.next_offset,
+            })
+        }
+        StructureAction::Suggestions { .. } => unreachable!("handled before file projection"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
+
+    use super::*;
+
+    fn fixture(name: &str) -> SnapshotModel {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(name)
+            .join("expected");
+        let read = |name| std::fs::read(path.join(name)).unwrap();
+        let mut builder =
+            SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+        for table in Table::ALL {
+            builder.read_table(table, &read(table.file_name())).unwrap();
+        }
+        builder.finish().unwrap()
+    }
+
+    #[test]
+    fn edge_sites_use_all_positions_and_reject_a_stale_direction() {
+        let model = fixture("rust-basic");
+        let request = |action| StructureRequest {
+            scope: StructureScope::Directory { path: "src".into() },
+            hint: Some(0),
+            groups: vec![],
+            hide_tests: false,
+            action,
+        };
+        let StructureReply::View { view } =
+            project_structure(&model, request(StructureAction::View)).unwrap()
+        else {
+            panic!("expected a structure view");
+        };
+        assert_eq!(view.scope.path, "src");
+        let [edge] = view.edges.as_slice() else {
+            panic!("expected the lib.rs to views.rs edge");
+        };
+        assert_eq!(edge.counts.shown, 3);
+        let sites = |from, to| StructureAction::Sites {
+            edge: edge.id,
+            from,
+            to,
+            offset: 0,
+        };
+        let StructureReply::Sites { items, .. } =
+            project_structure(&model, request(sites(edge.from, edge.to))).unwrap()
+        else {
+            panic!("expected reference sites");
+        };
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].location.file, "src/lib.rs");
+        assert_eq!(items[0].location.line, 2);
+        assert_eq!(items[0].location.column, Some(8));
+        assert_eq!(items[0].target.as_ref().unwrap().file, "src/views.rs");
+        assert!(matches!(
+            project_structure(&model, request(sites(edge.to, edge.from))),
+            Err(StructureError::UnknownEdge)
+        ));
+    }
+
+    #[test]
+    fn filtered_boundary_preserves_exact_hidden_site_counts() {
+        let model = fixture("go-flow");
+        let StructureReply::View { view } = project_structure(
+            &model,
+            StructureRequest {
+                scope: StructureScope::Directory {
+                    path: "meter".into(),
+                },
+                hint: None,
+                groups: vec!["imaginary.go".into()],
+                hide_tests: true,
+                action: StructureAction::View,
+            },
+        )
+        .unwrap() else {
+            panic!("expected a structure view");
+        };
+        assert_eq!(view.missing_groups, ["imaginary.go"]);
+        assert!(!view.scope_unavailable);
+        assert_eq!(
+            (view.counts.incoming.shown, view.counts.incoming.hidden),
+            (21, 3)
+        );
+        let [edge] = view.edges.as_slice() else {
+            panic!("expected only the production boundary edge");
+        };
+        assert!(edge.incoming);
+        assert!(!edge.outgoing);
+        assert_eq!(view.outside[0].id, edge.from);
+        assert_eq!(view.outside[0].path, "flow.go");
+        assert_eq!(view.nodes[0].node.id, edge.to);
+    }
+
+    #[test]
+    fn saved_group_opens_only_for_its_recorded_members() {
+        let model = fixture("rust-targets");
+        let request = |groups| StructureRequest {
+            scope: StructureScope::Group {
+                owner: "src/a.rs".into(),
+            },
+            hint: None,
+            groups,
+            hide_tests: false,
+            action: StructureAction::View,
+        };
+        let StructureReply::View { view } =
+            project_structure(&model, request(vec!["src/a.rs".into()])).unwrap()
+        else {
+            panic!("expected a grouped view");
+        };
+        assert!(!view.scope_unavailable);
+        assert_eq!(view.scope.name, "a");
+        let files: BTreeSet<_> = view
+            .nodes
+            .iter()
+            .map(|card| card.node.path.as_str())
+            .collect();
+        assert_eq!(files, BTreeSet::from(["src/a.rs", "src/a/child.rs"]));
+
+        let StructureReply::View { view } = project_structure(&model, request(vec![])).unwrap()
+        else {
+            panic!("expected the root fallback");
+        };
+        assert!(view.scope_unavailable);
+        assert_eq!(
+            view.scope.scope,
+            Some(StructureScope::Directory {
+                path: String::new()
+            })
+        );
+    }
+}

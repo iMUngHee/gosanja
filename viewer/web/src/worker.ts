@@ -4,6 +4,8 @@ import type {
   Request,
   SourceRequest,
   SourceEvidence,
+  StructureReply,
+  StructureRequest,
   View,
 } from "../bindings/gosanja_web.js";
 import { beyondLimit, problemFrom, readSnapshot } from "./input.js";
@@ -16,6 +18,7 @@ export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 export type Command = { id: number } & (
   | { kind: "open"; input: Input }
   | { kind: "query"; query: Request }
+  | { kind: "structure"; query: StructureRequest }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
   | { kind: "source"; source: SourceRequest }
   | { kind: "markers"; hideTests: boolean }
@@ -34,6 +37,7 @@ export type Reply = { id: number } & (
     }
   | { kind: "loaded"; view: View; bytes: number; linear_bytes: number }
   | { kind: "result"; view: View }
+  | { kind: "structure"; result: StructureReply }
   | {
       kind: "source";
       evidence: SourceEvidence;
@@ -106,6 +110,9 @@ async function dispatch(command: Command) {
     switch (command.kind) {
       case "query":
         send({ kind: "result", view: session.query(command.query) });
+        break;
+      case "structure":
+        send({ kind: "structure", result: session.structure(command.query) });
         break;
       case "attach": {
         cancelSyntax();

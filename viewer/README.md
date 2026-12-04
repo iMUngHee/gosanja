@@ -7,7 +7,7 @@ external package uses separately. Attach the original file to inspect code
 with an index anchor. Source is displayed only after the model verifies its size
 and SHA-256. The worker keeps the open snapshot and attached bytes in memory.
 
-The center source pane scrolls continuously through the verified file. Use
+The source pane scrolls continuously through the verified file. Use
 **Find in source** to search the whole file or **Select and copy source** to
 select across the rendered rows. The read-only selection field initially selects
 the recorded body or the current search match when available. Syntax colors for
@@ -47,6 +47,25 @@ use plain digits. Open **Technical diagnostic** to read the original error detai
 the file and record number when available. The copy button appears when the browser supports
 clipboard access.
 
+## Explore snapshot structure
+
+Open **Structure** to see recorded files and directories as a directed map. Double-click
+a card to open it, or use the file tree and the map's HTML lists. Pan and zoom the map,
+or use **Reveal selection** to bring a selected card or edge into view. Zoom stops at
+53% so that independent edges stay distinguishable. On narrow screens, the pane switch
+keeps the current scope and reference selection as you move between the map and source.
+
+Select a directed edge on the map or in a list to see its recorded reference sites.
+Incoming and outgoing lists show edges that cross the current scope. Step through the
+sites, attach the indexed source, and use **Open target** where the snapshot records an
+exact target. The map includes all recorded reference kinds and includes tests by
+default. Changing **Include tests** reports the number of hidden observations. Coverage
+reports external and unassigned references separately.
+
+Review the recorded definition locations under **Grouping suggestions** before applying
+a group. Use **Remove group** to return its files to directory placement. A bookmark
+restores the groups you applied and the selected scope when you reopen the same snapshot.
+
 ## Build and host the web viewer
 
 From the repository root, after installing the prerequisites below, build the
@@ -54,9 +73,11 @@ binding and app with the default Cargo target directory.
 
 ```sh
 cargo build --manifest-path viewer/Cargo.toml --locked --release \
-  --target wasm32-unknown-unknown -p gosanja-viewer-web
+  --target wasm32-unknown-unknown -p gosanja-viewer-web -p gosanja-viewer-map-wasm
 wasm-bindgen --target web --out-dir viewer/web/bindings --out-name gosanja_web \
   viewer/target/wasm32-unknown-unknown/release/gosanja_viewer_web.wasm
+wasm-bindgen --target web --out-dir viewer/web/bindings --out-name gosanja_map \
+  viewer/target/wasm32-unknown-unknown/release/gosanja_viewer_map_wasm.wasm
 npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix viewer/web run build
 ```
@@ -66,9 +87,9 @@ asset paths and third-party notices. Serve JavaScript as `text/javascript` and
 the WASM asset as `application/wasm`. The app can live under a URL prefix.
 
 If the host sets a Content Security Policy, the app response must permit its
-same-origin worker with `worker-src 'self'`. The policy on the worker script
-response must permit WebAssembly compilation with
-`script-src 'self' 'wasm-unsafe-eval'`. Allow the app origin and any approved
+same-origin worker with `worker-src 'self'`. The app and worker script responses
+must permit WebAssembly compilation with `script-src 'self' 'wasm-unsafe-eval'`.
+Allow the app origin and any approved
 snapshot origins in the worker's `connect-src` allowlist. For a host that applies the same
 header to both responses, one example is
 
@@ -255,6 +276,16 @@ The browser runner chooses two free loopback ports. Set
 Set both `GOSANJA_APP_PORT` and `GOSANJA_FIXTURE_PORT` to override the ports.
 The standalone fixture server accepts `GOSANJA_BENCHMARK` as the directory
 for a snapshot served under `/snap/benchmark/`.
+
+To exercise the map against real inputs, prepare a validated Gosanja 0.4.0 release
+snapshot and a validated typescript-eslint v8.74.0 workspace snapshot with its locked
+dependencies and generated AST declarations. Put each snapshot beside its exact indexed
+source under a common directory. The browser tests read `rust/snapshot`, `rust/source`,
+`typescript/snapshot`, and `typescript/source` within that directory.
+
+```sh
+GOSANJA_STRUCTURE_CORPUS=/path/to/paired-corpora scripts/check-live.sh viewer-browser
+```
 
 The npm license check reviews optional platform packages as well as the runtime
 tree. The MPL-2.0 Lightning CSS packages belong to the build toolchain. The

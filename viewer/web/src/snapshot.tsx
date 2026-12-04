@@ -14,7 +14,9 @@ import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
 import { SourcePane } from "./source.js";
 import type { CachedSource } from "./source.js";
-import type { Navigation } from "./address.js";
+import type { Navigation, StructureBookmark } from "./address.js";
+import { navigationLimit } from "./address.js";
+import { StructureInspector } from "./structure-inspector.js";
 
 const rootFiles: Route = { kind: "files", directory: "" };
 const allGaps: Route = { kind: "gaps", file: undefined, entity: undefined };
@@ -29,7 +31,7 @@ const lookups: [
   ["gaps", allGaps],
 ];
 
-type Pane = "Tree" | "Summary" | "Details";
+type Pane = "Tree" | "Map" | "Summary" | "Details";
 type Directory = { path: string; offset: number; previous: number[] };
 const projectRoot: Directory = { path: "", offset: 0, previous: [] };
 
@@ -49,7 +51,7 @@ export function Snapshot({
   overview: View;
   send: Send;
   initial?: Navigation;
-  onNavigate: (navigation: Navigation) => void;
+  onNavigate: (navigation: Navigation, replace?: boolean) => void;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   wrapSource: RefObject<boolean>;
@@ -65,7 +67,14 @@ export function Snapshot({
     initial?.section ?? "Overview",
   );
   const [pane, setPane] = useState<Pane>(
-    initial?.route.kind === "entity" && !initial.focus ? "Details" : "Summary",
+    initial?.route.kind === "entity" && !initial.focus
+      ? "Details"
+      : initial?.section === "Structure" &&
+          !initial.target &&
+          !initial.focus &&
+          initial.route.kind === "files"
+        ? "Map"
+        : "Summary",
   );
   const [drawer, setDrawer] = useState(
     initial?.section === "Overview" && initial.route.kind !== "files",
@@ -97,6 +106,7 @@ export function Snapshot({
     initial?.route.kind === "search" ? initial.route.text : "",
   );
   const [target, setTarget] = useState(initial?.target);
+  const [structure, setStructure] = useState(initial?.structure);
   const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
   const [hidden, setHidden] = useState<number | undefined>(0);
   const [sitePending, setSitePending] = useState(false);
@@ -120,6 +130,7 @@ export function Snapshot({
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
   const focusDetail = useRef(false);
+  const replaceNavigation = useRef(false);
   const owner =
     screen.owner ??
     (screen.route.kind === "relationships" ||
@@ -176,13 +187,13 @@ export function Snapshot({
 
   useLayoutEffect(() => workspace.current?.focus(), []);
 
-  useLayoutEffect(() => {
+  function navigationFor(nextStructure = structure): Navigation | undefined {
     if (
       section === "Overview" ||
       section === "Structure" ||
       section === "Confidence"
     )
-      onNavigate({
+      return {
         section,
         directory: directory.path,
         route: section === "Overview" && !drawer ? rootFiles : screen.route,
@@ -193,8 +204,24 @@ export function Snapshot({
         site: screen.site,
         hideTests,
         target,
-      });
-  }, [section, directory.path, screen, hideTests, target, drawer, onNavigate]);
+        structure: nextStructure,
+      };
+  }
+
+  useLayoutEffect(() => {
+    const entry = navigationFor();
+    if (entry) onNavigate(entry, replaceNavigation.current);
+    replaceNavigation.current = false;
+  }, [
+    section,
+    directory.path,
+    screen,
+    hideTests,
+    target,
+    drawer,
+    structure,
+    onNavigate,
+  ]);
 
   useEffect(() => {
     if (!owner) return;
@@ -437,7 +464,7 @@ export function Snapshot({
     if (next === "Overview") {
       setDirectory(projectRoot);
     } else if (next === "Structure") {
-      setPane("Summary");
+      setPane(target ? "Summary" : "Map");
       setScreen({
         route: { kind: "files", directory: directory.path },
         offset: 0,
@@ -455,16 +482,7 @@ export function Snapshot({
     relationship?: string,
     offset = 0,
   ) {
-    trail.current.push({
-      screen,
-      directory,
-      section,
-      pane,
-      drawer,
-      pageLength: view?.rows.length ?? 0,
-      focusId: document.activeElement?.id || undefined,
-    });
-    show({
+    navigate({
       route,
       offset,
       previous: [],
@@ -486,7 +504,20 @@ export function Snapshot({
     });
   }
 
-  function show(next: Screen) {
+  function navigate(next: Screen, keepPane = false) {
+    trail.current.push({
+      screen,
+      directory,
+      section,
+      pane,
+      drawer,
+      pageLength: view?.rows.length ?? 0,
+      focusId: document.activeElement?.id || undefined,
+    });
+    show(next, keepPane);
+  }
+
+  function show(next: Screen, keepPane = false) {
     resetSite();
     if (
       next.owner &&
@@ -498,7 +529,6 @@ export function Snapshot({
     if (next.route !== screen.route || next.offset !== screen.offset)
       setView(undefined);
     setScreen(next);
-    setPane("Details");
     const path =
       next.focus?.file ??
       (next.route.kind === "file" ? next.route.path : undefined);
@@ -511,9 +541,11 @@ export function Snapshot({
       });
       setSection("Structure");
       setDrawer(false);
-      setPane("Summary");
     } else if (section === "Overview") setDrawer(true);
-    focusDetail.current = true;
+    if (!keepPane) {
+      setPane(path ? "Summary" : "Details");
+      focusDetail.current = true;
+    }
   }
 
   function back() {
@@ -541,8 +573,57 @@ export function Snapshot({
 
   function folder(path: string) {
     setDirectory({ path, offset: 0, previous: [] });
+    setStructure({
+      scope: { kind: "directory", path },
+      groups: structure?.groups ?? [],
+    });
     go({ kind: "files", directory: path });
-    setPane("Summary");
+    setPane(target ? "Summary" : "Map");
+  }
+
+  function changeStructure(next: StructureBookmark) {
+    const address = navigationFor(next);
+    if (!address || JSON.stringify(address).length >= navigationLimit)
+      return false;
+    setStructure(next);
+    if (
+      JSON.stringify(next.scope) !== JSON.stringify(structure?.scope) &&
+      next.scope.kind === "directory"
+    ) {
+      setDirectory({ path: next.scope.path, offset: 0, previous: [] });
+    }
+    return true;
+  }
+
+  function openStructureSource(
+    location: Location | { file: string },
+    intent: "site" | "neighbor" | "open" = "open",
+  ) {
+    replaceNavigation.current = intent === "site";
+    setStructure(
+      (current) =>
+        current ?? {
+          scope: { kind: "directory", path: directory.path },
+          groups: [],
+        },
+    );
+    navigate(
+      {
+        route:
+          intent === "neighbor" && screen.route.kind === "entity"
+            ? screen.route
+            : { kind: "file", path: location.file },
+        offset: 0,
+        previous: [],
+        focus: "line" in location ? location : undefined,
+        parent: {
+          route: screen.route,
+          offset: screen.offset,
+          focus: screen.focus,
+        },
+      },
+      intent === "site",
+    );
   }
 
   function showRow(row: Row) {
@@ -689,7 +770,11 @@ export function Snapshot({
     <Details
       screen={screen}
       view={view}
-      problem={problem}
+      problem={
+        section === "Structure" && !target && screen.route.kind === "files"
+          ? undefined
+          : problem
+      }
       heading={heading}
       overview={overview}
       canGoBack={!!parentRoute && !openFile}
@@ -801,16 +886,22 @@ export function Snapshot({
         {section === "Structure" && (
           <>
             <nav class="pane-switch" aria-label={messages.structurePanes}>
-              {(["Tree", "Summary", "Details"] as const).map((tab) => (
+              {(
+                (target
+                  ? ["Tree", "Summary", "Details"]
+                  : ["Tree", "Map", "Summary", "Details"]) as Pane[]
+              ).map((tab) => (
                 <button
                   class="quiet"
                   key={tab === "Summary" && openFile ? "Source" : tab}
                   aria-current={pane === tab ? "page" : undefined}
                   onClick={() => setPane(tab)}
                 >
-                  {tab === "Summary" && openFile
-                    ? messages.source
-                    : messages.panes[tab]}
+                  {tab === "Map"
+                    ? messages.structure.map
+                    : tab === "Summary" && (openFile || !target)
+                      ? messages.source
+                      : messages.panes[tab]}
                 </button>
               ))}
             </nav>
@@ -818,7 +909,8 @@ export function Snapshot({
               class={
                 "structure-layout show-" +
                 pane.toLowerCase() +
-                (openFile ? " source-evidence-open" : "")
+                (openFile ? " source-evidence-open" : "") +
+                (target ? "" : " structure-connected")
               }
             >
               <section class="tree-panel panel" aria-labelledby="tree-title">
@@ -872,11 +964,17 @@ export function Snapshot({
                         ? messages.selectedTarget(tree.target_label)
                         : messages.targetFilter}
                     </span>
+                    <p class="muted">{messages.structure.mapNeedsAll}</p>
                     <button
                       class="quiet"
                       onClick={() => {
                         setTarget(undefined);
                         setDirectory(projectRoot);
+                        setStructure({
+                          scope: { kind: "directory", path: "" },
+                          groups: structure?.groups ?? [],
+                        });
+                        setPane("Map");
                       }}
                     >
                       {messages.clearTarget}
@@ -940,6 +1038,32 @@ export function Snapshot({
                   ))}
                 </ul>
               </section>
+              {!target && (
+                <div class="structure-map-column">
+                  <StructureInspector
+                    send={send}
+                    bookmark={
+                      structure ?? {
+                        scope: { kind: "directory", path: directory.path },
+                        groups: [],
+                      }
+                    }
+                    onBookmark={changeStructure}
+                    hideTests={hideTests}
+                    sourceSelected={!!openFile}
+                    definition={
+                      screen.route.kind === "entity"
+                        ? screen.route.key
+                        : undefined
+                    }
+                    onSource={openStructureSource}
+                    onDefinition={(key, location) =>
+                      go({ kind: "entity", key }, location)
+                    }
+                  />
+                  {details}
+                </div>
+              )}
               {openFile ? (
                 <section
                   class="map-panel panel source-panel"
@@ -973,6 +1097,13 @@ export function Snapshot({
                       setFolderRevision((previous) => previous + 1)
                     }
                   />
+                </section>
+              ) : !target ? (
+                <section
+                  class="panel structure-source-empty"
+                  aria-label={messages.sourceEvidence}
+                >
+                  <p class="empty">{messages.structure.chooseSource}</p>
                 </section>
               ) : (
                 <section
@@ -1051,7 +1182,7 @@ export function Snapshot({
                   )}
                 </section>
               )}
-              {details}
+              {target && details}
             </div>
           </>
         )}

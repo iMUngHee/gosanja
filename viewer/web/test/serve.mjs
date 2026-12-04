@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixtures =
   process.env.GOSANJA_FIXTURES || resolve(here, "../../../fixtures");
 const benchmark = process.env.GOSANJA_BENCHMARK;
+const corpus = process.env.GOSANJA_STRUCTURE_CORPUS;
 const appPort = Number(process.env.GOSANJA_APP_PORT ?? 4217);
 const fixturePort = Number(process.env.GOSANJA_FIXTURE_PORT ?? 4218);
 const appOrigin = "http://127.0.0.1:" + appPort;
@@ -55,6 +56,11 @@ function serve(port, cors) {
         }
         const [, area, fixture, name] = match;
         if (fixture === "benchmark" && benchmark) dir = benchmark;
+        else if (
+          corpus &&
+          (fixture === "structure-rust" || fixture === "structure-typescript")
+        )
+          dir = resolve(corpus, fixture.slice("structure-".length), "snapshot");
         else dir = resolve(fixtures, fixture, "expected");
         file = name;
         if (area === "slow")

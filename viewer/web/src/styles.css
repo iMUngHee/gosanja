@@ -1022,10 +1022,204 @@ mark.point {
 .pane-switch {
   display: none;
 }
+
+.structure-map-column {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.structure-map-column > .panel {
+  flex: none;
+  padding: 10px;
+  gap: 8px;
+}
+
+.structure-map-column > .structure-inspector {
+  overflow: visible;
+}
+
+.structure-inspector h1 {
+  font-size: 1.05rem;
+  letter-spacing: normal;
+}
+
+.structure-map-top {
+  background: var(--paper);
+  display: grid;
+  gap: 8px;
+}
+
+.structure-breadcrumbs,
+.structure-edges,
+.structure-counts {
+  margin: 0;
+}
+
+.structure-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.structure-scene {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.structure-boundary {
+  flex: 0 1 19%;
+  min-width: 0;
+  max-height: clamp(230px, 39vh, 410px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px;
+}
+
+.structure-boundary:not(:has(li)) {
+  display: none;
+}
+
+.structure-boundary h3,
+.structure-inspector h3 {
+  font-size: 0.86rem;
+}
+
+.structure-canvas-host {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.structure-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(230px, 39vh, 410px);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.structure-canvas[hidden] {
+  display: none;
+}
+
+@media (pointer: fine) {
+  .structure-map-tools .quiet {
+    min-height: 28px;
+    padding: 3px 7px;
+    font-size: 0.81rem;
+  }
+}
+
+.structure-edges {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.structure-edges li {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.structure-scroll-list > :not(summary),
+.structure-site-list {
+  max-height: 9rem;
+  overflow: auto;
+}
+
+.structure-boundary .structure-edge {
+  font-size: 0.81rem;
+  text-align: start;
+}
+
+.structure-edge[aria-pressed="true"],
+.structure-inspector .text-button[aria-current="location"],
+.structure-inspector button[aria-pressed="true"] {
+  background: var(--pale);
+  color: var(--indigo);
+}
+
+.structure-edge data,
+.structure-counts dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.structure-properties,
+.structure-evidence,
+.structure-index {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
+.structure-properties {
+  display: grid;
+  gap: 6px;
+}
+
+.structure-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  font-size: 0.86rem;
+}
+
+.structure-counts dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (min-width: 1001px) and (min-height: 660px) {
+  .structure-map-top {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 6px;
+  }
+
+  .structure-map-column {
+    scroll-padding-top: min(55vh, 540px);
+  }
+}
+
+@media (min-width: 1001px) {
+  .structure-layout.structure-connected {
+    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1fr) minmax(
+        0,
+        1.24fr
+      );
+  }
+
+  .structure-layout.structure-connected:has(.map-wide) {
+    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1.35fr) minmax(
+        0,
+        0.89fr
+      );
+  }
+}
+
 @media (max-width: 1000px) {
+  .app-workspace:has(> .pane-switch) {
+    display: flex;
+    flex-direction: column;
+  }
   .structure-layout {
     grid-template-columns: minmax(0, 1fr);
-    height: calc(100% - 43px);
+    flex: 1;
+    height: auto;
   }
   .structure-layout > .panel {
     display: none;
@@ -1041,10 +1235,42 @@ mark.point {
   .show-summary > .source-panel.panel {
     display: flex;
   }
-  .pane-switch {
+  .structure-connected .structure-map-column {
+    display: none;
+  }
+  .structure-connected.show-map > .structure-map-column,
+  .structure-connected.show-details > .structure-map-column {
     display: flex;
+  }
+  .structure-connected.show-map > .structure-map-column > .detail-panel,
+  .structure-connected.show-details
+    > .structure-map-column
+    > .structure-inspector {
+    display: none;
+  }
+  .structure-connected.show-summary > .structure-source-empty {
+    display: grid;
+  }
+  .structure-scene {
+    flex-wrap: wrap;
+  }
+  .structure-boundary {
+    flex: 1 1 calc(50% - 6px);
+    max-height: 150px;
+  }
+  .structure-canvas-host {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .pane-switch {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 5px;
     margin-bottom: 7px;
+  }
+  .pane-switch .quiet {
+    padding-inline: 3px;
   }
   .pane-switch .quiet[aria-current] {
     background: var(--pale);
