@@ -304,3 +304,93 @@ comparisons. All 141 gaps were `open-call`. The largest concentration was
 | `test/support` | 2 |
 | `indexer/patches` | 0 |
 | `node_modules` | 0 |
+
+## diff (0.4.0 -> 0.5.0, tool-version: 0.5.0)
+
+Measured on 2026-12-04 on Linux x86-64. The old source is the tag `v0.4.0`,
+`570db471b6c7f9ba748272ada763a46a4fed28e7`. The new source is the
+0.5.0 preparation commit `9618bf8a6e6d08d863feb848a0052101edfc4790`. Both
+sources were measured with Gosanja 0.5.0 and the adapters from that commit.
+
+The Rust adapter was 0.5.0 (contract 0.8). Cargo and rustc were 1.99.1 and
+the embedded analyser was `rust-analyzer 0.0.358+gosanja.2`. Both snapshots
+validated with schema 0.9 and included base and syntax. Across two runs per
+source, the relation and gap tables agreed byte for byte. The schema 0.8
+diff lists `calls` and `test` under `not_compared`. The snapshots cover the
+root workspace. The vendored analyser and the separate viewer workspace
+contributed zero indexed files.
+
+| Measure | 0.4.0 | 0.5.0 |
+| --- | ---: | ---: |
+| Indexed files | 97 | 108 |
+| Entities | 3,898 | 4,286 |
+| Relations | 56,375 | 61,134 |
+| Source module pairs | 148 | 163 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 4 | 6 |
+| Gaps | 4,336 | 4,683 |
+| Open calls | 454 | 511 |
+
+The diff added 391 entities, removed three, changed five and rekeyed zero.
+It added 4,838 relations and removed 79. The eleven added indexed files
+belong to the structure policy CLI and shared structure graph, including
+their tests. The largest new module direction is 151 references from
+`crates/cli/src/structure` to `crates/schema/src/snapshot`. The package
+checks used the current policy. For the earlier source, the check omitted
+the new `gosanja-structure-graph` declaration and its two allowed directions
+because that package is absent in 0.4.0.
+
+The largest gap increase was 287 `opaque-region` rows, including 178 in
+`crates/cli/tests/structure_policy.rs`. The largest per-file increase in
+`open-call` gaps was 18 in `crates/cli/src/structure/policy.rs`. Three new
+collision groups cover the shared graph's crate symbols and same-named CLI
+test helpers. The additional unreferenced candidates, `refs` and `pattern` in
+`crates/cli/src/structure/policy.rs`, are private Serde helpers. Serde calls
+`refs` as the default for the relation list and `pattern` to deserialize
+regular expressions. Both remain in use through those attributes.
+
+### Go adapter (0.4.0 to 0.5.0)
+
+Gosanja 0.5.0 used Go adapter 0.2.0 (contract 0.8), Go
+`go1.27.3-X:nodwarf5` and embedded `scip-go 0.2.10+gosanja.1`. Both
+`adapters/go` snapshots validated with schema 0.9 and included base and
+syntax. Across two runs per source, the relation and gap tables agreed
+byte for byte. The schema 0.8 diff lists `calls` under `not_compared`
+and has no changed rows.
+
+| Measure | 0.4.0 | 0.5.0 |
+| --- | ---: | ---: |
+| Indexed files | 36 | 36 |
+| Entities | 548 | 548 |
+| Relations | 6,711 | 6,711 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 149 | 149 |
+| Open calls | 101 | 101 |
+
+Directory and per-file gap counts agree across the measured sources. The
+embedded scip-go module contributed zero indexed files. The gap counts are
+101 `open-call`, 36 `unattributed-references`, 11 `overlapping-bodies`
+and one `skipped-file` on each side.
+
+### TypeScript adapter (0.4.0 to 0.5.0)
+
+Gosanja 0.5.0 used TypeScript adapter 0.1.0 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.9`.
+Both `adapters/typescript` snapshots validated with schema 0.9 and included
+base and syntax. Across two runs per source, the relation and gap tables
+agreed byte for byte. The schema 0.8 diff lists `calls` under
+`not_compared` and has no changed rows.
+
+| Measure | 0.4.0 | 0.5.0 |
+| --- | ---: | ---: |
+| Indexed files | 38 | 38 |
+| Entities | 1,754 | 1,754 |
+| Relations | 5,486 | 5,486 |
+| Source module pairs | 35 | 35 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps | 141 | 141 |
+| Open calls | 141 | 141 |
+
+The file and gap distributions agree with the 0.4.0 introduction baseline.
+The `node_modules` tree and `indexer/patches` contributed zero indexed files.
