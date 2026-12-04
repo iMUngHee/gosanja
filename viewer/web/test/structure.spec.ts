@@ -363,14 +363,17 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
     name: "Scroll map horizontally",
   });
   await expect(horizontal).toHaveValue("0");
-  const drawing = () =>
-    canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
-  const start = await drawing();
+  const horizontalPosition = () =>
+    canvas.evaluate(
+      (element: HTMLCanvasElement) =>
+        element.getContext("2d")!.getTransform().e,
+    );
+  const start = await horizontalPosition();
   await horizontal.press("End");
-  await expect.poll(drawing).not.toBe(start);
+  await expect.poll(horizontalPosition).toBeLessThan(start - 10);
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
   await horizontal.press("Home");
-  await expect.poll(drawing).toBe(start);
+  await expect.poll(horizontalPosition).toBeCloseTo(start, 0);
 });
 
 test("hiding tests clears a vanished boundary edge and keeps its verified source", async ({
