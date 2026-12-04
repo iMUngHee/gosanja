@@ -362,6 +362,53 @@ export function CompareMap({
     : 1;
   const left = bounds ? marginX - bounds.left * scale : 0;
   const top = bounds ? marginY - bounds.top * scale : 0;
+  const captions = useMemo(() => {
+    if (!gutter) return [];
+    const measure = document.createElement("canvas").getContext("2d");
+    if (!measure) return [];
+    const style = getComputedStyle(document.documentElement);
+    const size = Number.parseFloat(style.fontSize) * 0.75;
+    const lineRatio = 1.4;
+    const lineHeight = size * lineRatio;
+    const family = style.getPropertyValue("--mono").trim();
+    measure.font = `${size}px ${family}`;
+    const fits = (text: string) =>
+      measure.measureText(text).width <= groupWidth;
+    const wordBoundary = /(?<=[/ -])/u;
+    return groups.map((group, index) => {
+      const y = top + group.y * scale;
+      const next = groups[index + 1];
+      const end = next ? top + next.y * scale : height;
+      const space = Math.max(0, end - y - 2);
+      const maxLines = Math.floor(space / lineHeight);
+      const fontSize = Math.min(size, space / lineRatio);
+      const leading = Math.min(lineHeight, space);
+      const font = `${fontSize}px/${leading}px ${family}`;
+      const caption = { ...group, y, font, space };
+      if (!maxLines) return { ...caption, text: "…" };
+      const name = group.name.replace(/\s+/gu, " ");
+      const lines: string[] = [];
+      let line = "";
+      let used = 0;
+      for (const word of name.split(wordBoundary)) {
+        if (!fits(line + word)) {
+          if (lines.length + 1 >= maxLines || !fits(word)) break;
+          lines.push(line);
+          line = "";
+        }
+        line += word;
+        used += word.length;
+      }
+      if (used < name.length) {
+        const words = line.split(wordBoundary);
+        const ellipsized = () => words.join("").replace(/[/ -]+$/u, "") + "…";
+        while (words.length && !fits(ellipsized())) words.pop();
+        line = ellipsized();
+      }
+      lines.push(line);
+      return { ...caption, text: lines.join("\n") };
+    });
+  }, [gutter, groups, top, height, scale]);
   useLayoutEffect(() => {
     const anchor = wheelAnchor.current;
     const area = host.current;
@@ -717,25 +764,21 @@ export function CompareMap({
               }
               aria-hidden="true"
             />
-            {wide &&
-              groups.map((group, index) => {
-                const y = top + group.y * scale;
-                const next = groups[index + 1];
-                const end = next ? top + next.y * scale : height;
-                return (
-                  <strong
-                    key={group.group}
-                    class="compare-crate-band"
-                    style={{
-                      top: `${y}px`,
-                      width: `${groupWidth}px`,
-                      "--compare-band-space": `${Math.max(0, end - y - 2)}px`,
-                    }}
-                  >
-                    {group.name}
-                  </strong>
-                );
-              })}
+            {captions.map(({ group, name, y, font, space, text }) => (
+              <strong
+                key={group}
+                class="compare-crate-band"
+                title={name}
+                style={{
+                  top: `${y}px`,
+                  width: `${groupWidth}px`,
+                  maxBlockSize: `${space}px`,
+                  font,
+                }}
+              >
+                {text}
+              </strong>
+            ))}
           </div>
         )}
       </div>

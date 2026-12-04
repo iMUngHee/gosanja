@@ -546,6 +546,7 @@ test.describe("Compare in a Danish browser", () => {
       "_packages/another-long-package/very-long-package-name/layer-0",
       "aa",
       "packages/another-long-package/very-long-package-name/layer-0",
+      "uninterruptedwordbeyondthewidthofanycaption",
       "zpackages/another-long-package/very-long-package-name/layer-0",
       "\uE000/another-long-package/very-long-package-name/layer-0",
       "\u{10000}/another-long-package/very-long-package-name/layer-0",
@@ -591,36 +592,102 @@ test.describe("Compare in a Danish browser", () => {
     await page.getByRole("button", { name: "Open comparison" }).click();
     expect(await page.evaluate(() => navigator.language)).toBe("da-DK");
     const groups = page.locator(".compare-crate-band");
-    await expect(groups).toHaveText(names);
+    const fullNames = () =>
+      groups.evaluateAll((titles) =>
+        titles.map((title) => title.getAttribute("title")),
+      );
+    await expect.poll(fullNames).toEqual(names);
     const language = page.locator(
       ".compare-application .language-picker select",
     );
-    await language.selectOption("ko");
-    await expect(page.getByLabel("지도 범례", { exact: true })).toBeVisible();
-    await expect(groups).toHaveText(names);
-    await language.selectOption("en");
     const zoomOut = page.getByRole("button", { name: "Zoom out" });
     for (let step = 0; step < 4; step++) await zoomOut.click();
     await expect(page.locator(".compare-map-zoom")).toHaveText("53%");
-    for (const width of [1480, 1001]) {
-      await page.setViewportSize({ width, height: 700 });
-      await expect
-        .poll(() =>
-          groups.evaluateAll((titles) => {
-            const canvas = titles[0]?.parentElement?.querySelector("canvas");
-            if (!canvas) return false;
-            const frame = canvas.getBoundingClientRect();
-            const boxes = titles.map((title) => title.getBoundingClientRect());
-            return boxes.every(
-              (box, index) =>
-                box.height > 0 &&
-                box.right <= frame.left &&
-                (index === 0 || boxes[index - 1]!.bottom <= box.top),
-            );
-          }),
-        )
-        .toBe(true);
+    for (const viewport of [
+      { width: 1480, height: 960 },
+      { width: 1280, height: 720 },
+      { width: 1001, height: 480 },
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const [lang, legend] of [
+        ["en", "Map legend"],
+        ["ko", "지도 범례"],
+      ] as const) {
+        await language.selectOption(lang);
+        await expect(page.getByLabel(legend, { exact: true })).toBeVisible();
+        await expect.poll(fullNames).toEqual(names);
+        await expect
+          .poll(() =>
+            groups.evaluateAll((titles) => {
+              const canvas = titles[0]?.parentElement?.querySelector("canvas");
+              if (!canvas) return false;
+              const frame = canvas.getBoundingClientRect();
+              const boxes = titles.map((title) =>
+                title.getBoundingClientRect(),
+              );
+              return boxes.every(
+                (box, index) =>
+                  box.height > 0 &&
+                  box.right <= frame.left &&
+                  (index === 0 || boxes[index - 1]!.bottom <= box.top),
+              );
+            }),
+          )
+          .toBe(true);
+        const shortened = await groups.evaluateAll((titles) =>
+          titles
+            .map((title) => ({
+              full: title.getAttribute("title")!,
+              text: title.textContent!.replaceAll("\n", ""),
+              visible:
+                title.scrollWidth === title.clientWidth &&
+                title.scrollHeight === title.clientHeight &&
+                getComputedStyle(title).pointerEvents !== "none",
+            }))
+            .filter(({ full, text }) => text !== full),
+        );
+        expect(shortened.length).toBeGreaterThan(1);
+        for (const { full, text, visible } of shortened) {
+          expect(visible).toBe(true);
+          expect(text).toMatch(/…$/);
+          const prefix = text.slice(0, -1);
+          expect(full.startsWith(prefix)).toBe(true);
+          expect(
+            prefix === "" ||
+              /[/ -]$/.test(prefix) ||
+              /^[/ -]/.test(full.slice(prefix.length)),
+          ).toBe(true);
+        }
+      }
     }
+    const root = page.locator("html");
+    await root.evaluate((node) => (node.style.fontSize = "80px"));
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect
+      .poll(() =>
+        groups.evaluateAll((titles) => {
+          const rootFont = getComputedStyle(document.documentElement).fontSize;
+          const lineHeight = Number.parseFloat(rootFont) * 0.75 * 1.4;
+          const compact = titles.filter(
+            (title) =>
+              Number.parseFloat(getComputedStyle(title).maxBlockSize) <
+              lineHeight,
+          );
+          return (
+            compact.length > 0 &&
+            compact.every(
+              (title) =>
+                title.textContent === "…" &&
+                title.clientHeight > 0 &&
+                title.scrollHeight === title.clientHeight &&
+                title.hasAttribute("title"),
+            )
+          );
+        }),
+      )
+      .toBe(true);
+    await root.evaluate((node) => node.style.removeProperty("font-size"));
+    await language.selectOption("en");
     const legend = page.getByLabel("Map legend", { exact: true });
     const list = page.getByRole("list", { name: "Module groups" });
     await legend.click();

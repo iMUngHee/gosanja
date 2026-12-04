@@ -505,13 +505,9 @@
 .compare-crate-band {
   position: absolute;
   inset-inline-start: 6px;
-  max-block-size: var(--compare-band-space);
-  max-block-size: round(down, var(--compare-band-space), 1lh);
   overflow: hidden;
   color: var(--text);
-  overflow-wrap: anywhere;
-  font: 0.75rem/1.4 var(--mono);
-  pointer-events: none;
+  white-space: pre;
 }
 .compare-change-pane nav,
 .compare-change-pane input[type="search"] {
