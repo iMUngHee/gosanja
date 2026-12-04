@@ -1,5 +1,7 @@
 // Validation of build facts and their supporting evidence.
 
+use crate::support;
+
 include!("run.rs");
 
 mod build_check {

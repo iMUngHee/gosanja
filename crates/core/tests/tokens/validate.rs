@@ -1,8 +1,13 @@
 use gosanja_core::graph::Snapshot as TokenSnapshot;
+use gosanja_core::validate;
+use gosanja_core::write::{self, SnapshotFiles};
 use gosanja_schema::{
     position::Site as EvidenceSite,
     snapshot::{AdapterInfo, LayerState as SyntaxState, RefRole, Rel as Relation, Scope},
 };
+
+use crate::fixture::{check, codes};
+use crate::support::{DEF, MemSource, build, doc, index, occ};
 
 fn scoped_tokens(snapshot: &TokenSnapshot, scopes: &[Scope]) -> SnapshotFiles {
     let mut files = write::serialise(snapshot);
