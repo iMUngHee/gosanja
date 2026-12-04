@@ -29,8 +29,11 @@ impl Scene {
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
     ) -> Result<Self, LayoutError> {
-        let mut scene = Self::fixed(nodes, edges)?;
-        for card in &mut scene.cards {
+        Ok(Self::fixed(nodes, edges)?.place_top_down(widths))
+    }
+
+    pub(crate) fn place_top_down(mut self, widths: &BTreeMap<u32, f64>) -> Self {
+        for card in &mut self.cards {
             let width = widths
                 .get(&card.node.id)
                 .copied()
@@ -39,7 +42,7 @@ impl Scene {
                 .clamp(CARD_WIDTH, MAX_CARD_WIDTH);
             card.size = [width, CARD_HEIGHT];
         }
-        let rows = dependency_rows(&scene);
+        let rows = dependency_rows(&self);
         let gap = if rows.len() <= 5 { 92.0 } else { 64.0 };
         let default_banks: Vec<_> = rows
             .iter()
@@ -49,16 +52,16 @@ impl Scene {
                 [left.to_vec(), right.to_vec()]
             })
             .collect();
-        let grouped_banks = passage_banks(&scene, &rows);
-        route_rows(&mut scene, &default_banks, gap);
+        let grouped_banks = passage_banks(&self, &rows);
+        route_rows(&mut self, &default_banks, gap);
         if let Some(grouped_banks) = grouped_banks {
-            let mut grouped = scene.clone();
+            let mut grouped = self.clone();
             route_rows(&mut grouped, &grouped_banks, gap);
-            if order::score(&grouped).crossings < order::score(&scene).crossings {
-                return Ok(grouped);
+            if order::score(&grouped).crossings < order::score(&self).crossings {
+                return grouped;
             }
         }
-        Ok(scene)
+        self
     }
 }
 

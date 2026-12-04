@@ -91,6 +91,7 @@ const messages = {
     omittedFileCounts: (count: number) =>
       counted(count, "card file count omitted", "card file counts omitted"),
     trunkDirections: "Directions on this shared line",
+    selectCard: "Select card",
     threshold: "Minimum references",
     thresholdAll: "All",
     hiddenDirections: (count: number) => formatNumber(count) + " hidden",

@@ -85,6 +85,8 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       const font = Number.parseFloat(this.font);
       return {
         width: value.length * 7,
+        actualBoundingBoxLeft: value.length * 3.5,
+        actualBoundingBoxRight: value.length * 3.5,
         actualBoundingBoxAscent: font * 0.55,
         actualBoundingBoxDescent: font * 0.3,
       } as TextMetrics;
@@ -211,6 +213,60 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     }),
     { drawn: 2, omitted: 0 },
   );
+  const branchFromY = () =>
+    strokes
+      .filter(
+        ({ points }) =>
+          points.length === 2 &&
+          points[0][0] === 80 &&
+          points[0][1] === 36 &&
+          points[1][0] === 120 &&
+          points[1][1] === 36,
+      )
+      .map(({ color, alpha }) => [color, alpha]);
+  strokes.length = 0;
+  paintMap(context, size, size, shared, sharedCamera, colors);
+  assert.deepEqual(branchFromY(), [["plum", 1]]);
+  strokes.length = 0;
+  paintMap(
+    context,
+    size,
+    size,
+    shared,
+    sharedCamera,
+    colors,
+    { kind: "card", id: 10 },
+    undefined,
+    { card: 10, directions: new Set([1]) },
+  );
+  assert.deepEqual(
+    sharedArrival().map(({ color, alpha }) => [color, alpha]),
+    [[colors.active, 1]],
+  );
+  assert.deepEqual(branchFromY(), [["plum", 0.24]]);
+  strokes.length = 0;
+  paintMap(
+    context,
+    size,
+    size,
+    shared,
+    sharedCamera,
+    colors,
+    undefined,
+    undefined,
+    { directions: new Set([1, 2]) },
+  );
+  assert.deepEqual(branchFromY(), [[colors.active, 1]]);
+  assert(
+    strokes.some(
+      ({ points, color, alpha }) =>
+        points.length === 2 &&
+        points[0][0] === 200 &&
+        color === routeColor &&
+        alpha === 0.24,
+    ),
+  );
+
   const neighbouringArrivals: MapGeometry = {
     ...shared,
     edges: Uint32Array.of(1, 10, 11, 0, 2, 2, 12, 13, 2, 2),

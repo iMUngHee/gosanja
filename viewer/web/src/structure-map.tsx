@@ -172,10 +172,15 @@ export function StructureMap({
             : [...next],
         );
       }
-      const directions =
+      const edgeHits =
         pointer.current && camera.selection === current.kinds.Edge
-          ? trunkMatches(current, camera.id).length
-          : 0;
+          ? trunkMatches(current, camera.id)
+          : [];
+      const directions = edgeHits.length;
+      const cardHover =
+        pointer.current && camera.selection === current.kinds.Card
+          ? camera.id
+          : undefined;
       const hovered =
         pointer.current &&
         camera.selection === current.kinds.Edge &&
@@ -183,12 +188,39 @@ export function StructureMap({
           ? { kind: "edge" as const, id: camera.id }
           : undefined;
       setHoveredDirections(directions);
-      setHoveredCard(
-        pointer.current && camera.selection === current.kinds.Card
-          ? camera.id
-          : undefined,
-      );
+      setHoveredCard(cardHover);
       setHoveredEdge(hovered?.id);
+      const mapFocus: MapItem | undefined =
+        cardHover !== undefined
+          ? { kind: "card", id: cardHover }
+          : directions > 0
+            ? { kind: "edge", id: camera.id }
+            : (hovered ?? selected.current);
+      const emphasis =
+        current.geometry.shared_corridors && mapFocus
+          ? {
+              card: mapFocus.kind === "card" ? mapFocus.id : undefined,
+              directions: new Set<number>(
+                mapFocus.kind === "edge"
+                  ? directions > 0
+                    ? edgeHits
+                    : [mapFocus.id]
+                  : [],
+              ),
+            }
+          : undefined;
+      if (emphasis?.card !== undefined) {
+        const ids = current.geometry.edges;
+        for (let index = 0; index < ids.length; index += 5) {
+          if (
+            !hidden.current?.has(ids[index]) &&
+            (ids[index + 1] === emphasis.card ||
+              ids[index + 2] === emphasis.card)
+          ) {
+            emphasis.directions.add(ids[index]);
+          }
+        }
+      }
       const labelCounts = paintMap(
         context,
         size,
@@ -222,6 +254,7 @@ export function StructureMap({
         },
         selected.current,
         hovered,
+        emphasis,
       );
       setOmittedLabels(labelCounts.omitted);
       setOmittedFiles(labelCounts.fileCountsOmitted ?? 0);
@@ -323,6 +356,7 @@ export function StructureMap({
           readable: true,
           bundled: true,
           top_down: true,
+          top_down_layout: "layered",
           nodes: view.nodes.map(({ node, rank, ordinal }, index) => ({
             id: node.id,
             rank,
@@ -742,6 +776,30 @@ export function StructureMap({
             id="structure-map-options"
             data-expanded={optionsOpen}
           >
+            <select
+              class="structure-map-card-select"
+              aria-label={labels.selectCard}
+              value={selection?.kind === "card" ? String(selection.id) : ""}
+              onChange={(event) => {
+                if (event.currentTarget.value) {
+                  pointer.current = undefined;
+                  onSelect({
+                    kind: "card",
+                    id: Number(event.currentTarget.value),
+                  });
+                  repaint();
+                }
+              }}
+            >
+              <option value="" disabled>
+                {labels.selectCard}
+              </option>
+              {view.nodes.map(({ node }) => (
+                <option key={node.id} value={node.id}>
+                  {node.name}
+                </option>
+              ))}
+            </select>
             <button
               class="quiet"
               disabled={!selection}

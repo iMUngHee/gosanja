@@ -74,6 +74,7 @@ export function korean(): Catalog {
         omittedFileCounts: (count) =>
           "카드 " + formatNumber(count) + "개의 파일 수 생략",
         trunkDirections: "공통 선의 방향",
+        selectCard: "카드 선택",
         threshold: "최소 참조 수",
         thresholdAll: "전부",
         hiddenDirections: (count) => "숨김 " + formatNumber(count) + "개",

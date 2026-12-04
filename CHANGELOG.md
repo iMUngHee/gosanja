@@ -6,6 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Lay out Structure maps in dependency layers with shared corridors and separate
+  arrival ports. Hover or select a card to highlight its recorded directions, or
+  hover a shared line to highlight the directions that use it.
 - Show recorded incoming dependencies and identify each snapshot in
   `structure explain`. Use `explain --config-only` to read declared file scope,
   membership and permitted directions without a snapshot. Structure commands

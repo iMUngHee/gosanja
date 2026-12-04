@@ -52,16 +52,20 @@ clipboard access.
 Open **Structure** to see recorded files and directories as a directed map. Double-click
 a card to open it, or open **File tree** to browse paths and **Map properties** for
 scope details. **Fit map** fits the scope while keeping names readable at 53% zoom
-or higher. Dependencies flow from top to bottom. Large cycles spread across
-visual rows, with dashed arrivals on directions that return to an earlier or
-same row. Independent lines stay at least four CSS pixels apart at Fit. Scroll,
+or higher. Dependencies flow from top to bottom through shared corridors, with
+separate ports for incoming directions and dashed arrivals on directions that
+return to an earlier or the same row. Independent lines stay at least four CSS
+pixels apart at Fit. Scroll,
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
 Select a directed edge on the map or in a list to see its recorded reference
-sites and open the first site in the reader. Select a shared line to see the
-directions that use that segment. The outside-reference drawer lists incoming
-and outgoing targets. Choose another site to move the reader to it. On a
+sites and open the first site in the reader. Hover or select a card to highlight
+its recorded incoming and outgoing directions. Use **Select card** in the map
+controls to do the same with the keyboard. Hover a shared line to highlight its
+recorded directions, or select it to list them. Other lines and cards fade while
+card names stay readable. The outside-reference drawer lists incoming and outgoing
+targets. Choose another site to move the reader to it. On a
 wide screen the reader opens below the map. On a compact screen, **Source**
 and **Structure map** switch between the reader and the map. Attach the recorded
 source to verify it and use **Open target** when the snapshot records an exact

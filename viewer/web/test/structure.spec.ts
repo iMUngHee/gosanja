@@ -818,7 +818,7 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/structure-typescript/");
   await drill(page, "packages");
-  await page.setViewportSize({ width: 730, height: 820 });
+  await page.setViewportSize({ width: 540, height: 820 });
   await page.getByRole("button", { name: "Fit map" }).click();
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
@@ -957,9 +957,13 @@ test("a measured long card keeps its full name and a reachable start", async ({
   await expect.poll(xOffset).toBeCloseTo(initial + 50, 0);
 });
 
-test("Fit respects height when dependency ranks exceed the workspace", async ({
-  page,
-}) => {
+async function routeScope(
+  page: Page,
+  scope: string,
+  paths: string[],
+  directions: [number, number][],
+  kinds?: string[],
+) {
   const fixture = resolve(fixtures, "rust-basic/expected");
   const manifest = JSON.parse(
     await readFile(resolve(fixture, "manifest.json"), "utf8"),
@@ -967,25 +971,23 @@ test("Fit respects height when dependency ranks exceed the workspace", async ({
   const original = JSON.parse(
     (await readFile(resolve(fixture, "files.jsonl"), "utf8")).split("\n")[0],
   );
-  const files = Array.from({ length: 14 }, (_, index) => ({
-    ...original,
-    path: "module_" + index + ".rs",
-  }));
+  const files = paths.map((path) => ({ ...original, path }));
   const definition = JSON.parse(
     (await readFile(resolve(fixture, "entities.jsonl"), "utf8")).split("\n")[0],
   );
   const entities = files.map(({ path }, index) => ({
     ...definition,
+    kind: kinds?.[index] ?? definition.kind,
     key: "module-" + index,
     symbol: "module-" + index,
     name: "module-" + index,
     def: { ...definition.def, file: path },
   }));
-  const relations = entities.slice(0, -1).map(({ key }, index) => ({
-    from: key,
-    to: "module-" + (index + 1),
+  const relations = directions.map(([from, to]) => ({
+    from: "module-" + from,
+    to: "module-" + to,
     rel: "ref",
-    sites: [[files[index].path, 0, 0, 0, 1]],
+    sites: [[files[from].path, 0, 0, 0, 1]],
     src: "core:reference-in-body",
   }));
   for (const [name] of Object.entries(manifest.counts))
@@ -1001,11 +1003,22 @@ test("Fit respects height when dependency ranks exceed the workspace", async ({
     "relations.jsonl":
       relations.map((relation) => JSON.stringify(relation)).join("\n") + "\n",
   };
-  await page.route("**/snap/tall-scope/*", (route) => {
+  await page.route("**/snap/" + scope + "/*", (route) => {
     const table = new URL(route.request().url()).pathname.split("/").at(-1)!;
     const body = tables[table] ?? "";
     return route.fulfill({ status: 200, body });
   });
+}
+
+test("Fit respects height when dependency ranks exceed the workspace", async ({
+  page,
+}) => {
+  await routeScope(
+    page,
+    "tall-scope",
+    Array.from({ length: 14 }, (_, index) => "module_" + index + ".rs"),
+    Array.from({ length: 13 }, (_, index) => [index, index + 1]),
+  );
   await page.setViewportSize({ width: 1480, height: 340 });
   await openMap(page, "/snap/tall-scope/");
   const canvas = page.locator(".structure-canvas");
@@ -1286,7 +1299,7 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
 }) => {
   await page.addInitScript(() => {
     const prototype = CanvasRenderingContext2D.prototype;
-    const { beginPath, lineTo, stroke } = prototype;
+    const { beginPath, fillRect, lineTo, stroke } = prototype;
     const segments = new WeakMap<CanvasRenderingContext2D, number>();
     prototype.beginPath = function () {
       segments.set(this, 0);
@@ -1295,6 +1308,16 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
     prototype.lineTo = function (x, y) {
       segments.set(this, (segments.get(this) ?? 0) + 1);
       return lineTo.call(this, x, y);
+    };
+    prototype.fillRect = function (x, y, width, height) {
+      const canvas = this.canvas;
+      if (
+        canvas.matches(".structure-canvas") &&
+        width === canvas.width &&
+        height === canvas.height
+      )
+        delete canvas.dataset.testSharedOpacity;
+      return fillRect.call(this, x, y, width, height);
     };
     prototype.stroke = function (path?: Path2D) {
       const canvas = this.canvas;
@@ -1307,7 +1330,7 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
           getComputedStyle(canvas).getPropertyValue("--map-kind-mixed").trim()
       ) {
         if (width < 2) canvas.dataset.testMixedDirection = "true";
-        else canvas.dataset.testMixedSharedLine = "true";
+        else canvas.dataset.testSharedOpacity = String(this.globalAlpha);
       }
       if (path) return stroke.call(this, path);
       return Reflect.apply(stroke, this, []);
@@ -1351,11 +1374,24 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
     kinds.getByText(/can describe the same relationship/),
   ).toBeVisible();
 
-  await openMap(page, "/snap/go-flow/");
-  await expect(page.locator(".structure-canvas")).toHaveAttribute(
-    "data-test-mixed-shared-line",
-    "true",
+  await routeScope(
+    page,
+    "shared-scope",
+    ["a/entry.rs", "b/entry.rs", "c/entry.rs", "d/entry.rs"],
+    [
+      [0, 1],
+      [0, 2],
+      [3, 2],
+    ],
+    ["rust:function", "rust:struct", "rust:constant", "rust:function"],
   );
+  await openMap(page, "/snap/shared-scope/");
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-test-shared-opacity", "1");
+  const select = page.getByRole("combobox", { name: "Select card" });
+  await select.press("End");
+  await expect(select.locator("option:checked")).toHaveText("d");
+  await expect(canvas).toHaveAttribute("data-test-shared-opacity", "0.24");
 });
 
 test("route kinds and selection retain distinct inks in every theme", async ({
@@ -1848,7 +1884,7 @@ for (const project of projects) {
       });
       const reveal = page.getByRole("button", { name: "Reveal selection" });
       if (project.name === "typescript")
-        await page.setViewportSize({ width: 1480, height: 480 });
+        await page.setViewportSize({ width: 1480, height: 340 });
       await reveal.click();
       if (project.name === "typescript") {
         const canvas = page.locator(".structure-canvas");

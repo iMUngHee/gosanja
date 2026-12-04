@@ -1324,6 +1324,14 @@ mark.point {
   }
 }
 
+.structure-map-card-select {
+  width: 9rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
 .structure-map-first .structure-map-options {
   display: contents;
 }

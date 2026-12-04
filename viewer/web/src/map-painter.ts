@@ -32,6 +32,7 @@ export type MapColors = {
 type Size = { width: number; height: number };
 // Preserve at least 3:1 against the canvas when de-emphasizing a direction.
 const mutedRouteOpacity = 0.72;
+const unrelatedRouteOpacity = 0.24;
 export type Bounds = {
   left: number;
   top: number;
@@ -218,6 +219,7 @@ export function paintMap(
   colors: MapColors,
   selected?: MapItem,
   hovered?: MapItem,
+  emphasis?: { card?: number; directions: ReadonlySet<number> },
 ) {
   const { x, y, zoom } = camera;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -232,24 +234,39 @@ export function paintMap(
     (backing.height / size.height) * y,
   );
   const labelFont = cardFont(zoom);
+  const backingX = backing.width / size.width;
+  const backingY = backing.height / size.height;
   context.font = labelFont + "px " + colors.mono;
-  context.textBaseline = "middle";
+  context.textBaseline = "alphabetic";
+  context.textAlign = "start";
   context.lineJoin = "round";
   const focus = hovered?.kind === "edge" ? hovered : selected;
   const focusedEdge = focus?.kind === "edge" ? focus.id : undefined;
+  const activeDirections =
+    emphasis?.directions ??
+    (focusedEdge === undefined ? undefined : new Set([focusedEdge]));
+  const backgroundOpacity = emphasis
+    ? unrelatedRouteOpacity
+    : mutedRouteOpacity;
   const endpoints = new Set<number>();
-  if (focusedEdge !== undefined) {
-    const start = geometry.edges.findIndex(
-      (id, index) => index % 5 === 0 && id === focusedEdge,
-    );
-    if (start >= 0) {
-      endpoints.add(geometry.edges[start + 1]);
-      endpoints.add(geometry.edges[start + 2]);
+  if (emphasis?.card !== undefined) endpoints.add(emphasis.card);
+  if (activeDirections) {
+    for (let index = 0; index < geometry.edges.length; index += 5) {
+      if (!activeDirections.has(geometry.edges[index])) continue;
+      endpoints.add(geometry.edges[index + 1]);
+      endpoints.add(geometry.edges[index + 2]);
     }
   }
   const visible = visibleWorld(camera, size);
   const routes = geometry.shared_corridors
-    ? paintCorridors(context, geometry, zoom, colors, focusedEdge)
+    ? paintCorridors(
+        context,
+        geometry,
+        zoom,
+        colors,
+        activeDirections,
+        backgroundOpacity,
+      )
     : paintEdges(context, geometry, zoom, colors, focusedEdge);
   const blockers = routes.filter((box) => overlaps(box, visible));
   const { cards, nodes, node_labels: labels, node_details: details } = geometry;
@@ -266,18 +283,25 @@ export function paintMap(
       bottom: cardY + height,
     };
     if (!overlaps(box, visible)) continue;
-    blockers.push(box);
+
     const index = i / 4;
     const id = nodes[index * 3];
     const active =
-      endpoints.has(id) || (selected?.kind === "card" && selected.id === id);
+      endpoints.has(id) ||
+      (!emphasis && selected?.kind === "card" && selected.id === id);
     context.beginPath();
     context.roundRect(cardX, cardY, width, height, 5);
+    context.globalAlpha = emphasis && !active ? 0.32 : 1;
     context.fillStyle = colors.card;
     context.fill();
     context.strokeStyle = active ? colors.active : colors.border;
     context.lineWidth = (active ? 2.5 : 1) / zoom;
+    const outline = context.lineWidth / 2;
+    blockers.push(
+      lineBounds([box.left, box.top], [box.right, box.bottom], outline),
+    );
     context.stroke();
+    context.globalAlpha = 1;
     context.fillStyle = colors.text;
     const inset = cardInset(zoom);
     const detail = details?.[index] ?? "";
@@ -294,7 +318,7 @@ export function paintMap(
     if (detail) {
       context.font = 9 / zoom + "px " + colors.mono;
       const metrics = context.measureText(detail);
-      const gap = 2 / zoom;
+      const gap = 3 / zoom;
       const combinedHeight =
         nameHeight +
         gap +
@@ -306,15 +330,21 @@ export function paintMap(
       } else fileCountsOmitted++;
     }
     const textTop = cardY + (height - textHeight) / 2;
+    const pixelTop = Math.round((textTop * zoom + y) * backingY);
+    const pixelLeft = Math.round(((cardX + inset) * zoom + x) * backingX);
+    const alignedTop = (pixelTop / backingY - y) / zoom;
+    const alignedLeft = (pixelLeft / backingX - x) / zoom;
     if (detailBaseline !== undefined)
-      context.fillText(detail, cardX + inset, textTop + detailBaseline);
+      context.fillText(detail, alignedLeft, alignedTop + detailBaseline);
     context.font = nameFont;
     context.fillText(
       name,
-      cardX + inset,
-      textTop + nameMetrics.actualBoundingBoxAscent,
+      alignedLeft,
+      alignedTop + nameMetrics.actualBoundingBoxAscent,
     );
   }
+  context.font = labelFont + "px " + colors.mono;
+  context.textBaseline = "middle";
   const labelsPainted = paintEdgeLabels(
     context,
     geometry,
@@ -322,7 +352,8 @@ export function paintMap(
     blockers,
     zoom,
     colors,
-    focusedEdge,
+    activeDirections,
+    backgroundOpacity,
   );
   return {
     ...labelsPainted,
@@ -516,7 +547,8 @@ function paintCorridors(
   geometry: MapGeometry,
   zoom: number,
   colors: MapColors,
-  focusedEdge?: number,
+  focused: ReadonlySet<number> | undefined,
+  backgroundOpacity: number,
 ) {
   const { edges, points, hidden_edges, muted_edges, dashed_edges } = geometry;
   const obstacles: PaintBlocker[] = [];
@@ -566,7 +598,7 @@ function paintCorridors(
   }
 
   function style(parts: Part[]) {
-    const active = parts.find((part) => part.id === focusedEdge);
+    const active = parts.find((part) => focused?.has(part.id));
     const color = parts[0].color;
     context.strokeStyle = active
       ? colors.active
@@ -574,9 +606,8 @@ function paintCorridors(
         ? color
         : (colors.mixed ?? colors.edge);
     context.globalAlpha =
-      !active &&
-      (focusedEdge !== undefined || parts.every((part) => part.muted))
-        ? mutedRouteOpacity
+      !active && (focused !== undefined || parts.every((part) => part.muted))
+        ? backgroundOpacity
         : 1;
     context.lineWidth = (active ? 3 : parts.length > 1 ? 2.4 : 1.25) / zoom;
     return active;
@@ -664,7 +695,8 @@ function paintEdgeLabels(
   blockers: PaintBlocker[],
   zoom: number,
   colors: MapColors,
-  focusedEdge?: number,
+  focused: ReadonlySet<number> | undefined,
+  backgroundOpacity: number,
 ) {
   const {
     edges,
@@ -672,8 +704,8 @@ function paintEdgeLabels(
     edge_labels: labels,
     edge_label_positions: positions,
   } = geometry;
-  const height = 12 / zoom;
-  const padding = 2 / zoom;
+  const padding =
+    (geometry.linked_edge_labels && geometry.shared_corridors ? 3 : 2) / zoom;
   const stripHeight = 64 / zoom;
   const strips: PaintBlocker[][] = Array.from(
     {
@@ -716,8 +748,21 @@ function paintEdgeLabels(
     const id = edges[index * 5];
     if (!subject || geometry.hidden_edges?.has(id)) return;
     const metrics = context.measureText(subject);
-    const width = metrics.width + 2 * padding;
-    const active = id === focusedEdge;
+    const halfWidth =
+      Math.max(
+        metrics.width / 2,
+        metrics.actualBoundingBoxLeft,
+        metrics.actualBoundingBoxRight,
+      ) + padding;
+    const halfHeight = Math.max(
+      6 / zoom,
+      metrics.actualBoundingBoxAscent + padding,
+      metrics.actualBoundingBoxDescent + padding,
+    );
+    const width = halfWidth * 2;
+    const height = halfHeight * 2;
+    const active = focused?.has(id);
+    const opacity = !focused || active ? 1 : backgroundOpacity;
     const edgeOffset = index * 5;
     const first = edges[edgeOffset + 3] * 2;
     const end = first + edges[edgeOffset + 4] * 2;
@@ -765,13 +810,18 @@ function paintEdgeLabels(
         dx === 0
           ? width / 2 + (geometry.shared_corridors ? 5 / zoom : padding)
           : 0;
-      const acrossY = dy === 0 ? height / 2 + padding : 0;
+      const acrossY = dy === 0 ? halfHeight + padding : 0;
+      // A side leader attaches below the digits so it cannot read as a minus sign.
+      const lift =
+        geometry.shared_corridors && geometry.linked_edge_labels && dx === 0
+          ? halfHeight
+          : 0;
       for (const along of [0.5, 0.25, 0.75]) {
         for (const side of [-1, 1]) {
           const from = { x: x + along * dx, y: y + along * dy, segment: point };
           anchors.push({
             x: from.x + side * acrossX,
-            y: from.y + side * acrossY,
+            y: from.y + side * acrossY - lift,
             link: geometry.linked_edge_labels ? from : undefined,
           });
         }
@@ -779,10 +829,10 @@ function paintEdgeLabels(
     }
     for (const { x, y, link } of anchors) {
       const box = {
-        left: x - width / 2,
-        top: y - height / 2,
-        right: x + width / 2,
-        bottom: y + height / 2,
+        left: x - halfWidth,
+        top: y - halfHeight,
+        right: x + halfWidth,
+        bottom: y + halfHeight,
       };
       if (
         box.left < visible.left ||
@@ -854,8 +904,7 @@ function paintEdgeLabels(
         )
           continue;
         block(lead);
-        context.globalAlpha =
-          active || focusedEdge === undefined ? 1 : mutedRouteOpacity;
+        context.globalAlpha = opacity;
         context.fillStyle = active
           ? colors.active
           : (geometry.edge_colors?.get(id) ?? colors.edge);
@@ -867,8 +916,7 @@ function paintEdgeLabels(
         );
       }
       block(box);
-      context.globalAlpha =
-        active || focusedEdge === undefined ? 1 : mutedRouteOpacity;
+      context.globalAlpha = opacity;
       context.strokeStyle = colors.background;
       context.lineWidth = 3 / zoom;
       context.strokeText(subject, x, y);
@@ -879,13 +927,13 @@ function paintEdgeLabels(
     }
     counts.omitted++;
   };
-  const focusedOffset =
-    focusedEdge === undefined
-      ? -1
-      : edges.findIndex((id, i) => i % 5 === 0 && id === focusedEdge);
-  if (focusedOffset !== -1) draw(focusedOffset / 5);
+  if (focused) {
+    for (let index = 0; index < labels.length; index++) {
+      if (focused.has(edges[index * 5])) draw(index);
+    }
+  }
   for (let index = 0; index < labels.length; index++) {
-    if (index * 5 !== focusedOffset) draw(index);
+    if (!focused?.has(edges[index * 5])) draw(index);
   }
   context.globalAlpha = 1;
   context.textAlign = "start";

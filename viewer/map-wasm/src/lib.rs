@@ -50,7 +50,17 @@ pub struct MapInput {
     #[serde(default)]
     top_down: bool,
     #[serde(default)]
+    top_down_layout: TopDownLayout,
+    #[serde(default)]
     ring_arcs: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, Tsify)]
+#[serde(rename_all = "snake_case")]
+enum TopDownLayout {
+    #[default]
+    Ranks,
+    Layered,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -251,7 +261,11 @@ impl MapScene {
             .collect();
         let shared_corridors = input.top_down && input.readable && input.bundled && !fixed;
         let (scene, branches) = if shared_corridors {
-            Scene::layout_top_down(nodes, edges, &widths).map(|scene| (scene, Vec::new()))
+            let scene = match input.top_down_layout {
+                TopDownLayout::Ranks => Scene::layout_top_down(nodes, edges, &widths),
+                TopDownLayout::Layered => Scene::layout_layered(nodes, edges, &widths),
+            };
+            scene.map(|scene| (scene, Vec::new()))
         } else {
             let scene = if fixed {
                 Scene::layout_fixed(nodes, edges)
