@@ -230,10 +230,10 @@ const labelPairs: Record<Label, readonly [en: string, ko: string]> = {
 };
 
 const layerLabels: Record<string, readonly [string, string]> = {
-  base: ["Base", "기본"],
-  syntax: ["Syntax", "구문"],
-  calls: ["Calls", "호출"],
-  build: ["Build", "빌드"],
+  base: ["Base", "기본 계층"],
+  syntax: ["Syntax", "구문 계층"],
+  calls: ["Calls", "호출 계층"],
+  build: ["Build", "빌드 계층"],
 };
 
 const layerStates: Record<string, readonly [string, string]> = {
@@ -368,15 +368,33 @@ const limits: Record<LimitName, readonly [string, string]> = {
   sourceBytes: ["Source bytes", "원문 바이트 수"],
 };
 
+const countLabels = {
+  file: ["file", "파일", "개"],
+  definition: ["definition", "정의", "개"],
+  gap: ["gap", "근거 공백", "건"],
+  symbol: ["symbol", "심볼", "개"],
+} as const;
+
+const displayFragments = {
+  unknownLanguage: ["Unknown language", "언어 미상"],
+  noIndexedFile: ["no indexed file", "인덱싱된 파일 없음"],
+  uncertainScope: ["scope uncertain", "범위 불명"],
+  advisory: ["Advisory", "안내"],
+  testClassification: ["test classification:", "테스트 분류에 필요한"],
+  evidence: ["evidence", "근거"],
+} as const;
+
 function presentation(locale: Locale) {
   const index = locale === "ko" ? 1 : 0;
   const catalog = catalogs[locale];
   const { formatNumber } = catalog;
   const plurals = new Intl.PluralRules(locale);
-  const listed = (value: number, noun: string, korean: string, unit: string) =>
-    locale === "ko"
+  const listed = (value: number, kind: keyof typeof countLabels) => {
+    const [noun, korean, unit] = countLabels[kind];
+    return locale === "ko"
       ? `${korean} ${formatNumber(value)}${unit}`
       : `${formatNumber(value)} ${noun}${plurals.select(value) === "one" ? "" : "s"}`;
+  };
   const layer = (kind: string) =>
     (layerLabels[kind] ?? layerStates.unknown)[index];
   const state = (kind: string) =>
@@ -391,29 +409,23 @@ function presentation(locale: Locale) {
         return formatNumber(BigInt(value.decimal));
       case "directorySummary":
         return [
-          listed(value.files, "file", "파일", "개"),
-          listed(value.definitions, "definition", "정의", "개"),
-          listed(value.gaps, "gap", "근거 공백", "건"),
+          listed(value.files, "file"),
+          listed(value.definitions, "definition"),
+          listed(value.gaps, "gap"),
         ].join(" · ");
       case "fileSummary":
         return [
-          value.language ??
-            (locale === "ko" ? "언어 미상" : "Unknown language"),
-          listed(value.definitions, "definition", "정의", "개"),
-          listed(value.gaps, "gap", "근거 공백", "건"),
+          value.language ?? displayFragments.unknownLanguage[index],
+          listed(value.definitions, "definition"),
+          listed(value.gaps, "gap"),
         ].join(" · ");
       case "gapOnly":
-        return locale === "ko"
-          ? `근거 공백 ${formatNumber(value.gaps)}건 · 인덱싱된 파일 없음`
-          : `${listed(value.gaps, "gap", "근거 공백", "건")} · no indexed file`;
+        return `${listed(value.gaps, "gap")} · ${displayFragments.noIndexedFile[index]}`;
       case "externalSummary":
-        return `${value.manager} · ${value.version} · ${listed(value.symbols, "symbol", "심볼", "개")}`;
+        return `${value.manager} · ${value.version} · ${listed(value.symbols, "symbol")}`;
       case "layerSummary":
         return (["base", "syntax", "calls", "build"] as const)
-          .map(
-            (kind) =>
-              `${layer(kind)}${locale === "ko" ? " 계층" : ""} ${state(value[kind])}`,
-          )
+          .map((kind) => `${layer(kind)} ${state(value[kind])}`)
           .join(" · ");
       case "scopeLayer":
         return `${value.scope} · ${layer(value.layer)}`;
@@ -422,15 +434,13 @@ function presentation(locale: Locale) {
       case "gapTitle":
         return gapDescription(value.code);
       case "gapNote":
-        return `${value.code} · ${value.path ?? (locale === "ko" ? "범위 불명" : "scope uncertain")} · ${gapDescription(value.code)}`;
+        return `${value.code} · ${value.path ?? displayFragments.uncertainScope[index]} · ${gapDescription(value.code)}`;
       case "advisory":
-        return locale === "ko"
-          ? `안내 · ${value.code} · ${gapDescription(value.code)}`
-          : `Advisory · ${value.code} · ${gapDescription(value.code)}`;
+        return `${displayFragments.advisory[index]} · ${value.code} · ${gapDescription(value.code)}`;
       case "testEvidenceUnavailable":
         return locale === "ko"
-          ? `${value.scope} · 테스트 분류에 필요한 ${layer(value.layer)} 근거: ${state(value.state)}`
-          : `${value.scope} · test classification: ${layer(value.layer).toLowerCase()} evidence ${state(value.state)}`;
+          ? `${value.scope} · ${displayFragments.testClassification[index]} ${layer(value.layer)} ${displayFragments.evidence[index]}: ${state(value.state)}`
+          : `${value.scope} · ${displayFragments.testClassification[index]} ${layer(value.layer).toLowerCase()} ${displayFragments.evidence[index]} ${state(value.state)}`;
       case "relationKinds":
         return value.kinds
           .map((kind) => relationLabels[kind]?.[index] ?? kind)
@@ -460,6 +470,8 @@ export const displayLabels = {
   gapDescriptions,
   kindDescriptions,
   limits,
+  countLabels,
+  displayFragments,
 };
 
 export const displays = { en: presentation("en"), ko: presentation("ko") };

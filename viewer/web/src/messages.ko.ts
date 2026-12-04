@@ -123,7 +123,7 @@ export function korean(): Catalog {
       recordedCoverage: "근거 범위",
       missingEvidence: "일부 근거가 빠져 있습니다",
       coverageUnavailable: "근거 범위를 확인할 수 없습니다",
-      browseGapRows: "전체 목록에서 누락된 근거를 확인하세요.",
+      browseGapRows: "전체는 근거 공백 목록에서 볼 수 있습니다.",
       noFilteredRows: "현재 필터에 맞는 항목이 없습니다.",
       noEvidence: "이 항목을 확인하는 데 필요한 근거가 없습니다.",
       noRecordedRows: "일치하는 기록이 없습니다.",
@@ -199,7 +199,7 @@ export function korean(): Catalog {
 
       filesHidden: (count) => `파일 ${formatNumber(count)}개 숨김`,
       directoryPaths: (total, excluded) =>
-        `기록된 경로 ${formatNumber(total)}개${excluded === undefined ? "." : ` 중 ${formatNumber(excluded)}개를 숨겼습니다.`}`,
+        `기록된 경로 ${formatNumber(total)}개${excluded ? ` · ${formatNumber(excluded)}개 숨김` : ""}`,
       unplacedGaps: (count) =>
         `파일에 배정되지 않은 근거 공백 ${formatNumber(count)}건`,
       results: (count) => `결과 ${formatNumber(count)}건`,

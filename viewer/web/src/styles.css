@@ -318,6 +318,9 @@ progress {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.technical-diagnostic button + [role="status"] {
+  margin-inline-start: 8px;
+}
 .problem strong:empty {
   display: none;
 }

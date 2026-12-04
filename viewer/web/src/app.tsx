@@ -61,7 +61,7 @@ function Viewer({
   setLanguage: (language: Locale | undefined) => void;
 }) {
   const { messages, text } = useDisplay();
-  const explicitLanguage = useRef<Locale | undefined>(undefined);
+  const explicitLanguage = useRef<Locale | "auto" | undefined>(undefined);
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
     crypto.getRandomValues(new Uint32Array(4)).join("-"),
@@ -170,8 +170,10 @@ function Viewer({
           ? event.state.input
           : undefined;
       setTheme(saved.theme);
-      const restoredLanguage = saved.language ?? explicitLanguage.current;
-      if (saved.language === undefined && restoredLanguage !== undefined) {
+      const selection = explicitLanguage.current;
+      const restoredLanguage =
+        selection === "auto" ? undefined : (saved.language ?? selection);
+      if (saved.language !== restoredLanguage) {
         writeLanguage(restoredLanguage);
       }
       setLanguage(restoredLanguage);
@@ -309,7 +311,7 @@ function Viewer({
         value={language ?? "auto"}
         onChange={(event) => {
           const selected = localeFrom(event.currentTarget.value);
-          explicitLanguage.current = selected;
+          explicitLanguage.current = selected ?? "auto";
           writeLanguage(selected);
           setLanguage(selected);
         }}

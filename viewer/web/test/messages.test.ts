@@ -36,6 +36,12 @@ test("both catalogs cover the same keys, with locale-specific count grammar", ()
   assert.equal(catalogs.en.messages.siteCount(1234), "1,234 sites");
   assert.equal(catalogs.ko.messages.siteCount(1), "지점 1곳");
   assert.equal(catalogs.ko.messages.siteCount(1234), "지점 1,234곳");
+  assert.equal(catalogs.en.messages.directoryPaths(8, 0), "8 recorded paths");
+  assert.equal(catalogs.ko.messages.directoryPaths(8, 0), "기록된 경로 8개");
+  assert.equal(
+    catalogs.ko.messages.directoryPaths(8, 1),
+    "기록된 경로 8개 · 1개 숨김",
+  );
   assert.equal(
     catalogs.ko.messages.referenceCount("9007199254740993"),
     "참조 9,007,199,254,740,993건",
@@ -104,8 +110,10 @@ test("each static Korean message and display label contains Hangul", () => {
 
   assertKorean(catalogs.ko.messages);
   for (const [table, labels] of Object.entries(displayLabels)) {
-    for (const [key, [, korean]] of Object.entries(labels)) {
-      assert.match(korean, /\p{Script=Hangul}/u, table + "." + key);
+    for (const [key, [, ...korean]] of Object.entries(labels)) {
+      for (const part of korean) {
+        assert.match(part, /\p{Script=Hangul}/u, table + "." + key);
+      }
     }
   }
 });
@@ -130,6 +138,13 @@ test("JSX labels use message tables except for the brand and language names", as
     if (!file.endsWith(".tsx")) continue;
     const source = readFileSync(new URL(file, directory), "utf8");
     const tree = await parsers.typescript.parse(source, { filepath: file });
+    const assertLabel = (text: unknown) => {
+      if (typeof text !== "string") return;
+      const value = text.trim();
+      if (/\p{L}/u.test(value)) {
+        assert(permittedLiterals.has(file + ":" + value), file + ": " + value);
+      }
+    };
     const visit = (node: unknown, inLabel = false) => {
       if (node === null || typeof node !== "object") return;
       if (Array.isArray(node)) {
@@ -143,20 +158,28 @@ test("JSX labels use message tables except for the brand and language names", as
         return;
       }
       if (item.type === "JSXText" || (inLabel && item.type === "Literal")) {
-        if (typeof item.value !== "string") return;
-        const value = item.value.trim();
-        if (/\p{L}/u.test(value)) {
-          assert(
-            permittedLiterals.has(file + ":" + value),
-            file + ": " + value,
-          );
-        }
+        assertLabel(item.value);
         return;
       }
       if (item.type === "JSXExpressionContainer") {
-        const expression = item.expression as { type: string };
-        if (expression.type === "Literal") visit(expression, true);
-        else visit(expression);
+        visit(item.expression, true);
+        return;
+      }
+      if (inLabel && item.type === "ConditionalExpression") {
+        visit(item.test);
+        visit(item.consequent, true);
+        visit(item.alternate, true);
+        return;
+      }
+      if (inLabel && item.type === "LogicalExpression") {
+        visit(item.left, item.operator !== "&&");
+        visit(item.right, true);
+        return;
+      }
+      if (inLabel && item.type === "TemplateLiteral") {
+        const quasis = item.quasis as { value: { cooked: string | null } }[];
+        for (const part of quasis) assertLabel(part.value.cooked);
+        visit(item.expressions, true);
         return;
       }
       for (const child of Object.values(item)) visit(child);

@@ -218,10 +218,7 @@ const messages = {
   filesHidden: (count: number) => counted(count, "file hidden", "files hidden"),
   directoryPaths: (total: number, excluded?: number) =>
     counted(total, "recorded path", "recorded paths") +
-    (excluded === undefined
-      ? ""
-      : " · " + formatNumber(excluded) + " excluded") +
-    ".",
+    (excluded ? " · " + formatNumber(excluded) + " excluded" : ""),
   unplacedGaps: (count: number) =>
     counted(count, "gap without a file", "gaps without a file"),
   results: (count: number) => counted(count, "result", "results"),

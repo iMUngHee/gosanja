@@ -1299,6 +1299,24 @@ test("selected language survives navigation back to a bookmark without lang", as
   expect(new URL(page.url()).searchParams.has("lang")).toBe(false);
 });
 
+test("browser default overrides an older explicit language on Back", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?snapshot=/snap/rust-basic/&lang=ko");
+  await page.getByRole("button", { name: "구조도", exact: true }).click();
+  await page.getByRole("combobox", { name: "화면 언어" }).selectOption("auto");
+  const entries = await page.evaluate(() => history.length);
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Overview", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue(
+    "auto",
+  );
+  expect(new URL(page.url()).searchParams.has("lang")).toBe(false);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+});
+
 test("both viewer headers fit at 740 by 480", async ({ page }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   for (const locale of ["en", "ko"] as const) {
