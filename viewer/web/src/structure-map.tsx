@@ -1,3 +1,4 @@
+import type { MapDirection } from "./address.js";
 import type { ComponentChild } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { AtlasIcon } from "./icons.js";
@@ -57,6 +58,7 @@ type ScrollAxis = { maximum: number; position: number };
 export function StructureMap({
   view,
   revision,
+  mapDirection,
   selection,
   hiddenEdges,
   action,
@@ -66,6 +68,7 @@ export function StructureMap({
 }: {
   view: StructureMapView;
   revision: number;
+  mapDirection: MapDirection;
   selection?: MapItem;
   hiddenEdges: ReadonlySet<number>;
   action: ComponentChild;
@@ -77,6 +80,7 @@ export function StructureMap({
   const labels = messages.structure;
   const canvas = useRef<HTMLCanvasElement>(null);
   const active = useRef<ActiveScene>(undefined);
+  const sceneDirection = useRef(mapDirection);
   const selected = useRef(selection);
   selected.current = selection;
   const hidden = useRef(hiddenEdges);
@@ -345,6 +349,14 @@ export function StructureMap({
 
   useEffect(() => {
     let alive = true;
+    const switched = sceneDirection.current !== mapDirection;
+    if (switched) {
+      sceneDirection.current = mapDirection;
+      pointer.current = undefined;
+      setHoveredCard(undefined);
+      setHoveredEdge(undefined);
+      setHoveredDirections([]);
+    }
     canvas.current?.removeAttribute("data-zoom");
     canvas.current?.removeAttribute("data-initial-fit");
     setPending(true);
@@ -376,6 +388,7 @@ export function StructureMap({
           bundled: true,
           top_down: true,
           top_down_layout: "layered",
+          layer_direction: mapDirection,
           nodes: view.nodes.map(({ node, rank, ordinal }, index) => ({
             id: node.id,
             rank,
@@ -419,7 +432,7 @@ export function StructureMap({
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,
               branches,
-              dashed_edges: returningEdges(edges, points),
+              dashed_edges: returningEdges(edges, points, mapDirection),
               linked_edge_labels: true,
               shared_corridors: packed.shared_corridors,
             };
@@ -457,6 +470,8 @@ export function StructureMap({
         setPending(false);
         fit();
         if (selected.current?.kind === "edge") reveal(false);
+        else if (switched && selected.current?.kind === "card")
+          reveal(false, true);
       })
       .catch(() => {
         if (!alive) return;
@@ -470,7 +485,7 @@ export function StructureMap({
       active.current?.map.free();
       active.current = undefined;
     };
-  }, [view, revision, retry]);
+  }, [view, revision, mapDirection, retry]);
 
   useEffect(() => {
     const surface = canvas.current;
@@ -567,13 +582,25 @@ export function StructureMap({
     return item;
   }
 
-  function reveal(reportClipping: boolean) {
+  function reveal(reportClipping: boolean, onlyIfCardClipped = false) {
     const current = active.current;
     const surface = canvas.current;
     const selection = selected.current;
     if (!current || !surface || !selection) return;
     const { width, height } = surface.getBoundingClientRect();
     if (selection.kind === "card") {
+      if (onlyIfCardClipped) {
+        const card = cardBounds(current.geometry, selection.id);
+        if (!card) return;
+        const camera = current.map.state();
+        const visible =
+          card.left * camera.zoom + camera.x >= 0 &&
+          card.top * camera.zoom + camera.y >= 0 &&
+          card.right * camera.zoom + camera.x <= width &&
+          card.bottom * camera.zoom + camera.y <= height;
+        camera.free();
+        if (visible) return;
+      }
       current.map.center_card(selection.id, width, height);
     } else {
       const { edges, points } = current.geometry;

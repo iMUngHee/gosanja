@@ -198,6 +198,110 @@ test("English map controls fit on one row in a nested Structure scope", async ({
     .toBeLessThan(50);
 });
 
+test("Structure direction follows the bookmark and keeps selected reference evidence", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/rust-basic/");
+  await drill(page, "src");
+  const picker = page.getByRole("combobox", { name: "Map direction" });
+  await expect(picker).toHaveValue("down");
+  const sites = await openEdge(page, "lib.rs → views.rs");
+  await sites.getByRole("button", { name: "src/lib.rs:3:9" }).click();
+  await expect(
+    sites.getByRole("button", { name: "src/lib.rs:3:9" }),
+  ).toHaveAttribute("aria-current", "location");
+  const evidence = page.getByRole("region", { name: "Source evidence" });
+  await expect(evidence).toBeVisible();
+  const historyLength = await page.evaluate(() => history.length);
+  const route = new URL(page.url()).searchParams.get("view");
+  await picker.selectOption("right");
+  await expect(
+    page.getByText("Dependencies flow from left to right"),
+  ).toBeVisible();
+  await expect(page.locator(".structure-canvas")).toHaveAttribute(
+    "data-initial-fit",
+    "complete",
+  );
+  await expect(
+    sites.getByRole("button", { name: "src/lib.rs:3:9" }),
+  ).toHaveAttribute("aria-current", "location");
+  await expect(evidence).toBeVisible();
+  await expect(page).toHaveURL(/map-direction=right/);
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
+  expect(new URL(page.url()).searchParams.get("view")).toBe(route);
+
+  const link = page.url();
+  await page.reload();
+  await expect(picker).toHaveValue("right");
+  await expect(evidence).toBeVisible();
+  await page.goBack();
+  await expect(picker).toHaveValue("down");
+  await page.goForward();
+  await expect(picker).toHaveValue("right");
+
+  const other = await browser.newPage();
+  try {
+    await other.goto(link);
+    const direction = other.getByRole("combobox", { name: "Map direction" });
+    await expect(direction).toHaveValue("right");
+    const existing = new URL(link);
+    existing.searchParams.delete("map-direction");
+    await other.goto(existing.href);
+    await expect(direction).toHaveValue("down");
+  } finally {
+    await other.close();
+  }
+});
+
+test("the direction control changes the fitted axis and remains reachable in Korean", async ({
+  page,
+}) => {
+  await routeScope(
+    page,
+    "direction-chain",
+    Array.from({ length: 20 }, (_, index) => "step" + index + "/entry.rs"),
+    Array.from({ length: 19 }, (_, index) => [index, index + 1]),
+  );
+  await page.setViewportSize({ width: 1480, height: 600 });
+  await openMap(page, "/snap/direction-chain/");
+  const canvas = page.locator(".structure-canvas");
+  const picker = page.getByRole("combobox", { name: "Map direction" });
+  await expect(
+    page.getByRole("slider", { name: "Scroll map vertically" }),
+  ).toBeVisible();
+  await picker.press("End");
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  await expect(
+    page.getByRole("slider", { name: "Scroll map horizontally" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("slider", { name: "Scroll map vertically" }),
+  ).toBeHidden();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await expect(page.getByText("의존 방향은 왼쪽에서 오른쪽으로")).toBeVisible();
+  const localizedPicker = page.getByRole("combobox", { name: "지도 방향" });
+  for (const [width, height] of [
+    [740, 480],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(localizedPicker).toBeVisible();
+    const box = await localizedPicker.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    expect(
+      await page.locator("html").evaluate((root) => root.scrollWidth),
+    ).toBe(width);
+  }
+  await localizedPicker.selectOption("down");
+  await expect(page.getByText("의존 방향은 위에서 아래로")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
+  expect(new URL(page.url()).searchParams.has("map-direction")).toBe(false);
+});
+
 test("visible cards keep their Korean file counts at 740 and 390 pixels", async ({
   page,
 }) => {

@@ -52,9 +52,11 @@ clipboard access.
 Open **Structure** to see recorded files and directories as a directed map. Double-click
 a card to open it, or open **File tree** to browse paths and **Map properties** for
 scope details. **Fit map** fits the scope while keeping names readable at 53% zoom
-or higher. Dependencies flow from top to bottom through shared corridors, with
-separate ports for incoming directions and dashed arrivals on directions that
-return to an earlier or the same row. Independent lines stay at least four CSS
+or higher. Use **Map direction** in the Structure header to choose **Left to
+right**. The default lays out dependencies from top to bottom. A bookmark
+stores the left-to-right choice in `map-direction=right`. In either direction
+the map uses shared corridors, with separate ports for incoming directions and
+dashed arrivals on directions that return to an earlier or the same layer. Independent lines stay at least four CSS
 pixels apart at Fit. Scroll,
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.

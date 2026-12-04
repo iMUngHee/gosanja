@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{
-    Branch, EdgeInput, LABEL_MINIMUM_ZOOM, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView, NodeInput,
-    Scene, Selection, Theme,
+    Branch, EdgeInput, LABEL_MINIMUM_ZOOM, LayerDirection, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH,
+    MapView, NodeInput, Scene, Selection, Theme,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
 use serde::Deserialize;
@@ -47,10 +47,13 @@ pub struct MapInput {
     readable: bool,
     #[serde(default)]
     bundled: bool,
+    /// Selects shared-corridor geometry for readable, bundled maps.
     #[serde(default)]
     top_down: bool,
     #[serde(default)]
     top_down_layout: TopDownLayout,
+    #[serde(default)]
+    layer_direction: LayerDirectionInput,
     #[serde(default)]
     ring_arcs: Option<bool>,
 }
@@ -61,6 +64,14 @@ enum TopDownLayout {
     #[default]
     Ranks,
     Layered,
+}
+
+#[derive(Debug, Default, Deserialize, Tsify)]
+#[serde(rename_all = "snake_case")]
+enum LayerDirectionInput {
+    #[default]
+    Down,
+    Right,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -90,7 +101,7 @@ pub struct PackedScene {
     /// Geometry uses the supplied ordering, including when refinement exceeded its budget.
     #[wasm_bindgen(readonly)]
     pub uses_fixed_order: bool,
-    /// Top-down geometry intentionally shares the occupied portions of its corridors.
+    /// Geometry intentionally shares the occupied portions of its corridors.
     #[wasm_bindgen(readonly)]
     pub shared_corridors: bool,
     /// Consecutive records of node ID, rank and ordinal in draw order.
@@ -230,6 +241,20 @@ impl MapScene {
         let input = input
             .to_rust()
             .map_err(|error| JsError::new(&error.to_string()))?;
+        let shared_corridors = input.top_down && input.readable && input.bundled && !fixed;
+        let direction = match input.layer_direction {
+            LayerDirectionInput::Down => LayerDirection::Down,
+            LayerDirectionInput::Right
+                if shared_corridors && matches!(input.top_down_layout, TopDownLayout::Layered) =>
+            {
+                LayerDirection::Right
+            }
+            LayerDirectionInput::Right => {
+                return Err(JsError::new(
+                    "Rightward layer direction requires a layered shared-corridor map",
+                ));
+            }
+        };
         let widths = if input.readable && !fixed {
             input
                 .nodes
@@ -259,11 +284,12 @@ impl MapScene {
                 label: edge.label,
             })
             .collect();
-        let shared_corridors = input.top_down && input.readable && input.bundled && !fixed;
         let (scene, branches) = if shared_corridors {
             let scene = match input.top_down_layout {
                 TopDownLayout::Ranks => Scene::layout_top_down(nodes, edges, &widths),
-                TopDownLayout::Layered => Scene::layout_layered(nodes, edges, &widths),
+                TopDownLayout::Layered => {
+                    Scene::layout_layered_in(nodes, edges, &widths, direction)
+                }
             };
             scene.map(|scene| (scene, Vec::new()))
         } else {

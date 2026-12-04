@@ -15,6 +15,17 @@ const CARD_HEIGHT: f64 = 49.0;
 const GRID: f64 = 12.0;
 const STEM: f64 = 14.0;
 const MARGIN: f64 = 16.0;
+const ORDER_WORK: usize = 3_000_000;
+
+/// Direction in which successive dependency layers are displayed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayerDirection {
+    /// Lay out layers from top to bottom.
+    #[default]
+    Down,
+    /// Lay out layers from left to right.
+    Right,
+}
 
 #[derive(Clone, Copy)]
 struct Hop {
@@ -46,28 +57,65 @@ impl Scene {
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
     ) -> Result<Self, LayoutError> {
-        Self::layout_with_order_budget(nodes, edges, widths, 3_000_000)
+        Self::layout_layered_in(nodes, edges, widths, LayerDirection::Down)
     }
 
-    fn layout_with_order_budget(
+    /// Lays out dependencies in the requested direction with upright card dimensions.
+    /// Large projections retain their direction in the ranked fallback.
+    ///
+    /// # Errors
+    ///
+    /// Rejects repeated IDs, overlapping slots and edges with missing endpoints.
+    pub fn layout_layered_in(
         nodes: Vec<NodeInput>,
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
+        direction: LayerDirection,
+    ) -> Result<Self, LayoutError> {
+        Self::layout_with_budgets(
+            nodes,
+            edges,
+            widths,
+            direction,
+            ORDER_WORK,
+            column_network::MAX_WORK,
+        )
+    }
+
+    fn layout_with_budgets(
+        nodes: Vec<NodeInput>,
+        edges: Vec<EdgeInput>,
+        widths: &BTreeMap<u32, f64>,
+        direction: LayerDirection,
         order_budget: usize,
+        solver_budget: usize,
     ) -> Result<Self, LayoutError> {
         // The cycle-breaking pass scans the remaining vertices once per vertex.
-        if nodes.len() > 256 || edges.len() > 2_048 {
-            return Self::layout_top_down(nodes, edges, widths);
-        }
+        let try_layers = nodes.len() <= 256 && edges.len() <= 2_048;
         let mut scene = Self::fixed(nodes, edges)?;
-        if let Some(mut layers) = Layers::new(&scene)
+        if try_layers
+            && let Some(mut layers) = Layers::new(&scene)
             && port_order::order(&mut layers, order_budget)
         {
-            layers.place_and_route(&mut scene, widths);
+            layers.place_and_route(&mut scene, widths, direction, solver_budget);
             scene.uses_fixed_order = false;
-            return Ok(scene);
+        } else {
+            scene = scene.place_ranked_flow(widths, direction);
         }
-        Ok(scene.place_top_down(widths))
+        if direction == LayerDirection::Right {
+            // Placement uses [cross, flow]. Expose ordinary screen coordinates to consumers.
+            for card in &mut scene.cards {
+                card.origin.swap(0, 1);
+                card.size.swap(0, 1);
+            }
+            for connection in &mut scene.connections {
+                for point in &mut connection.points {
+                    point.swap(0, 1);
+                }
+                connection.label_at.swap(0, 1);
+            }
+        }
+        Ok(scene)
     }
 }
 
@@ -170,7 +218,13 @@ impl Layers {
         })
     }
 
-    fn place_and_route(&self, scene: &mut Scene, widths: &BTreeMap<u32, f64>) {
+    fn place_and_route(
+        &self,
+        scene: &mut Scene,
+        widths: &BTreeMap<u32, f64>,
+        direction: LayerDirection,
+        solver_budget: usize,
+    ) {
         let mut faces = vec![[BTreeMap::new(), BTreeMap::new()]; scene.cards.len()];
         for (edge, path) in self.paths.iter().enumerate() {
             let upper = path[0];
@@ -216,14 +270,18 @@ impl Layers {
                 .filter(|width| width.is_finite())
                 .unwrap_or(CARD_WIDTH)
                 .clamp(CARD_WIDTH, MAX_CARD_WIDTH);
-            card.size = [width.max(2.0 * (extent + GRID)), CARD_HEIGHT];
+            let face = 2.0 * (extent + GRID);
+            card.size = match direction {
+                LayerDirection::Down => [width.max(face), CARD_HEIGHT],
+                LayerDirection::Right => [CARD_HEIGHT.max(face), width],
+            };
         }
 
-        let centers = self.centers(scene);
-        self.route(scene, &centers, &ports);
+        let centers = self.centers(scene, solver_budget);
+        self.route(scene, &centers, &ports, direction);
     }
 
-    fn centers(&self, scene: &Scene) -> Vec<f64> {
+    fn centers(&self, scene: &Scene, solver_budget: usize) -> Vec<f64> {
         let card_count = scene.cards.len();
         let mut columns = vec![0; self.stable_ids.len()];
         let mut widths = Vec::new();
@@ -266,7 +324,8 @@ impl Layers {
         let links: Vec<_> = links.into_iter().collect();
         // If the solver exhausts its budget, its last coordinates still satisfy
         // the separation constraints and can be used without an optimality certificate.
-        let (positions, _) = column_network::solve(&quantized, &rows, &links, 56, 40);
+        let (positions, _) =
+            column_network::solve_with_budget(&quantized, &rows, &links, 56, 40, solver_budget);
         let mut positions: Vec<_> = positions
             .into_iter()
             .map(|x| f64::from(i32::try_from(x).expect("bounded quarter-unit coordinate")) / 4.0)
@@ -289,7 +348,13 @@ impl Layers {
             .collect()
     }
 
-    fn route(&self, scene: &mut Scene, centers: &[f64], ports: &[Point]) {
+    fn route(
+        &self,
+        scene: &mut Scene,
+        centers: &[f64],
+        ports: &[Point],
+        direction: LayerDirection,
+    ) {
         let mut routes = vec![Vec::new(); self.paths.len()];
         let mut top = MARGIN;
         for (row, hops) in self.rows.iter().zip(&self.gaps) {
@@ -298,7 +363,15 @@ impl Layers {
                     card.origin = [centers[vertex] - card.size[0] / 2.0, top];
                 }
             }
-            let bottom = top + CARD_HEIGHT;
+            let extent = match direction {
+                LayerDirection::Down => CARD_HEIGHT,
+                LayerDirection::Right => row
+                    .iter()
+                    .filter_map(|&vertex| scene.cards.get(vertex))
+                    .map(|card| card.size[1])
+                    .fold(0.0, f64::max),
+            };
+            let bottom = top + extent;
             let bend = bottom + STEM;
             let next = bend + STEM;
             for &Hop { edge, upper, lower } in hops {
@@ -315,7 +388,11 @@ impl Layers {
                     } else {
                         0.0
                     };
-                routes[edge].extend([[from, bottom], [from, bend], [to, bend], [to, next]]);
+                let face = scene
+                    .cards
+                    .get(upper)
+                    .map_or(bottom, |card| top + card.size[1]);
+                routes[edge].extend([[from, face], [from, bend], [to, bend], [to, next]]);
             }
             top = next;
         }
@@ -324,7 +401,8 @@ impl Layers {
             let mut points = std::mem::take(&mut routes[edge]);
             if let [vertex] = self.paths[edge].as_slice() {
                 let [from, to] = ports[edge].map(|offset| centers[*vertex] + offset);
-                let bottom = scene.cards[*vertex].origin[1] + CARD_HEIGHT;
+                let card = &scene.cards[*vertex];
+                let bottom = card.origin[1] + card.size[1];
                 let bend = bottom + STEM;
                 points = vec![[from, bottom], [from, bend], [to, bend], [to, bottom]];
             }
@@ -530,12 +608,120 @@ fn port_order_budget_falls_back_without_losing_directions() {
         label: "1".into(),
     }];
     let widths = BTreeMap::new();
-    let fallback =
-        Scene::layout_with_order_budget(nodes.clone(), edges.clone(), &widths, 1).unwrap();
+    let fallback = Scene::layout_with_budgets(
+        nodes.clone(),
+        edges.clone(),
+        &widths,
+        LayerDirection::Down,
+        1,
+        column_network::MAX_WORK,
+    )
+    .unwrap();
     let layered = Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap();
     assert_eq!(
         fallback,
-        Scene::layout_top_down(nodes, edges, &widths).unwrap()
+        Scene::layout_top_down(nodes.clone(), edges.clone(), &widths).unwrap()
     );
     assert_ne!(fallback, layered);
+    let layout = |nodes, edges| {
+        Scene::layout_with_budgets(
+            nodes,
+            edges,
+            &widths,
+            LayerDirection::Right,
+            1,
+            column_network::MAX_WORK,
+        )
+        .unwrap()
+    };
+    let right = layout(nodes.clone(), edges.clone());
+    assert!(right.uses_fixed_order());
+    assert_eq!(right.connections().len(), 1);
+    assert!(right.cards()[0].origin[0] < right.cards()[1].origin[0]);
+    assert_eq!(
+        right,
+        layout(
+            nodes.into_iter().rev().collect(),
+            edges.into_iter().rev().collect()
+        )
+    );
+}
+
+#[test]
+fn work_exhaustion_after_a_pivot_keeps_the_better_placement_in_both_directions() {
+    let nodes: Vec<_> = (0..8)
+        .map(|id| NodeInput {
+            id,
+            rank: id / 2,
+            ordinal: id % 2,
+            label: String::new(),
+        })
+        .collect();
+    let edges: Vec<_> = (0_u32..)
+        .zip([(0, 3), (4, 7)])
+        .map(|(id, (source, target))| EdgeInput {
+            id,
+            source,
+            target,
+            label: "1".into(),
+        })
+        .collect();
+    let layers = Layers {
+        rows: vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]],
+        gaps: vec![
+            vec![Hop {
+                edge: 0,
+                upper: 0,
+                lower: 3,
+            }],
+            vec![],
+            vec![Hop {
+                edge: 1,
+                upper: 4,
+                lower: 7,
+            }],
+            vec![],
+        ],
+        paths: vec![vec![0, 3], vec![4, 7]],
+        reversed: vec![false; 2],
+        stable_ids: nodes.iter().map(|node| (false, node.id, 0)).collect(),
+    };
+    // Four row arcs, four weighted arcs and ten anchor arcs connect eleven vertices.
+    let initial_work = 11 + 2 * 18;
+    let one_pivot = 5 * 11 + 18;
+    for direction in [LayerDirection::Down, LayerDirection::Right] {
+        let place = |nodes, edges, budget| {
+            let mut scene = Scene::fixed(nodes, edges).unwrap();
+            layers.place_and_route(&mut scene, &BTreeMap::new(), direction, budget);
+            scene
+        };
+        let starting = place(nodes.clone(), edges.clone(), initial_work);
+        let partial = place(nodes.clone(), edges.clone(), initial_work + one_pivot);
+        let finished = place(nodes.clone(), edges.clone(), column_network::MAX_WORK);
+        let span = |scene: &Scene| {
+            scene
+                .connections
+                .iter()
+                .map(|connection| {
+                    let (first, last) = (connection.points[0], connection.points.last().unwrap());
+                    (first[0] - last[0]).abs()
+                })
+                .sum::<f64>()
+        };
+        assert!(span(&finished) < span(&partial));
+        assert!(span(&partial) < span(&starting));
+        for row in &layers.rows {
+            let left = &partial.cards[row[0]];
+            let right = &partial.cards[row[1]];
+            assert!(left.origin[0] + left.size[0] < right.origin[0]);
+        }
+        assert_eq!(
+            partial,
+            place(
+                nodes.iter().rev().cloned().collect(),
+                edges.iter().rev().cloned().collect(),
+                initial_work + one_pivot,
+            ),
+        );
+    }
 }

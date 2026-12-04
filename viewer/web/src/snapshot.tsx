@@ -14,7 +14,7 @@ import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
 import { SourcePane } from "./source.js";
 import type { CachedSource } from "./source.js";
-import type { Navigation, StructureBookmark } from "./address.js";
+import type { MapDirection, Navigation, StructureBookmark } from "./address.js";
 import { navigationLimit } from "./address.js";
 import { StructureInspector } from "./structure-inspector.js";
 import { MapWorkspace } from "./map-workspace.js";
@@ -48,6 +48,8 @@ export function Snapshot({
   snapshotPicker,
   themePicker,
   languagePicker,
+  mapDirection,
+  onMapDirection,
   openAnother,
   openCompare,
 }: {
@@ -61,6 +63,8 @@ export function Snapshot({
   snapshotPicker: ComponentChild;
   themePicker: ComponentChild;
   languagePicker: ComponentChild;
+  mapDirection: MapDirection;
+  onMapDirection: (direction: MapDirection) => void;
   openAnother: () => void;
   openCompare: () => void;
 }) {
@@ -966,6 +970,21 @@ export function Snapshot({
           </span>
           {themePicker}
           {languagePicker}
+          {section === "Structure" && (
+            <select
+              aria-label={messages.structure.mapDirection}
+              class="theme-picker map-direction-picker"
+              value={mapDirection}
+              onChange={(event) =>
+                onMapDirection(
+                  event.currentTarget.value === "right" ? "right" : "down",
+                )
+              }
+            >
+              <option value="down">{messages.structure.topToBottom}</option>
+              <option value="right">{messages.structure.leftToRight}</option>
+            </select>
+          )}
           <button
             class="quiet"
             aria-label={messages.openAnother}
@@ -1290,6 +1309,7 @@ export function Snapshot({
                 <div class="structure-map-column">
                   <StructureInspector
                     send={send}
+                    mapDirection={mapDirection}
                     bookmark={
                       structure ?? {
                         scope: { kind: "directory", path: directory.path },

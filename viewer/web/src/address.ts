@@ -15,6 +15,7 @@ export type StructureBookmark = {
 
 export const themes = ["Tokyo Night", "Catppuccin", "Dracula"] as const;
 export type Theme = (typeof themes)[number];
+export type MapDirection = "down" | "right";
 
 export type Navigation = {
   section: "Overview" | "Structure" | "Confidence";
@@ -224,9 +225,12 @@ export function readAddress(query = location.search) {
       // A malformed bookmark opens the snapshot at its overview.
     }
   }
+  const mapDirection: MapDirection =
+    search.get("map-direction") === "right" ? "right" : "down";
   return {
     theme,
     navigation,
+    mapDirection,
     language: localeFrom(search.get("lang")),
     snapshot: search.get("snapshot") ?? undefined,
   };
@@ -236,6 +240,13 @@ export function writeLanguage(language: Locale | undefined) {
   const url = new URL(location.href);
   if (language === undefined) url.searchParams.delete("lang");
   else url.searchParams.set("lang", language);
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
+}
+
+export function writeMapDirection(direction: MapDirection) {
+  const url = new URL(location.href);
+  if (direction === "right") url.searchParams.set("map-direction", "right");
+  else url.searchParams.delete("map-direction");
   if (url.href !== location.href) history.replaceState(history.state, "", url);
 }
 

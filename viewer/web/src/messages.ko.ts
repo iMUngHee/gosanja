@@ -31,6 +31,12 @@ export function korean(): Catalog {
         properties: "지도 속성",
         legend: "범례",
         legendDirection: "의존 방향은 위에서 아래로",
+        legendDirectionRight: "의존 방향은 왼쪽에서 오른쪽으로",
+        edgeDirectionRight:
+          "왼쪽에서 오른쪽으로 층을 읽습니다. 화살표는 참조 대상을 가리킵니다.",
+        mapDirection: "지도 방향",
+        topToBottom: "위에서 아래로",
+        leftToRight: "왼쪽에서 오른쪽으로",
         legendCycle: "순환에서 되돌아가는 방향",
         legendShared: "공통 선",
         legendMixed: "종류가 섞인 선은 민트색",

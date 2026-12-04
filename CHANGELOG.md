@@ -6,6 +6,8 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Add a Structure map direction setting. Keep the top-to-bottom default and
+  let readers share a left-to-right view in its bookmark.
 - Lay out Structure maps in dependency layers with shared corridors and separate
   arrival ports. Hover or select a card to highlight its recorded directions, or
   hover a shared line to highlight the directions that use it.

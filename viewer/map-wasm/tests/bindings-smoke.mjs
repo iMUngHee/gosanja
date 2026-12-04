@@ -38,6 +38,35 @@ const rankedPacked = rankedMap.take_packed();
 const layeredPacked = layeredMap.take_packed();
 assert.equal(rankedPacked.cards[1], rankedPacked.cards[5]);
 assert.deepEqual([1, 5, 9].map((i) => layeredPacked.cards[i]), [16, 93, 170]);
+const layered = { ...topDown, top_down_layout: "layered" };
+const explicitDown = new MapScene({ ...layered, layer_direction: "down" });
+const downPacked = explicitDown.take_packed();
+for (const key of ["nodes", "cards", "edges", "points", "edge_label_positions", "branches"]) {
+  assert.deepEqual(downPacked[key], layeredPacked[key], key);
+}
+downPacked.free();
+explicitDown.free();
+
+const rightInput = { ...layered, layer_direction: "right" };
+const rightMap = new MapScene(rightInput);
+const right = rightMap.take_packed();
+assert.equal(right.shared_corridors, true);
+assert.ok([5, 9].every((i) => right.cards[i] === right.cards[1]));
+assert.deepEqual([right.cards[0], right.cards[4], right.cards[8]], [16, 176, 336]);
+const first = right.edges[3] * 2;
+const next = first + 2;
+rightMap.pick((right.points[first] + right.points[next]) / 2, right.points[first + 1]);
+const rightHit = rightMap.state();
+assert.deepEqual([rightHit.selection, rightHit.id], [MapSelection.Edge, 0]);
+rightHit.free();
+right.free();
+rightMap.free();
+for (const change of [{ top_down_layout: "ranks" }, { readable: false }, { bundled: false }, { top_down: false }]) {
+  assert.throws(() => new MapScene({ ...rightInput, ...change }), /layered shared-corridor/);
+}
+assert.throws(() => MapScene.fixed_order(rightInput), /layered shared-corridor/);
+assert.throws(() => new MapScene({ ...rightInput, layer_direction: "left" }), /unknown variant/);
+
 rankedPacked.free();
 layeredPacked.free();
 rankedMap.free();

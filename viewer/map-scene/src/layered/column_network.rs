@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-const MAX_WORK: usize = 3_000_000;
+pub(super) const MAX_WORK: usize = 3_000_000;
 const MAX_PIVOTS: usize = 1_200;
 
 #[derive(Clone, Copy)]
@@ -182,7 +182,8 @@ impl TreeCuts {
 
 /// Minimize weighted lateral span with hard within-layer separation.
 /// Coordinates and separations are quantized by the caller.
-pub(super) fn solve(
+#[cfg(test)]
+fn solve(
     widths: &[i64],
     rows: &[Vec<usize>],
     links: &[(usize, usize)],
@@ -192,7 +193,7 @@ pub(super) fn solve(
     solve_with_budget(widths, rows, links, card_gap, dummy_gap, MAX_WORK)
 }
 
-fn solve_with_budget(
+pub(super) fn solve_with_budget(
     widths: &[i64],
     rows: &[Vec<usize>],
     links: &[(usize, usize)],

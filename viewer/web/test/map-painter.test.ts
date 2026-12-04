@@ -24,6 +24,9 @@ test("route ink and return styles follow visible kinds and terminal direction", 
   const edges = Uint32Array.of(5, 1, 2, 0, 2, 6, 2, 1, 2, 2);
   const points = Float64Array.of(20, 10, 20, 40, 40, 80, 40, 50);
   assert.deepEqual([...returningEdges(edges, points)], [6]);
+  const right = Float64Array.of(10, 20, 40, 20, 80, 40, 50, 40);
+  assert.deepEqual([...returningEdges(edges, right, "right")], [6]);
+  assert.deepEqual([...returningEdges(edges, right)], []);
 });
 
 test("the painter uses packed card bounds and applies backing scale once", () => {
@@ -271,6 +274,33 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
         alpha === 0.24,
     ),
   );
+
+  const horizontalRoutes: MapGeometry = {
+    ...shared,
+    edges: Uint32Array.of(1, 10, 11, 0, 2, 2, 12, 13, 2, 2),
+    points: Float64Array.of(22, 45, 146, 45, 158, 90, 38, 90),
+    dashed_edges: new Set([2]),
+    edge_label_positions: new Float64Array(4),
+    edge_labels: ["12", "34"],
+  };
+  strokes.length = 0;
+  assert.deepEqual(
+    paintMap(context, size, size, horizontalRoutes, sharedCamera, colors),
+    { drawn: 2, omitted: 0 },
+  );
+  for (const [tip, tail] of [
+    [[146, 45], 141],
+    [[38, 90], 43],
+  ] as const) {
+    const arrow = strokes.find(
+      ({ points }) =>
+        points.length === 3 &&
+        points[1][0] === tip[0] &&
+        points[1][1] === tip[1],
+    );
+    assert.equal(arrow?.points[0][0], tail);
+    assert.equal(arrow?.points[2][0], tail);
+  }
 
   const neighbouringArrivals: MapGeometry = {
     ...shared,

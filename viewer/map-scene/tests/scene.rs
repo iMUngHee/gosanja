@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{
-    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene,
-    Selection,
+    EdgeInput, LABEL_MINIMUM_ZOOM, LayerDirection, LayoutError, MINIMUM_LANE_PITCH, MapView,
+    NodeInput, Scene, Selection,
 };
 
 fn node(id: u32, rank: u32, ordinal: u32) -> NodeInput {
@@ -25,7 +25,7 @@ fn edge(id: u32, source: u32, target: u32) -> EdgeInput {
 
 #[test]
 fn layered_paths_keep_direction_ports_and_geometry_when_inputs_are_reversed() {
-    let mut nodes = vec![node(1, 9, 0), node(2, 4, 0), node(3, 4, 1)];
+    let nodes = vec![node(1, 9, 0), node(2, 4, 0), node(3, 4, 1)];
     let mut edges = vec![
         edge(1, 1, 2),
         edge(2, 2, 3),
@@ -37,60 +37,102 @@ fn layered_paths_keep_direction_ports_and_geometry_when_inputs_are_reversed() {
         direction.label = "5".into();
     }
     let widths = BTreeMap::from([(2, 185.5)]);
-    let scene = Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap();
-    nodes.reverse();
-    edges.reverse();
-    assert_eq!(
-        scene,
-        Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap()
-    );
-    assert!(!scene.uses_fixed_order());
-    let card = |id| {
-        scene
-            .cards()
-            .iter()
-            .find(|card| card.node.id == id)
-            .unwrap()
-    };
-    let [source, middle, target] = [card(1), card(2), card(3)];
-    assert!(source.origin[1] < middle.origin[1] && middle.origin[1] < target.origin[1]);
-    assert!(scene.cards().iter().all(|card| nodes.contains(&card.node)));
-    for route in scene.connections() {
-        assert!(edges.contains(&route.edge));
-        for (id, [x, y]) in [
-            (route.edge.source, route.points[0]),
-            (route.edge.target, *route.points.last().unwrap()),
-        ] {
-            let card = card(id);
-            assert!(x > card.origin[0] && x < card.origin[0] + card.size[0]);
-            assert!(
-                (y - card.origin[1]).abs() < f64::EPSILON
-                    || (y - card.origin[1] - card.size[1]).abs() < f64::EPSILON
-            );
-        }
-        for &[[ax, ay], [bx, by]] in route.points.array_windows() {
-            assert!((ax - bx).abs() < f64::EPSILON || (ay - by).abs() < f64::EPSILON);
-            for card in scene.cards() {
-                let [x, y] = card.origin;
-                let [w, h] = card.size;
+    for direction in [LayerDirection::Down, LayerDirection::Right] {
+        let scene =
+            Scene::layout_layered_in(nodes.clone(), edges.clone(), &widths, direction).unwrap();
+        let reversed_nodes = nodes.iter().rev().cloned().collect();
+        let reversed_edges = edges.iter().rev().cloned().collect();
+        assert_eq!(
+            scene,
+            Scene::layout_layered_in(reversed_nodes, reversed_edges, &widths, direction).unwrap()
+        );
+        assert!(!scene.uses_fixed_order());
+        let card = |id| {
+            scene
+                .cards()
+                .iter()
+                .find(|card| card.node.id == id)
+                .unwrap()
+        };
+        let [source, middle, target] = [card(1), card(2), card(3)];
+        let flow = usize::from(direction == LayerDirection::Down);
+        let cross = 1 - flow;
+        assert!(
+            source.origin[flow] < middle.origin[flow] && middle.origin[flow] < target.origin[flow]
+        );
+        assert!((middle.size[0] - 185.5).abs() < f64::EPSILON);
+        assert!(scene.cards().iter().all(|card| nodes.contains(&card.node)));
+        for route in scene.connections() {
+            assert!(edges.contains(&route.edge));
+            for (id, point) in [
+                (route.edge.source, route.points[0]),
+                (route.edge.target, *route.points.last().unwrap()),
+            ] {
+                let card = card(id);
                 assert!(
-                    ax.max(bx) <= x
-                        || ax.min(bx) >= x + w
-                        || ay.max(by) <= y
-                        || ay.min(by) >= y + h
+                    point[cross] > card.origin[cross]
+                        && point[cross] < card.origin[cross] + card.size[cross]
+                );
+                assert!(
+                    (point[flow] - card.origin[flow]).abs() < f64::EPSILON
+                        || (point[flow] - card.origin[flow] - card.size[flow]).abs() < f64::EPSILON
                 );
             }
+            for &[[ax, ay], [bx, by]] in route.points.array_windows() {
+                assert!((ax - bx).abs() < f64::EPSILON || (ay - by).abs() < f64::EPSILON);
+                for card in scene.cards() {
+                    let [x, y] = card.origin;
+                    let [w, h] = card.size;
+                    assert!(
+                        ax.max(bx) <= x
+                            || ax.min(bx) >= x + w
+                            || ay.max(by) <= y
+                            || ay.min(by) >= y + h
+                    );
+                }
+            }
         }
+        let [first, second, long, feedback, looped] = scene.connections() else {
+            panic!("expected every direction");
+        };
+        assert_eq!(first.points[0], long.points[0]);
+        let arrival_distance =
+            (second.points.last().unwrap()[cross] - long.points.last().unwrap()[cross]).abs();
+        assert!(arrival_distance * LABEL_MINIMUM_ZOOM >= 4.0);
+        assert!(feedback.points[0][flow] > feedback.points.last().unwrap()[flow]);
+        assert_eq!(looped.points.len(), 4);
+        assert!(looped.points[0][cross] < looped.points[3][cross]);
     }
-    let [first, second, long, feedback, looped] = scene.connections() else {
-        panic!("expected every direction");
-    };
-    assert_eq!(first.points[0], long.points[0]);
-    let arrival_distance =
-        (second.points.last().unwrap()[0] - long.points.last().unwrap()[0]).abs();
-    assert!(arrival_distance * LABEL_MINIMUM_ZOOM >= 4.0);
-    assert!(feedback.points[0][1] > feedback.points.last().unwrap()[1]);
-    assert_eq!(looped.points.len(), 4);
+}
+
+#[test]
+fn layered_ports_stay_inside_an_upright_card_with_many_arrivals() {
+    let nodes = vec![node(1, 0, 0), node(2, 1, 0)];
+    let edges = (0..9).map(|id| edge(id, 1, 2)).collect();
+    let scene = Scene::layout_layered_in(
+        nodes,
+        edges,
+        &BTreeMap::from([(2, 172.5)]),
+        LayerDirection::Right,
+    )
+    .unwrap();
+    let target = &scene.cards()[1];
+    assert!((target.size[0] - 172.5).abs() < f64::EPSILON);
+    let mut ports: Vec<_> = scene
+        .connections()
+        .iter()
+        .map(|direction| {
+            let [x, y] = *direction.points.last().unwrap();
+            assert!((x - target.origin[0]).abs() < f64::EPSILON);
+            assert!(y > target.origin[1] && y < target.origin[1] + target.size[1]);
+            y
+        })
+        .collect();
+    assert_eq!(ports.len(), 9);
+    ports.sort_unstable_by(f64::total_cmp);
+    for &[left, right] in ports.array_windows() {
+        assert!((right - left) * LABEL_MINIMUM_ZOOM >= 4.0);
+    }
 }
 
 #[test]
@@ -116,7 +158,7 @@ fn layered_handles_empty_single_and_loop_only_scenes() {
 }
 
 #[test]
-fn layered_work_limits_fall_back_to_complete_top_down_scenes() {
+fn layered_work_limits_fall_back_in_the_requested_direction() {
     let pairs = [
         ((0..257).map(|id| node(id, 0, id)).collect(), vec![]),
         (
@@ -133,10 +175,44 @@ fn layered_work_limits_fall_back_to_complete_top_down_scenes() {
     ];
     for (nodes, edges) in pairs {
         let widths = BTreeMap::new();
+        let down = Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap();
         assert_eq!(
-            Scene::layout_layered(nodes.clone(), edges.clone(), &widths).unwrap(),
-            Scene::layout_top_down(nodes, edges, &widths).unwrap()
+            down,
+            Scene::layout_top_down(nodes.clone(), edges.clone(), &widths).unwrap()
         );
+        let right =
+            Scene::layout_layered_in(nodes.clone(), edges.clone(), &widths, LayerDirection::Right)
+                .unwrap();
+        assert!(right.uses_fixed_order());
+        assert_eq!(right.connections().len(), edges.len());
+        assert!(right.cards().iter().all(|card| card.size[0] >= 132.0));
+        assert_eq!(
+            right,
+            Scene::layout_layered_in(
+                nodes.into_iter().rev().collect(),
+                edges.into_iter().rev().collect(),
+                &widths,
+                LayerDirection::Right,
+            )
+            .unwrap()
+        );
+        for connection in right.connections() {
+            let [start, .., end] = connection.points.as_slice() else {
+                panic!("expected a route")
+            };
+            let from = right
+                .cards()
+                .iter()
+                .find(|card| card.node.id == connection.edge.source)
+                .unwrap();
+            let to = right
+                .cards()
+                .iter()
+                .find(|card| card.node.id == connection.edge.target)
+                .unwrap();
+            assert!(start[1] > from.origin[1] && start[1] < from.origin[1] + from.size[1]);
+            assert!(end[1] > to.origin[1] && end[1] < to.origin[1] + to.size[1]);
+        }
     }
 }
 

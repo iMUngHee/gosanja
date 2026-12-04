@@ -1547,6 +1547,10 @@ mark.point {
     margin-inline-start: auto;
   }
 
+  .application:has(.structure-map-first) .map-direction-picker {
+    max-inline-size: 7rem;
+  }
+
   .application:has(.structure-map-first) .app-action-label,
   .application:has(.structure-map-first) .app-rail .nav-label {
     display: none;

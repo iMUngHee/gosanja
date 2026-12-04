@@ -1,7 +1,7 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
 use crate::{
-    Card, EdgeInput, LayoutError, NodeInput, READABLE_LANE_PITCH, Scene,
+    Card, EdgeInput, LayerDirection, LayoutError, NodeInput, READABLE_LANE_PITCH, Scene,
     layout::CARD_WIDTH,
     presentation::{MAX_CARD_WIDTH, same_rank_components},
 };
@@ -29,10 +29,15 @@ impl Scene {
         edges: Vec<EdgeInput>,
         widths: &BTreeMap<u32, f64>,
     ) -> Result<Self, LayoutError> {
-        Ok(Self::fixed(nodes, edges)?.place_top_down(widths))
+        Ok(Self::fixed(nodes, edges)?.place_ranked_flow(widths, LayerDirection::Down))
     }
 
-    pub(crate) fn place_top_down(mut self, widths: &BTreeMap<u32, f64>) -> Self {
+    // Geometry stays in [cross, flow] until the caller projects the scene.
+    pub(crate) fn place_ranked_flow(
+        mut self,
+        widths: &BTreeMap<u32, f64>,
+        direction: LayerDirection,
+    ) -> Self {
         for card in &mut self.cards {
             let width = widths
                 .get(&card.node.id)
@@ -40,7 +45,10 @@ impl Scene {
                 .filter(|width| width.is_finite())
                 .unwrap_or(CARD_WIDTH)
                 .clamp(CARD_WIDTH, MAX_CARD_WIDTH);
-            card.size = [width, CARD_HEIGHT];
+            card.size = match direction {
+                LayerDirection::Down => [width, CARD_HEIGHT],
+                LayerDirection::Right => [CARD_HEIGHT, width],
+            };
         }
         let rows = dependency_rows(&self);
         let gap = if rows.len() <= 5 { 92.0 } else { 64.0 };
@@ -53,10 +61,10 @@ impl Scene {
             })
             .collect();
         let grouped_banks = passage_banks(&self, &rows);
-        route_rows(&mut self, &default_banks, gap);
+        route_rows(&mut self, &default_banks, gap, direction);
         if let Some(grouped_banks) = grouped_banks {
             let mut grouped = self.clone();
-            route_rows(&mut grouped, &grouped_banks, gap);
+            route_rows(&mut grouped, &grouped_banks, gap, direction);
             if order::score(&grouped).crossings < order::score(&self).crossings {
                 return grouped;
             }
@@ -65,28 +73,45 @@ impl Scene {
     }
 }
 
-fn route_rows(scene: &mut Scene, rows: &[[Vec<usize>; 2]], gap: f64) {
-    let divider = place_rows(&mut scene.cards, rows, CARD_HEIGHT + gap);
+fn route_rows(scene: &mut Scene, rows: &[[Vec<usize>; 2]], gap: f64, direction: LayerDirection) {
+    let mut band = vec![0; scene.cards.len()];
+    for (level, banks) in rows.iter().enumerate() {
+        for &index in banks.iter().flatten() {
+            band[index] = level;
+        }
+    }
     let mut incoming = BTreeMap::<u32, Vec<u32>>::new();
     for connection in &scene.connections {
-        let source = &scene.cards[scene.indices[&connection.edge.source]];
-        let target = &scene.cards[scene.indices[&connection.edge.target]];
-        if source.origin[1] < target.origin[1] {
+        let source = scene.indices[&connection.edge.source];
+        let target = scene.indices[&connection.edge.target];
+        if band[source] < band[target] {
             incoming
-                .entry(target.node.id)
+                .entry(connection.edge.target)
                 .or_default()
                 .push(connection.edge.id);
         }
     }
 
+    if direction == LayerDirection::Right {
+        for (&target, arrivals) in &incoming {
+            if arrivals.len() > 1 {
+                // The outer ports and the snapped center must fit the card face.
+                scene.cards[scene.indices[&target]].size[0] =
+                    2.0 * (ARRIVAL_PORT_OFFSET + READABLE_LANE_PITCH);
+            }
+        }
+    }
+    let (divider, far_faces) = place_rows(&mut scene.cards, rows, gap, direction);
     for connection in &mut scene.connections {
-        let source = &scene.cards[scene.indices[&connection.edge.source]];
-        let target = &scene.cards[scene.indices[&connection.edge.target]];
+        let from = scene.indices[&connection.edge.source];
+        let to = scene.indices[&connection.edge.target];
+        let source = &scene.cards[from];
+        let target = &scene.cards[to];
         let port = [
             lane(source.origin[0] + source.size[0] / 2.0),
-            source.origin[1] + CARD_HEIGHT,
+            source.origin[1] + source.size[1],
         ];
-        let cyclic = source.origin[1] >= target.origin[1];
+        let cyclic = band[from] >= band[to];
         let target_x = lane(target.origin[0] + target.size[0] / 2.0);
         let offset = match incoming.get(&target.node.id).map(Vec::as_slice) {
             _ if cyclic => READABLE_LANE_PITCH,
@@ -96,10 +121,14 @@ fn route_rows(scene: &mut Scene, rows: &[[Vec<usize>; 2]], gap: f64) {
         };
         let end = [
             target_x + offset,
-            target.origin[1] + if cyclic { CARD_HEIGHT } else { 0.0 },
+            target.origin[1] + if cyclic { target.size[1] } else { 0.0 },
         ];
-        let departure = port[1] + gap / 2.0;
-        let arrival = end[1] + if cyclic { gap / 2.0 } else { -gap / 2.0 };
+        let departure = far_faces[band[from]] + gap / 2.0;
+        let arrival = if cyclic {
+            far_faces[band[to]] + gap / 2.0
+        } else {
+            end[1] - gap / 2.0
+        };
         let mut points = vec![port, [port[0], departure]];
         if (arrival - departure).abs() > 1e-6 {
             points.extend([[divider, departure], [divider, arrival]]);
@@ -304,23 +333,42 @@ fn passage_banks(scene: &Scene, rows: &[Vec<usize>]) -> Option<Vec<[Vec<usize>; 
     )
 }
 
-fn place_rows(cards: &mut [Card], rows: &[[Vec<usize>; 2]], row_step: f64) -> f64 {
+fn place_rows(
+    cards: &mut [Card],
+    rows: &[[Vec<usize>; 2]],
+    gap: f64,
+    direction: LayerDirection,
+) -> (f64, Vec<f64>) {
     let mut width = [0.0_f64; 2];
     for [left, right] in rows {
         width[0] = width[0].max(bank_width(left, cards));
         width[1] = width[1].max(bank_width(right, cards));
     }
-    let floor =
-        (f64::from(u32::try_from(rows.len().min(20)).unwrap_or(20)) * row_step * 1.55).min(2_200.0);
+    let floor = if direction == LayerDirection::Down {
+        (f64::from(u32::try_from(rows.len().min(20)).unwrap_or(20)) * (CARD_HEIGHT + gap) * 1.55)
+            .min(2_200.0)
+    } else {
+        0.0
+    };
     let bonus = (floor - (width[0] + width[1] + TRANSIT_GAP)).max(0.0) / 2.0;
     let right_start = MARGIN + width[0] + bonus + TRANSIT_GAP;
     let mut y = MARGIN;
+    let mut far_faces = Vec::with_capacity(rows.len());
     for [left, right] in rows {
         place_bank(left, cards, MARGIN, width[0] + bonus, y);
         place_bank(right, cards, right_start, width[1] + bonus, y);
-        y += row_step;
+        let extent = match direction {
+            LayerDirection::Down => CARD_HEIGHT,
+            LayerDirection::Right => left
+                .iter()
+                .chain(right)
+                .map(|&index| cards[index].size[1])
+                .fold(0.0, f64::max),
+        };
+        far_faces.push(y + extent);
+        y += extent + gap;
     }
-    lane(right_start - TRANSIT_GAP / 2.0)
+    (lane(right_start - TRANSIT_GAP / 2.0), far_faces)
 }
 
 fn left_bank_count(cards: usize, alternate: bool) -> usize {
@@ -410,6 +458,62 @@ mod tests {
         // banks while the long edge travels vertically through the aisle.
         let scene = layout(&[0, 1, 2, 3, 4, 5], &[(0, 5), (1, 2)]);
         assert_eq!(order::score(&scene).crossings, 0);
+    }
+
+    #[test]
+    fn horizontal_fallback_keeps_ports_inside_faces_and_returns_past_the_widest_card() {
+        let nodes = (0..6)
+            .map(|id| NodeInput {
+                id,
+                rank: u32::from(id >= 3),
+                ordinal: id,
+                label: String::new(),
+            })
+            .collect();
+        let edges = [(0, 3), (1, 3), (2, 3), (3, 5)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (source, target))| EdgeInput {
+                id: u32::try_from(id).unwrap(),
+                source,
+                target,
+                label: String::new(),
+            })
+            .collect();
+        let scene = Scene::fixed(nodes, edges)
+            .unwrap()
+            .place_ranked_flow(&BTreeMap::from([(4, 320.0)]), LayerDirection::Right);
+        let receiving = &scene.cards[3];
+        let mut ports: Vec<_> = scene.connections[..3]
+            .iter()
+            .map(|connection| {
+                let port = connection.points.last().unwrap();
+                assert!((port[1] - receiving.origin[1]).abs() < f64::EPSILON);
+                assert!(
+                    port[0] > receiving.origin[0]
+                        && port[0] < receiving.origin[0] + receiving.size[0]
+                );
+                port[0]
+            })
+            .collect();
+        ports.sort_unstable_by(f64::total_cmp);
+        for &[first, second] in ports.array_windows() {
+            assert!((second - first) * LABEL_MINIMUM_ZOOM >= 4.0);
+        }
+        let wide = &scene.cards[4];
+        let returned = &scene.connections[3];
+        let target = &scene.cards[5];
+        let [.., approach, arrival] = returned.points.as_slice() else {
+            panic!("expected a return route");
+        };
+        assert!((arrival[1] - target.origin[1] - target.size[1]).abs() < f64::EPSILON);
+        assert!(approach[1] > wide.origin[1] + wide.size[1]);
+        for route in returned.points.array_windows::<2>() {
+            let [a, b] = route;
+            if (a[1] - b[1]).abs() < f64::EPSILON {
+                assert!(a[1] > wide.origin[1] + wide.size[1]);
+            }
+        }
     }
 
     #[test]

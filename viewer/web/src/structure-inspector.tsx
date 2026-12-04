@@ -11,7 +11,7 @@ import type {
   StructureScope,
   StructureSite,
 } from "../bindings/gosanja_web.js";
-import type { StructureBookmark } from "./address.js";
+import type { MapDirection, StructureBookmark } from "./address.js";
 import type { Send } from "./browser-worker.js";
 import { PathLabel } from "./details.js";
 import { useDisplay } from "./display-text.js";
@@ -39,6 +39,7 @@ function nodeKey(node: StructureNode) {
 
 export function StructureInspector({
   send,
+  mapDirection,
   bookmark,
   onBookmark,
   hideTests,
@@ -53,6 +54,7 @@ export function StructureInspector({
   onDefinition,
 }: {
   send: Send;
+  mapDirection: MapDirection;
   bookmark: StructureBookmark;
   onBookmark: (bookmark: StructureBookmark, replace?: boolean) => boolean;
   hideTests: boolean;
@@ -603,6 +605,7 @@ export function StructureInspector({
               <StructureMap
                 view={view}
                 revision={loaded.revision}
+                mapDirection={mapDirection}
                 hiddenEdges={hidden}
                 action={
                   <>
@@ -655,8 +658,16 @@ export function StructureInspector({
             </div>
             {!!view.nodes.length && (
               <section class="structure-legend" aria-label={labels.legend}>
-                <span title={labels.edgeDirection}>
-                  {labels.legendDirection}
+                <span
+                  title={
+                    mapDirection === "right"
+                      ? labels.edgeDirectionRight
+                      : labels.edgeDirection
+                  }
+                >
+                  {mapDirection === "right"
+                    ? labels.legendDirectionRight
+                    : labels.legendDirection}
                 </span>
                 <span class="legend-cycle">{labels.legendCycle}</span>
                 <span class="legend-shared" title={labels.legendTrunk}>

@@ -23,7 +23,13 @@ import { Snapshot } from "./snapshot.js";
 import { Brand, sections } from "./dashboard.js";
 import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
-import { readAddress, themes, writeAddress, writeLanguage } from "./address.js";
+import {
+  readAddress,
+  themes,
+  writeAddress,
+  writeLanguage,
+  writeMapDirection,
+} from "./address.js";
 import type { Navigation } from "./address.js";
 import { BrowserWorker } from "./browser-worker.js";
 import type { Progress } from "./browser-worker.js";
@@ -76,6 +82,7 @@ function Viewer({
     crypto.getRandomValues(new Uint32Array(4)).join("-"),
   );
   const [theme, setTheme] = useState(bookmark.theme);
+  const [mapDirection, setMapDirection] = useState(bookmark.mapDirection);
   const worker = useRef<BrowserWorker | undefined>(undefined);
   const generation = useRef(0);
   const input = useRef<Input | undefined>(undefined);
@@ -188,6 +195,7 @@ function Viewer({
           ? event.state.input
           : undefined;
       setTheme(saved.theme);
+      setMapDirection(saved.mapDirection);
       const selection = explicitLanguage.current;
       const restoredLanguage =
         selection === "auto" ? undefined : (saved.language ?? selection);
@@ -459,6 +467,11 @@ function Viewer({
           openCompare={() => selectMode(true)}
           languagePicker={languagePicker}
           themePicker={themePicker}
+          mapDirection={mapDirection}
+          onMapDirection={(direction) => {
+            writeMapDirection(direction);
+            setMapDirection(direction);
+          }}
           openAnother={() => {
             if (input.current) {
               chooserReturn.current = {

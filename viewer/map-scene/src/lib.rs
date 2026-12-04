@@ -13,6 +13,7 @@ mod theme;
 
 pub use bundle::Branch;
 pub use camera::{Camera, MapView, Selection};
+pub use layered::LayerDirection;
 pub use layout::{Card, Connection, EdgeInput, LayoutError, NodeInput, Scene};
 pub use theme::{Palette, Theme};
 

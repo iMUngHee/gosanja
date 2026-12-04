@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readAddress, writeLanguage } from "../src/address.ts";
+import {
+  readAddress,
+  writeLanguage,
+  writeMapDirection,
+} from "../src/address.ts";
 import { BrowserWorker } from "../src/browser-worker.ts";
 import { autoOpenSnapshot, sourceFolderFiles } from "../src/input.ts";
 import { positionLabel, SourceText } from "../src/source-text.ts";
@@ -54,7 +58,7 @@ test("decodes typed route ancestry and excludes bookmark display labels", () => 
   assert.equal(readAddress("view=%7B").navigation, undefined);
 });
 
-test("changing language preserves the snapshot route and history entry", (t) => {
+test("changing display preferences preserves the snapshot route and history entry", (t) => {
   const state = { input: 3, documentId: "document" };
   const current = {
     href: "https://example.com/viewer/?snapshot=%2Fsnap%2F&theme=Dracula#anchor",
@@ -84,8 +88,15 @@ test("changing language preserves the snapshot route and history entry", (t) => 
   assert.equal(bookmark.snapshot, "/snap/");
   assert.equal(bookmark.theme, "Dracula");
   assert.equal(new URL(current.href).hash, "#anchor");
+  writeMapDirection("right");
+  assert.equal(readAddress(new URL(current.href).search).mapDirection, "right");
+  assert.equal(new URL(current.href).searchParams.get("lang"), "ko");
   writeLanguage(undefined);
+  assert.equal(readAddress(new URL(current.href).search).mapDirection, "right");
+  writeMapDirection("down");
   assert.equal(current.href, original);
+  assert.equal(readAddress("").mapDirection, "down");
+  assert.equal(readAddress("map-direction=left").mapDirection, "down");
 });
 
 test("closing the worker rejects pending and later requests with the same reason", async () => {

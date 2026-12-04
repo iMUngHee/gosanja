@@ -1,3 +1,4 @@
+import type { MapDirection } from "./address.js";
 export type MapGeometry = {
   nodes: Uint32Array;
   cards: Float64Array;
@@ -77,11 +78,14 @@ export function referenceInk<Kind extends string>(
 export function returningEdges(
   edges: Uint32Array,
   points: Float64Array,
+  direction: MapDirection = "down",
 ): Set<number> {
+  const axis = direction === "right" ? 0 : 1;
   const returning = new Set<number>();
   for (let i = 0; i < edges.length; i += 5) {
     const final = (edges[i + 3] + edges[i + 4] - 1) * 2;
-    if (points[final + 1] < points[final - 1]) returning.add(edges[i]);
+    if (points[final + axis] < points[final + axis - 2])
+      returning.add(edges[i]);
   }
   return returning;
 }
@@ -639,7 +643,7 @@ function paintCorridors(
   const axes = [new Map<number, Event[]>(), new Map<number, Event[]>()];
   const arrows = new Map<
     string,
-    { x: number; y: number; dy: number; parts: Part[] }
+    { x: number; y: number; dx: number; dy: number; parts: Part[] }
   >();
   for (let i = 0; i < edges.length; i += 5) {
     const id = edges[i];
@@ -664,11 +668,13 @@ function paintCorridors(
       if (part.terminal) {
         const x = points[point];
         const y = points[point + 1];
-        const dy = Math.sign(to - from);
-        const port = [x, y, dy].join(",");
+        const step = Math.sign(to - from);
+        const dx = vertical ? 0 : step;
+        const dy = vertical ? step : 0;
+        const port = [x, y, dx, dy].join(",");
         const arrow = arrows.get(port);
         if (arrow) arrow.parts.push(part);
-        else arrows.set(port, { x, y, dy, parts: [part] });
+        else arrows.set(port, { x, y, dx, dy, parts: [part] });
       }
     }
   }
@@ -735,14 +741,14 @@ function paintCorridors(
       }
     }
   }
-  for (const { x, y, dy, parts } of arrows.values()) {
+  for (const { x, y, dx, dy, parts } of arrows.values()) {
     const active = style(parts);
     paintArrow(
       context,
       obstacles,
       x,
       y,
-      0,
+      dx,
       dy,
       zoom,
       !!active,
