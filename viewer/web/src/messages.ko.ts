@@ -30,6 +30,10 @@ export function korean(): Catalog {
         outside: "바깥 참조",
         properties: "지도 속성",
         legend: "범례",
+        legendDirection: "의존 방향은 위에서 아래로",
+        legendCycle: "순환 참조",
+        legendShared: "공통 선",
+        legendReferenceCount: "참조 수",
         legendTrunk:
           "여러 방향이 공통 선을 씁니다. 공통 선을 누르면 해당 방향을 볼 수 있습니다.",
         legendCounts: "갈래 옆 숫자는 그 방향의 참조 위치 수입니다.",
@@ -54,14 +58,15 @@ export function korean(): Catalog {
         scrollDown: "지도 세로 스크롤",
         reveal: "선택 항목 찾기",
         dismissNotices: "지도 알림 닫기",
+        dismissNoticeAction: "닫기",
         offscreen: (count) =>
           "카드 " +
           formatNumber(count) +
-          "개가 화면 밖에 걸쳐 있습니다. 스크롤하거나 지도를 이동해 확인하세요.",
+          "개가 화면 밖에 있습니다. 지도를 이동해 확인하세요.",
         omittedMapLabels: (count) =>
           "이 배율에서 라벨 " +
           formatNumber(count) +
-          "개 생략. 목록에서 확인하거나 화살표에 마우스를 올리세요.",
+          "개 생략. 선에 마우스를 올려 참조 수를 확인하세요.",
         selectedMapCount: (count) => "선택한 방향 · " + count,
         revealClipped:
           "읽을 수 있는 배율에서 양끝을 한꺼번에 볼 수 없습니다. 지도를 이동해 각각 확인하세요.",
@@ -74,7 +79,7 @@ export function korean(): Catalog {
         noEdges: "이 범위 안의 항목 사이에 기록된 참조가 없습니다.",
         allKinds: "참조 종류를 한데 표시합니다.",
         edgeDirection:
-          "층은 왼쪽에서 오른쪽으로 이어집니다. 화살촉은 참조 대상을 가리킵니다.",
+          "층은 위에서 아래로 이어집니다. 화살촉은 참조 대상을 가리킵니다.",
         counts: (shown, hidden) =>
           "표시 " +
           formatNumber(shown) +

@@ -129,23 +129,6 @@
   grid-column: 1;
 }
 
-.map-workspace-legend {
-  position: relative;
-  font-size: 0.81rem;
-}
-
-.map-workspace-legend .panel {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-start: calc(100% + 4px);
-  inline-size: min(240px, 68vw);
-  padding: 9px;
-}
-
-.map-workspace-controls:has(.map-workspace-legend[open]) {
-  z-index: 3;
-}
-
 @media (min-width: 1400px) {
   .map-workspace-toolbar {
     grid-template-columns: max-content max-content minmax(0, 1fr);

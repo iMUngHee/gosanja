@@ -26,6 +26,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   const transforms: unknown[][] = [];
   const vertices: unknown[][] = [];
   const routeOpacity: number[] = [];
+  const labelOpacity = new Map<string, number>();
   const captions: [string, number, number, number | undefined][] = [];
   const noop = () => {};
   const routeColor = "#7aa2f7";
@@ -46,13 +47,15 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
       vertices.push(args);
     },
     beginPath: noop,
+    setLineDash: noop,
     fill: noop,
     stroke() {
       if (this.strokeStyle === routeColor) routeOpacity.push(this.globalAlpha);
     },
     strokeText: noop,
-    fillText: (label, x, y, maxWidth) => {
+    fillText(label, x, y, maxWidth) {
       captions.push([label, x, y, maxWidth]);
+      labelOpacity.set(label, this.globalAlpha);
     },
     measureText(value) {
       const font = Number.parseFloat(this.font);
@@ -124,8 +127,8 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     colors,
   );
   assert.ok(routeOpacity.length > 0);
-  // At 60% opacity Tokyo Night's route exceeds 3:1 on its canvas.
-  assert.ok(routeOpacity.every((opacity) => opacity >= 0.6 && opacity < 1));
+  // The viewer palettes exceed 3:1 for routes painted at this opacity.
+  assert.ok(routeOpacity.every((opacity) => opacity === 0.72));
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);
   captions.length = 0;
@@ -158,6 +161,14 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     paintMap(context, size, size, routedLabel, unzoomed, colors).drawn,
     1,
   );
+  routeOpacity.length = 0;
+  paintMap(context, size, size, routedLabel, unzoomed, colors, {
+    kind: "edge",
+    id: 2,
+  });
+  assert.ok(routeOpacity.length > 0);
+  assert.ok(routeOpacity.every((opacity) => opacity === 0.72));
+  assert.equal(labelOpacity.get("777"), 0.72);
   const label = captions.find(([text]) => text === "777");
   assert(label && Math.abs(label[2] - 75) > 6);
   const relocated = {

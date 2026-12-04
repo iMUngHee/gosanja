@@ -48,6 +48,8 @@ pub struct MapInput {
     #[serde(default)]
     bundled: bool,
     #[serde(default)]
+    top_down: bool,
+    #[serde(default)]
     ring_arcs: Option<bool>,
 }
 
@@ -243,23 +245,39 @@ impl MapScene {
                 label: edge.label,
             })
             .collect();
-        let mut scene = if fixed {
-            Scene::layout_fixed(nodes, edges)
-        } else if input.readable {
-            Scene::layout_with_ring_option(nodes, edges, &widths, input.ring_arcs.unwrap_or(true))
+        let (scene, branches) = if input.top_down && input.readable && !fixed {
+            Scene::layout_top_down(
+                nodes,
+                edges,
+                &widths,
+                input.ring_arcs.unwrap_or(true),
+                input.bundled,
+            )
         } else {
-            Scene::layout(nodes, edges)
+            let scene = if fixed {
+                Scene::layout_fixed(nodes, edges)
+            } else if input.readable {
+                Scene::layout_with_ring_option(
+                    nodes,
+                    edges,
+                    &widths,
+                    input.ring_arcs.unwrap_or(true),
+                )
+            } else {
+                Scene::layout(nodes, edges)
+            };
+            scene.map(|mut scene| {
+                let branches = if !input.bundled || fixed {
+                    Vec::new()
+                } else if input.readable {
+                    scene.bundle_readable_directions()
+                } else {
+                    scene.bundle_directions()
+                };
+                (scene, branches)
+            })
         }
         .map_err(|error| JsError::new(&error.to_string()))?;
-        let branches = if input.bundled && !fixed {
-            if input.readable {
-                scene.bundle_readable_directions()
-            } else {
-                scene.bundle_directions()
-            }
-        } else {
-            Vec::new()
-        };
         Ok(Self {
             scene,
             view: MapView::default(),

@@ -9,7 +9,7 @@ use crate::{
 const CROWDED_RANK: usize = 6;
 const WIDE_RANK_COUNT: usize = 8;
 const STACKED_COLUMN_LIMIT: usize = 4;
-const MAX_CARD_WIDTH: f64 = 65_536.0;
+pub(crate) const MAX_CARD_WIDTH: f64 = 65_536.0;
 
 impl Scene {
     /// Lays out a map with optional world-space minimum widths keyed by card ID.
@@ -38,15 +38,25 @@ impl Scene {
         widths: &BTreeMap<u32, f64>,
         ring_arcs: bool,
     ) -> Result<Self, LayoutError> {
+        Self::readable(nodes, edges, widths, ring_arcs, true)
+    }
+
+    pub(crate) fn readable(
+        nodes: Vec<NodeInput>,
+        edges: Vec<EdgeInput>,
+        widths: &BTreeMap<u32, f64>,
+        ring_arcs: bool,
+        compact_sparse: bool,
+    ) -> Result<Self, LayoutError> {
         let fixed = Self::fixed(nodes, edges)?;
-        let mut scene = disperse(fixed, ring_arcs)?;
+        let mut scene = disperse(fixed, ring_arcs, compact_sparse)?;
         crate::spacing::expand_at_pitch(&mut scene, READABLE_LANE_PITCH);
         widen_columns(&mut scene, widths);
         Ok(scene)
     }
 }
 
-fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
+fn disperse(fixed: Scene, ring_arcs: bool, compact_sparse: bool) -> Result<Scene, LayoutError> {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
@@ -64,8 +74,8 @@ fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
         })
         .collect();
     let crowded = ranks.iter().any(|rank| rank.len() >= CROWDED_RANK);
-    if !crowded && ranks.len() < WIDE_RANK_COUNT {
-        return Ok(choose_rings(fixed, SearchBudget::FULL, &rings, ring_arcs));
+    if !crowded && (!compact_sparse || ranks.len() < WIDE_RANK_COUNT) {
+        return Ok(choose_rings(fixed, SearchBudget::FULL, &rings, ring_arcs).0);
     }
 
     let edges: Vec<_> = fixed
@@ -99,11 +109,16 @@ fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
     };
     let semantic: BTreeMap<_, _> = ranks.iter().flatten().map(|node| (node.id, node)).collect();
     let (original_budget, alternate_budget) = SearchBudget::FULL.split(4);
-    let mut best = choose_rings(fixed, original_budget, &rings, ring_arcs);
+    let (mut best, best_score) = choose_rings(fixed, original_budget, &rings, ring_arcs);
     let alternate = Scene::fixed(nodes, edges)?;
-    let candidate = choose_rings(alternate, alternate_budget, &rings, ring_arcs);
-    let score = order::score(&candidate).cmp(order::score(&best));
-    if score.is_lt() || (!crowded && score.is_eq()) {
+    let (candidate, candidate_score) = choose_rings(alternate, alternate_budget, &rings, ring_arcs);
+    if best_score
+        .zip(candidate_score)
+        .is_some_and(|(best, candidate)| {
+            let score = candidate.cmp(best);
+            score.is_lt() || (!crowded && score.is_eq())
+        })
+    {
         best = candidate;
         best.uses_fixed_order = false;
     }
@@ -113,20 +128,30 @@ fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
     Ok(best)
 }
 
-fn choose_rings(fixed: Scene, budget: SearchBudget, rings: &[Vec<u32>], ring_arcs: bool) -> Scene {
-    if rings.is_empty() {
-        return order::refine_with_budget(fixed, budget, rings);
+fn choose_rings(
+    fixed: Scene,
+    mut budget: SearchBudget,
+    rings: &[Vec<u32>],
+    ring_arcs: bool,
+) -> (Scene, Option<order::Score>) {
+    if rings.is_empty() || !ring_arcs {
+        return order::refine_with_budget(fixed, &mut budget, &[]);
     }
-    let (plain_budget, ring_budget) = budget.split(2);
-    if !ring_arcs {
-        return order::refine_with_budget(fixed, plain_budget, &[]);
-    }
-    let plain = order::refine_with_budget(fixed.clone(), plain_budget, &[]);
-    let with_rings = order::refine_with_budget(fixed, ring_budget, rings);
-    if order::score(&plain).cmp(order::score(&with_rings)).is_lt() {
-        plain
-    } else {
+    // Try the local ring placement, then give the ordinary route search the
+    // balance, including work the ring search ended without using.
+    let (allowance, _) = budget.split(16);
+    let mut ring_budget = allowance;
+    let with_rings = order::refine_with_budget(fixed.clone(), &mut ring_budget, rings);
+    budget.debit(allowance, ring_budget);
+    let plain = order::refine_with_budget(fixed, &mut budget, &[]);
+    if plain
+        .1
+        .zip(with_rings.1)
+        .is_some_and(|(plain, ring)| ring.cmp(plain).is_le())
+    {
         with_rings
+    } else {
+        plain
     }
 }
 

@@ -40,6 +40,10 @@ const messages = {
     outside: "Outside references",
     properties: "Map properties",
     legend: "Legend",
+    legendDirection: "Dependencies flow downward",
+    legendCycle: "Cyclic reference",
+    legendShared: "Shared route",
+    legendReferenceCount: "Number of references",
     legendTrunk:
       "A shared line connects several directions. Select it to see those directions.",
     legendCounts:
@@ -66,12 +70,12 @@ const messages = {
     scrollDown: "Scroll map vertically",
     reveal: "Reveal selection",
     dismissNotices: "Dismiss map notices",
+    dismissNoticeAction: "Dismiss",
     offscreen: (count: number) =>
-      counted(count, "card extends", "cards extend") +
-      " outside the map view. Scroll or pan to see more.",
+      counted(count, "card", "cards") + " outside view. Pan to see more.",
     omittedMapLabels: (count: number) =>
       counted(count, "label omitted", "labels omitted") +
-      " at this zoom. Counts are available in the list and on hover.",
+      ". Hover a line for its count.",
     selectedMapCount: (count: string) => "Selected direction · " + count,
     revealClipped:
       "Both endpoints cannot fit at readable scale. Pan to see each endpoint.",
@@ -84,7 +88,7 @@ const messages = {
     noEdges: "No references between items in this scope.",
     allKinds: "Reference kinds are shown together.",
     edgeDirection:
-      "Layers read left to right. Arrows point to the referenced item.",
+      "Layers read from top to bottom. Arrows point to the referenced item.",
     counts: (shown: number, hidden: number) =>
       formatNumber(shown) + " shown · " + formatNumber(hidden) + " hidden",
     files: "Files",

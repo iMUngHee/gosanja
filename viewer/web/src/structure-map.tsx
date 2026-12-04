@@ -34,6 +34,7 @@ type ActiveScene = {
   geometry: MapGeometry;
   bounds?: Bounds;
   viewport?: { width: number; height: number };
+  revealedEdge?: number;
   initialFit: boolean;
   minimum: number;
   kinds: Bindings["MapSelection"];
@@ -295,6 +296,7 @@ export function StructureMap({
           revision,
           readable: true,
           bundled: true,
+          top_down: true,
           nodes: view.nodes.map(({ node, rank, ordinal }, index) => ({
             id: node.id,
             rank,
@@ -327,6 +329,18 @@ export function StructureMap({
                 trunk: records[i + 1],
                 atTarget: records[i + 2] === 1,
               });
+            const ranks = new Map(
+              view.nodes.map(({ node, rank }) => [node.id, rank]),
+            );
+            const dashed = new Set(
+              view.edges.flatMap((edge) =>
+                !edge.incoming &&
+                !edge.outgoing &&
+                ranks.get(edge.from)! >= ranks.get(edge.to)!
+                  ? [edge.id]
+                  : [],
+              ),
+            );
             const geometry = {
               nodes,
               cards: packed.cards,
@@ -336,6 +350,8 @@ export function StructureMap({
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,
               branches,
+              dashed_edges: dashed,
+              linked_edge_labels: true,
             };
             const files = new Map(
               view.nodes.map(({ node, counts }) => [
@@ -364,6 +380,7 @@ export function StructureMap({
         }
         setPending(false);
         fit();
+        if (selected.current?.kind === "edge") reveal(false);
       })
       .catch(() => {
         if (!alive) return;
@@ -473,6 +490,7 @@ export function StructureMap({
   function reveal(reportClipping: boolean) {
     const current = active.current;
     const surface = canvas.current;
+    const selection = selected.current;
     if (!current || !surface || !selection) return;
     const { width, height } = surface.getBoundingClientRect();
     if (selection.kind === "card") {
@@ -504,6 +522,7 @@ export function StructureMap({
         route.right = Math.max(route.right, points[i]);
         route.bottom = Math.max(route.bottom, points[i + 1]);
       }
+      current.revealedEdge = selection.id;
       const clipped = !fits(cards);
       if (reportClipping && clipped) setNoticesClosed(false);
       setRevealClipped(reportClipping && clipped);
@@ -514,7 +533,15 @@ export function StructureMap({
 
   useEffect(() => {
     setRevealClipped(false);
-    if (selection?.kind === "edge" && !pending) reveal(false);
+    if (
+      selection?.kind === "edge" &&
+      !pending &&
+      active.current?.revealedEdge !== selection.id
+    ) {
+      reveal(false);
+    } else if (active.current && selection?.kind !== "edge") {
+      active.current.revealedEdge = undefined;
+    }
   }, [selection?.kind, selection?.id, pending]);
 
   const hoveredName = view.nodes.find(({ node }) => node.id === hoveredCard)
@@ -673,18 +700,13 @@ export function StructureMap({
         </div>
       )}
       <div class="structure-map-notices map-workspace-notices">
-        {(hoveredName || hoveredCount !== undefined) && (
-          <p class="structure-offscreen" role="tooltip">
-            {hoveredName ?? labels.references(hoveredCount!)}
-          </p>
-        )}
-        {!pending &&
-          !noticesClosed &&
-          (omittedLabels > 0 ||
-            omittedFiles > 0 ||
-            selectedCount !== undefined ||
-            revealClipped ||
-            !!outside) && (
+        <div class="structure-notice-copy">
+          {(hoveredName || hoveredCount !== undefined) && (
+            <p class="structure-offscreen" role="tooltip">
+              {hoveredName ?? labels.references(hoveredCount!)}
+            </p>
+          )}
+          {!pending && !noticesClosed && (
             <>
               {omittedLabels > 0 && (
                 <p class="structure-offscreen" data-omitted={omittedLabels}>
@@ -708,14 +730,24 @@ export function StructureMap({
                     : labels.offscreen(outside)}
                 </p>
               )}
-              <button
-                class="quiet"
-                type="button"
-                onClick={() => setNoticesClosed(true)}
-              >
-                {labels.dismissNotices}
-              </button>
             </>
+          )}
+        </div>
+        {!pending &&
+          !noticesClosed &&
+          (omittedLabels > 0 ||
+            omittedFiles > 0 ||
+            selectedCount !== undefined ||
+            revealClipped ||
+            !!outside) && (
+            <button
+              class="quiet"
+              type="button"
+              aria-label={labels.dismissNotices}
+              onClick={() => setNoticesClosed(true)}
+            >
+              {labels.dismissNoticeAction}
+            </button>
           )}
       </div>
     </div>

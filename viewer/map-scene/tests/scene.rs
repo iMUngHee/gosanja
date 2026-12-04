@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{
-    EdgeInput, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene, Selection,
+    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene,
+    Selection,
 };
 
 fn node(id: u32, rank: u32, ordinal: u32) -> NodeInput {
@@ -142,12 +143,12 @@ fn readable_layout_stacks_sparse_ranks_without_changing_their_semantics() {
 
 #[test]
 fn readable_small_cycles_put_the_return_and_forward_arcs_on_opposite_banks() {
-    let scene = Scene::layout_readable(
-        vec![node(9, 2, 2), node(5, 2, 1), node(1, 2, 0)],
-        vec![edge(6, 1, 9), edge(17, 9, 5), edge(27, 5, 1)],
-        &BTreeMap::new(),
-    )
-    .unwrap();
+    let nodes = vec![node(9, 2, 2), node(5, 2, 1), node(1, 2, 0)];
+    let edges = vec![edge(6, 1, 9), edge(17, 9, 5), edge(27, 5, 1)];
+    let scene = Scene::layout_readable(nodes.clone(), edges.clone(), &BTreeMap::new()).unwrap();
+    let without_rings =
+        Scene::layout_with_ring_option(nodes, edges, &BTreeMap::new(), false).unwrap();
+    assert_ne!(scene.connections(), without_rings.connections());
     let left = scene.cards()[0].origin[0];
     let right = left + scene.cards()[0].size[0];
     let [first, second, returning] = scene.connections() else {
@@ -328,6 +329,34 @@ fn crowded_parallel_ports_keep_their_spacing_and_touch_the_cards() {
     ordinates.sort_unstable_by(f64::total_cmp);
     for [a, b] in ordinates.array_windows() {
         assert!(b - a >= MINIMUM_LANE_PITCH - 1e-6);
+    }
+}
+
+#[test]
+fn top_down_independent_parallel_ports_keep_four_css_pixels_at_fit() {
+    let edges = (0..6).map(|id| edge(id, 0, 1)).collect();
+    let (scene, _) = Scene::layout_top_down(
+        vec![node(0, 0, 0), node(1, 1, 0)],
+        edges,
+        &BTreeMap::from([(0, 280.0), (1, 260.0)]),
+        false,
+        false,
+    )
+    .unwrap();
+    let [source, target] = scene.cards() else {
+        panic!("two ranks must retain their cards");
+    };
+    assert!(source.origin[1] + source.size[1] < target.origin[1]);
+    assert!((source.size[1] - 49.0).abs() < 1e-6);
+    assert!(source.size[0] >= 280.0 - 1e-6);
+    let mut ports: Vec<_> = scene
+        .connections()
+        .iter()
+        .map(|path| path.points[0][0])
+        .collect();
+    ports.sort_unstable_by(f64::total_cmp);
+    for &[left, right] in ports.array_windows() {
+        assert!((right - left) * LABEL_MINIMUM_ZOOM >= 4.0);
     }
 }
 

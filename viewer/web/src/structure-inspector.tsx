@@ -67,7 +67,6 @@ export function StructureInspector({
   const [problem, setProblem] = useState<Problem>();
   const [selectedCard, setSelectedCard] = useState<number>();
   const [minimum, setMinimum] = useState(0);
-  const [legend, setLegend] = useState(false);
   const mapArea = useRef<HTMLDivElement>(null);
   const focusMap = useRef(false);
   const [trunk, setTrunk] = useState<number[]>([]);
@@ -313,7 +312,6 @@ export function StructureInspector({
       setNeighbor(undefined);
       if (onBookmark({ scope: node.scope, groups: bookmark.groups })) {
         focusMap.current = true;
-        setLegend(false);
       }
     } else onSource({ file: node.path });
   }
@@ -581,15 +579,6 @@ export function StructureInspector({
                     >
                       {labels.hiddenDirections(hidden.size)}
                     </output>
-                    <button
-                      class="quiet"
-                      type="button"
-                      aria-expanded={legend}
-                      aria-controls="structure-legend"
-                      onClick={() => setLegend(!legend)}
-                    >
-                      {labels.legend}
-                    </button>
                   </>
                 }
                 selection={
@@ -610,15 +599,18 @@ export function StructureInspector({
                 }}
               />
             </div>
-            {legend && (
-              <section
-                class="structure-legend"
-                id="structure-legend"
-                aria-label={labels.legend}
-              >
-                <p>{labels.edgeDirection}</p>
-                <p>{labels.legendTrunk}</p>
-                <p>{labels.legendCounts}</p>
+            {!!view.nodes.length && (
+              <section class="structure-legend" aria-label={labels.legend}>
+                <span title={labels.edgeDirection}>
+                  {labels.legendDirection}
+                </span>
+                <span class="legend-cycle">{labels.legendCycle}</span>
+                <span class="legend-shared" title={labels.legendTrunk}>
+                  {labels.legendShared}
+                </span>
+                <span title={labels.legendCounts}>
+                  {labels.legendReferenceCount}
+                </span>
               </section>
             )}
             {boundary(outgoingDirections, false)}

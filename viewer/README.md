@@ -52,9 +52,9 @@ clipboard access.
 Open **Structure** to see recorded files and directories as a directed map. Double-click
 a card to open it, or open **File tree** to browse paths and **Map properties** for
 scope details. **Fit map** fits the scope while keeping names readable at 53% zoom
-or higher. It can stack adjacent sparse ranks in wide scopes and keeps independent
-lines at least four CSS pixels apart at that zoom. Scroll, drag, or use the visible
-scroll controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
+or higher. Dependencies flow from top to bottom, and dashed branches mark cyclic
+references. Independent lines stay at least four CSS pixels apart at Fit. Scroll,
+drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
 Select a directed edge on the map or in a list to see its recorded reference sites

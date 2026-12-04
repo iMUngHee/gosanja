@@ -1037,9 +1037,9 @@ mark.point {
     [scope] auto
     [controls] auto
     [notice] auto
-    [legend] auto
     [incoming] auto
     [content] minmax(0, 1fr)
+    [legend] auto
     [outgoing] auto
     [drawer] auto
     [reader] var(--structure-reader-track, auto);
@@ -1075,21 +1075,29 @@ mark.point {
 .structure-legend {
   grid-area: legend / 1 / span 1 / -1;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 4px 8px 0;
-  padding: 6px 8px;
-  max-height: 18dvh;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--paper);
+  align-items: center;
+  gap: 4px 14px;
+  margin-inline: 8px;
+  padding: 3px 7px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
   color: var(--muted);
-  font-size: 0.81rem;
+  font-size: 0.78rem;
 }
 
-.structure-legend p {
-  margin: 0;
+.structure-legend :is(.legend-cycle, .legend-shared)::before {
+  display: inline-block;
+  inline-size: 15px;
+  margin-inline-end: 5px;
+  border-block-start: 2px solid var(--source-function);
+  vertical-align: middle;
+  content: "";
+}
+
+.structure-legend .legend-cycle::before {
+  border-block-start-style: dashed;
 }
 
 .structure-map-first
@@ -1179,25 +1187,39 @@ mark.point {
 }
 
 .structure-outside-name {
-  max-width: min(24vw, 14rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--mono);
 }
 
 .structure-map-first .structure-map-notices {
   grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
   min-width: 0;
-  block-size: 27px;
+  min-height: 27px;
   margin-inline: 8px;
   padding-inline: 7px;
-  overflow: auto hidden;
-  scrollbar-width: thin;
-  white-space: nowrap;
+}
+
+.structure-notice-copy {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 2px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.structure-notice-copy [role="tooltip"] {
+  position: absolute;
+  inset: 0;
+  min-height: 24px;
+  overflow: auto;
+  background: var(--paper);
 }
 
 .structure-map-notices .quiet {
@@ -1272,7 +1294,7 @@ mark.point {
   .structure-map-first.map-workspace-toolbar:has(
       [data-map-drawer="source"]:not([hidden])
     ) {
-    --structure-reader-track: minmax(0, 1.15fr);
+    --structure-reader-track: minmax(0, 0.9fr);
   }
 
   .structure-map-first.map-workspace-toolbar:has(

@@ -37,23 +37,58 @@ impl SearchBudget {
             },
         )
     }
+
+    fn spend(&mut self, spent: Self) {
+        self.work -= spent.work;
+        self.candidates -= spent.candidates;
+    }
+
+    pub(crate) fn debit(&mut self, allowance: Self, left: Self) {
+        self.spend(Self {
+            work: allowance.work - left.work,
+            candidates: allowance.candidates - left.candidates,
+        });
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SEARCH_SPENT: std::cell::RefCell<Vec<(SearchBudget, SearchBudget)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn refine(fixed: Scene) -> Scene {
-    refine_with_budget(fixed, SearchBudget::FULL, &[])
+    let mut budget = SearchBudget::FULL;
+    refine_with_budget(fixed, &mut budget, &[]).0
 }
 
-pub(crate) fn refine_with_budget(fixed: Scene, budget: SearchBudget, rings: &[Vec<u32>]) -> Scene {
+pub(crate) fn refine_with_budget(
+    fixed: Scene,
+    budget: &mut SearchBudget,
+    rings: &[Vec<u32>],
+) -> (Scene, Option<Score>) {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
-        return fixed;
+        return (fixed, None);
     }
     let graph = Layered::new(&fixed, rings);
-    let limit = graph.candidate_budget(&fixed, budget);
+    let (limit, fixed_work, candidate_work) = graph.candidate_budget(&fixed, *budget);
     if limit == 0 {
-        return fixed;
+        return (fixed, None);
     }
+    let (scene, best_score, spent) = search_orders(fixed, &graph, limit);
+    let cost = SearchBudget {
+        work: fixed_work + spent * candidate_work,
+        candidates: spent,
+    };
+    #[cfg(test)]
+    SEARCH_SPENT.with_borrow_mut(|trace| trace.push((*budget, cost)));
+    budget.spend(cost);
+    (scene, best_score)
+}
+
+fn search_orders(fixed: Scene, graph: &Layered, limit: usize) -> (Scene, Option<Score>, usize) {
     let mut ranks = graph.initial.clone();
     let mut positions = vec![0; graph.layer_at.len()];
     let mut best_ranks = ranks.clone();
@@ -99,20 +134,22 @@ pub(crate) fn refine_with_budget(fixed: Scene, budget: SearchBudget, rings: &[Ve
         }
     }
 
-    let mut swap_sites = Vec::new();
-    for (layer, rank) in best_ranks.iter().enumerate() {
-        swap_sites.extend(
+    let mut swap_sites: Vec<_> = best_ranks
+        .iter()
+        .enumerate()
+        .flat_map(|(layer, rank)| {
             rank.array_windows()
                 .enumerate()
-                .filter(|&(_, &[left, right])| {
-                    !graph.ring_member(left) && !graph.ring_member(right)
-                })
-                .map(|(slot, &[left, right])| {
+                .filter_map(move |(slot, &[left, right])| {
                     let degree = graph.neighbors[left].len() + graph.neighbors[right].len();
-                    (std::cmp::Reverse(degree), layer, slot + 1)
-                }),
-        );
-    }
+                    (!graph.ring_member(left) && !graph.ring_member(right)).then_some((
+                        std::cmp::Reverse(degree),
+                        layer,
+                        slot + 1,
+                    ))
+                })
+        })
+        .collect();
     swap_sites.sort_unstable();
     let revisit = if graph.arcs.is_empty() {
         0
@@ -138,14 +175,14 @@ pub(crate) fn refine_with_budget(fixed: Scene, budget: SearchBudget, rings: &[Ve
         |sides, arc| sides[arc] = !sides[arc],
         |sides| examine(&best_ranks, sides),
     );
-    improve(
+    spent += improve(
         best_ranks.as_mut_slice(),
         &swap_sites,
         limit - spent,
         swap,
         |ranks| examine(ranks, &flipped),
     );
-    best.unwrap_or(fixed)
+    (best.unwrap_or(fixed), best_score, spent)
 }
 
 fn improve<State: ?Sized, Choice: Copy>(
@@ -186,7 +223,7 @@ struct Layered {
 }
 
 impl Layered {
-    fn candidate_budget(&self, fixed: &Scene, budget: SearchBudget) -> usize {
+    fn candidate_budget(&self, fixed: &Scene, budget: SearchBudget) -> (usize, usize, usize) {
         let fixed_segments: usize = fixed
             .connections
             .iter()
@@ -196,7 +233,12 @@ impl Layered {
         // A leg has up to three segments. Lane insertion and reinsertion also
         // compare pairs of legs, and each trial rebuilds the scene.
         let work = 20 * legs * legs + 16 * (legs + self.layer_at.len());
-        (budget.work.saturating_sub(fixed_segments * fixed_segments) / work).min(budget.candidates)
+        let fixed_work = fixed_segments * fixed_segments;
+        (
+            (budget.work.saturating_sub(fixed_work) / work).min(budget.candidates),
+            fixed_work,
+            work,
+        )
     }
 
     fn new(scene: &Scene, rings: &[Vec<u32>]) -> Self {
@@ -519,7 +561,9 @@ mod tests {
             .collect();
         let raw = Scene::fixed(nodes.clone(), edges.clone()).unwrap();
         assert_eq!(
-            Layered::new(&raw, &[]).candidate_budget(&raw, SearchBudget::FULL),
+            Layered::new(&raw, &[])
+                .candidate_budget(&raw, SearchBudget::FULL)
+                .0,
             0
         );
         let scene = Scene::layout(nodes.clone(), edges.clone()).unwrap();
@@ -553,12 +597,49 @@ mod tests {
         let graph = Layered::new(&raw, &[]);
         let (original, split) = SearchBudget::FULL.split(4);
         let (plain, ring) = split.split(2);
-        assert_eq!(graph.candidate_budget(&raw, SearchBudget::FULL), 144);
-        assert_eq!(graph.candidate_budget(&raw, original), 36);
-        assert_eq!(graph.candidate_budget(&raw, plain), 54);
-        assert_eq!(graph.candidate_budget(&raw, ring), 54);
+        assert_eq!(graph.candidate_budget(&raw, SearchBudget::FULL).0, 144);
+        assert_eq!(graph.candidate_budget(&raw, original).0, 36);
+        assert_eq!(graph.candidate_budget(&raw, plain).0, 54);
+        assert_eq!(graph.candidate_budget(&raw, ring).0, 54);
         assert_eq!(original.work + plain.work + ring.work, MAX_WORK);
         assert_eq!(original.work, 18_000_000);
+        let (_, score, spent) = search_orders(raw, &graph, 2);
+        assert!(score.is_some());
+        assert!((1..=2).contains(&spent));
+    }
+
+    #[test]
+    fn readable_search_charges_all_topology_and_ring_trials_to_one_limit() {
+        let nodes: Vec<_> = (0..8)
+            .map(|id| NodeInput {
+                id,
+                rank: u32::from(id > 0),
+                ordinal: id,
+                label: id.to_string(),
+            })
+            .collect();
+        let edges = [(0, 1), (0, 2), (1, 2), (2, 1), (1, 5), (4, 7), (3, 6)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (source, target))| EdgeInput {
+                id: u32::try_from(id).unwrap(),
+                source,
+                target,
+                label: String::new(),
+            })
+            .collect();
+        SEARCH_SPENT.with_borrow_mut(Vec::clear);
+        Scene::layout_readable(nodes, edges, &BTreeMap::new()).unwrap();
+        let work = SEARCH_SPENT.with_borrow_mut(std::mem::take);
+        assert!(work.len() >= 3);
+        assert_eq!(work[0].0.work, MAX_WORK / 4 / 16);
+        assert!(work.iter().map(|(_, spent)| spent.work).sum::<usize>() <= MAX_WORK);
+        assert!(
+            work.iter()
+                .map(|(_, spent)| spent.candidates)
+                .sum::<usize>()
+                <= MAX_CANDIDATES
+        );
     }
 
     #[test]

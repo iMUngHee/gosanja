@@ -80,6 +80,9 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
   await openMap(page, "/snap/go-flow/");
   await drill(page, "meter");
   const toolbar = page.locator(".map-workspace-toolbar");
+  await expect(
+    toolbar.getByRole("button", { name: "Outside references" }).locator("data"),
+  ).toHaveText("· 2");
   const heights = await toolbar.evaluate((workspace) =>
     [
       ".map-workspace-actions",
@@ -118,12 +121,9 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
   await expect(canvas).toHaveAttribute("data-zoom", zoom!);
   await threshold.press("Home");
   await expect(hidden).toHaveText("0 hidden");
-  await toolbar.getByText("Legend", { exact: true }).click();
-  await expect(
-    toolbar.getByText(
-      "A number beside a branch counts references in that direction.",
-    ),
-  ).toBeVisible();
+  const legend = toolbar.getByRole("region", { name: "Legend" });
+  await expect(legend.getByText("Cyclic reference")).toBeVisible();
+  await expect(legend.getByText("Number of references")).toBeVisible();
 });
 
 for (const locale of ["en", "ko"]) {
@@ -331,11 +331,11 @@ test("structure and verified source share selection across a narrow pane change"
       const previous = positions.get(this);
       positions.set(this, [x, y]);
       if (previous && this.canvas.matches(".structure-canvas")) {
-        const length = Math.abs(x - previous[0]);
-        if (previous[1] === y && length > (longest.get(this) ?? 0)) {
+        const length = Math.abs(x - previous[0]) + Math.abs(y - previous[1]);
+        if (length > (longest.get(this) ?? 0)) {
           const point = this.getTransform().transformPoint({
             x: (x + previous[0]) / 2,
-            y,
+            y: (y + previous[1]) / 2,
           });
           const rect = this.canvas.getBoundingClientRect();
           longest.set(this, length);
@@ -392,6 +392,8 @@ test("structure and verified source share selection across a narrow pane change"
   await expect(panes.getByRole("button", { name: "Details" })).toBeInViewport({
     ratio: 1,
   });
+  const notice = page.getByRole("button", { name: "Dismiss map notices" });
+  await expect(notice).toBeInViewport({ ratio: 1 });
   const source = panes.getByRole("button", { name: "Source", exact: true });
   const evidence = page.getByRole("region", { name: "Source evidence" });
   const zoom = await canvas.getAttribute("data-zoom");
@@ -414,6 +416,137 @@ test("structure and verified source share selection across a narrow pane change"
     });
 });
 
+test("clicking a shared stroke lists the directions and hovering a branch reads its count", async ({
+  page,
+}) => {
+  test.skip(
+    !corpus,
+    "Set GOSANJA_STRUCTURE_CORPUS to the paired snapshots and source roots.",
+  );
+  await page.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const { beginPath, moveTo, lineTo, fillRect, stroke } = prototype;
+    const paths = new WeakMap<CanvasRenderingContext2D, number[][]>();
+    const prior = new WeakMap<CanvasRenderingContext2D, [number, number]>();
+    prototype.beginPath = function () {
+      paths.set(this, []);
+      return beginPath.call(this);
+    };
+    prototype.moveTo = function (x, y) {
+      prior.set(this, [x, y]);
+      return moveTo.call(this, x, y);
+    };
+    prototype.lineTo = function (x, y) {
+      const start = prior.get(this);
+      if (start) paths.get(this)?.push([start[0], start[1], x, y]);
+      prior.set(this, [x, y]);
+      return lineTo.call(this, x, y);
+    };
+    prototype.fillRect = function (x, y, width, height) {
+      if (
+        this.canvas.matches(".structure-canvas") &&
+        width === this.canvas.width &&
+        height === this.canvas.height
+      ) {
+        delete this.canvas.dataset.testSharedPoint;
+        delete this.canvas.dataset.testSharedLength;
+        delete this.canvas.dataset.testBranchPoint;
+        delete this.canvas.dataset.testBranchLength;
+      }
+      return fillRect.call(this, x, y, width, height);
+    };
+    prototype.stroke = function (path?: Path2D) {
+      const lines = paths.get(this);
+      if (lines?.length && this.canvas.matches(".structure-canvas")) {
+        const canvas = this.canvas;
+        const rect = canvas.getBoundingClientRect();
+        const transform = this.getTransform();
+        const width = this.lineWidth * Number(canvas.dataset.zoom);
+        const point = ([x, y, u, v]: number[]) => {
+          const length = Math.hypot(
+            transform.a * (x - u),
+            transform.d * (y - v),
+          );
+          const device = transform.transformPoint({
+            x: (x + u) / 2,
+            y: (y + v) / 2,
+          });
+          return {
+            x: (device.x * rect.width) / canvas.width,
+            y: (device.y * rect.height) / canvas.height,
+            length,
+          };
+        };
+        const within = ({ x, y, length }: ReturnType<typeof point>) =>
+          length > 8 &&
+          x > 6 &&
+          x < rect.width - 6 &&
+          y > 6 &&
+          y < rect.height - 6;
+        if (width > 2.2 && width < 2.6) {
+          const [x, y, u, v] = lines[0];
+          const stem = point(
+            lines.length === 2
+              ? lines[0]
+              : [x, y, x + (u - x) / 4, y + (v - y) / 4],
+          );
+          if (
+            stem.x > 3 &&
+            stem.x < rect.width - 3 &&
+            stem.y > 3 &&
+            stem.y < rect.height - 3 &&
+            stem.length >
+              Math.max(3, Number(canvas.dataset.testSharedLength ?? 0))
+          ) {
+            canvas.dataset.testSharedPoint = JSON.stringify(stem);
+            canvas.dataset.testSharedLength = String(stem.length);
+          }
+        }
+        if (width > 1.2 && width < 1.3) {
+          for (const segment of lines.map(point).filter(within)) {
+            if (segment.length > Number(canvas.dataset.testBranchLength ?? 0)) {
+              canvas.dataset.testBranchPoint = JSON.stringify(segment);
+              canvas.dataset.testBranchLength = String(segment.length);
+            }
+          }
+        }
+      }
+      if (path) return stroke.call(this, path);
+      return Reflect.apply(stroke, this, []);
+    };
+  });
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/structure-rust/");
+  for (const path of ["crates", "crates/core", "crates/core/src"])
+    await drill(page, path);
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  const point = (which: "shared" | "branch") =>
+    canvas.evaluate((element: HTMLCanvasElement, which) => {
+      const { x, y } = JSON.parse(
+        (which === "shared"
+          ? element.dataset.testSharedPoint
+          : element.dataset.testBranchPoint)!,
+      );
+      const { left, top } = element.getBoundingClientRect();
+      return { x: left + x, y: top + y };
+    }, which);
+  await expect(canvas).toHaveAttribute("data-test-branch-point", /.+/);
+  const branch = await point("branch");
+  await page.mouse.move(branch.x, branch.y);
+  await expect(page.getByRole("tooltip")).toHaveText(/\d[\d,]* references?/);
+  await expect(canvas).toHaveAttribute("data-test-shared-point", /.+/);
+  const shared = await point("shared");
+  await page.mouse.click(shared.x, shared.y);
+  const directions = page.getByRole("region", {
+    name: "Directions on this shared line",
+  });
+  await expect(directions).toBeVisible();
+  await expect
+    .poll(() => directions.getByRole("button").count())
+    .toBeGreaterThan(1);
+});
+
 test("Fit keeps a dense scope readable and exposes the rest through scrolling", async ({
   page,
 }) => {
@@ -424,7 +557,7 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/structure-typescript/");
   await drill(page, "packages");
-  await page.setViewportSize({ width: 900, height: 820 });
+  await page.setViewportSize({ width: 730, height: 820 });
   await page.getByRole("button", { name: "Fit map" }).click();
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
@@ -443,6 +576,55 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
   await horizontal.press("Home");
   await expect.poll(horizontalPosition).toBeCloseTo(start, 0);
+});
+
+test("Fit readiness waits for a paint at the current canvas size", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame;
+    const fill = CanvasRenderingContext2D.prototype.fillRect;
+    let armed = false;
+    let checked = false;
+    CanvasRenderingContext2D.prototype.fillRect = function (
+      x,
+      y,
+      width,
+      height,
+    ) {
+      if (
+        !checked &&
+        this.canvas.matches(".structure-canvas") &&
+        width === this.canvas.width &&
+        height === this.canvas.height
+      )
+        armed = true;
+      return fill.call(this, x, y, width, height);
+    };
+    window.requestAnimationFrame = (callback) => {
+      if (!armed) return request.call(window, callback);
+      armed = false;
+      checked = true;
+      return request.call(window, (time) => {
+        const canvas =
+          document.querySelector<HTMLCanvasElement>(".structure-canvas")!;
+        canvas.style.width = canvas.getBoundingClientRect().width - 32 + "px";
+        callback(time);
+        canvas.dataset.fitDuringUnpaintedResize =
+          canvas.dataset.initialFit ?? "pending";
+        canvas.style.removeProperty("width");
+        canvas.dispatchEvent(new PointerEvent("pointerleave"));
+      });
+    };
+  });
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/rust-basic/");
+  const canvas = page.locator(".structure-canvas");
+  await expect(canvas).toHaveAttribute(
+    "data-fit-during-unpainted-resize",
+    "pending",
+  );
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
 });
 
 test("a measured long card keeps its full name and a reachable start", async ({
@@ -512,7 +694,7 @@ test("a measured long card keeps its full name and a reachable start", async ({
   await expect.poll(xOffset).toBeCloseTo(initial + 50, 0);
 });
 
-test("Fit respects height when the same rank is taller than the workspace", async ({
+test("Fit respects height when dependency ranks exceed the workspace", async ({
   page,
 }) => {
   const fixture = resolve(fixtures, "rust-basic/expected");
@@ -526,16 +708,39 @@ test("Fit respects height when the same rank is taller than the workspace", asyn
     ...original,
     path: "module_" + index + ".rs",
   }));
-  for (const key of Object.keys(manifest.counts)) manifest.counts[key] = 0;
+  const definition = JSON.parse(
+    (await readFile(resolve(fixture, "entities.jsonl"), "utf8")).split("\n")[0],
+  );
+  const entities = files.map(({ path }, index) => ({
+    ...definition,
+    key: "module-" + index,
+    symbol: "module-" + index,
+    name: "module-" + index,
+    def: { ...definition.def, file: path },
+  }));
+  const relations = entities.slice(0, -1).map(({ key }, index) => ({
+    from: key,
+    to: "module-" + (index + 1),
+    rel: "ref",
+    sites: [[files[index].path, 0, 0, 0, 1]],
+    src: "core:reference-in-body",
+  }));
+  for (const [name] of Object.entries(manifest.counts))
+    manifest.counts[name] = 0;
   manifest.counts.files = files.length;
+  manifest.counts.entities = entities.length;
+  manifest.counts.relations = relations.length;
+  const tables: Record<string, string> = {
+    "manifest.json": JSON.stringify(manifest),
+    "files.jsonl": files.map((file) => JSON.stringify(file)).join("\n") + "\n",
+    "entities.jsonl":
+      entities.map((entity) => JSON.stringify(entity)).join("\n") + "\n",
+    "relations.jsonl":
+      relations.map((relation) => JSON.stringify(relation)).join("\n") + "\n",
+  };
   await page.route("**/snap/tall-scope/*", (route) => {
-    const table = new URL(route.request().url()).pathname.split("/").at(-1);
-    const body =
-      table === "manifest.json"
-        ? JSON.stringify(manifest)
-        : table === "files.jsonl"
-          ? files.map((file) => JSON.stringify(file)).join("\n") + "\n"
-          : "";
+    const table = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const body = tables[table] ?? "";
     return route.fulfill({ status: 200, body });
   });
   await page.setViewportSize({ width: 1480, height: 340 });
@@ -985,6 +1190,8 @@ for (const project of projects) {
         ratio: 0.9,
       });
       const reveal = page.getByRole("button", { name: "Reveal selection" });
+      if (project.name === "typescript")
+        await page.setViewportSize({ width: 1480, height: 600 });
       await reveal.click();
       if (project.name === "typescript") {
         const canvas = page.locator(".structure-canvas");
@@ -1003,6 +1210,7 @@ for (const project of projects) {
           .getByRole("navigation", { name: "Structure panes" })
           .getByRole("button", { name: "Source", exact: true });
         await source.click();
+        await page.setViewportSize({ width: 1480, height: 960 });
         await reveal.click();
         await expect(canvas).toHaveAttribute("data-visible-endpoints", "2");
         await source.click();
