@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   backingSize,
+  cardBounds,
+  cardsOutside,
   geometryBounds,
   paintMap,
   zoomMultiplier,
@@ -22,6 +24,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   const fills: unknown[][] = [];
   const transforms: unknown[][] = [];
   const vertices: unknown[][] = [];
+  const captions: [string, number, number, number | undefined][] = [];
   const noop = () => {};
   const context: Parameters<typeof paintMap>[0] = {
     setTransform: (...args: unknown[]) => {
@@ -43,7 +46,10 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     fill: noop,
     stroke: noop,
     strokeText: noop,
-    fillText: noop,
+    fillText: (label, x, y, maxWidth) => {
+      captions.push([label, x, y, maxWidth]);
+    },
+    measureText: (value) => ({ width: value.length * 7 }) as TextMetrics,
     fillStyle: "",
     strokeStyle: "",
     font: "",
@@ -51,10 +57,16 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     lineJoin: "round",
     lineWidth: 0,
     textAlign: "start",
+    globalAlpha: 1,
   };
   const size = { width: 250, height: 125 };
   for (const dpr of [1, 2]) {
-    cards.length = fills.length = transforms.length = vertices.length = 0;
+    cards.length =
+      fills.length =
+      transforms.length =
+      vertices.length =
+      captions.length =
+        0;
     paintMap(
       context,
       size,
@@ -82,6 +94,11 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     ]);
     assert.deepEqual(vertices.at(-2), [100, 90]);
     assert((vertices.at(-1)?.[0] as number) < 100);
+    assert(captions.some(([label]) => label.endsWith("…")));
+    assert(captions.every(([, , , maxWidth]) => maxWidth === undefined));
+    const count = captions.find(([label]) => label === "7");
+    assert(count);
+    assert(count[2] < 82);
   }
   assert.deepEqual(geometryBounds(geometry), {
     left: 10,
@@ -93,4 +110,14 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   const limited = zoomMultiplier(1.5, 0.01, minimum) * 1.5;
   assert.equal(limited, minimum);
   assert(limited * 4 >= 2);
+  assert.deepEqual(cardBounds(geometry, 2), {
+    left: 120,
+    top: 20,
+    right: 170,
+    bottom: 83,
+  });
+  assert.equal(
+    cardsOutside(geometry, { x: 0, y: 0, zoom: 1 }, { width: 140, height: 97 }),
+    1,
+  );
 });

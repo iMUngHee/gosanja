@@ -66,6 +66,19 @@ try {
   changed[0] ^= 1;
   assert.throws(() => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)), { kind: "source", message: { id: "sourceDigestMismatch" } });
   assert(session.source_markers(false).rows.some((row) => row.location?.file === "src/views.rs"));
+
+  const replacement = join(fixture, "../../go-flow/expected");
+  for (const [index, name] of limits.files.entries()) {
+    const bytes = await readFile(join(replacement, name));
+    if (index === 0) session.begin(bytes);
+    else session.read_table(name, bytes);
+  }
+  session.finish();
+  const reopened = session.structure({
+    ...scope, scope: { kind: "directory", path: "" }, action: { kind: "view" },
+  });
+  assert(reopened.view.nodes.some(({ node }) => node.path === "flow.go"));
+  assert(!reopened.view.nodes.some(({ node }) => node.path === "src"));
 } finally {
   session.free();
 }

@@ -260,16 +260,17 @@ impl StructureModel<'_> {
     /// Returns an error for a handle that does not identify a directory or group in this model.
     pub fn view(&self, query: StructureQuery) -> Result<View<'_>, StructureError> {
         let scope = self
+            .data
             .tree
             .scope(query.scope)
             .ok_or(StructureError::UnknownScope)?;
-        let mut projection = ScopeProjection::new(&self.tree, scope, query.tests);
+        let mut projection = ScopeProjection::new(&self.data.tree, scope, query.tests);
         projection.tally(self, query.tests);
         let mut snapshot = self.snapshot.coverage(
             &self.snapshot.all_scopes(),
             &[Layer::Base],
             CoverageSlice {
-                observed: !self.tree.files.is_empty(),
+                observed: !self.data.tree.files.is_empty(),
                 test_layers: if query.tests == TestView::HideTests {
                     &[Layer::Syntax, Layer::Build]
                 } else {
@@ -278,11 +279,11 @@ impl StructureModel<'_> {
                 ..CoverageSlice::default()
             },
         );
-        if self.tree.files.is_empty() {
+        if self.data.tree.files.is_empty() {
             snapshot.status = CoverageStatus::Unavailable;
         }
-        let whole = self.projection.limits[0];
-        let local = self.projection.limits[scope.0];
+        let whole = self.data.projection.limits[0];
+        let local = self.data.projection.limits[scope.0];
         let coverage = StructureCoverage {
             snapshot,
             unassigned: SelectionCount::from_counts(whole.unassigned, query.tests),
@@ -290,7 +291,7 @@ impl StructureModel<'_> {
             scope_unassigned: SelectionCount::from_counts(local.unassigned, query.tests),
             scope_external: SelectionCount::from_counts(local.external, query.tests),
         };
-        Ok(projection.finish(&self.tree, scope, query, coverage))
+        Ok(projection.finish(&self.data.tree, scope, query, coverage))
     }
 
     /// Lists outside definitions by outgoing reference count, then by their exact keys.
@@ -304,14 +305,15 @@ impl StructureModel<'_> {
         request: PageRequest,
     ) -> Result<ScopeDependencyPage<'_>, StructureError> {
         let scope = self
+            .data
             .tree
             .scope(query.scope)
             .ok_or(StructureError::UnknownScope)?;
-        let endpoints = scope_endpoints(&self.tree, scope);
+        let endpoints = scope_endpoints(&self.data.tree, scope);
         let mut definitions = BTreeMap::new();
         let mut references = SelectionCount::default();
         let mut without_definition = SelectionCount::default();
-        for edge in &self.projection.edges {
+        for edge in &self.data.projection.edges {
             if !matches!(
                 (endpoints[edge.from.0], endpoints[edge.to.0]),
                 (Some(Endpoint::Child(_)), Some(Endpoint::Outside(_)))
@@ -319,13 +321,14 @@ impl StructureModel<'_> {
                 continue;
             }
             for site in &edge.sites {
-                let shown = usize::from(query.tests.accepts(site.evidence.test));
+                let shown = usize::from(query.tests.accepts(site.test));
                 let count = SelectionCount {
                     shown,
                     hidden: 1 - shown,
                 };
-                if let Some(location) = site.evidence.target {
-                    let row = &self.snapshot.tables.entities[site.relation.to as usize];
+                let row =
+                    &self.snapshot.tables.entities[self.snapshot.relations[site.row].to as usize];
+                if let Some(location) = row.def.as_ref().map(DefinitionLocation::from) {
                     let entry = definitions
                         .entry(row.key.as_str())
                         .or_insert(ScopeDependency {
@@ -358,7 +361,7 @@ impl StructureModel<'_> {
 }
 
 impl<'a> ScopeProjection<'a> {
-    fn new(tree: &Tree<'_>, scope: NodeId, tests: TestView) -> Self {
+    fn new(tree: &Tree, scope: NodeId, tests: TestView) -> Self {
         let files = SelectionCount::from_counts(tree.nodes[scope.0].files, tests);
         let mut projection = Self {
             totals: Totals {
@@ -377,7 +380,7 @@ impl<'a> ScopeProjection<'a> {
     }
 
     fn tally(&mut self, model: &'a StructureModel<'_>, tests: TestView) {
-        for edge in &model.projection.edges {
+        for edge in &model.data.projection.edges {
             // Each file is under the scope or under another child of one of its ancestors.
             let from = self.endpoints[edge.from.0].expect("every file has a scope endpoint");
             let to = self.endpoints[edge.to.0].expect("every file has a scope endpoint");
@@ -405,10 +408,10 @@ impl<'a> ScopeProjection<'a> {
             let aggregate = self.edges.entry((from, to)).or_default();
             aggregate.counts.add(count);
             for site in &edge.sites {
-                let relation = site.relation;
+                let (relation, evidence) = site.evidence(model.snapshot);
                 let roles = relation.roles.as_deref();
                 let provenance = relation.src.as_str();
-                let shown = usize::from(tests.accepts(site.evidence.test));
+                let shown = usize::from(tests.accepts(site.test));
                 let count = SelectionCount {
                     shown,
                     hidden: 1 - shown,
@@ -427,7 +430,7 @@ impl<'a> ScopeProjection<'a> {
                 }
                 if shown != 0 {
                     aggregate.sites.push(EdgeReferenceSite {
-                        site: site.evidence,
+                        site: evidence,
                         from: model.snapshot.node_key(relation.from),
                         to: model.snapshot.node_key(relation.to),
                         roles,
@@ -440,7 +443,7 @@ impl<'a> ScopeProjection<'a> {
 
     fn finish(
         self,
-        tree: &'a Tree<'_>,
+        tree: &'a Tree,
         scope: NodeId,
         query: StructureQuery,
         coverage: StructureCoverage<'a>,
@@ -522,7 +525,7 @@ impl<'a> ScopeProjection<'a> {
     }
 }
 
-fn scope_endpoints(tree: &Tree<'_>, scope: NodeId) -> Vec<Option<Endpoint>> {
+fn scope_endpoints(tree: &Tree, scope: NodeId) -> Vec<Option<Endpoint>> {
     let mut endpoints = vec![None; tree.nodes.len()];
     for &child in &tree.nodes[scope.0].children {
         mark_subtree(tree, child, Endpoint::Child(child), &mut endpoints);
@@ -539,12 +542,7 @@ fn scope_endpoints(tree: &Tree<'_>, scope: NodeId) -> Vec<Option<Endpoint>> {
     endpoints
 }
 
-fn mark_subtree(
-    tree: &Tree<'_>,
-    root: NodeId,
-    endpoint: Endpoint,
-    endpoints: &mut [Option<Endpoint>],
-) {
+fn mark_subtree(tree: &Tree, root: NodeId, endpoint: Endpoint, endpoints: &mut [Option<Endpoint>]) {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         endpoints[node.0] = Some(endpoint);

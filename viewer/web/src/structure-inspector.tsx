@@ -34,6 +34,7 @@ export function StructureInspector({
   bookmark,
   onBookmark,
   hideTests,
+  siteCleared,
   definition,
   sourceSelected,
   onSource,
@@ -41,8 +42,9 @@ export function StructureInspector({
 }: {
   send: Send;
   bookmark: StructureBookmark;
-  onBookmark: (bookmark: StructureBookmark) => boolean;
+  onBookmark: (bookmark: StructureBookmark, replace?: boolean) => boolean;
   hideTests: boolean;
+  siteCleared: boolean;
   definition?: string;
   sourceSelected: boolean;
   onSource: (
@@ -56,7 +58,12 @@ export function StructureInspector({
   const [loaded, setLoaded] = useState<Loaded>();
   const [problem, setProblem] = useState<Problem>();
   const [selectedCard, setSelectedCard] = useState<number>();
-  const [sites, setSites] = useState<{ request: string; result: Sites }>();
+  const [sites, setSites] = useState<{
+    request: string;
+    edge: string;
+    offset: number;
+    result: Sites;
+  }>();
   const [panel, setPanel] = useState<Panel>();
   const [offset, setOffset] = useState(0);
   const [incoming, setIncoming] = useState(false);
@@ -66,7 +73,6 @@ export function StructureInspector({
     result: StructureReply;
   }>();
   const [detailProblem, setDetailProblem] = useState<Problem>();
-  const [tooLong, setTooLong] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [retry, setRetry] = useState(0);
   const openSelectedSite = useRef(!!bookmark.edge && !sourceSelected);
@@ -84,7 +90,9 @@ export function StructureInspector({
   });
   const selection = useRef(bookmark);
   selection.current = bookmark;
-  const view = loaded?.request === scopeRequest ? loaded.view : undefined;
+  const view = loaded?.view;
+  const viewReady = loaded?.request === scopeRequest;
+  const loadingView = !viewReady && !problem;
 
   useEffect(() => {
     let current = true;
@@ -130,6 +138,7 @@ export function StructureInspector({
   for (const entry of view?.nodes ?? []) nodes.set(entry.node.id, entry.node);
   for (const node of view?.outside ?? []) nodes.set(node.id, node);
   const selectedArrow = bookmark.edge;
+  const edgeKey = selectedArrow ? JSON.stringify(selectedArrow) : undefined;
   const edge =
     selectedArrow &&
     view?.edges.find((item) => {
@@ -142,28 +151,36 @@ export function StructureInspector({
         nodeKey(to) === selectedArrow.to
       );
     });
-  const edgeMissing = !!(view && selectedArrow && !edge);
+  const edgeMissing = !!(viewReady && selectedArrow && !edge);
   const site = bookmark.site ?? 0;
   const siteOffset = Math.floor(site / 50) * 50;
-  const siteRequest = edge
-    ? [loaded?.revision, edge.id, siteOffset].join("/")
-    : undefined;
+  const siteRequest =
+    edge && viewReady
+      ? [loaded?.revision, edge.id, siteOffset].join("/")
+      : undefined;
   const page =
     siteRequest && sites?.request === siteRequest ? sites.result : undefined;
-  const selectedSite = page?.items[site - siteOffset];
+  const displayedSites = sites?.edge === edgeKey ? sites : undefined;
+  const loadingSites = !!edge && !page && !detailProblem;
+  const selectedSite =
+    bookmark.site === undefined ? undefined : page?.items[site - siteOffset];
 
   useEffect(() => {
     if (!edgeMissing) return;
     setCleared(true);
-    updateBookmark.current({
-      ...selection.current,
-      edge: undefined,
-      site: undefined,
-    });
+    openSelectedSite.current = false;
+    updateBookmark.current(
+      {
+        ...selection.current,
+        edge: undefined,
+        site: undefined,
+      },
+      true,
+    );
   }, [edgeMissing]);
 
   useEffect(() => {
-    if (!edge || !view || !siteRequest) return;
+    if (!edge || !view || !siteRequest || !edgeKey) return;
     let current = true;
     setDetailProblem(undefined);
     void send({
@@ -188,7 +205,12 @@ export function StructureInspector({
           reply.kind === "structure" &&
           reply.result.kind === "sites"
         )
-          setSites({ request: siteRequest, result: reply.result });
+          setSites({
+            request: siteRequest,
+            edge: edgeKey,
+            offset: siteOffset,
+            result: reply.result,
+          });
       },
       (error: unknown) => {
         if (current) setDetailProblem(problemFrom(error, "requestFailed"));
@@ -216,7 +238,13 @@ export function StructureInspector({
     neighbor,
   ]);
   useEffect(() => {
-    if (!view || !panel || (panel === "neighbors" && !activeDefinition)) return;
+    if (
+      !view ||
+      !viewReady ||
+      !panel ||
+      (panel === "neighbors" && !activeDefinition)
+    )
+      return;
     let current = true;
     setDetailProblem(undefined);
     const action: StructureAction =
@@ -254,7 +282,7 @@ export function StructureInspector({
     return () => {
       current = false;
     };
-  }, [send, view, detailRequest]);
+  }, [send, view, viewReady, detailRequest]);
 
   function open(node: StructureNode) {
     if (node.scope) {
@@ -321,9 +349,7 @@ export function StructureInspector({
       applied && currentScope.kind === "group" && currentScope.owner === owner
         ? (view?.breadcrumbs.at(-1)?.scope ?? root)
         : currentScope;
-    const accepted = onBookmark({ scope, groups });
-    setTooLong(!accepted);
-    if (!accepted) return;
+    if (!onBookmark({ scope, groups })) return;
     setCleared(false);
     setOffset(0);
   }
@@ -362,13 +388,15 @@ export function StructureInspector({
     </section>
   );
   const siteButton = ({ location, target }: StructureSite, index: number) => (
-    <li key={siteOffset + index}>
+    <li key={index}>
       <button
         class="text-button"
-        aria-current={site === siteOffset + index ? "location" : undefined}
+        aria-current={
+          bookmark.site === index && !!page ? "location" : undefined
+        }
         onClick={() => {
-          if (site === siteOffset + index) source.current(location);
-          else selectSite({ ...bookmark, site: siteOffset + index });
+          if (bookmark.site === index) source.current(location);
+          else selectSite({ ...bookmark, site: index });
         }}
       >
         {location.file}:{location.line + 1}:{(location.column ?? 0) + 1}
@@ -396,9 +424,13 @@ export function StructureInspector({
           </button>
         </>
       )}
-      {!view && !problem && <p role="status">{labels.loading}</p>}
+      {loadingView && (
+        <p class="structure-progress" role="status">
+          {labels.loading}
+        </p>
+      )}
       {view && loaded && (
-        <>
+        <div class="structure-data" aria-busy={loadingView} inert={!viewReady}>
           <div class="structure-map-top">
             <nav class="structure-breadcrumbs" aria-label={labels.breadcrumb}>
               {view.breadcrumbs.map((node) => (
@@ -456,6 +488,94 @@ export function StructureInspector({
             </p>
           </div>
           {!view.edges.length && <p class="empty">{labels.noEdges}</p>}
+          {(cleared || siteCleared) && (
+            <p role="status">
+              {cleared ? labels.selectionCleared : labels.siteCleared}
+            </p>
+          )}
+          {edge && (
+            <section class="structure-evidence" aria-label={labels.sites}>
+              <h3>{labels.sites}</h3>
+              <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
+              <div class="detail-actions structure-site-controls">
+                <button
+                  class="quiet"
+                  aria-label={labels.earlier}
+                  title={labels.earlier}
+                  disabled={site === 0 || !page || bookmark.site === undefined}
+                  onClick={() => selectSite({ ...bookmark, site: site - 1 })}
+                >
+                  ‹ {labels.siteShort}
+                </button>
+                <button
+                  class="quiet"
+                  aria-label={labels.later}
+                  title={labels.later}
+                  disabled={
+                    !page ||
+                    (bookmark.site !== undefined &&
+                      site + 1 >= edge.counts.shown)
+                  }
+                  onClick={() =>
+                    selectSite({
+                      ...bookmark,
+                      site: bookmark.site === undefined ? 0 : site + 1,
+                    })
+                  }
+                >
+                  {labels.siteShort} ›
+                </button>
+                <button
+                  class="quiet"
+                  aria-label={labels.earlierPage}
+                  title={labels.earlierPage}
+                  disabled={!page || siteOffset === 0}
+                  onClick={() =>
+                    selectSite({
+                      ...bookmark,
+                      site: Math.max(0, siteOffset - 50),
+                    })
+                  }
+                >
+                  ‹ {labels.pageShort}
+                </button>
+                <span>
+                  {labels.sitePage(
+                    Math.floor(siteOffset / 50) + 1,
+                    Math.ceil(edge.counts.shown / 50),
+                  )}
+                </span>
+                <button
+                  class="quiet"
+                  aria-label={labels.nextPage}
+                  title={labels.nextPage}
+                  disabled={page?.next == null}
+                  onClick={() =>
+                    selectSite({ ...bookmark, site: siteOffset + 50 })
+                  }
+                >
+                  {labels.pageShort} ›
+                </button>
+              </div>
+              {loadingSites && (
+                <p class="structure-progress" role="status">
+                  {labels.loadingSites}
+                </p>
+              )}
+              {displayedSites && (
+                <ol
+                  class="structure-edges structure-site-list"
+                  start={displayedSites.offset + 1}
+                  aria-busy={loadingSites}
+                  inert={!page}
+                >
+                  {displayedSites.result.items.map((item, index) =>
+                    siteButton(item, displayedSites.offset + index),
+                  )}
+                </ol>
+              )}
+            </section>
+          )}
           <div class="structure-properties">
             {card && <h3 title={card.node.path}>{card.node.name}</h3>}
             {card?.node.scope && (
@@ -517,37 +637,6 @@ export function StructureInspector({
               ))}
             </details>
           </div>
-          {cleared && <p role="status">{labels.selectionCleared}</p>}
-          {edge && (
-            <section class="structure-evidence" aria-label={labels.sites}>
-              <h3>{labels.sites}</h3>
-              <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
-              <div class="detail-actions">
-                <button
-                  class="quiet"
-                  disabled={site === 0 || !page}
-                  onClick={() => selectSite({ ...bookmark, site: site - 1 })}
-                >
-                  {labels.earlier}
-                </button>
-                <button
-                  class="quiet"
-                  disabled={site + 1 >= edge.counts.shown || !page}
-                  onClick={() => selectSite({ ...bookmark, site: site + 1 })}
-                >
-                  {labels.later}
-                </button>
-              </div>
-              {page && (
-                <ol
-                  class="structure-edges structure-site-list"
-                  start={siteOffset + 1}
-                >
-                  {page.items.map(siteButton)}
-                </ol>
-              )}
-            </section>
-          )}
           <details class="structure-index structure-scroll-list">
             <summary>{labels.allEdges}</summary>
             {list(
@@ -591,7 +680,6 @@ export function StructureInspector({
               ),
             )}
           </div>
-          {tooLong && <p role="status">{labels.longBookmark}</p>}
           {detailProblem && <ProblemNotice problem={detailProblem} />}
           {panel === "neighbors" && (
             <div class="detail-actions">
@@ -641,7 +729,10 @@ export function StructureInspector({
                       title={item.owner.location.file}
                       onClick={() => onSource(item.owner.location)}
                     >
-                      {item.owner.name}
+                      <span>{item.owner.name}</span>
+                      <span class="structure-group-path">
+                        {item.owner.location.file}
+                      </span>
                     </button>
                     <ul class="structure-edges">
                       {item.members.map((member) => (
@@ -651,7 +742,10 @@ export function StructureInspector({
                             title={member.location.file}
                             onClick={() => onSource(member.location)}
                           >
-                            {member.name}
+                            <span>{member.name}</span>
+                            <span class="structure-group-path">
+                              {member.location.file}
+                            </span>
                           </button>
                         </li>
                       ))}
@@ -758,7 +852,7 @@ export function StructureInspector({
               </div>
             </>
           )}
-        </>
+        </div>
       )}
     </section>
   );

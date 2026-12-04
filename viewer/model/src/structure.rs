@@ -7,6 +7,7 @@ mod tree;
 mod view;
 
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::Def;
@@ -143,16 +144,78 @@ impl std::error::Error for StructureError {}
 #[derive(Debug)]
 pub struct StructureModel<'a> {
     snapshot: &'a SnapshotModel,
-    tree: Tree<'a>,
-    projection: FileProjection<'a>,
-    evidence: SnapshotEvidence<'a>,
+    data: Arc<StructureData>,
+    evidence: OnceLock<SnapshotEvidence<'a>>,
+}
+
+#[derive(Debug)]
+struct StructureData {
+    tree: Tree,
+    projection: FileProjection,
+    test_paths: Vec<TestPath>,
+}
+
+impl StructureData {
+    fn build<'a>(
+        snapshot: &'a SnapshotModel,
+        options: &StructureOptions,
+    ) -> Result<(Arc<Self>, SnapshotEvidence<'a>), StructureError> {
+        let placement = Placement::new(&options.modules, valid_path)
+            .map_err(|_| StructureError::InvalidModuleRule)?;
+        let evidence = SnapshotEvidence::new(snapshot, &options.test_paths);
+        let tree = Tree::new(snapshot, &placement, &evidence);
+        let projection = FileProjection::new(snapshot, &tree, &evidence, options.sites);
+        Ok((
+            Arc::new(Self {
+                tree,
+                projection,
+                test_paths: options.test_paths.clone(),
+            }),
+            evidence,
+        ))
+    }
+}
+
+/// File placement and reference indexes tied to an already loaded snapshot.
+///
+/// The projection owns its tree and indexes. Each model borrows the original snapshot
+/// for source locations and relation provenance, and can apply either test selection.
+#[derive(Debug)]
+pub struct OwnedStructure {
+    snapshot: Arc<SnapshotModel>,
+    data: Arc<StructureData>,
+}
+
+impl OwnedStructure {
+    /// Builds reusable file placement and reference indexes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a caller-supplied module rule is invalid.
+    pub fn new(
+        snapshot: Arc<SnapshotModel>,
+        options: &StructureOptions,
+    ) -> Result<Self, StructureError> {
+        let (data, _) = StructureData::build(&snapshot, options)?;
+        Ok(Self { snapshot, data })
+    }
+
+    /// Borrows the snapshot and shares the projection without rebuilding it.
+    #[must_use]
+    pub fn model(&self) -> StructureModel<'_> {
+        StructureModel {
+            snapshot: &self.snapshot,
+            data: Arc::clone(&self.data),
+            evidence: OnceLock::new(),
+        }
+    }
 }
 
 impl StructureModel<'_> {
     /// Looks up any node, including an outside endpoint or a selected scope's parent.
     #[must_use]
     pub fn node(&self, id: NodeId) -> Option<NodeInfo<'_>> {
-        self.tree.info(id)
+        self.data.tree.info(id)
     }
 }
 
@@ -166,16 +229,11 @@ impl SnapshotModel {
         &self,
         options: &StructureOptions,
     ) -> Result<StructureModel<'_>, StructureError> {
-        let placement = Placement::new(&options.modules, valid_path)
-            .map_err(|_| StructureError::InvalidModuleRule)?;
-        let evidence = SnapshotEvidence::new(self, &options.test_paths);
-        let tree = Tree::new(self, &placement, &evidence);
-        let projection = FileProjection::new(self, &tree, &evidence, options.sites);
+        let (data, evidence) = StructureData::build(self, options)?;
         Ok(StructureModel {
             snapshot: self,
-            tree,
-            projection,
-            evidence,
+            data,
+            evidence: OnceLock::from(evidence),
         })
     }
 }

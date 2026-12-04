@@ -28,6 +28,7 @@ export function korean(): Catalog {
       structure: {
         map: "구조 지도",
         loading: "구조를 읽는 중…",
+        loadingSites: "참조 위치를 읽는 중…",
         sceneFailed:
           "지도를 그리지 못했습니다. 구조 목록은 계속 사용할 수 있습니다.",
         retry: "다시 시도",
@@ -36,11 +37,17 @@ export function korean(): Catalog {
         fit: "지도 맞춤",
         reveal: "선택 항목 찾기",
         widen: "지도 넓게",
+        offscreen: (count) =>
+          "카드 " +
+          formatNumber(count) +
+          "개가 화면 밖에 걸쳐 있습니다. 지도를 이동해 확인하세요.",
+        revealClipped:
+          "읽을 수 있는 배율에서 양끝을 한꺼번에 볼 수 없습니다. 지도를 이동해 각각 확인하세요.",
         root: "프로젝트 루트",
         breadcrumb: "지도 범위",
         open: "범위 열기",
-        inputs: "밖에서 씀",
-        outputs: "밖을 사용",
+        inputs: "외부에서 사용",
+        outputs: "외부를 사용",
         allEdges: "지도 간선",
         noEdges: "이 범위 안의 항목 사이에 기록된 참조가 없습니다.",
         allKinds: "참조 종류를 한데 표시합니다.",
@@ -57,14 +64,19 @@ export function korean(): Catalog {
         missingScope: "저장한 범위를 열 수 없어 프로젝트 루트를 표시합니다.",
         missingGroups: (count) =>
           "저장한 그룹 " + formatNumber(count) + "개를 열 수 없습니다.",
-        longBookmark: "이 그룹을 추가하면 북마크가 너무 길어집니다.",
+        longBookmark: "이 작업을 하면 북마크가 너무 길어집니다.",
         mapNeedsAll: "구조 지도를 열려면 빌드 대상 필터를 해제하세요.",
         chooseSource: "파일이나 참조를 선택하면 원문을 볼 수 있습니다.",
         sites: "참조 위치",
-        target: "목적지 열기",
+        target: "대상 열기",
         earlier: "이전 참조 위치",
         later: "다음 참조 위치",
+        siteShort: "위치",
+        pageShort: "쪽",
         earlierPage: "이전 페이지",
+        nextPage: "다음 페이지",
+        sitePage: (page, total) =>
+          formatNumber(total) + "쪽 중 " + formatNumber(page) + "쪽",
         more: "더 보기",
         external: "외부 참조",
         unassigned: "배치되지 않은 참조",
@@ -81,6 +93,7 @@ export function korean(): Catalog {
         noPosition: "기록된 위치 없음",
         noRows: "기록된 항목이 없습니다.",
         selectionCleared: "현재 필터에서 선택한 참조가 제외됐습니다.",
+        siteCleared: "테스트 필터가 바뀌었습니다. 참조 위치를 다시 선택하세요.",
         coverageStatus: {
           recorded: "기록됨",
           partial: "일부 기록됨",
@@ -170,6 +183,7 @@ export function korean(): Catalog {
       entityBreadcrumb: "엔티티 탐색 경로",
       relatedViews: "관련 항목",
       definitionsInFile: "파일 안의 정의",
+      fileDefinitionCount: (count) => "정의 " + formatNumber(count) + "건",
       fileSummary: "파일 요약",
       recordedResults: "기록된 결과",
       evidenceSources: "기록 출처",

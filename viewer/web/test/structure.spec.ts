@@ -189,9 +189,154 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     "21 shown · 3 hidden",
   );
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel("Include tests")).toBeChecked();
+  await expect(edge).toHaveAttribute("aria-pressed", "true");
+  await page.goForward();
+  await expect(page.getByLabel("Include tests")).not.toBeChecked();
+  await expect(edge).toHaveCount(0);
   await page.getByLabel("Include tests").check();
   await expect(edge).toBeVisible();
   await expect(edge).toHaveAttribute("aria-pressed", "false");
+});
+
+async function holdStructureReply(page: Page, mode: "root" | "second-page") {
+  await page.addInitScript((wanted) => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Worker.prototype,
+      "onmessage",
+    );
+    if (!descriptor?.set) throw new Error("Expected a Worker message setter");
+    const set = descriptor.set;
+    Object.defineProperty(Worker.prototype, "onmessage", {
+      ...descriptor,
+      set(handler: (event: MessageEvent) => void) {
+        set.call(this, (event: MessageEvent) => {
+          const reply = event.data;
+          const result = reply.kind === "structure" ? reply.result : undefined;
+          const matches =
+            wanted === "root"
+              ? result?.kind === "view" && result.view.scope.path === ""
+              : result?.kind === "sites" && result.next === 100;
+          if (matches && !document.documentElement.dataset.structureDelay) {
+            document.documentElement.dataset.structureDelay = "held";
+            document.addEventListener(
+              "deliver-structure-reply",
+              () => {
+                handler.call(this, event);
+                document.documentElement.dataset.structureDelay = "delivered";
+              },
+              { once: true },
+            );
+          } else handler.call(this, event);
+        });
+      },
+    });
+  }, mode);
+}
+
+async function deliverStructureReply(page: Page) {
+  await page.evaluate(async () => {
+    document.dispatchEvent(new Event("deliver-structure-reply"));
+    await new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    });
+  });
+}
+
+test("a late root view cannot replace a directory opened from the tree", async ({
+  page,
+}) => {
+  await holdStructureReply(page, "root");
+  await page.goto("/viewer/?lang=en");
+  await page.getByLabel("Snapshot base URL").fill("/snap/rust-basic/");
+  await page.getByRole("button", { name: "Open URL" }).click();
+  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-structure-delay", "held");
+  await page
+    .getByRole("list", { name: "Directory children" })
+    .getByRole("button", { name: "src", exact: true })
+    .click();
+  const scope = page.getByRole("navigation", { name: "Map scope" });
+  await expect(scope.getByText("src", { exact: true })).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await deliverStructureReply(page);
+  await expect(root).toHaveAttribute("data-structure-delay", "delivered");
+  await expect(scope.getByText("src", { exact: true })).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
+  await expect(page.locator(".structure-data")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+});
+
+test("recorded grouping works with the checked-in Rust targets snapshot", async ({
+  page,
+}) => {
+  await openMap(page, "/snap/rust-targets/");
+  await drill(page, "src");
+  const panel = page.getByRole("region", { name: "Grouping suggestions" });
+  await page.getByRole("button", { name: "Grouping suggestions" }).click();
+  await expect(panel).toContainText("src/a/child.rs");
+  await panel.getByRole("button", { name: "Apply group" }).click();
+  await drill(page, "a");
+  await expect(
+    page.getByRole("list", { name: "Directory summary" }),
+  ).toContainText("src/a/child.rs");
+  await expect(
+    panel.getByRole("button", { name: "Remove group" }),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: "Remove group" }).click();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Map scope" })
+      .getByText("src", { exact: true }),
+  ).toHaveAttribute("aria-current", "location");
+});
+
+test("paging and filtering an edge keeps the selected source until a new site is picked", async ({
+  page,
+}) => {
+  test.skip(
+    !corpus,
+    "Set GOSANJA_STRUCTURE_CORPUS to the paired snapshots and source roots.",
+  );
+  await holdStructureReply(page, "second-page");
+  await openMap(page, "/snap/structure-typescript/");
+  await drill(page, "packages");
+  const sites = await openEdge(page, "eslint-plugin → utils");
+  await expect(sites.getByText("Page 1 of 214")).toBeVisible();
+  await sites.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-structure-delay",
+    "held",
+  );
+  await expect(sites.locator('ol[start="1"]')).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  await expect(sites.locator('ol[start="1"] > li').first()).toBeVisible();
+  await deliverStructureReply(page);
+  await expect(sites.getByText("Page 2 of 214")).toBeVisible();
+  await expect(
+    sites.locator('ol[start="51"] [aria-current="location"]'),
+  ).toHaveCount(1);
+  const source = page.getByRole("region", { name: "Source evidence" });
+  const before = await source.locator(".source-path").textContent();
+  await page.getByLabel("Include tests").uncheck();
+  await expect(
+    page.getByText(
+      "The test filter changed. Select a reference site to open it.",
+    ),
+  ).toBeVisible();
+  await expect(sites.locator('ol[start="1"]')).toBeVisible();
+  await expect(sites.locator('[aria-current="location"]')).toHaveCount(0);
+  await expect(source.locator(".source-path")).toHaveText(before ?? "");
 });
 
 test("a definition keeps its neighbor provenance while opening the recorded site", async ({
@@ -314,6 +459,68 @@ for (const project of projects) {
       await expect(page.locator(".structure-canvas")).toBeInViewport({
         ratio: 0.9,
       });
+      await page.getByRole("button", { name: "Reveal selection" }).click();
+      if (project.name === "typescript") {
+        await expect(
+          page.getByRole("button", { name: "Widen map" }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await expect
+          .poll(() =>
+            page
+              .locator(".structure-canvas")
+              .evaluate((canvas: HTMLCanvasElement) => {
+                const { width, height } = canvas;
+                const rect = canvas.getBoundingClientRect();
+                const dpr = devicePixelRatio;
+                if (
+                  width !== Math.round(rect.width * dpr) ||
+                  height !== Math.round(rect.height * dpr)
+                )
+                  return 0;
+                const style = getComputedStyle(canvas);
+                const color = (name: string) =>
+                  (
+                    style.getPropertyValue(name).trim().slice(1).match(/../g) ??
+                    []
+                  ).map((hex) => Number.parseInt(hex, 16));
+                const amber = color("--amber");
+                const surface = color("--surface");
+                const pixels = canvas
+                  .getContext("2d")
+                  ?.getImageData(0, 0, width, height).data;
+                if (!pixels || amber.length !== 3 || surface.length !== 3)
+                  return 0;
+                const at = (x: number, y: number, rgb: number[]) =>
+                  rgb.every(
+                    (value, channel) =>
+                      Math.abs(pixels[(y * width + x) * 4 + channel] - value) <=
+                      4,
+                  );
+                const corners: Array<[number, number]> = [];
+                const inset = Math.round(5 * dpr);
+                for (let y = 0; y + inset < height; y++) {
+                  let length = 0;
+                  for (let x = 0; x < width; x++) {
+                    length =
+                      at(x, y, amber) && at(x, y + inset, surface)
+                        ? length + 1
+                        : 0;
+                    if (length !== Math.round(22 * dpr)) continue;
+                    if (
+                      !corners.some(
+                        ([px, py]) =>
+                          Math.abs(px - x) < 8 * dpr &&
+                          Math.abs(py - y) < 4 * dpr,
+                      )
+                    )
+                      corners.push([x, y]);
+                  }
+                }
+                return corners.length;
+              }),
+          )
+          .toBe(2);
+      }
       if (captures)
         await page.screenshot({
           path: resolve(captures, "structure-live-" + project.name + ".png"),

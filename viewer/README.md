@@ -89,6 +89,7 @@ the WASM asset as `application/wasm`. The app can live under a URL prefix.
 If the host sets a Content Security Policy, the app response must permit its
 same-origin worker with `worker-src 'self'`. The app and worker script responses
 must permit WebAssembly compilation with `script-src 'self' 'wasm-unsafe-eval'`.
+The app document also needs `connect-src 'self'` to fetch the map WASM.
 Allow the app origin and any approved
 snapshot origins in the worker's `connect-src` allowlist. For a host that applies the same
 header to both responses, one example is
@@ -151,6 +152,10 @@ group with `Scope::Node(node.info.id)`. A group sits under the nearest directory
 all files matched by its `ModuleRule` entries. Files with no matching rule follow their
 recorded directory paths. Node IDs remain stable across scope and test selections in the
 same structure model.
+
+Use `OwnedStructure` when a session retains the loaded snapshot and the same placement
+rules across requests. It shares the snapshot through an `Arc` and reuses file placement
+and reference indexes for both test selections. Rebuild it when the placement rules change.
 
 Each child reports file counts, internal, incoming and outgoing references, and its component
 and layout position. The parent view folds references within a group into its internal count.

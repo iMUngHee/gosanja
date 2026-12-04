@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use gosanja_structure_graph::{Counts, Placement};
@@ -9,24 +8,24 @@ use crate::snapshot_evidence::SnapshotEvidence;
 use super::{NodeId, NodeInfo, NodeKind, Scope};
 
 #[derive(Debug)]
-pub(super) struct Tree<'a> {
-    pub nodes: Vec<Entry<'a>>,
+pub(super) struct Tree {
+    pub nodes: Vec<Entry>,
     pub files: Vec<NodeId>,
 }
 
 #[derive(Debug)]
-pub(super) struct Entry<'a> {
+pub(super) struct Entry {
     kind: NodeKind,
-    path: Cow<'a, str>,
-    cluster: Cow<'a, str>,
+    path: String,
+    cluster: String,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     pub files: Counts,
 }
 
-impl<'a> Tree<'a> {
+impl Tree {
     pub fn new(
-        snapshot: &'a SnapshotModel,
+        snapshot: &SnapshotModel,
         placement: &Placement<'_>,
         evidence: &SnapshotEvidence<'_>,
     ) -> Self {
@@ -34,8 +33,8 @@ impl<'a> Tree<'a> {
         let mut tree = Self {
             nodes: vec![Entry {
                 kind: NodeKind::Directory,
-                path: Cow::Borrowed("."),
-                cluster: Cow::Borrowed(""),
+                path: ".".into(),
+                cluster: String::new(),
                 parent: None,
                 children: Vec::new(),
                 files: Counts::default(),
@@ -66,22 +65,12 @@ impl<'a> Tree<'a> {
                 *groups.entry((cluster, module)).or_insert_with(|| {
                     let parent =
                         tree.directory(&mut directories, group_parents[&(cluster, module)]);
-                    tree.push(
-                        parent,
-                        NodeKind::Group,
-                        Cow::Owned(module.to_owned()),
-                        Cow::Owned(cluster.to_owned()),
-                    )
+                    tree.push(parent, NodeKind::Group, module.into(), cluster.into())
                 })
             } else {
                 tree.directory(&mut directories, folder)
             };
-            let node = tree.push(
-                parent,
-                NodeKind::File,
-                Cow::Borrowed(&file.path),
-                Cow::Borrowed(""),
-            );
+            let node = tree.push(parent, NodeKind::File, file.path.clone(), String::new());
             tree.nodes[node.0].files = Counts {
                 recorded: 1,
                 production: usize::from(evidence.files[index].is_none()),
@@ -100,7 +89,7 @@ impl<'a> Tree<'a> {
         let mut ordered: Vec<_> = (0..tree.nodes.len()).collect();
         ordered.sort_unstable_by_key(|&id| {
             let node = &tree.nodes[id];
-            (node.kind, node.path.as_ref(), node.cluster.as_ref())
+            (node.kind, node.path.as_str(), node.cluster.as_str())
         });
         let mut ranks = vec![0; ordered.len()];
         for (rank, id) in ordered.into_iter().enumerate() {
@@ -112,7 +101,11 @@ impl<'a> Tree<'a> {
         tree
     }
 
-    fn directory(&mut self, directories: &mut BTreeMap<&'a str, NodeId>, path: &'a str) -> NodeId {
+    fn directory<'a>(
+        &mut self,
+        directories: &mut BTreeMap<&'a str, NodeId>,
+        path: &'a str,
+    ) -> NodeId {
         let mut parent = NodeId(0);
         for prefix in path
             .match_indices('/')
@@ -121,24 +114,13 @@ impl<'a> Tree<'a> {
             .filter(|prefix| !prefix.is_empty())
         {
             parent = *directories.entry(prefix).or_insert_with(|| {
-                self.push(
-                    parent,
-                    NodeKind::Directory,
-                    Cow::Borrowed(prefix),
-                    Cow::Borrowed(""),
-                )
+                self.push(parent, NodeKind::Directory, prefix.into(), String::new())
             });
         }
         parent
     }
 
-    fn push(
-        &mut self,
-        parent: NodeId,
-        kind: NodeKind,
-        path: Cow<'a, str>,
-        cluster: Cow<'a, str>,
-    ) -> NodeId {
+    fn push(&mut self, parent: NodeId, kind: NodeKind, path: String, cluster: String) -> NodeId {
         let id = NodeId(self.nodes.len());
         self.nodes.push(Entry {
             kind,

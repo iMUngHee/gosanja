@@ -130,6 +130,9 @@ impl StructureModel<'_> {
             .entity_index(key)
             .filter(|&id| snapshot.tables.entities[id].def.is_some())
             .ok_or(StructureError::UnknownDefinition)?;
+        let tests_by_location = self.evidence.get_or_init(|| {
+            crate::snapshot_evidence::SnapshotEvidence::new(snapshot, &self.data.test_paths)
+        });
         let mut neighbors = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
@@ -165,7 +168,7 @@ impl StructureModel<'_> {
                     },
                     evidence: Vec::new(),
                 });
-                let endpoint_test = self.evidence.relation_endpoints_are_test(row);
+                let endpoint_test = tests_by_location.relation_endpoints_are_test(row);
                 let from = snapshot.tables.entities[row.from as usize].key.as_str();
                 let (to, _, _) = endpoint(snapshot, row.to as usize);
                 let evidence = |site, test| NeighborEvidence {
@@ -179,8 +182,7 @@ impl StructureModel<'_> {
                 let mut visible = false;
                 for site in sites {
                     let test = endpoint_test
-                        || self
-                            .evidence
+                        || tests_by_location
                             .site_is_test(site.file(), Some(site.range().start().0));
                     let shown = tests.accepts(test);
                     group.item.sites.add(observation(shown));

@@ -5,6 +5,7 @@ export type MapGeometry = {
   points: Float64Array;
   edge_label_positions: Float64Array;
   node_labels: readonly string[];
+  node_details?: readonly string[];
   edge_labels: readonly string[];
 };
 
@@ -21,7 +22,12 @@ export type MapColors = {
 };
 
 type Size = { width: number; height: number };
-type Bounds = { left: number; top: number; right: number; bottom: number };
+export type Bounds = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
 type PaintContext = Pick<
   CanvasRenderingContext2D,
   | "setTransform"
@@ -37,10 +43,12 @@ type PaintContext = Pick<
   | "lineWidth"
   | "stroke"
   | "fillText"
+  | "measureText"
   | "moveTo"
   | "lineTo"
   | "textAlign"
   | "strokeText"
+  | "globalAlpha"
 >;
 
 export function backingSize({ width, height }: Size, dpr: number): Size {
@@ -82,6 +90,70 @@ export function geometryBounds(geometry: MapGeometry): Bounds | undefined {
   return bounds;
 }
 
+export function cardBounds(
+  geometry: MapGeometry,
+  id: number,
+): Bounds | undefined {
+  for (let record = 0; record < geometry.nodes.length; record += 3) {
+    if (geometry.nodes[record] !== id) continue;
+    const i = (record / 3) * 4;
+    const [left, top, width, height] = geometry.cards.subarray(i, i + 4);
+    return { left, top, right: left + width, bottom: top + height };
+  }
+}
+
+export function cardsOutside(
+  geometry: MapGeometry,
+  camera: Camera,
+  size: Size,
+) {
+  const { cards } = geometry;
+  const viewport = visibleWorld(camera, size);
+  let outside = 0;
+  for (let i = 0; i < cards.length; i += 4) {
+    if (
+      cards[i] < viewport.left ||
+      cards[i + 1] < viewport.top ||
+      cards[i] + cards[i + 2] > viewport.right ||
+      cards[i + 1] + cards[i + 3] > viewport.bottom
+    )
+      outside++;
+  }
+  return outside;
+}
+
+function visibleWorld({ x, y, zoom }: Camera, size: Size): Bounds {
+  return {
+    left: -x / zoom,
+    top: -y / zoom,
+    right: (size.width - x) / zoom,
+    bottom: (size.height - y) / zoom,
+  };
+}
+
+function overlaps(a: Bounds, b: Bounds) {
+  return (
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+  );
+}
+
+function shorten(context: PaintContext, text: string, limit: number) {
+  if (context.measureText(text).width <= limit) return text;
+  if (context.measureText("…").width > limit) return "";
+  const chars = Array.from(text);
+  let left = 0;
+  let right = chars.length;
+  while (left < right) {
+    const length = Math.ceil((left + right) / 2);
+    if (
+      context.measureText(chars.slice(0, length).join("") + "…").width <= limit
+    )
+      left = length;
+    else right = length - 1;
+  }
+  return chars.slice(0, left).join("") + "…";
+}
+
 export function paintMap(
   context: PaintContext,
   size: Size,
@@ -90,6 +162,7 @@ export function paintMap(
   camera: Camera,
   colors: MapColors,
   selected?: MapItem,
+  hovered?: MapItem,
 ) {
   const { x, y, zoom } = camera;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -103,30 +176,48 @@ export function paintMap(
     (backing.width / size.width) * x,
     (backing.height / size.height) * y,
   );
-  context.font = Math.max(11 / zoom, 12) + "px " + colors.mono;
+  const labelFont = Math.max(11 / zoom, 12);
+  context.font = labelFont + "px " + colors.mono;
   context.textBaseline = "middle";
   context.lineJoin = "round";
-  paintEdges(context, geometry, zoom, colors, selected);
-  const { cards, nodes, node_labels: labels } = geometry;
-  const left = -x / zoom;
-  const top = -y / zoom;
-  const right = left + size.width / zoom;
-  const bottom = top + size.height / zoom;
+  const focus = hovered?.kind === "edge" ? hovered : selected;
+  const focusedEdge = focus?.kind === "edge" ? focus.id : undefined;
+  const endpoints = new Set<number>();
+  if (focusedEdge !== undefined) {
+    const start = geometry.edges.findIndex(
+      (id, index) => index % 5 === 0 && id === focusedEdge,
+    );
+    if (start >= 0) {
+      endpoints.add(geometry.edges[start + 1]);
+      endpoints.add(geometry.edges[start + 2]);
+    }
+  }
+  const visible = visibleWorld(camera, size);
+  const blockers = paintEdges(
+    context,
+    geometry,
+    zoom,
+    colors,
+    focusedEdge,
+  ).filter((box) => overlaps(box, visible));
+  const { cards, nodes, node_labels: labels, node_details: details } = geometry;
   for (let i = 0; i < cards.length; i += 4) {
     const cardX = cards[i];
     const cardY = cards[i + 1];
     const width = cards[i + 2];
     const height = cards[i + 3];
-    if (
-      cardX > right ||
-      cardY > bottom ||
-      cardX + width < left ||
-      cardY + height < top
-    )
-      continue;
+    const box = {
+      left: cardX,
+      top: cardY,
+      right: cardX + width,
+      bottom: cardY + height,
+    };
+    if (!overlaps(box, visible)) continue;
+    blockers.push(box);
     const index = i / 4;
+    const id = nodes[index * 3];
     const active =
-      selected?.kind === "card" && selected.id === nodes[index * 3];
+      endpoints.has(id) || (selected?.kind === "card" && selected.id === id);
     context.beginPath();
     context.roundRect(cardX, cardY, width, height, 5);
     context.fillStyle = colors.card;
@@ -135,8 +226,39 @@ export function paintMap(
     context.lineWidth = (active ? 2.5 : 1) / zoom;
     context.stroke();
     context.fillStyle = colors.text;
-    context.fillText(labels[index], cardX + 8, cardY + height / 2, width - 16);
+    const inset = 4 / zoom;
+    const detail = details?.[index] ?? "";
+    const detailFont = 9 / zoom;
+    const twoLines = !!detail && height >= labelFont + detailFont + inset;
+    context.font = detailFont + "px " + colors.mono;
+    const detailWidth = context.measureText(detail).width;
+    if (detail) {
+      context.fillText(
+        detail,
+        twoLines ? cardX + inset : box.right - inset - detailWidth,
+        twoLines ? cardY + height / 2 + labelFont / 2 : cardY + height / 2,
+      );
+    }
+    context.font = labelFont + "px " + colors.mono;
+    context.fillText(
+      shorten(
+        context,
+        labels[index],
+        width - 2 * inset - (detail && !twoLines ? detailWidth + inset : 0),
+      ),
+      cardX + inset,
+      cardY + height / 2 - (twoLines ? detailFont / 2 : 0),
+    );
   }
+  paintEdgeLabels(
+    context,
+    geometry,
+    visible,
+    blockers,
+    zoom,
+    colors,
+    focusedEdge,
+  );
 }
 
 function paintEdges(
@@ -144,20 +266,18 @@ function paintEdges(
   geometry: MapGeometry,
   zoom: number,
   colors: MapColors,
-  selected?: MapItem,
+  focusedEdge?: number,
 ) {
-  const {
-    edges,
-    points,
-    edge_labels: labels,
-    edge_label_positions: positions,
-  } = geometry;
-  for (let i = 0; i < edges.length; i += 5) {
+  const { edges, points } = geometry;
+  const arrowTips: Bounds[] = [];
+  const span = 8 / zoom;
+  const draw = (i: number) => {
     const id = edges[i];
     const start = edges[i + 3] * 2;
     const end = start + edges[i + 4] * 2;
-    const active = selected?.kind === "edge" && selected.id === id;
-    context.lineWidth = (active ? 2.5 : 1.25) / zoom;
+    const active = id === focusedEdge;
+    context.globalAlpha = active || focusedEdge === undefined ? 1 : 0.22;
+    context.lineWidth = (active ? 3 : 1.25) / zoom;
     context.strokeStyle = active ? colors.active : colors.edge;
     context.beginPath();
     context.moveTo(points[start], points[start + 1]);
@@ -176,7 +296,13 @@ function paintEdges(
     if (previous >= start) {
       const dx = x - points[previous];
       const dy = y - points[previous + 1];
-      const scale = 5 / (zoom * Math.hypot(dx, dy));
+      const scale = (active ? 7 : 5) / (zoom * Math.hypot(dx, dy));
+      arrowTips.push({
+        left: x - span,
+        top: y - span,
+        right: x + span,
+        bottom: y + span,
+      });
       context.beginPath();
       context.moveTo(
         x - dx * scale - (dy * scale) / 2,
@@ -189,16 +315,84 @@ function paintEdges(
       );
       context.stroke();
     }
+  };
+  let activeOffset: number | undefined;
+  for (let i = 0; i < edges.length; i += 5) {
+    if (edges[i] === focusedEdge) activeOffset = i;
+    else draw(i);
   }
+  if (activeOffset !== undefined) draw(activeOffset);
+  context.globalAlpha = 1;
+  return arrowTips;
+}
+
+function paintEdgeLabels(
+  context: PaintContext,
+  geometry: MapGeometry,
+  visible: Bounds,
+  blockers: Bounds[],
+  zoom: number,
+  colors: MapColors,
+  focusedEdge?: number,
+) {
+  const {
+    edges,
+    edge_labels: labels,
+    edge_label_positions: positions,
+  } = geometry;
+  const height = 12 / zoom;
+  const padding = 2 / zoom;
+  const offsets = [
+    [0, -1],
+    [0, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+    [0, -2],
+    [0, 2],
+  ];
   context.textAlign = "center";
+  const draw = (index: number) => {
+    const subject = labels[index];
+    if (!subject) return;
+    const width = context.measureText(subject).width + 2 * padding;
+    const active = edges[index * 5] === focusedEdge;
+    for (const [dx, dy] of offsets) {
+      const x = positions[index * 2] + dx * width;
+      const y = positions[index * 2 + 1] + dy * height;
+      const box = {
+        left: x - width / 2,
+        top: y - height / 2,
+        right: x + width / 2,
+        bottom: y + height / 2,
+      };
+      if (
+        box.left < visible.left ||
+        box.right > visible.right ||
+        box.top < visible.top ||
+        box.bottom > visible.bottom ||
+        blockers.some((other) => overlaps(box, other))
+      )
+        continue;
+      blockers.push(box);
+      context.globalAlpha = active || focusedEdge === undefined ? 1 : 0.33;
+      context.strokeStyle = colors.background;
+      context.lineWidth = 3 / zoom;
+      context.strokeText(subject, x, y);
+      context.fillStyle = active ? colors.active : colors.text;
+      context.fillText(subject, x, y);
+      break;
+    }
+  };
+  const focusedOffset =
+    focusedEdge === undefined
+      ? -1
+      : edges.findIndex((id, i) => i % 5 === 0 && id === focusedEdge);
+  if (focusedOffset !== -1) draw(focusedOffset / 5);
   for (let index = 0; index < labels.length; index++) {
-    const x = positions[index * 2];
-    const y = positions[index * 2 + 1];
-    context.strokeStyle = colors.background;
-    context.lineWidth = 3 / zoom;
-    context.strokeText(labels[index], x, y);
-    context.fillStyle = colors.text;
-    context.fillText(labels[index], x, y);
+    if (index * 5 !== focusedOffset) draw(index);
   }
+  context.globalAlpha = 1;
   context.textAlign = "start";
 }

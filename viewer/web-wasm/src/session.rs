@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::dto::{DisplayMessage as M, LimitName};
 use gosanja_schema::snapshot::Manifest;
 use gosanja_viewer_model::{
@@ -9,13 +11,14 @@ use wasm_bindgen::prelude::*;
 use crate::dto::{Problem, Request, View};
 use crate::query;
 use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
-use crate::structure_view::{self, StructureReply, StructureRequest};
+use crate::structure_view::{self, StructureCache, StructureReply, StructureRequest};
 
 #[wasm_bindgen]
 #[derive(Debug, Default)]
 pub struct Session {
     builder: Option<SnapshotBuilder>,
-    model: Option<SnapshotModel>,
+    model: Option<Arc<SnapshotModel>>,
+    structure: Option<StructureCache>,
     attachment: Option<Attachment>,
     bytes: usize,
 }
@@ -96,7 +99,10 @@ impl Session {
 
     pub fn finish(&mut self) -> Result<(), JsValue> {
         let builder = self.builder.take().ok_or_else(no_builder)?;
-        self.model = Some(builder.finish().map_err(|error| Problem::load(&error))?);
+        self.model = Some(Arc::new(
+            builder.finish().map_err(|error| Problem::load(&error))?,
+        ));
+        self.structure = None;
         Ok(())
     }
 
@@ -121,11 +127,15 @@ impl Session {
         clippy::needless_pass_by_value,
         reason = "the wasm-bindgen ABI receives a JavaScript value"
     )]
-    pub fn structure(&self, request: Ts<StructureRequest>) -> Result<Ts<StructureReply>, JsValue> {
+    pub fn structure(
+        &mut self,
+        request: Ts<StructureRequest>,
+    ) -> Result<Ts<StructureReply>, JsValue> {
         let request = request.to_rust().map_err(|error| {
             Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
         })?;
-        structure_view::project(self.model()?, request)?
+        let snapshot = self.model.as_ref().ok_or_else(no_snapshot)?;
+        structure_view::project(snapshot, &mut self.structure, request)?
             .into_ts()
             .map_err(|error| {
                 Problem::new("binding", M::BindingFailed)
@@ -229,14 +239,16 @@ impl Session {
     }
 
     fn model(&self) -> Result<&SnapshotModel, Problem> {
-        self.model
-            .as_ref()
-            .ok_or_else(|| Problem::new("snapshot", M::SnapshotRequired))
+        self.model.as_deref().ok_or_else(no_snapshot)
     }
 }
 
 fn no_builder() -> Problem {
     Problem::new("snapshot", M::BeginSnapshot)
+}
+
+fn no_snapshot() -> Problem {
+    Problem::new("snapshot", M::SnapshotRequired)
 }
 
 fn table_limit(

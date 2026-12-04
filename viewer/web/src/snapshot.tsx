@@ -109,6 +109,9 @@ export function Snapshot({
   const [structure, setStructure] = useState(initial?.structure);
   const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
   const [hidden, setHidden] = useState<number | undefined>(0);
+  const [hiddenPending, setHiddenPending] = useState(false);
+  const [structureSiteCleared, setStructureSiteCleared] = useState(false);
+  const [bookmarkTooLong, setBookmarkTooLong] = useState(false);
   const [sitePending, setSitePending] = useState(false);
   const [siteProblem, setSiteProblem] = useState<Problem>();
   const [siteFilterNotice, setSiteFilterNotice] = useState(false);
@@ -187,7 +190,7 @@ export function Snapshot({
 
   useLayoutEffect(() => workspace.current?.focus(), []);
 
-  function navigationFor(nextStructure = structure): Navigation | undefined {
+  function navigationFor(): Navigation | undefined {
     if (
       section === "Overview" ||
       section === "Structure" ||
@@ -204,7 +207,7 @@ export function Snapshot({
         site: screen.site,
         hideTests,
         target,
-        structure: nextStructure,
+        structure,
       };
   }
 
@@ -372,9 +375,10 @@ export function Snapshot({
     let current = true;
     if (!hideTests) {
       setHidden(0);
+      setHiddenPending(false);
       return;
     }
-    setHidden(undefined);
+    setHiddenPending(true);
     void send({
       kind: "query",
       query: {
@@ -387,7 +391,12 @@ export function Snapshot({
       .then((reply) => {
         if (current && reply.kind === "result") setHidden(reply.view.excluded);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current) setHidden(undefined);
+      })
+      .finally(() => {
+        if (current) setHiddenPending(false);
+      });
     return () => {
       current = false;
     };
@@ -572,20 +581,55 @@ export function Snapshot({
   }
 
   function folder(path: string) {
-    setDirectory({ path, offset: 0, previous: [] });
-    setStructure({
-      scope: { kind: "directory", path },
+    const scope = {
+      scope: { kind: "directory" as const, path },
       groups: structure?.groups ?? [],
-    });
-    go({ kind: "files", directory: path });
+    };
+    const route = { kind: "files" as const, directory: path };
+    if (
+      !acceptBookmark({
+        structure: scope,
+        directory: path,
+        route,
+        offset: 0,
+        focus: undefined,
+        parent: {
+          route: screen.route,
+          offset: screen.offset,
+          focus: screen.focus,
+        },
+      })
+    )
+      return;
+    setDirectory({ path, offset: 0, previous: [] });
+    setStructure(scope);
+    setStructureSiteCleared(false);
+    go(route);
     setPane(target ? "Summary" : "Map");
   }
 
-  function changeStructure(next: StructureBookmark) {
-    const address = navigationFor(next);
-    if (!address || JSON.stringify(address).length >= navigationLimit)
+  function acceptBookmark(changes: Partial<Navigation>) {
+    const current = navigationFor();
+    const accepted =
+      !!current &&
+      JSON.stringify({ ...current, ...changes }).length < navigationLimit;
+    setBookmarkTooLong(!accepted);
+    return accepted;
+  }
+
+  function changeStructure(next: StructureBookmark, replace = false) {
+    const directory =
+      next.scope.kind === "directory" ? next.scope.path : undefined;
+    if (
+      !acceptBookmark({
+        structure: next,
+        ...(directory !== undefined && { directory }),
+      })
+    )
       return false;
+    replaceNavigation.current = replace;
     setStructure(next);
+    if (!replace) setStructureSiteCleared(false);
     if (
       JSON.stringify(next.scope) !== JSON.stringify(structure?.scope) &&
       next.scope.kind === "directory"
@@ -599,31 +643,44 @@ export function Snapshot({
     location: Location | { file: string },
     intent: "site" | "neighbor" | "open" = "open",
   ) {
-    replaceNavigation.current = intent === "site";
-    setStructure(
-      (current) =>
-        current ?? {
-          scope: { kind: "directory", path: directory.path },
-          groups: [],
-        },
-    );
-    navigate(
-      {
-        route:
-          intent === "neighbor" && screen.route.kind === "entity"
-            ? screen.route
-            : { kind: "file", path: location.file },
-        offset: 0,
-        previous: [],
-        focus: "line" in location ? location : undefined,
-        parent: {
-          route: screen.route,
-          offset: screen.offset,
-          focus: screen.focus,
-        },
+    const current = structure ?? {
+      scope: { kind: "directory" as const, path: directory.path },
+      groups: [],
+    };
+    const next: Screen = {
+      route:
+        intent === "neighbor" && screen.route.kind === "entity"
+          ? screen.route
+          : { kind: "file", path: location.file },
+      offset: 0,
+      previous: [],
+      focus: "line" in location ? location : undefined,
+      parent: {
+        route: screen.route,
+        offset: screen.offset,
+        focus: screen.focus,
       },
-      intent === "site",
-    );
+    };
+    if (
+      !acceptBookmark({
+        section: "Structure",
+        directory: location.file.slice(
+          0,
+          Math.max(0, location.file.lastIndexOf("/")),
+        ),
+        structure: current,
+        route: next.route,
+        offset: next.offset,
+        focus: next.focus,
+        parent: next.parent,
+        owner: undefined,
+        site: undefined,
+      })
+    )
+      return;
+    replaceNavigation.current = intent === "site";
+    setStructure(current);
+    navigate(next, intent === "site");
   }
 
   function showRow(row: Row) {
@@ -806,6 +863,10 @@ export function Snapshot({
               checked={!hideTests}
               onChange={(event) => {
                 resetSite();
+                if (structure?.edge && structure.site !== undefined) {
+                  setStructure({ ...structure, site: undefined });
+                  setStructureSiteCleared(true);
+                }
                 setHideTests(!event.currentTarget.checked);
                 setDirectory({ ...directory, offset: 0, previous: [] });
                 if (screen.site) {
@@ -821,7 +882,7 @@ export function Snapshot({
             />{" "}
             {messages.includeTests}
           </label>
-          <span class="hidden-count" role="status">
+          <span class="hidden-count" role="status" aria-busy={hiddenPending}>
             {hidden === undefined
               ? messages.hiddenCountUnavailable
               : messages.filesHidden(hidden)}
@@ -866,6 +927,11 @@ export function Snapshot({
         ref={workspace}
         tabIndex={-1}
       >
+        {bookmarkTooLong && (
+          <p class="bookmark-warning" role="status">
+            {messages.structure.longBookmark}
+          </p>
+        )}
         {section === "Overview" && (
           <div
             class={drawer ? "dashboard-layout has-drawer" : "dashboard-layout"}
@@ -968,12 +1034,22 @@ export function Snapshot({
                     <button
                       class="quiet"
                       onClick={() => {
+                        const next = {
+                          scope: { kind: "directory" as const, path: "" },
+                          groups: structure?.groups ?? [],
+                        };
+                        if (
+                          !acceptBookmark({
+                            structure: next,
+                            directory: "",
+                            target: undefined,
+                          })
+                        )
+                          return;
+                        setStructure(next);
+                        setStructureSiteCleared(false);
                         setTarget(undefined);
                         setDirectory(projectRoot);
-                        setStructure({
-                          scope: { kind: "directory", path: "" },
-                          groups: structure?.groups ?? [],
-                        });
                         setPane("Map");
                       }}
                     >
@@ -1050,6 +1126,7 @@ export function Snapshot({
                     }
                     onBookmark={changeStructure}
                     hideTests={hideTests}
+                    siteCleared={structureSiteCleared}
                     sourceSelected={!!openFile}
                     definition={
                       screen.route.kind === "entity"

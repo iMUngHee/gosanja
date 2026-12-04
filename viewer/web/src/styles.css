@@ -853,6 +853,9 @@ mark.point {
   overflow: hidden;
   padding: 12px;
 }
+.app-workspace:focus {
+  outline: none;
+}
 .dashboard-layout,
 .structure-layout,
 .confidence-layout {
@@ -1040,7 +1043,9 @@ mark.point {
 }
 
 .structure-map-column > .structure-inspector {
+  --map-height: clamp(180px, calc(100dvh - 550px), 62dvh);
   overflow: visible;
+  position: relative;
 }
 
 .structure-inspector h1 {
@@ -1052,6 +1057,66 @@ mark.point {
   background: var(--paper);
   display: grid;
   gap: 8px;
+}
+
+.structure-data {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.structure-data[aria-busy="true"],
+.structure-site-list[aria-busy="true"],
+.hidden-count[aria-busy="true"] {
+  opacity: 0.58;
+}
+
+.structure-progress,
+.structure-offscreen {
+  color: var(--muted);
+  font-size: 0.81rem;
+  margin: 0;
+}
+
+.structure-inspector:has(.structure-data) > .structure-progress {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  z-index: 2;
+  max-width: 60%;
+  background: var(--paper);
+}
+
+.structure-connected .tree-panel {
+  padding: 14px;
+}
+
+.structure-connected .tree-panel .input-action {
+  flex-direction: column;
+  align-items: start;
+}
+
+.structure-connected .tree-panel input::placeholder {
+  font-size: 0.81rem;
+}
+
+.structure-group-path {
+  display: block;
+  color: var(--muted);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.bookmark-warning {
+  position: fixed;
+  z-index: 4;
+  inset-inline-end: 12px;
+  inset-block-end: 12px;
+  max-width: min(30rem, 85vw);
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 .structure-breadcrumbs,
@@ -1073,9 +1138,9 @@ mark.point {
 }
 
 .structure-boundary {
-  flex: 0 1 19%;
+  flex: 0 1 clamp(65px, 19%, 105px);
   min-width: 0;
-  max-height: clamp(230px, 39vh, 410px);
+  max-height: var(--map-height);
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -1101,7 +1166,7 @@ mark.point {
 .structure-canvas {
   display: block;
   width: 100%;
-  height: clamp(230px, 39vh, 410px);
+  height: var(--map-height);
   background: var(--canvas);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -1157,6 +1222,15 @@ mark.point {
   font-variant-numeric: tabular-nums;
 }
 
+.structure-site-controls {
+  align-items: center;
+  font-size: 0.81rem;
+}
+
+.structure-site-controls .quiet {
+  padding-inline: 6px;
+}
+
 .structure-properties,
 .structure-evidence,
 .structure-index {
@@ -1191,7 +1265,7 @@ mark.point {
   }
 
   .structure-map-column {
-    scroll-padding-top: min(55vh, 540px);
+    scroll-padding-top: min(66dvh, calc(100dvh - 295px));
   }
 }
 
@@ -1204,9 +1278,9 @@ mark.point {
   }
 
   .structure-layout.structure-connected:has(.map-wide) {
-    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1.35fr) minmax(
-        0,
-        0.89fr
+    grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1.62fr) minmax(
+        250px,
+        0.62fr
       );
   }
 }
@@ -1261,6 +1335,9 @@ mark.point {
   .structure-canvas-host {
     order: -1;
     flex-basis: 100%;
+  }
+  .structure-map-tools .structure-widen {
+    display: none;
   }
   .pane-switch {
     display: grid;
@@ -1369,6 +1446,15 @@ mark.point {
 }
 
 @media (max-width: 480px) {
+  .application:has(.structure-connected) {
+    grid-template-columns: minmax(62px, 18vw) minmax(0, 1fr);
+  }
+  .application:has(.structure-connected) .app-rail .nav-link {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    text-align: center;
+  }
   .masthead {
     padding-inline: 12px;
     gap: 8px;

@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use gosanja_schema::position::Site;
 use gosanja_viewer_model::structure::{
     DefinitionLocation, DefinitionNeighbor, Endpoint, GroupingAnchor, GroupingSuggestion,
-    ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind, Scope, ScopeDependency,
-    SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions, StructureQuery,
-    TestView, Totals, View,
+    ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind, OwnedStructure, Scope,
+    ScopeDependency, SelectionCount, SiteBasis, StructureError, StructureModel, StructureOptions,
+    StructureQuery, TestView, Totals, View,
 };
 use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
@@ -441,50 +442,83 @@ fn direction(incoming: bool) -> Direction {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct StructureCache {
+    groups: Vec<String>,
+    graph: OwnedStructure,
+    missing_groups: Vec<String>,
+}
+
 pub(crate) fn project(
-    snapshot: &SnapshotModel,
+    snapshot: &Arc<SnapshotModel>,
+    cache: &mut Option<StructureCache>,
     request: StructureRequest,
 ) -> Result<StructureReply, Problem> {
-    project_structure(snapshot, request).map_err(|error| {
+    project_structure(snapshot, cache, request).map_err(|error| {
         Problem::new("structure", DisplayMessage::InvalidRequest).with_diagnostic(error.to_string())
     })
 }
 
 fn project_structure(
-    snapshot: &SnapshotModel,
+    snapshot: &Arc<SnapshotModel>,
+    cache: &mut Option<StructureCache>,
+    mut request: StructureRequest,
+) -> Result<StructureReply, StructureError> {
+    if let StructureAction::Suggestions { offset } = request.action {
+        let result = snapshot.grouping_suggestions(page(offset))?;
+        return Ok(StructureReply::Suggestions {
+            items: result.items.into_iter().map(Into::into).collect(),
+            withheld: result.withheld_for_overlap,
+            next: result.next_offset,
+        });
+    }
+    request.groups.sort_unstable();
+    request.groups.dedup();
+    if cache
+        .as_ref()
+        .is_none_or(|cached| cached.groups != request.groups)
+    {
+        let (modules, missing_groups) = group_rules(snapshot, &request.groups)?;
+        *cache = None;
+        let graph = OwnedStructure::new(
+            Arc::clone(snapshot),
+            &StructureOptions {
+                sites: SiteBasis::All,
+                modules,
+                ..StructureOptions::default()
+            },
+        )?;
+        *cache = Some(StructureCache {
+            groups: std::mem::take(&mut request.groups),
+            graph,
+            missing_groups,
+        });
+    }
+    let cached = cache
+        .as_ref()
+        .expect("projection is initialized for these groups");
+    project_scope(&cached.graph.model(), &cached.missing_groups, request)
+}
+
+fn project_scope(
+    graph: &StructureModel<'_>,
+    missing_groups: &[String],
     request: StructureRequest,
 ) -> Result<StructureReply, StructureError> {
-    let scoped_action = match request.action {
-        StructureAction::Suggestions { offset } => {
-            let result = snapshot.grouping_suggestions(page(offset))?;
-            return Ok(StructureReply::Suggestions {
-                items: result.items.into_iter().map(Into::into).collect(),
-                withheld: result.withheld_for_overlap,
-                next: result.next_offset,
-            });
-        }
-        action => action,
-    };
-    let (modules, missing_groups) = group_rules(snapshot, &request.groups)?;
-    let graph = snapshot.structure(&StructureOptions {
-        sites: SiteBasis::All,
-        modules,
-        ..StructureOptions::default()
-    })?;
     let tests = if request.hide_tests {
         TestView::HideTests
     } else {
         TestView::Include
     };
-    let scope = || resolve_scope(&graph, &request.scope, request.hint);
+    let scope = || resolve_scope(graph, &request.scope, request.hint);
     let query = |scope| StructureQuery { scope, tests };
-    match scoped_action {
+    match request.action {
         StructureAction::View => {
             let scope = scope();
             let unavailable = scope.is_err();
             let view = graph.view(query(scope.unwrap_or(Scope::Root)))?;
             Ok(StructureReply::View {
-                view: Box::new(map_view(&graph, &view, missing_groups, unavailable)),
+                view: Box::new(map_view(graph, &view, missing_groups.to_vec(), unavailable)),
             })
         }
         StructureAction::Sites {
@@ -560,7 +594,7 @@ mod tests {
 
     use super::*;
 
-    fn fixture(name: &str) -> SnapshotModel {
+    fn fixture(name: &str) -> Arc<SnapshotModel> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(name)
@@ -571,12 +605,13 @@ mod tests {
         for table in Table::ALL {
             builder.read_table(table, &read(table.file_name())).unwrap();
         }
-        builder.finish().unwrap()
+        Arc::new(builder.finish().unwrap())
     }
 
     #[test]
     fn edge_sites_use_all_positions_and_reject_a_stale_direction() {
         let model = fixture("rust-basic");
+        let mut cache = None;
         let request = |action| StructureRequest {
             scope: StructureScope::Directory { path: "src".into() },
             hint: Some(0),
@@ -585,7 +620,7 @@ mod tests {
             action,
         };
         let StructureReply::View { view } =
-            project_structure(&model, request(StructureAction::View)).unwrap()
+            project_structure(&model, &mut cache, request(StructureAction::View)).unwrap()
         else {
             panic!("expected a structure view");
         };
@@ -601,7 +636,7 @@ mod tests {
             offset: 0,
         };
         let StructureReply::Sites { items, .. } =
-            project_structure(&model, request(sites(edge.from, edge.to))).unwrap()
+            project_structure(&model, &mut cache, request(sites(edge.from, edge.to))).unwrap()
         else {
             panic!("expected reference sites");
         };
@@ -611,7 +646,7 @@ mod tests {
         assert_eq!(items[0].location.column, Some(8));
         assert_eq!(items[0].target.as_ref().unwrap().file, "src/views.rs");
         assert!(matches!(
-            project_structure(&model, request(sites(edge.to, edge.from))),
+            project_structure(&model, &mut cache, request(sites(edge.to, edge.from))),
             Err(StructureError::UnknownEdge)
         ));
     }
@@ -621,6 +656,7 @@ mod tests {
         let model = fixture("go-flow");
         let StructureReply::View { view } = project_structure(
             &model,
+            &mut None,
             StructureRequest {
                 scope: StructureScope::Directory {
                     path: "meter".into(),
@@ -653,6 +689,7 @@ mod tests {
     #[test]
     fn saved_group_opens_only_for_its_recorded_members() {
         let model = fixture("rust-targets");
+        let mut cache = None;
         let request = |groups| StructureRequest {
             scope: StructureScope::Group {
                 owner: "src/a.rs".into(),
@@ -663,7 +700,7 @@ mod tests {
             action: StructureAction::View,
         };
         let StructureReply::View { view } =
-            project_structure(&model, request(vec!["src/a.rs".into()])).unwrap()
+            project_structure(&model, &mut cache, request(vec!["src/a.rs".into()])).unwrap()
         else {
             panic!("expected a grouped view");
         };
@@ -676,7 +713,8 @@ mod tests {
             .collect();
         assert_eq!(files, BTreeSet::from(["src/a.rs", "src/a/child.rs"]));
 
-        let StructureReply::View { view } = project_structure(&model, request(vec![])).unwrap()
+        let StructureReply::View { view } =
+            project_structure(&model, &mut cache, request(vec![])).unwrap()
         else {
             panic!("expected the root fallback");
         };

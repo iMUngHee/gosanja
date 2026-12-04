@@ -1,10 +1,11 @@
 use std::fmt::Write;
+use std::sync::Arc;
 
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Layer, LayerState, RefRole};
 use gosanja_viewer_model::structure::{
-    Endpoint, ModuleRule, NodeId, NodeKind, Scope, SelectionCount, SiteBasis, StructureError,
-    StructureModel, StructureOptions, StructureQuery, TestPath, TestView, View,
+    Endpoint, ModuleRule, NodeId, NodeKind, OwnedStructure, Scope, SelectionCount, SiteBasis,
+    StructureError, StructureModel, StructureOptions, StructureQuery, TestPath, TestView, View,
 };
 use gosanja_viewer_model::{
     CoverageIssue, CoverageStatus, Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel,
@@ -14,6 +15,30 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const MAIN: &[u8] = b"zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+
+#[test]
+fn owned_projection_preserves_both_test_views_and_reference_rows() {
+    let snapshot = Arc::new(fixture(false, "present"));
+    let options = StructureOptions {
+        sites: SiteBasis::All,
+        ..StructureOptions::default()
+    };
+    let owned = OwnedStructure::new(Arc::clone(&snapshot), &options).unwrap();
+    let graph = owned.model();
+    let native = snapshot.structure(&options).unwrap();
+    for tests in [TestView::Include, TestView::HideTests] {
+        let query = StructureQuery {
+            scope: Scope::Root,
+            tests,
+        };
+        let expected = native.view(query).unwrap();
+        let cached = graph.view(query).unwrap();
+        assert_eq!(expected.totals, cached.totals);
+        assert_eq!(expected.coverage, cached.coverage);
+        assert_eq!(expected.nodes(), cached.nodes());
+        assert_eq!(expected.edges(), cached.edges());
+    }
+}
 
 fn file(path: &str) -> Value {
     let mut digest = String::new();

@@ -157,7 +157,9 @@ export function Details({
           )}
           {view.total !== undefined && (
             <p class="result-count" aria-live="polite">
-              {messages.results(view.total)}
+              {screen.route.kind === "file"
+                ? messages.fileDefinitionCount(view.total)
+                : messages.results(view.total)}
               {view.excluded !== undefined &&
                 " · " + messages.excludedByFilters(view.excluded)}
             </p>

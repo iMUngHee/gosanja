@@ -38,6 +38,7 @@ const messages = {
   structure: {
     map: "Structure map",
     loading: "Reading structure…",
+    loadingSites: "Reading reference sites…",
     sceneFailed:
       "The map could not be drawn. The structure list is still available.",
     retry: "Retry",
@@ -46,6 +47,11 @@ const messages = {
     fit: "Fit map",
     reveal: "Reveal selection",
     widen: "Widen map",
+    offscreen: (count: number) =>
+      counted(count, "card extends", "cards extend") +
+      " outside the map view. Pan to see more.",
+    revealClipped:
+      "Both endpoints cannot fit at readable scale. Pan to see each endpoint.",
     root: "Project root",
     breadcrumb: "Map scope",
     open: "Open scope",
@@ -63,14 +69,19 @@ const messages = {
     missingScope: "That scope is unavailable. Showing the project root.",
     missingGroups: (count: number) =>
       counted(count, "saved group unavailable", "saved groups unavailable"),
-    longBookmark: "This group would make the bookmark too long.",
+    longBookmark: "This action would make the bookmark too long.",
     mapNeedsAll: "Clear the build target filter to open the structure map.",
     chooseSource: "Select a file or reference to inspect its source.",
     sites: "Reference sites",
     target: "Open target",
     earlier: "Previous reference site",
     later: "Next reference site",
+    siteShort: "Site",
+    pageShort: "Page",
     earlierPage: "Previous page",
+    nextPage: "Next page",
+    sitePage: (page: number, total: number) =>
+      "Page " + formatNumber(page) + " of " + formatNumber(total),
     more: "More",
     external: "External references",
     unassigned: "Unassigned references",
@@ -91,6 +102,7 @@ const messages = {
     noPosition: "No recorded location",
     noRows: "No recorded entries.",
     selectionCleared: "The current filter removed the selected reference.",
+    siteCleared: "The test filter changed. Select a reference site to open it.",
     coverageStatus: {
       recorded: "Recorded",
       partial: "Partial",
@@ -187,6 +199,8 @@ const messages = {
   entityBreadcrumb: "Entity breadcrumb",
   relatedViews: "Related views",
   definitionsInFile: "Definitions in file",
+  fileDefinitionCount: (count: number) =>
+    counted(count, "definition", "definitions"),
   fileSummary: "File summary",
   recordedResults: "Recorded results",
   evidenceSources: "Recorded by",

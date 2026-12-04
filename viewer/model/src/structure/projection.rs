@@ -12,23 +12,43 @@ use super::tree::Tree;
 use super::{DefinitionLocation, NodeId, ReferenceSite};
 
 #[derive(Debug)]
-pub(super) struct FileProjection<'a> {
-    pub edges: Vec<FileEdge<'a>>,
+pub(super) struct FileProjection {
+    pub edges: Vec<FileEdge>,
     pub limits: Vec<PlacementLimits>,
 }
 
 #[derive(Debug)]
-pub(super) struct FileEdge<'a> {
+pub(super) struct FileEdge {
     pub from: NodeId,
     pub to: NodeId,
     pub counts: Counts,
-    pub sites: Vec<ProjectedSite<'a>>,
+    pub sites: Vec<ProjectedSite>,
 }
 
 #[derive(Debug)]
-pub(super) struct ProjectedSite<'a> {
-    pub relation: &'a Relation,
-    pub evidence: ReferenceSite<'a>,
+pub(super) struct ProjectedSite {
+    pub row: usize,
+    pub index: usize,
+    pub test: bool,
+}
+
+impl ProjectedSite {
+    pub fn evidence<'a>(&self, snapshot: &'a SnapshotModel) -> (&'a Relation, ReferenceSite<'a>) {
+        let row = &snapshot.relations[self.row];
+        // The index was captured while iterating this relation's recorded sites.
+        let site = &row.sites.as_deref().unwrap_or_default()[self.index];
+        (
+            row,
+            ReferenceSite {
+                site,
+                target: snapshot.tables.entities[row.to as usize]
+                    .def
+                    .as_ref()
+                    .map(DefinitionLocation::from),
+                test: self.test,
+            },
+        )
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -37,10 +57,10 @@ pub(super) struct PlacementLimits {
     pub external: Counts,
 }
 
-impl<'a> FileProjection<'a> {
+impl FileProjection {
     pub fn new(
-        snapshot: &'a SnapshotModel,
-        tree: &Tree<'_>,
+        snapshot: &SnapshotModel,
+        tree: &Tree,
         evidence: &SnapshotEvidence<'_>,
         basis: SiteBasis,
     ) -> Self {
@@ -54,25 +74,25 @@ impl<'a> FileProjection<'a> {
         let unplaced = external + 1;
         let mut limits = vec![PlacementLimits::default(); tree.nodes.len()];
         let mut attributed_without_site = Counts::default();
-        let mut origins =
-            BTreeMap::<*const Site, (&Relation, Option<DefinitionLocation<'a>>)>::new();
-        let rows = snapshot.relations.iter().filter(|row| row.rel == Rel::Ref);
-        let references = rows.map(|row| {
+        let mut origins = BTreeMap::<*const Site, (usize, usize)>::new();
+        let rows = snapshot
+            .relations
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.rel == Rel::Ref);
+        let references = rows.map(|(id, row)| {
             let target = row.to as usize;
             let file = target_files.get(target).copied().flatten();
             let endpoint_is_test = evidence.relation_endpoints_are_test(row)
                 || file.is_some_and(|node| tree.nodes[node.0].files.production == 0);
             let sites = row.sites.as_deref().unwrap_or_default();
             if file.is_some() {
-                let location = snapshot.tables.entities[target]
-                    .def
-                    .as_ref()
-                    .map(DefinitionLocation::from);
                 // Projection returns the borrowed site. Its identity distinguishes two rows
                 // that record identical coordinates for different target definitions.
                 let entries = sites
                     .iter()
-                    .map(|site| (ptr::from_ref(site), (row, location)));
+                    .enumerate()
+                    .map(|(index, site)| (ptr::from_ref(site), (id, index)));
                 origins.extend(entries);
             }
             if let Some(node) = file.filter(|_| sites.is_empty()) {
@@ -114,14 +134,11 @@ impl<'a> FileProjection<'a> {
                     .into_iter()
                     .map(|site| {
                         // Each placed site came from the borrowed slice recorded in origins.
-                        let (relation, target) = origins[&ptr::from_ref(site.site)];
+                        let (row, index) = origins[&ptr::from_ref(site.site)];
                         ProjectedSite {
-                            relation,
-                            evidence: ReferenceSite {
-                                site: site.site,
-                                target,
-                                test: site.test,
-                            },
+                            row,
+                            index,
+                            test: site.test,
                         }
                     })
                     .collect();

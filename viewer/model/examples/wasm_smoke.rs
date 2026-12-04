@@ -2,9 +2,10 @@
 mod diff_fixture;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use gosanja_viewer_model::diff::{DiffFilter, ImpactKind, TestView};
-use gosanja_viewer_model::structure::{StructureOptions, StructureQuery};
+use gosanja_viewer_model::structure::{OwnedStructure, StructureOptions, StructureQuery};
 use gosanja_viewer_model::{Direction, Limits, PageRequest, SnapshotBuilder, SourceError, Table};
 
 const TABLES: [&[u8]; 7] = [
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
     let Ok(model) = builder.finish() else {
         return ExitCode::from(3);
     };
+    let model = Arc::new(model);
     if !model
         .search("Box", PageRequest::default())
         .is_ok_and(|page| page.items.first().is_some_and(|row| row.name == "Box"))
@@ -78,9 +80,10 @@ fn main() -> ExitCode {
     if impact.visibility.matching != 1 || impact.coverage.new.selected_gap_rows != 1 {
         return ExitCode::from(9);
     }
-    let Ok(graph) = model.structure(&StructureOptions::default()) else {
+    let Ok(owned) = OwnedStructure::new(Arc::clone(&model), &StructureOptions::default()) else {
         return ExitCode::from(10);
     };
+    let graph = owned.model();
     let Ok(root) = graph.view(StructureQuery::default()) else {
         return ExitCode::from(10);
     };
