@@ -692,7 +692,10 @@ impl Context<'_> {
             previous = Some(rank);
             let full = self.full_patch(rank, path)?;
             let edits: BTreeSet<_> = if clipped.hunks.is_empty() {
-                if rank != 0 || !self.interval.as_ref().expect("supported interval")[rank].merge {
+                if rank != 0
+                    || !self.interval.as_ref().expect("supported interval")[rank].merge
+                    || full.ambiguous_merge_range(first, last)
+                {
                     return Err(Reason::LineMappingAmbiguous);
                 }
                 merge_edits(&full, first, last)?

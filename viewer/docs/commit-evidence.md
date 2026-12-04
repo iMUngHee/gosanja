@@ -92,9 +92,10 @@ makes it ambiguous. The producer checks the Old-to-New patch and projects the
 definition range through the intervening first-parent patches, including when
 the Git trace reports no edits. For a New definition, the forward alignments
 must agree on the removal-bearing hunks that contribute edit counts or supply
-its parent range. A pure insertion can still contribute when its boundaries
-differ, provided the alignments agree that the traced lines are additions and
-those lines are stable under the checked hunk shifts.
+its parent range. When Git supplies a clipped hunk in the range trace, a
+pure insertion can still contribute when its boundaries differ, provided
+the alignments agree that the traced lines are additions and those lines
+are stable under the checked hunk shifts.
 An affected definition entry reports
 `line_mapping_ambiguous`. The line-level guarantees cover these three configurations.
 Other Git alignments, including Patience, can place lines differently.
@@ -269,7 +270,8 @@ both states.
 New-side evidence follows Git's first-parent range trace. The trace selects
 ranges and the full first-parent patch supplies the edits. The producer can
 recover a hunkless range trace only for a merge at the New endpoint, when a
-unique in-range hunk in that merge's first-parent patch qualifies. An earlier
+unique in-range hunk in that merge's first-parent patch has the same
+coordinates across the checked forward alignments. An earlier
 merge without a trace hunk makes the entry ambiguous. Old-side evidence uses
 reverse blame to find a possible successor. The last survival commit must be
 the successor's first parent, and its patch must delete the exact old line.

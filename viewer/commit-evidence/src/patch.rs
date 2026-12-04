@@ -55,6 +55,7 @@ struct Ambiguity {
     lines: [Vec<Range<u32>>; 2],
     new_groups: Vec<Range<u32>>,
     new_gaps: Vec<u32>,
+    new_insertion_groups: Vec<Range<u32>>,
 }
 
 impl Patch {
@@ -131,8 +132,8 @@ impl Patch {
             *ranges = merged;
         }
         // New ranges count removals in touched hunks and trace their parent lines.
-        // Pure insertions contribute neither. New line correspondence still checks
-        // which additions each alignment places inside the range.
+        // Pure insertions contribute neither. Keep their boundary disagreements
+        // for merge traces that have no clipped hunk to establish the bounds.
         let primary = self
             .hunks
             .iter()
@@ -140,6 +141,7 @@ impl Patch {
             .collect::<BTreeSet<_>>();
         let mut groups = BTreeSet::new();
         let mut gaps = BTreeSet::new();
+        let mut insertions = BTreeSet::new();
         for alternate in alternates
             .iter()
             .filter(|alternate| !alternate.reverse_alignment)
@@ -147,23 +149,26 @@ impl Patch {
             let secondary = alternate.hunks.iter().map(Hunk::coordinates).collect();
             for &(old_start, old_end, start, end) in primary.symmetric_difference(&secondary) {
                 if old_start == old_end {
-                    continue;
-                }
-                if start == end {
+                    insertions.insert((start, end));
+                } else if start == end {
                     gaps.insert(start);
                 } else {
                     groups.insert((start, end));
                 }
             }
         }
-        let mut new_groups = Vec::new();
-        for (start, end) in groups {
-            append_range(&mut new_groups, start..end);
-        }
+        let [new_groups, new_insertion_groups] = [groups, insertions].map(|groups| {
+            let mut ranges = Vec::new();
+            for (start, end) in groups {
+                append_range(&mut ranges, start..end);
+            }
+            ranges
+        });
         self.ambiguity.get_or_init(|| Ambiguity {
             lines: ranges,
             new_groups,
             new_gaps: gaps.into_iter().collect(),
+            new_insertion_groups,
         });
         Ok(())
     }
@@ -173,7 +178,7 @@ impl Patch {
             ambiguity
                 .lines
                 .iter()
-                .chain(std::iter::once(&ambiguity.new_groups))
+                .chain([&ambiguity.new_groups, &ambiguity.new_insertion_groups])
                 .map(|side| side.capacity() * size_of::<Range<u32>>())
                 .sum::<usize>()
                 + ambiguity.new_gaps.capacity() * size_of::<u32>()
@@ -238,6 +243,13 @@ impl Patch {
                 .new_gaps
                 .get(next)
                 .is_some_and(|gap| *gap < range.end)
+    }
+
+    pub fn ambiguous_merge_range(&self, first: u32, last: u32) -> bool {
+        let range = first - 1..last;
+        let ambiguity = self.ambiguity.get().expect("qualified full patch");
+        self.ambiguous_definition_range(Sign::Added, &range)
+            || intersects(&ambiguity.new_insertion_groups, &range)
     }
 
     pub fn project_ranges(
@@ -666,26 +678,25 @@ mod tests {
     #[test]
     fn shared_inserted_line_is_certain_when_only_insertion_boundaries_differ() {
         let raw = b"diff --git a/file b/file\n--- a/file\n+++ b/file\n";
-        let primary = parse(
-            &[raw.as_slice(), b"@@ -2,0 +3,2 @@\n+kept\n+edge\n"].concat(),
-            "file",
-        )
-        .unwrap();
+        let insertion = [raw.as_slice(), b"@@ -2,0 +3,2 @@\n+kept\n+edge\n"].concat();
+        let primary = parse(&insertion, "file").unwrap();
         let alternate = parse(
             &[raw.as_slice(), b"@@ -1,0 +2,2 @@\n+edge\n+kept\n"].concat(),
             "file",
         )
         .unwrap();
-        primary
-            .qualify(
-                &[alternate],
-                b"before\nedge\nafter\n",
-                b"before\nedge\nkept\nedge\nafter\n",
-            )
-            .unwrap();
+        let before = b"before\nedge\nafter\n";
+        let after = b"before\nedge\nkept\nedge\nafter\n";
+        primary.qualify(&[alternate], before, after).unwrap();
         assert!(!primary.ambiguous_definition_range(Sign::Added, &(2..3)));
         assert!(primary.ambiguous_definition_range(Sign::Added, &(1..2)));
         assert!(primary.ambiguous_definition_range(Sign::Added, &(3..4)));
+
+        let without_alternate = parse(&insertion, "file").unwrap();
+        without_alternate.qualify(&[], before, after).unwrap();
+        // The hunk can slide over the repeated edge without an alternate.
+        // The extra storage for the disagreeing hunk bounds counts toward the cache limit.
+        assert!(primary.ambiguity_bytes() > without_alternate.ambiguity_bytes());
     }
 
     #[test]

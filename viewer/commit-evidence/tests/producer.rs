@@ -510,6 +510,35 @@ fn indented_myers_can_disagree_on_the_corresponding_line() {
 }
 
 #[test]
+fn a_new_definition_keeps_certain_edits_in_a_shifted_insertion() {
+    let f = Fixture::new();
+    let before = "use sample::*;\n\n#[test]\nfn existing() {}\n";
+    let inserted = "use sample::*;\n\n#[test]\nfn inserted() {\n    stable();\n}\n\n#[test]\nfn existing() {}\n";
+    let after = inserted.replace("stable()", "revised()");
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Start with one test");
+    fs::write(f.repo.join(PATH), inserted).unwrap();
+    let addition = commit(&f.repo, "Insert a test with the same attribute");
+    fs::write(f.repo.join(PATH), &after).unwrap();
+    let revision = commit(&f.repo, "Revise the added test");
+    reference_comparison(&f, [before, &after], [[3, 3], [3, 5]], [&[], &[]], &[]);
+
+    // The alignments can move the test attribute between the insertion and
+    // existing code. The lines from the function name through its brace agree.
+    let (_, attachment) = f.run_between(&old, &revision);
+    let row = entry(&attachment, "new", "route");
+    assert_eq!(row["status"], "attributed", "{row}");
+    let commits = row["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 2, "{row}");
+    assert_eq!(commits[0]["oid"], addition);
+    assert_eq!(commits[0]["added"], 3);
+    assert_eq!(commits[0]["removed"], 0);
+    assert_eq!(commits[1]["oid"], revision);
+    assert_eq!(commits[1]["added"], 1);
+    assert_eq!(commits[1]["removed"], 1);
+}
+
+#[test]
 fn a_new_definition_needs_stable_edit_group_counts() {
     let f = Fixture::new();
     let before = "}\n        zz();\n#[test]\n        z\n";
@@ -1578,6 +1607,61 @@ fn merge_uses_the_verified_first_parent() {
     let case = entry(&after, "new", "route");
     assert_eq!(case["reason"], "line_mapping_ambiguous", "{case}");
     assert_eq!(case["commits"], json!([]));
+}
+
+#[test]
+fn hunkless_endpoint_merge_requires_agreement_on_hunk_bounds() {
+    let prefix = "fn example() {\n// boundary\n    repeat();\n}\n";
+    let suffix = "// boundary\n    repeat();\n}\n\n    finish();\n}\n";
+    let before =
+        format!("{prefix}\n    repeat();\n    repeat();\n    repeat();\n    repeat();\n{suffix}");
+    let next = before.replacen("\n\n    repeat();", "\n\n\n    repeat();", 1);
+    let middle =
+        format!("{prefix}    other();\n\n\n    repeat();\n    repeat();\n    repeat();\n{suffix}");
+    let after = format!(
+        "{prefix}    other();\n    keep();\n\n    keep();\n\n\n    marker();\n    repeat();\n    repeat();\n{suffix}"
+    );
+
+    for crlf in [false, true] {
+        let f = Fixture::new();
+        let encode = |text: &str| {
+            if crlf {
+                text.trim_end_matches('\n').replace('\n', "\r\n")
+            } else {
+                text.to_owned()
+            }
+        };
+        let make_commit = |text: &str, subject: &str, parents: &[&str]| {
+            fs::write(f.repo.join(PATH), encode(text)).unwrap();
+            git(&f.repo, &["add", "--", PATH]);
+            let tree = git(&f.repo, &["write-tree"]);
+            let mut args = vec!["commit-tree", &tree, "-m", subject];
+            for parent in parents {
+                args.extend(["-p", parent]);
+            }
+            git(&f.repo, &args)
+        };
+        let old = make_commit(&before, "Start with repeated calls", &[&f.new]);
+        let first = make_commit(&next, "Add a blank line", &[&old]);
+        let branch = make_commit(&format!("{before}// Side change\n"), "Side change", &[&old]);
+        let merge = make_commit(&middle, "Merge with another call", &[&first, &branch]);
+        let branch = make_commit(&format!("{next}// Side change\n"), "Side change", &[&first]);
+        let new = make_commit(&after, "Merge the repeated insertion", &[&merge, &branch]);
+        reference_comparison(
+            &f,
+            [&encode(&before), &encode(&after)],
+            [[2, 2], [7, 7]],
+            [&[], &[]],
+            &[],
+        );
+
+        // The range log supplies no hunk. Myers puts only line 8 in its hunk,
+        // while Histogram groups it with the two preceding lines.
+        let (_, attachment) = f.run_between(&old, &new);
+        let row = entry(&attachment, "new", "route");
+        assert_eq!(row["reason"], "line_mapping_ambiguous", "{row}");
+        assert_eq!(row["commits"], json!([]));
+    }
 }
 
 #[test]
