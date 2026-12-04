@@ -64,6 +64,12 @@ fn layered_paths_keep_direction_ports_and_geometry_when_inputs_are_reversed() {
         assert!(scene.cards().iter().all(|card| nodes.contains(&card.node)));
         for route in scene.connections() {
             assert!(edges.contains(&route.edge));
+            let [.., approach, arrival] = route.points.as_slice() else {
+                panic!("expected the arrival stem");
+            };
+            assert!((route.label_at[cross] - arrival[cross]).abs() < f64::EPSILON);
+            assert!(route.label_at[flow] > approach[flow].min(arrival[flow]));
+            assert!(route.label_at[flow] < approach[flow].max(arrival[flow]));
             for (id, point) in [
                 (route.edge.source, route.points[0]),
                 (route.edge.target, *route.points.last().unwrap()),
@@ -102,6 +108,31 @@ fn layered_paths_keep_direction_ports_and_geometry_when_inputs_are_reversed() {
         assert!(feedback.points[0][flow] > feedback.points.last().unwrap()[flow]);
         assert_eq!(looped.points.len(), 4);
         assert!(looped.points[0][cross] < looped.points[3][cross]);
+    }
+}
+
+#[test]
+fn rightward_routes_leave_their_own_card_in_a_column_with_mixed_widths() {
+    let scene = Scene::layout_layered_in(
+        vec![node(1, 0, 0), node(2, 0, 1), node(3, 1, 0)],
+        vec![edge(1, 1, 3), edge(2, 2, 3)],
+        &BTreeMap::from([(1, 152.0), (2, 231.0)]),
+        LayerDirection::Right,
+    )
+    .unwrap();
+    let [short, wide, _] = scene.cards() else {
+        panic!("expected two departures and one arrival");
+    };
+    assert!((short.origin[0] - wide.origin[0]).abs() < f64::EPSILON);
+    assert!(short.size[0] < wide.size[0]);
+    for (card, route) in [short, wide].into_iter().zip(scene.connections()) {
+        assert_eq!(card.node.id, route.edge.source);
+        let right = card.origin[0] + card.size[0];
+        let [first, second, ..] = route.points.as_slice() else {
+            panic!("expected the departure stem");
+        };
+        assert!((first[0] - right).abs() < f64::EPSILON);
+        assert!(second[0] > right);
     }
 }
 

@@ -302,6 +302,52 @@ test("the direction control changes the fitted axis and remains reachable in Kor
   expect(new URL(page.url()).searchParams.has("map-direction")).toBe(false);
 });
 
+test("a new scope reveals its selected card after a pending direction change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await routeScope(
+    page,
+    "pending-direction",
+    Array.from(
+      { length: 20 },
+      (_, index) => "workspace/step" + index + "/entry.rs",
+    ),
+    Array.from({ length: 19 }, (_, index) => [index, index + 1]),
+  );
+  let release!: () => void;
+  const layoutReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/gosanja_map_bg[^/]*\.wasm$/, async (route) => {
+    await layoutReady;
+    await route.continue();
+  });
+  try {
+    await openMap(page, "/snap/pending-direction/");
+    const picker = page.getByRole("combobox", { name: "Map direction" });
+    await picker.selectOption("right");
+    await expect(
+      page.getByText("Dependencies flow from left to right"),
+    ).toBeVisible();
+    await drill(page, "workspace");
+    const select = page.getByRole("combobox", { name: "Select card" });
+    await select.selectOption({ label: "step19" });
+    await expect(select.locator("option:checked")).toHaveText("step19");
+  } finally {
+    release();
+  }
+
+  await expect(page.locator(".structure-canvas")).toHaveAttribute(
+    "data-initial-fit",
+    "complete",
+  );
+  const scroll = page.getByRole("slider", { name: "Scroll map horizontally" });
+  await expect
+    .poll(async () => Number(await scroll.inputValue()))
+    .toBeGreaterThan(0);
+});
+
 test("visible cards keep their Korean file counts at 740 and 390 pixels", async ({
   page,
 }) => {

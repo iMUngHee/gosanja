@@ -351,7 +351,6 @@ export function StructureMap({
     let alive = true;
     const switched = sceneDirection.current !== mapDirection;
     if (switched) {
-      sceneDirection.current = mapDirection;
       pointer.current = undefined;
       setHoveredCard(undefined);
       setHoveredEdge(undefined);
@@ -467,6 +466,7 @@ export function StructureMap({
           map.free();
           throw error;
         }
+        sceneDirection.current = mapDirection;
         setPending(false);
         fit();
         if (selected.current?.kind === "edge") reveal(false);
