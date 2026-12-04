@@ -142,7 +142,7 @@ fn reference_fixture(reversed: bool) -> SnapshotModel {
         "target",
         json!([["app/main.rs", 2, 0, 2, 1], ["app/main.rs", 4, 0, 4, 1]]),
     );
-    access["roles"] = json!(["read", "write"]);
+    access["roles"] = json!(["read", "read", "write"]);
     let mut import = relation("reader", "target", json!([["app/main.rs", 2, 0, 2, 1]]));
     import["roles"] = json!(["import"]);
     import["src"] = json!("adapter:fixture/base");
@@ -150,11 +150,13 @@ fn reference_fixture(reversed: bool) -> SnapshotModel {
     test["roles"] = json!(["read"]);
     test["src"] = json!("adapter:fixture/base");
     let unclassified = relation("reader", "target", json!([["app/main.rs", 5, 0, 5, 1]]));
+    let mut empty_roles = relation("reader", "target", json!([["app/main.rs", 6, 0, 6, 1]]));
+    empty_roles["roles"] = json!([]);
     build_snapshot(
         files,
         entities,
         vec![],
-        vec![access, import, test, unclassified],
+        vec![access, import, test, unclassified, empty_roles],
         "present",
         reversed,
     )
@@ -228,7 +230,7 @@ fn projected_reference_pages_preserve_rows_at_the_same_coordinates() {
         assert_eq!(import.items[0].roles, Some(&[RefRole::Import][..]));
         assert_eq!(
             access.items[0].roles,
-            Some(&[RefRole::Read, RefRole::Write][..])
+            Some(&[RefRole::Read, RefRole::Read, RefRole::Write][..])
         );
         assert_eq!(import.items[0].provenance, "adapter:fixture/base");
         assert_eq!(access.items[0].provenance, "core:reference-in-body");
@@ -237,13 +239,14 @@ fn projected_reference_pages_preserve_rows_at_the_same_coordinates() {
                 edge.id,
                 PageRequest {
                     offset: 2,
-                    limit: 2,
+                    limit: 3,
                 },
             )
             .unwrap();
         assert_eq!(remaining.items[0].roles, None);
-        assert_eq!(remaining.items[1].from, "probe");
-        assert!(remaining.items[1].site.test);
+        assert_eq!(remaining.items[1].roles, Some(&[][..]));
+        assert_eq!(remaining.items[2].from, "probe");
+        assert!(remaining.items[2].site.test);
         assert_eq!(remaining.next_offset, None);
     }
 }
@@ -268,14 +271,14 @@ fn reference_counts_follow_site_basis_and_test_visibility() {
             let extra = usize::from(basis == SiteBasis::All);
             let hidden = usize::from(tests == TestView::HideTests);
             let count = |shown, hidden| SelectionCount { shown, hidden };
-            assert_eq!(edge.references, count(4 + extra - hidden, hidden));
+            assert_eq!(edge.references, count(5 + extra - hidden, hidden));
             assert_eq!(
                 edge.role_counts()
                     .iter()
                     .map(|entry| (entry.role, entry.references))
                     .collect::<Vec<_>>(),
                 [
-                    (None, count(1, 0)),
+                    (None, count(2, 0)),
                     (Some(RefRole::Import), count(1, 0)),
                     (Some(RefRole::Write), count(1 + extra, 0)),
                     (Some(RefRole::Read), count(2 + extra - hidden, hidden)),
@@ -286,7 +289,7 @@ fn reference_counts_follow_site_basis_and_test_visibility() {
             assert_eq!(provenance[0].provenance, "adapter:fixture/base");
             assert_eq!(provenance[0].references, count(2 - hidden, hidden));
             assert_eq!(provenance[1].provenance, "core:reference-in-body");
-            assert_eq!(provenance[1].references, count(2 + extra, 0));
+            assert_eq!(provenance[1].references, count(3 + extra, 0));
             assert_eq!(
                 provenance
                     .iter()
