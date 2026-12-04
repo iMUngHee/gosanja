@@ -34,6 +34,7 @@ const sides = ["old", "new"] as const;
 const evidenceOrder: Record<Evidence["kind"], number> = {
   definitionLine: 4,
   referenceLine: 4,
+  direction: 4,
   file: 3,
   fileContext: 3,
   ambiguous: 2,
@@ -642,7 +643,7 @@ export function DirectionSites({
                 {site.path}:{site.range[0] + 1}:{site.range[1] + 1}
               </code>
               <span>
-                {site.retained === undefined
+                {site.retained == null
                   ? labels.unconfirmedReference
                   : site.retained
                     ? labels.retained

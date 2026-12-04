@@ -21,8 +21,11 @@ import { problemFrom, type Problem } from "../input.ts";
 import { ProblemNotice } from "../notice.tsx";
 import { MapWorkspace } from "../map-workspace.tsx";
 import {
+  locateRow,
   readCompareAddress,
+  resolveCompareBookmark,
   writeCompareAddress,
+  type CompareBookmark,
   type CompareNavigation,
   type ComparePane,
 } from "./address.ts";
@@ -69,6 +72,8 @@ type SavedSelection = {
   source: SourceSelection;
   locations: CandidateLocations;
   competitor?: Competitor;
+  targets?: CompareBookmark["targets"];
+  reference?: CompareReference;
 };
 function savedSelection(
   bundle: string,
@@ -117,6 +122,13 @@ export function CompareScreen({
   const { labels, number, locale } = useCompareText();
   const [initial] = useState(() => readCompareAddress());
   const [saved] = useState(() => savedSelection(bundle, history.state));
+  const bookmarkForBundle = (bookmark?: CompareBookmark) =>
+    bookmark && (!bookmark.bundle || bookmark.bundle === bundle)
+      ? bookmark
+      : undefined;
+  const [restoring, setRestoring] = useState(() =>
+    saved ? undefined : bookmarkForBundle(initial.bookmark),
+  );
   const [state, setState] = useState(initial.navigation);
   const historyPush = useRef(false);
   const select = (value: Partial<CompareNavigation>) => {
@@ -145,6 +157,8 @@ export function CompareScreen({
     saved?.locations ?? {},
   );
   const [competitor, setCompetitor] = useState(saved?.competitor);
+  const [targets, setTargets] = useState(saved?.targets);
+  const [reference, setReference] = useState(saved?.reference);
   const contextSides = useMemo(
     () =>
       (["old", "new"] as const).filter((side) => options[side]?.length === 0),
@@ -172,26 +186,27 @@ export function CompareScreen({
       setSelectedSource(saved?.source ?? {});
       setOptions(saved?.locations ?? {});
       setCompetitor(saved?.competitor);
+      setTargets(saved?.targets);
+      setReference(saved?.reference);
+      setRestoring(saved ? undefined : bookmarkForBundle(address.bookmark));
     }
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, [bundle]);
 
   useLayoutEffect(() => {
-    if (!visible) return;
-    const item =
-      selection?.kind === "edge"
-        ? ["edge", selection.edge.from, selection.edge.to]
-        : selection?.kind === "candidate"
-          ? ["candidate", selection.id]
-          : selection
-            ? ["entity", selection.old?.["key"], selection.new?.["key"]]
-            : undefined;
-    const sources = Object.entries(selectedSource)
-      .filter(([, source]) => source)
-      .map(([side, source]) => [side, source.path, source.range]);
+    if (!visible || restoring) return;
+    const item = selection && locateRow(selection);
+    const sources = (["old", "new"] as const).flatMap(
+      (side): [Side, string, ByteRange][] => {
+        const source = selectedSource[side];
+        return source ? [[side, source.path, source.range]] : [];
+      },
+    );
     const locator =
-      item || sources.length ? JSON.stringify({ item, sources }) : undefined;
+      item || sources.length || targets
+        ? { bundle, item, sources, targets, reference }
+        : undefined;
     writeCompareAddress(
       state,
       pane,
@@ -203,6 +218,8 @@ export function CompareScreen({
         source: selectedSource,
         locations: options,
         competitor,
+        targets,
+        reference,
       } satisfies SavedSelection,
       historyPush.current,
     );
@@ -216,6 +233,9 @@ export function CompareScreen({
     selectedSource,
     options,
     competitor,
+    targets,
+    reference,
+    restoring,
     visible,
   ]);
 
@@ -236,6 +256,49 @@ export function CompareScreen({
     }),
     [visibility, state.module, state.hideHeld, state.hideLines],
   );
+
+  useEffect(() => {
+    if (!restoring) return;
+    const request = new AbortController();
+    const bookmark = restoring;
+    void resolveCompareBookmark(
+      send,
+      state.group,
+      filter,
+      bookmark,
+      request.signal,
+    )
+      .then(async ({ row, reference }) => {
+        if (request.signal.aborted) return;
+        setSelection(row);
+        if (reference)
+          await openLocations(referenceTargets(reference), reference, bookmark);
+        else if (
+          !bookmark.reference &&
+          (bookmark.targets?.old || bookmark.targets?.new)
+        ) {
+          const { old, new: after } = bookmark.targets;
+          if (
+            row?.kind === "candidate" &&
+            old &&
+            after &&
+            (old !== row.old["key"] || after !== row.new["key"])
+          )
+            setCompetitor([old, after]);
+          await openLocations(bookmark.targets, undefined, bookmark);
+        } else if (row && row.kind !== "edge") {
+          showRowLocations(row, bookmark);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!request.signal.aborted)
+          setProblem(problemFrom(error, "requestFailed"));
+      })
+      .finally(() => {
+        if (!request.signal.aborted) setRestoring(undefined);
+      });
+    return () => request.abort();
+  }, [restoring, state.group, filter, send]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -273,6 +336,7 @@ export function CompareScreen({
 
   useEffect(() => {
     let current = true;
+    setTotals({});
     void Promise.all(
       impactGroups.map(
         async (group) =>
@@ -286,7 +350,9 @@ export function CompareScreen({
       (values) => {
         if (current) setTotals(Object.fromEntries(values));
       },
-      () => {},
+      (error: unknown) => {
+        if (current) setProblem(problemFrom(error, "requestFailed"));
+      },
     );
     return () => {
       current = false;
@@ -299,6 +365,9 @@ export function CompareScreen({
     setOptions({});
     setCompetitor(undefined);
     setSelectedSource({});
+    setTargets(undefined);
+    setReference(undefined);
+    setRestoring(undefined);
   }
 
   function movePane(next: ComparePane) {
@@ -319,22 +388,40 @@ export function CompareScreen({
       setPane("changes");
       return;
     }
-    const before = row.old?.anchors ?? [];
-    const after = row.new?.anchors ?? [];
-    setOptions({ old: before.map(location), new: after.map(location) });
-    setSelectedSource({
-      old: before.length === 1 ? focus(location(before[0]!)) : undefined,
-      new: after.length === 1 ? focus(location(after[0]!)) : undefined,
-    });
+    showRowLocations(row);
     setPane(wide && changesOpen ? "both" : "source");
+  }
+
+  function showRowLocations(
+    row: Exclude<CompareRow, { kind: "edge" }>,
+    bookmark?: CompareBookmark,
+  ) {
+    const options = {
+      old: row.old?.anchors.map(location) ?? [],
+      new: row.new?.anchors.map(location) ?? [],
+    };
+    setOptions(options);
+    setSelectedSource({
+      old: pickLocation(options.old, "old", bookmark),
+      new: pickLocation(options.new, "new", bookmark),
+    });
   }
 
   async function openLocations(
     ids: Partial<Record<Side, string>>,
     reference?: CompareReference,
+    bookmark?: CompareBookmark,
   ) {
-    historyPush.current = true;
+    if (!bookmark) {
+      historyPush.current = true;
+      setRestoring(undefined);
+      setPane(
+        wide && changesOpen && (selection || reference) ? "both" : "source",
+      );
+    }
     const request = ++sourceGeneration.current;
+    setTargets(ids);
+    setReference(reference);
     const picked: SourceSelection = reference
       ? {
           [reference.side]: {
@@ -346,9 +433,6 @@ export function CompareScreen({
       : {};
     setSelectedSource(picked);
     setOptions({});
-    setPane(
-      wide && changesOpen && (selection || reference) ? "both" : "source",
-    );
     try {
       const reply = await send({ kind: "compareLocations", ...ids });
       if (
@@ -374,7 +458,7 @@ export function CompareScreen({
               kind: "reference",
             };
           choices[side] = [];
-        } else if (locations.length === 1) paired[side] = focus(locations[0]!);
+        } else paired[side] = pickLocation(locations, side, bookmark);
       }
       setOptions(choices);
       setSelectedSource(paired);
@@ -709,14 +793,7 @@ export function CompareScreen({
               send={send}
               summary={summary}
               onReference={(site) => {
-                const otherSide = site.side === "old" ? "new" : "old";
-                void openLocations(
-                  {
-                    [site.side]: site.from,
-                    [otherSide]: site.counterpart_from,
-                  },
-                  site,
-                );
+                void openLocations(referenceTargets(site), site);
               }}
             />
           )}
@@ -804,6 +881,36 @@ function inside(range: ByteRange, body?: ByteRange) {
 
 function location(anchor: CompareAnchor): CompareLocation {
   return { path: anchor.path, range: anchor.name, body: anchor.body };
+}
+
+function referenceTargets(
+  reference: CompareReference,
+): Partial<Record<Side, string>> {
+  const otherSide = reference.side === "old" ? "new" : "old";
+  return {
+    [reference.side]: reference.from,
+    [otherSide]: reference.counterpart_from,
+  };
+}
+
+function pickLocation(
+  options: readonly CompareLocation[],
+  side: Side,
+  bookmark?: CompareBookmark,
+): SourceFocus | undefined {
+  const preferred = bookmark?.sources?.find(
+    ([sourceSide]) => sourceSide === side,
+  );
+  const choice = preferred
+    ? options.find(
+        ({ path, range }) =>
+          path === preferred[1] &&
+          range.every((value, index) => value === preferred[2][index]),
+      )
+    : options.length === 1
+      ? options[0]
+      : undefined;
+  return choice && focus(choice);
 }
 
 function focus({ path, range, body }: CompareLocation): SourceFocus {

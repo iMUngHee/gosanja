@@ -4,9 +4,11 @@ import test from "node:test";
 import {
   definitionEvidence,
   intervalFileEvidence,
+  leadingReferenceCommit,
   readCommitEvidence,
   referenceEvidence,
   sameAnchor,
+  summarizeReferenceEdits,
   unindexedHistory,
   type BundleDigests,
   type DefinitionAnchor,
@@ -358,4 +360,27 @@ test("outside-path history checks both sides of each rename", () => {
       { path: "src/old.rs", commits: 1 },
     ],
   );
+});
+test("direction summaries keep retained edits out of additions and removals and suppress tied leads", () => {
+  const first = { oid: oldOid, subject: "First change", sites: 1 };
+  const second = { oid: newOid, subject: "Second change", sites: 1 };
+  const grouped = summarizeReferenceEdits([
+    { retained: false, commits: [first] },
+    { retained: false, commits: [second] },
+    { retained: true, commits: [first] },
+    { retained: true, commits: [first] },
+    { commits: [second] },
+  ]);
+  assert.deepEqual(grouped, {
+    changed: [first, second],
+    retained: [{ ...first, sites: 2 }],
+    unconfirmed: [second],
+  });
+  assert.equal(leadingReferenceCommit(grouped.changed!), undefined);
+  const leading = summarizeReferenceEdits([
+    { retained: false, commits: [first] },
+    { retained: false, commits: [first] },
+    { retained: false, commits: [second] },
+  ]).changed!;
+  assert.deepEqual(leadingReferenceCommit(leading), { ...first, sites: 2 });
 });

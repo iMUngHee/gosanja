@@ -18,6 +18,7 @@ import {
   intervalFileEvidence,
   readCommitEvidence,
   referenceEvidence,
+  summarizeReferenceEdits,
   unindexedHistory,
   type BundleDigests,
   type CommitEvidence,
@@ -130,11 +131,7 @@ function directionEvidence(
   const cached = directions.get(key);
   if (cached) return cached;
   const filter = { hide_tests: hideTests };
-  const commits = new Map<
-    string,
-    { oid: string; subject: string; sites: number }
-  >();
-  if (evidence.referenceSites?.records.size) {
+  function* matchedSites() {
     for (const side of ["old", "new"] as const) {
       let offset: number | undefined = 0;
       do {
@@ -147,12 +144,8 @@ function directionEvidence(
         if (view.kind !== "sites") throw new Error("Unexpected reference page");
         for (const site of view.page.items) {
           const proof = referenceEvidence(evidence, site);
-          if (proof.kind !== "referenceLine") continue;
-          for (const commit of proof.commits) {
-            const total = commits.get(commit.oid);
-            if (total) total.sites += commit.sites;
-            else commits.set(commit.oid, { ...commit });
-          }
+          if (proof.kind === "referenceLine")
+            yield { retained: site.retained, commits: proof.commits };
         }
         offset = view.page.next_offset;
       } while (offset !== undefined);
@@ -160,12 +153,15 @@ function directionEvidence(
   }
 
   let result: Evidence;
-  if (commits.size) {
+  const referenceCoverage = evidence.referenceSites?.coverage;
+  const groups = evidence.referenceSites?.records.size
+    ? summarizeReferenceEdits(matchedSites())
+    : {};
+  if (referenceCoverage && Object.keys(groups).length) {
     result = {
-      kind: "referenceLine",
-      commits: [...commits.values()].sort(
-        (a, b) => b.sites - a.sites || a.oid.localeCompare(b.oid),
-      ),
+      kind: "direction",
+      groups,
+      referenceCoverage,
     };
   } else {
     const view = session.query({
@@ -189,8 +185,9 @@ function directionEvidence(
           commitsCount: touched.length,
           pathsCount: new Set([...old, ...next]).size,
           partial,
+          referenceCoverage,
         }
-      : { kind: "noRecord" };
+      : { kind: "noRecord", referenceCoverage };
   }
   // Limit cached directions for comparisons with many modules.
   if (directions.size >= 512) directions.clear();
@@ -405,7 +402,11 @@ export class CompareWorker {
           }
           void source.syntax.window(command.start, command.lines).then(
             (tokens) => send({ kind: "compareSyntaxResult", tokens }),
-            () => send({ kind: "compareSyntaxResult", tokens: [] }),
+            (error: unknown) =>
+              send({
+                kind: "compareError",
+                problem: problemFrom(error, "requestFailed"),
+              }),
           );
           break;
         }

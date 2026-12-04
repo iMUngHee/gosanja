@@ -512,6 +512,67 @@ fn module_reference_pages_use_the_same_first_sites_as_the_counts() {
 }
 
 #[test]
+fn mixed_module_direction_hides_only_its_test_reference_and_path() {
+    let (old, mut new, mut packet) = example();
+    new.tables[4].push(json!({
+        "from":"check","to":"enum","rel":"ref","roles":[],
+        "sites":[["tests/check",2,0,2,1]],"src":"test"
+    }));
+    let count = new.tables[4].len();
+    new.manifest["counts"]["relations"] = json!(count);
+    packet.manifest["new"]["counts"]["relations"] = json!(count);
+    packet.manifest["counts"]["relations"]["added"] = json!(4);
+    packet.tables[2].push(json!({
+        "change":"added","from":{"old":"check","new":"check"},
+        "to":{"old":"enum","new":"enum"},"rel":"ref","roles":[]
+    }));
+    let mut options = options();
+    let test = options
+        .modules
+        .rules
+        .iter_mut()
+        .find(|rule| rule.path == "tests/check")
+        .unwrap();
+    test.module = "app/main".into();
+    test.cluster = "CLI".into();
+    options.modules.allowed_dependencies = None;
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options);
+    let page = PageRequest::default();
+    let modules = model.modules(TestView::Include, page).unwrap().items;
+    let id = |path| {
+        modules
+            .iter()
+            .find(|module| module.path == path)
+            .unwrap()
+            .id
+    };
+    let (from, to) = (id("app/main"), id("schema/api"));
+    let included = model
+        .edge_sites(CompareSide::New, from, to, TestView::Include, page)
+        .unwrap();
+    let hidden = model
+        .edge_sites(CompareSide::New, from, to, TestView::HideTests, page)
+        .unwrap();
+    assert_eq!(included.items.len(), 3);
+    assert_eq!(included.visibility.test_only, 1);
+    assert_eq!(hidden.items.len(), 2);
+    assert!(
+        hidden
+            .items
+            .iter()
+            .all(|site| site.path.as_ref() == "app/main")
+    );
+    assert_eq!(
+        model.edge_paths(from, to, TestView::Include).unwrap(),
+        [vec!["app/main"], vec!["app/main", "tests/check"]],
+    );
+    assert_eq!(
+        model.edge_paths(from, to, TestView::HideTests).unwrap(),
+        [vec!["app/main"], vec!["app/main"]],
+    );
+}
+
+#[test]
 fn references_to_an_unpaired_endpoint_have_no_retention_verdict() {
     let (old, mut new, mut packet) = example();
     new.tables[4].extend([

@@ -58,7 +58,9 @@ export type ReferenceSite = {
 type ReferenceRecord =
   | { kind: "referenceLine"; commits: readonly ReferenceCommit[] }
   | { kind: "ambiguous" | "unavailable"; reason: EvidenceReason };
-type ReferenceCommit = GitCommit & { sites: number };
+export type ReferenceCommit = GitCommit & { sites: number };
+export const directionGroups = ["changed", "unconfirmed", "retained"] as const;
+export type DirectionGroup = (typeof directionGroups)[number];
 
 type Coverage = "complete" | "truncated" | "unavailable";
 export type ChangedPath = {
@@ -95,12 +97,57 @@ export type Evidence =
   | { kind: "file"; commits: readonly GitCommit[] }
   | ReferenceRecord
   | {
+      kind: "direction";
+      groups: Partial<Record<DirectionGroup, readonly ReferenceCommit[]>>;
+      referenceCoverage: Coverage;
+    }
+  | {
       kind: "fileContext";
       commitsCount: number;
       pathsCount: number;
       partial: boolean;
+      referenceCoverage?: Coverage;
     }
-  | { kind: "noAttachment" | "noRecord" | "pending" | "failed" | "competitor" };
+  | { kind: "noRecord"; referenceCoverage?: Coverage }
+  | { kind: "noAttachment" | "pending" | "failed" | "competitor" };
+
+export function leadingReferenceCommit(commits: readonly ReferenceCommit[]) {
+  const [first, second] = commits;
+  return first && (!second || first.sites > second.sites) ? first : undefined;
+}
+
+export function summarizeReferenceEdits(
+  sites: Iterable<{ retained?: boolean; commits: readonly ReferenceCommit[] }>,
+): Partial<Record<DirectionGroup, ReferenceCommit[]>> {
+  const groups = {
+    changed: new Map<string, ReferenceCommit>(),
+    unconfirmed: new Map<string, ReferenceCommit>(),
+    retained: new Map<string, ReferenceCommit>(),
+  };
+  for (const { retained, commits } of sites) {
+    const group =
+      retained == null
+        ? groups.unconfirmed
+        : retained
+          ? groups.retained
+          : groups.changed;
+    for (const commit of commits) {
+      const total = group.get(commit.oid);
+      if (total) total.sites += commit.sites;
+      else group.set(commit.oid, { ...commit });
+    }
+  }
+  return Object.fromEntries(
+    directionGroups
+      .filter((group) => groups[group].size)
+      .map((group) => [
+        group,
+        [...groups[group].values()].sort(
+          (a, b) => b.sites - a.sites || a.oid.localeCompare(b.oid),
+        ),
+      ]),
+  );
+}
 
 const MiB = 1024 * 1024;
 export const evidenceByteLimit = 64 * MiB;
@@ -331,7 +378,14 @@ function definitionEntry(value: unknown, oidPattern: RegExp): Entry {
   };
 }
 
-function siteKey({ side, from, to, roles, path, range }: ReferenceSite) {
+export function referenceSiteKey({
+  side,
+  from,
+  to,
+  roles,
+  path,
+  range,
+}: ReferenceSite) {
   return JSON.stringify([side, from, to, roles, path, range]);
 }
 
@@ -341,7 +395,7 @@ export function referenceEvidence(
 ): Evidence {
   if (!attachment) return { kind: "noAttachment" };
   return (
-    attachment.referenceSites?.records.get(siteKey(site)) ?? {
+    attachment.referenceSites?.records.get(referenceSiteKey(site)) ?? {
       kind: "noRecord",
     }
   );
@@ -381,7 +435,7 @@ function decodeReferenceSites(
       range: range(row.range),
     };
     const [line, start, endLine, end] = site.range;
-    const key = siteKey(site);
+    const key = referenceSiteKey(site);
     if (line !== endLine || start === end || records.has(key)) return invalid();
     const status = oneOf(row.status, [
       "attributed",

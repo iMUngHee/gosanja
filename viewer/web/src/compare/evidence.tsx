@@ -1,7 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
 import { problemFrom, type Problem } from "../input.ts";
 import { ProblemNotice } from "../notice.tsx";
-import type { Evidence } from "./commit-evidence.ts";
+import {
+  directionGroups,
+  leadingReferenceCommit,
+  type DirectionGroup,
+  type Evidence,
+  type ReferenceCommit,
+} from "./commit-evidence.ts";
 import { useCompareText } from "./messages.ts";
 import type { CompareSend } from "./request.ts";
 import type { CompareReply } from "./worker.ts";
@@ -114,6 +120,20 @@ export function EvidenceMark({
 }) {
   const { labels } = useCompareText();
   const { kind } = evidence;
+  if (kind === "direction")
+    return (
+      <span class="compare-direction-proof">
+        {directionGroups.map((group) => {
+          const commits = evidence.groups[group];
+          return (
+            commits && (
+              <DirectionMark key={group} group={group} commits={commits} />
+            )
+          );
+        })}
+        <ReferenceCoverage coverage={evidence.referenceCoverage} />
+      </span>
+    );
   if (kind === "fileContext")
     return (
       <span class="compare-proof" data-kind={kind}>
@@ -121,6 +141,7 @@ export function EvidenceMark({
           {labels.contextCount(evidence.commitsCount, evidence.pathsCount)}
         </span>
         {evidence.partial && <span>{labels.partialHistory}</span>}
+        <ReferenceCoverage coverage={evidence.referenceCoverage} />
       </span>
     );
   const label =
@@ -133,6 +154,9 @@ export function EvidenceMark({
   return (
     <span class="compare-proof" data-kind={kind}>
       <span>{label}</span>
+      {kind === "noRecord" && (
+        <ReferenceCoverage coverage={evidence.referenceCoverage} />
+      )}
       {"reason" in evidence && (
         <span>{labels.evidenceReasons[evidence.reason]}</span>
       )}
@@ -153,15 +177,86 @@ export function EvidenceMark({
   );
 }
 
+function ReferenceCoverage({
+  coverage,
+}: {
+  coverage?: EvidenceSummary["referenceCoverage"];
+}) {
+  const { labels } = useCompareText();
+  if (coverage === "truncated")
+    return <span>{labels.partialReferenceHistory}</span>;
+  if (coverage === "unavailable")
+    return <span>{labels.unavailableReferenceHistory}</span>;
+}
+
+function DirectionMark({
+  group,
+  commits,
+}: {
+  group: DirectionGroup;
+  commits: readonly ReferenceCommit[];
+}) {
+  const { labels } = useCompareText();
+  const leading = leadingReferenceCommit(commits);
+  const sites = commits.reduce((total, commit) => total + commit.sites, 0);
+  return (
+    <span
+      class="compare-proof compare-direction-group"
+      data-kind="referenceLine"
+    >
+      <span>{labels.directionProof[group]}</span>
+      <span>
+        {labels.siteCount(sites)} · {labels.commitCount(commits.length)}
+      </span>
+      {leading && (
+        <span class="compare-leading-proof">
+          <code title={leading.oid}>{leading.oid.slice(0, 7)}</code>
+          <span>{labels.siteCount(leading.sites)}</span>
+          {commits.length > 1 && (
+            <span>+{labels.commitCount(commits.length - 1)}</span>
+          )}
+          <span title={leading.subject}>{leading.subject}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
   const { labels, number } = useCompareText();
+  if (evidence?.kind === "direction")
+    return (
+      <div class="compare-direction-evidence">
+        {directionGroups.map((group) => {
+          const commits = evidence.groups[group];
+          return (
+            commits && (
+              <details class="compare-commit-list" key={group}>
+                <summary>
+                  <DirectionMark group={group} commits={commits} />
+                </summary>
+                <ul>
+                  {commits.map((commit) => (
+                    <li key={commit.oid}>
+                      <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
+                      {commit.subject} · {labels.siteCount(commit.sites)}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )
+          );
+        })}
+        <ReferenceCoverage coverage={evidence.referenceCoverage} />
+      </div>
+    );
   if (!evidence || !("commits" in evidence) || evidence.commits.length === 0)
     return <EvidenceMark evidence={evidence} />;
   return (
     <details class="compare-commit-list">
       <summary>
         <EvidenceMark evidence={evidence} />{" "}
-        <span>{number.format(evidence.commits.length)}</span>
+        <span>{labels.commitCount(evidence.commits.length)}</span>
       </summary>
       <ul>
         {evidence.commits.map((commit) => (

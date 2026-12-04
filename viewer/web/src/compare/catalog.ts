@@ -32,6 +32,7 @@ export const englishCompare = {
   renameCandidates: "Rename candidates",
   internal: "Internal changes",
   scope: "Comparison scope",
+  moduleScope: "Module scope",
   languageCoverage: "Recorded languages",
   outsideLanguageCoverage: "Languages outside the recorded scope",
   revisions: "Git revisions",
@@ -103,6 +104,14 @@ export const englishCompare = {
   siteCount: (count: number) =>
     new Intl.NumberFormat("en").format(count) +
     (count === 1 ? " attributed site" : " attributed sites"),
+  commitCount: (count: number) =>
+    new Intl.NumberFormat("en").format(count) +
+    (count === 1 ? " commit" : " commits"),
+  directionProof: {
+    changed: "New or removed references",
+    unconfirmed: "References with unconfirmed counterparts",
+    retained: "Edits to retained references",
+  },
   evidenceReasons: {
     no_definition: "No recorded definition",
     multiple_definitions: "Multiple recorded definitions",
@@ -204,6 +213,7 @@ export const koreanCompare: typeof englishCompare = {
   renameCandidates: "이름 변경 후보",
   internal: "내부 변경",
   scope: "비교 범위",
+  moduleScope: "모듈 범위",
   languageCoverage: "기록된 언어",
   outsideLanguageCoverage: "기록 범위 밖의 언어",
   revisions: "Git 리비전",
@@ -272,6 +282,13 @@ export const koreanCompare: typeof englishCompare = {
   },
   siteCount: (count: number) =>
     "커밋 근거가 있는 위치 " + new Intl.NumberFormat("ko").format(count) + "개",
+  commitCount: (count: number) =>
+    "커밋 " + new Intl.NumberFormat("ko").format(count) + "개",
+  directionProof: {
+    changed: "추가·삭제된 참조",
+    unconfirmed: "대응 미확정 참조",
+    retained: "유지된 참조의 줄 수정",
+  },
   evidenceReasons: {
     no_definition: "기록된 정의 없음",
     multiple_definitions: "기록된 정의가 여러 개임",

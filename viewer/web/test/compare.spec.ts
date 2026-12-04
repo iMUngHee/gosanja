@@ -24,6 +24,58 @@ async function chooseBundles(page: Page, diff = resolve(fixture, "expected")) {
   }
 }
 
+async function comparisonDigests() {
+  const bundleFiles = [
+    "manifest.json",
+    "files.jsonl",
+    "entities.jsonl",
+    "externals.jsonl",
+    "targets.jsonl",
+    "relations.jsonl",
+    "syntax.jsonl",
+    "gaps.jsonl",
+  ];
+  return Object.fromEntries(
+    await Promise.all(
+      ["old", "new", "diff"].map(async (role) => {
+        const files =
+          role === "diff"
+            ? [
+                "manifest.json",
+                "entities.jsonl",
+                "externals.jsonl",
+                "relations.jsonl",
+                "candidates.jsonl",
+              ]
+            : bundleFiles;
+        const folder =
+          role === "diff"
+            ? resolve(fixture, "expected")
+            : resolve(fixture, role, "expected");
+        return [
+          role,
+          await Promise.all(
+            files.map(async (name) => [
+              name,
+              createHash("sha256")
+                .update(await readFile(resolve(folder, name)))
+                .digest("hex"),
+            ]),
+          ),
+        ];
+      }),
+    ),
+  );
+}
+
+async function attachEvidence(page: Page, value: object) {
+  await page.getByLabel("Attach commit evidence").setInputFiles({
+    name: "comparison.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(value) + "\n"),
+  });
+}
+
 test("compare opens a matched pair and verifies a selected source on mobile", async ({
   page,
 }) => {
@@ -208,47 +260,7 @@ test("direction rows and details share exact site evidence and preserve selectio
     detail.getByText("No attachment", { exact: true }),
   ).toBeVisible();
 
-  const bundleFiles = [
-    "manifest.json",
-    "files.jsonl",
-    "entities.jsonl",
-    "externals.jsonl",
-    "targets.jsonl",
-    "relations.jsonl",
-    "syntax.jsonl",
-    "gaps.jsonl",
-  ];
-  const bundles = Object.fromEntries(
-    await Promise.all(
-      ["old", "new", "diff"].map(async (role) => {
-        const files =
-          role === "diff"
-            ? [
-                "manifest.json",
-                "entities.jsonl",
-                "externals.jsonl",
-                "relations.jsonl",
-                "candidates.jsonl",
-              ]
-            : bundleFiles;
-        const folder =
-          role === "diff"
-            ? resolve(fixture, "expected")
-            : resolve(fixture, role, "expected");
-        return [
-          role,
-          await Promise.all(
-            files.map(async (name) => [
-              name,
-              createHash("sha256")
-                .update(await readFile(resolve(folder, name)))
-                .digest("hex"),
-            ]),
-          ),
-        ];
-      }),
-    ),
-  );
+  const bundles = await comparisonDigests();
   const fileCommit = "2".repeat(40);
   const exactCommit = "3".repeat(40);
   const attachment = {
@@ -296,18 +308,11 @@ test("direction rows and details share exact site evidence and preserve selectio
         0,
       );
   const total = (await totalSites("old")) + (await totalSites("new"));
-  async function attach(value: object) {
-    await page.getByLabel("Attach commit evidence").setInputFiles({
-      name: "comparison.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(value) + "\n"),
-    });
-  }
-  await attach(attachment);
+  await attachEvidence(page, attachment);
   await expect(row).toContainText(/1 commit touched these files/);
   await expect(detail).toContainText(/1 commit touched these files/);
   await expect(detail).not.toContainText("File history subject");
-  await attach({
+  await attachEvidence(page, {
     ...attachment,
     version: "1.1",
     interval_commits: {
@@ -322,16 +327,16 @@ test("direction rows and details share exact site evidence and preserve selectio
       ],
     },
     reference_sites: {
-      coverage: "complete",
+      coverage: "truncated",
       counts: {
         recorded: total,
-        unchanged: total - 1,
+        unchanged: total - 2,
         attributed: 1,
         ambiguous: 0,
         unavailable: 0,
-        omitted: 0,
+        omitted: 1,
       },
-      reasons: {},
+      reasons: { trace_limit: 1 },
       git_calls: 1,
       items: [
         {
@@ -358,6 +363,10 @@ test("direction rows and details share exact site evidence and preserve selectio
     },
   });
   await expect(row).toContainText("Exact reference subject");
+  await expect(row).toContainText("References with unconfirmed counterparts");
+  await expect(row).toContainText("1 attributed site · 1 commit");
+  await expect(row).toContainText("Partial reference-site coverage");
+  await expect(detail).toContainText("Partial reference-site coverage");
   await expect(detail.locator(".compare-commit-list summary")).toContainText(
     "Exact reference subject",
   );
@@ -378,10 +387,129 @@ test("direction rows and details share exact site evidence and preserve selectio
   await reference.click();
   await expect(page.locator(".compare-source-pane")).toBeVisible();
   await expect(page).toHaveURL(/comparePane=both/);
+  const bookmark = page.url();
+  const fresh = await page.context().newPage();
+  try {
+    await fresh.goto(bookmark);
+    await chooseBundles(fresh);
+    await fresh
+      .getByRole("button", { name: "Open comparison", exact: true })
+      .click();
+    await expect(
+      fresh.locator(".compare-change-list button[aria-current=true]"),
+    ).toContainText("src/bin → src");
+    await expect(fresh.locator(".compare-source-head").nth(1)).toContainText(
+      "src/bin/extra.rs",
+    );
+    await expect(fresh.locator(".compare-source-head").nth(1)).toContainText(
+      "Reference line",
+    );
+  } finally {
+    await fresh.close();
+  }
   await page.goBack();
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(/comparePane=changes/);
+});
+
+test("definition evidence shows distinct attachment, request, record and competitor states", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...options) {
+      const inject = document.documentElement.dataset.compareEvidenceTest;
+      if (message.kind !== "compareEvidence" || !inject) {
+        Reflect.apply(post, this, [message, ...options]);
+      } else if (inject === "pending") {
+        window.addEventListener(
+          "resume-evidence",
+          () => {
+            Reflect.apply(post, this, [message, ...options]);
+          },
+          { once: true },
+        );
+      } else {
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: {
+                id: message.id,
+                kind: "compareError",
+                problem: { kind: "test", message: { label: "requestFailed" } },
+              },
+            }),
+          ),
+        );
+      }
+    };
+  });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByRole("button", { name: "Compare releases", exact: true })
+    .click();
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Rename candidates/ }).click();
+  await page.getByRole("searchbox").fill("old_name");
+  await page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "0.798" })
+    .click();
+  const detail = page.locator(".compare-row-detail");
+  const old = detail.locator(".compare-proof-sides > div").nth(0);
+  const after = detail.locator(".compare-proof-sides > div").nth(1);
+  await expect(old).toContainText("No attachment");
+  await expect(after).toContainText("No attachment");
+  const evidence = {
+    format: "gosanja-commit-evidence",
+    version: "1.0",
+    object_format: "sha1",
+    git_version: "2.56.0",
+    history: "first-parent-interval",
+    revisions: { old: "1".repeat(40), new: "2".repeat(40) },
+    bundles: await comparisonDigests(),
+    entries: [
+      {
+        side: "old",
+        entity_key: "cargo:diff-basic:old_name().",
+        anchor: null,
+        status: "unavailable",
+        reason: "file_missing",
+        commits: [],
+      },
+    ],
+    interval_commits: { coverage: "complete", reasons: [], items: [] },
+  };
+  await page.evaluate(() => {
+    document.documentElement.dataset.compareEvidenceTest = "pending";
+  });
+  await attachEvidence(page, evidence);
+  await expect(old).toContainText("Reading evidence…");
+  await expect(after).toContainText("Reading evidence…");
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.compareEvidenceTest;
+    window.dispatchEvent(new Event("resume-evidence"));
+  });
+  await expect(old).toContainText("Evidence unavailable");
+  await expect(old).toContainText("Source file missing");
+  await expect(after).toContainText("No matching record");
+  await page.evaluate(() => {
+    document.documentElement.dataset.compareEvidenceTest = "failed";
+  });
+  await attachEvidence(page, evidence);
+  await expect(old).toContainText("Could not read evidence.");
+  await expect(after).toContainText("Could not read evidence.");
+  await detail.getByText(/^Competing candidates/).click();
+  await detail
+    .getByRole("button", { name: /old_name → added · Rank 2/ })
+    .click();
+  await expect(after).toContainText("Competing candidate selected");
 });
 
 test("the snapshot navigation opens Compare and browser Back restores the snapshot", async ({

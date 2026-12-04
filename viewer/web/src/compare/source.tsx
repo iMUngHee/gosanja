@@ -82,7 +82,8 @@ export function CompareSource({
   const [context, setContext] = useState<{
     picked: SelectedSource;
     side: Side;
-    file: ContextSource;
+    file?: ContextSource;
+    problem?: Problem;
   }>();
   useEffect(() => {
     const side = picked.old ? "new" : "old";
@@ -94,7 +95,14 @@ export function CompareSource({
         if (current && reply.kind === "compareHasFileResult" && reply.recorded)
           setContext({ picked, side, file: { kind: "context", path } });
       },
-      () => {},
+      (error: unknown) => {
+        if (current)
+          setContext({
+            picked,
+            side,
+            problem: problemFrom(error, "requestFailed"),
+          });
+      },
     );
     return () => {
       current = false;
@@ -102,7 +110,7 @@ export function CompareSource({
   }, [picked, contextSides, send]);
   const selection = useMemo<Partial<Record<Side, FileFocus>>>(
     () =>
-      context?.picked === picked
+      context?.picked === picked && context.file
         ? { ...picked, [context.side]: context.file }
         : picked,
     [context, picked],
@@ -399,7 +407,14 @@ export function CompareSource({
       <div class="compare-source-heads">
         {sides.map((side) => {
           const focus = selection[side];
-          const { attachment, problem } = sources[side];
+          const { attachment, problem: sourceProblem } = sources[side];
+          const syntax = side === "old" ? oldTokens : newTokens;
+          const problem =
+            sourceProblem ??
+            syntax?.problem ??
+            (context?.picked === picked && context.side === side
+              ? context.problem
+              : undefined);
           return (
             <div key={side} class="compare-source-head">
               <h3>{labels[side]}</h3>
@@ -622,6 +637,7 @@ function useTokens(
     revision: number;
     start: number;
     values: Tokens;
+    problem?: Problem;
   }>();
   const revision = attachment?.revision;
   useEffect(() => {
@@ -632,7 +648,15 @@ function useTokens(
         if (current && reply.kind === "compareSyntaxResult")
           setTokens({ revision, start, values: reply.tokens });
       },
-      () => {},
+      (error: unknown) => {
+        if (current)
+          setTokens({
+            revision,
+            start,
+            values: [],
+            problem: problemFrom(error, "requestFailed"),
+          });
+      },
     );
     return () => {
       current = false;

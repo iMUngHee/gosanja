@@ -396,7 +396,7 @@ export function CompareMap({
     <section class="compare-map" aria-label={labels.map}>
       <div class="compare-map-controls">
         <label>
-          {labels.scope}{" "}
+          {labels.moduleScope}{" "}
           <select
             value={activeModule ?? ""}
             onChange={(event) =>
