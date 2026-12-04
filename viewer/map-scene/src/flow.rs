@@ -1,8 +1,13 @@
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use crate::{
-    Card, EdgeInput, LayoutError, NodeInput, READABLE_LANE_PITCH, Scene, layout::CARD_WIDTH,
-    presentation::MAX_CARD_WIDTH,
+    Card, EdgeInput, LayoutError, NodeInput, READABLE_LANE_PITCH, Scene,
+    layout::CARD_WIDTH,
+    presentation::{MAX_CARD_WIDTH, same_rank_components},
+};
+use crate::{
+    order::{self, MAX_OPTIMIZED_EDGES},
+    scope_requires_groups,
 };
 
 const CARD_HEIGHT: f64 = 49.0;
@@ -34,89 +39,285 @@ impl Scene {
                 .clamp(CARD_WIDTH, MAX_CARD_WIDTH);
             card.size = [width, CARD_HEIGHT];
         }
-        let same_rank = |left: &Card, right: &Card| left.node.rank == right.node.rank;
-        let row_count = scene.cards.chunk_by(same_rank).count();
-        if row_count == 0 {
-            return Ok(scene);
-        }
-        let gap = if row_count <= 5 { 92.0 } else { 64.0 };
-        let row_step = CARD_HEIGHT + gap;
-        let mut left_width: f64 = 0.0;
-        let mut right_width: f64 = 0.0;
-        for (row_number, row) in scene.cards.chunk_by(same_rank).enumerate() {
-            let (left, right) = row.split_at(left_bank_count(row.len(), row_number % 2 == 1));
-            left_width = left_width.max(bank_width(left));
-            right_width = right_width.max(bank_width(right));
-        }
-        let natural_width = left_width + right_width + TRANSIT_GAP;
-        let floor_width =
-            (f64::from(u32::try_from(row_count.min(20)).unwrap_or(20)) * row_step * 1.55)
-                .min(2_200.0);
-        let bonus = (floor_width - natural_width).max(0.0) / 2.0;
-        left_width += bonus;
-        right_width += bonus;
-        let divider = lane(MARGIN + left_width + TRANSIT_GAP / 2.0);
-        let mut y = MARGIN;
-        for (row_number, row) in scene.cards.chunk_by_mut(same_rank).enumerate() {
-            let right_start = MARGIN + left_width + TRANSIT_GAP;
-            let left_count = left_bank_count(row.len(), row_number % 2 == 1);
-            let (left, right) = row.split_at_mut(left_count);
-            place_bank(left, MARGIN, left_width, y);
-            place_bank(right, right_start, right_width, y);
-            y += row_step;
-        }
-
-        let mut incoming = BTreeMap::<u32, Vec<u32>>::new();
-        for connection in &scene.connections {
-            let source = &scene.cards[scene.indices[&connection.edge.source]];
-            let target = &scene.cards[scene.indices[&connection.edge.target]];
-            if source.node.rank < target.node.rank {
-                incoming
-                    .entry(target.node.id)
-                    .or_default()
-                    .push(connection.edge.id);
+        let rows = dependency_rows(&scene);
+        let gap = if rows.len() <= 5 { 92.0 } else { 64.0 };
+        let default_banks: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let (left, right) = row.split_at(left_bank_count(row.len(), i % 2 == 1));
+                [left.to_vec(), right.to_vec()]
+            })
+            .collect();
+        let grouped_banks = passage_banks(&scene, &rows);
+        route_rows(&mut scene, &default_banks, gap);
+        if let Some(grouped_banks) = grouped_banks {
+            let mut grouped = scene.clone();
+            route_rows(&mut grouped, &grouped_banks, gap);
+            if order::score(&grouped).crossings < order::score(&scene).crossings {
+                return Ok(grouped);
             }
-        }
-
-        for connection in &mut scene.connections {
-            let source = &scene.cards[scene.indices[&connection.edge.source]];
-            let target = &scene.cards[scene.indices[&connection.edge.target]];
-            let port = [
-                lane(source.origin[0] + source.size[0] / 2.0),
-                source.origin[1] + CARD_HEIGHT,
-            ];
-            let cyclic = source.node.rank >= target.node.rank;
-            let target_x = lane(target.origin[0] + target.size[0] / 2.0);
-            let offset = match incoming.get(&target.node.id).map(Vec::as_slice) {
-                _ if cyclic => READABLE_LANE_PITCH,
-                Some([first, .., _]) if *first == connection.edge.id => -ARRIVAL_PORT_OFFSET,
-                Some([_, .., last]) if *last == connection.edge.id => ARRIVAL_PORT_OFFSET,
-                _ => 0.0,
-            };
-            let end = [
-                target_x + offset,
-                target.origin[1] + if cyclic { CARD_HEIGHT } else { 0.0 },
-            ];
-            let departure = port[1] + gap / 2.0;
-            let arrival = end[1] + if cyclic { gap / 2.0 } else { -gap / 2.0 };
-            let mut points = vec![port, [port[0], departure]];
-            if (arrival - departure).abs() > 1e-6 {
-                points.extend([[divider, departure], [divider, arrival]]);
-            }
-            let terminal = if !cyclic && offset != 0.0 {
-                let fork = end[1] - ARRIVAL_STEM;
-                points.extend([[target_x, arrival], [target_x, fork]]);
-                fork
-            } else {
-                arrival
-            };
-            points.extend([[end[0], terminal], end]);
-            points.dedup();
-            connection.label_at = [end[0], f64::midpoint(terminal, end[1])];
-            connection.points = points;
         }
         Ok(scene)
     }
+}
+
+fn route_rows(scene: &mut Scene, rows: &[[Vec<usize>; 2]], gap: f64) {
+    let divider = place_rows(&mut scene.cards, rows, CARD_HEIGHT + gap);
+    let mut incoming = BTreeMap::<u32, Vec<u32>>::new();
+    for connection in &scene.connections {
+        let source = &scene.cards[scene.indices[&connection.edge.source]];
+        let target = &scene.cards[scene.indices[&connection.edge.target]];
+        if source.origin[1] < target.origin[1] {
+            incoming
+                .entry(target.node.id)
+                .or_default()
+                .push(connection.edge.id);
+        }
+    }
+
+    for connection in &mut scene.connections {
+        let source = &scene.cards[scene.indices[&connection.edge.source]];
+        let target = &scene.cards[scene.indices[&connection.edge.target]];
+        let port = [
+            lane(source.origin[0] + source.size[0] / 2.0),
+            source.origin[1] + CARD_HEIGHT,
+        ];
+        let cyclic = source.origin[1] >= target.origin[1];
+        let target_x = lane(target.origin[0] + target.size[0] / 2.0);
+        let offset = match incoming.get(&target.node.id).map(Vec::as_slice) {
+            _ if cyclic => READABLE_LANE_PITCH,
+            Some([first, .., _]) if *first == connection.edge.id => -ARRIVAL_PORT_OFFSET,
+            Some([_, .., last]) if *last == connection.edge.id => ARRIVAL_PORT_OFFSET,
+            _ => 0.0,
+        };
+        let end = [
+            target_x + offset,
+            target.origin[1] + if cyclic { CARD_HEIGHT } else { 0.0 },
+        ];
+        let departure = port[1] + gap / 2.0;
+        let arrival = end[1] + if cyclic { gap / 2.0 } else { -gap / 2.0 };
+        let mut points = vec![port, [port[0], departure]];
+        if (arrival - departure).abs() > 1e-6 {
+            points.extend([[divider, departure], [divider, arrival]]);
+        }
+        let terminal = if !cyclic && offset != 0.0 {
+            let fork = end[1] - ARRIVAL_STEM;
+            points.extend([[target_x, arrival], [target_x, fork]]);
+            fork
+        } else {
+            arrival
+        };
+        points.extend([[end[0], terminal], end]);
+        points.dedup();
+        connection.label_at = [end[0], f64::midpoint(terminal, end[1])];
+        connection.points = points;
+    }
+}
+
+const MAX_EXACT_COMPONENT: usize = 12;
+const COMPONENT_TIERS: usize = 4;
+
+fn dependency_rows(scene: &Scene) -> Vec<Vec<usize>> {
+    let (outgoing, components) = same_rank_components(scene);
+    let mut tiers = vec![0; scene.cards.len()];
+    for component in components
+        .into_iter()
+        .filter(|group| group.len() > COMPONENT_TIERS)
+    {
+        let mut order = component.clone();
+        if order.len() <= MAX_EXACT_COMPONENT {
+            order = minimum_feedback_order(&component, &outgoing);
+        } else {
+            let mask = component
+                .iter()
+                .fold(0_u32, |mask, &node| mask | (1 << node));
+            order.sort_by_key(|&node| {
+                let forward = (outgoing[node] & mask).count_ones();
+                let back = component
+                    .iter()
+                    .filter(|&&other| outgoing[other] & (1 << node) != 0)
+                    .count();
+                Reverse(i64::from(forward) - i64::try_from(back).unwrap_or(0))
+            });
+        }
+        for (tier, band) in best_bands(&order, &outgoing).into_iter().enumerate() {
+            for &node in band {
+                tiers[node] = tier;
+            }
+        }
+    }
+    let mut rows = BTreeMap::<_, Vec<_>>::new();
+    for (index, card) in scene.cards.iter().enumerate() {
+        rows.entry((card.node.rank, tiers[index]))
+            .or_default()
+            .push(index);
+    }
+    rows.into_values().collect()
+}
+
+fn minimum_feedback_order(component: &[usize], outgoing: &[u32]) -> Vec<usize> {
+    let predecessors: Vec<usize> = component
+        .iter()
+        .map(|&node| {
+            component.iter().enumerate().fold(0, |mask, (i, &other)| {
+                mask | (usize::from(outgoing[other] & (1 << node) != 0) << i)
+            })
+        })
+        .collect();
+    // For each subset, keep the order with the most forward directions.
+    // Appending a node contributes only incoming directions from that subset.
+    let full = (1 << component.len()) - 1;
+    let mut best = vec![(0, 0); full + 1];
+    for mask in 1..=full {
+        best[mask] = predecessors
+            .iter()
+            .enumerate()
+            .filter(|(node, _)| mask & (1 << node) != 0)
+            .map(|(node, incoming)| {
+                let before = mask ^ (1 << node);
+                (best[before].0 + (before & incoming).count_ones(), node)
+            })
+            .max()
+            .unwrap_or_default();
+    }
+    let mut mask = full;
+    let mut order = Vec::with_capacity(component.len());
+    while mask != 0 {
+        let node = best[mask].1;
+        order.push(component[node]);
+        mask ^= 1 << node;
+    }
+    order.reverse();
+    order
+}
+
+fn best_bands<'a>(order: &'a [usize], outgoing: &[u32]) -> Vec<&'a [usize]> {
+    // Try all four-row cuts in the component order. Directions within a row
+    // stay loopbacks, so prefer cuts that put more directions between rows.
+    let mut prefix = vec![0_u32; order.len() + 1];
+    for (i, &node) in order.iter().enumerate() {
+        prefix[i + 1] = prefix[i] | (1 << node);
+    }
+    let between = |start: usize, end: usize| {
+        let targets = prefix[end] ^ prefix[start];
+        order[..start]
+            .iter()
+            .map(|&node| (outgoing[node] & targets).count_ones())
+            .sum::<u32>()
+    };
+    let mut best = None;
+    for a in 1..order.len() - 2 {
+        for b in a + 1..order.len() - 1 {
+            for c in b + 1..order.len() {
+                let score = between(a, b) + between(b, c) + between(c, order.len());
+                let sizes = [a, b - a, c - b, order.len() - c];
+                let candidate = (
+                    score,
+                    Reverse(sizes.iter().map(|size| size * size).sum::<usize>()),
+                );
+                if best.is_none_or(|(best, _)| candidate > best) {
+                    best = Some((candidate, [a, b, c]));
+                }
+            }
+        }
+    }
+    let (_, [a, b, c]) = best.expect("a component has more than four nodes");
+    vec![&order[..a], &order[a..b], &order[b..c], &order[c..]]
+}
+
+fn passage_banks(scene: &Scene, rows: &[Vec<usize>]) -> Option<Vec<[Vec<usize>; 2]>> {
+    if scope_requires_groups(scene.cards.len()) || scene.connections.len() > MAX_OPTIMIZED_EDGES {
+        return None;
+    }
+    let mut levels = vec![0; scene.cards.len()];
+    for (level, row) in rows.iter().enumerate() {
+        for &node in row {
+            levels[node] = level;
+        }
+    }
+    let mut through = vec![false; rows.len()];
+    let mut local = Vec::new();
+    for path in &scene.connections {
+        let a = scene.indices[&path.edge.source];
+        let b = scene.indices[&path.edge.target];
+        let start = levels[a];
+        let mut end = levels[b];
+        if end > start {
+            end -= 1;
+        }
+        if start == end {
+            local.push((a, b, start));
+        } else {
+            through[start.min(end) + 1..start.max(end)].fill(true);
+        }
+    }
+    if !through.contains(&true) {
+        return None;
+    }
+    // A route across the divider interleaves with every direction passing
+    // through that aisle. Keep those endpoints on the same side where possible.
+    let mut component: Vec<_> = (0..scene.cards.len()).collect();
+    for (a, b, level) in local {
+        if !through[level] {
+            continue;
+        }
+        let source = component[a];
+        let target = component[b];
+        for group in &mut component {
+            if *group == target {
+                *group = source;
+            }
+        }
+    }
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    for (node, group) in component.into_iter().enumerate() {
+        grouped.entry(group).or_default().push(node);
+    }
+    if grouped.len() < 2 {
+        return None;
+    }
+    let mut groups: Vec<_> = grouped.into_values().collect();
+    groups.sort_by_key(|group| Reverse(group.len()));
+    let mut bank = vec![0; scene.cards.len()];
+    let mut totals = [0, 0];
+    for group in groups {
+        let side = usize::from(totals[0] > totals[1]);
+        totals[side] += group.len();
+        for node in group {
+            bank[node] = side;
+        }
+    }
+    Some(
+        rows.iter()
+            .map(|row| {
+                let mut sides = [Vec::new(), Vec::new()];
+                for &node in row {
+                    sides[bank[node]].push(node);
+                }
+                sides
+            })
+            .collect(),
+    )
+}
+
+fn place_rows(cards: &mut [Card], rows: &[[Vec<usize>; 2]], row_step: f64) -> f64 {
+    let mut width = [0.0_f64; 2];
+    for [left, right] in rows {
+        width[0] = width[0].max(bank_width(left, cards));
+        width[1] = width[1].max(bank_width(right, cards));
+    }
+    let floor =
+        (f64::from(u32::try_from(rows.len().min(20)).unwrap_or(20)) * row_step * 1.55).min(2_200.0);
+    let bonus = (floor - (width[0] + width[1] + TRANSIT_GAP)).max(0.0) / 2.0;
+    let right_start = MARGIN + width[0] + bonus + TRANSIT_GAP;
+    let mut y = MARGIN;
+    for [left, right] in rows {
+        place_bank(left, cards, MARGIN, width[0] + bonus, y);
+        place_bank(right, cards, right_start, width[1] + bonus, y);
+        y += row_step;
+    }
+    lane(right_start - TRANSIT_GAP / 2.0)
 }
 
 fn left_bank_count(cards: usize, alternate: bool) -> usize {
@@ -131,19 +332,18 @@ fn lane(x: f64) -> f64 {
     (x / READABLE_LANE_PITCH).round() * READABLE_LANE_PITCH
 }
 
-fn bank_width(cards: &[Card]) -> f64 {
-    cards.iter().map(|card| card.size[0]).sum::<f64>()
-        + CARD_GAP * f64::from(u32::try_from(cards.len().saturating_sub(1)).unwrap_or(u32::MAX))
+fn bank_width(row: &[usize], cards: &[Card]) -> f64 {
+    row.iter().map(|&index| cards[index].size[0]).sum::<f64>()
+        + CARD_GAP * f64::from(u32::try_from(row.len().saturating_sub(1)).unwrap_or(u32::MAX))
 }
 
-fn place_bank(cards: &mut [Card], start: f64, width: f64, y: f64) {
-    let extra = (width - bank_width(cards)).max(0.0);
-    let mut x = start + if cards.len() == 1 { extra / 2.0 } else { 0.0 };
+fn place_bank(row: &[usize], cards: &mut [Card], start: f64, width: f64, y: f64) {
+    let extra = (width - bank_width(row, cards)).max(0.0);
+    let mut x = start + if row.len() == 1 { extra / 2.0 } else { 0.0 };
     let gap = CARD_GAP
-        + extra
-            / f64::from(u32::try_from(cards.len().saturating_sub(1).max(1)).unwrap_or(u32::MAX));
-    for card in cards {
-        card.origin = [x, y];
-        x += card.size[0] + gap;
+        + extra / f64::from(u32::try_from(row.len().saturating_sub(1).max(1)).unwrap_or(u32::MAX));
+    for &index in row {
+        cards[index].origin = [x, y];
+        x += cards[index].size[0] + gap;
     }
 }

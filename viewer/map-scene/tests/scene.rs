@@ -359,6 +359,35 @@ fn readable_keeps_the_plain_route_when_ring_arcs_add_crossings() {
 }
 
 #[test]
+fn top_down_spreads_a_large_cycle_across_four_rows_inside_its_semantic_rank() {
+    let nodes: Vec<_> = (0..6).map(|id| node(id, u32::from(id == 5), id)).collect();
+    let edges: Vec<_> = (0..5)
+        .map(|id| edge(id, id, (id + 1) % 5))
+        .chain([edge(5, 0, 5)])
+        .collect();
+    let scene = Scene::layout_top_down(nodes, edges, &BTreeMap::new()).unwrap();
+    let mut rows: Vec<_> = scene.cards()[..5]
+        .iter()
+        .map(|card| {
+            assert_eq!(card.node.rank, 0);
+            assert!(card.origin[1] < scene.cards()[5].origin[1]);
+            card.origin[1]
+        })
+        .collect();
+    rows.sort_unstable_by(f64::total_cmp);
+    rows.dedup_by(|a, b| a.total_cmp(b).is_eq());
+    assert_eq!(rows.len(), 4);
+    let forward = scene.connections()[..5]
+        .iter()
+        .filter(|path| {
+            let [previous, end] = path.points.last_chunk::<2>().unwrap();
+            previous[1] < end[1]
+        })
+        .count();
+    assert_eq!(forward, 3);
+}
+
+#[test]
 fn top_down_independent_parallel_ports_keep_four_css_pixels_at_fit() {
     let scene = Scene::layout_top_down(
         vec![node(0, 0, 0), node(1, 0, 1), node(2, 1, 0)],

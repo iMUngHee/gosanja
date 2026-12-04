@@ -457,15 +457,20 @@ test("structure and verified source share selection across a narrow pane change"
   await expect(canvas).toHaveAttribute("data-zoom", zoom!);
   await source.click();
   await sites.getByRole("button", { name: "Next reference site" }).click();
-  await expect(
-    sites.getByRole("button", { name: "src/lib.rs:5:9" }),
-  ).toHaveAttribute("aria-current", "location");
+  await expect(evidence).toBeVisible();
+  await expect(evidence.locator(".source-heading code")).toHaveText(
+    "src/lib.rs:5:9",
+  );
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
   if (captures)
     await page.screenshot({
       path: resolve(captures, "structure-reference-narrow.png"),
     });
+  await source.click();
+  await expect(
+    sites.getByRole("button", { name: "src/lib.rs:5:9" }),
+  ).toHaveAttribute("aria-current", "location");
 });
 
 test("clicking a shared stroke lists the directions and hovering a branch reads its count", async ({

@@ -353,23 +353,18 @@ export function StructureMap({
                 trunk: records[i + 1],
                 atTarget: records[i + 2] === 1,
               });
-            const ranks = new Map(
-              view.nodes.map(({ node, rank }) => [node.id, rank]),
-            );
-            const dashed = new Set(
-              view.edges.flatMap((edge) =>
-                !edge.incoming &&
-                !edge.outgoing &&
-                ranks.get(edge.from)! >= ranks.get(edge.to)!
-                  ? [edge.id]
-                  : [],
-              ),
-            );
+            const edges = packed.edges;
+            const points = packed.points;
+            const dashed = new Set<number>();
+            for (let i = 0; i < edges.length; i += 5) {
+              const final = (edges[i + 3] + edges[i + 4] - 1) * 2;
+              if (points[final + 1] < points[final - 1]) dashed.add(edges[i]);
+            }
             const geometry = {
               nodes,
               cards: packed.cards,
-              edges: packed.edges,
-              points: packed.points,
+              edges,
+              points,
               edge_label_positions: packed.edge_label_positions,
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,

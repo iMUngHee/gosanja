@@ -447,7 +447,7 @@ fn set_positions(rank: &[usize], positions: &mut [usize]) {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Score {
-    crossings: usize,
+    pub(crate) crossings: usize,
     shared: f64,
 }
 

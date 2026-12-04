@@ -142,20 +142,22 @@ fn choose_rings(
     }
 }
 
-fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
-    let cards = &scene.cards;
-    let mut outgoing = vec![0_u32; cards.len()];
+pub(crate) fn same_rank_components(scene: &Scene) -> (Vec<u32>, Vec<Vec<usize>>) {
+    let count = scene.cards.len();
+    if count > u32::BITS as usize {
+        return (Vec::new(), Vec::new());
+    }
+    let mut outgoing = vec![0_u32; count];
     for connection in &scene.connections {
         let source = scene.indices[&connection.edge.source];
         let target = scene.indices[&connection.edge.target];
-        if source != target && cards[source].node.rank == cards[target].node.rank {
+        if source != target && scene.cards[source].node.rank == scene.cards[target].node.rank {
             outgoing[source] |= 1 << target;
         }
     }
     // Mutual reachability within a semantic rank identifies the original cycle.
-    // A visual split can make part of a larger component look like a small ring.
     let mut reachable = outgoing.clone();
-    for middle in 0..cards.len() {
+    for middle in 0..count {
         let from_middle = reachable[middle];
         for targets in &mut reachable {
             if *targets & (1 << middle) != 0 {
@@ -163,19 +165,30 @@ fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
             }
         }
     }
-    let mut rings = Vec::new();
+    let mut components = Vec::new();
     let mut assigned = 0_u32;
-    for start in 0..cards.len() {
+    for start in 0..count {
         if assigned & (1 << start) != 0 {
             continue;
         }
-        let members: Vec<_> = (0..cards.len())
+        let members: Vec<_> = (0..count)
             .filter(|&node| {
                 reachable[start] & (1 << node) != 0 && reachable[node] & (1 << start) != 0
             })
             .collect();
+        assigned |= members.iter().fold(0_u32, |mask, &node| mask | (1 << node));
+        if !members.is_empty() {
+            components.push(members);
+        }
+    }
+    (outgoing, components)
+}
+
+fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
+    let (outgoing, components) = same_rank_components(scene);
+    let mut rings = Vec::new();
+    for members in components {
         let mask = members.iter().fold(0_u32, |mask, &node| mask | (1 << node));
-        assigned |= mask;
         if !(2..=4).contains(&members.len())
             || members
                 .iter()
@@ -183,12 +196,12 @@ fn small_cycles(scene: &Scene) -> Vec<Vec<u32>> {
         {
             continue;
         }
-        let mut next = start;
+        let mut next = members[0];
         rings.push(
             members
                 .iter()
                 .map(|_| {
-                    let id = cards[next].node.id;
+                    let id = scene.cards[next].node.id;
                     next = (outgoing[next] & mask).trailing_zeros() as usize;
                     id
                 })
