@@ -90,8 +90,11 @@ compares unindented Myers, indented Myers, and indented Histogram from parent
 to child and from child to parent. A difference in whether or where a line maps
 makes it ambiguous. The producer checks the Old-to-New patch and projects the
 definition range through the intervening first-parent patches, including when
-the Git trace reports no edits. A New definition also requires the forward
-alignments to agree on the hunks that contribute its edit counts.
+the Git trace reports no edits. For a New definition, the forward alignments
+must agree on the removal-bearing hunks that contribute edit counts or supply
+its parent range. A pure insertion can still contribute when its boundaries
+differ, provided the alignments agree that the traced lines are additions and
+those lines are stable under the checked hunk shifts.
 An affected definition entry reports
 `line_mapping_ambiguous`. The line-level guarantees cover these three configurations.
 Other Git alignments, including Patience, can place lines differently.

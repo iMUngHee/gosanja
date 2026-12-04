@@ -9,6 +9,10 @@ change may break compatibility, and an entry here says so when it does.
 - Apply repository structure policies to the Rust viewer, browser, Go adapter and
   TypeScript adapter on every self-check. Check production source coverage and path
   dependencies between the two Cargo workspaces.
+- Commit evidence 1.0 and 1.1 can show commit counts for a New definition whose
+  added lines agree across Git alignments even when the pure insertion's hunk
+  boundaries differ. This restores one definition's commit evidence in the
+  measured 0.3.0 to 0.4.0 comparison.
 
 ## 0.5.0
 

@@ -130,8 +130,9 @@ impl Patch {
             }
             *ranges = merged;
         }
-        // A definition counts removals in any hunk touched by its New range.
-        // Alignments can attach different removals to the same added line.
+        // New ranges count removals in touched hunks and trace their parent lines.
+        // Pure insertions contribute neither. New line correspondence still checks
+        // which additions each alignment places inside the range.
         let primary = self
             .hunks
             .iter()
@@ -144,7 +145,10 @@ impl Patch {
             .filter(|alternate| !alternate.reverse_alignment)
         {
             let secondary = alternate.hunks.iter().map(Hunk::coordinates).collect();
-            for &(_, _, start, end) in primary.symmetric_difference(&secondary) {
+            for &(old_start, old_end, start, end) in primary.symmetric_difference(&secondary) {
+                if old_start == old_end {
+                    continue;
+                }
                 if start == end {
                     gaps.insert(start);
                 } else {
@@ -658,6 +662,31 @@ pub fn reverse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_inserted_line_is_certain_when_only_insertion_boundaries_differ() {
+        let raw = b"diff --git a/file b/file\n--- a/file\n+++ b/file\n";
+        let primary = parse(
+            &[raw.as_slice(), b"@@ -2,0 +3,2 @@\n+kept\n+edge\n"].concat(),
+            "file",
+        )
+        .unwrap();
+        let alternate = parse(
+            &[raw.as_slice(), b"@@ -1,0 +2,2 @@\n+edge\n+kept\n"].concat(),
+            "file",
+        )
+        .unwrap();
+        primary
+            .qualify(
+                &[alternate],
+                b"before\nedge\nafter\n",
+                b"before\nedge\nkept\nedge\nafter\n",
+            )
+            .unwrap();
+        assert!(!primary.ambiguous_definition_range(Sign::Added, &(2..3)));
+        assert!(primary.ambiguous_definition_range(Sign::Added, &(1..2)));
+        assert!(primary.ambiguous_definition_range(Sign::Added, &(3..4)));
+    }
 
     #[test]
     fn only_the_intersection_of_slid_replacements_is_certain() {

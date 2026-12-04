@@ -665,6 +665,28 @@ fn old_definition_cannot_cross_an_ambiguous_intermediate_commit() {
 }
 
 #[test]
+fn old_definition_requires_certain_mapping_between_endpoints() {
+    let f = Fixture::new();
+    let before = "    other_33();\n}\n    other_33();\n";
+    let middle = "    other_33();\n}\n";
+    let after = "}\n#[test_33]\n    stmt_33();\nfn_33 item_33() {\n    other_33();\n}\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Start with two identical calls");
+    fs::write(f.repo.join(PATH), middle).unwrap();
+    commit(&f.repo, "Delete the second call");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Insert lines around the surviving call");
+    reference_comparison(&f, [before, after], [[0, 0], [1, 4]], [&[], &[]], &[]);
+
+    // Each first-parent step preserves the first call. The endpoint patch can
+    // instead match the surviving call to the deleted occurrence.
+    let (_, attachment) = f.run_between(&old, &new);
+    let row = entry(&attachment, "old", "retired");
+    assert_eq!(row["reason"], "line_mapping_ambiguous", "{row}");
+    assert_eq!(row["commits"], json!([]));
+}
+
+#[test]
 fn new_definition_follows_replaced_parent_lines() {
     let f = Fixture::new();
     let before = "\n// comment\n    if q {\n        z\n        zz();\nfn b() {\n    y();\n";
