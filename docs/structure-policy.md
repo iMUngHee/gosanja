@@ -9,11 +9,14 @@ are relative to the indexed root.
 gosanja structure check snapshot --format json
 gosanja structure check snapshot --previous previous-snapshot
 gosanja structure explain snapshot gosanja-core
+gosanja structure explain --config-only crates/core/src/graph.rs
 ```
 
 `explain` accepts a declared module or a repository-relative file. It prints the
 module's description, declared paths, resolved files, allowed directions, observed
-violations, and relevant evidence gaps. For a file, it names every matching module.
+violations, incoming dependency evidence, and relevant evidence gaps. For a
+file, it names every matching module. Use `--config-only` for a declaration
+explanation without a snapshot.
 Both commands accept `--format text` (default) and
 `--format json`. The snapshot, diff and adapter contract versions are independent
 of this experimental TOML and JSON format version.
@@ -125,6 +128,171 @@ touching any listed group and `outgoing` holds directions from the listed groups
 `test-permitted` and `only-production` limit affected directions to production
 references. An `explain` report restricts the result to directions that touch
 its `touching` groups. Cycle metrics compare the whole rule scope.
+
+## Read an explanation as JSON
+
+For a snapshot explanation, `rules[].group-by` is `file`, `module`, or
+`workspace-package`. `rules[].reference-site` is `first` or `all`.
+`rules[].incoming` lists observed directions entering the selected groups
+from outside those groups, ordered by source then target. An incoming row has
+`scope: "all"` and respects the rule's configured relation, placement and test
+filters. A module or package row describes that group even when the subject
+is a file. A file row requires the policy to resolve the target file. Use
+`coverage` and `violations` for missing evidence and for policy judgments
+about the observed directions.
+
+Each rule shows up to 20 incoming directions and counts further ones in
+`remaining-incoming`. Each direction shows up to three distinct selected
+sites, ordered by file and range, with one-based line numbers. Two distinct
+ranges on the same line can produce the same displayed location. `remaining-sites`
+counts the distinct sites left out. For `reference-site = "first"`, the
+projection selects the first site of each relation before counting distinct
+sites. `all` selects every recorded site before counting.
+
+```sh
+gosanja structure explain snapshot src/catalog.rs --format json |
+    jq '{modules, inputs, rules: [.rules[] | {name, allowed, incoming}]}'
+```
+
+### Snapshot identity
+
+`inputs.current` and, when provided, `inputs.previous` describe the inputs.
+They carry the snapshot schema, producer tool and version, and the indexed
+scopes. Each scope carries its adapter and indexer information, layer
+availability and recorded `builds`. A build has a `profile` when the adapter
+recorded one. Snapshot explanations add two fields to each input:
+
+- `snapshot-id` is `sha256:` followed by 64 lowercase hex digits. The hash
+  uses the loaded bytes of these files in order: `manifest.json`, `files.jsonl`,
+  `entities.jsonl`, `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`,
+  `targets.jsonl`, and `gaps.jsonl`. For each entry the input to SHA-256 is the
+  UTF-8 filename, a zero byte, and a presence byte (0 for absent, 1 for
+  present). For a present file this is followed by its length as an unsigned
+  64-bit big-endian integer and then the file bytes.
+- `manifest-created-unix-ms` is the filesystem creation time of
+  `manifest.json` in milliseconds since the Unix epoch, or `null` when
+  unavailable. Snapshots do not embed a creation time. A copied manifest can
+  have a different filesystem creation time while its snapshot ID stays the
+  same.
+
+The snapshot ID describes the artifact read by the command. It makes no
+claim about how the recorded evidence compares to a current source tree.
+
+### Declaration-only output
+
+```sh
+gosanja structure explain --config-only src/catalog/new.rs --format json
+```
+
+This accepts a repository-relative path even when the file does not exist.
+`mode` is `config-only`, `subject` is the requested path and `scope` is
+`included` or `excluded`. `modules` lists matching declarations. Each rule
+shows its grouping and the declared `allowed` directions that touch the
+path's matching groups in scope. For `file`, `membership` names the path
+itself if in scope. For `module`, it names all matching groups in scope and
+is empty if none applies. For `workspace-package`, the path can match the
+declared package paths, while actual package membership requires a snapshot.
+The `membership` field is absent for that grouping.
+
+The output has no verdict, snapshot inputs, incoming rows or observed
+coverage. Text shows the same declared information. A valid unmatched or
+excluded path exits 0. Invalid usage or a rejected policy exits 2 and an
+unreadable policy exits 3. Supply the path with `--config-only` and omit
+positional arguments and `--previous`.
+
+## Command timings
+
+Add `--timings` to either structure command to write a JSON record to
+standard error when a report is produced. Standard output and the verdict's
+exit code are unchanged. For example:
+
+```sh
+gosanja structure check snapshot --format json --timings >check.json 2>timings.json
+gosanja structure explain snapshot src/catalog.rs --format json --timings \
+    >explain.json 2>explain-timings.json
+gosanja structure explain --config-only src/catalog.rs --timings 2>config-timings.json
+```
+
+Timing format 1 includes `policy-us` (read and parse), `evaluate-us`,
+`write-report-us` (including flushing stdout), and `total-us` (through report
+writing). For each loaded snapshot, `current` or `previous` contains `input`
+with the snapshot identity and provenance, `read-us`, `validate-us`, and
+`hash-us`. All durations are elapsed microseconds. Declaration-only
+explanations have no snapshot stages. A command that fails before producing
+its report writes its normal error instead.
+
+## Compare a permitted change
+
+This example uses the installed Rust adapter to build two snapshots of a
+disposable project. It adds one permitted reference from `client` to
+`service`. Both checks pass. The observed pair count goes from 0 to 1, and
+the new explanation shows the incoming direction and its source line.
+The diff records the added reference by entity keys. Its `not_compared`
+includes `syntax` because the old snapshot uses the base layer only. Compare
+the named reference independently of extra rows produced by the change in
+layer coverage.
+
+```sh
+set -eu
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/project/src"
+cat >"$scratch/project/Cargo.toml" <<'TOML'
+[package]
+name = "policy-example"
+version = "0.1.0"
+edition = "2024"
+TOML
+cat >"$scratch/project/Cargo.lock" <<'TOML'
+version = 4
+
+[[package]]
+name = "policy-example"
+version = "0.1.0"
+TOML
+cat >"$scratch/policy.toml" <<'TOML'
+format-version = 1
+[scope]
+include = ["src/client.rs", "src/service.rs"]
+
+[[module]]
+name = "client"
+paths = ["src/client.rs"]
+
+[[module]]
+name = "service"
+paths = ["src/service.rs"]
+
+[[rule]]
+name = "directions"
+kind = "allowed-dependencies"
+group-by = "module"
+allowed = [{ from = "client", to = "service" }]
+TOML
+printf 'pub mod client;\npub mod service;\n' >"$scratch/project/src/lib.rs"
+printf 'pub fn run() -> u32 { 0 }\n' >"$scratch/project/src/client.rs"
+printf 'pub fn answer() -> u32 { 42 }\n' >"$scratch/project/src/service.rs"
+gosanja index --root "$scratch/project" --out "$scratch/old" --layers base
+gosanja validate "$scratch/old" --root "$scratch/project"
+printf 'pub fn run() -> u32 { crate::service::answer() }\n' >"$scratch/project/src/client.rs"
+gosanja index --root "$scratch/project" --out "$scratch/new" --layers base,syntax
+gosanja validate "$scratch/new" --root "$scratch/project"
+
+gosanja diff "$scratch/old" "$scratch/new" --out "$scratch/diff"
+jq 'select(.change == "added" and .rel == "ref" and
+    (.from.new | endswith("run().")) and (.to.new | endswith("answer().")))' \
+    "$scratch/diff/relations.jsonl"
+jq '.not_compared' "$scratch/diff/manifest.json"
+
+for snapshot in old new; do
+    check=$(gosanja structure check "$scratch/$snapshot" \
+        --config "$scratch/policy.toml" --format json)
+    printf '%s\n' "$check" | jq '.rules[0].coverage."observed-pairs"'
+    gosanja structure explain "$scratch/$snapshot" service \
+        --config "$scratch/policy.toml" --format json |
+        jq '.rules[0].incoming'
+done
+```
 
 ## Repository checks
 

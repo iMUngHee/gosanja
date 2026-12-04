@@ -6,7 +6,7 @@ use gosanja_schema::snapshot::{GapKind, LayerState, Manifest, Scope, Tool};
 use gosanja_structure_graph::{Edge, LayoutEdge, order};
 use serde::Serialize;
 
-use super::policy::{AllowScope, Metric, Rule};
+use super::policy::{AllowScope, GroupBy, Metric, Module, Policy, Rule, Sites};
 use super::projection::{Graph, Notice, Pair};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -41,6 +41,8 @@ pub(super) struct Input<'a> {
     schema: &'a str,
     tool: &'a Tool,
     scopes: &'a [Scope],
+    #[serde(flatten)]
+    pub identity: Option<&'a SnapshotIdentity>,
 }
 
 impl<'a> From<&'a Manifest> for Input<'a> {
@@ -49,8 +51,16 @@ impl<'a> From<&'a Manifest> for Input<'a> {
             schema: &manifest.schema,
             tool: &manifest.tool,
             scopes: &manifest.scopes,
+            identity: None,
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct SnapshotIdentity {
+    pub snapshot_id: String,
+    pub manifest_created_unix_ms: Option<u128>,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +105,112 @@ pub(super) struct RuleReport<'a> {
     pub comparison: Option<Comparison<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<super::workspace::Report<'a>>,
+    #[serde(flatten)]
+    pub guidance: Option<RuleGuidance<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct RuleGuidance<'a> {
+    group_by: GroupBy,
+    reference_site: Sites,
+    incoming: Vec<Evidence<'a>>,
+    remaining_incoming: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct ConfigReport<'a> {
+    format_version: u32,
+    mode: &'static str,
+    subject: &'a str,
+    scope: &'static str,
+    modules: Vec<&'a Module>,
+    rules: Vec<ConfigRule<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct ConfigRule<'a> {
+    name: &'a str,
+    group_by: GroupBy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    membership: Option<BTreeSet<&'a str>>,
+    allowed: Vec<Direction<'a>>,
+}
+
+impl<'a> ConfigReport<'a> {
+    pub fn new(policy: &'a Policy, subject: &'a str) -> Self {
+        let included = policy.scope.contains(subject);
+        let mut modules: Vec<_> = policy
+            .modules
+            .iter()
+            .filter(|module| module.contains(subject))
+            .collect();
+        modules.sort_unstable_by_key(|module| module.name.as_str());
+        let mut rules: Vec<_> = policy
+            .rules
+            .iter()
+            .map(|rule| {
+                let mut names = BTreeSet::new();
+                if included {
+                    if rule.group_by == GroupBy::File {
+                        names.insert(subject);
+                    } else {
+                        names.extend(modules.iter().map(|module| module.name.as_str()));
+                    }
+                }
+                let mut allowed = allowed(rule);
+                allowed.retain(|direction| direction.includes(&names));
+                ConfigRule {
+                    name: &rule.name,
+                    group_by: rule.group_by,
+                    membership: (rule.group_by != GroupBy::WorkspacePackage).then_some(names),
+                    allowed,
+                }
+            })
+            .collect();
+        rules.sort_unstable_by_key(|rule| rule.name);
+        Self {
+            format_version: 1,
+            mode: "config-only",
+            subject,
+            scope: if included { "included" } else { "excluded" },
+            modules,
+            rules,
+        }
+    }
+
+    pub fn write_text(&self, mut out: impl Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "declared guidance for {} ({})",
+            self.subject, self.scope
+        )?;
+        for module in &self.modules {
+            writeln!(out, "\nmodule {}", module.name)?;
+            if let Some(description) = &module.description {
+                writeln!(out, "{description}")?;
+            }
+            writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
+        }
+        for rule in &self.rules {
+            writeln!(out, "\n{} · {}", rule.name, enum_name(rule.group_by))?;
+            match &rule.membership {
+                None => writeln!(out, "  package membership requires a snapshot")?,
+                Some(names) if names.is_empty() => writeln!(out, "  no declared membership")?,
+                Some(names) => {
+                    writeln!(
+                        out,
+                        "  membership: {}",
+                        names.iter().copied().collect::<Vec<_>>().join(", ")
+                    )?;
+                }
+            }
+            write_allowed(&mut out, &rule.allowed)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -257,6 +373,31 @@ fn evidence<'a>(
         },
         sites,
         remaining_sites,
+    }
+}
+
+pub(super) fn incoming<'a>(
+    graph: &Graph<'a>,
+    rule: &Rule,
+    chosen: &BTreeSet<&str>,
+) -> RuleGuidance<'a> {
+    const LIMIT: usize = 20;
+    let mut incoming = Vec::new();
+    let mut remaining_incoming = 0;
+    for (&pair @ (from, to), edge) in &graph.edges {
+        if chosen.contains(graph.nodes[to]) && !chosen.contains(graph.nodes[from]) {
+            if incoming.len() < LIMIT {
+                incoming.push(evidence(graph, edge, pair, "all"));
+            } else {
+                remaining_incoming += 1;
+            }
+        }
+    }
+    RuleGuidance {
+        group_by: rule.group_by,
+        reference_site: rule.reference_site,
+        incoming,
+        remaining_incoming,
     }
 }
 
@@ -628,20 +769,7 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
             .iter()
             .map(|previous| ("previous", previous)),
     ) {
-        writeln!(
-            out,
-            "{label}: snapshot {} · {} {}",
-            input.schema, input.tool.name, input.tool.version
-        )?;
-        for scope in input.scopes {
-            writeln!(
-                out,
-                "  scope {} · base {} · syntax {}",
-                scope.path,
-                enum_name(scope.layers.base),
-                enum_name(scope.layers.syntax)
-            )?;
-        }
+        input.write_text(label, &mut out)?;
     }
     for rule in &report.rules {
         let c = &rule.coverage;
@@ -668,12 +796,24 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
             c.held.count,
             c.gap_rows.values().sum::<usize>()
         )?;
-        for direction in &rule.allowed {
+        write_allowed(&mut out, &rule.allowed)?;
+        if let Some(guidance) = &rule.guidance {
             writeln!(
                 out,
-                "  allowed: {} -> {} ({})",
-                direction.from, direction.to, direction.scope
+                "  incoming dependencies (group-by {}, reference-site {}):",
+                enum_name(guidance.group_by),
+                enum_name(guidance.reference_site)
             )?;
+            for direction in &guidance.incoming {
+                write_evidence(&mut out, direction)?;
+            }
+            if guidance.remaining_incoming > 0 {
+                writeln!(
+                    out,
+                    "    {} more incoming directions",
+                    guidance.remaining_incoming
+                )?;
+            }
         }
         write_holds(&mut out, &c.held)?;
         write_notices(&mut out, "current", &c.notes)?;
@@ -698,6 +838,56 @@ pub(super) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result
                 }
             }
         }
+    }
+    Ok(())
+}
+
+impl Input<'_> {
+    fn write_text(&self, label: &str, out: &mut impl Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "{label}: snapshot {} · {} {}",
+            self.schema, self.tool.name, self.tool.version
+        )?;
+        if let Some(identity) = self.identity {
+            writeln!(out, "  snapshot id: {}", identity.snapshot_id)?;
+            if let Some(created) = identity.manifest_created_unix_ms {
+                writeln!(out, "  manifest creation (Unix ms): {created}")?;
+            }
+        }
+        for scope in self.scopes {
+            writeln!(
+                out,
+                "  scope {} · base {} · syntax {}",
+                scope.path,
+                enum_name(scope.layers.base),
+                enum_name(scope.layers.syntax)
+            )?;
+            if self.identity.is_some() {
+                if let Some(adapter) = &scope.adapter {
+                    writeln!(out, "    adapter: {} {}", adapter.name, adapter.version)?;
+                }
+                for indexer in &scope.indexers {
+                    writeln!(out, "    indexer: {} {}", indexer.name, indexer.version)?;
+                }
+                for build in &scope.builds {
+                    if let Some(profile) = &build.profile {
+                        writeln!(out, "    build {} · profile {profile}", build.id)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_allowed(out: &mut impl Write, directions: &[Direction<'_>]) -> io::Result<()> {
+    for direction in directions {
+        writeln!(
+            out,
+            "  allowed: {} -> {} ({})",
+            direction.from, direction.to, direction.scope
+        )?;
     }
     Ok(())
 }

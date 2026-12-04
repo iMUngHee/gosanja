@@ -30,9 +30,11 @@ const USAGE: &str = "usage:
   gosanja adapter describe <name or path>
   gosanja validate <snapshot> [--root <dir>]
   gosanja diff <old> <new> --out <dir>
-  gosanja structure check <snapshot> [--previous <snapshot>] [--config <path>] [--format text|json]
+  gosanja structure check <snapshot> [--previous <snapshot>]
+                          [--config <path>] [--format text|json] [--timings]
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
-                            [--config <path>] [--format text|json]
+                            [--config <path>] [--format text|json] [--timings]
+  gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]
 The structure commands and their policy and report formats are experimental.
 An adapter argument that is absolute or holds a path separator is a program; any other is the
 name of an installed adapter. To run a program found on PATH, give its path.";
@@ -111,21 +113,37 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
     }
 }
 
-/// `--name value` pairs and positional arguments.
+/// Named values, switches, and positional arguments.
 #[derive(Debug, Default)]
 struct Options {
     named: Vec<(&'static str, PathBuf)>,
+    switches: Vec<&'static str>,
     positional: Vec<PathBuf>,
 }
 
 impl Options {
     fn parse(args: &[OsString], known: &[&'static str]) -> Result<Self, Failure> {
+        Self::parse_with_switches(args, known, &[])
+    }
+
+    fn parse_with_switches(
+        args: &[OsString],
+        known: &[&'static str],
+        switches: &[&'static str],
+    ) -> Result<Self, Failure> {
         let mut out = Self::default();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             let text = arg.to_string_lossy();
             if !text.starts_with("--") {
                 out.positional.push(PathBuf::from(arg));
+                continue;
+            }
+            if let Some(&name) = switches.iter().find(|name| **name == text) {
+                if out.switches.contains(&name) {
+                    return Err(usage(&format!("{name} given twice")));
+                }
+                out.switches.push(name);
                 continue;
             }
             let name = known
@@ -148,6 +166,10 @@ impl Options {
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.as_path())
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.switches.contains(&name)
     }
 
     fn require(&self, name: &str) -> Result<&Path, Failure> {

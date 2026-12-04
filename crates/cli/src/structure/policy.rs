@@ -5,7 +5,7 @@ use gosanja_core::graph::is_valid_path;
 use gosanja_schema::snapshot::Rel;
 use gosanja_structure_graph::SiteBasis;
 use regex::Regex;
-use serde::{Deserialize, Deserializer, de};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use toml::Spanned;
 
 #[derive(Debug)]
@@ -34,16 +34,18 @@ pub(super) struct Scope {
     pub exclude: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Module {
     pub name: String,
     pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub package: Option<Package>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Package {
     pub manager: String,
@@ -57,7 +59,7 @@ pub(super) enum Kind {
     NoCycleRegression,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum GroupBy {
     File,
@@ -73,7 +75,7 @@ pub(super) enum TargetPlacement {
     DirectDefinition,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Sites {
     #[default]

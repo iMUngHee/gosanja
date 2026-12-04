@@ -6,6 +6,10 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Show recorded incoming dependencies and identify each snapshot in
+  `structure explain`. Use `explain --config-only` to read declared file scope,
+  membership and permitted directions without a snapshot. Structure commands
+  can emit a separate JSON timing record with `--timings`.
 - Fit the rail on narrow screens and show explanations for unavailable
   screens below its buttons. Keep Overview tiles and paths readable beside
   an open drawer, and give recorded gaps more room to show their full titles.

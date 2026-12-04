@@ -615,6 +615,9 @@ fn evidence_and_guidance() {
         ],
     );
     let report = check(root, &snapshot, None, 1);
+    assert!(report["inputs"]["current"].get("snapshot-id").is_none());
+    assert!(report["rules"][0].get("incoming").is_none());
+    assert!(report["rules"][0].get("group-by").is_none());
     let violation = &report["rules"][0]["violations"][0];
     assert_eq!(violation["remaining-sites"], 1);
     assert_eq!(
@@ -651,12 +654,30 @@ fn evidence_and_guidance() {
     ] {
         assert!(guide.contains(expected), "{expected} is missing in {guide}");
     }
+    assert!(!guide.contains("more incoming directions"));
     let report = explain(root, &snapshot, "alpha/lib.rs");
     assert_eq!(report["modules"][0]["name"], "alpha");
     assert_eq!(report["modules"][0]["paths"], json!(["alpha/"]));
     assert_eq!(report["modules"][0]["files"], json!(["alpha/lib.rs"]));
     assert_eq!(report["rules"][0]["coverage"]["files"], 1);
     assert_eq!(report["rules"][0]["coverage"]["gap-rows"], json!({}));
+    assert_eq!(report["rules"][0]["group-by"], "module");
+    assert_eq!(report["rules"][0]["reference-site"], "all");
+    assert_eq!(report["rules"][0]["remaining-incoming"], 0);
+    assert_eq!(
+        report["rules"][0]["incoming"],
+        json!([{
+            "from": "gamma",
+            "to": "alpha",
+            "scope": "all",
+            "sites": [
+                {"file": "gamma/lib.rs", "line": 2},
+                {"file": "gamma/lib.rs", "line": 3},
+                {"file": "gamma/lib.rs", "line": 4}
+            ],
+            "remaining-sites": 1
+        }])
+    );
     assert_eq!(
         report["rules"][0]["violations"]
             .as_array()
@@ -664,6 +685,230 @@ fn evidence_and_guidance() {
             .len(),
         1
     );
+}
+
+#[test]
+fn config_only_explains_declared_paths_without_a_snapshot() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = DIRECTIONS.replace(
+        "include = [\".\"]",
+        "include = [\".\"]\nexclude = [\"beta/ignored/\"]",
+    );
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    let config_only = |path: &str| {
+        let output = gosanja(
+            root,
+            &[
+                "structure",
+                "explain",
+                "--config-only",
+                path,
+                "--format",
+                "json",
+            ],
+        );
+        assert_status(&output, 0);
+        serde_json::from_slice::<Value>(&output.stdout).expect("declaration JSON")
+    };
+    let report = config_only("alpha/new.rs");
+    assert_eq!(report["format-version"], 1);
+    assert_eq!(report["mode"], "config-only");
+    assert_eq!(report["subject"], "alpha/new.rs");
+    assert_eq!(report["scope"], "included");
+    assert_eq!(report["modules"][0]["name"], "alpha");
+    assert_eq!(report["rules"][0]["membership"], json!(["alpha"]));
+    assert_eq!(
+        report["rules"][0]["allowed"],
+        json!([
+            {"from": "alpha", "to": "beta", "scope": "all"},
+            {"from": "beta", "to": "alpha", "scope": "test"}
+        ])
+    );
+    for key in ["status", "inputs", "coverage", "incoming"] {
+        assert!(report.get(key).is_none(), "unexpected {key}");
+        assert!(report["rules"][0].get(key).is_none(), "unexpected {key}");
+    }
+    let unmatched = config_only("unassigned/file.rs");
+    assert_eq!(unmatched["scope"], "included");
+    assert_eq!(unmatched["rules"][0]["membership"], json!([]));
+    assert_eq!(unmatched["rules"][0]["allowed"], json!([]));
+    let excluded = config_only("beta/ignored/file.rs");
+    assert_eq!(excluded["scope"], "excluded");
+    assert_eq!(excluded["rules"][0]["membership"], json!([]));
+    assert_eq!(excluded["rules"][0]["allowed"], json!([]));
+
+    let text = gosanja(
+        root,
+        &["structure", "explain", "--config-only", "alpha/new.rs"],
+    );
+    assert_status(&text, 0);
+    let text = String::from_utf8(text.stdout).expect("declaration text");
+    assert!(text.contains("declared paths: alpha/"));
+    assert!(text.contains("membership: alpha"));
+    assert!(text.contains("allowed: alpha -> beta (all)"));
+    let unmatched = gosanja(
+        root,
+        &[
+            "structure",
+            "explain",
+            "--config-only",
+            "unassigned/file.rs",
+        ],
+    );
+    assert_status(&unmatched, 0);
+    assert!(String::from_utf8_lossy(&unmatched.stdout).contains("no declared membership"));
+}
+
+#[test]
+fn config_only_validates_arguments_and_keeps_config_errors() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    for args in [
+        &["check", "--config-only", "alpha/lib.rs"][..],
+        &["explain", "snapshot", "--config-only", "alpha/lib.rs"],
+        &[
+            "explain",
+            "--previous",
+            "snapshot",
+            "--config-only",
+            "alpha/lib.rs",
+        ],
+        &["explain", "--config-only", "../alpha/lib.rs"],
+        &["explain", "--config-only", "/alpha/lib.rs"],
+        &[
+            "explain",
+            "--config-only",
+            "alpha/lib.rs",
+            "--timings",
+            "--timings",
+        ],
+    ] {
+        let command: Vec<_> = std::iter::once("structure")
+            .chain(args.iter().copied())
+            .collect();
+        assert_status(&gosanja(root, &command), 2);
+    }
+    let args = ["structure", "explain", "--config-only", "alpha/lib.rs"];
+    assert_status(&gosanja(root, &args), 3);
+    fs::write(root.join("gosanja.toml"), "bad declaration").expect("policy");
+    assert_status(&gosanja(root, &args), 2);
+}
+
+#[test]
+fn incoming_directions_are_bounded_and_respect_first_site() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = CYCLES.replace("reference-site = \"all\"", "reference-site = \"first\"");
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    let sources: Vec<_> = (0..22)
+        .map(|n| (format!("source{n:02}"), format!("source{n:02}/lib.rs")))
+        .collect();
+    let mut files = vec![FILES[0]];
+    files.extend(
+        sources
+            .iter()
+            .map(|(name, file)| (name.as_str(), file.as_str())),
+    );
+    let relations = sources
+        .iter()
+        .map(|(name, file)| reference(name, "alpha", file, &[2, 3]))
+        .collect();
+    let snapshot = snapshot(root, "bounds", &files, relations, &[]);
+    let report = explain(root, &snapshot, "alpha/lib.rs");
+    let rule = &report["rules"][0];
+    assert_eq!(rule["group-by"], "file");
+    assert_eq!(rule["reference-site"], "first");
+    assert_eq!(rule["remaining-incoming"], 2);
+    let incoming = rule["incoming"].as_array().expect("incoming directions");
+    assert_eq!(incoming.len(), 20);
+    assert_eq!(incoming[0]["from"], "source00/lib.rs");
+    assert_eq!(incoming[19]["from"], "source19/lib.rs");
+    assert_eq!(incoming[0]["to"], "alpha/lib.rs");
+    assert_eq!(incoming[0]["remaining-sites"], 0);
+    assert_eq!(
+        incoming[0]["sites"],
+        json!([{"file": "source00/lib.rs", "line": 3}])
+    );
+    let text = gosanja(
+        root,
+        &["structure", "explain", path_text(&snapshot), "alpha/lib.rs"],
+    );
+    assert_status(&text, 0);
+    assert!(String::from_utf8_lossy(&text.stdout).contains("2 more incoming directions"));
+}
+
+#[test]
+fn snapshot_identity_covers_relations_and_timings_keep_check_stdout() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let make_snapshot = |name, line| {
+        snapshot(
+            root,
+            name,
+            &FILES[..2],
+            vec![reference("alpha", "beta", "alpha/lib.rs", &[line])],
+            &[],
+        )
+    };
+    let first = make_snapshot("first", 1);
+    let copy = make_snapshot("copy", 1);
+    let changed = make_snapshot("changed", 2);
+    let guide = explain(root, &first, "beta");
+    let input = &guide["inputs"]["current"];
+    let id = input["snapshot-id"].as_str().expect("snapshot id");
+    assert_eq!(id.strip_prefix("sha256:").expect("digest prefix").len(), 64);
+    assert!(input.get("manifest-created-unix-ms").is_some());
+    assert_eq!(
+        explain(root, &copy, "beta")["inputs"]["current"]["snapshot-id"],
+        id
+    );
+    assert_ne!(
+        explain(root, &changed, "beta")["inputs"]["current"]["snapshot-id"],
+        id
+    );
+
+    let args = ["structure", "check", path_text(&first), "--format", "json"];
+    let plain = gosanja(root, &args);
+    let timed_args: Vec<_> = args.into_iter().chain(["--timings"]).collect();
+    let timed = gosanja(root, &timed_args);
+    assert_status(&plain, 4);
+    assert_status(&timed, 4);
+    assert_eq!(plain.stdout, timed.stdout);
+    assert_eq!(plain.stderr.as_slice(), b"");
+    let timings: Value = serde_json::from_slice(&timed.stderr).expect("timings JSON");
+    assert_eq!(timings["format-version"], 1);
+    assert_eq!(timings["current"]["input"]["snapshot-id"], id);
+    let phases = [
+        &timings["policy-us"],
+        &timings["current"]["read-us"],
+        &timings["current"]["validate-us"],
+        &timings["current"]["hash-us"],
+        &timings["evaluate-us"],
+        &timings["write-report-us"],
+    ];
+    let measured: u64 = phases
+        .iter()
+        .map(|phase| phase.as_u64().expect("microseconds"))
+        .sum();
+    assert!(timings["total-us"].as_u64().expect("total microseconds") >= measured);
+    assert!(timings.get("previous").is_none());
+
+    let config = gosanja(
+        root,
+        &[
+            "structure",
+            "explain",
+            "--config-only",
+            "alpha/lib.rs",
+            "--timings",
+        ],
+    );
+    assert_status(&config, 0);
+    let timings: Value = serde_json::from_slice(&config.stderr).expect("config timings");
+    assert!(timings.get("current").is_none());
+    assert!(timings["evaluate-us"].is_u64());
 }
 
 fn explain(root: &Path, snapshot: &Path, subject: &str) -> Value {
