@@ -998,30 +998,39 @@ fn scope_dependencies_distinguish_same_name_targets_and_count_unknowns() {
     );
 }
 
+fn container(name: &str, path: &str, parent: Option<&str>) -> Value {
+    let mut row = entity(name, path, 0);
+    row["role"] = json!("container");
+    if let Some(parent) = parent {
+        row["parent"] = json!(parent);
+    }
+    row
+}
+
 #[test]
 fn grouping_suggestions_report_unique_observed_containment_and_leave_default_tree() {
-    let container = |name, path, parent: Option<&str>| {
-        let mut row = entity(name, path, 0);
-        row["role"] = json!("container");
-        if let Some(parent) = parent {
-            row["parent"] = json!(parent);
-        }
-        row
-    };
     let files = [
         "src/foo.rs",
         "src/foo/part.rs",
         "src/conflict.rs",
         "src/conflict/child.rs",
+        "src/shared.rs",
+        "src/shared/child.rs",
     ]
     .map(file)
     .to_vec();
+    let mut local = container("inline", "src/foo.rs", Some("foo"));
+    local["def"]["name"] = json!([1, 0, 1, 1]);
     let entities = vec![
         container("foo", "src/foo.rs", None),
+        local,
         container("part", "src/foo/part.rs", Some("foo")),
         container("left", "src/conflict.rs", None),
         container("right", "src/conflict.rs", None),
         container("child", "src/conflict/child.rs", Some("left")),
+        container("shared", "src/shared.rs", None),
+        entity("separate-definition", "src/shared.rs", 1),
+        container("shared-child", "src/shared/child.rs", Some("shared")),
     ];
     let snapshot = build_snapshot(files, entities, vec![], vec![], "present", true);
     let page = snapshot
@@ -1032,6 +1041,7 @@ fn grouping_suggestions_report_unique_observed_containment_and_leave_default_tre
     assert_eq!(page.items[0].owner.definition.file, "src/foo.rs");
     assert_eq!(page.items[0].members[0].key, "part");
     assert_eq!(page.items[0].members[0].definition.file, "src/foo/part.rs");
+    assert_eq!(page.withheld_for_overlap, 0);
     let graph = snapshot.structure(&StructureOptions::default()).unwrap();
     let root = graph.view(StructureQuery::default()).unwrap();
     let scope = open(&graph, child(&root, "src"));
@@ -1043,4 +1053,77 @@ fn grouping_suggestions_report_unique_observed_containment_and_leave_default_tre
             .count(),
         0
     );
+}
+
+#[test]
+fn grouping_suggestions_keep_the_inner_group_and_count_overlaps_across_pages() {
+    let files = ["src/lib.rs", "src/a.rs", "src/a/b.rs", "src/a/b/c.rs"];
+    let entities = vec![
+        container("lib", files[0], None),
+        container("a", files[1], Some("lib")),
+        container("b", files[2], Some("a")),
+        container("c", files[3], Some("b")),
+    ];
+    let snapshot = build_snapshot(
+        files.map(file).to_vec(),
+        entities,
+        vec![],
+        vec![],
+        "present",
+        true,
+    );
+    let first = snapshot
+        .grouping_suggestions(PageRequest {
+            offset: 0,
+            limit: 1,
+        })
+        .unwrap();
+    assert_eq!(first.items[0].owner.key, "b");
+    assert_eq!(first.items[0].members[0].key, "c");
+    assert_eq!(first.withheld_for_overlap, 1);
+    let second = snapshot
+        .grouping_suggestions(PageRequest {
+            offset: first.next_offset.unwrap(),
+            limit: 1,
+        })
+        .unwrap();
+    assert_eq!(second.items[0].owner.key, "lib");
+    assert_eq!(second.items[0].members[0].key, "a");
+    assert_eq!(second.withheld_for_overlap, 1);
+    assert_eq!(second.next_offset, None);
+}
+
+#[test]
+fn grouping_suggestions_require_concrete_unambiguous_container_anchors() {
+    let files = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs", "g.rs"];
+    let mut first = container("first", files[0], None);
+    let mut second = container("second", files[1], None);
+    first["member_of"] = json!("collision");
+    second["member_of"] = json!("collision");
+    let entities = vec![
+        first,
+        second,
+        container("child", files[2], Some("first")),
+        json!({"key":"collision","name":"Collision","role":"container","group":true,"src":"core:identity"}),
+        json!({"key":"declared","name":"Declared","role":"container","src":"scip:fixture",
+            "decls":[{"file":files[3],"name":[0,0,0,1]},{"file":files[4],"name":[0,0,0,1]}]}),
+        container("declaration-child", files[5], Some("declared")),
+        container("parent", files[6], None),
+        container("other-child", files[3], Some("parent")),
+        json!({"key":"virtual","name":"Virtual","role":"container","parent":"parent",
+            "virtual":true,"src":"scip:fixture"}),
+    ];
+    let snapshot = build_snapshot(
+        files.map(file).to_vec(),
+        entities,
+        vec![],
+        vec![],
+        "present",
+        false,
+    );
+    let page = snapshot
+        .grouping_suggestions(PageRequest::default())
+        .unwrap();
+    assert_eq!(page.items, []);
+    assert_eq!(page.withheld_for_overlap, 0);
 }

@@ -127,17 +127,23 @@ references both for the snapshot and for the scope.
 
 Use `StructureModel::scope_dependencies` to page through outgoing targets by definition
 key. Targets with the same display name have distinct rows, and the page counts outgoing
-observations without an unambiguous definition separately. Use
-`StructureModel::definition_neighbors` with a definition key and direction to query
+observations without an unambiguous definition separately. Read `View.coverage` for
+external package references and unassigned references, including rows without sites.
+
+Use `StructureModel::definition_neighbors` with a definition key and direction to query
 incoming or outgoing references. References from or to members with a recorded owner
-contribute to the owner's counts. Evidence retains the original from and to keys and each
-recorded site. For source navigation, map the recorded ranges using bytes verified by
-`SnapshotModel::source`.
+contribute to the owner's counts. When both endpoints roll up to the same definition,
+it appears in its own neighbor list. Evidence retains the original from and to keys
+and each recorded site. For source navigation, map the recorded ranges using bytes
+verified by `SnapshotModel::source`.
 
 Call `SnapshotModel::grouping_suggestions` to request optional suggestions based on
 definition containment recorded in the snapshot. Each suggestion supplies the definition
-locations that support it. The caller can use those locations to decide whether to add a
-group rule.
+locations that support it. Files need a unique recorded owner and members need concrete
+definitions. When suggestions share files, the deepest eligible owner claims them first.
+Every page reports the total number of suggestions held back for this reason in
+`withheld_for_overlap`. The caller can use the recorded locations to decide whether to
+add a group rule.
 
 ## Diff queries
 
@@ -218,4 +224,28 @@ process under `/usr/bin/time -f '%M KiB'`.
 ```sh
 cargo build --manifest-path viewer/Cargo.toml --locked --release --example memory_probe
 viewer/target/release/examples/memory_probe /path/to/snapshot
+```
+
+### Structure checks against the Gosanja 0.4.0 release
+
+From the repository root, archive the release tag and use the tools built from that
+tag to index and validate its source. The ignored integration test uses that snapshot
+to check the file cycle and the original evidence for grouped definition references.
+
+```sh
+scratch=$(mktemp -d)
+mkdir "$scratch/source"
+git archive v0.4.0 | tar -x -C "$scratch/source"
+(
+  cd "$scratch/source"
+  cargo build --release --locked --target-dir "$scratch/target" \
+    -p gosanja -p gosanja-adapter-rust
+  "$scratch/target/release/gosanja" index --root . \
+    --adapter "$scratch/target/release/gosanja-adapter-rust" \
+    --out "$scratch/snapshot" --layers base,syntax
+  "$scratch/target/release/gosanja" validate "$scratch/snapshot" --root .
+)
+GOSANJA_STRUCTURE_BASELINE="$scratch/snapshot" \
+  cargo test --locked --manifest-path viewer/Cargo.toml \
+  --test structure_release -- --ignored --nocapture
 ```
