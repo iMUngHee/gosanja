@@ -333,31 +333,54 @@ fn crowded_parallel_ports_keep_their_spacing_and_touch_the_cards() {
 }
 
 #[test]
+fn readable_keeps_the_plain_route_when_ring_arcs_add_crossings() {
+    let nodes: Vec<_> = (0_u32..)
+        .zip([0, 0, 0, 1, 1, 1, 2, 2])
+        .map(|(id, rank)| node(id, rank, id))
+        .collect();
+    let edges: Vec<_> = (0_u32..)
+        .zip([
+            (0, 1),
+            (1, 0),
+            (0, 2),
+            (0, 5),
+            (0, 7),
+            (1, 2),
+            (2, 4),
+            (2, 6),
+            (3, 4),
+        ])
+        .map(|(id, (source, target))| edge(id, source, target))
+        .collect();
+    let widths = BTreeMap::new();
+    let readable = Scene::layout_readable(nodes.clone(), edges.clone(), &widths).unwrap();
+    let plain = Scene::layout_with_ring_option(nodes, edges, &widths, false).unwrap();
+    assert_eq!(readable.connections(), plain.connections());
+}
+
+#[test]
 fn top_down_independent_parallel_ports_keep_four_css_pixels_at_fit() {
-    let edges = (0..6).map(|id| edge(id, 0, 1)).collect();
-    let (scene, _) = Scene::layout_top_down(
-        vec![node(0, 0, 0), node(1, 1, 0)],
-        edges,
+    let scene = Scene::layout_top_down(
+        vec![node(0, 0, 0), node(1, 0, 1), node(2, 1, 0)],
+        vec![edge(0, 0, 1), edge(1, 1, 0), edge(2, 0, 2)],
         &BTreeMap::from([(0, 280.0), (1, 260.0)]),
-        false,
-        false,
     )
     .unwrap();
-    let [source, target] = scene.cards() else {
-        panic!("two ranks must retain their cards");
+    let [first, second, target] = scene.cards() else {
+        panic!("three nodes must retain their cards");
     };
-    assert!(source.origin[1] + source.size[1] < target.origin[1]);
-    assert!((source.size[1] - 49.0).abs() < 1e-6);
-    assert!(source.size[0] >= 280.0 - 1e-6);
-    let mut ports: Vec<_> = scene
-        .connections()
-        .iter()
-        .map(|path| path.points[0][0])
-        .collect();
-    ports.sort_unstable_by(f64::total_cmp);
-    for &[left, right] in ports.array_windows() {
-        assert!((right - left) * LABEL_MINIMUM_ZOOM >= 4.0);
-    }
+    assert!(first.origin[1] + first.size[1] < target.origin[1]);
+    assert!((first.size[1] - 49.0).abs() < 1e-6);
+    assert!(first.size[0] >= 280.0 - 1e-6);
+    let [out, back, down] = scene.connections() else {
+        panic!("each direction must retain its path");
+    };
+    let first_in = back.points.last().unwrap()[0];
+    let second_in = out.points.last().unwrap()[0];
+    assert!((first_in - out.points[0][0]) * LABEL_MINIMUM_ZOOM >= 4.0);
+    assert!((second_in - back.points[0][0]) * LABEL_MINIMUM_ZOOM >= 4.0);
+    assert_eq!(out.points[..2], down.points[..2]);
+    assert!((second.origin[1] - first.origin[1]).abs() < 1e-6);
 }
 
 #[test]

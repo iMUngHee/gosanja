@@ -146,6 +146,7 @@ export function Snapshot({
       pane: Pane;
       drawer: boolean;
       pageLength: number;
+      sourceOpen: boolean;
       focusId?: string;
     }[]
   >([]);
@@ -569,6 +570,7 @@ export function Snapshot({
       pane,
       drawer,
       pageLength: view?.rows.length ?? 0,
+      sourceOpen,
       focusId: document.activeElement?.id || undefined,
     });
     show(next, keepPane);
@@ -630,6 +632,9 @@ export function Snapshot({
       parent: entry?.screen.parent,
       previous: [],
     });
+    setSourceOpen(
+      entry?.sourceOpen ?? (!!parent?.focus || parentRoute.kind === "file"),
+    );
     if (parentRoute.kind === "files") {
       setDirectory({ path: parentRoute.directory, offset: 0, previous: [] });
       setPane("Summary");
@@ -923,6 +928,7 @@ export function Snapshot({
             <AtlasIcon name="filter" />
             <input
               type="checkbox"
+              aria-label={messages.includeTests}
               checked={!hideTests}
               onChange={(event) => {
                 resetSite();
@@ -946,7 +952,7 @@ export function Snapshot({
                 } else setScreen({ ...screen, offset: 0, previous: [] });
               }}
             />{" "}
-            {messages.includeTests}
+            <span class="app-action-label">{messages.includeTests}</span>
           </label>
           <span class="hidden-count" role="status" aria-busy={hiddenPending}>
             {hiddenPending
@@ -957,8 +963,14 @@ export function Snapshot({
           </span>
           {themePicker}
           {languagePicker}
-          <button class="quiet" onClick={openAnother}>
-            <AtlasIcon name="open" /> {messages.openAnother}
+          <button
+            class="quiet"
+            aria-label={messages.openAnother}
+            title={messages.openAnother}
+            onClick={openAnother}
+          >
+            <AtlasIcon name="open" />
+            <span class="app-action-label">{messages.openAnother}</span>
           </button>
         </div>
       </header>
@@ -968,6 +980,8 @@ export function Snapshot({
             <div class="nav-item" key={entry}>
               <button
                 class="nav-link"
+                aria-label={messages.menu[entry]}
+                title={messages.menu[entry]}
                 aria-current={section === entry ? "page" : undefined}
                 aria-disabled={!!unavailable[entry]}
                 aria-describedby={
@@ -978,7 +992,7 @@ export function Snapshot({
                 }}
               >
                 <AtlasIcon name={entry} />
-                {messages.menu[entry]}
+                <span class="nav-label">{messages.menu[entry]}</span>
               </button>
               {unavailable[entry] && (
                 <span class="nav-reason" id={"nav-reason-" + entry}>
@@ -1056,31 +1070,39 @@ export function Snapshot({
                 >
                   {(
                     [
-                      ["tree", messages.fileTree],
-                      ["outside", messages.structure.outside],
-                      ["properties", messages.structure.properties],
-                      ["details", messages.panes.Details],
+                      ["tree", messages.fileTree, "folder"],
+                      ["outside", messages.structure.outside, "outgoing"],
+                      [
+                        "properties",
+                        messages.structure.properties,
+                        "Structure",
+                      ],
+                      ["details", messages.panes.Details, "Overview"],
                     ] as const
-                  ).map(([drawer, label]) => (
+                  ).map(([drawer, label, icon]) => (
                     <button
                       class="quiet"
                       data-map-toggle={drawer}
                       key={drawer}
                       aria-controls={"structure-panel-" + drawer}
                       aria-expanded={structureDrawer === drawer}
-                      aria-label={drawer === "outside" ? label : undefined}
+                      aria-label={label}
+                      title={label}
                       aria-describedby={
                         drawer === "outside"
                           ? "structure-outside-count"
                           : undefined
                       }
-                      onClick={() =>
+                      onClick={() => {
+                        if (matchMedia("(max-width: 1000px)").matches)
+                          setSourceOpen(false);
                         setStructureDrawer(
                           structureDrawer === drawer ? undefined : drawer,
-                        )
-                      }
+                        );
+                      }}
                     >
-                      {label}
+                      <AtlasIcon name={icon} />
+                      <span class="structure-action-label">{label}</span>
                       {drawer === "outside" && (
                         <data
                           id="structure-outside-count"
@@ -1102,10 +1124,15 @@ export function Snapshot({
                       openFile ? "structure-panel-source" : undefined
                     }
                     aria-expanded={!!openFile && sourceOpen}
+                    aria-label={messages.source}
+                    title={messages.source}
                     disabled={!openFile}
                     onClick={() => setSourceOpen(!sourceOpen)}
                   >
-                    {messages.source}
+                    <AtlasIcon name="source" />
+                    <span class="structure-action-label">
+                      {messages.source}
+                    </span>
                   </button>
                 </nav>
               )}
@@ -1302,8 +1329,30 @@ export function Snapshot({
                   aria-label={messages.sourceEvidence}
                 >
                   <div class="source-panel-controls">
+                    {!target && (
+                      <button
+                        class="quiet structure-back-to-map"
+                        onClick={() => {
+                          setSourceOpen(false);
+                          workspace.current
+                            ?.querySelector<HTMLButtonElement>(
+                              '[data-map-toggle="source"]',
+                            )
+                            ?.focus();
+                        }}
+                      >
+                        <AtlasIcon name="back" /> {messages.structure.map}
+                      </button>
+                    )}
                     {parentRoute && (
-                      <button class="quiet source-back" onClick={back}>
+                      <button
+                        class="quiet source-back"
+                        onClick={() => {
+                          back();
+                          if (matchMedia("(max-width: 1000px)").matches)
+                            setSourceOpen(false);
+                        }}
+                      >
                         <AtlasIcon name="back" /> {messages.back}
                       </button>
                     )}

@@ -56,6 +56,36 @@ function busiestCorridor(cards, routes) {
   return busiest;
 }
 
+function joinCorridors(paths) {
+  const axes = [new Map(), new Map()];
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i++) {
+      const from = path[i - 1];
+      const to = path[i];
+      const along = Number(from[0] === to[0]);
+      const fixed = from[1 - along];
+      assert.equal(fixed, to[1 - along], "Expected an orthogonal route");
+      const intervals = axes[along].get(fixed) ?? [];
+      intervals.push([Math.min(from[along], to[along]), Math.max(from[along], to[along])]);
+      axes[along].set(fixed, intervals);
+    }
+  }
+  const routes = [];
+  for (const [along, axis] of axes.entries()) {
+    for (const [fixed, intervals] of axis) {
+      const union = [];
+      for (const [first, last] of intervals.sort(([a], [b]) => a - b)) {
+        const previous = union.at(-1);
+        if (previous && previous[1] >= first) previous[1] = Math.max(previous[1], last);
+        else union.push([first, last]);
+      }
+      for (const [start, end] of union)
+        routes.push([along ? [[fixed, start], [fixed, end]] : [[start, fixed], [end, fixed]]]);
+    }
+  }
+  return routes;
+}
+
 function bundledGeometry(input) {
   const map = new MapScene({ ...input, readable: true, bundled: true });
   const packed = map.take_packed();
@@ -63,7 +93,6 @@ function bundledGeometry(input) {
   map.zoom_at(0, 0, zoom);
   const membership = new Map();
   const trunks = new Map();
-  const departures = new Map();
   const branches = [];
   const names = packed.node_labels.map((label) => label);
   const cards = names.map((label, index) => {
@@ -89,22 +118,11 @@ function bundledGeometry(input) {
       packed.points[first + point * 2], packed.points[first + point * 2 + 1],
     ]);
     const member = membership.get(id);
-    const descent = input.top_down && member && !member[1] && points.length >= 5
-      && points[0][0] === points[1][0] && points[2][0] === points[3][0] && points[2][1] < points[3][1];
-    const branch = member
-      ? (member[1] ? points.slice(0, -2) : points.slice(descent ? 3 : 2))
-      : points;
-    if (descent) {
-      const [x, y] = points[2];
-      const channel = member[0] + ":" + x + ":" + y;
-      const departure = departures.get(channel) ?? [[x, y], [x, y]];
-      departure[1][1] = Math.max(departure[1][1], points[3][1]);
-      departures.set(channel, departure);
-    }
+    const branch = member ? (member[1] ? points.slice(0, -2) : points.slice(2)) : points;
     assert.ok(branch.slice(1).some((end, j) => [0.25, 0.5, 0.75].some((fraction) => {
       const matches = pickAt(branch[j], end, fraction);
-      return matches.length === 1 && matches[0] === id;
-    })), `No exclusive branch hit for direction ${id} in ${input.scope}`);
+      return matches.includes(id) && (packed.shared_corridors || matches.length === 1);
+    })), `No selectable branch for direction ${id} in ${input.scope}`);
     branches.push([branch]);
     if (!member) continue;
     const [trunkId, atTarget] = member;
@@ -132,7 +150,15 @@ function bundledGeometry(input) {
     assert.ok(!pickAt(...line, fraction).includes(members[0]));
     map.set_hidden_edges(new Uint32Array());
   }
-  const routes = [...branches, ...trunks.values(), ...Array.from(departures.values(), (line) => [line])];
+  const routes = packed.shared_corridors
+    ? joinCorridors(branches.flat())
+    : [...branches, ...trunks.values()];
+  if (packed.shared_corridors && cards.length) {
+    const left = Math.min(...cards.map((card) => card.x));
+    const right = Math.max(...cards.map((card) => card.x + card.width));
+    assert.ok(routes.flat(2).every(([x]) => x >= left && x <= right),
+      `A direction leaves the card area in ${input.scope}`);
+  }
   const result = {
     cards, routes, membership: [...membership],
     branches: branches.length, trunks: trunks.size,
@@ -219,12 +245,7 @@ for (const file of inputs) {
     assert.equal(topDownScore.sharedLength, 0);
     assert.ok(topDownScore.minimumParallelGap === null ||
       topDownScore.minimumParallelGap * label_minimum_zoom() >= minimum_lane_pitch());
-    const topDownPlain = measure(geometry(() => new MapScene({
-      ...topDownInput,
-      readable: true,
-      bundled: false,
-    })).routes);
-    assert.ok(topDownScore.crossings <= topDownPlain.crossings);
+    assert.ok(topDownScore.crossings <= measure(reference[0].routes).crossings);
     assert.equal(bundled.branches, input.edges.length);
     assert.equal(bundledScore.sharedLength, 0);
     assert.ok(
@@ -262,7 +283,12 @@ for (const file of inputs) {
           busiestCorridor: bundled.busiestCorridor,
           unbundledCorridor: busiestCorridor(readable[0].cards, readable[0].routes),
         },
-        flow: { ...topDownScore, cardHeight: topDown.cards[0]?.height, trunks: topDown.trunks },
+        flow: {
+          ...topDownScore,
+          paintedSegments: topDownScore.routedEdges,
+          routedEdges: topDown.branches,
+          cardHeight: topDown.cards[0]?.height,
+        },
         elk: score(reference),
       }),
     );

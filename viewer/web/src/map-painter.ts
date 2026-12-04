@@ -12,6 +12,8 @@ export type MapGeometry = {
   muted_edges?: ReadonlySet<number>;
   dashed_edges?: ReadonlySet<number>;
   linked_edge_labels?: boolean;
+  shared_corridors?: boolean;
+  edge_colors?: ReadonlyMap<number, string>;
 };
 
 export type Camera = { x: number; y: number; zoom: number };
@@ -223,7 +225,12 @@ export function paintMap(
     }
   }
   const visible = visibleWorld(camera, size);
-  const routes = paintEdges(context, geometry, zoom, colors, focusedEdge);
+  const routes = geometry.shared_corridors
+    ? paintCorridors(context, geometry, zoom, colors, focusedEdge)
+    : {
+        obstacles: paintEdges(context, geometry, zoom, colors, focusedEdge),
+        sharedArrivals: undefined,
+      };
   const blockers = routes.obstacles.filter((box) => overlaps(box, visible));
   const { cards, nodes, node_labels: labels, node_details: details } = geometry;
   let fileCountsOmitted = 0;
@@ -293,7 +300,7 @@ export function paintMap(
     geometry,
     visible,
     blockers,
-    routes.sharedDepartures,
+    routes.sharedArrivals,
     zoom,
     colors,
     focusedEdge,
@@ -313,20 +320,7 @@ function paintEdges(
 ) {
   const { edges, points, muted_edges, dashed_edges } = geometry;
   const obstacles: PaintBlocker[] = [];
-  const span = 8 / zoom;
   const dash = [4 / zoom, 3 / zoom];
-  const departures = new Map<
-    string,
-    {
-      x: number;
-      top: number;
-      bottom: number;
-      edges: number[];
-      muted: boolean;
-      dashed: boolean;
-    }
-  >();
-  const sharedDepartures = new Set<number>();
   const trunks = new Map<
     number,
     {
@@ -337,6 +331,7 @@ function paintEdges(
       high: number;
       muted: boolean;
       dashed: boolean;
+      color: string;
     }
   >();
   for (let i = 0; i < edges.length; i += 5) {
@@ -352,32 +347,14 @@ function paintEdges(
     const fork = points[at + 2 * step + along];
     const muted = muted_edges?.has(id) ?? false;
     const dashed = dashed_edges?.has(id) ?? false;
-    if (
-      !branch.atTarget &&
-      along === 0 &&
-      edges[i + 4] >= 5 &&
-      points[first + 4] === points[first + 6] &&
-      points[first + 5] < points[first + 7]
-    ) {
-      const x = points[first + 4];
-      const top = points[first + 5];
-      const bottom = points[first + 7];
-      const channel = branch.trunk + ":" + x + ":" + top;
-      const departure = departures.get(channel);
-      if (departure) {
-        departure.bottom = Math.max(departure.bottom, bottom);
-        departure.edges.push(id);
-        departure.muted &&= muted;
-        departure.dashed &&= dashed;
-      } else
-        departures.set(channel, { x, top, bottom, edges: [id], muted, dashed });
-    }
+    const color = geometry.edge_colors?.get(id) ?? colors.edge;
     const trunk = trunks.get(branch.trunk);
     if (trunk) {
       trunk.low = Math.min(trunk.low, fork);
       trunk.high = Math.max(trunk.high, fork);
       trunk.muted &&= muted;
       trunk.dashed &&= dashed;
+      if (trunk.color !== color) trunk.color = colors.edge;
     } else {
       trunks.set(branch.trunk, {
         port,
@@ -387,6 +364,7 @@ function paintEdges(
         high: Math.max(spine[along], fork),
         muted,
         dashed,
+        color,
       });
     }
   }
@@ -399,6 +377,7 @@ function paintEdges(
     high,
     muted,
     dashed,
+    color,
   } of trunks.values()) {
     const start: [number, number] = [...spine];
     const end: [number, number] = [...spine];
@@ -406,7 +385,7 @@ function paintEdges(
     end[along] = high;
     context.globalAlpha =
       muted || focusedEdge !== undefined ? mutedRouteOpacity : 1;
-    context.strokeStyle = colors.edge;
+    context.strokeStyle = color;
     context.lineWidth = 2 * clearance;
     context.setLineDash(dashed ? dash : []);
     context.beginPath();
@@ -420,20 +399,6 @@ function paintEdges(
       lineBounds(start, end, clearance),
     );
   }
-  for (const { x, top, bottom, edges, muted, dashed } of departures.values()) {
-    if (edges.length < 2) continue;
-    for (const edge of edges) sharedDepartures.add(edge);
-    context.globalAlpha =
-      muted || focusedEdge !== undefined ? mutedRouteOpacity : 1;
-    context.strokeStyle = colors.edge;
-    context.lineWidth = 2 * clearance;
-    context.setLineDash(dashed ? dash : []);
-    context.beginPath();
-    context.moveTo(x, top);
-    context.lineTo(x, bottom);
-    context.stroke();
-    obstacles.push(lineBounds([x, top], [x, bottom], clearance));
-  }
   const arrows = new Set<number>();
   const draw = (i: number) => {
     const id = edges[i];
@@ -442,16 +407,15 @@ function paintEdges(
     const end = start + edges[i + 4] * 2;
     const active = id === focusedEdge;
     const branch = geometry.branches?.get(id);
-    const drawStart =
-      !active && branch?.atTarget === false
-        ? start + (sharedDepartures.has(id) ? 6 : 4)
-        : start;
+    const drawStart = !active && branch?.atTarget === false ? start + 4 : start;
     const drawEnd = !active && branch?.atTarget ? end - 4 : end;
     const muted =
       !active && (focusedEdge !== undefined || muted_edges?.has(id));
     context.globalAlpha = muted ? mutedRouteOpacity : 1;
     context.lineWidth = (active ? 3 : 1.25) / zoom;
-    context.strokeStyle = active ? colors.active : colors.edge;
+    context.strokeStyle = active
+      ? colors.active
+      : (geometry.edge_colors?.get(id) ?? colors.edge);
     context.setLineDash(dashed_edges?.has(id) ? dash : []);
     context.beginPath();
     context.moveTo(points[drawStart], points[drawStart + 1]);
@@ -474,29 +438,17 @@ function paintEdges(
       points[previous + 1] === y
     )
       previous -= 2;
-    if (previous >= start) {
-      const dx = x - points[previous];
-      const dy = y - points[previous + 1];
-      const scale = (active ? 7 : 5) / (zoom * Math.hypot(dx, dy));
-      obstacles.push({
-        left: x - span,
-        top: y - span,
-        right: x + span,
-        bottom: y + span,
-      });
-      context.setLineDash([]);
-      context.beginPath();
-      context.moveTo(
-        x - dx * scale - (dy * scale) / 2,
-        y - dy * scale + (dx * scale) / 2,
+    if (previous >= start)
+      paintArrow(
+        context,
+        obstacles,
+        x,
+        y,
+        x - points[previous],
+        y - points[previous + 1],
+        zoom,
+        active,
       );
-      context.lineTo(x, y);
-      context.lineTo(
-        x - dx * scale + (dy * scale) / 2,
-        y - dy * scale - (dx * scale) / 2,
-      );
-      context.stroke();
-    }
   };
   let activeOffset: number | undefined;
   for (let i = 0; i < edges.length; i += 5) {
@@ -506,7 +458,158 @@ function paintEdges(
   if (activeOffset !== undefined) draw(activeOffset);
   context.globalAlpha = 1;
   context.setLineDash([]);
-  return { obstacles, sharedDepartures };
+  return obstacles;
+}
+
+function paintArrow(
+  context: PaintContext,
+  obstacles: PaintBlocker[],
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  zoom: number,
+  active: boolean,
+) {
+  const scale = (active ? 7 : 5) / (zoom * Math.hypot(dx, dy));
+  const begin: [number, number] = [
+    x - dx * scale - (dy * scale) / 2,
+    y - dy * scale + (dx * scale) / 2,
+  ];
+  const end: [number, number] = [
+    x - dx * scale + (dy * scale) / 2,
+    y - dy * scale - (dx * scale) / 2,
+  ];
+  obstacles.push(
+    lineBounds(begin, [x, y], context.lineWidth / 2),
+    lineBounds([x, y], end, context.lineWidth / 2),
+  );
+  context.setLineDash([]);
+  context.beginPath();
+  context.moveTo(...begin);
+  context.lineTo(x, y);
+  context.lineTo(...end);
+  context.stroke();
+}
+
+function paintCorridors(
+  context: PaintContext,
+  geometry: MapGeometry,
+  zoom: number,
+  colors: MapColors,
+  focusedEdge?: number,
+) {
+  const { edges, points, hidden_edges, muted_edges, dashed_edges } = geometry;
+  const obstacles: PaintBlocker[] = [];
+  const sharedArrivals = new Set<number>();
+  type Part = {
+    id: number;
+    point: number;
+    terminal: boolean;
+    color: string;
+    muted: boolean;
+  };
+  type Event = { at: number; part: Part; start: boolean };
+  const axes = [new Map<number, Event[]>(), new Map<number, Event[]>()];
+  const arrows = new Map<
+    string,
+    { x: number; y: number; dy: number; parts: Part[] }
+  >();
+  for (let i = 0; i < edges.length; i += 5) {
+    const id = edges[i];
+    if (hidden_edges?.has(id)) continue;
+    const first = edges[i + 3] * 2;
+    const last = first + (edges[i + 4] - 1) * 2;
+    const color = geometry.edge_colors?.get(id) ?? colors.edge;
+    const muted = muted_edges?.has(id) ?? false;
+    for (let point = first + 2; point <= last; point += 2) {
+      const vertical = points[point - 2] === points[point];
+      const along = vertical ? 1 : 0;
+      const fixed = points[point + 1 - along];
+      const from = points[point + along - 2];
+      const to = points[point + along];
+      if (from === to) continue;
+      const part = { id, point, terminal: point === last, color, muted };
+      const axis = axes[along];
+      const events = axis.get(fixed) ?? [];
+      events.push({ at: Math.min(from, to), part, start: true });
+      events.push({ at: Math.max(from, to), part, start: false });
+      axis.set(fixed, events);
+      if (part.terminal) {
+        const x = points[point];
+        const y = points[point + 1];
+        const dy = Math.sign(to - from);
+        const port = [x, y, dy].join(",");
+        const arrow = arrows.get(port);
+        if (arrow) arrow.parts.push(part);
+        else arrows.set(port, { x, y, dy, parts: [part] });
+      }
+    }
+  }
+
+  function style(parts: Part[]) {
+    const active = parts.find((part) => part.id === focusedEdge);
+    const color = parts[0].color;
+    context.strokeStyle = active
+      ? colors.active
+      : parts.every((part) => part.color === color)
+        ? color
+        : colors.edge;
+    context.globalAlpha =
+      !active &&
+      (focusedEdge !== undefined || parts.every((part) => part.muted))
+        ? mutedRouteOpacity
+        : 1;
+    context.lineWidth = (active ? 3 : parts.length > 1 ? 2.4 : 1.25) / zoom;
+    return active;
+  }
+
+  // Each interval between two endpoints is painted once, even when its
+  // membership changes partway down a bus or a vertical stem.
+  for (const [along, axis] of axes.entries()) {
+    for (const [fixed, events] of axis) {
+      events.sort((a, b) => a.at - b.at);
+      const members = new Set<Part>();
+      let previous = events[0].at;
+      for (const { at, part, start } of events) {
+        if (at > previous && members.size) {
+          const parts = [...members];
+          const active = style(parts);
+          if (parts.length > 1) {
+            for (const member of parts) {
+              if (member.terminal) sharedArrivals.add(member.id);
+            }
+          }
+          const from: [number, number] = along
+            ? [fixed, previous]
+            : [previous, fixed];
+          const to: [number, number] = along ? [fixed, at] : [at, fixed];
+          const dashed = parts.every(
+            (p) => p.terminal && dashed_edges?.has(p.id),
+          );
+          context.setLineDash(dashed ? [4 / zoom, 3 / zoom] : []);
+          context.beginPath();
+          context.moveTo(...from);
+          context.lineTo(...to);
+          context.stroke();
+          obstacles.push({
+            ...lineBounds(from, to, context.lineWidth / 2),
+            segment: (active ?? parts[0]).point,
+          });
+        }
+        if (start) members.add(part);
+        else members.delete(part);
+        previous = at;
+      }
+    }
+  }
+  for (const { x, y, dy, parts } of arrows.values()) {
+    const active = style(parts);
+    paintArrow(context, obstacles, x, y, 0, dy, zoom, !!active);
+  }
+  context.globalAlpha = 1;
+  context.setLineDash([]);
+  return { obstacles, sharedArrivals };
 }
 
 function segmentBounds(points: Float64Array, end: number, inset = 0): Bounds {
@@ -535,7 +638,7 @@ function paintEdgeLabels(
   geometry: MapGeometry,
   visible: Bounds,
   blockers: PaintBlocker[],
-  sharedDepartures: ReadonlySet<number>,
+  sharedArrivals: ReadonlySet<number> | undefined,
   zoom: number,
   colors: MapColors,
   focusedEdge?: number,
@@ -595,9 +698,10 @@ function paintEdgeLabels(
     const first = edges[edgeOffset + 3] * 2;
     const end = first + edges[edgeOffset + 4] * 2;
     const branch = geometry.branches?.get(id);
-    const from =
-      branch?.atTarget === false
-        ? first + (sharedDepartures.has(id) ? 6 : 4)
+    const from = geometry.shared_corridors
+      ? end - 4
+      : branch?.atTarget === false
+        ? first + 4
         : first;
     const to = branch?.atTarget ? end - 4 : end;
     const anchors: {
@@ -630,9 +734,16 @@ function paintEdgeLabels(
       });
     }
     if (!segments.length) return;
+    if (sharedArrivals?.has(id) && !active) {
+      counts.omitted++;
+      return;
+    }
     segments.sort((a, b) => Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy));
     for (const { x, y, dx, dy, point } of segments.slice(0, 4)) {
-      const acrossX = dx === 0 ? width / 2 + padding : 0;
+      const acrossX =
+        dx === 0
+          ? width / 2 + (geometry.shared_corridors ? 5 / zoom : padding)
+          : 0;
       const acrossY = dy === 0 ? height / 2 + padding : 0;
       for (const along of [0.5, 0.25, 0.75]) {
         for (const side of [-1, 1]) {
@@ -680,7 +791,9 @@ function paintEdgeLabels(
         block(lead);
         context.globalAlpha =
           active || focusedEdge === undefined ? 1 : mutedRouteOpacity;
-        context.fillStyle = active ? colors.active : colors.edge;
+        context.fillStyle = active
+          ? colors.active
+          : (geometry.edge_colors?.get(id) ?? colors.edge);
         context.fillRect(
           lead.left,
           lead.top,

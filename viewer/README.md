@@ -57,23 +57,26 @@ references. Independent lines stay at least four CSS pixels apart at Fit. Scroll
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
-Select a directed edge on the map or in a list to see its recorded reference sites
-and open the first site in the reader. A shared line lists its individual directions.
-The boxes above and below the map summarize outside targets and open the outside
-reference drawer. Choose another site to move the reader to it. Panels reserve their
-own space, and the reader opens below the map. In a short, wide window, the reader
-and an open drawer sit side by side under the map. Attach the recorded source
-to verify its contents and use **Open target** where the snapshot records an exact target.
-Close the reader or a drawer with Escape to return focus to its button. The current
-scope, selection, camera and attached source are kept when panels close.
+Select a directed edge on the map or in a list to see its recorded reference
+sites and open the first site in the reader. Select a shared line to see the
+directions that use that segment. The outside-reference drawer lists incoming
+and outgoing targets. Choose another site to move the reader to it. On a
+wide screen the reader opens below the map. On a compact screen, **Source**
+and **Structure map** switch between the reader and the map. Attach the recorded
+source to verify it and use **Open target** when the snapshot records an exact
+target. Escape returns focus to the button that opened the reader or drawer.
+The scope, selection, camera and attached source persist when a panel closes.
 
 Numbers beside branches count references in that direction. The legend explains
 shared lines and the map reports branch labels and card file counts omitted for
-space. Hover a branch or open its list entry to see its count. The map starts with
-all reference kinds and tests visible. **Minimum references** filters directions
-by their displayed counts and reports how many it hides. Changing **Include
-tests** reports the number of hidden observations. Coverage reports external and
-unassigned references separately.
+space. Hover a branch or open its list entry to see the count. Type, constant,
+and other partition the reference sites using the target's recorded kind.
+Calls and implementations count separate records and may describe the same
+relationship as a reference. The map shows when call facts are unavailable.
+**Minimum references** filters directions by their displayed reference counts
+and reports how many it hides. On compact screens, open **Map controls** for
+the filter and scroll controls. **Include tests** reports hidden observations.
+Coverage reports external and unassigned references separately.
 
 Review the recorded definition locations under **Grouping suggestions** before applying
 a group. Use **Remove group** to return its files to directory placement. A bookmark

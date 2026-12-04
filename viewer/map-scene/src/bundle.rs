@@ -6,7 +6,6 @@ const MAX_BUNDLE_CARDS: usize = 64;
 const MAX_BUNDLE_EDGES: usize = 256;
 const MAX_COMPARISONS: usize = 720_000;
 const MAX_ANCHORS_PER_TRUNK: usize = 4;
-const MAX_DEPARTURE_COMPARISONS: usize = 720_000;
 
 /// An edge that shares its terminal approach with other directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,113 +56,15 @@ impl Scene {
     /// Shares terminal approaches where the branch can keep its original other end.
     /// Routing without bundles remains available through the ordinary scene constructors.
     pub fn bundle_directions(&mut self) -> Vec<Branch> {
-        self.bundle_at_pitch(MINIMUM_LANE_PITCH, false)
+        self.bundle_at_pitch(MINIMUM_LANE_PITCH)
     }
 
     /// Shares terminal approaches while preserving readable Fit's lane spacing.
     pub fn bundle_readable_directions(&mut self) -> Vec<Branch> {
-        self.bundle_at_pitch(READABLE_LANE_PITCH, false)
+        self.bundle_at_pitch(READABLE_LANE_PITCH)
     }
 
-    pub(crate) fn bundle_readable_sources(&mut self) -> Vec<Branch> {
-        self.bundle_at_pitch(READABLE_LANE_PITCH, true)
-    }
-
-    pub(crate) fn extend_downward_trunks(&mut self, branches: &[Branch]) {
-        let mut groups = BTreeMap::<u32, Vec<usize>>::new();
-        for branch in branches.iter().filter(|branch| !branch.at_target) {
-            let index = self
-                .connections
-                .binary_search_by_key(&branch.edge, |edge| edge.edge.id);
-            if let Ok(index) = index {
-                groups.entry(branch.trunk).or_default().push(index);
-            }
-        }
-        let mut remaining = MAX_DEPARTURE_COMPARISONS;
-        for (trunk, group) in groups {
-            if remaining == 0 {
-                break;
-            }
-            let (_, background) = partition_segments(self, branches, &group);
-            let current = trunk_segments(
-                trunk,
-                false,
-                group.iter().map(|&index| {
-                    let connection = &self.connections[index];
-                    (connection.edge.id, connection.points.as_slice())
-                }),
-            );
-            let Some(baseline) = score(self, &current, &background, None, &mut remaining) else {
-                break;
-            };
-            let departures: Vec<_> = group
-                .iter()
-                .filter_map(|&index| {
-                    downward_leg(&self.connections[index].points)
-                        .map(|(start, end)| (index, start, end))
-                })
-                .collect();
-            let mut best = None;
-            for &(_, start, end) in &departures {
-                let mut nearby: Vec<_> = departures
-                    .iter()
-                    .filter(|(_, other, finish)| {
-                        start[1].total_cmp(&other[1]).is_eq()
-                            && (start[0] - other[0]).abs() <= 10.0 * READABLE_LANE_PITCH
-                            && finish[1] <= end[1]
-                    })
-                    .collect();
-                if nearby.len() < 2 || remaining == 0 {
-                    continue;
-                }
-                nearby.sort_unstable_by(|a, b| {
-                    (a.1[0] - start[0])
-                        .abs()
-                        .total_cmp(&(b.1[0] - start[0]).abs())
-                });
-                for count in [nearby.len(), nearby.len().min(3)] {
-                    let revisions: BTreeMap<_, _> = nearby[..count]
-                        .iter()
-                        .map(|&&(index, _, _)| {
-                            let mut points = self.connections[index].points.clone();
-                            points[2][0] = start[0];
-                            points[3][0] = start[0];
-                            (index, points)
-                        })
-                        .collect();
-                    let painted = trunk_segments(
-                        trunk,
-                        false,
-                        group.iter().map(|&index| {
-                            let connection = &self.connections[index];
-                            let points = revisions.get(&index).unwrap_or(&connection.points);
-                            (connection.edge.id, points.as_slice())
-                        }),
-                    );
-                    if let Some(crossings) = score(
-                        self,
-                        &painted,
-                        &background,
-                        Some(READABLE_LANE_PITCH),
-                        &mut remaining,
-                    ) && crossings <= baseline
-                        && best
-                            .as_ref()
-                            .is_none_or(|(previous, _)| (Reverse(count), crossings) < *previous)
-                    {
-                        best = Some(((Reverse(count), crossings), revisions));
-                    }
-                }
-            }
-            if let Some((_, revisions)) = best {
-                for (index, points) in revisions {
-                    self.connections[index].points = points;
-                }
-            }
-        }
-    }
-
-    fn bundle_at_pitch(&mut self, pitch: f64, source_first: bool) -> Vec<Branch> {
+    fn bundle_at_pitch(&mut self, pitch: f64) -> Vec<Branch> {
         if self.cards.len() > MAX_BUNDLE_CARDS || self.connections.len() > MAX_BUNDLE_EDGES {
             return Vec::new();
         }
@@ -197,9 +98,7 @@ impl Scene {
             .into_iter()
             .filter(|(_, group)| group.len() > 1)
             .collect();
-        groups.sort_unstable_by_key(|(key, group)| {
-            (source_first && key.1, Reverse(group.len()), *key)
-        });
+        groups.sort_unstable_by_key(|(key, group)| (Reverse(group.len()), *key));
         let mut assigned = vec![false; self.connections.len()];
         let mut branches = Vec::new();
         let mut remaining = MAX_COMPARISONS;
@@ -328,16 +227,6 @@ fn partition_segments(
     (original, segments)
 }
 
-fn downward_leg(points: &[Point]) -> Option<(Point, Point)> {
-    let &[port, spine, start, end, _, ..] = points else {
-        return None;
-    };
-    (port[0].total_cmp(&spine[0]).is_eq()
-        && start[0].total_cmp(&end[0]).is_eq()
-        && start[1] < end[1])
-        .then_some((start, end))
-}
-
 fn trunk_segments<'a>(
     trunk: u32,
     at_target: bool,
@@ -345,7 +234,6 @@ fn trunk_segments<'a>(
 ) -> Vec<PaintedSegment> {
     let mut segments = Vec::new();
     let mut shaft: Option<Segment> = None;
-    let mut departures = BTreeMap::<_, (u32, Segment)>::new();
     let arm_id = u64::from(trunk) + (1_u64 << 32);
     for (index, (id, points)) in paths.into_iter().enumerate() {
         let at = |index| {
@@ -365,29 +253,12 @@ fn trunk_segments<'a>(
         }
         let exclusive = if at_target {
             &points[..points.len() - 2]
-        } else if let Some((start, end)) = downward_leg(points) {
-            let key = (start[0].to_bits(), start[1].to_bits());
-            let departure = departures.entry(key).or_insert((
-                id,
-                Segment {
-                    vertical: true,
-                    axis: start[0],
-                    span: [start[1], end[1]],
-                },
-            ));
-            departure.1.span[1] = departure.1.span[1].max(end[1]);
-            &points[3..]
         } else {
             &points[2..]
         };
         segments.extend(route_segments(u64::from(id), exclusive));
     }
     segments.extend(shaft.map(|part| (arm_id, part)));
-    segments.extend(
-        departures
-            .into_values()
-            .map(|(id, leg)| (u64::from(id), leg)),
-    );
     segments
 }
 
@@ -423,4 +294,81 @@ fn score(
         }
     }
     Some(crossings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NodeInput;
+
+    #[test]
+    fn bundled_routes_cannot_cross_card_interiors_or_crowd_independent_routes() {
+        let scene = Scene::fixed(
+            vec![NodeInput {
+                id: 0,
+                rank: 0,
+                ordinal: 0,
+                label: String::new(),
+            }],
+            Vec::new(),
+        )
+        .unwrap();
+        let [left, top] = scene.cards[0].origin;
+        let crossing = Segment::new([[left - 2.0, top + 10.0], [left + 5.0, top + 10.0]]).unwrap();
+        let candidate = Segment::new([[left - 22.0, top - 2.0], [left - 6.0, top - 2.0]]).unwrap();
+        let crowded = Segment::new([[left - 20.0, top - 5.0], [left - 4.0, top - 5.0]]).unwrap();
+        let clear = Segment::new([[left - 20.0, top - 10.0], [left - 4.0, top - 10.0]]).unwrap();
+        let pitch = Some(READABLE_LANE_PITCH);
+        assert_eq!(score(&scene, &[(0, crossing)], &[], pitch, &mut 8), None);
+        assert_eq!(
+            score(&scene, &[(0, candidate)], &[(1, crowded)], pitch, &mut 8),
+            None
+        );
+        assert_eq!(
+            score(&scene, &[(0, candidate)], &[(1, clear)], pitch, &mut 8),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn bundling_prefers_the_anchor_with_fewer_painted_crossings() {
+        let nodes = (0_u32..)
+            .zip([0, 0, 0, 1, 1, 1, 2, 2])
+            .map(|(id, rank)| NodeInput {
+                id,
+                rank,
+                ordinal: id,
+                label: String::new(),
+            })
+            .collect();
+        let edges = (0_u32..)
+            .zip([
+                (0, 1),
+                (1, 0),
+                (1, 2),
+                (1, 5),
+                (1, 6),
+                (1, 7),
+                (2, 3),
+                (2, 4),
+                (2, 5),
+                (3, 5),
+                (3, 6),
+                (3, 7),
+                (4, 6),
+                (4, 7),
+                (5, 7),
+            ])
+            .map(|(id, (source, target))| crate::EdgeInput {
+                id,
+                source,
+                target,
+                label: String::new(),
+            })
+            .collect();
+        let mut scene = Scene::layout_readable(nodes, edges, &BTreeMap::new()).unwrap();
+        let branches = scene.bundle_readable_directions();
+        let (_, painted) = partition_segments(&scene, &branches, &[]);
+        assert_eq!(score(&scene, &painted, &[], None, &mut 10_000), Some(3));
+    }
 }

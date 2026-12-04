@@ -1,7 +1,11 @@
 import type { ComponentChild } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { AtlasIcon } from "./icons.js";
 import type { MapScene as Scene } from "../bindings/gosanja_map.js";
-import type { StructureMapView } from "../bindings/gosanja_web.js";
+import type {
+  StructureMapView,
+  StructureEdge,
+} from "../bindings/gosanja_web.js";
 import { useDisplay } from "./display-text.js";
 import {
   backingSize,
@@ -39,6 +43,10 @@ type ActiveScene = {
   minimum: number;
   kinds: Bindings["MapSelection"];
   fileCounts: number[];
+  kindsByEdge: ReadonlyMap<
+    number,
+    StructureEdge["reference_kinds"][number]["kind"] | "mixed"
+  >;
 };
 
 type ScrollAxis = { maximum: number; position: number };
@@ -83,8 +91,11 @@ export function StructureMap({
   const [omittedFiles, setOmittedFiles] = useState(0);
   const [revealClipped, setRevealClipped] = useState(false);
   const [noticesClosed, setNoticesClosed] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsButton = useRef<HTMLButtonElement>(null);
   const [hoveredCard, setHoveredCard] = useState<number>();
   const [hoveredEdge, setHoveredEdge] = useState<number>();
+  const [hoveredDirections, setHoveredDirections] = useState(0);
   const frame = useRef(0);
   const pointer = useRef<[number, number] | undefined>(undefined);
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
@@ -92,6 +103,8 @@ export function StructureMap({
   );
 
   function trunkMatches(current: ActiveScene, id: number) {
+    if (current.geometry.shared_corridors)
+      return [...current.map.picked_edges()];
     const trunk = current.geometry.branches?.get(id)?.trunk;
     if (trunk === undefined) return [];
     return [...current.map.picked_edges()].filter(
@@ -154,12 +167,17 @@ export function StructureMap({
               : [...next],
           );
         }
+        const directions =
+          pointer.current && camera.selection === current.kinds.Edge
+            ? trunkMatches(current, camera.id).length
+            : 0;
         const hovered =
           pointer.current &&
           camera.selection === current.kinds.Edge &&
-          trunkMatches(current, camera.id).length < 2
+          directions < 2
             ? { kind: "edge" as const, id: camera.id }
             : undefined;
+        setHoveredDirections(directions);
         setHoveredCard(
           pointer.current && camera.selection === current.kinds.Card
             ? camera.id
@@ -173,6 +191,12 @@ export function StructureMap({
           {
             ...current.geometry,
             hidden_edges: hidden.current,
+            edge_colors: new Map(
+              Array.from(current.kindsByEdge, ([id, kind]) => [
+                id,
+                value("--map-kind-" + kind),
+              ]),
+            ),
             node_details: current.fileCounts.map((count) =>
               formatFiles.current(count),
             ),
@@ -186,7 +210,7 @@ export function StructureMap({
             card: value("--surface"),
             border: value("--line"),
             text: value("--text"),
-            edge: value("--source-function"),
+            edge: value("--map-kind-other"),
             active: value("--amber"),
             mono: value("--mono"),
           },
@@ -352,6 +376,7 @@ export function StructureMap({
               branches,
               dashed_edges: dashed,
               linked_edge_labels: true,
+              shared_corridors: packed.shared_corridors,
             };
             const files = new Map(
               view.nodes.map(({ node, counts }) => [
@@ -366,6 +391,19 @@ export function StructureMap({
               initialFit: false,
               minimum,
               kinds: bindings.MapSelection,
+              kindsByEdge: new Map(
+                view.edges.map(({ id, reference_kinds }) => {
+                  const visible = reference_kinds.filter(
+                    ({ counts }) => counts.shown > 0,
+                  );
+                  return [
+                    id,
+                    visible.length > 1
+                      ? "mixed"
+                      : (visible[0]?.kind ?? "other"),
+                  ];
+                }),
+              ),
               fileCounts: Array.from(
                 { length: nodes.length / 3 },
                 (_, i) => files.get(nodes[i * 3]) ?? 0,
@@ -408,16 +446,19 @@ export function StructureMap({
         return;
       }
 
-      // Fit already centers the camera for its measured viewport. Only pan
-      // for changes since the viewport the camera was last positioned for.
+      // Desktop panes resize around the map center. Compact drawers keep
+      // the viewport origin in place and expose more of the map when closed.
       const previous = current.viewport;
       if (previous?.width === width && previous.height === height) return;
       surface.removeAttribute("data-initial-fit");
-      if (previous)
+      if (previous) {
+        const compactDrawer =
+          width === previous.width && matchMedia("(max-width: 1000px)").matches;
         current.map.pan(
           (width - previous.width) / 2,
-          (height - previous.height) / 2,
+          compactDrawer ? 0 : (height - previous.height) / 2,
         );
+      }
       current.viewport = { width, height };
       repaint();
     });
@@ -546,8 +587,27 @@ export function StructureMap({
 
   const hoveredName = view.nodes.find(({ node }) => node.id === hoveredCard)
     ?.node.name;
-  const hoveredCount = view.edges.find((edge) => edge.id === hoveredEdge)
-    ?.counts.shown;
+  const hoveredDirection = view.edges.find((edge) => edge.id === hoveredEdge);
+  const hoveredDescription =
+    hoveredDirection &&
+    [
+      labels.references(hoveredDirection.counts.shown) +
+        " (" +
+        hoveredDirection.reference_kinds
+          .filter(({ counts }) => counts.shown > 0)
+          .map(
+            ({ kind, counts }) =>
+              labels.relationKinds[kind] + " " + formatNumber(counts.shown),
+          )
+          .join(", ") +
+        ")",
+      view.call_facts.observed_call_rows
+        ? labels.callCount(hoveredDirection.independent_facts.calls.shown)
+        : labels.callFacts.absent,
+      labels.implementationCount(
+        hoveredDirection.independent_facts.implements.shown,
+      ),
+    ].join(" · ");
   const selectedCount =
     selection?.kind === "edge"
       ? view.edges.find((edge) => edge.id === selection.id)?.counts.shown
@@ -651,7 +711,16 @@ export function StructureMap({
         />
       </div>
       {!!view.nodes.length && (
-        <div class="detail-actions structure-map-tools map-workspace-controls">
+        <div
+          class="detail-actions structure-map-tools map-workspace-controls"
+          onKeyDown={(event) => {
+            const { key } = event;
+            if (key !== "Escape" || !optionsOpen) return;
+            event.stopPropagation();
+            setOptionsOpen(false);
+            optionsButton.current?.focus();
+          }}
+        >
           <button
             class="quiet"
             aria-label={labels.zoomIn}
@@ -672,38 +741,60 @@ export function StructureMap({
             {labels.fit}
           </button>
           <button
-            class="quiet"
-            disabled={!selection}
-            onClick={() => reveal(true)}
+            class="quiet structure-map-options-toggle"
+            ref={optionsButton}
+            aria-label={labels.mapOptions}
+            aria-expanded={optionsOpen}
+            aria-controls="structure-map-options"
+            title={labels.mapOptions}
+            onClick={() => setOptionsOpen(!optionsOpen)}
           >
-            {labels.reveal}
+            <AtlasIcon name="filter" />
           </button>
-          {scroll?.map(({ maximum, position }, axis) =>
-            maximum ? (
-              <input
-                type="range"
-                key={axis}
-                aria-label={
-                  axis === 0 ? labels.scrollAcross : labels.scrollDown
-                }
-                title={axis === 0 ? labels.scrollAcross : labels.scrollDown}
-                min={0}
-                max={maximum}
-                value={position}
-                onInput={(event) =>
-                  scrollTo(axis, event.currentTarget.valueAsNumber)
-                }
-              />
-            ) : null,
-          )}
-          {action}
+          <div
+            class="structure-map-options"
+            id="structure-map-options"
+            data-expanded={optionsOpen}
+          >
+            <button
+              class="quiet"
+              disabled={!selection}
+              onClick={() => reveal(true)}
+            >
+              {labels.reveal}
+            </button>
+            {scroll?.map(({ maximum, position }, axis) =>
+              maximum ? (
+                <input
+                  type="range"
+                  key={axis}
+                  aria-label={
+                    axis === 0 ? labels.scrollAcross : labels.scrollDown
+                  }
+                  title={axis === 0 ? labels.scrollAcross : labels.scrollDown}
+                  min={0}
+                  max={maximum}
+                  value={position}
+                  onInput={(event) =>
+                    scrollTo(axis, event.currentTarget.valueAsNumber)
+                  }
+                />
+              ) : null,
+            )}
+            {action}
+          </div>
         </div>
       )}
       <div class="structure-map-notices map-workspace-notices">
         <div class="structure-notice-copy">
-          {(hoveredName || hoveredCount !== undefined) && (
+          {(hoveredName ||
+            hoveredDescription !== undefined ||
+            hoveredDirections > 1) && (
             <p class="structure-offscreen" role="tooltip">
-              {hoveredName ?? labels.references(hoveredCount!)}
+              {hoveredName ??
+                (hoveredDirections > 1
+                  ? labels.directionCount(hoveredDirections)
+                  : hoveredDescription)}
             </p>
           )}
           {!pending && !noticesClosed && (

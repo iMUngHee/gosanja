@@ -34,6 +34,38 @@ export function korean(): Catalog {
         legendCycle: "순환 참조",
         legendShared: "공통 선",
         legendReferenceCount: "참조 수",
+        relationKinds: {
+          call: "호출",
+          type: "타입",
+          constant: "상수",
+          implements: "구현",
+          other: "기타",
+          mixed: "혼합",
+        },
+        kindCounts: "기록된 관계 종류",
+        kindCountsNote:
+          "호출과 구현은 참조와 별도로 집계하며 같은 관계를 가리킬 수 있습니다.",
+        callFacts: {
+          complete: "호출 사실 기록됨",
+          partial: "호출 사실 일부 기록",
+          absent: "호출 사실 없음",
+        },
+        callCoverageGaps: (count) =>
+          "기록된 호출 수집 누락 " + formatNumber(count) + "건",
+        foldedFacts: "카드 안의 관계 사실",
+        unmappedFacts: {
+          without_references: "참조가 없는 기록된 방향",
+          reference_edge_hidden: "필터로 참조가 숨겨진 기록된 방향",
+        },
+        callCount: (count) => "호출 " + formatNumber(count) + "건",
+        implementationCount: (count) => "구현 " + formatNumber(count) + "건",
+        unplacedAttribution: {
+          source: "출발 위치로 귀속",
+          target: "도착 위치로 귀속",
+          root: "프로젝트 루트로 귀속",
+        },
+        unplacedFacts: "양끝을 모두 배치하지 못한 관계 사실",
+        "external-relations": "외부 관계 사실",
         legendTrunk:
           "여러 방향이 공통 선을 씁니다. 공통 선을 누르면 해당 방향을 볼 수 있습니다.",
         legendCounts: "갈래 옆 숫자는 그 방향의 참조 위치 수입니다.",
@@ -54,6 +86,7 @@ export function korean(): Catalog {
         zoomIn: "확대",
         zoomOut: "축소",
         fit: "지도 맞춤",
+        mapOptions: "지도 조작",
         scrollAcross: "지도 가로 스크롤",
         scrollDown: "지도 세로 스크롤",
         reveal: "선택 항목 찾기",
@@ -77,7 +110,6 @@ export function korean(): Catalog {
         outputs: "외부를 사용",
         allEdges: "지도 간선",
         noEdges: "이 범위 안의 항목 사이에 기록된 참조가 없습니다.",
-        allKinds: "참조 종류를 한데 표시합니다.",
         edgeDirection:
           "층은 위에서 아래로 이어집니다. 화살촉은 참조 대상을 가리킵니다.",
         counts: (shown, hidden) =>

@@ -33,6 +33,10 @@
   --source-mark: color-mix(in srgb, var(--amber) 26%, var(--surface));
   --source-reference: var(--indigo);
   --source-gap: var(--red);
+  --map-kind-type: var(--source-type);
+  --map-kind-constant: var(--source-literal);
+  --map-kind-other: var(--muted);
+  --map-kind-mixed: #96d9b1;
 }
 :root[data-theme="Catppuccin"] {
   --canvas: #11111b;
@@ -54,6 +58,7 @@
   --source-comment: #9399b2;
   --source-type: #f9e2af;
   --source-function: #89b4fa;
+  --map-kind-mixed: #7ea38d;
 }
 :root[data-theme="Dracula"] {
   --canvas: #21222c;
@@ -75,6 +80,7 @@
   --source-comment: #6272a4;
   --source-type: #8be9fd;
   --source-function: #50fa7b;
+  --map-kind-mixed: #5ac199;
 }
 
 *,
@@ -1042,7 +1048,7 @@ mark.point {
     [legend] auto
     [outgoing] auto
     [drawer] auto
-    [reader] var(--structure-reader-track, auto);
+    [reader] auto;
 }
 
 @media (min-width: 1400px) {
@@ -1076,28 +1082,37 @@ mark.point {
   grid-area: legend / 1 / span 1 / -1;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px 14px;
   margin-inline: 8px;
   padding: 3px 7px;
   min-width: 0;
   white-space: nowrap;
-  overflow: auto hidden;
-  scrollbar-width: thin;
   color: var(--muted);
   font-size: 0.78rem;
 }
 
-.structure-legend :is(.legend-cycle, .legend-shared)::before {
+.structure-legend :is(.legend-cycle, .legend-shared, [data-kind])::before {
   display: inline-block;
   inline-size: 15px;
   margin-inline-end: 5px;
-  border-block-start: 2px solid var(--source-function);
+  border-block-start: 2px solid var(--legend-ink, var(--map-kind-other));
   vertical-align: middle;
   content: "";
 }
 
 .structure-legend .legend-cycle::before {
   border-block-start-style: dashed;
+}
+
+.structure-legend [data-kind="type"] {
+  --legend-ink: var(--map-kind-type);
+}
+.structure-legend [data-kind="constant"] {
+  --legend-ink: var(--map-kind-constant);
+}
+.structure-legend [data-kind="mixed"] {
+  --legend-ink: var(--map-kind-mixed);
 }
 
 .structure-map-first
@@ -1278,53 +1293,176 @@ mark.point {
   }
 }
 
+.structure-map-first .structure-map-options {
+  display: contents;
+}
+
+.structure-map-first
+  :is(
+    .map-workspace-actions .atlas-icon,
+    .structure-map-options-toggle,
+    .structure-back-to-map
+  ) {
+  display: none;
+}
+
 @media (max-width: 1000px) {
-  .structure-map-first.map-workspace-toolbar:has(
-      [data-map-drawer="source"]:not([hidden])
-    ) {
-    --structure-reader-track: minmax(0, 0.75fr);
+  .structure-map-first.map-workspace-toolbar {
+    grid-template-columns: max-content minmax(0, 1fr);
   }
 
-  .structure-map-first [data-map-drawer="source"]:not([hidden]) {
+  .structure-map-first .map-workspace-actions {
+    flex-wrap: nowrap;
+    max-inline-size: none;
+    margin-inline-end: 0;
+  }
+
+  .structure-map-first .structure-map-tools {
+    grid-row: actions;
+    grid-column: 2;
+    align-self: start;
+    flex-wrap: nowrap;
+    position: relative;
+    margin-inline-start: 4px;
+    padding-inline: 4px;
+    gap: 3px;
+    max-inline-size: none;
+  }
+
+  .structure-map-first .map-workspace-actions .quiet,
+  .structure-map-first .structure-map-tools > .quiet {
+    min-height: 30px;
+    padding-inline: 5px;
+    white-space: nowrap;
+  }
+
+  .structure-map-first
+    :is(
+      .map-workspace-actions .atlas-icon,
+      .structure-map-options-toggle,
+      .structure-back-to-map
+    ) {
+    display: inline-flex;
+  }
+
+  .structure-map-first :is(.structure-action-label, .map-workspace-boundary) {
+    display: none;
+  }
+
+  .structure-map-first .structure-map-options {
+    display: none;
+    position: absolute;
+    inset-block-start: calc(100% + 4px);
+    inset-inline-end: 0;
+    inline-size: max-content;
+    max-inline-size: min(290px, 85vw);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  .structure-map-first .structure-map-options[data-expanded="true"] {
+    display: flex;
+  }
+
+  .structure-map-first
+    .structure-map-tools:has(.structure-map-options[data-expanded="true"]) {
+    z-index: 3;
+  }
+
+  .structure-map-first .structure-breadcrumbs {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .structure-map-first .structure-legend {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .structure-map-first .structure-map-notices {
+    min-height: 24px;
+  }
+
+  .structure-map-first .structure-notice-copy {
+    display: block;
+  }
+
+  .structure-map-first.map-workspace-toolbar
+    [data-map-drawer="source"]:not([hidden]) {
+    grid-row: scope / -1;
+    justify-self: stretch;
+    width: auto;
     max-height: none;
+  }
+
+  .structure-map-first:has([data-map-drawer="source"]:not([hidden]))
+    :is(
+      .structure-map-viewport,
+      .structure-map-tools,
+      .structure-breadcrumbs,
+      .structure-legend,
+      .structure-map-notices,
+      [data-map-drawer]:not([data-map-drawer="source"])
+    ) {
+    visibility: hidden;
   }
 }
 
 @media (600px <= width <= 1000px) and (max-height: 600px) {
-  .structure-map-first.map-workspace-toolbar:has(
-      [data-map-drawer="source"]:not([hidden])
-    ) {
-    --structure-reader-track: minmax(0, 0.9fr);
+  .application:has(.structure-map-first) {
+    grid-template-columns: 52px minmax(0, 1fr);
   }
 
-  .structure-map-first.map-workspace-toolbar:has(
-      [data-map-drawer="source"]:not([hidden])
-    )
-    [data-map-drawer]:not([data-map-drawer="source"]):not([hidden]) {
-    grid-row: reader;
-    block-size: auto;
-    max-height: none;
+  .application:has(.structure-map-first) .app-bar {
+    min-height: 48px;
+    flex-wrap: nowrap;
+    gap: 8px;
   }
 
-  .structure-map-first .map-workspace-actions .quiet,
-  .structure-map-first .structure-breadcrumbs .text-button,
-  .structure-map-first .structure-boundary-summary {
-    min-height: 25px;
-    padding-block: 2px;
+  .application:has(.structure-map-first) .app-actions {
+    width: auto;
+    flex-wrap: nowrap;
+    justify-content: end;
+    margin-inline-start: auto;
   }
 
-  .structure-map-first .structure-boundary-summary {
-    margin-block: 2px;
+  .application:has(.structure-map-first) .app-action-label,
+  .application:has(.structure-map-first) .app-rail .nav-label {
+    display: none;
   }
 
-  .structure-map-first .structure-map-tools {
-    gap: 3px 4px;
-    padding-block: 3px;
-    align-items: center;
+  .application:has(.structure-map-first) .app-rail {
+    padding-inline: 5px;
   }
 
-  .structure-map-first .structure-map-tools input[type="range"] {
-    width: 2rem;
+  .application:has(.structure-map-first) .app-rail .nav-link {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .structure-map-first.map-workspace-toolbar {
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+  }
+
+  .structure-map-first .structure-breadcrumbs {
+    grid-row: actions;
+    grid-column: 3;
+    align-self: start;
+    margin-inline-start: 0;
+  }
+
+  .structure-map-first .structure-breadcrumbs .text-button {
+    min-height: 30px;
+    white-space: nowrap;
   }
 }
 
@@ -1357,7 +1495,20 @@ mark.point {
 .structure-map-first .structure-site-list .text-button {
   min-width: 0;
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+
+.structure-site-address {
+  overflow-wrap: normal;
+}
+
+.structure-site-address .source-path {
+  display: inline;
+  overflow: visible;
+}
+
+.structure-site-address > span:last-child {
+  white-space: nowrap;
 }
 
 .structure-properties-pane {

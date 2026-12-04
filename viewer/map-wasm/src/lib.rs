@@ -80,6 +80,9 @@ pub struct PackedScene {
     /// Geometry uses the supplied ordering, including when refinement exceeded its budget.
     #[wasm_bindgen(readonly)]
     pub uses_fixed_order: bool,
+    /// Top-down geometry intentionally shares the occupied portions of its corridors.
+    #[wasm_bindgen(readonly)]
+    pub shared_corridors: bool,
     /// Consecutive records of node ID, rank and ordinal in draw order.
     #[wasm_bindgen(readonly)]
     pub nodes: Uint32Array,
@@ -181,6 +184,7 @@ pub struct MapScene {
     hidden: BTreeSet<u32>,
     hits: Vec<u32>,
     unpacked_revision: Option<u32>,
+    shared_corridors: bool,
 }
 
 #[wasm_bindgen]
@@ -245,14 +249,9 @@ impl MapScene {
                 label: edge.label,
             })
             .collect();
-        let (scene, branches) = if input.top_down && input.readable && !fixed {
-            Scene::layout_top_down(
-                nodes,
-                edges,
-                &widths,
-                input.ring_arcs.unwrap_or(true),
-                input.bundled,
-            )
+        let shared_corridors = input.top_down && input.readable && input.bundled && !fixed;
+        let (scene, branches) = if shared_corridors {
+            Scene::layout_top_down(nodes, edges, &widths).map(|scene| (scene, Vec::new()))
         } else {
             let scene = if fixed {
                 Scene::layout_fixed(nodes, edges)
@@ -285,6 +284,7 @@ impl MapScene {
             hidden: BTreeSet::new(),
             hits: Vec::new(),
             unpacked_revision: Some(input.revision),
+            shared_corridors,
         })
     }
 
@@ -334,6 +334,7 @@ impl MapScene {
         Ok(Some(PackedScene {
             revision,
             uses_fixed_order: self.scene.uses_fixed_order(),
+            shared_corridors: self.shared_corridors,
             nodes: Uint32Array::from(nodes.as_slice()),
             cards: Float64Array::from(cards.as_slice()),
             node_labels,

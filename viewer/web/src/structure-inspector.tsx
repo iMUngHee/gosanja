@@ -6,11 +6,13 @@ import type {
   StructureMapView,
   StructureNode,
   StructureReply,
+  StructureRelationFactCounts,
   StructureScope,
   StructureSite,
 } from "../bindings/gosanja_web.js";
 import type { StructureBookmark } from "./address.js";
 import type { Send } from "./browser-worker.js";
+import { PathLabel } from "./details.js";
 import { useDisplay } from "./display-text.js";
 import { problemFrom } from "./input.js";
 import type { Problem } from "./input.js";
@@ -19,7 +21,12 @@ import { StructureMap } from "./structure-map.js";
 import type { MapItem } from "./map-painter.js";
 
 type Loaded = { request: string; revision: number; view: StructureMapView };
-type Panel = "dependencies" | "suggestions" | "neighbors" | undefined;
+type Panel =
+  | "dependencies"
+  | "external-relations"
+  | "suggestions"
+  | "neighbors"
+  | undefined;
 type Sites = Extract<StructureReply, { kind: "sites" }>;
 const root: StructureScope = { kind: "directory", path: "" };
 
@@ -278,9 +285,7 @@ export function StructureInspector({
               offset,
             }
           : { kind: "neighbors", key: activeDefinition, incoming, offset }
-        : panel === "suggestions"
-          ? { kind: "suggestions", offset }
-          : { kind: "dependencies", offset };
+        : { kind: panel === "neighbors" ? "dependencies" : panel, offset };
     void send({
       kind: "structure",
       query: {
@@ -466,33 +471,76 @@ export function StructureInspector({
       </ul>
     </section>
   );
-  const siteButton = ({ location, target }: StructureSite, index: number) => (
-    <li key={index}>
-      <button
-        class="text-button"
-        title={
-          location.file +
-          ":" +
-          (location.line + 1) +
-          ":" +
-          ((location.column ?? 0) + 1)
-        }
-        aria-current={
-          bookmark.site === index && !!page ? "location" : undefined
-        }
-        onClick={() => {
-          if (bookmark.site === index) source.current(location, "site");
-          else selectSite({ ...bookmark, site: index });
-        }}
-      >
-        {location.file}:{location.line + 1}:{(location.column ?? 0) + 1}
-      </button>
-      {target && (
-        <button class="quiet" onClick={() => source.current(target)}>
-          {labels.target}
+  const hasRelationFacts = ({
+    calls,
+    implements: implementations,
+  }: StructureRelationFactCounts) =>
+    calls.shown +
+      calls.hidden +
+      implementations.shown +
+      implementations.hidden >
+    0;
+  const relationFactCounts = ({
+    calls,
+    implements: implementations,
+  }: StructureRelationFactCounts) =>
+    (
+      [
+        ["call", calls],
+        ["implements", implementations],
+      ] as const
+    )
+      .filter(([, count]) => count.shown + count.hidden > 0)
+      .map(([kind, count]) => (
+        <div key={kind}>
+          <dt>{labels.relationKinds[kind]}</dt>
+          <dd>{labels.counts(count.shown, count.hidden)}</dd>
+        </div>
+      ));
+  const siteButton = ({ location, target }: StructureSite, index: number) => {
+    const line = ":" + (location.line + 1) + ":" + ((location.column ?? 0) + 1);
+    const address = location.file + line;
+    return (
+      <li key={index}>
+        <button
+          class="text-button"
+          title={address}
+          aria-label={address}
+          aria-current={
+            bookmark.site === index && !!page ? "location" : undefined
+          }
+          onClick={() => {
+            if (bookmark.site === index) source.current(location, "site");
+            else selectSite({ ...bookmark, site: index });
+          }}
+        >
+          <span class="structure-site-address">
+            <PathLabel path={location.file} />
+            <wbr />
+            <span>{line}</span>
+          </span>
         </button>
-      )}
-    </li>
+        {target && (
+          <button class="quiet" onClick={() => source.current(target)}>
+            {labels.target}
+          </button>
+        )}
+      </li>
+    );
+  };
+  const referenceTotals = { type: 0, constant: 0, other: 0 };
+  let callsOnMap = 0;
+  let implementationsOnMap = 0;
+  for (const route of view?.edges ?? []) {
+    if (route.incoming || route.outgoing || hidden.has(route.id)) continue;
+    callsOnMap += route.independent_facts.calls.shown;
+    implementationsOnMap += route.independent_facts.implements.shown;
+    for (const { kind, counts } of route.reference_kinds)
+      referenceTotals[kind] += counts.shown;
+  }
+  const referenceTotal = Object.values(referenceTotals).reduce(
+    (total, count) => total + count,
+    0,
   );
   return (
     <section
@@ -611,6 +659,25 @@ export function StructureInspector({
                 <span title={labels.legendCounts}>
                   {labels.legendReferenceCount}
                 </span>
+                <span>{labels.references(referenceTotal)}</span>
+                {(["type", "constant", "other"] as const).map((kind) => (
+                  <span key={kind} data-kind={kind}>
+                    {labels.relationKinds[kind]}{" "}
+                    {formatNumber(referenceTotals[kind])}
+                  </span>
+                ))}
+                <span data-kind="mixed">{labels.relationKinds.mixed}</span>
+                <span title={labels.kindCountsNote}>
+                  {view.call_facts.observed_call_rows
+                    ? labels.callCount(callsOnMap)
+                    : labels.callFacts.absent}
+                </span>
+                <span title={labels.kindCountsNote}>
+                  {labels.implementationCount(implementationsOnMap)}
+                </span>
+                {view.call_facts.status === "partial" && (
+                  <span>{labels.callFacts.partial}</span>
+                )}
               </section>
             )}
             {boundary(outgoingDirections, false)}
@@ -630,9 +697,7 @@ export function StructureInspector({
             data-map-drawer="properties"
             hidden={drawer !== "properties"}
           >
-            <p class="muted">
-              {labels.edgeDirection} {labels.allKinds}
-            </p>
+            <p class="muted">{labels.edgeDirection}</p>
             {trunk.length > 1 &&
               list(
                 visible.filter((item) => trunk.includes(item.id)),
@@ -649,6 +714,35 @@ export function StructureInspector({
               <section class="structure-evidence" aria-label={labels.sites}>
                 <h3>{labels.sites}</h3>
                 <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
+                <details class="structure-index">
+                  <summary>{labels.kindCounts}</summary>
+                  <p>{labels.references(edge.counts.shown)}</p>
+                  <dl class="structure-counts">
+                    {edge.reference_kinds.map(
+                      ({ kind, counts, recorded_kinds }) => (
+                        <div key={kind}>
+                          <dt>{labels.relationKinds[kind]}</dt>
+                          <dd>
+                            {labels.counts(counts.shown, counts.hidden)}
+                            {!!recorded_kinds.length && (
+                              <>
+                                {" "}
+                                · <code>{recorded_kinds.join(", ")}</code>
+                              </>
+                            )}
+                          </dd>
+                        </div>
+                      ),
+                    )}
+                  </dl>
+                  <dl class="structure-counts">
+                    {relationFactCounts(edge.independent_facts)}
+                  </dl>
+                  {!view.call_facts.observed_call_rows && (
+                    <p>{labels.callFacts.absent}</p>
+                  )}
+                  <p class="muted">{labels.kindCountsNote}</p>
+                </details>
                 <div class="detail-actions structure-site-controls">
                   <button
                     class="quiet"
@@ -775,6 +869,84 @@ export function StructureInspector({
                 </dl>
               )}
               <details class="structure-index">
+                <summary>{labels.kindCounts}</summary>
+                <p>{labels.callFacts[view.call_facts.status]}</p>
+                {!!view.call_facts.limitations && (
+                  <p>{labels.callCoverageGaps(view.call_facts.limitations)}</p>
+                )}
+                <ul class="structure-edges">
+                  {view.call_facts.layers.map(({ scope, layer, state }) => (
+                    <li key={scope + ":" + layer}>
+                      <code>{scope}</code> · <code>{layer}</code> ·{" "}
+                      <code>{state}</code>
+                    </li>
+                  ))}
+                </ul>
+                {hasRelationFacts(view.internal_relation_facts) && (
+                  <>
+                    <h3>{labels.foldedFacts}</h3>
+                    <dl class="structure-counts">
+                      {relationFactCounts(view.internal_relation_facts)}
+                    </dl>
+                  </>
+                )}
+                {(["without_references", "reference_edge_hidden"] as const).map(
+                  (reason) => {
+                    const group = view.unmapped_relation_directions[reason];
+                    if (!group.directions.shown && !group.directions.hidden)
+                      return null;
+                    return (
+                      <section key={reason}>
+                        <h3>{labels.unmappedFacts[reason]}</h3>
+                        <p>
+                          {labels.counts(
+                            group.directions.shown,
+                            group.directions.hidden,
+                          )}
+                        </p>
+                        <dl class="structure-counts">
+                          {relationFactCounts(group)}
+                        </dl>
+                      </section>
+                    );
+                  },
+                )}
+                {hasRelationFacts(view.external_relation_facts) && (
+                  <>
+                    <h3>{labels["external-relations"]}</h3>
+                    <dl class="structure-counts">
+                      {relationFactCounts(view.external_relation_facts)}
+                    </dl>
+                  </>
+                )}
+                {(["source", "target", "root"] as const).some((placement) =>
+                  hasRelationFacts(view.unplaced_relation_facts[placement]),
+                ) && (
+                  <>
+                    <h3>{labels.unplacedFacts}</h3>
+                    {(["source", "target", "root"] as const)
+                      .filter((placement) =>
+                        hasRelationFacts(
+                          view.unplaced_relation_facts[placement],
+                        ),
+                      )
+                      .map((placement) => (
+                        <section
+                          key={placement}
+                          aria-label={labels.unplacedAttribution[placement]}
+                        >
+                          <p>{labels.unplacedAttribution[placement]}</p>
+                          <dl class="structure-counts">
+                            {relationFactCounts(
+                              view.unplaced_relation_facts[placement],
+                            )}
+                          </dl>
+                        </section>
+                      ))}
+                  </>
+                )}
+              </details>
+              <details class="structure-index">
                 <summary>
                   {labels.coverage}:{" "}
                   {labels.coverageStatus[view.coverage.status]}
@@ -820,8 +992,20 @@ export function StructureInspector({
               </ul>
             </details>
             <div class="detail-actions">
-              {(["dependencies", "suggestions", "neighbors"] as const).map(
-                (kind) => (
+              {(
+                [
+                  "dependencies",
+                  "suggestions",
+                  "neighbors",
+                  "external-relations",
+                ] as const
+              )
+                .filter(
+                  (kind) =>
+                    kind !== "external-relations" ||
+                    hasRelationFacts(view.external_relation_facts),
+                )
+                .map((kind) => (
                   <button
                     class="quiet"
                     key={kind}
@@ -835,8 +1019,7 @@ export function StructureInspector({
                   >
                     {labels[kind]}
                   </button>
-                ),
-              )}
+                ))}
             </div>
             {detailProblem && <ProblemNotice problem={detailProblem} />}
             {panel === "neighbors" && (
@@ -976,6 +1159,26 @@ export function StructureInspector({
                       )}
                     </li>
                   ))}
+                </ul>
+              </section>
+            )}
+            {currentPanel?.kind === "external-relations" && (
+              <section aria-label={labels["external-relations"]}>
+                <ul class="structure-edges">
+                  {currentPanel.items.map(
+                    ({ key, symbol, package: dependency, facts }) => (
+                      <li key={key}>
+                        <code class="structure-group-path">{symbol}</code>
+                        <span>
+                          {dependency.manager} · {dependency.name} ·{" "}
+                          {dependency.version}
+                        </span>
+                        <dl class="structure-counts">
+                          {relationFactCounts(facts)}
+                        </dl>
+                      </li>
+                    ),
+                  )}
                 </ul>
               </section>
             )}

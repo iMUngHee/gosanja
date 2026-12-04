@@ -152,6 +152,44 @@ for (const locale of ["en", "ko"]) {
         [390, 850],
       ]) {
         await page.setViewportSize({ width, height });
+        if (width <= 1000) {
+          const reader = layout.locator(".source-panel");
+          const canvas = layout.locator(".structure-canvas");
+          await expect(reader).toBeVisible();
+          await expect(canvas).toBeHidden();
+          await expect
+            .poll(async () => (await reader.boundingBox())?.height ?? 0)
+            .toBeGreaterThan(height * 0.6);
+          const sourceButtons = reader.locator(
+            ".source-toolbar :is(button, .file-button)",
+          );
+          for (const button of await sourceButtons.all())
+            await expect(button).toBeInViewport({ ratio: 0.99 });
+          await reader.locator(".structure-back-to-map").click();
+          await expect(reader).toBeHidden();
+          await expect(canvas).toBeVisible();
+          await expect(layout.locator(".structure-site-list")).toBeVisible();
+          const buttons = layout.locator(
+            ".map-workspace-actions button, .structure-map-tools > button",
+          );
+          await expect
+            .poll(
+              async () =>
+                new Set(
+                  await buttons.evaluateAll((all) =>
+                    all.map((button) =>
+                      Math.round(button.getBoundingClientRect().top),
+                    ),
+                  ),
+                ).size,
+            )
+            .toBe(1);
+          const addresses = layout.locator(".structure-site-address");
+          await expect(addresses.first().locator("wbr")).toHaveCount(2);
+          await expect(addresses.first()).toHaveText("src/lib.rs:3:9");
+          await layout.locator('[data-map-toggle="source"]').click();
+          continue;
+        }
         const measure = () =>
           layout.evaluate((section) => {
             const row = section.querySelector(
@@ -393,13 +431,27 @@ test("structure and verified source share selection across a narrow pane change"
     ratio: 1,
   });
   const notice = page.getByRole("button", { name: "Dismiss map notices" });
-  await expect(notice).toBeInViewport({ ratio: 1 });
   const source = panes.getByRole("button", { name: "Source", exact: true });
   const evidence = page.getByRole("region", { name: "Source evidence" });
   const zoom = await canvas.getAttribute("data-zoom");
   await evidence.getByLabel("Find in source").press("Escape");
   await expect(source).toBeFocused();
   await expect(evidence).toBeHidden();
+  await expect(canvas).toBeVisible();
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  const camera = () =>
+    canvas.evaluate((surface: HTMLCanvasElement) => {
+      const { a, e, f } = surface.getContext("2d")!.getTransform();
+      return [a, e, f];
+    });
+  const before = await camera();
+  const properties = panes.getByRole("button", { name: "Map properties" });
+  for (const _ of [0, 1]) {
+    await properties.click();
+    await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+    await expect.poll(camera).toEqual(before);
+  }
   await source.click();
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(canvas).toHaveAttribute("data-zoom", zoom!);
@@ -561,6 +613,7 @@ test("Fit keeps a dense scope readable and exposes the rest through scrolling", 
   await page.getByRole("button", { name: "Fit map" }).click();
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
+  await page.getByRole("button", { name: "Map controls" }).click();
   const horizontal = page.getByRole("slider", {
     name: "Scroll map horizontally",
   });
@@ -678,6 +731,7 @@ test("a measured long card keeps its full name and a reachable start", async ({
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   await expect(canvas).toHaveAttribute("data-zoom", "0.53");
   await expect(canvas).toHaveAttribute("data-full-name-drawn", "true");
+  await page.getByRole("button", { name: "Map controls" }).click();
   const slider = page.getByRole("slider", { name: "Scroll map horizontally" });
   await expect(slider).toHaveValue("0");
   const xOffset = () =>
@@ -826,9 +880,9 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
       hasText: "The current filter removed the selected reference.",
     }),
   ).toBeVisible();
-  await expect(page.locator(".structure-counts")).toContainText(
-    "21 shown · 3 hidden",
-  );
+  await expect(
+    page.locator(".structure-counts").filter({ hasText: "Used from outside" }),
+  ).toContainText("21 shown · 3 hidden");
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await page.goBack();
   await expect(page.getByLabel("Include tests")).toBeChecked();
@@ -1016,6 +1070,44 @@ test("paging and filtering an edge keeps the selected source until a new site is
   await expect(sites.locator('ol[start="1"]')).toBeVisible();
   await expect(sites.locator('[aria-current="location"]')).toHaveCount(0);
   await expect(source.locator(".source-path")).toHaveText(before ?? "");
+});
+
+test("Structure distinguishes recorded relationship kinds from references", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/rust-basic/");
+  await drill(page, "src");
+  const localeLegend = page.getByRole("region", { name: "Legend" });
+  await expect(localeLegend.getByText("No call facts recorded")).toBeVisible();
+  let sites = await openEdge(page, "lib.rs → views.rs");
+  await sites.getByText("Recorded relationship kinds", { exact: true }).click();
+  await expect(sites.getByText("Other", { exact: true })).toBeVisible();
+  const reference = sites.getByRole("button", { name: "src/lib.rs:3:9" });
+  await expect(reference).toHaveAttribute("aria-current", "location");
+
+  await openMap(page, "/snap/ts-flow/");
+  await expect(localeLegend.getByText("Partial call facts")).toBeVisible();
+  sites = await openEdge(page, "src → packages");
+  const kinds = sites.locator(".structure-index");
+  await kinds.getByText("Recorded relationship kinds", { exact: true }).click();
+  await expect(kinds.getByText("11 references", { exact: true })).toBeVisible();
+  await expect(
+    kinds.getByText("typescript:class", { exact: true }),
+  ).toBeVisible();
+  for (const [kind, count] of [
+    ["Type", 1],
+    ["Other", 10],
+    ["Call", 2],
+  ] as const) {
+    const row = kinds.locator("dl > div").filter({
+      has: page.getByText(kind, { exact: true }),
+    });
+    await expect(row.locator("dd")).toContainText(count + " shown");
+  }
+  await expect(
+    kinds.getByText(/can describe the same relationship/),
+  ).toBeVisible();
 });
 
 test("a definition keeps its neighbor provenance while opening the recorded site", async ({

@@ -44,6 +44,44 @@ const messages = {
     legendCycle: "Cyclic reference",
     legendShared: "Shared route",
     legendReferenceCount: "Number of references",
+    relationKinds: {
+      call: "Call",
+      type: "Type",
+      constant: "Constant",
+      implements: "Implementation",
+      other: "Other",
+      mixed: "Mixed",
+    },
+    kindCounts: "Recorded relationship kinds",
+    kindCountsNote:
+      "Calls and implementations are counted separately from references and can describe the same relationship.",
+    callFacts: {
+      complete: "Call facts recorded",
+      partial: "Partial call facts",
+      absent: "No call facts recorded",
+    },
+    callCoverageGaps: (count: number) =>
+      counted(
+        count,
+        "recorded call coverage gap",
+        "recorded call coverage gaps",
+      ),
+    foldedFacts: "Relationship facts within a card",
+    unmappedFacts: {
+      without_references: "Recorded directions without references",
+      reference_edge_hidden:
+        "Recorded directions with references hidden by the filter",
+    },
+    callCount: (count: number) => counted(count, "call", "calls"),
+    implementationCount: (count: number) =>
+      counted(count, "implementation", "implementations"),
+    unplacedAttribution: {
+      source: "Attributed by source",
+      target: "Attributed by target",
+      root: "Attributed to the root",
+    },
+    unplacedFacts: "Relationship facts without a placed endpoint",
+    "external-relations": "External relationship facts",
     legendTrunk:
       "A shared line connects several directions. Select it to see those directions.",
     legendCounts:
@@ -66,6 +104,7 @@ const messages = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     fit: "Fit map",
+    mapOptions: "Map controls",
     scrollAcross: "Scroll map horizontally",
     scrollDown: "Scroll map vertically",
     reveal: "Reveal selection",
@@ -86,7 +125,6 @@ const messages = {
     outputs: "Uses outside",
     allEdges: "Map edges",
     noEdges: "No references between items in this scope.",
-    allKinds: "Reference kinds are shown together.",
     edgeDirection:
       "Layers read from top to bottom. Arrows point to the referenced item.",
     counts: (shown: number, hidden: number) =>

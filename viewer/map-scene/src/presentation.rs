@@ -38,25 +38,15 @@ impl Scene {
         widths: &BTreeMap<u32, f64>,
         ring_arcs: bool,
     ) -> Result<Self, LayoutError> {
-        Self::readable(nodes, edges, widths, ring_arcs, true)
-    }
-
-    pub(crate) fn readable(
-        nodes: Vec<NodeInput>,
-        edges: Vec<EdgeInput>,
-        widths: &BTreeMap<u32, f64>,
-        ring_arcs: bool,
-        compact_sparse: bool,
-    ) -> Result<Self, LayoutError> {
         let fixed = Self::fixed(nodes, edges)?;
-        let mut scene = disperse(fixed, ring_arcs, compact_sparse)?;
+        let mut scene = disperse(fixed, ring_arcs)?;
         crate::spacing::expand_at_pitch(&mut scene, READABLE_LANE_PITCH);
         widen_columns(&mut scene, widths);
         Ok(scene)
     }
 }
 
-fn disperse(fixed: Scene, ring_arcs: bool, compact_sparse: bool) -> Result<Scene, LayoutError> {
+fn disperse(fixed: Scene, ring_arcs: bool) -> Result<Scene, LayoutError> {
     if scope_requires_groups(fixed.cards.len())
         || !(2..=MAX_OPTIMIZED_EDGES).contains(&fixed.connections.len())
     {
@@ -74,7 +64,7 @@ fn disperse(fixed: Scene, ring_arcs: bool, compact_sparse: bool) -> Result<Scene
         })
         .collect();
     let crowded = ranks.iter().any(|rank| rank.len() >= CROWDED_RANK);
-    if !crowded && (!compact_sparse || ranks.len() < WIDE_RANK_COUNT) {
+    if !crowded && ranks.len() < WIDE_RANK_COUNT {
         return Ok(choose_rings(fixed, SearchBudget::FULL, &rings, ring_arcs).0);
     }
 
@@ -137,13 +127,10 @@ fn choose_rings(
     if rings.is_empty() || !ring_arcs {
         return order::refine_with_budget(fixed, &mut budget, &[]);
     }
-    // Try the local ring placement, then give the ordinary route search the
-    // balance, including work the ring search ended without using.
-    let (allowance, _) = budget.split(16);
-    let mut ring_budget = allowance;
-    let with_rings = order::refine_with_budget(fixed.clone(), &mut ring_budget, rings);
-    budget.debit(allowance, ring_budget);
-    let plain = order::refine_with_budget(fixed, &mut budget, &[]);
+    // The ordinary search gets the same budget with or without rings enabled.
+    // Try local rings only with the work and candidates it leaves unused.
+    let plain = order::refine_with_budget(fixed.clone(), &mut budget, &[]);
+    let with_rings = order::refine_with_budget(fixed, &mut budget, rings);
     if plain
         .1
         .zip(with_rings.1)

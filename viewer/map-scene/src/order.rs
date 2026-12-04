@@ -42,13 +42,6 @@ impl SearchBudget {
         self.work -= spent.work;
         self.candidates -= spent.candidates;
     }
-
-    pub(crate) fn debit(&mut self, allowance: Self, left: Self) {
-        self.spend(Self {
-            work: allowance.work - left.work,
-            candidates: allowance.candidates - left.candidates,
-        });
-    }
 }
 
 #[cfg(test)]
@@ -632,7 +625,12 @@ mod tests {
         Scene::layout_readable(nodes, edges, &BTreeMap::new()).unwrap();
         let work = SEARCH_SPENT.with_borrow_mut(std::mem::take);
         assert!(work.len() >= 3);
-        assert_eq!(work[0].0.work, MAX_WORK / 4 / 16);
+        assert_eq!(work[0].0.work, MAX_WORK / 4);
+        assert_eq!(work[1].0.work, work[0].0.work - work[0].1.work);
+        assert_eq!(
+            work[1].0.candidates,
+            work[0].0.candidates - work[0].1.candidates
+        );
         assert!(work.iter().map(|(_, spent)| spent.work).sum::<usize>() <= MAX_WORK);
         assert!(
             work.iter()
