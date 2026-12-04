@@ -22,16 +22,18 @@ export function measure(routes) {
   const edges = routes.map((paths) => paths.flatMap(segments));
   let crossings = 0;
   let sharedLength = 0;
+  let minimumParallelGap = Infinity;
   for (let i = 0; i < edges.length; i++) {
     for (let j = i + 1; j < edges.length; j++) {
       for (const a of edges[i]) {
         for (const b of edges[j]) {
           if (a.vertical === b.vertical) {
-            if (a.axis === b.axis)
-              sharedLength += Math.max(
-                0,
-                Math.min(a.end, b.end) - Math.max(a.start, b.start),
-              );
+            const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+            if (overlap > 0) {
+              const distance = Math.abs(a.axis - b.axis);
+              minimumParallelGap = Math.min(minimumParallelGap, distance);
+              if (distance < 1) sharedLength += overlap;
+            }
           } else {
             const [column, row] = a.vertical ? [a, b] : [b, a];
             if (
@@ -49,6 +51,7 @@ export function measure(routes) {
   return {
     crossings,
     sharedLength,
+    minimumParallelGap: Number.isFinite(minimumParallelGap) ? minimumParallelGap : null,
     routedEdges: edges.filter((edge) => edge.length).length,
   };
 }
@@ -72,13 +75,14 @@ export function geometry(open) {
     ]);
   }
   const geometry = packed.cards;
+  const usesFixedOrder = packed.uses_fixed_order;
   const cards = packed.node_labels.map((label, index) => {
     const [x, y, width, height] = geometry.subarray(index * 4, index * 4 + 4);
     return { label, x, y, width, height };
   });
   packed.free();
   map.free();
-  return { ms, cards, routes };
+  return { ms, cards, routes, usesFixedOrder };
 }
 
 export async function layered(elk, input) {

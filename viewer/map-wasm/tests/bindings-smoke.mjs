@@ -7,6 +7,7 @@ const {
   MapScene,
   MapSelection,
   MapTheme,
+  minimum_lane_pitch,
   palette,
   max_scope_cards,
   scope_starts_grouped,
@@ -36,7 +37,7 @@ assert.equal(other.revision, 9);
 assert.deepEqual([...packed.nodes], [71, 0, 0, 90, 1, 0]);
 assert.deepEqual([...packed.cards], [14, 16, 132, 27, 190, 16, 132, 27]);
 assert.deepEqual([...packed.node_labels], ["모듈", "outer"]);
-assert.deepEqual([...packed.edges], [5, 71, 90, 0, 4, 7, 71, 90, 4, 4]);
+assert.deepEqual([...packed.edges], [5, 71, 90, 0, 2, 7, 71, 90, 2, 2]);
 assert.deepEqual([...packed.edge_labels], ["first", "second"]);
 for (const key of [
   "nodes",
@@ -46,6 +47,7 @@ for (const key of [
   "points",
   "edge_label_positions",
   "edge_labels",
+  "uses_fixed_order",
 ]) {
   assert.deepEqual(other[key], packed[key], key);
 }
@@ -53,6 +55,9 @@ assert.equal(map.take_packed(), undefined);
 assert.equal(max_scope_cards(), 24);
 assert.equal(scope_starts_grouped(24), false);
 assert.equal(scope_starts_grouped(25), true);
+for (const invalid of [-1, 2.5, NaN, Infinity, 2 ** 32]) {
+  assert.throws(() => scope_starts_grouped(invalid), /unsigned 32-bit/);
+}
 const points = packed.points;
 map.zoom_at(50, 25, 2);
 map.pan(47, 12);
@@ -63,8 +68,8 @@ assert.deepEqual(
   [-3, -13, 2, MapSelection.Card, 71],
 );
 card.free();
-const portX = (points[8] + points[10]) / 2;
-map.pick(portX * 2 - 3, points[9] * 2 - 13);
+const portX = (points[4] + points[6]) / 2;
+map.pick(portX * 2 - 3, points[5] * 2 - 13);
 const edge = map.state();
 assert.deepEqual([edge.selection, edge.id], [MapSelection.Edge, 7]);
 edge.free();
@@ -86,6 +91,47 @@ assert.throws(
     }),
   /missing node 5/,
 );
+
+const parallel = new MapScene({
+  revision: 10,
+  nodes,
+  edges: Array.from({ length: 12 }, (_, id) => ({
+    id, source: 71, target: 90, label: String(id),
+  })),
+});
+const lanes = parallel.take_packed();
+assert.equal(lanes.edges.length / 5, 12);
+const ordinates = Array.from({ length: 12 }, (_, i) =>
+  lanes.points[2 * lanes.edges[5 * i + 3] + 1],
+).toSorted((a, b) => a - b);
+for (let i = 1; i < ordinates.length; i++) {
+  assert.ok(ordinates[i] - ordinates[i - 1] >= minimum_lane_pitch() - 1e-6);
+}
+lanes.free();
+parallel.free();
+
+const stress = {
+  revision: 11,
+  nodes: Array.from({ length: 24 }, (_, id) => ({ id, rank: id, ordinal: 0, label: "" })),
+  edges: Array.from({ length: 96 }, (_, id) => ({
+    id,
+    source: id % 2 === 0 ? 0 : 23,
+    target: id % 2 === 0 ? 23 : 0,
+    label: "",
+  })),
+};
+const overBudget = new MapScene(stress);
+const supplied = MapScene.fixed_order(stress);
+const fallback = overBudget.take_packed();
+const fixed = supplied.take_packed();
+assert.equal(fallback.uses_fixed_order, true);
+assert.deepEqual(fallback.points, fixed.points);
+assert.equal(fallback.edges.length / 5, 96);
+fallback.free();
+fixed.free();
+overBudget.free();
+supplied.free();
+
 packed.free();
 other.free();
 map.free();

@@ -1,8 +1,8 @@
 //! Browser bindings for the pure map scene.
 
 use gosanja_viewer_map_scene::{
-    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MAX_SCOPE_CARDS, MapView, NodeInput, Scene,
-    Selection, Theme, scope_requires_groups,
+    EdgeInput, LABEL_MINIMUM_ZOOM, LayoutError, MAX_SCOPE_CARDS, MINIMUM_LANE_PITCH, MapView,
+    NodeInput, Scene, Selection, Theme,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
 use serde::Deserialize;
@@ -65,6 +65,9 @@ struct MapEdge {
 pub struct PackedScene {
     #[wasm_bindgen(readonly)]
     pub revision: u32,
+    /// Geometry uses the supplied ordering, including when refinement exceeded its budget.
+    #[wasm_bindgen(readonly)]
+    pub uses_fixed_order: bool,
     /// Consecutive records of node ID, rank and ordinal in draw order.
     #[wasm_bindgen(readonly)]
     pub nodes: Uint32Array,
@@ -131,14 +134,27 @@ pub fn label_minimum_zoom() -> f64 {
 
 #[must_use]
 #[wasm_bindgen]
-pub fn max_scope_cards() -> usize {
-    MAX_SCOPE_CARDS
+pub fn minimum_lane_pitch() -> f64 {
+    MINIMUM_LANE_PITCH
 }
 
 #[must_use]
 #[wasm_bindgen]
-pub fn scope_starts_grouped(child_count: usize) -> bool {
-    scope_requires_groups(child_count)
+pub fn max_scope_cards() -> u32 {
+    u32::try_from(MAX_SCOPE_CARDS).unwrap_or(u32::MAX)
+}
+
+/// # Errors
+///
+/// Rejects values outside the range of unsigned 32-bit child counts.
+#[wasm_bindgen]
+pub fn scope_starts_grouped(child_count: f64) -> Result<bool, JsError> {
+    if !(0.0..=f64::from(u32::MAX)).contains(&child_count) || child_count.fract() != 0.0 {
+        return Err(JsError::new(
+            "Child count must be an unsigned 32-bit integer",
+        ));
+    }
+    Ok(child_count > f64::from(max_scope_cards()))
 }
 
 #[derive(Debug)]
@@ -252,6 +268,7 @@ impl MapScene {
         self.unpacked_revision = None;
         Ok(Some(PackedScene {
             revision,
+            uses_fixed_order: self.scene.uses_fixed_order(),
             nodes: Uint32Array::from(nodes.as_slice()),
             cards: Float64Array::from(cards.as_slice()),
             node_labels,

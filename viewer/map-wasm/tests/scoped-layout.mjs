@@ -10,6 +10,7 @@ const {
   default: init,
   MapScene,
   max_scope_cards,
+  minimum_lane_pitch,
   scope_starts_grouped,
 } = await import(pathToFileURL(resolve(mapDir, "gosanja_map.js")));
 await init({
@@ -32,7 +33,7 @@ for (const file of inputs) {
     const fixed = [],
       optimized = [],
       reference = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       fixed.push(geometry(() => MapScene.fixed_order(input)));
       optimized.push(geometry(() => new MapScene(input)));
       reference.push(await layered(elk, input));
@@ -48,13 +49,26 @@ for (const file of inputs) {
     for (const sample of optimized) {
       assert.deepEqual(sample.cards, reversed.cards);
       assert.deepEqual(sample.routes, reversed.routes);
+      assert.equal(sample.usesFixedOrder, reversed.usesFixedOrder);
     }
     const score = (samples) => ({
       ...measure(samples[0].routes),
-      medianMs: median(samples.map((sample) => sample.ms)),
-      maxMs: Math.max(...samples.map((sample) => sample.ms)),
+      firstMs: samples[0].ms,
+      warmMedianMs: median(samples.slice(1).map((sample) => sample.ms)),
+      warmMaxMs: Math.max(...samples.slice(1).map((sample) => sample.ms)),
     });
-    assert.ok(score(optimized).crossings <= score(fixed).crossings);
+    const fixedScore = score(fixed);
+    const optimizedScore = score(optimized);
+    for (const result of [fixedScore, optimizedScore]) {
+      assert.equal(result.routedEdges, input.edges.length);
+      assert.equal(result.sharedLength, 0);
+      assert.ok(
+        result.minimumParallelGap === null ||
+          result.minimumParallelGap >= minimum_lane_pitch() - 1e-6,
+        `Parallel lane gap in ${input.scope}: ${result.minimumParallelGap}`,
+      );
+    }
+    assert.ok(optimizedScore.crossings <= fixedScore.crossings);
     console.log(
       JSON.stringify({
         dataset: basename(file, ".jsonl"),
@@ -63,8 +77,9 @@ for (const file of inputs) {
         edges: input.edges.length,
         outsideEdges: input.outsideEdges,
         groupsInitially: scope_starts_grouped(input.nodes.length),
-        fixed: score(fixed),
-        optimized: score(optimized),
+        usesFixedOrder: optimized[0].usesFixedOrder,
+        fixed: fixedScore,
+        optimized: optimizedScore,
         elk: score(reference),
       }),
     );

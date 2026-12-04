@@ -321,6 +321,7 @@ impl Layered {
             cards,
             indices,
             connections: fixed.connections.clone(),
+            uses_fixed_order: false,
         };
         routing::route(&mut scene, &self.paths, &vertices, flipped);
         scene
@@ -420,6 +421,60 @@ mod tests {
     use crate::{EdgeInput, NodeInput};
 
     #[test]
+    fn long_paths_exceed_budget_within_card_and_edge_caps() {
+        let nodes: Vec<_> = (0..24)
+            .map(|id| NodeInput {
+                id,
+                rank: id,
+                ordinal: 0,
+                label: id.to_string(),
+            })
+            .collect();
+        let edges: Vec<_> = (0..96)
+            .map(|id| {
+                let (source, target) = if id % 2 == 0 { (0, 23) } else { (23, 0) };
+                EdgeInput {
+                    id,
+                    source,
+                    target,
+                    label: String::new(),
+                }
+            })
+            .collect();
+        let raw = Scene::fixed(nodes.clone(), edges.clone()).unwrap();
+        assert_eq!(Layered::new(&raw).candidate_budget(&raw), 0);
+        let scene = Scene::layout(nodes.clone(), edges.clone()).unwrap();
+        assert!(scene.uses_fixed_order());
+        assert_eq!(scene, Scene::layout_fixed(nodes, edges).unwrap());
+    }
+
+    #[test]
+    fn inexpensive_paths_still_cap_the_number_of_candidates() {
+        let raw = Scene::fixed(
+            [0, 1]
+                .into_iter()
+                .map(|id| NodeInput {
+                    id,
+                    rank: id,
+                    ordinal: 0,
+                    label: String::new(),
+                })
+                .collect(),
+            [0, 1]
+                .into_iter()
+                .map(|id| EdgeInput {
+                    id,
+                    source: 0,
+                    target: 1,
+                    label: String::new(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        assert_eq!(Layered::new(&raw).candidate_budget(&raw), 144);
+    }
+
+    #[test]
     fn long_paths_cross_intermediate_columns_between_cards() {
         let nodes = [(1, 0), (2, 2), (3, 3), (4, 4)]
             .into_iter()
@@ -439,7 +494,7 @@ mod tests {
                 label: String::new(),
             })
             .collect();
-        let fixed = Scene::layout_fixed(nodes, edges).unwrap();
+        let fixed = Scene::fixed(nodes, edges).unwrap();
         let graph = Layered::new(&fixed);
         assert_eq!(graph.paths.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4]);
         let scene = graph.scene(&fixed, &graph.initial, &[false, false]);

@@ -4,6 +4,7 @@ mod camera;
 mod layout;
 mod order;
 mod routing;
+mod spacing;
 mod theme;
 
 pub use camera::{Camera, MapView, Selection};
@@ -15,6 +16,10 @@ pub type Point = [f64; 2];
 
 /// Labels need this much zoom to fit their cards. The row view always exposes them.
 pub const LABEL_MINIMUM_ZOOM: f64 = 0.53;
+
+/// Minimum distance between overlapping parallel paths in world units.
+/// At the label zoom threshold, this still gives a little over two CSS pixels.
+pub const MINIMUM_LANE_PITCH: f64 = 4.0;
 
 /// A scope above this size starts grouped in the view. The caller retains all children.
 pub const MAX_SCOPE_CARDS: usize = 24;

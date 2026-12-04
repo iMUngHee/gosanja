@@ -68,6 +68,7 @@ pub struct Scene {
     pub(crate) cards: Vec<Card>,
     pub(crate) connections: Vec<Connection>,
     pub(crate) indices: BTreeMap<u32, usize>,
+    pub(crate) uses_fixed_order: bool,
 }
 
 impl Scene {
@@ -78,7 +79,9 @@ impl Scene {
     ///
     /// Rejects repeated IDs, overlapping node slots and edges with missing endpoints.
     pub fn layout(nodes: Vec<NodeInput>, edges: Vec<EdgeInput>) -> Result<Self, LayoutError> {
-        Ok(crate::order::refine(Self::layout_fixed(nodes, edges)?))
+        let mut scene = crate::order::refine(Self::fixed(nodes, edges)?);
+        crate::spacing::expand(&mut scene);
+        Ok(scene)
     }
 
     /// Computes geometry in the supplied rank and ordinal order.
@@ -86,7 +89,13 @@ impl Scene {
     /// # Errors
     ///
     /// Rejects repeated IDs, overlapping node slots and edges with missing endpoints.
-    pub fn layout_fixed(
+    pub fn layout_fixed(nodes: Vec<NodeInput>, edges: Vec<EdgeInput>) -> Result<Self, LayoutError> {
+        let mut scene = Self::fixed(nodes, edges)?;
+        crate::spacing::expand(&mut scene);
+        Ok(scene)
+    }
+
+    pub(crate) fn fixed(
         mut nodes: Vec<NodeInput>,
         mut edges: Vec<EdgeInput>,
     ) -> Result<Self, LayoutError> {
@@ -187,6 +196,7 @@ impl Scene {
             cards,
             connections,
             indices,
+            uses_fixed_order: true,
         })
     }
 
@@ -198,6 +208,12 @@ impl Scene {
     #[must_use]
     pub fn connections(&self) -> &[Connection] {
         &self.connections
+    }
+
+    /// The supplied order was used, including when refinement exceeded its budget.
+    #[must_use]
+    pub const fn uses_fixed_order(&self) -> bool {
+        self.uses_fixed_order
     }
 
     pub(crate) fn card(&self, id: u32) -> Option<&Card> {

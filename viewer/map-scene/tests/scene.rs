@@ -1,4 +1,6 @@
-use gosanja_viewer_map_scene::{EdgeInput, LayoutError, MapView, NodeInput, Scene, Selection};
+use gosanja_viewer_map_scene::{
+    EdgeInput, LayoutError, MINIMUM_LANE_PITCH, MapView, NodeInput, Scene, Selection,
+};
 
 fn node(id: u32, rank: u32, ordinal: u32) -> NodeInput {
     NodeInput {
@@ -79,7 +81,34 @@ fn fixed_long_edges_departing_from_different_columns_use_distinct_aisles() {
         panic!("expected two connections")
     };
     let y = |connection: &gosanja_viewer_map_scene::Connection| connection.points[2][1];
-    assert!((y(first) - y(second)).abs() > 1.0);
+    assert!((y(first) - y(second)).abs() >= MINIMUM_LANE_PITCH - 1e-6);
+}
+
+#[test]
+fn crowded_parallel_ports_keep_their_spacing_and_touch_the_cards() {
+    let scene = Scene::layout(
+        vec![node(71, 0, 0), node(90, 1, 0)],
+        (0..20).map(|id| edge(id, 71, 90)).collect(),
+    )
+    .unwrap();
+    let [source, target] = scene.cards() else {
+        panic!("expected two cards")
+    };
+    let mut ordinates = Vec::new();
+    for connection in scene.connections() {
+        let start = connection.points[0];
+        let end = *connection.points.last().unwrap();
+        assert!((start[0] - source.origin[0] - source.size[0]).abs() < 1e-6);
+        assert!((end[0] - target.origin[0]).abs() < 1e-6);
+        assert!(start[1] > source.origin[1] && start[1] < source.origin[1] + source.size[1]);
+        assert!(end[1] > target.origin[1] && end[1] < target.origin[1] + target.size[1]);
+        ordinates.push(start[1]);
+    }
+    assert_eq!(ordinates.len(), 20);
+    ordinates.sort_unstable_by(f64::total_cmp);
+    for [a, b] in ordinates.array_windows() {
+        assert!(b - a >= MINIMUM_LANE_PITCH - 1e-6);
+    }
 }
 
 #[test]
