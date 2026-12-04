@@ -29,6 +29,10 @@ change may break compatibility, and an entry here says so when it does.
 - Give the Structure map the workspace, with collapsible file and reference
   drawers and an on-demand source reader. Size cards for their names, spread
   crowded layers, and report edge counts whose labels need more room.
+- Compare two snapshots and their structural diff in the web viewer. Explore
+  changes by module, inspect rename candidates, and read verified source side
+  by side. Attach Git evidence for definition spans and exact reference sites.
+  Directions without site attribution can show counts from file history.
 
 ## 0.5.0
 
