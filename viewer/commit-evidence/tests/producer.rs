@@ -58,7 +58,7 @@ impl Fixture {
         let second_body = first_body.replace("let n = 2", "let n = 3");
         fs::write(repo.join(PATH), &second_body).unwrap();
         let second = commit(&repo, "Change the route again");
-        let final_body = second_body.replace("\nfn retired() -> u8 {\n    7\n}\n", "");
+        let final_body = second_body.replace("\nfn retired() -> u8 {\n    7\n} // retired\n", "");
         fs::write(repo.join(PATH), &final_body).unwrap();
         fs::remove_file(repo.join("notes/removed-empty.txt")).unwrap();
         let deletion = commit(&repo, "Remove an item");
@@ -401,6 +401,57 @@ fn reference_comparison(
 }
 
 #[test]
+fn repeated_attribute_at_an_insertion_boundary_has_no_commit() {
+    let f = Fixture::new();
+    let before = "fn route() {}\n\n#[test] // a test\nfn retired() {}\n";
+    let after = "fn route() {}\n\n#[test] // a test\nfn inserted() {}\n\n#[test] // a test\nfn retired() {}\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Old test");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Insert a test before the old test");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[3, 3], [5, 5]],
+        [
+            &[reference("retired", &json!([[PATH, 2, 2, 2, 6]]))],
+            &[reference("added", &json!([[PATH, 5, 2, 5, 6]]))],
+        ],
+        &[
+            json!({"change":"added","from":{"old":"route","new":"route"},"to":{"new":"added"},"endpoint":"to","rel":"ref","roles":["read"]}),
+        ],
+    );
+
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let sites = value["reference_sites"]["items"].as_array().unwrap();
+    let new_site = sites.iter().find(|site| site["side"] == "new").unwrap();
+    assert_eq!(new_site["reason"], "line_mapping_ambiguous", "{new_site}");
+    assert_eq!(new_site["commits"], json!([]));
+
+    let definition = value["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["side"] == "new" && row["entity_key"] == "route")
+        .unwrap();
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
+}
+
+#[test]
 fn reference_sites_extension_proves_only_changed_reference_lines() {
     let f = Fixture::new();
     let before = "fn route() {\n    retired();\n    route();\n}\nfn retired() {}\n";
@@ -665,13 +716,19 @@ real="$dir/real/git"
 for arg do
     case "$arg" in
         log) if [ -f "$dir/trace" ]; then
+                 if [ -f "$dir/late-trace" ]; then
+                     IFS= read -r extent < "$dir/late-trace"
+                     for trace_arg do
+                         if [ "$trace_arg" = "$extent" ]; then exec cat "$dir/late-result"; fi
+                     done
+                 fi
                  if [ -s "$dir/trace" ]; then exec cat "$dir/trace"; fi
                  exit 0
              fi ;;
         --unified=0)
             if [ -f "$dir/rewrite-patch" ]; then
                 output=$("$real" "$@") || exit "$?"
-                printf '%s\n' "$output" | sed 's/^+    added();/+    altered();/'
+                printf '%s\n' "$output" | sed 's/^+    added();$/+    added(); \/\/ wrong suffix/'
                 exit "$?"
             fi ;;
     esac
@@ -708,9 +765,9 @@ exec "$real" "$@"
 #[test]
 fn reference_site_requires_the_exact_trace_rank_and_source_bytes() {
     let f = Fixture::new();
-    let before = "fn route() {\n    former();\n}\nfn retired() {}\n";
-    let interim = "fn route() {\n    interim();\n}\n";
-    let after = "fn route() {\n    added();\n}\n";
+    let before = "fn route() {\n    former();\n    step(0);\n}\nfn retired() {}\n";
+    let interim = "fn route() {\n    interim();\n    step(0);\n}\n";
+    let after = "fn route() {\n    added();\n    step(1);\n}\n";
     fs::write(f.repo.join(PATH), before).unwrap();
     let old = commit(&f.repo, "Before the site");
     fs::write(f.repo.join(PATH), interim).unwrap();
@@ -720,7 +777,7 @@ fn reference_site_requires_the_exact_trace_rank_and_source_bytes() {
     reference_comparison(
         &f,
         [before, after],
-        [[3, 2], [0, 2]],
+        [[4, 3], [0, 3]],
         [&[], &[reference("added", &json!([[PATH, 1, 4, 1, 9]]))]],
         &[
             json!({"change":"added","from":{"old":"route","new":"route"},"to":{"new":"added"},"endpoint":"to","rel":"ref","roles":["read"]}),
@@ -757,6 +814,25 @@ fn reference_site_requires_the_exact_trace_rank_and_source_bytes() {
     );
     assert_eq!(wrong_rank["commits"], json!([]));
 
+    let adjacent_trace = git(
+        &f.repo,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%x00%H%x00",
+            "-L",
+            &format!("3,3:{PATH}"),
+            &format!("{wrong}..{new}"),
+        ],
+    );
+    fs::write(&trace, format!("{adjacent_trace}\n")).unwrap();
+    let wrong_line = check();
+    assert_eq!(
+        wrong_line["reason"], "line_mapping_ambiguous",
+        "{wrong_line}"
+    );
+    assert_eq!(wrong_line["commits"], json!([]));
+
     fs::remove_file(trace).unwrap();
     fs::write(shim.directory.join("rewrite-patch"), []).unwrap();
     let wrong_bytes = check();
@@ -775,6 +851,8 @@ fn reference_site_command_budget_reports_every_omission() {
     let after = format!("fn route() {{\n{}}}\n", "    added();\n".repeat(8_006));
     fs::write(f.repo.join(PATH), before).unwrap();
     let old = commit(&f.repo, "Before the references");
+    fs::write(f.repo.join("unrelated.txt"), "Unrelated\n").unwrap();
+    let unrelated = commit(&f.repo, "Change an unrelated file");
     fs::write(f.repo.join(PATH), &after).unwrap();
     let new = commit(&f.repo, "Add many individually traceable lines");
     let sites = (1..=8_006)
@@ -801,6 +879,30 @@ fn reference_site_command_budget_reports_every_omission() {
     assert_eq!(
         sites["counts"]["ambiguous"].as_u64().unwrap() + skipped,
         8_006
+    );
+
+    let last = sites["items"].as_array().unwrap().last().unwrap()["range"][0]
+        .as_u64()
+        .unwrap()
+        + 1;
+    fs::write(
+        shim.directory.join("late-trace"),
+        format!("{last},{last}:{PATH}\n"),
+    )
+    .unwrap();
+    fs::write(
+        shim.directory.join("late-result"),
+        format!("\0{unrelated}\0\n"),
+    )
+    .unwrap();
+    let interrupted = shim.run(&f, &old, &new);
+    let interrupted = &interrupted["reference_sites"];
+    assert_eq!(interrupted["git_calls"], 8_000);
+    assert_eq!(interrupted["reasons"]["trace_limit"], skipped + 1);
+    assert_eq!(interrupted["counts"]["omitted"], skipped + 1);
+    assert_eq!(
+        interrupted["items"].as_array().unwrap().len() + 1,
+        sites["items"].as_array().unwrap().len()
     );
 }
 

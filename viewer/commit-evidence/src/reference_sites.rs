@@ -12,7 +12,7 @@ use crate::evidence::{
     source_reason,
 };
 use crate::git;
-use crate::patch::{self, Edit, Patch, Sign};
+use crate::patch::{Edit, Patch, Sign};
 
 const COMMANDS: usize = 8_000;
 const ENTRIES: usize = 25_000;
@@ -262,7 +262,7 @@ struct FileHistory<'a> {
     path: &'a str,
     bytes: &'a [u8],
     lines: Vec<&'a str>,
-    endpoint: Patch,
+    endpoint: Rc<Patch>,
     patches: Vec<(usize, Rc<Patch>)>,
 }
 
@@ -308,11 +308,7 @@ impl Measure<'_, '_, '_> {
             if bytes.contains(&0) {
                 return Err(Reason::RangeInvalid);
             }
-            let endpoint = self
-                .context
-                .git
-                .patch(&revisions.old, &revisions.new, path)?;
-            let endpoint = patch::parse(&endpoint, path)?;
+            let endpoint = self.context.endpoint_patch(path)?;
             let mut patches = Vec::new();
             let mut patch_bytes = 0;
             for &rank in ranks {
@@ -352,13 +348,14 @@ impl Measure<'_, '_, '_> {
                         self.section.omit(Reason::RangeInvalid, 1);
                         continue;
                     };
-                    match project(&file.endpoint, side, line) {
-                        Some(Line::Mapped(_)) if (line as usize) <= file.lines.len() => {
+                    match qualified_project(&file.endpoint, side, line) {
+                        Ok(Line::Mapped(_)) if (line as usize) <= file.lines.len() => {
                             self.section.counts.unchanged += 1;
                             continue;
                         }
-                        Some(Line::Edited(_)) => self.site(side, file, range, line, &mut proofs),
-                        _ => Err(Reason::RangeInvalid),
+                        Ok(Line::Edited(_)) => self.site(side, file, range, line, &mut proofs),
+                        Ok(Line::Mapped(_)) => Err(Reason::RangeInvalid),
+                        Err(reason) => Err(reason),
                     }
                 }
                 Err(reason) => Err(*reason),
@@ -394,10 +391,11 @@ impl Measure<'_, '_, '_> {
             .lines
             .get((line - 1) as usize)
             .ok_or(Reason::RangeInvalid)?;
-        let columns = range.0[1] as usize..range.0[3] as usize;
-        let token = text.get(columns.clone()).ok_or(Reason::RangeInvalid)?;
+        let token = text
+            .get(range.0[1] as usize..range.0[3] as usize)
+            .ok_or(Reason::RangeInvalid)?;
         let (rank, edit) = edit_for_site(side, line, &file.patches)?;
-        if edit.text != text.as_bytes() || edit.text.get(columns) != Some(token.as_bytes()) {
+        if edit.text != text.as_bytes() {
             return Err(Reason::LineMappingAmbiguous);
         }
         let opposite = if side == Side::Old {
@@ -405,7 +403,7 @@ impl Measure<'_, '_, '_> {
         } else {
             Sign::Removed
         };
-        if contains_edit(&file.endpoint, opposite, token) {
+        if contains_edit(&file.endpoint, opposite, token, language(file.path)) {
             return Err(Reason::UnverifiedMovement);
         }
         for path in &self.text_paths[rank] {
@@ -413,7 +411,7 @@ impl Measure<'_, '_, '_> {
                 continue;
             }
             let patch = self.context.parent_patch(rank, path)?;
-            if contains_edit(&patch, opposite, token) {
+            if contains_edit(&patch, opposite, token, language(path)) {
                 return Err(Reason::UnverifiedMovement);
             }
         }
@@ -447,28 +445,30 @@ impl Measure<'_, '_, '_> {
     }
 }
 
-fn contains_edit(patch: &Patch, sign: Sign, token: &str) -> bool {
+fn contains_edit(patch: &Patch, sign: Sign, token: &str, language: Option<Language>) -> bool {
     patch
         .hunks
         .iter()
         .flat_map(|hunk| &hunk.edits)
-        .any(|edit| edit.sign == sign && contains_token(&edit.text, token))
+        .any(|edit| edit.sign == sign && contains_token(&edit.text, token, language))
 }
 
-fn contains_token(line: &[u8], token: &str) -> bool {
-    let Ok(line) = std::str::from_utf8(line) else {
-        return line
-            .windows(token.len())
-            .any(|window| window == token.as_bytes());
+fn contains_token(line: &[u8], token: &str, language: Option<Language>) -> bool {
+    let text = std::str::from_utf8(line).ok();
+    let is_identifier = |character: char| {
+        character.is_alphanumeric()
+            || character == '_'
+            || (character == '$' && language == Some(Language::JavaScript))
     };
-    let is_identifier =
-        |character: char| character.is_alphanumeric() || matches!(character, '_' | '$');
     let check_start = token.chars().next().is_some_and(is_identifier);
     let check_end = token.chars().next_back().is_some_and(is_identifier);
-    line.match_indices(token).any(|(at, _)| {
-        let end = at + token.len();
-        (!check_start || !line[..at].chars().next_back().is_some_and(is_identifier))
-            && (!check_end || !line[end..].chars().next().is_some_and(is_identifier))
+    line.windows(token.len()).enumerate().any(|(at, window)| {
+        window == token.as_bytes()
+            && text.is_none_or(|text| {
+                let end = at + token.len();
+                (!check_start || !text[..at].chars().next_back().is_some_and(is_identifier))
+                    && (!check_end || !text[end..].chars().next().is_some_and(is_identifier))
+            })
     })
 }
 
@@ -480,8 +480,8 @@ enum Language {
     DocumentationOrData,
 }
 
-fn comparable_languages(source: &str, candidate: &str) -> bool {
-    let language = |path: &str| match std::path::Path::new(path).extension()?.to_str()? {
+fn language(path: &str) -> Option<Language> {
+    match std::path::Path::new(path).extension()?.to_str()? {
         "rs" => Some(Language::Rust),
         "go" => Some(Language::Go),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some(Language::JavaScript),
@@ -489,7 +489,10 @@ fn comparable_languages(source: &str, candidate: &str) -> bool {
             Some(Language::DocumentationOrData)
         }
         _ => None,
-    };
+    }
+}
+
+fn comparable_languages(source: &str, candidate: &str) -> bool {
     language(source)
         .zip(language(candidate))
         .is_none_or(|(left, right)| left == right)
@@ -498,6 +501,18 @@ fn comparable_languages(source: &str, candidate: &str) -> bool {
 enum Line<'a> {
     Edited(&'a Edit),
     Mapped(u32),
+}
+
+fn qualified_project(patch: &Patch, side: Side, line: u32) -> TraceResult<Line<'_>> {
+    let sign = if side == Side::Old {
+        Sign::Removed
+    } else {
+        Sign::Added
+    };
+    if patch.ambiguous(sign, line, line) {
+        return Err(Reason::LineMappingAmbiguous);
+    }
+    project(patch, side, line).ok_or(Reason::LineMappingAmbiguous)
 }
 
 fn project(patch: &Patch, side: Side, line: u32) -> Option<Line<'_>> {
@@ -548,7 +563,7 @@ fn edit_for_site(
         Side::Old => sequence.next_back(),
         Side::New => sequence.next(),
     } {
-        match project(patch, side, line).ok_or(Reason::LineMappingAmbiguous)? {
+        match qualified_project(patch, side, line)? {
             Line::Edited(edit) => return Ok((*rank, edit)),
             Line::Mapped(next) => line = next,
         }
@@ -559,6 +574,19 @@ fn edit_for_site(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch;
+
+    #[test]
+    fn movement_tokens_allow_overlaps_and_treat_dollar_by_language() {
+        assert!(contains_token(b"ba-a-a", "a-a", None));
+        assert!(contains_token(b"\xffbtest", "test", None));
+        assert!(contains_token(b"$test", "test", Some(Language::Rust)));
+        assert!(!contains_token(
+            b"$test",
+            "test",
+            Some(Language::JavaScript)
+        ));
+    }
 
     #[test]
     fn exhausted_byte_allowance_counts_the_omitted_site() {
@@ -604,6 +632,25 @@ mod tests {
         assert!(matches!(
             project(&diff, Side::New, 5),
             Some(Line::Edited(_))
+        ));
+    }
+
+    #[test]
+    fn maps_the_line_before_an_insertion_without_moving_it() {
+        let diff = patch::parse(
+            b"diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -1,0 +2 @@\n+extra\n",
+            "file",
+        )
+        .unwrap();
+        diff.qualify(b"first\nlast\n", b"first\nextra\nlast\n")
+            .unwrap();
+        assert!(matches!(
+            qualified_project(&diff, Side::Old, 1),
+            Ok(Line::Mapped(1))
+        ));
+        assert!(matches!(
+            qualified_project(&diff, Side::Old, 2),
+            Ok(Line::Mapped(3))
         ));
     }
 }

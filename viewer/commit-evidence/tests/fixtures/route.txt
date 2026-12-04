@@ -6,7 +6,7 @@ fn route() -> u8 {
 
 fn retired() -> u8 {
     7
-}
+} // retired
 
 fn quiet() -> u8 {
     0

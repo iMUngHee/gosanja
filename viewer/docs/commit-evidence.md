@@ -84,6 +84,12 @@ ordered by decreasing sum of counts, then newest first in the first-parent
 interval, with the full ID as the final tie-breaker. The subject is empty when its
 encoding or size exceeds the supported representation.
 
+Repeated lines can move the boundaries of a hunk without changing either file.
+The producer checks that counted lines stay edited at every placement of the
+hunk supported by the source bytes. It also checks whether a movable hunk in
+the Old-to-New patch makes the anchor's correspondence uncertain. An affected
+definition entry reports `line_mapping_ambiguous`.
+
 File scope is `whole_file` for creation or deletion. It is `broad` for an existing
 file when the full patch's added and removed line count reaches half the combined
 parent and child file lengths, rounded up. Smaller changes are `narrow`.
@@ -173,9 +179,14 @@ ordered by lookup key, with Old before New.
 An unchanged line maps across the endpoint patch without an edit. Its reference
 sites contribute to `counts.unchanged` and are omitted from `items`. A changed
 line must survive exact coordinate and byte checks against the first-parent
-patch selected by the trace. The producer checks for surviving or moved tokens
+patch selected by the trace. A line that could be left intact or mapped to a
+different line by shifting a hunk is ambiguous. The producer checks the
+endpoint patch and the first-parent patches used to project the site.
+The producer checks for surviving or moved tokens
 in opposite edits of the endpoint file patch and the textual first-parent patches
 of the selected commit. An identifier edge must meet an identifier boundary.
+The movement check treats a dollar sign as part of an identifier in JavaScript
+and TypeScript. On a line with invalid UTF-8 it checks for the exact token bytes.
 Cross-file checks skip paths with clearly different filename language families
 and recognized documentation or data files when the site's language is known.
 Unknown extensions remain eligible. Possible movement yields `unverified_movement`.
@@ -196,7 +207,7 @@ Site collection runs after the 1.0 sections. It uses up to 8,000 additional Git
 commands within the same 24,000-command global budget. `git_calls` counts that
 additional work, including unsuccessful commands. The section allows up to
 25,000 items and 16 MiB within the 64 MiB attachment limit. Patch history per file
-also has a limit. The producer visits
+and repeated-line comparisons per patch also have limits. The producer visits
 first sites before remaining sites and uses stable side, path and relation
 ordering within each pass. Budget exhaustion and other work limits produce
 `truncated` coverage with counted `trace_limit`, `entry_limit` or `byte_limit`

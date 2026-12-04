@@ -1,3 +1,5 @@
+use std::{cell::OnceCell, ops::Range};
+
 use crate::git::{Error, Git, SplitByte, lines};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,6 +28,96 @@ pub struct Hunk {
 #[derive(Debug, Default)]
 pub struct Patch {
     pub hunks: Vec<Hunk>,
+    ambiguity: OnceCell<[Vec<Range<u32>>; 2]>,
+}
+
+impl Patch {
+    pub fn is_qualified(&self) -> bool {
+        self.ambiguity.get().is_some()
+    }
+
+    pub fn qualify(&self, old: &[u8], new: &[u8]) -> Result<(), Error> {
+        let old: Vec<_> = old.split_inclusive(|&byte| byte == b'\n').collect();
+        let new: Vec<_> = new.split_inclusive(|&byte| byte == b'\n').collect();
+        let mut ranges = [Vec::new(), Vec::new()];
+        let mut remaining = (old.len() + new.len()).saturating_mul(8);
+        for hunk in &self.hunks {
+            let start = [
+                hunk.old_start - u32::from(hunk.old_count != 0),
+                hunk.new_start - u32::from(hunk.new_count != 0),
+            ];
+            let end = [start[0] + hunk.old_count, start[1] + hunk.new_count];
+            let left = old
+                .get(..end[0] as usize)
+                .ok_or(Error::Malformed)?
+                .iter()
+                .rev()
+                .zip(
+                    new.get(..end[1] as usize)
+                        .ok_or(Error::Malformed)?
+                        .iter()
+                        .rev(),
+                )
+                .take(start[0].min(start[1]) as usize);
+            let right = old
+                .get(start[0] as usize..)
+                .ok_or(Error::Malformed)?
+                .iter()
+                .zip(new.get(start[1] as usize..).ok_or(Error::Malformed)?)
+                .take((old.len() - end[0] as usize).min(new.len() - end[1] as usize));
+
+            // Shifting the hunk exposes an equal line on the opposite edge.
+            // The source slices include line endings, including a final missing LF.
+            let (left, right) = (slide(left, &mut remaining)?, slide(right, &mut remaining)?);
+            for side in 0..2 {
+                let possible = start[side] - left..end[side] + right;
+                let certain = start[side] + right..end[side] - left;
+                if certain.is_empty() {
+                    ranges[side].push(possible);
+                } else {
+                    ranges[side].extend([possible.start..certain.start, certain.end..possible.end]);
+                }
+            }
+        }
+
+        for ranges in &mut ranges {
+            ranges.sort_unstable_by_key(|range| range.start);
+            let mut merged: Vec<Range<u32>> = Vec::new();
+            for range in ranges.drain(..).filter(|range| !range.is_empty()) {
+                if let Some(last) = merged.last_mut().filter(|last| last.end >= range.start) {
+                    last.end = last.end.max(range.end);
+                } else {
+                    merged.push(range);
+                }
+            }
+            *ranges = merged;
+        }
+        self.ambiguity.set(ranges).ok();
+        Ok(())
+    }
+
+    pub fn ambiguous(&self, sign: Sign, first: u32, last: u32) -> bool {
+        let ranges =
+            &self.ambiguity.get().expect("qualified full patch")[usize::from(sign == Sign::Added)];
+        let start = first - 1;
+        let next = ranges.partition_point(|range| range.end <= start);
+        ranges.get(next).is_some_and(|range| range.start < last)
+    }
+}
+
+fn slide<'a>(
+    lines: impl Iterator<Item = (&'a &'a [u8], &'a &'a [u8])>,
+    remaining: &mut usize,
+) -> Result<u32, Error> {
+    let mut width = 0;
+    for (old, new) in lines {
+        *remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+        if old != new {
+            break;
+        }
+        width += 1;
+    }
+    Ok(width)
 }
 
 pub fn parse(bytes: &[u8], path: &str) -> Result<Patch, Error> {
@@ -337,6 +429,26 @@ pub fn reverse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_intersection_of_slid_replacements_is_certain() {
+        let diff = parse(
+            b"diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -2,2 +2,3 @@\n-left\n-old\n+left\n+new\n+old\n",
+            "file",
+        )
+        .unwrap();
+        diff.qualify(
+            b"before\nleft\nold\nafter\nlast\n",
+            b"before\nleft\nnew\nold\nafter\nlast\n",
+        )
+        .unwrap();
+        assert!(diff.ambiguous(Sign::Removed, 2, 3));
+        assert!(diff.ambiguous(Sign::Added, 2, 2));
+        assert!(!diff.ambiguous(Sign::Added, 3, 3));
+        assert!(diff.ambiguous(Sign::Added, 4, 4));
+        assert!(diff.ambiguous(Sign::Added, 5, 5));
+        assert!(!diff.ambiguous(Sign::Added, 6, 6));
+    }
 
     #[test]
     fn retains_quoted_paths_and_no_final_lf() {

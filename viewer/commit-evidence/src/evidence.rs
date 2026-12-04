@@ -208,6 +208,7 @@ struct Cache {
     blob_ids: BTreeMap<(String, String), Option<String>>,
     blobs: BTreeMap<String, Rc<[u8]>>,
     patches: BTreeMap<(usize, String), Rc<Patch>>,
+    endpoints: BTreeMap<String, Rc<Patch>>,
     subjects: BTreeMap<usize, String>,
     bytes: usize,
     hits: usize,
@@ -477,7 +478,40 @@ impl Context<'_> {
                 return Err(Reason::LineMappingAmbiguous);
             }
         }
-        self.parent_patch(rank, path)
+        let diff = self.parent_patch(rank, path)?;
+        if !diff.is_qualified() {
+            let commit = &self.interval.as_ref().expect("supported interval")[rank];
+            let (parent, oid) = (commit.parent.clone(), commit.oid.clone());
+            self.qualify_patch(&diff, &parent, &oid, path)?;
+        }
+        Ok(diff)
+    }
+
+    pub(super) fn endpoint_patch(&mut self, path: &str) -> TraceResult<Rc<Patch>> {
+        if let Some(patch) = self.cache.endpoints.get(path) {
+            return Ok(Rc::clone(patch));
+        }
+        let (old, new) = (&self.revisions.old, &self.revisions.new);
+        let bytes = self.git.patch(old, new, path)?;
+        let diff = Rc::new(patch::parse(&bytes, path)?);
+        self.qualify_patch(&diff, old, new, path)?;
+        let size = patch_cache_size(&diff, bytes.len());
+        if self.cache.bytes + size <= CACHE_BYTES {
+            self.cache.bytes += size;
+            self.cache
+                .endpoints
+                .insert(path.to_owned(), Rc::clone(&diff));
+        }
+        Ok(diff)
+    }
+
+    fn qualify_patch(&mut self, diff: &Patch, old: &str, new: &str, path: &str) -> TraceResult<()> {
+        if diff.hunks.is_empty() {
+            return Ok(diff.qualify(&[], &[])?);
+        }
+        let old = self.blob(old, path)?;
+        let new = self.blob(new, path)?;
+        Ok(diff.qualify(old.as_deref().unwrap_or(b""), new.as_deref().unwrap_or(b""))?)
     }
 
     pub(super) fn parent_patch(&mut self, rank: usize, path: &str) -> TraceResult<Rc<Patch>> {
@@ -489,12 +523,7 @@ impl Context<'_> {
         let commit = &self.interval.as_ref().expect("supported interval")[rank];
         let bytes = self.git.patch(&commit.parent, &commit.oid, path)?;
         let parsed = Rc::new(patch::parse(&bytes, path)?);
-        let size = bytes.len()
-            + parsed
-                .hunks
-                .iter()
-                .map(|h| h.edits.len() * size_of::<Edit>())
-                .sum::<usize>();
+        let size = patch_cache_size(&parsed, bytes.len());
         if self.cache.bytes + size <= CACHE_BYTES {
             self.cache.bytes += size;
             self.cache.patches.insert(key, Rc::clone(&parsed));
@@ -561,6 +590,13 @@ impl Context<'_> {
 
     fn new_lines(&mut self, path: &str, first: u32, last: u32) -> TraceResult<Vec<LineCommit>> {
         let records = self.new_records(path, first, last)?;
+        if !records.is_empty()
+            && self
+                .endpoint_patch(path)?
+                .ambiguous(Sign::Added, first, last)
+        {
+            return Err(Reason::LineMappingAmbiguous);
+        }
         self.commits(path, records, Method::LineHistory)
     }
 
@@ -594,6 +630,12 @@ impl Context<'_> {
             } else {
                 verified_edits(&clipped, &full)?
             };
+            if edits
+                .iter()
+                .any(|&(sign, line)| full.ambiguous(sign, line, line))
+            {
+                return Err(Reason::LineMappingAmbiguous);
+            }
             if !edits.is_empty() {
                 records.push((rank, edits));
             }
@@ -609,6 +651,13 @@ impl Context<'_> {
         source: &[u8],
     ) -> TraceResult<Vec<LineCommit>> {
         let records = self.old_records(path, first, last, source)?;
+        if !records.is_empty()
+            && self
+                .endpoint_patch(path)?
+                .ambiguous(Sign::Removed, first, last)
+        {
+            return Err(Reason::LineMappingAmbiguous);
+        }
         self.commits(path, records, Method::ReverseBlameDeletion)
     }
 
@@ -642,6 +691,9 @@ impl Context<'_> {
             let full = self.full_patch(rank, path)?;
             let parent = &self.interval.as_ref().expect("supported interval")[rank].parent;
             let edit = qualified_deletion(parent, &full, &line)?;
+            if full.ambiguous(edit.0, edit.1, edit.1) {
+                return Err(Reason::LineMappingAmbiguous);
+            }
             records.entry(rank).or_default().insert(edit);
             if records.len() > ENTRY_COMMIT_CAP {
                 return Err(Reason::TraceLimit);
@@ -701,6 +753,19 @@ impl Context<'_> {
             _ => FileScope::Unknown,
         }
     }
+}
+
+fn patch_cache_size(patch: &Patch, bytes: usize) -> usize {
+    bytes
+        + patch
+            .hunks
+            .iter()
+            .map(|hunk| {
+                hunk.edits.len() * size_of::<Edit>()
+                    + size_of::<patch::Hunk>()
+                    + 4 * size_of::<std::ops::Range<u32>>()
+            })
+            .sum::<usize>()
 }
 
 pub(super) fn source_reason(error: SourceError) -> Reason {
