@@ -44,12 +44,29 @@ try {
     edge.reference_kinds.reduce((sum, row) => sum + row.counts.shown, 0),
     edge.counts.shown,
   );
+  assert.deepEqual(edge.role_counts, [
+    { role: "roleless", counts: edge.counts },
+  ]);
+  assert.deepEqual(edge.provenance_counts, [
+    { provenance: "core:reference-in-body", counts: edge.counts },
+  ]);
   const sites = session.structure({
     ...scope, hint: structure.view.scope.id,
     action: { kind: "sites", edge: edge.id, from: edge.from, to: edge.to, offset: 0 },
   });
   assert.equal(sites.items.length, edge.counts.shown);
   assert(sites.items.some((item) => item.location.file === "src/lib.rs"));
+  assert.equal(sites.items[0].from, "cargo:demo:crate/");
+  assert.equal(sites.items[0].to, "cargo:demo:views/");
+  assert.deepEqual(sites.items[0].roles, []);
+  assert.equal(sites.items[0].provenance, "core:reference-in-body");
+  const noReadSites = session.structure({
+    ...scope,
+    action: { kind: "sites", edge: edge.id, from: edge.from, to: edge.to, offset: 0, role: "read" },
+  });
+  assert.equal(noReadSites.unmatched_by_role, edge.counts.shown);
+  assert.equal(noReadSites.counts.shown, 0);
+  assert.deepEqual(noReadSites.items, []);
   assert.throws(() => session.structure({
     ...scope, action: { kind: "sites", edge: edge.id, from: edge.to, to: edge.from, offset: 0 },
   }), { kind: "structure" });

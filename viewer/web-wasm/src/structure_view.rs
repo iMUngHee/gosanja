@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gosanja_schema::position::Site;
+use gosanja_schema::snapshot::RefRole;
 use gosanja_viewer_model::structure::{
-    CallFacts, CallFactsStatus, DefinitionLocation, DefinitionNeighbor, Endpoint, ExternalRelation,
-    GroupingAnchor, GroupingSuggestion, ModuleRule, NeighborEvidence, NodeId, NodeInfo, NodeKind,
-    OwnedStructure, ReferenceKind, ReferenceKindCount, RelationDirectionCounts, RelationFactCounts,
-    Scope, ScopeDependency, SelectionCount, SiteBasis, StructureError, StructureModel,
-    StructureOptions, StructureQuery, TestView, Totals, UnmappedRelationDirections,
-    UnplacedRelationFacts, View,
+    CallFacts, CallFactsStatus, DefinitionLocation, DefinitionNeighbor, Edge, EdgeReferenceSite,
+    Endpoint, ExternalRelation, GroupingAnchor, GroupingSuggestion, ModuleRule, NeighborEvidence,
+    NodeId, NodeInfo, NodeKind, OwnedStructure, ReferenceKind, ReferenceKindCount,
+    RelationDirectionCounts, RelationFactCounts, Scope, ScopeDependency, SelectionCount, SiteBasis,
+    StructureError, StructureModel, StructureOptions, StructureQuery, TestView, Totals,
+    UnmappedRelationDirections, UnplacedRelationFacts, View,
 };
 use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,8 @@ pub enum StructureAction {
         from: usize,
         to: usize,
         offset: usize,
+        #[serde(default)]
+        role: Option<StructureRole>,
     },
     Dependencies {
         offset: usize,
@@ -82,6 +85,7 @@ pub enum StructureReply {
     Sites {
         items: Vec<StructureSite>,
         counts: StructureCount,
+        unmatched_by_role: usize,
         next: Option<usize>,
     },
     Dependencies {
@@ -169,6 +173,58 @@ pub struct StructureCard {
     pub counts: StructureTotals,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum StructureRole {
+    Roleless,
+    Import,
+    Write,
+    Read,
+    Render,
+    Generated,
+    Test,
+    ForwardDefinition,
+    Unknown,
+}
+
+impl From<RefRole> for StructureRole {
+    fn from(role: RefRole) -> Self {
+        match role {
+            RefRole::Import => Self::Import,
+            RefRole::Write => Self::Write,
+            RefRole::Read => Self::Read,
+            RefRole::Render => Self::Render,
+            RefRole::Generated => Self::Generated,
+            RefRole::Test => Self::Test,
+            RefRole::ForwardDefinition => Self::ForwardDefinition,
+            RefRole::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl StructureRole {
+    fn matches(self, roles: Option<&[RefRole]>) -> bool {
+        let roles = roles.unwrap_or_default();
+        if self == Self::Roleless {
+            roles.is_empty()
+        } else {
+            roles.iter().any(|&role| Self::from(role) == self)
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureRoleCount {
+    pub role: StructureRole,
+    pub counts: StructureCount,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct StructureProvenanceCount {
+    pub provenance: String,
+    pub counts: StructureCount,
+}
+
 #[derive(Debug, Serialize, Tsify)]
 pub struct StructureEdge {
     pub id: usize,
@@ -181,6 +237,10 @@ pub struct StructureEdge {
     pub reference_kinds: Vec<StructureReferenceKindCount>,
     /// Counts recorded rows independently from reference sites.
     pub independent_facts: StructureRelationFactCounts,
+    /// A reference site can contribute to more than one recorded role.
+    pub role_counts: Vec<StructureRoleCount>,
+    /// Uses the reference row's recorded provenance.
+    pub provenance_counts: Vec<StructureProvenanceCount>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -378,7 +438,7 @@ impl From<Totals> for StructureTotals {
     }
 }
 
-#[derive(Debug, Serialize, Tsify)]
+#[derive(Debug, PartialEq, Eq, Serialize, Tsify)]
 pub struct StructureCount {
     pub shown: usize,
     pub hidden: usize,
@@ -397,6 +457,25 @@ impl From<SelectionCount> for StructureCount {
 pub struct StructureSite {
     pub location: Location,
     pub target: Option<Location>,
+    pub from: String,
+    pub to: String,
+    pub roles: Option<Vec<StructureRole>>,
+    pub provenance: String,
+}
+
+impl From<EdgeReferenceSite<'_>> for StructureSite {
+    fn from(item: EdgeReferenceSite<'_>) -> Self {
+        Self {
+            location: site_location(item.site.site),
+            target: item.site.target.map(definition_location),
+            from: item.from.into(),
+            to: item.to.into(),
+            roles: item
+                .roles
+                .map(|roles| roles.iter().copied().map(Into::into).collect()),
+            provenance: item.provenance.into(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -493,6 +572,63 @@ fn page(offset: usize) -> PageRequest {
     PageRequest { offset, limit: 50 }
 }
 
+fn project_sites(
+    view: &View<'_>,
+    edge: &Edge<'_>,
+    offset: usize,
+    role: Option<StructureRole>,
+) -> Result<StructureReply, StructureError> {
+    let request = page(offset);
+    let (sites, shown, next) = if let Some(role) = role {
+        let shown = edge
+            .role_counts()
+            .iter()
+            .find(|entry| entry.role.map_or(StructureRole::Roleless, Into::into) == role)
+            .map_or(0, |entry| entry.references.shown);
+        let mut sites = Vec::new();
+        let mut raw = (offset < shown).then_some(0);
+        let mut skip = offset;
+        while let Some(raw_offset) = raw {
+            let batch = view.edge_reference_sites(
+                edge.id,
+                PageRequest {
+                    offset: raw_offset,
+                    limit: 200,
+                },
+            )?;
+            for site in batch
+                .items
+                .into_iter()
+                .filter(|item| role.matches(item.roles))
+            {
+                if skip > 0 {
+                    skip -= 1;
+                } else {
+                    sites.push(site);
+                    if sites.len() == request.limit {
+                        break;
+                    }
+                }
+            }
+            raw = batch.next_offset.filter(|_| sites.len() < request.limit);
+        }
+        let end = offset + sites.len();
+        (sites, shown, (end < shown).then_some(end))
+    } else {
+        let result = view.edge_reference_sites(edge.id, request)?;
+        (result.items, result.counts.shown, result.next_offset)
+    };
+    Ok(StructureReply::Sites {
+        items: sites.into_iter().map(Into::into).collect(),
+        counts: StructureCount {
+            shown,
+            hidden: edge.references.hidden,
+        },
+        unmatched_by_role: edge.references.shown - shown,
+        next,
+    })
+}
+
 fn endpoint_id(endpoint: Endpoint) -> usize {
     match endpoint {
         Endpoint::Child(id) | Endpoint::Outside(id) => id.0,
@@ -536,6 +672,22 @@ fn map_view(
                 counts: edge.references.into(),
                 reference_kinds: edge.reference_kinds().iter().map(Into::into).collect(),
                 independent_facts: edge.independent_facts.into(),
+                role_counts: edge
+                    .role_counts()
+                    .iter()
+                    .map(|entry| StructureRoleCount {
+                        role: entry.role.map_or(StructureRole::Roleless, Into::into),
+                        counts: entry.references.into(),
+                    })
+                    .collect(),
+                provenance_counts: edge
+                    .provenance_counts()
+                    .iter()
+                    .map(|entry| StructureProvenanceCount {
+                        provenance: entry.provenance.into(),
+                        counts: entry.references.into(),
+                    })
+                    .collect(),
             }
         })
         .collect();
@@ -728,6 +880,7 @@ fn project_scope(
             from,
             to,
             offset,
+            role,
         } => {
             let view = graph.view(query(scope()?))?;
             let edge = view
@@ -735,19 +888,7 @@ fn project_scope(
                 .get(edge)
                 .filter(|edge| endpoint_id(edge.from) == from && endpoint_id(edge.to) == to)
                 .ok_or(StructureError::UnknownEdge)?;
-            let result = view.edge_sites(edge.id, page(offset))?;
-            Ok(StructureReply::Sites {
-                items: result
-                    .items
-                    .into_iter()
-                    .map(|item| StructureSite {
-                        location: site_location(item.site),
-                        target: item.target.map(definition_location),
-                    })
-                    .collect(),
-                counts: result.counts.into(),
-                next: result.next_offset,
-            })
+            project_sites(&view, edge, offset, role)
         }
         StructureAction::Dependencies { offset } => {
             let result = graph.scope_dependencies(query(scope()?), page(offset))?;
@@ -804,15 +945,26 @@ mod tests {
 
     use super::*;
 
-    fn fixture(name: &str) -> Arc<SnapshotModel> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    fn fixture_path(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures")
             .join(name)
-            .join("expected");
+            .join("expected")
+    }
+
+    fn fixture(name: &str) -> Arc<SnapshotModel> {
+        read_fixture(&fixture_path(name), None)
+    }
+
+    fn read_fixture(path: &Path, relations: Option<&[u8]>) -> Arc<SnapshotModel> {
         let read = |name| std::fs::read(path.join(name)).unwrap();
         let mut builder =
             SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
         for table in Table::ALL {
+            if let (Table::Relations, Some(relations)) = (table, relations) {
+                builder.read_table(table, relations).unwrap();
+                continue;
+            }
             builder.read_table(table, &read(table.file_name())).unwrap();
         }
         Arc::new(builder.finish().unwrap())
@@ -844,6 +996,7 @@ mod tests {
             from,
             to,
             offset: 0,
+            role: None,
         };
         let StructureReply::Sites { items, .. } =
             project_structure(&model, &mut cache, request(sites(edge.from, edge.to))).unwrap()
@@ -855,6 +1008,10 @@ mod tests {
         assert_eq!(items[0].location.line, 2);
         assert_eq!(items[0].location.column, Some(8));
         assert_eq!(items[0].target.as_ref().unwrap().file, "src/views.rs");
+        assert_eq!(items[0].from, "cargo:demo:crate/");
+        assert_eq!(items[0].to, "cargo:demo:views/");
+        assert_eq!(items[0].roles.as_deref(), Some([].as_slice()));
+        assert_eq!(items[0].provenance, "core:reference-in-body");
         for (from, to) in [
             (edge.to, edge.from),
             (edge.from, edge.from),
@@ -864,6 +1021,265 @@ mod tests {
                 project_structure(&model, &mut cache, request(sites(from, to))),
                 Err(StructureError::UnknownEdge)
             ));
+        }
+    }
+
+    #[test]
+    fn a_site_role_filters_the_complete_edge_before_pagination() {
+        let model = fixture("go-flow");
+        let mut cache = None;
+        let request = |action| StructureRequest {
+            scope: StructureScope::Directory {
+                path: "meter".into(),
+            },
+            hint: None,
+            groups: vec![],
+            hide_tests: true,
+            action,
+        };
+        let StructureReply::View { view } =
+            project_structure(&model, &mut cache, request(StructureAction::View)).unwrap()
+        else {
+            panic!("expected a structure view");
+        };
+        let edge = &view.edges[0];
+        let cases = [
+            StructureRole::Read,
+            StructureRole::Roleless,
+            StructureRole::Render,
+        ];
+        for role in cases {
+            let StructureReply::Sites {
+                items,
+                counts,
+                unmatched_by_role,
+                next,
+            } = project_structure(
+                &model,
+                &mut cache,
+                request(StructureAction::Sites {
+                    edge: edge.id,
+                    from: edge.from,
+                    to: edge.to,
+                    offset: 0,
+                    role: Some(role),
+                }),
+            )
+            .unwrap()
+            else {
+                panic!("expected reference sites");
+            };
+            let expected = edge
+                .role_counts
+                .iter()
+                .find(|entry| entry.role == role)
+                .map_or(0, |entry| entry.counts.shown);
+            assert_eq!(items.len(), expected);
+            assert_eq!(counts.shown, expected);
+            assert_eq!(counts.hidden, edge.counts.hidden);
+            assert_eq!(unmatched_by_role, edge.counts.shown - expected);
+            assert!(next.is_none());
+            for item in items {
+                let roles = item.roles.unwrap_or_default();
+                if role == StructureRole::Roleless {
+                    assert_eq!(roles, []);
+                } else {
+                    assert!(roles.contains(&role));
+                }
+                assert_eq!(item.provenance, "core:reference-in-body");
+            }
+        }
+    }
+
+    #[test]
+    fn a_role_page_can_start_after_one_full_batch_of_other_roles() {
+        use serde_json::{Value, json};
+
+        let path = fixture_path("rust-basic");
+        let rows = std::fs::read_to_string(path.join("relations.jsonl")).unwrap();
+        let mut relations = String::new();
+        for line in rows.lines() {
+            let mut row: Value = serde_json::from_str(line).unwrap();
+            if row["rel"] == "ref" && row["from"] == "cargo:demo:crate/" {
+                let site = row["sites"][0].clone();
+                match row["to"].as_str() {
+                    Some("cargo:demo:views/") => row["sites"] = json!(vec![site; 205]),
+                    Some("cargo:demo:views/render().") => {
+                        row["roles"] = json!(["read", "write"]);
+                        row["sites"] = json!(vec![site; 205]);
+                    }
+                    _ => {}
+                }
+            }
+            relations.push_str(&row.to_string());
+            relations.push('\n');
+        }
+        let snapshot = read_fixture(&path, Some(relations.as_bytes()));
+        let graph = snapshot
+            .structure(&StructureOptions {
+                sites: SiteBasis::All,
+                ..StructureOptions::default()
+            })
+            .unwrap();
+        let scope = resolve_scope(
+            &graph,
+            &StructureScope::Directory { path: "src".into() },
+            None,
+        )
+        .unwrap();
+        let view = graph
+            .view(StructureQuery {
+                scope,
+                tests: TestView::Include,
+            })
+            .unwrap();
+        let edge = &view.edges()[0];
+        for (offset, size, expected_next) in [
+            (0, 50, Some(50)),
+            (200, 5, None),
+            (205, 0, None),
+            (210, 0, None),
+        ] {
+            let StructureReply::Sites {
+                items,
+                counts,
+                unmatched_by_role,
+                next,
+            } = project_sites(&view, edge, offset, Some(StructureRole::Read)).unwrap()
+            else {
+                panic!("expected reference sites");
+            };
+            assert_eq!(items.len(), size);
+            assert_eq!(counts.shown, 205);
+            assert_eq!(unmatched_by_role, 205);
+            assert_eq!(next, expected_next);
+            assert!(
+                items
+                    .iter()
+                    .all(|item| item.to == "cargo:demo:views/render().")
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the real structure snapshot/source pair"]
+    fn live_role_evidence_agrees_with_the_model_rust() {
+        assert_live_role_evidence(
+            "rust",
+            "crates/core/src",
+            "crates/core/src/validate.rs",
+            "crates/core/src/validate",
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the real structure snapshot/source pair"]
+    fn live_role_evidence_agrees_with_the_model_typescript() {
+        assert_live_role_evidence(
+            "typescript",
+            "packages",
+            "packages/eslint-plugin",
+            "packages/utils",
+        );
+    }
+
+    fn assert_live_role_evidence(name: &str, path: &str, source: &str, destination: &str) {
+        let corpus = std::env::var_os("GOSANJA_STRUCTURE_CORPUS").unwrap();
+        let snapshot = read_fixture(&Path::new(&corpus).join(name).join("snapshot"), None);
+        let graph = snapshot
+            .structure(&StructureOptions {
+                sites: SiteBasis::All,
+                ..StructureOptions::default()
+            })
+            .unwrap();
+        let scope = resolve_scope(
+            &graph,
+            &StructureScope::Directory { path: path.into() },
+            None,
+        )
+        .unwrap();
+        for tests in [TestView::Include, TestView::HideTests] {
+            let view = graph.view(StructureQuery { scope, tests }).unwrap();
+            let path_of = |endpoint| graph.node(NodeId(endpoint_id(endpoint))).unwrap().path;
+            let edge = view
+                .edges()
+                .iter()
+                .find(|edge| path_of(edge.from) == source && path_of(edge.to) == destination)
+                .unwrap();
+            let projected = map_view(&graph, &view, Vec::new(), false);
+            let projected = &projected.edges[edge.id];
+            assert_eq!(projected.counts, edge.references.into());
+            assert_eq!(projected.role_counts.len(), edge.role_counts().len());
+            assert_eq!(
+                projected.provenance_counts.len(),
+                edge.provenance_counts().len()
+            );
+            for (dto, raw) in projected.role_counts.iter().zip(edge.role_counts()) {
+                assert_eq!(
+                    dto.role,
+                    raw.role.map_or(StructureRole::Roleless, Into::into)
+                );
+                assert_eq!(dto.counts, raw.references.into());
+            }
+            for (dto, raw) in projected
+                .provenance_counts
+                .iter()
+                .zip(edge.provenance_counts())
+            {
+                assert_eq!(dto.provenance, raw.provenance);
+                assert_eq!(dto.counts, raw.references.into());
+            }
+            let role = edge
+                .role_counts()
+                .iter()
+                .filter(|row| row.references.shown > 0)
+                .min_by_key(|row| row.references.shown)
+                .unwrap();
+            let expected = (0..edge.references.shown)
+                .step_by(200)
+                .flat_map(|offset| {
+                    view.edge_reference_sites(edge.id, PageRequest { offset, limit: 200 })
+                        .unwrap()
+                        .items
+                })
+                .filter(|item| {
+                    role.role
+                        .map_or(item.roles.is_none_or(<[_]>::is_empty), |role| {
+                            item.roles.is_some_and(|roles| roles.contains(&role))
+                        })
+                })
+                .collect::<Vec<_>>();
+            let offset = (expected.len() - 1) / 50 * 50;
+            let StructureReply::Sites {
+                items,
+                counts,
+                next,
+                unmatched_by_role,
+            } = project_sites(
+                &view,
+                edge,
+                offset,
+                Some(role.role.map_or(StructureRole::Roleless, Into::into)),
+            )
+            .unwrap()
+            else {
+                panic!("expected reference sites");
+            };
+            assert_eq!(counts.shown, expected.len());
+            assert_eq!(unmatched_by_role, edge.references.shown - expected.len());
+            assert_eq!(items.len(), expected.len() - offset);
+            assert_eq!(next, None);
+            for (item, raw) in items.iter().zip(&expected[offset..]) {
+                assert_eq!(item.from, raw.from);
+                assert_eq!(item.to, raw.to);
+                assert_eq!(item.provenance, raw.provenance);
+                assert_eq!(item.location, site_location(raw.site.site));
+                assert_eq!(
+                    item.roles,
+                    raw.roles
+                        .map(|roles| roles.iter().copied().map(Into::into).collect())
+                );
+            }
         }
     }
 

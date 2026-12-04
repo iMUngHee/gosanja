@@ -99,6 +99,29 @@ test("changing display preferences preserves the snapshot route and history entr
   assert.equal(readAddress("map-direction=left").mapDirection, "down");
 });
 
+test("structure bookmarks restore a site only in its recorded role selection", () => {
+  const saved = {
+    section: "Structure",
+    directory: "src",
+    route: { kind: "files", directory: "src" },
+    structure: {
+      scope: { kind: "directory", path: "src" },
+      groups: [],
+      edge: { from: "path:src/a.rs", to: "path:src/b.rs" },
+      site: 51,
+      role: "write",
+    },
+  };
+  const address = () =>
+    readAddress(new URLSearchParams({ view: JSON.stringify(saved) }).toString())
+      .navigation?.structure;
+  assert.equal(address()?.role, "write");
+  assert.equal(address()?.site, 51);
+  saved.structure.role = "arbitrary";
+  assert.equal(address()?.role, undefined);
+  assert.equal(address()?.site, undefined);
+});
+
 test("closing the worker rejects pending and later requests with the same reason", async () => {
   let terminated = 0;
   let sent = 0;

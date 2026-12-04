@@ -1,6 +1,7 @@
 import type {
   Location,
   Route,
+  StructureRole,
   StructureScope,
 } from "../bindings/gosanja_web.js";
 import { localeFrom } from "./locale.ts";
@@ -11,7 +12,20 @@ export type StructureBookmark = {
   groups: string[];
   edge?: { from: string; to: string };
   site?: number;
+  role?: StructureRole;
 };
+
+export const structureRoles = [
+  "roleless",
+  "import",
+  "write",
+  "read",
+  "render",
+  "generated",
+  "test",
+  "forward-definition",
+  "unknown",
+] as const satisfies readonly StructureRole[];
 
 export const themes = ["Tokyo Night", "Catppuccin", "Dracula"] as const;
 export type Theme = (typeof themes)[number];
@@ -152,6 +166,7 @@ function structureFrom(value: unknown): StructureBookmark | undefined {
         : undefined;
   if (!parsedScope) return undefined;
   const edge = record(saved.edge);
+  const role = structureRoles.find((role) => role === saved.role);
   return {
     scope: parsedScope,
     groups: [...new Set<string>(saved.groups)].sort(),
@@ -159,7 +174,8 @@ function structureFrom(value: unknown): StructureBookmark | undefined {
       typeof edge.from === "string" && typeof edge.to === "string"
         ? { from: edge.from, to: edge.to }
         : undefined,
-    site: natural(saved.site),
+    site: saved.role === undefined || role ? natural(saved.site) : undefined,
+    role,
   };
 }
 
