@@ -230,7 +230,7 @@ fn entity(key: &str, path: &str, first: u32, last: u32) -> Value {
 }
 
 fn snapshot(path: &Path, files: &[(&str, &str)], entities: &[Value]) -> Value {
-    fs::create_dir(path).unwrap();
+    fs::create_dir_all(path).unwrap();
     let counts = json!({"files":files.len(),"entities":entities.len(),"externals":0,
         "targets":0,"relations":0,"syntax":0,"gaps":0,"dropped_local_references":0});
     let scope = json!({"path":".","indexers":[],
@@ -342,6 +342,102 @@ fn line_history_and_deletion() {
     assert_eq!(added["anchor"]["anchor_scope"], "whole_file");
     assert_eq!(added["commits"][0]["oid"], f.first);
     assert_eq!(added["commits"][0]["file_scope"], "whole_file");
+}
+
+#[test]
+fn reverse_blame_claim_requires_the_first_parent_patch() {
+    let f = Fixture::new();
+    let before = "\n    retired();\n";
+    let after = "    retired();\n\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Blank line before the call");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Move the blank line after the call");
+
+    let range = format!("{old}..{new}");
+    let blame = git(
+        &f.repo,
+        &[
+            "blame",
+            "--reverse",
+            "--first-parent",
+            "--line-porcelain",
+            "-L",
+            "2,2",
+            &range,
+            "--",
+            PATH,
+        ],
+    );
+    assert!(blame.contains(&format!("previous {new} {PATH}")), "{blame}");
+    let patch = git(
+        &f.repo,
+        &[
+            "diff",
+            "--no-indent-heuristic",
+            "--unified=0",
+            &old,
+            &new,
+            "--",
+            PATH,
+        ],
+    );
+    assert!(patch.lines().any(|line| line == "@@ -1 +0,0 @@"), "{patch}");
+
+    let mut prefix = entity("route", PATH, 0, 0);
+    prefix["def"]["name"] = json!([0, 0, 0, 0]);
+    prefix["def"]["body"] = json!([0, 0, 1, 0]);
+    snapshot(
+        &f.temp.path().join("old"),
+        &[(PATH, before)],
+        &[entity("retired", PATH, 1, 1), prefix],
+    );
+    snapshot(
+        &f.temp.path().join("new"),
+        &[(ADDED_PATH, ADDED), (PATH, after)],
+        &[
+            entity("added", ADDED_PATH, 0, 0),
+            entity("route", PATH, 0, 0),
+        ],
+    );
+
+    let output = f.command_between(&old, &new, &f.repo).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let retired = entry(&value, "old", "retired");
+    assert_eq!(retired["reason"], "line_mapping_ambiguous", "{retired}");
+    assert_eq!(retired["commits"], json!([]));
+    let prefix = entry(&value, "old", "route");
+    assert_eq!(prefix["anchor"]["anchor_scope"], "definition", "{prefix}");
+}
+
+#[cfg(unix)]
+#[test]
+fn producer_rejects_git_older_than_2_45() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let fake = f.temp.path().join("git");
+    fs::write(
+        &fake,
+        "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = version ] || exit 86\nprintf 'git version 2.44.9\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = f
+        .command(&f.new)
+        .env("PATH", f.temp.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Git 2.45 or newer is required"), "{stderr}");
+    assert!(stderr.contains("2.44.9"), "{stderr}");
 }
 
 #[test]

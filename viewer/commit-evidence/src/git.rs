@@ -90,6 +90,20 @@ impl Git {
             .filter(|version| !version.is_empty() && !version.chars().any(char::is_control))
             .ok_or("unexpected output from git version")?
             .clone_into(&mut git.version);
+        let mut parts = git.version.split('.');
+        let mut number = || {
+            parts
+                .next()
+                .filter(|part| part.bytes().all(|b| b.is_ascii_digit()))?
+                .parse::<u32>()
+                .ok()
+        };
+        if number()
+            .zip(number())
+            .is_none_or(|version| version < (2, 45))
+        {
+            return Err(format!("Git 2.45 or newer is required; found {}", git.version).into());
+        }
         let bytes = git.read(&["rev-parse", "--show-object-format"], None, 64)?;
         git.object_format = match bytes.as_slice() {
             b"sha1\n" => "sha1",
@@ -402,33 +416,35 @@ impl Git {
             ],
         );
         Command::env(&mut cmd, "PATH", &self.search_path);
-        Command::env(&mut cmd, "GIT_CONFIG_GLOBAL", &empty);
-        Command::env(&mut cmd, "GIT_GRAFT_FILE", &empty);
+        cmd.envs([("GIT_CONFIG_GLOBAL", &empty), ("GIT_GRAFT_FILE", &empty)]);
         if let Some(system_root) = std::env::var_os("SYSTEMROOT") {
             Command::env(&mut cmd, "SYSTEMROOT", system_root);
         }
-        cmd.arg("-C").arg(&self.root).args([
-            "--no-pager",
-            "--no-replace-objects",
-            "--no-lazy-fetch",
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.quotePath=true",
-            "-c",
-            "diff.algorithm=myers",
-            "-c",
-            "diff.submodule=short",
-        ]);
-        for (key, file) in [("core.attributesFile=", empty), ("core.hooksPath=", hooks)] {
-            let mut option = OsString::from(key);
-            option.push(file);
-            cmd.arg("-c").arg(option);
-        }
-        if let Some(attrs) = attrs {
-            cmd.arg(format!("--attr-source={attrs}"));
+        // Older Git can reject repository options before dispatching the version command.
+        if arguments.first().map(AsRef::as_ref) != Some(OsStr::new("version")) {
+            cmd.arg("-C").arg(&self.root).args([
+                "--no-pager",
+                "--no-replace-objects",
+                "--no-lazy-fetch",
+                "--no-optional-locks",
+                "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.quotePath=true",
+                "-c",
+                "diff.algorithm=myers",
+                "-c",
+                "diff.submodule=short",
+            ]);
+            for (key, file) in [("core.attributesFile=", empty), ("core.hooksPath=", hooks)] {
+                let mut option = OsString::from(key);
+                option.push(file);
+                cmd.arg("-c").arg(option);
+            }
+            if let Some(attrs) = attrs {
+                cmd.arg(format!("--attr-source={attrs}"));
+            }
         }
         cmd.args(arguments)
             .stdin(Stdio::null())
@@ -460,17 +476,16 @@ impl Git {
             let result = bytes.and_then(|bytes| {
                 loop {
                     match child.try_wait() {
-                        Ok(Some(status)) => {
-                            if status.success() || allow_status_one && status.code() == Some(1) {
-                                return Ok((bytes, status.success()));
-                            }
-                            return Err(Error::Read);
+                        Ok(Some(status))
+                            if status.success() || allow_status_one && status.code() == Some(1) =>
+                        {
+                            return Ok((bytes, status.success()));
                         }
                         Ok(None) if start.elapsed() < DEADLINE => {
                             std::thread::sleep(Duration::from_millis(1));
                         }
                         Ok(None) => return Err(Error::Limit),
-                        Err(_) => return Err(Error::Read),
+                        Ok(Some(_)) | Err(_) => return Err(Error::Read),
                     }
                 }
             });

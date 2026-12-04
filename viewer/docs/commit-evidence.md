@@ -6,7 +6,8 @@ The producer resolves them to full commit IDs and reads the local object databas
 Source identity is checked against the recorded file size and SHA-256 before a line
 can contribute evidence.
 
-The producer requires Git 2.45 or newer. The producer fixtures and a release
+The producer requires Git 2.45 or newer and reports an error before reading
+repository history with an older version. The producer fixtures and a release
 comparison were verified on Git 2.45.0 and 2.56.0.
 
 ## JSON representation
@@ -69,8 +70,9 @@ its line counts. `file_scope` describes a commit's patch in that file.
 
 Each commit has `oid`, `subject`, `added`, `removed`, `methods` and `file_scope`.
 The counts come from distinct lines in the commit's first-parent patch. New
-counts additions in the traced range and removals from the corresponding full
-hunks. Old counts confirmed deletions and always carries `added: 0`. Methods
+counts additions in the traced range. Its removal count can include adjacent
+deleted lines in the same contiguous patch hunk. Old counts confirmed deletions
+and always carries `added: 0`. Methods
 are `line_history` followed by `reverse_blame_deletion` when both are present.
 The producer's side-specific entries currently carry one method. Commits are
 ordered by decreasing sum of counts, then newest first in the first-parent
