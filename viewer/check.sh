@@ -29,6 +29,10 @@ if [ "$bindgen_actual" != "wasm-bindgen $bindgen_version" ]; then
 fi
 
 if ! "$browser"; then
+    if ! command -v git >/dev/null 2>&1; then
+        echo "viewer/check.sh: Git 2.45 or newer is required for commit evidence tests" >&2
+        exit 1
+    fi
     native_target=$(rustc -vV | sed -n 's/^host: //p')
     echo "viewer: native and WASM checks"
     cargo fmt --all -- --check

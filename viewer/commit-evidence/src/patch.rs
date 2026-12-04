@@ -1,0 +1,374 @@
+use crate::git::{Error, Git, SplitByte, lines};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sign {
+    Added,
+    Removed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub sign: Sign,
+    pub line: u32,
+    pub text: Vec<u8>,
+    pub no_lf: bool,
+}
+
+#[derive(Debug)]
+pub struct Hunk {
+    pub new_start: u32,
+    pub new_count: u32,
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Debug, Default)]
+pub struct Patch {
+    pub hunks: Vec<Hunk>,
+}
+
+pub fn parse(bytes: &[u8], path: &str) -> Result<Patch, Error> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Patch::default());
+    }
+    let mut input = lines(bytes).peekable();
+    if !input
+        .next()
+        .is_some_and(|row| row.starts_with(b"diff --git "))
+    {
+        return Err(Error::Malformed);
+    }
+    let mut headers = None;
+    while let Some(line) = input.peek().copied() {
+        if !line.starts_with(b"@@ ") {
+            input.next();
+            if let Some(old) = line.strip_prefix(b"--- ") {
+                if headers.is_some() {
+                    return Err(Error::Malformed);
+                }
+                let new = input
+                    .next()
+                    .and_then(|row| row.strip_prefix(b"+++ "))
+                    .ok_or(Error::Malformed)?;
+                let old = patch_path(old, b"a/")?;
+                let new = patch_path(new, b"b/")?;
+                if old.as_deref().is_some_and(|p| p != path.as_bytes())
+                    || new.as_deref().is_some_and(|p| p != path.as_bytes())
+                    || old.is_none() && new.is_none()
+                {
+                    return Err(Error::Malformed);
+                }
+                headers = Some(());
+            } else if !(line.is_empty()
+                || line.starts_with(b"index ")
+                || line.starts_with(b"new file mode ")
+                || line.starts_with(b"deleted file mode ")
+                || line.starts_with(b"old mode ")
+                || line.starts_with(b"new mode "))
+            {
+                return Err(Error::Malformed);
+            }
+            continue;
+        }
+        break;
+    }
+    let mut answer = Patch::default();
+    while let Some(line) = input.next() {
+        if line.is_empty() && input.peek().is_none() {
+            break;
+        }
+        if headers.is_none() {
+            return Err(Error::Malformed);
+        }
+        answer.hunks.push(hunk(line, &mut input)?);
+    }
+    Ok(answer)
+}
+
+fn hunk<'a>(
+    line: &[u8],
+    input: &mut std::iter::Peekable<impl Iterator<Item = &'a [u8]>>,
+) -> Result<Hunk, Error> {
+    let (mut old, mut new, old_count, new_count) = extents(line)?;
+    let new_start = new;
+    let mut old_left = old_count;
+    let mut new_left = new_count;
+    let mut edits = Vec::new();
+    while old_left > 0 || new_left > 0 {
+        let row = input.next().ok_or(Error::Malformed)?;
+        let (&indicator, text) = row.split_first().ok_or(Error::Malformed)?;
+        let no_lf = input
+            .peek()
+            .is_some_and(|row| *row == b"\\ No newline at end of file");
+        if no_lf {
+            input.next();
+        }
+        if matches!(indicator, b'-' | b' ') && old_left > 0 {
+            if indicator == b'-' {
+                edits.push(Edit {
+                    sign: Sign::Removed,
+                    line: old,
+                    text: text.to_vec(),
+                    no_lf,
+                });
+            }
+            old += 1;
+            old_left -= 1;
+        } else if indicator != b'+' {
+            return Err(Error::Malformed);
+        }
+        if matches!(indicator, b'+' | b' ') && new_left > 0 {
+            if indicator == b'+' {
+                edits.push(Edit {
+                    sign: Sign::Added,
+                    line: new,
+                    text: text.to_vec(),
+                    no_lf,
+                });
+            }
+            new += 1;
+            new_left -= 1;
+        } else if indicator != b'-' {
+            return Err(Error::Malformed);
+        }
+    }
+    if edits.is_empty() {
+        return Err(Error::Malformed);
+    }
+    Ok(Hunk {
+        new_start,
+        new_count,
+        edits,
+    })
+}
+
+fn extents(line: &[u8]) -> Result<(u32, u32, u32, u32), Error> {
+    let line = line.strip_prefix(b"@@ -").ok_or(Error::Malformed)?;
+    let (old, suffix) = line.split_once_byte(b' ').ok_or(Error::Malformed)?;
+    let suffix = suffix.strip_prefix(b"+").ok_or(Error::Malformed)?;
+    let (new, tail) = suffix.split_once_byte(b' ').ok_or(Error::Malformed)?;
+    if !tail.starts_with(b"@@") {
+        return Err(Error::Malformed);
+    }
+    let (old, old_count) = extent(old)?;
+    let (new, new_count) = extent(new)?;
+    Ok((old, new, old_count, new_count))
+}
+
+fn extent(bytes: &[u8]) -> Result<(u32, u32), Error> {
+    let (start, count) = bytes.split_once_byte(b',').unwrap_or((bytes, b"1"));
+    let start = number(start)?;
+    let count = number(count)?;
+    if count > 0 && start == 0 || start.checked_add(count).is_none() {
+        return Err(Error::Malformed);
+    }
+    Ok((start, count))
+}
+
+fn number(bytes: &[u8]) -> Result<u32, Error> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return Err(Error::Malformed);
+    }
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .ok_or(Error::Malformed)
+}
+
+fn patch_path(bytes: &[u8], prefix: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    let bytes = bytes.strip_suffix(b"\t").unwrap_or(bytes);
+    if bytes == b"/dev/null" {
+        return Ok(None);
+    }
+    let bytes = quoted_path(bytes)?;
+    Ok(Some(
+        bytes.strip_prefix(prefix).ok_or(Error::Malformed)?.to_vec(),
+    ))
+}
+
+fn quoted_path(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let Some(quoted) = bytes.strip_prefix(b"\"") else {
+        return Ok(bytes.to_vec());
+    };
+    let mut source = quoted
+        .strip_suffix(b"\"")
+        .ok_or(Error::Malformed)?
+        .iter()
+        .copied();
+    let mut out = Vec::new();
+    while let Some(byte) = source.next() {
+        let value = match byte {
+            b'\\' => match source.next().ok_or(Error::Malformed)? {
+                b'\\' => b'\\',
+                b'"' => b'"',
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                digit @ b'0'..=b'3' => {
+                    let mut value = digit - b'0';
+                    for _ in 0..2 {
+                        let digit = source
+                            .next()
+                            .filter(|b| matches!(b, b'0'..=b'7'))
+                            .ok_or(Error::Malformed)?;
+                        value = value * 8 + (digit - b'0');
+                    }
+                    value
+                }
+                _ => return Err(Error::Malformed),
+            },
+            b'"' => return Err(Error::Malformed),
+            literal => literal,
+        };
+        out.push(value);
+    }
+    Ok(out)
+}
+
+pub fn history(git: &Git, bytes: &[u8], path: &str) -> Result<Vec<(String, Patch)>, Error> {
+    let mut parts = bytes.split(|&byte| byte == 0);
+    if !parts
+        .next()
+        .is_some_and(|p| p.iter().all(u8::is_ascii_whitespace))
+    {
+        return Err(Error::Malformed);
+    }
+    let mut history = Vec::new();
+    while let Some(oid) = parts.next() {
+        let payload = parts.next().ok_or(Error::Malformed)?;
+        let first = payload
+            .iter()
+            .position(|b| *b != b'\n')
+            .unwrap_or(payload.len());
+        history.push((git.oid(oid)?, parse(&payload[first..], path)?));
+    }
+    Ok(history)
+}
+
+#[derive(Debug)]
+pub struct BlameLine {
+    pub last_oid: String,
+    pub last_line: u32,
+    pub successor: Option<String>,
+    pub text: Vec<u8>,
+}
+
+pub fn reverse(
+    git: &Git,
+    bytes: &[u8],
+    path: &str,
+    first: u32,
+    last: u32,
+) -> Result<Vec<BlameLine>, Error> {
+    let mut input = lines(bytes);
+    let mut result = Vec::new();
+    for line in first..=last {
+        let head = input.next().ok_or(Error::Malformed)?;
+        let parts: Vec<_> = head.split(|&b| b == b' ').collect();
+        if !(3..=4).contains(&parts.len()) || number(parts[2])? != line {
+            return Err(Error::Malformed);
+        }
+        let last_oid = git.oid(parts[0])?;
+        let last_line = number(parts[1])?;
+        if last_line == 0 {
+            return Err(Error::Malformed);
+        }
+        let mut successor = None;
+        let mut file_seen = false;
+        for meta in input.by_ref() {
+            if let Some(text) = meta.strip_prefix(b"\t") {
+                if !file_seen {
+                    return Err(Error::Malformed);
+                }
+                result.push(BlameLine {
+                    last_oid,
+                    last_line,
+                    successor,
+                    text: text.to_vec(),
+                });
+                break;
+            }
+            if let Some(file) = meta.strip_prefix(b"filename ") {
+                if file_seen || quoted_path(file)? != path.as_bytes() {
+                    return Err(Error::Malformed);
+                }
+                file_seen = true;
+            } else if let Some(previous) = meta.strip_prefix(b"previous ") {
+                let (oid, file) = previous.split_once_byte(b' ').ok_or(Error::Malformed)?;
+                if successor.is_some() || quoted_path(file)? != path.as_bytes() {
+                    return Err(Error::Malformed);
+                }
+                successor = Some(git.oid(oid)?);
+            }
+        }
+        if result.len() != (line - first + 1) as usize {
+            return Err(Error::Malformed);
+        }
+    }
+    if input.next().is_some() {
+        return Err(Error::Malformed);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retains_quoted_paths_and_no_final_lf() {
+        let raw = b"diff --git x y\n--- \"a/caf\\303\\251\\tname\"\n+++ \"b/caf\\303\\251\\tname\"\n@@ -1 +1 @@\n-before\r\n\\ No newline at end of file\n+after\r\n";
+        let result = parse(raw, "café\tname").unwrap();
+        assert_eq!(
+            result.hunks[0].edits,
+            [
+                Edit {
+                    sign: Sign::Removed,
+                    line: 1,
+                    text: b"before\r".to_vec(),
+                    no_lf: true
+                },
+                Edit {
+                    sign: Sign::Added,
+                    line: 1,
+                    text: b"after\r".to_vec(),
+                    no_lf: false
+                },
+            ]
+        );
+        assert!(parse(raw, "café name").is_err());
+    }
+
+    #[test]
+    fn git_path_escape_grammar_is_exact() {
+        assert_eq!(
+            quoted_path(br#""\\\"\a\b\t\n\v\f\r\377""#).unwrap(),
+            [b'\\', b'"', 7, 8, b'\t', b'\n', 11, 12, b'\r', 255]
+        );
+        for invalid in [
+            br#""\400""#.as_slice(),
+            br#""\38x""#,
+            br#""\q""#,
+            br#""partial"#,
+        ] {
+            assert!(quoted_path(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_truncated_or_misaligned_hunks() {
+        let raw = b"diff --git a/file b/file\n--- a/file\n+++ b/file\n";
+        for tail in [
+            b"@@ -1,2 +1 @@\n-before\n+after\n".as_slice(),
+            b"@@ -0,1 +1 @@\n-before\n+after\n",
+            b"@@ -1 +1 @@\n-before\n+after\n+unaccounted\n",
+            b"@@ -1,0 +1 @@\n-before\n+after\n",
+            b"@@ -4294967295 +1 @@\n-before\n+after\n",
+        ] {
+            assert!(parse(&[raw, tail].concat(), "file").is_err());
+        }
+    }
+}

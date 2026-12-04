@@ -182,6 +182,22 @@ recorded index; the Git host owns any commit attribution. For Git or source navi
 carry the side's entity key, canonical path, recorded name and body ranges, file size and SHA-256.
 The model never opens files or invokes Git.
 
+## Commit evidence
+
+To generate Git evidence for a comparison, use the repository's pinned Rust
+toolchain and Git 2.45 or newer. Pass the exact comparison bundles and their
+revisions. The native producer writes the optional attachment to standard output.
+
+```sh
+cargo run --release --locked --manifest-path viewer/Cargo.toml -p gosanja-commit-evidence -- \
+  --old-snapshot OLD --new-snapshot NEW --diff DIFF --repo REPO \
+  --old-rev OLD_RELEASE --new-rev NEW_RELEASE > commit-evidence.json
+```
+
+The producer follows the first-parent chain through New, so a verified merge
+change is relative to the merge's first parent. See the [attachment format](docs/commit-evidence.md) for limits and missing evidence. Sharing the
+attachment discloses commit subjects and paths.
+
 ## Verification
 
 The root gate runs `viewer/check.sh`. It also runs on its own from any directory.

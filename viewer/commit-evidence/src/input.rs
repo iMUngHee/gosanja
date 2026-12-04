@@ -1,0 +1,177 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use gosanja_viewer_model::diff::{
+    DiffBuilder, DiffFilter, DiffModel, DiffOptions, DiffTable, EntitySide, ImpactKind, ImpactRow,
+};
+use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::Result;
+use crate::evidence::{Anchor, Reason, Side};
+
+#[derive(Serialize)]
+pub struct Bundles {
+    old: Vec<(&'static str, String)>,
+    new: Vec<(&'static str, String)>,
+    diff: Vec<(&'static str, String)>,
+}
+
+pub type Targets = BTreeMap<(Side, String), std::result::Result<Anchor, Reason>>;
+
+pub struct Inputs {
+    pub old: SnapshotModel,
+    pub new: SnapshotModel,
+    pub bundles: Bundles,
+    pub targets: Targets,
+    pub bytes: usize,
+}
+
+pub fn load(old: &Path, new: &Path, diff: &Path) -> Result<Inputs> {
+    let mut total = 0;
+    let (old, old_hash) = snapshot(old, &mut total)?;
+    let (new, new_hash) = snapshot(new, &mut total)?;
+    let mut packet = BundleReader::new(diff);
+    let mut builder = DiffBuilder::begin(&packet.read("manifest.json")?, Limits::default())?;
+    for table in DiffTable::ALL {
+        builder.read_table(table, &packet.read(table.file_name())?)?;
+    }
+    let model = builder.finish(&old, &new, &DiffOptions::default())?;
+    let targets = targets(&model, &old, &new)?;
+    Ok(Inputs {
+        old,
+        new,
+        targets,
+        bytes: total + packet.bytes,
+        bundles: Bundles {
+            old: old_hash,
+            new: new_hash,
+            diff: packet.hashes,
+        },
+    })
+}
+
+type Hashes = Vec<(&'static str, String)>;
+
+fn snapshot(root: &Path, total: &mut usize) -> Result<(SnapshotModel, Hashes)> {
+    let mut packet = BundleReader::new(root);
+    let mut builder = SnapshotBuilder::begin(&packet.read("manifest.json")?, Limits::default())?;
+    for table in Table::ALL {
+        builder.read_table(table, &packet.read(table.file_name())?)?;
+    }
+    *total += packet.bytes;
+    Ok((builder.finish()?, packet.hashes))
+}
+
+struct BundleReader {
+    root: PathBuf,
+    bytes: usize,
+    hashes: Hashes,
+}
+
+impl BundleReader {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            bytes: 0,
+            hashes: vec![],
+        }
+    }
+
+    fn read(&mut self, name: &'static str) -> Result<Vec<u8>> {
+        let limits = Limits::default();
+        let remaining = (limits.snapshot_bytes - self.bytes).min(limits.table_bytes);
+        let path = self.root.join(name);
+        if !path.metadata()?.is_file() {
+            return Err(format!("input file {name} is not a regular file").into());
+        }
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(remaining as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > remaining {
+            return Err(format!("input file {name} exceeds the bundle or table byte limit").into());
+        }
+        self.bytes += bytes.len();
+        let mut hash = String::with_capacity(64);
+        for byte in Sha256::digest(&bytes) {
+            write!(hash, "{byte:02x}")?;
+        }
+        self.hashes.push((name, hash));
+        Ok(bytes)
+    }
+}
+
+fn targets(model: &DiffModel, old: &SnapshotModel, new: &SnapshotModel) -> Result<Targets> {
+    let mut entries = BTreeMap::new();
+    for kind in [
+        ImpactKind::PublicSurface,
+        ImpactKind::Internal,
+        ImpactKind::RenameCandidates,
+    ] {
+        let mut request = PageRequest {
+            offset: 0,
+            limit: 200,
+        };
+        loop {
+            let page = model.impact(kind, DiffFilter::default(), request)?;
+            for row in page.items {
+                let (before, after) = match row {
+                    ImpactRow::Entity(entity) => (entity.old.as_ref(), entity.new.as_ref()),
+                    ImpactRow::Candidate(candidate) => (Some(&candidate.old), Some(&candidate.new)),
+                    ImpactRow::Module(_) => continue,
+                };
+                for (side, entity, snapshot) in [(Side::Old, before, old), (Side::New, after, new)]
+                {
+                    if let Some(entity) = entity {
+                        entries
+                            .entry((side, entity.canonical_key.clone()))
+                            .or_insert_with(|| definition(snapshot, entity));
+                    }
+                }
+                if entries.len() > 250_000 {
+                    return Err("attachment exceeds the 250000 entry limit".into());
+                }
+            }
+            let Some(offset) = page.next_offset else {
+                break;
+            };
+            request.offset = offset;
+        }
+    }
+    Ok(entries)
+}
+
+fn definition(
+    snapshot: &SnapshotModel,
+    entity: &EntitySide,
+) -> std::result::Result<Anchor, Reason> {
+    let mut anchors = entity.anchors.iter().filter(|a| {
+        snapshot
+            .entity(&a.definition_key)
+            .detail
+            .and_then(|detail| detail.row.def.as_ref())
+            .is_some_and(|def| def.file == a.path && def.name == a.name && def.body == a.body)
+    });
+    let first = anchors.next().ok_or(Reason::NoDefinition)?;
+    if anchors.next().is_some() {
+        return Err(Reason::MultipleDefinitions);
+    }
+    let anchor = Anchor {
+        definition_key: first.definition_key.clone(),
+        path: first.path.clone(),
+        name: first.name,
+        body: first.body,
+        file_bytes: first.file_bytes,
+        file_sha256: first.file_sha256.clone(),
+    };
+    // A source larger than JSON's safe integer range cannot supply a v1 anchor.
+    if anchor.file_bytes > (1_u64 << 53) - 1 {
+        return Err(Reason::RangeInvalid);
+    }
+    Ok(anchor)
+}

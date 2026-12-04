@@ -1,0 +1,722 @@
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const ROUTE: &str = include_str!("fixtures/route.txt");
+const ADDED: &str = "fn added() {}\n";
+const PATH: &str = "src/route.rs";
+const ADDED_PATH: &str = "src/added.rs";
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    repo: PathBuf,
+    old: String,
+    new: String,
+    first: String,
+    second: String,
+    deletion: String,
+    outside: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_object_format("sha1")
+    }
+
+    fn with_object_format(format: &str) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::write(temp.path().join("empty-config"), []).unwrap();
+        fs::create_dir(temp.path().join("no-hooks")).unwrap();
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir(repo.join("notes")).unwrap();
+        git(
+            &repo,
+            &[
+                "init",
+                "-q",
+                &format!("--object-format={format}"),
+                "-b",
+                "main",
+            ],
+        );
+        fs::write(repo.join(PATH), ROUTE).unwrap();
+        fs::write(repo.join("notes/old name.txt"), "research\n").unwrap();
+        fs::write(repo.join("notes/blob.bin"), b"\0old").unwrap();
+        fs::write(repo.join("notes/removed-empty.txt"), []).unwrap();
+        let old = commit(&repo, "Before");
+        let first_body = ROUTE.replace("    1\n", "    let n = 2;\n    n\n");
+        fs::write(repo.join(PATH), &first_body).unwrap();
+        fs::write(repo.join(ADDED_PATH), ADDED).unwrap();
+        let first = commit(&repo, "Add an item and change the route");
+        let second_body = first_body.replace("let n = 2", "let n = 3");
+        fs::write(repo.join(PATH), &second_body).unwrap();
+        let second = commit(&repo, "Change the route again");
+        let final_body = second_body.replace("\nfn retired() -> u8 {\n    7\n}\n", "");
+        fs::write(repo.join(PATH), &final_body).unwrap();
+        fs::remove_file(repo.join("notes/removed-empty.txt")).unwrap();
+        let deletion = commit(&repo, "Remove an item");
+        git(&repo, &["mv", "notes/old name.txt", "notes/new name.txt"]);
+        fs::write(repo.join("notes/blob.bin"), b"\0new").unwrap();
+        fs::write(repo.join("notes/empty.txt"), []).unwrap();
+        let outside = commit(&repo, "Update documentation");
+        let final_body = final_body.replace("// Route information.", "// A map.");
+        fs::write(repo.join(PATH), &final_body).unwrap();
+        let new = commit(&repo, "Update an unrelated line");
+
+        let old_side = snapshot(
+            &temp.path().join("old"),
+            &[(PATH, ROUTE)],
+            &[entity("retired", PATH, 6, 8), entity("route", PATH, 2, 4)],
+        );
+        let new_side = snapshot(
+            &temp.path().join("new"),
+            &[(ADDED_PATH, ADDED), (PATH, &final_body)],
+            &[
+                entity("added", ADDED_PATH, 0, 0),
+                entity("route", PATH, 2, 5),
+            ],
+        );
+        let packet = temp.path().join("diff");
+        fs::create_dir(&packet).unwrap();
+        fs::write(packet.join("manifest.json"), serde_json::to_vec(&json!({
+            "format":"gosanja-diff","schema":"0.8","tool":{"name":"gosanja","version":"test"},
+            "weights":{"name":30,"file":18,"parents":18,"size":12,"outgoing":13,"incoming":9,"threshold":440_000},
+            "old":old_side,"new":new_side,
+            "counts":{"entities":{"added":1,"removed":1,"changed":1,"rekeyed":0},
+                "externals":{"added":0,"removed":0,"rekeyed":0},
+                "relations":{"added":0,"removed":0},"candidates":0},
+            "packages_added":[],"packages_removed":[],"not_compared":["calls","syntax","test","build"]
+        })).unwrap()).unwrap();
+        write_rows(
+            &packet.join("entities.jsonl"),
+            &[
+                json!({"change":"removed","old":"retired","name":"retired","file":PATH}),
+                json!({"change":"changed","old":"route","new":"route","properties":{"lines":{"old":3,"new":4}}}),
+                json!({"change":"added","new":"added","name":"added","file":ADDED_PATH}),
+            ],
+        );
+        for file in ["externals.jsonl", "relations.jsonl", "candidates.jsonl"] {
+            fs::write(packet.join(file), []).unwrap();
+        }
+        Self {
+            temp,
+            repo,
+            old,
+            new,
+            first,
+            second,
+            deletion,
+            outside,
+        }
+    }
+
+    fn command(&self, new: &str) -> Command {
+        self.command_at(new, &self.repo)
+    }
+
+    fn command_at(&self, new: &str, repo: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gosanja-commit-evidence"));
+        cmd.arg("--old-snapshot")
+            .arg(self.temp.path().join("old"))
+            .arg("--new-snapshot")
+            .arg(self.temp.path().join("new"))
+            .arg("--diff")
+            .arg(self.temp.path().join("diff"))
+            .arg("--repo")
+            .arg(repo)
+            .args(["--old-rev", &self.old, "--new-rev", new]);
+        cmd
+    }
+
+    fn run(&self, new: &str) -> (Vec<u8>, Value) {
+        let output = self.command(new).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.stdout.ends_with(b"\n"));
+        (output.stdout, value)
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).args([
+        "-c",
+        "commit.gpgSign=false",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
+    Command::envs(
+        &mut command,
+        [
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_COUNT", "0"),
+            ("GIT_AUTHOR_NAME", "Fixture Author"),
+            ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Fixture Author"),
+            ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+            ("GIT_AUTHOR_DATE", "2001-02-03T04:05:06+00:00"),
+            ("GIT_COMMITTER_DATE", "2001-02-03T04:05:06+00:00"),
+        ],
+    );
+    let settings = repo.parent().unwrap();
+    Command::env(
+        &mut command,
+        "GIT_CONFIG_GLOBAL",
+        settings.join("empty-config"),
+    );
+    let mut hooks = std::ffi::OsString::from("core.hooksPath=");
+    hooks.push(settings.join("no-hooks"));
+    command.arg("-c").arg(hooks).args(args);
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn commit(repo: &Path, subject: &str) -> String {
+    git(repo, &["add", "--all"]);
+    git(repo, &["commit", "-qm", subject]);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(output, "{byte:02x}").unwrap();
+    }
+    output
+}
+
+fn write_rows(path: &Path, values: &[Value]) {
+    let mut out = fs::File::create(path).unwrap();
+    for row in values {
+        serde_json::to_writer(&mut out, row).unwrap();
+        out.write_all(b"\n").unwrap();
+    }
+}
+
+fn entity(key: &str, path: &str, first: u32, last: u32) -> Value {
+    let end = if path == ADDED_PATH {
+        ADDED.trim_end().len()
+    } else {
+        1
+    };
+    json!({"key":key,"kind":"rust:function","name":key,"role":"callable","src":"scip:fixture",
+        "def":{"file":path,"name":[first,3,first,3+key.len()],"body":[first,0,last,end],"body_src":"scip:fixture"}})
+}
+
+fn snapshot(path: &Path, files: &[(&str, &str)], entities: &[Value]) -> Value {
+    fs::create_dir(path).unwrap();
+    let counts = json!({"files":files.len(),"entities":entities.len(),"externals":0,
+        "targets":0,"relations":0,"syntax":0,"gaps":0,"dropped_local_references":0});
+    let scope = json!({"path":".","indexers":[],
+        "layers":{"base":"present","syntax":"not-requested","calls":"not-requested","build":"not-requested"},
+        "builds":[]});
+    fs::write(
+        path.join("manifest.json"),
+        serde_json::to_vec(&json!({
+            "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":"test"},
+            "project":{"name":"route-fixture"},"scopes":[scope], "counts":counts
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let file_rows: Vec<_> = files
+        .iter()
+        .map(|(file, source)| {
+            json!({
+                "path":file,"language":"rust","bytes":source.len(),
+                "lines":source.lines().count(),"sha256":digest(source.as_bytes())
+            })
+        })
+        .collect();
+    write_rows(&path.join("files.jsonl"), &file_rows);
+    write_rows(&path.join("entities.jsonl"), entities);
+    for file in [
+        "externals.jsonl",
+        "targets.jsonl",
+        "relations.jsonl",
+        "syntax.jsonl",
+        "gaps.jsonl",
+    ] {
+        fs::write(path.join(file), []).unwrap();
+    }
+    json!({"schema":"0.9","project":{"name":"route-fixture"},"layers":scope["layers"],
+        "builds":[],"counts":counts,"gaps":{}})
+}
+
+fn entry<'a>(payload: &'a Value, side: &str, key: &str) -> &'a Value {
+    payload["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["side"] == side && row["entity_key"] == key)
+        .unwrap()
+}
+
+#[test]
+fn bundle_and_blob_identity() {
+    let f = Fixture::new();
+    let (before, payload) = f.run(&f.new);
+    assert_eq!(before, f.run(&f.new).0);
+    assert_eq!(payload["revisions"]["old"], f.old);
+    assert_eq!(payload["revisions"]["new"], f.new);
+    assert_eq!(payload["bundles"]["old"][0][0], "manifest.json");
+    let file = f.temp.path().join("old/manifest.json");
+    let mut bytes = fs::read(&file).unwrap();
+    assert_eq!(payload["bundles"]["old"][0][1], digest(&bytes));
+    bytes.push(b'\n');
+    fs::write(file, &bytes).unwrap();
+    let (_, rehashed) = f.run(&f.new);
+    assert_eq!(rehashed["bundles"]["old"][0][1], digest(&bytes));
+    assert_ne!(rehashed["bundles"], payload["bundles"]);
+    assert_eq!(
+        entry(&payload, "new", "route")["anchor"]["definition_key"],
+        "route"
+    );
+    let input = f.temp.path().join("new/files.jsonl");
+    let mut rows: Vec<Value> = fs::read_to_string(&input)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    rows[1]["sha256"] = json!(digest(ROUTE.as_bytes()));
+    write_rows(&input, &rows);
+    assert_eq!(
+        entry(&f.run(&f.new).1, "new", "route")["reason"],
+        "source_mismatch"
+    );
+}
+
+#[test]
+fn line_history_and_deletion() {
+    let f = Fixture::new();
+    let (_, value) = f.run(&f.new);
+    let route = entry(&value, "new", "route");
+    assert_eq!(route["status"], "attributed", "{route}");
+    assert_eq!(route["commits"].as_array().unwrap().len(), 2);
+    assert_eq!(route["commits"][0]["oid"], f.first);
+    assert_eq!(route["commits"][0]["added"], 2);
+    assert_eq!(route["commits"][0]["removed"], 1);
+    assert_eq!(route["commits"][1]["oid"], f.second);
+    assert_eq!(route["commits"][1]["methods"], json!(["line_history"]));
+    let retired = entry(&value, "old", "retired");
+    assert_eq!(retired["commits"][0]["oid"], f.deletion, "{retired}");
+    assert_eq!(retired["commits"][0]["removed"], 3);
+    assert_eq!(
+        retired["commits"][0]["methods"],
+        json!(["reverse_blame_deletion"])
+    );
+    let added = entry(&value, "new", "added");
+    assert_eq!(added["commits"][0]["oid"], f.first);
+    assert_eq!(added["commits"][0]["file_scope"], "whole_file");
+}
+
+#[test]
+fn interval_commits_and_limits() {
+    let f = Fixture::new();
+    let (_, value) = f.run(&f.new);
+    assert_eq!(value["interval_commits"]["coverage"], "complete");
+    let commits = value["interval_commits"]["items"].as_array().unwrap();
+    assert_eq!(commits.len(), 5);
+    assert_eq!(commits[0]["oid"], f.new);
+    assert_eq!(commits[1]["oid"], f.outside);
+    let paths = commits[1]["paths"].as_array().unwrap();
+    assert!(paths.contains(&json!({"old_path":"notes/old name.txt","new_path":"notes/new name.txt","added":0,"removed":0,"binary":false})));
+    assert!(paths.contains(&json!({"old_path":"notes/blob.bin","new_path":"notes/blob.bin","added":null,"removed":null,"binary":true})));
+    assert!(paths.contains(
+        &json!({"old_path":null,"new_path":"notes/empty.txt","added":0,"removed":0,"binary":false})
+    ));
+    assert!(commits[2]["paths"].as_array().unwrap().contains(&json!({
+        "old_path":"notes/removed-empty.txt","new_path":null,"added":0,"removed":0,"binary":false
+    })));
+}
+
+fn update_route_snapshot(fixture: &Fixture, path: &str, body: &str) {
+    let root = fixture.temp.path().join("new");
+    let old = root.join("files.jsonl");
+    let mut files: Vec<Value> = fs::read_to_string(&old)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    files[1] = json!({
+        "path":path,"language":"rust","bytes":body.len(),
+        "lines":body.lines().count(),"sha256":digest(body.as_bytes())
+    });
+    write_rows(&old, &files);
+    write_rows(
+        &root.join("entities.jsonl"),
+        &[
+            entity("added", ADDED_PATH, 0, 0),
+            entity("route", path, 2, 5),
+        ],
+    );
+}
+
+#[test]
+fn uncertain_histories_are_scoped() {
+    let f = Fixture::new();
+    let renamed = "src/route map é.rs";
+    git(&f.repo, &["mv", PATH, renamed]);
+    let rename = commit(&f.repo, "Rename the route");
+    let text = fs::read_to_string(f.repo.join(renamed)).unwrap();
+    update_route_snapshot(&f, renamed, &text);
+    let (_, value) = f.run(&rename);
+    let case = entry(&value, "new", "route");
+    assert_eq!(case["status"], "ambiguous", "{case}");
+    assert_eq!(case["reason"], "line_mapping_ambiguous");
+    assert_eq!(case["commits"], json!([]));
+    assert_eq!(
+        value["interval_commits"]["items"][0]["paths"][0]["new_path"],
+        renamed
+    );
+
+    git(&f.repo, &["switch", "--orphan", "disconnected"]);
+    fs::write(f.repo.join("unrelated"), "A separate history\n").unwrap();
+    let separate = commit(&f.repo, "Start elsewhere");
+    let (_, value) = f.run(&separate);
+    assert_eq!(value["history"], "unsupported-interval");
+    assert_eq!(
+        value["interval_commits"],
+        json!({
+            "coverage":"unavailable","reasons":["unsupported_interval"],"items":[]
+        })
+    );
+    assert_eq!(
+        entry(&value, "new", "route")["reason"],
+        "unsupported_history"
+    );
+}
+
+#[test]
+fn merge_uses_the_verified_first_parent() {
+    let f = Fixture::new();
+    git(&f.repo, &["switch", "-qc", "feature"]);
+    let text = fs::read_to_string(f.repo.join(PATH))
+        .unwrap()
+        .replace("let n = 3", "let n = 4");
+    fs::write(f.repo.join(PATH), &text).unwrap();
+    let feature = commit(&f.repo, "Change feature line");
+    git(&f.repo, &["switch", "-q", "main"]);
+    git(
+        &f.repo,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Integrate feature",
+            "feature",
+        ],
+    );
+    let merged = git(&f.repo, &["rev-parse", "HEAD"]);
+    update_route_snapshot(&f, PATH, &text);
+    let (_, value) = f.run(&merged);
+    let case = entry(&value, "new", "route");
+    assert_eq!(case["status"], "attributed", "{case}");
+    let lines = case["commits"].as_array().unwrap();
+    assert!(
+        lines.iter().any(|commit| commit["oid"] == merged
+            && commit["added"] == 1
+            && commit["removed"] == 1),
+        "{case}"
+    );
+    assert!(lines.iter().all(|commit| commit["oid"] != feature));
+    assert_eq!(
+        value["interval_commits"]["items"][0]["paths"][0]["added"],
+        1
+    );
+    assert_eq!(
+        value["interval_commits"]["items"][0]["paths"][0]["removed"],
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn git_configuration_isolation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let settings = f.temp.path();
+    let marker = settings.join("helper-ran");
+    let helper = settings.join("helper");
+    fs::write(
+        &helper,
+        format!("#!/bin/sh\nprintf invoked >> '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let tree = git(&f.repo, &["rev-parse", "HEAD^{tree}"]);
+    let replacement = git(&f.repo, &["commit-tree", &tree, "-m", "A replacement"]);
+    git(&f.repo, &["replace", &f.new, &replacement]);
+    let helper = helper.to_str().unwrap();
+    for key in [
+        "diff.external",
+        "diff.route.textconv",
+        "core.fsmonitor",
+        "core.pager",
+        "pager.log",
+    ] {
+        git(&f.repo, &["config", key, helper]);
+    }
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    fs::write(f.repo.join(".git/info/attributes"), "*.rs diff=route\n").unwrap();
+    for name in ["post-index-change", "reference-transaction"] {
+        let hook = settings.join(name);
+        fs::copy(helper, &hook).unwrap();
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    git(
+        &f.repo,
+        &["config", "core.hooksPath", settings.to_str().unwrap()],
+    );
+    let mut cmd = f.command(&f.new);
+    Command::envs(
+        &mut cmd,
+        [
+            ("GIT_DIR", "/invalid-git-directory"),
+            ("GIT_EXTERNAL_DIFF", helper),
+            ("GIT_PAGER", helper),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+            ("GIT_CONFIG_VALUE_0", helper),
+        ],
+    );
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value["interval_commits"]["items"][0]["subject"],
+        "Update an unrelated line"
+    );
+    assert_eq!(entry(&value, "new", "route")["commits"][0]["oid"], f.first);
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_promised_object_is_unavailable_without_fetching() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let id = git(&f.repo, &["rev-parse", &format!("HEAD:{ADDED_PATH}")]);
+    let (prefix, rest) = id.split_at(2);
+    fs::remove_file(f.repo.join(".git/objects").join(prefix).join(rest)).unwrap();
+    git(&f.repo, &["config", "extensions.partialClone", "origin"]);
+    git(&f.repo, &["config", "remote.origin.promisor", "true"]);
+    git(
+        &f.repo,
+        &["config", "remote.origin.url", "sentinel::missing"],
+    );
+    let helper = f.temp.path().join("git-remote-sentinel");
+    let marker = f.temp.path().join("fetch-ran");
+    fs::write(
+        &helper,
+        format!("#!/bin/sh\nprintf invoked >> '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cmd = f.command(&f.new);
+    let inherited = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(f.temp.path().to_path_buf()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+    Command::env(&mut cmd, "PATH", path);
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(entry(&value, "new", "added")["reason"], "trace_failed");
+    assert!(!marker.exists());
+}
+
+#[test]
+fn large_change_keeps_a_sorted_path_prefix() {
+    let f = Fixture::new();
+    for index in 0..16_386 {
+        fs::write(f.repo.join(format!("notes/case-{index:05}")), []).unwrap();
+    }
+    let oid = commit(&f.repo, "Update many files");
+    let (_, value) = f.run(&oid);
+    let facts = &value["interval_commits"];
+    assert_eq!(facts["coverage"], "truncated");
+    assert!(
+        facts["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("path_limit"))
+    );
+    assert_eq!(facts["items"][0]["path_coverage"], "truncated");
+    let paths = facts["items"][0]["paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 16_384);
+    assert_eq!(paths[0]["new_path"], "notes/case-00000");
+    assert_eq!(paths[16_383]["new_path"], "notes/case-16383");
+    assert_eq!(entry(&value, "new", "route")["commits"][0]["oid"], f.first);
+}
+
+#[test]
+fn source_boundaries_and_bare_sha256_repository() {
+    let f = Fixture::with_object_format("sha256");
+    let bare = f.temp.path().join("bare");
+    git(
+        &f.repo,
+        &["clone", "-q", "--bare", ".", bare.to_str().unwrap()],
+    );
+    let output = f.command_at(&f.new, &bare).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["object_format"], "sha256");
+    assert_eq!(value["revisions"]["old"].as_str().unwrap().len(), 64);
+    assert_eq!(entry(&value, "new", "route")["commits"][0]["oid"], f.first);
+
+    let (_, equal) = f.run(&f.old);
+    assert_eq!(equal["history"], "first-parent-interval");
+    assert_eq!(equal["interval_commits"]["items"], json!([]));
+    assert_eq!(entry(&equal, "old", "route")["reason"], "no_line_changes");
+    assert_eq!(entry(&equal, "new", "added")["reason"], "file_missing");
+}
+
+#[test]
+fn broad_file_scope_is_independent_of_line_counts() {
+    let f = Fixture::new();
+    let body = "// Revised\n\nfn route() -> u8 {\n    let count = 5;\n    count\n}\n\nfn rewritten() -> u8 {\n    // Separate change.\n    let rare = 100;\n    rare - 1\n}\n";
+    fs::write(f.repo.join(PATH), body).unwrap();
+    let wide = commit(&f.repo, "Rewrite the file");
+    update_route_snapshot(&f, PATH, body);
+    let (_, value) = f.run(&wide);
+    let case = entry(&value, "new", "route");
+    let evidence = case["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|commit| commit["oid"] == wide)
+        .unwrap();
+    assert_eq!(evidence["file_scope"], "broad");
+    assert_eq!(evidence["added"], 2);
+    assert_eq!(evidence["removed"], 2);
+}
+
+#[test]
+fn mismatched_comparison_fails_without_output() {
+    let f = Fixture::new();
+    let file = f.temp.path().join("diff/manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["old"]["counts"]["files"] = json!(0);
+    fs::write(file, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let output = f.command(&f.new).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("manifest.json"));
+}
+
+#[test]
+fn several_definition_anchors_never_choose_one_for_the_group() {
+    let f = Fixture::new();
+    let root = f.temp.path().join("new");
+    let mut rows = vec![
+        entity("added", ADDED_PATH, 0, 0),
+        json!({"key":"route","name":"route","symbol":"fixture route","group":true,"src":"scip:fixture"}),
+        entity("route#one", PATH, 2, 5),
+        entity("route#two", PATH, 7, 8),
+    ];
+    for row in &mut rows[2..] {
+        row["member_of"] = json!("route");
+        row["symbol"] = json!("fixture route");
+    }
+    write_rows(&root.join("entities.jsonl"), &rows);
+    for (file, side) in [
+        (root.join("manifest.json"), false),
+        (f.temp.path().join("diff/manifest.json"), true),
+    ] {
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let counts = if side {
+            &mut manifest["new"]["counts"]
+        } else {
+            &mut manifest["counts"]
+        };
+        counts["entities"] = json!(rows.len());
+        fs::write(file, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    }
+    let diff = f.temp.path().join("diff");
+    let rows_path = diff.join("entities.jsonl");
+    let mut changes: Vec<Value> = fs::read_to_string(&rows_path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    changes.extend(rows[2..].iter().map(|row| {
+        json!({
+            "change":"added","new":row["key"],"name":row["name"],"file":PATH
+        })
+    }));
+    write_rows(&rows_path, &changes);
+    let manifest_path = diff.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["counts"]["entities"]["added"] = json!(3);
+    fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let (_, value) = f.run(&f.new);
+    let group = entry(&value, "new", "route");
+    assert_eq!(group["status"], "ambiguous", "{group}");
+    assert_eq!(group["reason"], "multiple_definitions");
+    assert_eq!(group["anchor"], Value::Null);
+    assert_eq!(group["commits"], json!([]));
+}
+
+#[test]
+fn command_usage_is_explicit() {
+    for (args, success) in [
+        (vec!["--help"], true),
+        (vec![], false),
+        (vec!["--help", "--repo", "."], false),
+        (vec!["--repo", ".", "--help"], false),
+        (vec!["--repo", "."], false),
+        (vec!["--repo", ".", "--repo", "."], false),
+        (vec!["--old-rev"], false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gosanja-commit-evidence"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{args:?}");
+        if success {
+            assert!(output.stdout.starts_with(b"usage: gosanja-commit-evidence"));
+        } else {
+            assert_eq!(output.stdout, b"");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
+        }
+    }
+}

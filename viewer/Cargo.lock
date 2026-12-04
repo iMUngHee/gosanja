@@ -253,6 +253,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gosanja-commit-evidence"
+version = "0.1.0"
+dependencies = [
+ "gosanja-schema",
+ "gosanja-viewer-model",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "gosanja-core"
 version = "0.4.0"
 dependencies = [

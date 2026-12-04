@@ -1,0 +1,13 @@
+// Route information.
+
+fn route() -> u8 {
+    1
+}
+
+fn retired() -> u8 {
+    7
+}
+
+fn quiet() -> u8 {
+    0
+}
