@@ -844,6 +844,29 @@ mod tests {
     }
 
     #[test]
+    fn trace_projection_requires_deletion_inside_range_or_at_its_exact_gap() {
+        let full = decoded(b"@@ -2 +2 @@\n-before\n+after\n@@ -6,3 +5,0 @@\n-one\n-two\n-three\n@@ -12 +9 @@\n-unrelated\n+unrelated change\n");
+        let through_gap = decoded(b"@@ -5,5 +5,2 @@\n before\n-one\n-two\n-three\n after\n");
+        let exact_gap = decoded(b"@@ -7 +5,0 @@\n-two\n");
+        let expected = BTreeSet::from([(Sign::Removed, 6), (Sign::Removed, 7), (Sign::Removed, 8)]);
+        assert_eq!(verified_edits(&through_gap, &full).unwrap(), expected);
+        assert_eq!(verified_edits(&exact_gap, &full).unwrap(), expected);
+
+        for trace in [
+            b"@@ -5 +5 @@\n-before\n+before\n".as_slice(),
+            b"@@ -9 +6 @@\n-after\n+after\n",
+            b"@@ -9 +5,0 @@\n-after\n",
+            b"@@ -7 +4,0 @@\n-two\n",
+            b"@@ -2 +2,0 @@\n-before\n",
+        ] {
+            assert!(matches!(
+                verified_edits(&decoded(trace), &full),
+                Err(Reason::LineMappingAmbiguous)
+            ));
+        }
+    }
+
+    #[test]
     fn reverse_blame_requires_a_direct_parent_and_an_exact_removal() {
         let full = decoded(b"@@ -6 +5,0 @@\n-removed\n");
         let mut line = patch::BlameLine {
