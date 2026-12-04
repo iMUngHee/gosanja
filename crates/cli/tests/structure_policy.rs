@@ -785,6 +785,57 @@ fn places_rust_basic_virtual_container_from_its_child() {
 }
 
 #[test]
+fn groups_an_exact_file_and_directory_prefix_without_hiding_the_file_cycle() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let files = [
+        ("foo", "src/foo.rs"),
+        ("part", "src/foo/part.rs"),
+        ("other", "src/foobar/other.rs"),
+    ];
+    let previous = snapshot(root, "previous", &files, Vec::new(), &[]);
+    let current = snapshot(
+        root,
+        "current",
+        &files,
+        vec![
+            reference("foo", "part", "src/foo.rs", &[1]),
+            reference("part", "foo", "src/foo/part.rs", &[2]),
+        ],
+        &[],
+    );
+    let modules = r#"
+[[module]]
+name = "foo"
+paths = ["src/foo.rs", "src/foo/"]
+[[module]]
+name = "other"
+paths = ["src/foobar/"]
+"#;
+    fs::write(
+        root.join("gosanja.toml"),
+        CYCLES.replace("group-by = \"file\"", "group-by = \"module\"") + modules,
+    )
+    .expect("module policy");
+    let report = check(root, &current, Some(&previous), 0);
+    assert_eq!(
+        report["rules"][0]["comparison"]["added-components"],
+        json!([])
+    );
+    assert_eq!(
+        explain(root, &current, "foo")["modules"][0]["files"],
+        json!(["src/foo.rs", "src/foo/part.rs"])
+    );
+
+    fs::write(root.join("gosanja.toml"), CYCLES).expect("file policy");
+    let report = check(root, &current, Some(&previous), 1);
+    assert_eq!(
+        report["rules"][0]["comparison"]["added-components"],
+        json!([["src/foo.rs", "src/foo/part.rs"]])
+    );
+}
+
+#[test]
 fn workspace_placement_uses_endpoint_identity_and_first_site() {
     let tmp = tempfile::tempdir().expect("scratch");
     let root = tmp.path();

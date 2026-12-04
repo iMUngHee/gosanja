@@ -1,12 +1,15 @@
 //! Scoped directory, group and file graphs for one loaded snapshot.
 
+mod neighbors;
 mod projection;
+mod suggestions;
 mod tree;
 mod view;
 
 use std::fmt;
 
 use gosanja_schema::position::{Range, Site};
+use gosanja_schema::snapshot::Def;
 use gosanja_structure_graph::Placement;
 
 use crate::SnapshotModel;
@@ -20,7 +23,15 @@ pub use gosanja_structure_graph::{ModuleRule, NodeOrder, SiteBasis};
 
 pub use crate::snapshot_evidence::{TestPath, TestView};
 
-pub use view::{Edge, EdgePage, Endpoint, Node, SelectionCount, StructureCoverage, Totals, View};
+pub use neighbors::{
+    DefinitionNeighbor, DefinitionNeighborPage, DefinitionNeighbors, NeighborEvidence,
+    NeighborEvidencePage,
+};
+pub use suggestions::{GroupingAnchor, GroupingSuggestion, GroupingSuggestionPage};
+pub use view::{
+    Edge, EdgePage, Endpoint, Node, ScopeDependency, ScopeDependencyPage, SelectionCount,
+    StructureCoverage, Totals, View,
+};
 
 /// Input policies used to build the file-level reference projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +96,15 @@ pub struct DefinitionLocation<'a> {
     pub range: Range,
 }
 
+impl<'a> From<&'a Def> for DefinitionLocation<'a> {
+    fn from(definition: &'a Def) -> Self {
+        Self {
+            file: &definition.file,
+            range: definition.name,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ReferenceSite<'a> {
     pub site: &'a Site,
@@ -96,6 +116,8 @@ pub struct ReferenceSite<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructureError {
     InvalidModuleRule,
+    UnknownDefinition,
+    UnknownNeighbor,
     UnknownScope,
     UnknownEdge,
     InvalidLimit,
@@ -105,6 +127,8 @@ impl fmt::Display for StructureError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::InvalidModuleRule => "invalid or duplicate module rule",
+            Self::UnknownDefinition => "definition is not recorded in this snapshot",
+            Self::UnknownNeighbor => "key is not recorded in this definition neighborhood",
             Self::UnknownScope => "scope is not a directory or group in this structure model",
             Self::UnknownEdge => "edge is not recorded in this structure view",
             Self::InvalidLimit => "limit must be between 1 and 200",
@@ -120,6 +144,7 @@ pub struct StructureModel<'a> {
     snapshot: &'a SnapshotModel,
     tree: Tree<'a>,
     projection: FileProjection<'a>,
+    evidence: SnapshotEvidence<'a>,
 }
 
 impl StructureModel<'_> {
@@ -149,6 +174,7 @@ impl SnapshotModel {
             snapshot: self,
             tree,
             projection,
+            evidence,
         })
     }
 }

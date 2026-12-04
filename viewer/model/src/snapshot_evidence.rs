@@ -39,6 +39,7 @@ impl TestView {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct SnapshotEvidence<'a> {
     pub snapshot: &'a SnapshotModel,
     pub files: Vec<Option<TestEvidence>>,

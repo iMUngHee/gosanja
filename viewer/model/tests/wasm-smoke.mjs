@@ -33,6 +33,7 @@ const checks = [
   "diff impact count and coverage",
   "snapshot structure graph",
   "structure arrow evidence and source range",
+  "scoped and definition-level dependencies",
 ];
 const result = instance.exports.main(0, 0);
 assert.equal(result, 0, "WASM model smoke check: " + checks[result]);

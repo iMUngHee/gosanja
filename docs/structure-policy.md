@@ -32,6 +32,16 @@ and an optional `description`. Rules choose groups with `group-by`:
   and the SCIP package identities of the endpoints. `paths` also describes the
   files in scope for coverage and guidance.
 
+Use both an exact file and a directory prefix to declare one module for an
+entry file and its supporting files. Add this module to the policy.
+
+    [[module]]
+    name = "foo"
+    paths = ["src/foo.rs", "src/foo/"]
+
+A rule with `group-by = "module"` treats their mutual references as internal to
+`foo`. A rule with `group-by = "file"` can report a cycle between the files.
+
 Each rule chooses `relations` from `ref` and `implements` (default `ref`).
 `reference-site = "first"` counts the first site of each relation and
 `reference-site = "all"` counts all recorded sites. `test-site-pattern` matches

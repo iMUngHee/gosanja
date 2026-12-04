@@ -5,6 +5,7 @@ use gosanja_schema::{position::Site, snapshot::Rel};
 use gosanja_structure_graph::{Counts, Reference, SiteBasis, project};
 
 use crate::SnapshotModel;
+use crate::index::Relation;
 use crate::snapshot_evidence::{SnapshotEvidence, placement_files};
 
 use super::tree::Tree;
@@ -21,7 +22,13 @@ pub(super) struct FileEdge<'a> {
     pub from: NodeId,
     pub to: NodeId,
     pub counts: Counts,
-    pub sites: Vec<ReferenceSite<'a>>,
+    pub sites: Vec<ProjectedSite<'a>>,
+}
+
+#[derive(Debug)]
+pub(super) struct ProjectedSite<'a> {
+    pub relation: &'a Relation,
+    pub evidence: ReferenceSite<'a>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -47,7 +54,8 @@ impl<'a> FileProjection<'a> {
         let unplaced = external + 1;
         let mut limits = vec![PlacementLimits::default(); tree.nodes.len()];
         let mut attributed_without_site = Counts::default();
-        let mut definitions = BTreeMap::<*const Site, DefinitionLocation<'a>>::new();
+        let mut origins =
+            BTreeMap::<*const Site, (&Relation, Option<DefinitionLocation<'a>>)>::new();
         let rows = snapshot.relations.iter().filter(|row| row.rel == Rel::Ref);
         let references = rows.map(|row| {
             let target = row.to as usize;
@@ -55,23 +63,19 @@ impl<'a> FileProjection<'a> {
             let endpoint_is_test = evidence.relation_endpoints_are_test(row)
                 || file.is_some_and(|node| tree.nodes[node.0].files.production == 0);
             let sites = row.sites.as_deref().unwrap_or_default();
-            if let Some(def) = snapshot
-                .tables
-                .entities
-                .get(target)
-                .and_then(|entity| entity.def.as_ref())
-            {
-                let location = DefinitionLocation {
-                    file: &def.file,
-                    range: def.name,
-                };
+            if file.is_some() {
+                let location = snapshot.tables.entities[target]
+                    .def
+                    .as_ref()
+                    .map(DefinitionLocation::from);
                 // Projection returns the borrowed site. Its identity distinguishes two rows
                 // that record identical coordinates for different target definitions.
-                definitions.extend(sites.iter().map(|site| (ptr::from_ref(site), location)));
+                let entries = sites
+                    .iter()
+                    .map(|site| (ptr::from_ref(site), (row, location)));
+                origins.extend(entries);
             }
-            if sites.is_empty()
-                && let Some(node) = file
-            {
+            if let Some(node) = file.filter(|_| sites.is_empty()) {
                 let count = Counts {
                     recorded: 1,
                     production: usize::from(!endpoint_is_test),
@@ -79,15 +83,13 @@ impl<'a> FileProjection<'a> {
                 add(&mut limits[node.0].unassigned, count);
                 add(&mut attributed_without_site, count);
             }
+            let fallback = if target < target_files.len() {
+                unplaced
+            } else {
+                external
+            };
             Reference {
-                target_module: Some(file.map_or(
-                    if target < target_files.len() {
-                        unplaced
-                    } else {
-                        external
-                    },
-                    |node| node.0,
-                )),
+                target_module: Some(file.map_or(fallback, |node| node.0)),
                 target_kind: None,
                 sites,
                 endpoint_is_test,
@@ -110,10 +112,17 @@ impl<'a> FileProjection<'a> {
                 let sites = edge
                     .sites
                     .into_iter()
-                    .map(|site| ReferenceSite {
-                        site: site.site,
-                        target: definitions.get(&ptr::from_ref(site.site)).copied(),
-                        test: site.test,
+                    .map(|site| {
+                        // Each placed site came from the borrowed slice recorded in origins.
+                        let (relation, target) = origins[&ptr::from_ref(site.site)];
+                        ProjectedSite {
+                            relation,
+                            evidence: ReferenceSite {
+                                site: site.site,
+                                target,
+                                test: site.test,
+                            },
+                        }
                     })
                     .collect();
                 edges.push(FileEdge {

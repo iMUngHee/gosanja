@@ -137,6 +137,8 @@ on the shared schema and structure graph. The diff passes preloaded facts and ch
 grouping and test rules to the graph, then applies its own comparison and edge policy.
 The graph runs with the same inputs on either target, without host imports. The repository
 gate runs the viewer's own checks against the producer and schema in the same checkout.
+The single-snapshot structure query projects a directory or group into its children,
+reference edges, and paginated source evidence.
 
 The static browser app keeps snapshot intake and queries in a dedicated worker.
 The separate `viewer/web-wasm` crate owns the generated TypeScript boundary.

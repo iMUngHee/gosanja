@@ -106,6 +106,39 @@ explicit failure status. Use `call_observations` for call evidence that establis
 only a line or a point. File listings retain paths outside the recorded scopes,
 and `scope_of_file` identifies these paths for grouping.
 
+## Snapshot structure queries
+
+Call `SnapshotModel::structure` with `StructureOptions` to build a reusable view of recorded
+file references. Start at the root with `StructureQuery::default()` and open a directory or
+group with `Scope::Node(node.info.id)`. A group sits under the nearest directory that contains
+all files matched by its `ModuleRule` entries. Files with no matching rule follow their
+recorded directory paths. Node IDs remain stable across scope and test selections in the
+same structure model.
+
+Each child reports file counts, internal, incoming and outgoing references, and its component
+and layout position. The parent view folds references within a group into its internal count.
+Open the group to see its files, their directed edges and any strongly connected components.
+An edge leaving the scope points to the nearest outside branch. Use `StructureModel::node`
+to resolve the endpoint and `View::edge_sites` to page through recorded reference sites and
+target definitions. The default counts the first site of each reference row and includes
+tests. Select `SiteBasis::All` to count every site or `TestView::HideTests` to exclude marked
+observations and see how many were excluded. Coverage reports external and unassigned
+references both for the snapshot and for the scope.
+
+Use `StructureModel::scope_dependencies` to page through outgoing targets by definition
+key. Targets with the same display name have distinct rows, and the page counts outgoing
+observations without an unambiguous definition separately. Use
+`StructureModel::definition_neighbors` with a definition key and direction to query
+incoming or outgoing references. References from or to members with a recorded owner
+contribute to the owner's counts. Evidence retains the original from and to keys and each
+recorded site. For source navigation, map the recorded ranges using bytes verified by
+`SnapshotModel::source`.
+
+Call `SnapshotModel::grouping_suggestions` to request optional suggestions based on
+definition containment recorded in the snapshot. Each suggestion supplies the definition
+locations that support it. The caller can use those locations to decide whether to add a
+group rule.
+
 ## Diff queries
 
 Load both snapshots with the snapshot builder. Start a diff::DiffBuilder from the diff 0.8 manifest

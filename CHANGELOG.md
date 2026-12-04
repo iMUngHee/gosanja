@@ -17,6 +17,9 @@ change may break compatibility, and an entry here says so when it does.
   their validation diagnostics.
 - Add a repository-internal Rust viewer model for native and WebAssembly with snapshot
   queries and source verification. The versioned snapshots retain their interfaces.
+- Place named file groups under their common directory in the snapshot structure model.
+  Add queries for definition neighbors, outgoing dependencies and optional grouping
+  suggestions with recorded evidence.
 
 ## 0.4.0
 

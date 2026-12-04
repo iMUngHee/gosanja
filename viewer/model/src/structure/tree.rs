@@ -44,33 +44,38 @@ impl<'a> Tree<'a> {
         };
         let mut directories = BTreeMap::new();
         let mut groups = BTreeMap::new();
+        let mut group_parents = BTreeMap::<_, &str>::new();
+        let mut assignments = Vec::with_capacity(tree.files.len());
         for &index in &snapshot.order.files {
             let file = &snapshot.tables.files[index];
             // An empty default cluster distinguishes ungrouped files from validated rules.
             let (cluster, module) = placement.module(&file.path, "");
-            let mut parent = root;
-            if cluster.is_empty() {
-                for (separator, _) in file.path.match_indices('/') {
-                    let path = &file.path[..separator];
-                    parent = *directories.entry(path).or_insert_with(|| {
-                        tree.push(
-                            parent,
-                            NodeKind::Directory,
-                            Cow::Borrowed(path),
-                            Cow::Borrowed(""),
-                        )
-                    });
-                }
-            } else {
-                parent = *groups.entry((cluster, module)).or_insert_with(|| {
+            let folder = file.path.rsplit_once('/').map_or("", |(path, _)| path);
+            let group = (!cluster.is_empty()).then_some((cluster, module));
+            if let Some(group) = group {
+                group_parents
+                    .entry(group)
+                    .and_modify(|parent| *parent = common_directory(parent, folder))
+                    .or_insert(folder);
+            }
+            assignments.push((index, folder, group));
+        }
+        for (index, folder, group) in assignments {
+            let file = &snapshot.tables.files[index];
+            let parent = if let Some((cluster, module)) = group {
+                *groups.entry((cluster, module)).or_insert_with(|| {
+                    let parent =
+                        tree.directory(&mut directories, group_parents[&(cluster, module)]);
                     tree.push(
-                        root,
+                        parent,
                         NodeKind::Group,
                         Cow::Owned(module.to_owned()),
                         Cow::Owned(cluster.to_owned()),
                     )
-                });
-            }
+                })
+            } else {
+                tree.directory(&mut directories, folder)
+            };
             let node = tree.push(
                 parent,
                 NodeKind::File,
@@ -105,6 +110,26 @@ impl<'a> Tree<'a> {
             node.children.sort_unstable_by_key(|id| ranks[id.0]);
         }
         tree
+    }
+
+    fn directory(&mut self, directories: &mut BTreeMap<&'a str, NodeId>, path: &'a str) -> NodeId {
+        let mut parent = NodeId(0);
+        for prefix in path
+            .match_indices('/')
+            .map(|(separator, _)| &path[..separator])
+            .chain(std::iter::once(path))
+            .filter(|prefix| !prefix.is_empty())
+        {
+            parent = *directories.entry(prefix).or_insert_with(|| {
+                self.push(
+                    parent,
+                    NodeKind::Directory,
+                    Cow::Borrowed(prefix),
+                    Cow::Borrowed(""),
+                )
+            });
+        }
+        parent
     }
 
     fn push(
@@ -153,4 +178,16 @@ impl<'a> Tree<'a> {
             .filter(|node| node.kind != NodeKind::File)?;
         Some(id)
     }
+}
+
+fn common_directory<'a>(left: &'a str, right: &str) -> &'a str {
+    std::iter::once(left)
+        .chain(left.rmatch_indices('/').map(|(end, _)| &left[..end]))
+        .find(|&parent| {
+            parent == right
+                || right
+                    .strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .unwrap_or_default()
 }

@@ -4,10 +4,11 @@ use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Layer, LayerState};
 use gosanja_viewer_model::structure::{
     Endpoint, ModuleRule, NodeId, NodeKind, Scope, SelectionCount, SiteBasis, StructureError,
-    StructureOptions, StructureQuery, TestPath, TestView, View,
+    StructureModel, StructureOptions, StructureQuery, TestPath, TestView, View,
 };
 use gosanja_viewer_model::{
-    CoverageIssue, CoverageStatus, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table,
+    CoverageIssue, CoverageStatus, Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel,
+    Table,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -364,12 +365,14 @@ fn nested_fixture(reversed: bool) -> SnapshotModel {
     let files = [MAIN_FILE, UTIL, PROBE, CORE, EXTRA, TOOL]
         .map(file)
         .to_vec();
+    let mut helper = entity("engine-helper", CORE, 8);
+    helper["name"] = json!("engine");
     let entities = vec![
         entity("main", MAIN_FILE, 0),
         entity("util", UTIL, 0),
         entity("probe", PROBE, 0),
         entity("engine", CORE, 5),
-        entity("engine-helper", CORE, 8),
+        helper,
         entity("extra", EXTRA, 5),
         entity("tool", TOOL, 0),
         json!({"key":"decl","name":"decl","decls":[{"file":CORE,"name":[6,0,6,1]},{"file":CORE,"name":[7,0,7,1]}],"src":"scip:fixture"}),
@@ -386,6 +389,7 @@ fn nested_fixture(reversed: bool) -> SnapshotModel {
         relation("tool", "util", at(TOOL, 1)),
         relation("probe", "main", at(PROBE, 1)),
         relation("probe", "outside", at(PROBE, 2)),
+        relation("probe", "tool", at(PROBE, 2)),
         relation("probe", "ghost", at(PROBE, 3)),
         relation("util", "ghost", at(UTIL, 3)),
         relation("engine", "ghost", at(CORE, 3)),
@@ -604,11 +608,13 @@ fn caller_groups_are_tree_nodes_and_invalid_rules_are_rejected() {
     };
     let graph = snapshot.structure(&options).unwrap();
     let root = graph.view(StructureQuery::default()).unwrap();
-    let id = child(&root, "Application");
+    let crates = open(&graph, child(&root, "crates"));
+    let app = open(&graph, child(&crates, "crates/app"));
+    let id = child(&app, "Application");
     let info = graph.node(id).unwrap();
     assert_eq!(info.kind, NodeKind::Group);
     assert_eq!(info.cluster, "Workspace");
-    assert_eq!(info.parent, Some(root.scope.id));
+    assert_eq!(info.parent, Some(app.scope.id));
     let group = graph
         .view(StructureQuery {
             scope: Scope::Node(id),
@@ -654,4 +660,387 @@ fn an_empty_snapshot_reports_unavailable_structure() {
         assert_eq!(view.totals.files, SelectionCount::default());
         assert_eq!(view.coverage.snapshot.status, CoverageStatus::Unavailable);
     }
+}
+
+fn open<'a>(graph: &'a StructureModel<'_>, scope: NodeId) -> View<'a> {
+    graph
+        .view(StructureQuery {
+            scope: Scope::Node(scope),
+            ..StructureQuery::default()
+        })
+        .unwrap()
+}
+
+#[test]
+fn file_and_prefix_rules_fold_one_group_at_the_common_directory() {
+    let files = ["src/foo.rs", "src/foo/part.rs", "src/foobar/other.rs"]
+        .map(file)
+        .to_vec();
+    let entities = vec![
+        entity("foo", "src/foo.rs", 0),
+        entity("part", "src/foo/part.rs", 0),
+        entity("other", "src/foobar/other.rs", 0),
+    ];
+    let relations = vec![
+        relation("foo", "part", json!([["src/foo.rs", 1, 0, 1, 1]])),
+        relation("part", "foo", json!([["src/foo/part.rs", 1, 0, 1, 1]])),
+    ];
+    let snapshot = build_snapshot(files, entities, vec![], relations, "present", false);
+    let default = snapshot.structure(&StructureOptions::default()).unwrap();
+    let root = default.view(StructureQuery::default()).unwrap();
+    let before = open(&default, child(&root, "src"));
+    assert_eq!(before.edges().len(), 2);
+    let options = StructureOptions {
+        modules: [("src/foo.rs", false), ("src/foo", true)]
+            .map(|(path, prefix)| ModuleRule {
+                path: path.into(),
+                prefix,
+                module: "foo".into(),
+                cluster: "example".into(),
+            })
+            .to_vec(),
+        ..StructureOptions::default()
+    };
+    let graph = snapshot.structure(&options).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let after = open(&graph, child(&root, "src"));
+    assert_eq!(after.edges(), []);
+    assert_eq!(after.totals.internal.shown, before.totals.internal.shown);
+    assert_eq!(after.nodes()[0].info.path, "src/foobar");
+    let group = open(&graph, child(&after, "foo"));
+    assert_eq!(
+        group.nodes()[0].order.component,
+        group.nodes()[1].order.component
+    );
+    assert_eq!(group.edges().len(), 2);
+    let page = group
+        .edge_sites(group.edges()[0].id, PageRequest::default())
+        .unwrap();
+    assert_eq!(page.items[0].site.file(), "src/foo.rs");
+    assert_eq!(page.items[0].target.unwrap().file, "src/foo/part.rs");
+}
+
+#[test]
+fn groups_span_directory_components_and_keep_same_named_directory() {
+    let paths = ["src/foo/one.rs", "src/foobar/two.rs"];
+    let files = paths
+        .into_iter()
+        .chain(["src/foo/ungrouped.rs"])
+        .map(file)
+        .collect();
+    let snapshot = build_snapshot(files, vec![], vec![], vec![], "present", false);
+    let graph = snapshot
+        .structure(&StructureOptions {
+            modules: paths
+                .map(|path| ModuleRule {
+                    path: path.into(),
+                    prefix: false,
+                    module: "foo".into(),
+                    cluster: "workspace".into(),
+                })
+                .to_vec(),
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let src = open(&graph, child(&root, "src"));
+    let group = child(&src, "foo");
+    let directory = child(&src, "src/foo");
+    assert_eq!(graph.node(group).unwrap().kind, NodeKind::Group);
+    assert_eq!(graph.node(directory).unwrap().kind, NodeKind::Directory);
+    assert_eq!(open(&graph, group).nodes().len(), 2);
+    assert_eq!(
+        open(&graph, directory).nodes()[0].info.path,
+        "src/foo/ungrouped.rs"
+    );
+}
+
+#[test]
+fn definition_neighbors_roll_up_both_member_ends_and_keep_provenance() {
+    let from = "app/rank.rs";
+    let target = "model/rows.rs";
+    let files = [from, target].map(file).to_vec();
+    let mut parent = entity("CandidateRow", target, 0);
+    parent["role"] = json!("type");
+    let mut entities = vec![entity("rank", from, 0), parent];
+    let mut relations = vec![relation(
+        "rank",
+        "CandidateRow",
+        json!([[from, 1, 0, 1, 1], [from, 2, 0, 2, 1]]),
+    )];
+    for i in 1..=10 {
+        let key = format!("field-{i:02}");
+        let mut member = entity(&key, target, i);
+        member["parent"] = json!("CandidateRow");
+        member["role"] = json!("member");
+        entities.push(member);
+        let sites = if i == 1 {
+            json!([[from, 3, 0, 3, 1], [from, 4, 0, 4, 1]])
+        } else {
+            json!([[from, i, 1, i, 2]])
+        };
+        relations.push(relation("rank", &key, sites));
+    }
+    relations.push(relation("field-01", "rank", json!([[target, 1, 1, 1, 2]])));
+    let snapshot = build_snapshot(files, entities, vec![], relations, "present", false);
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let outgoing = graph
+        .definition_neighbors("rank", Direction::Outgoing, TestView::Include)
+        .unwrap();
+    let neighbors = outgoing.page(PageRequest::default()).unwrap();
+    assert_eq!(neighbors.items.len(), 1);
+    assert_eq!(neighbors.items[0].key, "CandidateRow");
+    assert_eq!(neighbors.items[0].relations.shown, 11);
+    assert_eq!(neighbors.items[0].sites.shown, 13);
+    let evidence = outgoing
+        .evidence("CandidateRow", PageRequest::default())
+        .unwrap();
+    assert_eq!(
+        evidence
+            .items
+            .iter()
+            .filter(|row| row.to == "CandidateRow")
+            .count(),
+        2
+    );
+    assert_eq!(
+        evidence
+            .items
+            .iter()
+            .filter(|row| row.to.starts_with("field-"))
+            .count(),
+        11
+    );
+    let reverse = graph
+        .definition_neighbors("CandidateRow", Direction::Outgoing, TestView::Include)
+        .unwrap();
+    let detail = reverse
+        .evidence(
+            "rank",
+            PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(detail.items[0].from, "field-01");
+    assert_eq!(detail.items[0].to, "rank");
+    assert_eq!(detail.items[0].provenance, "core:reference-in-body");
+    assert_eq!(detail.items[0].site.unwrap().file(), target);
+    let incoming = graph
+        .definition_neighbors("CandidateRow", Direction::Incoming, TestView::Include)
+        .unwrap();
+    assert_eq!(
+        incoming.page(PageRequest::default()).unwrap().sites.shown,
+        13
+    );
+}
+
+#[test]
+fn definition_neighbors_keep_ambiguous_member_targets_separate() {
+    let source = "app/rank.rs";
+    let target = "model/rows.rs";
+    let files = [source, target].map(file).to_vec();
+    let entities = vec![
+        entity("rank", source, 0),
+        entity("row", target, 0),
+        json!({"key":"field","symbol":"field","name":"field","role":"member",
+            "parent":"row","group":true,"src":"core:identity"}),
+        json!({"key":"field-1","symbol":"field","name":"field","role":"member",
+            "parent":"row","member_of":"field","src":"scip:fixture",
+            "def":{"file":target,"name":[1,0,1,1]}}),
+        json!({"key":"field-2","symbol":"field","name":"field","role":"member",
+            "parent":"row","member_of":"field","src":"scip:fixture",
+            "def":{"file":target,"name":[2,0,2,1]}}),
+        json!({"key":"missing","symbol":"missing","name":"missing","role":"member",
+            "parent":"row","virtual":true,"src":"scip:fixture"}),
+    ];
+    let relations = ["field", "field-1", "missing"]
+        .into_iter()
+        .map(|to| relation("rank", to, json!([[source, 1, 0, 1, 1]])))
+        .collect();
+    let snapshot = build_snapshot(files, entities, vec![], relations, "present", false);
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let neighborhood = graph
+        .definition_neighbors("rank", Direction::Outgoing, TestView::Include)
+        .unwrap();
+    let page = neighborhood.page(PageRequest::default()).unwrap();
+    assert_eq!(
+        page.items.iter().map(|row| row.key).collect::<Vec<_>>(),
+        ["field", "field-1", "missing"]
+    );
+    assert_eq!(page.sites.shown, 3);
+}
+
+#[test]
+fn definition_neighbors_report_hidden_and_siteless_observations_separately() {
+    let source = "app/rank.rs";
+    let tests = "app/tests/probe.rs";
+    let target = "model/rows.rs";
+    let files = [source, tests, target].map(file).to_vec();
+    let entities = vec![
+        entity("rank", source, 0),
+        entity("probe", tests, 0),
+        entity("row", target, 0),
+    ];
+    let relations = vec![
+        relation("rank", "row", json!([])),
+        relation("probe", "row", json!([[tests, 1, 0, 1, 1]])),
+    ];
+    let snapshot = build_snapshot(files, entities, vec![], relations, "present", false);
+    let graph = snapshot
+        .structure(&StructureOptions {
+            test_paths: vec![TestPath::DirectoryComponent("tests".into())],
+            ..StructureOptions::default()
+        })
+        .unwrap();
+    let neighborhood = graph
+        .definition_neighbors("row", Direction::Incoming, TestView::HideTests)
+        .unwrap();
+    let page = neighborhood.page(PageRequest::default()).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].key, "rank");
+    assert_eq!(
+        page.relations,
+        SelectionCount {
+            shown: 1,
+            hidden: 1
+        }
+    );
+    assert_eq!(
+        page.sites,
+        SelectionCount {
+            shown: 0,
+            hidden: 1
+        }
+    );
+    let evidence = neighborhood
+        .evidence("rank", PageRequest::default())
+        .unwrap();
+    assert_eq!(evidence.items[0].site, None);
+    let hidden = neighborhood
+        .evidence("probe", PageRequest::default())
+        .unwrap();
+    assert_eq!(hidden.items, []);
+    assert_eq!(hidden.sites.hidden, 1);
+}
+
+#[test]
+fn scope_dependencies_distinguish_same_name_targets_and_count_unknowns() {
+    let snapshot = nested_fixture(true);
+    let options = StructureOptions {
+        test_paths: vec![TestPath::DirectoryComponent("tests".into())],
+        ..StructureOptions::default()
+    };
+    let graph = snapshot.structure(&options).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let crates = open(&graph, child(&root, "crates"));
+    let scope = Scope::Node(child(&crates, "crates/app"));
+    let query = StructureQuery {
+        scope,
+        tests: TestView::HideTests,
+    };
+    let page = graph
+        .scope_dependencies(
+            query,
+            PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(page.items[0].key, "engine");
+    assert_eq!(page.items[0].name, "engine");
+    assert_eq!(page.items[0].location.range, Range::new(5, 0, 5, 1));
+    assert_eq!(
+        page.references,
+        SelectionCount {
+            shown: 3,
+            hidden: 1
+        }
+    );
+    assert_eq!(
+        page.without_definition,
+        SelectionCount {
+            shown: 1,
+            hidden: 0
+        }
+    );
+    assert_eq!(page.next_offset, Some(1));
+    let rest = graph
+        .scope_dependencies(
+            query,
+            PageRequest {
+                offset: 1,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(rest.items[0].key, "engine-helper");
+    assert_eq!(rest.items[0].name, "engine");
+    assert_eq!(rest.items[0].location.range, Range::new(8, 0, 8, 1));
+    assert_eq!(rest.items[1].key, "extra");
+    assert_eq!(rest.next_offset, None);
+    let all = graph
+        .scope_dependencies(
+            StructureQuery {
+                tests: TestView::Include,
+                ..query
+            },
+            PageRequest::default(),
+        )
+        .unwrap();
+    assert_eq!(all.items[3].key, "tool");
+    let view = graph.view(query).unwrap();
+    assert_eq!(
+        view.totals.outgoing.shown,
+        page.references.shown + page.without_definition.shown
+    );
+}
+
+#[test]
+fn grouping_suggestions_report_unique_observed_containment_and_leave_default_tree() {
+    let container = |name, path, parent: Option<&str>| {
+        let mut row = entity(name, path, 0);
+        row["role"] = json!("container");
+        if let Some(parent) = parent {
+            row["parent"] = json!(parent);
+        }
+        row
+    };
+    let files = [
+        "src/foo.rs",
+        "src/foo/part.rs",
+        "src/conflict.rs",
+        "src/conflict/child.rs",
+    ]
+    .map(file)
+    .to_vec();
+    let entities = vec![
+        container("foo", "src/foo.rs", None),
+        container("part", "src/foo/part.rs", Some("foo")),
+        container("left", "src/conflict.rs", None),
+        container("right", "src/conflict.rs", None),
+        container("child", "src/conflict/child.rs", Some("left")),
+    ];
+    let snapshot = build_snapshot(files, entities, vec![], vec![], "present", true);
+    let page = snapshot
+        .grouping_suggestions(PageRequest::default())
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].owner.key, "foo");
+    assert_eq!(page.items[0].owner.definition.file, "src/foo.rs");
+    assert_eq!(page.items[0].members[0].key, "part");
+    assert_eq!(page.items[0].members[0].definition.file, "src/foo/part.rs");
+    let graph = snapshot.structure(&StructureOptions::default()).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let scope = open(&graph, child(&root, "src"));
+    assert_eq!(
+        scope
+            .nodes()
+            .iter()
+            .filter(|node| node.info.kind == NodeKind::Group)
+            .count(),
+        0
+    );
 }

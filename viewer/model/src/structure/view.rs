@@ -9,7 +9,8 @@ use crate::{Coverage, CoverageStatus, PageRequest};
 
 use super::tree::Tree;
 use super::{
-    NodeId, NodeInfo, ReferenceSite, StructureError, StructureModel, StructureQuery, TestView,
+    DefinitionLocation, NodeId, NodeInfo, ReferenceSite, StructureError, StructureModel,
+    StructureQuery, TestView,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +28,7 @@ pub struct SelectionCount {
 }
 
 impl SelectionCount {
-    fn from_counts(count: Counts, tests: TestView) -> Self {
+    pub(super) fn from_counts(count: Counts, tests: TestView) -> Self {
         let shown = match tests {
             TestView::Include => count.recorded,
             TestView::HideTests => count.production,
@@ -38,7 +39,7 @@ impl SelectionCount {
         }
     }
 
-    fn add(&mut self, other: Self) {
+    pub(super) fn add(&mut self, other: Self) {
         self.shown += other.shown;
         self.hidden += other.hidden;
     }
@@ -90,6 +91,24 @@ pub struct Edge<'a> {
 pub struct EdgePage<'a> {
     pub items: Vec<ReferenceSite<'a>>,
     pub counts: SelectionCount,
+    pub next_offset: Option<usize>,
+}
+
+/// Outgoing references from the scope to one placed definition outside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScopeDependency<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub location: DefinitionLocation<'a>,
+    pub references: SelectionCount,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScopeDependencyPage<'a> {
+    pub items: Vec<ScopeDependency<'a>>,
+    pub references: SelectionCount,
+    /// Placed outgoing references whose target has no definite definition.
+    pub without_definition: SelectionCount,
     pub next_offset: Option<usize>,
 }
 
@@ -192,6 +211,69 @@ impl StructureModel<'_> {
         };
         Ok(projection.finish(&self.tree, scope, query, coverage))
     }
+
+    /// Lists outside definitions by outgoing reference count, then by their exact keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid scope or page size.
+    pub fn scope_dependencies(
+        &self,
+        query: StructureQuery,
+        request: PageRequest,
+    ) -> Result<ScopeDependencyPage<'_>, StructureError> {
+        let scope = self
+            .tree
+            .scope(query.scope)
+            .ok_or(StructureError::UnknownScope)?;
+        let endpoints = scope_endpoints(&self.tree, scope);
+        let mut definitions = BTreeMap::new();
+        let mut references = SelectionCount::default();
+        let mut without_definition = SelectionCount::default();
+        for edge in &self.projection.edges {
+            if !matches!(
+                (endpoints[edge.from.0], endpoints[edge.to.0]),
+                (Some(Endpoint::Child(_)), Some(Endpoint::Outside(_)))
+            ) {
+                continue;
+            }
+            for site in &edge.sites {
+                let shown = usize::from(query.tests.accepts(site.evidence.test));
+                let count = SelectionCount {
+                    shown,
+                    hidden: 1 - shown,
+                };
+                if let Some(location) = site.evidence.target {
+                    let row = &self.snapshot.tables.entities[site.relation.to as usize];
+                    let entry = definitions
+                        .entry(row.key.as_str())
+                        .or_insert(ScopeDependency {
+                            key: &row.key,
+                            name: &row.name,
+                            location,
+                            references: SelectionCount::default(),
+                        });
+                    entry.references.add(count);
+                    references.add(count);
+                } else {
+                    without_definition.add(count);
+                }
+            }
+        }
+        let mut items: Vec<_> = definitions
+            .into_values()
+            .filter(|item| item.references.shown > 0)
+            .collect();
+        items.sort_unstable_by_key(|item| (std::cmp::Reverse(item.references.shown), item.key));
+        let (range, next_offset) =
+            page_window(items.len(), request).map_err(|_| StructureError::InvalidLimit)?;
+        Ok(ScopeDependencyPage {
+            items: items[range].to_vec(),
+            references,
+            without_definition,
+            next_offset,
+        })
+    }
 }
 
 impl<'a> ScopeProjection<'a> {
@@ -203,32 +285,12 @@ impl<'a> ScopeProjection<'a> {
                 ..Totals::default()
             },
             children: vec![Totals::default(); tree.nodes.len()],
-            endpoints: vec![None; tree.nodes.len()],
+            endpoints: scope_endpoints(tree, scope),
             edges: BTreeMap::new(),
         };
         for &child in &tree.nodes[scope.0].children {
             projection.children[child.0].files =
                 SelectionCount::from_counts(tree.nodes[child.0].files, tests);
-            mark_subtree(
-                tree,
-                child,
-                Endpoint::Child(child),
-                &mut projection.endpoints,
-            );
-        }
-        let mut branch = scope;
-        while let Some(parent) = tree.nodes[branch.0].parent {
-            for &sibling in &tree.nodes[parent.0].children {
-                if sibling != branch {
-                    mark_subtree(
-                        tree,
-                        sibling,
-                        Endpoint::Outside(sibling),
-                        &mut projection.endpoints,
-                    );
-                }
-            }
-            branch = parent;
         }
         projection
     }
@@ -264,7 +326,7 @@ impl<'a> ScopeProjection<'a> {
             aggregate.sites.extend(
                 edge.sites
                     .iter()
-                    .copied()
+                    .map(|site| site.evidence)
                     .filter(|site| tests.accepts(site.test)),
             );
         }
@@ -339,6 +401,23 @@ impl<'a> ScopeProjection<'a> {
             edges,
         }
     }
+}
+
+fn scope_endpoints(tree: &Tree<'_>, scope: NodeId) -> Vec<Option<Endpoint>> {
+    let mut endpoints = vec![None; tree.nodes.len()];
+    for &child in &tree.nodes[scope.0].children {
+        mark_subtree(tree, child, Endpoint::Child(child), &mut endpoints);
+    }
+    let mut branch = scope;
+    while let Some(parent) = tree.nodes[branch.0].parent {
+        for &sibling in &tree.nodes[parent.0].children {
+            if sibling != branch {
+                mark_subtree(tree, sibling, Endpoint::Outside(sibling), &mut endpoints);
+            }
+        }
+        branch = parent;
+    }
+    endpoints
 }
 
 fn mark_subtree(

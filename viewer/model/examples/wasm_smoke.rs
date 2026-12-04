@@ -5,7 +5,21 @@ use std::process::ExitCode;
 
 use gosanja_viewer_model::diff::{DiffFilter, ImpactKind, TestView};
 use gosanja_viewer_model::structure::{StructureOptions, StructureQuery};
-use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SourceError, Table};
+use gosanja_viewer_model::{Direction, Limits, PageRequest, SnapshotBuilder, SourceError, Table};
+
+const TABLES: [&[u8]; 7] = [
+    include_bytes!("../../../fixtures/go-flow/expected/files.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/entities.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/externals.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/targets.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/relations.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/syntax.jsonl"),
+    include_bytes!("../../../fixtures/go-flow/expected/gaps.jsonl"),
+];
+const PAGE: PageRequest = PageRequest {
+    offset: 0,
+    limit: 200,
+};
 
 fn main() -> ExitCode {
     let Ok(mut builder) = SnapshotBuilder::begin(
@@ -14,16 +28,7 @@ fn main() -> ExitCode {
     ) else {
         return ExitCode::from(1);
     };
-    let tables: [&[u8]; 7] = [
-        include_bytes!("../../../fixtures/go-flow/expected/files.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/entities.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/externals.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/targets.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/relations.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/syntax.jsonl"),
-        include_bytes!("../../../fixtures/go-flow/expected/gaps.jsonl"),
-    ];
-    for (table, bytes) in Table::ALL.into_iter().zip(tables) {
+    for (table, bytes) in Table::ALL.into_iter().zip(TABLES) {
         if builder.read_table(table, bytes).is_err() {
             return ExitCode::from(2);
         }
@@ -80,15 +85,7 @@ fn main() -> ExitCode {
         return ExitCode::from(10);
     };
     let reference = root.edges().iter().find_map(|edge| {
-        let page = root
-            .edge_sites(
-                edge.id,
-                PageRequest {
-                    offset: 0,
-                    limit: 200,
-                },
-            )
-            .ok()?;
+        let page = root.edge_sites(edge.id, PAGE).ok()?;
         page.items.into_iter().find(|item| {
             item.site.file() == "flow.go"
                 && item.site.range().start() == (30, 7)
@@ -103,6 +100,23 @@ fn main() -> ExitCode {
     });
     if text != Some("Circle") {
         return ExitCode::from(11);
+    }
+    let circle = model
+        .search("Circle", PAGE)
+        .ok()
+        .and_then(|page| page.items.into_iter().find(|item| item.name == "Circle"));
+    let counted = circle.is_some_and(|circle| {
+        graph
+            .definition_neighbors(&circle.key, Direction::Incoming, TestView::Include)
+            .and_then(|neighbors| neighbors.page(PAGE))
+            .is_ok_and(|page| page.sites.shown > 0)
+    });
+    if !counted
+        || graph
+            .scope_dependencies(StructureQuery::default(), PAGE)
+            .is_err()
+    {
+        return ExitCode::from(12);
     }
     ExitCode::SUCCESS
 }
