@@ -738,46 +738,49 @@ pub(crate) fn site_row(site: RelationSite<'_>) -> Row {
 }
 
 fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
-    let mut row = Row::new(word(gap.gap)).with_provenance(&gap.src);
+    let kind = word(gap.gap);
     let entities: Vec<_> = gap
         .keys
         .iter()
         .flatten()
         .filter_map(|key| model.entity(key).detail.map(|detail| detail.row))
         .collect();
-    if !entities.is_empty() {
-        row.detail = Some(
-            entities
-                .iter()
-                .map(|entity| entity.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
+    let names: std::collections::BTreeSet<_> =
+        entities.iter().map(|entity| entity.name.as_str()).collect();
+    let label = if names.is_empty() {
+        kind.replace('-', " ")
+    } else {
+        names.into_iter().collect::<Vec<_>>().join(", ")
+    };
+    let mut row = Row::new(label).with_badge(kind).with_provenance(&gap.src);
     let definition = entities
         .iter()
         .filter_map(|entity| entity.def.as_ref())
         .find(|def| gap.file.as_ref().is_none_or(|file| *file == def.file));
-    if let Some(file) = gap
-        .file
-        .as_ref()
-        .or_else(|| gap.anchor.as_ref().map(|anchor| &anchor.file))
-        .or_else(|| definition.map(|def| &def.file))
-    {
-        row.route = Some(Route::File { path: file.clone() });
-        row.location = if let Some(range) = gap.range {
-            Some(Location::range(file, range).with_kind(LocationKind::Gap))
-        } else if let Some(anchor) = gap.anchor.as_ref().filter(|anchor| anchor.file == *file) {
-            Some(Location {
-                file: file.clone(),
+    row.location = gap
+        .range
+        .zip(gap.file.as_ref())
+        .map(|(range, file)| Location::range(file, range).with_kind(LocationKind::Gap))
+        .or_else(|| {
+            gap.anchor.as_ref().map(|anchor| Location {
+                file: anchor.file.clone(),
                 line: anchor.line,
                 column: anchor.col,
                 end: None,
                 kind: Some(LocationKind::Gap),
             })
-        } else {
-            definition.map(|def| Location::range(file, def.name).with_kind(LocationKind::Gap))
-        };
+        });
+    if let Some(file) = row
+        .location
+        .as_ref()
+        .map(|location| &location.file)
+        .or(gap.file.as_ref())
+        .or_else(|| definition.map(|def| &def.file))
+    {
+        row.route = Some(Route::File { path: file.clone() });
+        if row.location.is_none() {
+            row.detail = Some(file.clone());
+        }
     }
     row
 }
@@ -787,17 +790,36 @@ mod tests {
     use super::*;
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
-    #[test]
-    fn visible_directory_counts_agree_with_files_and_gaps_queries() {
+    fn fixture(name: &str) -> SnapshotModel {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/go-flow/expected");
+            .join("../../fixtures")
+            .join(name)
+            .join("expected");
         let read = |name| std::fs::read(fixture.join(name)).unwrap();
         let mut builder =
             SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
         for table in Table::ALL {
             builder.read_table(table, &read(table.file_name())).unwrap();
         }
-        let model = builder.finish().unwrap();
+        builder.finish().unwrap()
+    }
+
+    #[test]
+    fn unlocated_collision_links_to_a_file_without_claiming_a_gap_position() {
+        let model = fixture("ts-flow");
+        let mut gap = GapRow::new(gosanja_schema::snapshot::GapKind::SymbolCollision, "test");
+        gap.keys = Some(vec!["npm:ts-flow:src/`shapes.ts`/Shape#~1".into()]);
+        let row = gap_row(&model, &gap);
+        assert_eq!(row.label, "Shape");
+        assert_eq!(row.badge.as_deref(), Some("symbol-collision"));
+        assert_eq!(row.detail.as_deref(), Some("src/shapes.ts"));
+        assert!(matches!(row.route, Some(Route::File { path }) if path == "src/shapes.ts"));
+        assert!(row.location.is_none());
+    }
+
+    #[test]
+    fn visible_directory_counts_agree_with_files_and_gaps_queries() {
+        let model = fixture("go-flow");
         let query = |route, hide_tests| {
             view(
                 &model,

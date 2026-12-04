@@ -1,4 +1,4 @@
-import { messages } from "./messages.js";
+import { formatBrowseSummary, messages } from "./messages.js";
 import type { ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
@@ -85,7 +85,6 @@ export function Snapshot({
   });
   const [view, setView] = useState<View>();
   const [ownerView, setOwnerView] = useState<{ route: Route; view: View }>();
-  const [fileView, setFileView] = useState<{ path: string; view: View }>();
   const [attached, setAttached] = useState<CachedSource>();
   const [folderRevision, setFolderRevision] = useState(0);
   const [previews, setPreviews] = useState(
@@ -208,28 +207,6 @@ export function Snapshot({
       current = false;
     };
   }, [ownerIdentity, send, target, hideTests]);
-
-  useEffect(() => {
-    if (!openFile || screen.route.kind !== "entity") return;
-    let current = true;
-    void send({
-      kind: "query",
-      query: {
-        route: { kind: "file", path: openFile },
-        offset: 0,
-        target,
-        hide_tests: hideTests,
-      },
-    })
-      .then((reply) => {
-        if (current && reply.kind === "result")
-          setFileView({ path: openFile, view: reply.view });
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [openFile, screen.route.kind, send, target, hideTests]);
 
   useEffect(() => {
     if (
@@ -704,7 +681,6 @@ export function Snapshot({
       canGoBack={!!parentRoute && !openFile}
       source={attached}
       previews={previews}
-      definitions={fileView?.path === openFile ? fileView?.view : undefined}
       sourceOpen={!!openFile}
       sitePending={sitePending}
       siteProblem={siteProblem}
@@ -912,7 +888,11 @@ export function Snapshot({
                     ) && (
                       <li class="current-file">
                         <strong aria-current="location" title={selectedFile}>
-                          {selectedFile.split("/").at(-1)}
+                          <PathLabel
+                            path={
+                              selectedFile.split("/").at(-1) ?? selectedFile
+                            }
+                          />
                         </strong>
                         <span class="muted"> {messages.openFileMarker}</span>
                       </li>
@@ -984,7 +964,13 @@ export function Snapshot({
                   <div class="panel-header">
                     <h1 id="structure-title">{messages.sections.Structure}</h1>
                   </div>
-                  <h2>{directory.path || messages.projectFiles}</h2>
+                  <h2>
+                    {directory.path ? (
+                      <PathLabel path={directory.path} />
+                    ) : (
+                      messages.projectFiles
+                    )}
+                  </h2>
                   {treeProblem && <ProblemNotice problem={treeProblem} />}
                   {!tree && !treeProblem && (
                     <p role="status">{messages.readingDirectory}</p>
@@ -1012,7 +998,9 @@ export function Snapshot({
                                   <PathLabel path={row.label} />
                                 </button>
                                 {row.detail && (
-                                  <span class="row-detail">{row.detail}</span>
+                                  <span class="row-detail">
+                                    {formatBrowseSummary(row.detail)}
+                                  </span>
                                 )}
                               </div>
                             </li>

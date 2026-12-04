@@ -1,3 +1,16 @@
+import type { Location } from "../bindings/gosanja_web.js";
+
+export function fileLine(location: Location): string {
+  return location.file + ":" + (location.line + 1);
+}
+
+export function positionLabel(location: Location): string {
+  return (
+    fileLine(location) +
+    (location.column === undefined ? "" : ":" + (location.column + 1))
+  );
+}
+
 export class SourceText {
   readonly starts: number[] = [];
 

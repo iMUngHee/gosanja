@@ -2,6 +2,11 @@ const numbers = new Intl.NumberFormat();
 const plurals = new Intl.PluralRules("en");
 
 export const formatNumber = (value: number) => numbers.format(value);
+export const formatBrowseSummary = (value: string) =>
+  value.replace(
+    /\b\d+(?= (?:files?|definitions?|gaps?|sites?|symbols?)\b)/g,
+    (count) => formatNumber(Number(count)),
+  );
 
 function counted(value: number, one: string, other: string) {
   return (
@@ -177,13 +182,14 @@ export const messages = {
   sourceOpenFailed: "The source could not be opened.",
   sourceFolderPrompt:
     "Choose the project folder used to create this snapshot to see verified source.",
-  sourceMissingFromFolder: (count: number, path: string, example?: string) =>
-    `The browser supplied ${formatNumber(count)} files. It did not supply ${path}.${example ? ` An available path is ${example}.` : ""} Choose the project folder containing ${path.split("/")[0]}.`,
+  sourceMissingFromFolder: (count: number, path: string) =>
+    `The browser can supply only part of a selected folder. It supplied ${counted(count, "file", "files")} without ${path}. Choose the project folder containing ${path.split("/")[0]}, or attach the file directly.`,
   selectedTarget: (label: string) => "Target: " + label,
   targetFilter: "Target filter",
   lineNumber: (line: number) => "Line " + line,
   sourceMarker: (kind: string, count: number) =>
-    `${formatNumber(count)} ${kind}${count === 1 ? "" : "s"}`,
+    counted(count, kind, kind + "s"),
+  sitePreview: "Verified source line",
   snapshotRequired: "Open a snapshot first.",
   requestFailed: "The viewer could not finish this request.",
   oneBundle: "Choose one snapshot folder or its files.",

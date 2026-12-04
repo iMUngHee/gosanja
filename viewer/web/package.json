@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "vite build && node scripts/check-licenses.mjs --notices",
-    "check": "prettier --check . && tsc --noEmit && node --test test/*.test.ts",
+    "check": "prettier --check . && tsc --noEmit && node --test --test-timeout=5000 test/*.test.ts",
     "test:browser": "playwright test --config test/playwright.config.ts"
   },
   "dependencies": {

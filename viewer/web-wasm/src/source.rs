@@ -25,6 +25,7 @@ pub struct SourcePoint {
 #[derive(Debug, Serialize, Tsify)]
 pub struct SourceEvidence {
     pub coverage: CoverageInfo,
+    pub recorded_lines: u64,
     pub matches: Vec<Row>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<VisualAnchor>,
@@ -157,6 +158,7 @@ impl Attachment {
         })?;
         Ok(SourceEvidence {
             coverage: source.coverage().into(),
+            recorded_lines: model.file_row(source.path()).map_or(0, |row| row.lines),
             matches,
             anchor,
             anchor_error,

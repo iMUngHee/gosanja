@@ -20,12 +20,10 @@ with wrapping off. Enable **Wrap lines** to keep continuations aligned
 with the line's indentation.
 
 Choose the source project folder to attach files as you browse. The viewer
-uses the relative paths returned by the browser. In Chromium's directory
-picker exercised through Playwright, a large checkout with pnpm's
-symbolic links returned a partial file list and omitted ordinary source files.
-A copy without those links returned the full list. If the file count and
-paths in the error suggest an incomplete list, attach the file directly or
-choose a source-only copy with the same project-relative paths.
+uses the relative paths returned by the browser. A browser can return only
+part of a large checkout with symbolic links such as pnpm's dependency
+directories. If the reported paths omit a known source file, attach it
+directly or select a source-only copy with the same project-relative paths.
 
 The browser address carries the current view and theme. A same-origin snapshot
 reopens from the saved URL. For a snapshot on another origin, the viewer fills

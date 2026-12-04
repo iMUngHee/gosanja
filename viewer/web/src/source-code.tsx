@@ -57,7 +57,10 @@ export function SourceCode({
     end: number;
     tokens: Tokens;
   }>();
-  const count = source.starts.length;
+  const last = source.starts.length - 1;
+  const terminal = source.starts[last] === source.text.length;
+  const anchorAtEnd = anchor?.line === last || anchor?.end?.[0] === last;
+  const count = source.starts.length - Number(terminal && !anchorAtEnd);
   const markersByLine = useMemo(() => {
     const index = new Map<number, Row[]>();
     for (const marker of markers) {

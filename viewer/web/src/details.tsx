@@ -1,6 +1,6 @@
-import { formatNumber, messages } from "./messages.js";
+import { formatBrowseSummary, formatNumber, messages } from "./messages.js";
 import { Fragment } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import type {
   Location,
   Problem,
@@ -14,6 +14,7 @@ import { AtlasIcon } from "./icons.js";
 import type { RefObject } from "preact";
 import type { Navigation } from "./address.js";
 import type { CachedSource } from "./source.js";
+import { fileLine, positionLabel } from "./source-text.js";
 
 export type Screen = {
   route: Route;
@@ -37,7 +38,6 @@ export function Details({
   screen,
   source,
   previews,
-  definitions,
   view,
   problem,
   heading,
@@ -57,7 +57,6 @@ export function Details({
   screen: Screen;
   source?: CachedSource;
   previews: ReadonlyMap<string, ReadonlyMap<number, string>>;
-  definitions?: View;
   view?: View;
   problem?: Problem;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -78,35 +77,11 @@ export function Details({
     screen.route.kind === "files" ? screen.route.directory : undefined;
   const sites =
     screen.route.kind === "sites" || screen.route.kind === "related-sites";
+  const definitionRows = screen.route.kind === "file" ? view?.rows : undefined;
   const selectedDefinition =
-    screen.route.kind === "entity"
-      ? screen.route.key
-      : screen.owner?.kind === "entity"
-        ? screen.owner.key
-        : undefined;
-  const fileDefinitions = screen.route.kind === "file" ? view : definitions;
-  const selectedLocation = view?.rows.find(
-    (row) => row.location?.kind === "definition",
-  )?.location;
-  const definitionRows =
-    fileDefinitions &&
-    screen.route.kind === "entity" &&
-    view &&
-    selectedLocation &&
-    !fileDefinitions.rows.some(
-      (row) =>
-        row.route?.kind === "entity" && row.route.key === selectedDefinition,
-    )
-      ? [
-          ...fileDefinitions.rows,
-          {
-            label: view.title,
-            route: screen.route,
-            location: selectedLocation,
-            provenance: [],
-          },
-        ].sort((a, b) => (a.location?.line ?? 0) - (b.location?.line ?? 0))
-      : fileDefinitions?.rows;
+    screen.parent?.route.kind === "entity"
+      ? screen.parent.route["key"]
+      : undefined;
   const currentSite = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     currentSite.current?.scrollIntoView({
@@ -157,10 +132,14 @@ export function Details({
           >
             {directory === "" ? (
               messages.projectFiles
-            ) : screen.route.kind === "file" || directory !== undefined ? (
+            ) : screen.route.kind === "file" ||
+              directory !== undefined ||
+              view.title.includes("/") ? (
               <PathLabel path={view.title} />
             ) : (
-              view.title
+              <span class="identifier" title={view.title}>
+                {view.title}
+              </span>
             )}
           </h2>
           {!sourceOpen && (
@@ -225,7 +204,9 @@ export function Details({
                       }
                       onClick={() => rowAction(row)}
                     >
-                      {row.label}
+                      <span class="identifier" title={row.label}>
+                        {row.label}
+                      </span>
                     </button>
                     {row.location && (
                       <span class="muted">
@@ -272,11 +253,19 @@ export function Details({
                             onClick={() => rowAction(row)}
                           >
                             {sites && row.location ? (
-                              (row.container ?? fileLine(row.location))
+                              row.container ? (
+                                <span class="identifier" title={row.container}>
+                                  {row.container}
+                                </span>
+                              ) : (
+                                <PathLabel path={fileLine(row.location)} />
+                              )
                             ) : row.label.includes("/") ? (
                               <PathLabel path={row.label} />
                             ) : (
-                              row.label
+                              <span class="identifier" title={row.label}>
+                                {row.label}
+                              </span>
                             )}
                           </button>
                         ) : (
@@ -290,11 +279,20 @@ export function Details({
                             )}
                           </span>
                         )}
-                        {row.detail && row.detail !== row.location?.file && (
-                          <span class="row-detail">{row.detail}</span>
-                        )}
-                        {snippet !== undefined && (
-                          <code class="site-preview">{snippet}</code>
+                        {!sites &&
+                          row.detail &&
+                          row.detail !== row.location?.file && (
+                            <span class="row-detail">
+                              {row.detail.includes("/") &&
+                              !row.detail.includes(" ") ? (
+                                <PathLabel path={row.detail} />
+                              ) : (
+                                formatBrowseSummary(row.detail)
+                              )}
+                            </span>
+                          )}
+                        {snippet !== undefined && row.location && (
+                          <SitePreview line={snippet} location={row.location} />
                         )}
                         {!!row.provenance.length && (
                           <details class="row-provenance">
@@ -344,11 +342,11 @@ export function Details({
             </p>
           )}
           {directory === undefined &&
-            (view.next !== undefined || screen.previous.length > 0) && (
+            (view.next !== undefined || screen.offset > 0) && (
               <div class="paging" aria-label={messages.resultPages}>
                 <button
                   class="quiet"
-                  disabled={!screen.previous.length}
+                  disabled={!screen.offset}
                   onClick={() => pageAction(false)}
                 >
                   {messages.previousResults}
@@ -436,15 +434,59 @@ export function ScopeList({ overview }: { overview: View }) {
     </>
   );
 }
-export function positionLabel(location: Location) {
+function SitePreview({ line, location }: { line: string; location: Location }) {
+  const code = useRef<HTMLElement>(null);
+  const mark = useRef<HTMLElement>(null);
+  const [start, end] = useMemo(() => {
+    const column = location.column;
+    if (column === undefined) return [undefined, undefined];
+    const bytes = new TextEncoder().encode(line);
+    const offset = (byte: number) =>
+      byte <= bytes.length && (bytes[byte] & 0xc0) !== 0x80
+        ? new TextDecoder().decode(bytes.subarray(0, byte)).length
+        : undefined;
+    const start = offset(column);
+    if (start === undefined) return [undefined, undefined];
+    const rangeEnd = location.end;
+    const end =
+      rangeEnd && rangeEnd[0] === location.line
+        ? offset(rangeEnd[1])
+        : rangeEnd
+          ? line.length
+          : undefined;
+    const characterLength = (line.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
+    return [
+      start,
+      end !== undefined && end > start ? end : start + characterLength,
+    ];
+  }, [line, location]);
+  useLayoutEffect(() => {
+    if (!mark.current || !code.current) return;
+    const box = code.current;
+    const left =
+      mark.current.getBoundingClientRect().left -
+      box.getBoundingClientRect().left +
+      box.scrollLeft;
+    box.scrollLeft = Math.max(0, left - 24);
+  }, [line, start, end]);
   return (
-    fileLine(location) +
-    (location.column === undefined ? "" : ":" + (location.column + 1))
+    <code
+      class="site-preview"
+      tabIndex={0}
+      ref={code}
+      aria-label={messages.sitePreview}
+    >
+      {start === undefined ? (
+        line
+      ) : (
+        <>
+          {line.slice(0, start)}
+          <mark ref={mark}>{line.slice(start, end)}</mark>
+          {line.slice(end)}
+        </>
+      )}
+    </code>
   );
-}
-
-function fileLine(location: Location) {
-  return location.file + ":" + (location.line + 1);
 }
 
 export function PathLabel({ path }: { path: string }) {
@@ -474,9 +516,14 @@ function Facts({ view }: { view: View }) {
           <dt>{item.label}</dt>
           <dd>
             {/^(Recorded |Hidden |Sites$)/.test(item.label) &&
-            /^\d+$/.test(item.value)
-              ? formatNumber(Number(item.value))
-              : item.value}
+            /^\d+$/.test(item.value) ? (
+              formatNumber(Number(item.value))
+            ) : item.label === "File" ||
+              (item.label === "Scope" && item.value.includes("/")) ? (
+              <PathLabel path={item.value} />
+            ) : (
+              item.value
+            )}
           </dd>
         </div>
       ))}

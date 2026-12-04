@@ -9,14 +9,19 @@ import type {
   SourceRequest,
 } from "../bindings/gosanja_web.js";
 import type { Send } from "./app.js";
-import { Coverage, PathLabel, positionLabel } from "./details.js";
+import { Coverage, PathLabel } from "./details.js";
 import { AtlasIcon } from "./icons.js";
 import { directoryPicker, problemFrom, sourceFolderFiles } from "./input.js";
 import { ProblemNotice } from "./notice.js";
 import { SourceCode } from "./source-code.js";
-import { SourceText } from "./source-text.js";
+import { positionLabel, SourceText } from "./source-text.js";
 
-export type CachedSource = { path: string; revision: number; text: SourceText };
+export type CachedSource = {
+  path: string;
+  revision: number;
+  text: SourceText;
+  recordedLines: number;
+};
 
 type Props = {
   path: string;
@@ -152,6 +157,7 @@ export function SourcePane({
           path,
           revision: reply.attachment.revision,
           text: new SourceText(reply.attachment.text),
+          recordedLines: reply.evidence.recorded_lines,
         };
         setAttachment(verified);
         cachedSource.current = verified;
@@ -250,8 +256,8 @@ export function SourcePane({
             {messages.hashVerified}
           </span>
         )}
-        {text && (
-          <span class="muted">{messages.lines(text.starts.length)}</span>
+        {attachment && (
+          <span class="muted">{messages.lines(attachment.recordedLines)}</span>
         )}
       </div>
       <div class="file-actions source-toolbar">
@@ -293,11 +299,7 @@ export function SourcePane({
               else
                 setProblem({
                   kind: "source",
-                  message: messages.sourceMissingFromFolder(
-                    files.size,
-                    path,
-                    files.keys().next().value,
-                  ),
+                  message: messages.sourceMissingFromFolder(files.size, path),
                   file: path,
                 });
             }}

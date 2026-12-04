@@ -3,7 +3,7 @@ import test from "node:test";
 import { readAddress } from "../src/address.ts";
 import { BrowserWorker } from "../src/browser-worker.ts";
 import { autoOpenSnapshot, sourceFolderFiles } from "../src/input.ts";
-import { SourceText } from "../src/source-text.ts";
+import { positionLabel, SourceText } from "../src/source-text.ts";
 
 test("opens same-origin bookmarks automatically and leaves other origins to the form", () => {
   const origin = "https://viewer.example";
@@ -107,5 +107,16 @@ test("folder inputs preserve nested relative paths without taking the selected r
       ["src/nested/lib.rs", nested],
       ["lib.rs", top],
     ],
+  );
+});
+
+test("source positions keep four-digit line numbers free of grouping marks", () => {
+  assert.equal(
+    positionLabel({ file: "src/main.rs", line: 1233, column: 4 }),
+    "src/main.rs:1234:5",
+  );
+  assert.equal(
+    positionLabel({ file: "src/main.rs", line: 1233 }),
+    "src/main.rs:1234",
   );
 });

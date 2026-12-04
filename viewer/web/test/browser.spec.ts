@@ -594,6 +594,40 @@ test("verified source highlights the supported grammars offline and follows the 
 test("shortcut search, file tree and reference sequence share the selected location", async ({
   page,
 }) => {
+  const root = resolve(fixtures, "rust-basic");
+  const padding = " ".repeat(280);
+  const prefix = "src/lib.rs";
+  const original = await readFile(resolve(root, prefix), "utf8");
+  const line = padding + "pub mod views; // complete line";
+  const library = Buffer.from(original.replace("pub mod views;", line));
+  await page.route(
+    /\/snap\/rust-basic\/(?:files|relations)\.jsonl$/,
+    async (route) => {
+      const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      const records = (await readFile(resolve(root, "expected", name), "utf8"))
+        .trim()
+        .split("\n")
+        .map(JSON.parse);
+      if (name === "files.jsonl") {
+        const file = records.find((row) => row.path === prefix);
+        file.bytes = library.length;
+        file.sha256 = createHash("sha256").update(library).digest("hex");
+      } else {
+        for (const row of records) {
+          for (const site of row.sites ?? []) {
+            if (site[0] === prefix && site[1] === 2) {
+              site[2] += padding.length;
+              site[4] += padding.length;
+            }
+          }
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        body: records.map((row) => JSON.stringify(row)).join("\n") + "\n",
+      });
+    },
+  );
   await page.goto("/viewer/");
   await openUrl(page, "/snap/rust-basic/");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
@@ -632,11 +666,20 @@ test("shortcut search, file tree and reference sequence share the selected locat
   ).toHaveAttribute("aria-current", "location");
   await page
     .getByLabel("Attach source file", { exact: true })
-    .setInputFiles(resolve(fixtures, "rust-basic", "src/lib.rs"));
+    .setInputFiles({ name: "lib.rs", mimeType: "text/plain", buffer: library });
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
-  await expect(results.locator(".site-preview").first()).toContainText(
-    "mod views",
-  );
+  const preview = results.locator(".site-preview").first();
+  await expect(preview.locator("mark")).toHaveText("views");
+  await expect.poll(() => preview.textContent()).toBe(line);
+  await expect
+    .poll(() => preview.evaluate((box) => box.scrollLeft))
+    .toBeGreaterThan(0);
+  const visible = await preview.evaluate((box) => {
+    const token = box.querySelector("mark")!.getBoundingClientRect();
+    const viewport = box.getBoundingClientRect();
+    return token.left >= viewport.left && token.right <= viewport.right;
+  });
+  expect(visible).toBe(true);
   const source = page.locator("section.source");
   const revision = await source.getAttribute("data-source-revision");
   if (!revision) throw new Error("Verified source has no attachment revision");
@@ -748,6 +791,91 @@ test("opening the first snapshot creates a browser entry and restores the choose
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
 });
 
+test("browser history restores the correct snapshots after reloading two inputs", async ({
+  page,
+}) => {
+  await page.goto("/viewer/");
+  const picker = page.getByRole("combobox", { name: "스냅샷 전환" });
+  const selected = picker.locator("option:checked");
+  await openUrl(page, "/snap/rust-basic/");
+  await expect(selected).toHaveText("rust-basic");
+  await page.getByRole("button", { name: "Open another" }).click();
+  await openUrl(page, "/snap/ts-basic/");
+  await expect(selected).toHaveText("ts-basic");
+  await page.reload();
+  await expect(selected).toHaveText("ts-basic");
+  await page.goBack();
+  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
+  await page.goBack();
+  await expect(selected).toHaveText("rust-basic");
+  expect(new URL(page.url()).searchParams.get("snapshot")).toContain(
+    "/snap/rust-basic/",
+  );
+  await page.goForward();
+  await page.goForward();
+  await expect(selected).toHaveText("ts-basic");
+});
+
+test("file definitions page in source order without pushing down entity details", async ({
+  page,
+}) => {
+  const root = resolve(fixtures, "rust-basic", "expected");
+  const manifest = JSON.parse(
+    await readFile(resolve(root, "manifest.json"), "utf8"),
+  );
+  const file = (await readFile(resolve(root, "files.jsonl"), "utf8"))
+    .trim()
+    .split("\n")[1];
+  const definitions = Array.from({ length: 61 }, (_, index) => {
+    const name = "sample" + String(60 - index).padStart(2, "0");
+    return {
+      key: "cargo:demo:" + name + "().",
+      kind: "rust:function",
+      name,
+      def: {
+        file: "src/views.rs",
+        name: [index % 30, index, index % 30, index + 1],
+      },
+      src: "test",
+    };
+  });
+  for (const key of Object.keys(manifest.counts)) manifest.counts[key] = 0;
+  manifest.counts.files = 1;
+  manifest.counts.entities = definitions.length;
+  const tables: Record<string, string> = {
+    "manifest.json": JSON.stringify(manifest),
+    "files.jsonl": file + "\n",
+    "entities.jsonl":
+      definitions.map((row) => JSON.stringify(row)).join("\n") + "\n",
+  };
+  await page.route("**/many-definitions/*", (route) =>
+    route.fulfill({
+      status: 200,
+      body:
+        tables[new URL(route.request().url()).pathname.split("/").at(-1)!] ??
+        "",
+    }),
+  );
+  await page.goto("/viewer/");
+  await openUrl(page, "/many-definitions/");
+  await page.getByRole("button", { name: "Open structure" }).click();
+  const summary = page.getByRole("list", { name: "Directory summary" });
+  await summary.getByRole("button", { name: "src", exact: true }).click();
+  await summary
+    .getByRole("button", { name: "src/views.rs", exact: true })
+    .click();
+  const list = page.getByRole("region", { name: "Definitions in file" });
+  await expect(list.getByRole("listitem")).toHaveCount(50);
+  await expect(list.getByRole("button").first()).toHaveText("sample60");
+  await page.getByRole("button", { name: "More results" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(11);
+  await list.getByRole("button").last().click();
+  await expect(
+    page.getByRole("button", { name: "Definition name" }),
+  ).toBeVisible();
+  await expect(list).toHaveCount(0);
+});
+
 test("directory input and URL bookmarks survive reload and switch in memory", async ({
   page,
 }) => {
@@ -766,10 +894,8 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await find.press("Enter");
   await page.getByRole("button", { name: "render", exact: true }).click();
   await expect(
-    page
-      .getByRole("region", { name: "Definitions in file" })
-      .getByRole("button", { name: "render", exact: true }),
-  ).toHaveAttribute("aria-current", "location");
+    page.getByRole("region", { name: "Definitions in file" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Definition body" }).click();
   const sourceFolder = page.getByLabel("Choose source folder", { exact: true });
   const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
@@ -787,7 +913,7 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(sourceFolder).toHaveAttribute("webkitdirectory", "");
   await sourceFolder.setInputFiles(resolve(fixtures, "rust-basic", "src"));
   await expect(sourceEvidence.getByRole("alert")).toContainText(
-    /The browser supplied .* It did not supply src\/views\.rs/,
+    /The browser can supply only part.*without src\/views\.rs/,
   );
   await sourceFolder.setInputFiles(resolve(fixtures, "rust-basic"));
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
@@ -800,6 +926,10 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(page.getByLabel("Verified source text")).toContainText(
     "pub mod views",
   );
+  await expect(
+    sourceEvidence.getByText("5 lines", { exact: true }),
+  ).toBeVisible();
+  await expect(sourceEvidence.locator('[data-line="5"]')).toHaveCount(0);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByLabel("Verified source text")).toContainText(
     "pub fn render",

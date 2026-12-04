@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,9 +13,20 @@ assert.equal(limits.snapshot_bytes, 256 * 1024 * 1024);
 assert.equal(limits.table_bytes, 128 * 1024 * 1024);
 assert.equal(limits.records, 2_000_000);
 const session = new Session();
+const source = await readFile(join(dirname(fixture), "src/views.rs"));
+const oldLibrary = await readFile(join(dirname(fixture), "src/lib.rs"), "utf8");
+const longLine = "pub mod views; // " + "x".repeat(280) + " reference-at-the-end";
+const library = Buffer.from(oldLibrary.replace("pub mod views;", longLine));
 try {
   for (const [index, name] of limits.files.entries()) {
-    const bytes = await readFile(join(fixture, name));
+    let bytes = await readFile(join(fixture, name));
+    if (name === "files.jsonl") {
+      const files = bytes.toString().trim().split("\n").map(JSON.parse);
+      const row = files.find((file) => file.path === "src/lib.rs");
+      row.bytes = library.length;
+      row.sha256 = createHash("sha256").update(library).digest("hex");
+      bytes = Buffer.from(files.map((file) => JSON.stringify(file)).join("\n") + "\n");
+    }
     if (index === 0) session.begin(bytes);
     else session.read_table(name, bytes);
   }
@@ -24,12 +36,10 @@ try {
   const request = { route: { kind: "search", text: "" }, offset: 0, hide_tests: false };
   assert.equal(session.query(request).total, 0);
   assert.throws(() => session.query({ ...request, route: { kind: "unrecognized" } }), { kind: "request" });
-  const source = await readFile(join(dirname(fixture), "src/views.rs"));
-  const library = await readFile(join(dirname(fixture), "src/lib.rs"));
   session.attach_source("src/views.rs", source);
   assert(session.source_markers(false).rows.some((row) => row.label === "render" &&
     row.location?.kind === "definition"));
-  assert.deepEqual(session.source_lines("src/lib.rs", library, Uint32Array.of(2)), ["pub mod views;"]);
+  assert.deepEqual(session.source_lines("src/lib.rs", library, Uint32Array.of(2)), [longLine]);
   const changed = Uint8Array.from(library);
   changed[0] ^= 1;
   assert.throws(() => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)), { kind: "source" });

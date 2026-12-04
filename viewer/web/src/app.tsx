@@ -29,6 +29,9 @@ import type { CachedSource } from "./source.js";
 
 export function App() {
   const [bookmark] = useState(readAddress);
+  const [documentId] = useState(() =>
+    crypto.getRandomValues(new Uint32Array(4)).join("-"),
+  );
   const [theme, setTheme] = useState(bookmark.theme);
   const worker = useRef<BrowserWorker | undefined>(undefined);
   const generation = useRef(0);
@@ -83,9 +86,10 @@ export function App() {
         next,
         advance && !sameSite ? "push" : "replace",
         inputIndex.current,
+        documentId,
       );
     },
-    [theme],
+    [theme, documentId],
   );
 
   useEffect(() => () => worker.current?.close(), []);
@@ -117,6 +121,7 @@ export function App() {
         navigation.current,
         "replace",
         inputIndex.current,
+        documentId,
       );
   }, [theme, overview]);
 
@@ -124,7 +129,10 @@ export function App() {
     function restoreAddress(event: PopStateEvent) {
       const saved = readAddress();
       const index =
-        typeof event.state?.input === "number" ? event.state.input : undefined;
+        event.state?.documentId === documentId &&
+        typeof event.state.input === "number"
+          ? event.state.input
+          : undefined;
       setTheme(saved.theme);
       setUrl(saved.snapshot ?? "");
       navigation.current = saved.navigation;
@@ -132,7 +140,7 @@ export function App() {
         saved.navigation &&
         overview &&
         saved.snapshot === base.current &&
-        index === inputIndex.current
+        (saved.snapshot !== undefined || index === inputIndex.current)
       ) {
         setInitialNavigation(saved.navigation);
         setNavigationRevision((revision) => revision + 1);
@@ -143,9 +151,13 @@ export function App() {
       const visitedUrl = history.find(
         (entry) => "base" in entry.input && entry.input.base === saved.snapshot,
       );
+      const known = saved.snapshot
+        ? visitedUrl
+        : previous && "files" in previous.input
+          ? previous
+          : undefined;
       base.current = undefined;
-      if (previous || visitedUrl)
-        void open((previous ?? visitedUrl)!.input, false);
+      if (known) void open(known.input, false);
       else {
         input.current = undefined;
         inputIndex.current = undefined;
@@ -168,7 +180,7 @@ export function App() {
     }
     window.addEventListener("popstate", restoreAddress);
     return () => window.removeEventListener("popstate", restoreAddress);
-  }, [overview, history]);
+  }, [overview, history, documentId]);
 
   function reset() {
     generation.current++;
@@ -222,6 +234,7 @@ export function App() {
             navigation.current,
             "push",
             inputIndex.current,
+            documentId,
           );
         setOverview(reply.view);
         performance.mark("gosanja:snapshot-ready", {

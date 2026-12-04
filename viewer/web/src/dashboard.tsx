@@ -1,4 +1,4 @@
-import { formatNumber, messages } from "./messages.js";
+import { formatBrowseSummary, formatNumber, messages } from "./messages.js";
 import type { Row, View } from "../bindings/gosanja_web.js";
 import { ScopeList } from "./details.js";
 import { AtlasIcon } from "./icons.js";
@@ -102,7 +102,9 @@ export function Dashboard({
                   >
                     {row.label}
                   </button>
-                  <span class="row-detail">{row.detail}</span>
+                  <span class="row-detail">
+                    {row.detail && formatBrowseSummary(row.detail)}
+                  </span>
                 </div>
               </li>
             ))}

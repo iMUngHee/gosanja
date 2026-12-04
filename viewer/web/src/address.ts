@@ -189,6 +189,7 @@ export function writeAddress(
   navigation?: Navigation,
   mode: "push" | "replace" = "replace",
   input?: number,
+  documentId?: string,
 ) {
   const url = new URL(location.href);
   if (theme === themes[0]) url.searchParams.delete("theme");
@@ -197,8 +198,12 @@ export function writeAddress(
   else url.searchParams.delete("snapshot");
   if (navigation) url.searchParams.set("view", JSON.stringify(navigation));
   else url.searchParams.delete("view");
-  if (url.href !== location.href || history.state?.input !== input) {
-    const state = { input };
+  if (
+    url.href !== location.href ||
+    history.state?.input !== input ||
+    history.state?.documentId !== documentId
+  ) {
+    const state = { input, documentId };
     if (mode === "push") history.pushState(state, "", url);
     else history.replaceState(state, "", url);
   }

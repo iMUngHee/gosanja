@@ -144,14 +144,10 @@ impl Session {
                 let Ok(position) = source.position(line, Column::Utf8(0)) else {
                     return String::new();
                 };
-                source.text()[position.offset..]
-                    .split('\n')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches('\r')
-                    .chars()
-                    .take(240)
-                    .collect()
+                let rest = &source.text()[position.offset..];
+                rest.split_once('\n')
+                    .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line))
+                    .to_owned()
             })
             .collect())
     }
