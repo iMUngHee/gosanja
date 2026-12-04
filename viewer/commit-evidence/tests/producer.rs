@@ -122,6 +122,10 @@ impl Fixture {
     }
 
     fn command_at(&self, new: &str, repo: &Path) -> Command {
+        self.command_between(&self.old, new, repo)
+    }
+
+    fn command_between(&self, old: &str, new: &str, repo: &Path) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_gosanja-commit-evidence"));
         cmd.arg("--old-snapshot")
             .arg(self.temp.path().join("old"))
@@ -131,7 +135,7 @@ impl Fixture {
             .arg(self.temp.path().join("diff"))
             .arg("--repo")
             .arg(repo)
-            .args(["--old-rev", &self.old, "--new-rev", new]);
+            .args(["--old-rev", old, "--new-rev", new]);
         cmd
     }
 
@@ -216,13 +220,13 @@ fn write_rows(path: &Path, values: &[Value]) {
 }
 
 fn entity(key: &str, path: &str, first: u32, last: u32) -> Value {
-    let end = if path == ADDED_PATH {
-        ADDED.trim_end().len()
+    let body = if path == ADDED_PATH {
+        [first, 0, last + 1, 0]
     } else {
-        1
+        [first, 0, last, 1]
     };
     json!({"key":key,"kind":"rust:function","name":key,"role":"callable","src":"scip:fixture",
-        "def":{"file":path,"name":[first,3,first,3+key.len()],"body":[first,0,last,end],"body_src":"scip:fixture"}})
+        "def":{"file":path,"name":[first,3,first,3+key.len()],"body":body,"body_src":"scip:fixture"}})
 }
 
 fn snapshot(path: &Path, files: &[(&str, &str)], entities: &[Value]) -> Value {
@@ -312,8 +316,14 @@ fn bundle_and_blob_identity() {
 fn line_history_and_deletion() {
     let f = Fixture::new();
     let (_, value) = f.run(&f.new);
+    let git_version = git(&f.repo, &["version"]);
+    assert_eq!(
+        value["git_version"],
+        git_version.strip_prefix("git version ").unwrap()
+    );
     let route = entry(&value, "new", "route");
     assert_eq!(route["status"], "attributed", "{route}");
+    assert_eq!(route["anchor"]["anchor_scope"], "definition");
     assert_eq!(route["commits"].as_array().unwrap().len(), 2);
     assert_eq!(route["commits"][0]["oid"], f.first);
     assert_eq!(route["commits"][0]["added"], 2);
@@ -322,14 +332,34 @@ fn line_history_and_deletion() {
     assert_eq!(route["commits"][1]["methods"], json!(["line_history"]));
     let retired = entry(&value, "old", "retired");
     assert_eq!(retired["commits"][0]["oid"], f.deletion, "{retired}");
+    assert_eq!(retired["commits"][0]["added"], 0);
     assert_eq!(retired["commits"][0]["removed"], 3);
     assert_eq!(
         retired["commits"][0]["methods"],
         json!(["reverse_blame_deletion"])
     );
     let added = entry(&value, "new", "added");
+    assert_eq!(added["anchor"]["anchor_scope"], "whole_file");
     assert_eq!(added["commits"][0]["oid"], f.first);
     assert_eq!(added["commits"][0]["file_scope"], "whole_file");
+}
+
+#[test]
+fn change_outside_new_anchor_stays_file_only() {
+    let f = Fixture::new();
+    let previous = git(&f.repo, &["rev-parse", "HEAD^"]);
+    let output = f
+        .command_between(&previous, &f.new, &f.repo)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let route = entry(&value, "new", "route");
+    assert_eq!(route["reason"], "no_line_changes", "{route}");
+    assert_eq!(route["commits"], json!([]));
+    let touched = &value["interval_commits"]["items"][0];
+    assert_eq!(touched["oid"], f.new);
+    assert_eq!(touched["paths"][0]["new_path"], PATH);
 }
 
 #[test]
@@ -451,6 +481,51 @@ fn merge_uses_the_verified_first_parent() {
         value["interval_commits"]["items"][0]["paths"][0]["removed"],
         1
     );
+
+    fs::write(f.repo.join("notes/after-merge.txt"), "Release notes\n").unwrap();
+    let later = commit(&f.repo, "Publish release notes");
+    let (_, after) = f.run(&later);
+    let case = entry(&after, "new", "route");
+    assert_eq!(case["reason"], "line_mapping_ambiguous", "{case}");
+    assert_eq!(case["commits"], json!([]));
+}
+
+#[test]
+fn reports_shallow_reversed_and_missing_inputs() {
+    let f = Fixture::new();
+    let shallow = f.temp.path().join("shallow");
+    git(
+        f.temp.path(),
+        &["clone", "-q", "--depth=1", "--no-local", "repo", "shallow"],
+    );
+    for (mut command, expected) in [
+        (
+            f.command_at(&f.new, &shallow),
+            vec!["repository is shallow"],
+        ),
+        (
+            f.command_between(&f.new, &f.old, &f.repo),
+            vec!["--old-rev", "--new-rev", "reversed", &f.old],
+        ),
+        (
+            f.command("not-a-known-revision"),
+            vec!["--new-rev", "not-a-known-revision", "rev-parse", "fatal:"],
+        ),
+    ] {
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        assert_eq!(output.stdout, b"");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for text in expected {
+            assert!(stderr.contains(text), "{stderr}");
+        }
+    }
+
+    fs::remove_file(f.temp.path().join("new/targets.jsonl")).unwrap();
+    let output = f.command(&f.new).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("targets.jsonl"));
 }
 
 #[cfg(unix)]

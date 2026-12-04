@@ -6,6 +6,9 @@ The producer resolves them to full commit IDs and reads the local object databas
 Source identity is checked against the recorded file size and SHA-256 before a line
 can contribute evidence.
 
+The producer requires Git 2.45 or newer. The producer fixtures and a release
+comparison were verified on Git 2.45.0 and 2.56.0.
+
 ## JSON representation
 
 The attachment is one UTF-8 JSON object followed by an LF. JSON numbers are integers
@@ -16,6 +19,7 @@ within JavaScript's exact integer range. The root contains these fields.
 | `format` | `gosanja-commit-evidence` |
 | `version` | `1.0` |
 | `object_format` | `sha1` or `sha256` |
+| `git_version` | The version string reported by the Git executable, such as `2.45.0` |
 | `revisions` | Object with `old` and `new` full lowercase commit IDs, 40 or 64 hexadecimal digits according to `object_format` |
 | `history` | `first-parent-interval` or `unsupported-interval` |
 | `bundles` | Object with `old`, `new` and `diff` arrays of `[filename, sha256]` tuples |
@@ -23,8 +27,9 @@ within JavaScript's exact integer range. The root contains these fields.
 | `entries` | Array of definition evidence entries ordered by side, old first, then canonical `entity_key` in UTF-8 byte order |
 
 The supported interval runs from just after Old through New along New's first-parent
-chain. Its empty form has equal endpoints. Divergent revisions or an ancestry that
-cannot be established within the history limit yield `unsupported-interval`.
+chain. Its empty form has equal endpoints. A shallow repository or a New revision
+that is an ancestor of Old is an input error. Divergent revisions or an ancestry
+that cannot be established within the history limit yield `unsupported-interval`.
 
 The `old` and `new` arrays each contain these eight roles in order.
 
@@ -46,7 +51,7 @@ digits computed over the supplied file bytes, including empty files and line end
 | Field | Value |
 | --- | --- |
 | `side`, `entity_key` | `old` or `new` and the exact canonical entity key. The pair is unique. |
-| `anchor` | `null` or an object with `definition_key`, `path`, `name`, `body`, `file_bytes` and `file_sha256` |
+| `anchor` | `null` or an object with `definition_key`, `path`, `name`, `body`, `file_bytes`, `file_sha256` and `anchor_scope` |
 | `status` | `attributed`, `unavailable` or `ambiguous` |
 | `reason` | `null` for `attributed`, otherwise a reason string |
 | `commits` | Nonempty for `attributed`, empty for the other states |
@@ -57,10 +62,16 @@ A range is `[start_line, start_column, end_line, end_column]`. Lines and UTF-8 b
 columns are zero-based and the end is exclusive. The producer traces from the name
 line through the last included name or body line. For a collision group with one
 usable definition, the group key and `definition_key` can differ.
+`anchor_scope` is `whole_file` when a verified name or body span covers the
+complete file, `definition` for a smaller span, or `null` before source and
+range verification. Treat a `whole_file` anchor as file history when presenting
+its line counts. `file_scope` describes a commit's patch in that file.
 
 Each commit has `oid`, `subject`, `added`, `removed`, `methods` and `file_scope`.
-The counts are distinct patch lines within the verified trace. Methods are
-`line_history` followed by `reverse_blame_deletion` when both are present.
+The counts come from distinct lines in the commit's first-parent patch. New
+counts additions in the traced range and removals from the corresponding full
+hunks. Old counts confirmed deletions and always carries `added: 0`. Methods
+are `line_history` followed by `reverse_blame_deletion` when both are present.
 The producer's side-specific entries currently carry one method. Commits are
 ordered by decreasing sum of counts, then newest first in the first-parent
 interval, with the full ID as the final tie-breaker. The subject is empty when its
@@ -82,9 +93,10 @@ are illustrative.
     "definition_key": "added",
     "path": "src/added.rs",
     "name": [0, 3, 0, 8],
-    "body": [0, 0, 0, 13],
+    "body": [0, 0, 1, 0],
     "file_bytes": 14,
-    "file_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "file_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "anchor_scope": "whole_file"
   },
   "status": "attributed",
   "reason": null,
@@ -108,6 +120,7 @@ are illustrative.
 | `range_invalid` | Source or its recorded range cannot be used as text line evidence |
 | `unsupported_history` | The requested first-parent interval cannot be established |
 | `trace_failed` | The Git query did not complete successfully |
+| `git_output_invalid` | The output could not be parsed as the expected Git format |
 | `trace_limit` | The query or its entry exceeded a work limit |
 | `no_line_changes` | The supported trace returned no verified line changes |
 | `line_mapping_ambiguous` | A patch, rename, merge or line correspondence failed qualification |
@@ -124,12 +137,13 @@ old/new pair in UTF-8 byte order.
 
 Section and path coverage are `complete`, `truncated` or `unavailable`.
 Reasons are `commit_limit`, `path_limit`, `byte_limit`, `path_unrepresentable`,
-`git_read_failed` and `unsupported_interval`. Capacity limits retain a stable
+`git_read_failed`, `git_output_invalid` and `unsupported_interval`. Capacity limits retain a stable
 commit prefix and sorted path prefixes. Use coverage when deriving module
 weights, wide-change folds and lists of paths outside the structural comparison.
 A mixed commit can contain both indexed and outside paths. A definitive
 outside-only classification requires complete path coverage. File-level
-changes provide file evidence and line entries provide definition evidence.
+changes and whole-file anchors provide file evidence. Other verified anchors
+provide definition evidence.
 
 ## Admission and attribution
 
@@ -138,7 +152,9 @@ An attachment can contain up to 64 MiB of bytes including its final LF,
 The file section allows 4,096 commits, 16,384 paths per commit, 200,000 paths
 total and 24 MiB serialized for the section. The producer also bounds local Git
 work, retained data and the interval search. An over-limit line trace omits the
-entry's whole commit list.
+entry's whole commit list. The 24,000-command budget is shared by file history
+and line tracing. Entries are visited in Old/New and UTF-8 key order, so later
+keys are more likely to receive `trace_limit` when the budget is exhausted.
 
 The consumer checks format and version, all 21 filename/hash tuples, entry
 uniqueness, field and size limits, and the complete anchor before presenting
@@ -150,13 +166,14 @@ by the attachment author. Subjects are text. Sharing the attachment discloses
 commit subjects and paths. Attach and detach leave the comparison usable in
 both states.
 
-New-side evidence follows Git's first-parent range trace and qualifies its
-changed lines against the commit's first-parent patch. When the trace identifies
-the New endpoint merge without a hunk, a unique in-range hunk in that merge's
-parent patch supplies the proof. Earlier merges require defensible trace and
-patch correspondence. Old-side evidence uses reverse blame to find a possible
-successor and requires that successor's parent patch to delete the exact old
-line. A surviving old line contributes no deletion. Rename boundaries or
+New-side evidence follows Git's first-parent range trace. The trace selects
+ranges and the full first-parent patch supplies the edits. The producer can
+recover a hunkless range trace only for a merge at the New endpoint, when a
+unique in-range hunk in that merge's first-parent patch qualifies. An earlier
+merge without a trace hunk makes the entry ambiguous. Old-side evidence uses
+reverse blame to find a possible successor. The last survival commit must be
+the successor's first parent, and its patch must delete the exact old line.
+A surviving old line contributes no deletion. Rename boundaries or
 unverifiable movement can leave an ambiguous entry. Treat candidate sides as
 separate evidence. Several commits can contribute to one range.
 
@@ -164,6 +181,7 @@ The producer reads the repository without checkout and uses literal paths for
 tree and patch queries. It suppresses ambient Git settings and configured
 helpers for those reads. Attributes recorded by the repository can affect
 binary classification. Missing objects, altered line endings, invalid ranges
-and paths the output cannot represent can limit evidence. Results are
+and paths the output cannot represent can limit evidence. A failed Git command
+reports its arguments and up to the last 2,048 bytes of stderr. Results are
 deterministic for the same input bytes, Git version and local object graph
 within the work limits.

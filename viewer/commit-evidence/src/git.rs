@@ -13,12 +13,14 @@ pub const BLOB_LIMIT: usize = 32 * 1024 * 1024;
 const MAX_HISTORY: usize = 65_536;
 const MAX_COMMANDS: usize = 24_000;
 const DEADLINE: Duration = Duration::from_secs(30);
+const STDERR_LIMIT: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Read,
     Limit,
     Malformed,
+    PathMismatch,
 }
 
 impl fmt::Display for Error {
@@ -27,6 +29,7 @@ impl fmt::Display for Error {
             Self::Read => "Git could not read the requested repository data",
             Self::Limit => "Git command exceeded its work limit",
             Self::Malformed => "Git output did not have the expected format",
+            Self::PathMismatch => "Git output refers to another path",
         })
     }
 }
@@ -40,6 +43,7 @@ pub struct Git {
     settings: tempfile::TempDir,
     pub calls: usize,
     pub object_format: &'static str,
+    pub version: String,
 }
 
 #[derive(Debug)]
@@ -77,7 +81,15 @@ impl Git {
             settings,
             calls: 0,
             object_format: "",
+            version: String::new(),
         };
+        let version = git.read(&["version"], None, 128)?;
+        std::str::from_utf8(&version)?
+            .strip_prefix("git version ")
+            .and_then(|version| version.strip_suffix('\n'))
+            .filter(|version| !version.is_empty() && !version.chars().any(char::is_control))
+            .ok_or("unexpected output from git version")?
+            .clone_into(&mut git.version);
         let bytes = git.read(&["rev-parse", "--show-object-format"], None, 64)?;
         git.object_format = match bytes.as_slice() {
             b"sha1\n" => "sha1",
@@ -86,6 +98,20 @@ impl Git {
         };
         if git.read(&["rev-parse", "--show-prefix"], None, 4096)? != b"\n" {
             return Err("pass the repository root or a bare repository to --repo".into());
+        }
+        match git
+            .read(&["rev-parse", "--is-shallow-repository"], None, 64)?
+            .as_slice()
+        {
+            b"false\n" => (),
+            b"true\n" => {
+                return Err(format!(
+                    "repository is shallow at {}; use a complete Git history",
+                    root.display()
+                )
+                .into());
+            }
+            _ => return Err("unexpected output from git rev-parse --is-shallow-repository".into()),
         }
         Ok(git)
     }
@@ -157,6 +183,16 @@ impl Git {
         Ok((expected == old).then_some(commits))
     }
 
+    pub fn is_ancestor(&mut self, ancestor: &str, descendant: &str) -> Result<bool, Error> {
+        let (_, matched) = self.read_status(
+            &["merge-base", "--is-ancestor", ancestor, descendant],
+            None,
+            64,
+            true,
+        )?;
+        Ok(matched)
+    }
+
     pub fn subject(&mut self, oid: &str) -> String {
         let Ok(bytes) = self.read(
             &[
@@ -222,7 +258,7 @@ impl Git {
         let line = bytes.strip_suffix(b"\0").ok_or(Error::Malformed)?;
         let (meta, exact) = line.split_once_byte(b'\t').ok_or(Error::Malformed)?;
         if exact != path.as_bytes() {
-            return Err(Error::Malformed);
+            return Err(Error::PathMismatch);
         }
         let parts: Vec<_> = meta.split(|&b| b == b' ').collect();
         match parts.as_slice() {
@@ -335,6 +371,17 @@ impl Git {
         attrs: Option<&str>,
         limit: usize,
     ) -> Result<Vec<u8>, Error> {
+        self.read_status(arguments, attrs, limit, false)
+            .map(|(bytes, _)| bytes)
+    }
+
+    fn read_status<S: AsRef<OsStr>>(
+        &mut self,
+        arguments: &[S],
+        attrs: Option<&str>,
+        limit: usize,
+        allow_status_one: bool,
+    ) -> Result<(Vec<u8>, bool), Error> {
         if self.calls >= MAX_COMMANDS {
             return Err(Error::Limit);
         }
@@ -386,11 +433,16 @@ impl Git {
         cmd.args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = cmd.spawn().map_err(|_| Error::Read)?;
-        let stdout = child.stdout.take().ok_or(Error::Read)?;
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|error| {
+            report_failure(arguments, &error, &[]);
+            Error::Read
+        })?;
+        let stdout = child.stdout.take().expect("piped Git stdout");
+        let stderr = child.stderr.take().expect("piped Git stderr");
         let start = Instant::now();
         std::thread::scope(|scope| {
+            let stderr = scope.spawn(move || stderr_tail(stderr));
             let (tx, rx) = mpsc::sync_channel(1);
             scope.spawn(move || {
                 let mut bytes = Vec::new();
@@ -400,32 +452,58 @@ impl Git {
                     .map(|_| bytes);
                 let _ = tx.send(result);
             });
-            let result = match rx.recv_timeout(DEADLINE) {
+            let bytes = match rx.recv_timeout(DEADLINE) {
                 Ok(Ok(bytes)) if bytes.len() <= limit => Ok(bytes),
                 Ok(Err(_)) => Err(Error::Read),
                 _ => Err(Error::Limit),
             };
-            if result.is_ok() {
+            let result = bytes.and_then(|bytes| {
                 loop {
                     match child.try_wait() {
                         Ok(Some(status)) => {
-                            return if status.success() {
-                                result
-                            } else {
-                                Err(Error::Read)
-                            };
+                            if status.success() || allow_status_one && status.code() == Some(1) {
+                                return Ok((bytes, status.success()));
+                            }
+                            return Err(Error::Read);
                         }
                         Ok(None) if start.elapsed() < DEADLINE => {
                             std::thread::sleep(Duration::from_millis(1));
                         }
-                        _ => break,
+                        Ok(None) => return Err(Error::Limit),
+                        Err(_) => return Err(Error::Read),
                     }
                 }
+            });
+            if let Err(error) = &result {
+                let _ = child.kill();
+                let _ = child.wait();
+                let tail = stderr.join().unwrap_or_default();
+                report_failure(arguments, error, &tail);
             }
-            let _ = child.kill();
-            let _ = child.wait();
-            result.and(Err(Error::Limit))
+            result
         })
+    }
+}
+
+fn stderr_tail(mut stream: impl Read) -> Vec<u8> {
+    let mut chunk = [0; STDERR_LIMIT];
+    let mut tail = Vec::with_capacity(STDERR_LIMIT);
+    while let Ok(count @ 1..) = stream.read(&mut chunk) {
+        let discard = (tail.len() + count).saturating_sub(STDERR_LIMIT);
+        tail.drain(..discard);
+        tail.extend_from_slice(&chunk[..count]);
+    }
+    tail
+}
+
+fn report_failure(arguments: &[impl AsRef<OsStr>], error: &dyn fmt::Display, tail: &[u8]) {
+    let args: Vec<_> = arguments.iter().map(AsRef::as_ref).collect();
+    eprintln!("gosanja-commit-evidence: Git {args:?}: {error}");
+    if !tail.is_empty() {
+        eprintln!(
+            "gosanja-commit-evidence: Git stderr tail: {:?}",
+            String::from_utf8_lossy(tail).trim_end()
+        );
     }
 }
 
@@ -544,6 +622,16 @@ fn parse_file_changes(bytes: &[u8]) -> Result<(Vec<FileChange>, bool), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_stderr_retains_only_the_bounded_tail() {
+        let mut bytes = vec![b'a'; STDERR_LIMIT * 3];
+        bytes.extend_from_slice(b"fatal: final diagnostic\n");
+        assert_eq!(
+            stderr_tail(bytes.as_slice()),
+            bytes[bytes.len() - STDERR_LIMIT..]
+        );
+    }
 
     #[test]
     fn empty_record_cannot_hide_trailing_git_output() {

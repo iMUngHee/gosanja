@@ -194,9 +194,11 @@ cargo run --release --locked --manifest-path viewer/Cargo.toml -p gosanja-commit
   --old-rev OLD_RELEASE --new-rev NEW_RELEASE > commit-evidence.json
 ```
 
-The producer follows the first-parent chain through New, so a verified merge
-change is relative to the merge's first parent. See the [attachment format](docs/commit-evidence.md) for limits and missing evidence. Sharing the
-attachment discloses commit subjects and paths.
+The producer follows the first-parent chain through New. It can attribute a New
+endpoint merge against its first parent when a unique patch hunk qualifies.
+An earlier merge with no Git range-trace hunk leaves the entry ambiguous.
+See the [attachment format](docs/commit-evidence.md) for limits and missing evidence.
+Sharing the attachment discloses commit subjects and paths.
 
 ## Verification
 

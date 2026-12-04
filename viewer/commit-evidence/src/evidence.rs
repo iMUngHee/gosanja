@@ -33,6 +33,15 @@ pub struct Anchor {
     pub body: Option<Range>,
     pub file_bytes: u64,
     pub file_sha256: String,
+    #[serde(rename = "anchor_scope")]
+    pub scope: Option<AnchorScope>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorScope {
+    Definition,
+    WholeFile,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -48,6 +57,7 @@ pub enum Reason {
     TraceLimit,
     NoLineChanges,
     LineMappingAmbiguous,
+    GitOutputInvalid,
 }
 
 impl From<git::Error> for Reason {
@@ -55,7 +65,8 @@ impl From<git::Error> for Reason {
         match error {
             git::Error::Read => Self::TraceFailed,
             git::Error::Limit => Self::TraceLimit,
-            git::Error::Malformed => Self::LineMappingAmbiguous,
+            git::Error::Malformed => Self::GitOutputInvalid,
+            git::Error::PathMismatch => Self::LineMappingAmbiguous,
         }
     }
 }
@@ -120,6 +131,7 @@ enum SectionReason {
     ByteLimit,
     CommitLimit,
     GitReadFailed,
+    GitOutputInvalid,
     PathLimit,
     PathUnrepresentable,
     UnsupportedInterval,
@@ -160,6 +172,7 @@ pub struct Attachment {
     format: &'static str,
     version: &'static str,
     object_format: &'static str,
+    git_version: String,
     revisions: Revisions,
     history: &'static str,
     bundles: Bundles,
@@ -193,6 +206,13 @@ type Traces = BTreeMap<TraceKey, TraceResult<Rc<Vec<LineCommit>>>>;
 pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Result<Attachment> {
     let revisions = Revisions { old, new };
     let interval = git.interval(&revisions.old, &revisions.new)?;
+    if interval.is_none() && git.is_ancestor(&revisions.new, &revisions.old)? {
+        return Err(format!(
+            "reversed revisions: --new-rev {} is an ancestor of --old-rev {}",
+            revisions.new, revisions.old
+        )
+        .into());
+    }
     let ranks = interval
         .iter()
         .flatten()
@@ -223,8 +243,8 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
             Side::New => &inputs.new,
         };
         let (anchor, evidence) = match anchor {
-            Ok(anchor) => {
-                let evidence = ctx.trace(side, &anchor, model, &mut traces);
+            Ok(mut anchor) => {
+                let evidence = ctx.trace(side, &mut anchor, model, &mut traces);
                 (Some(anchor), evidence)
             }
             Err(reason) => (None, Err(reason)),
@@ -263,6 +283,7 @@ pub fn produce(inputs: Inputs, git: &mut Git, old: String, new: String) -> Resul
         format: "gosanja-commit-evidence",
         version: "1.0",
         object_format: ctx.git.object_format,
+        git_version: ctx.git.version.clone(),
         revisions,
         history,
         bundles: inputs.bundles,
@@ -439,7 +460,7 @@ impl Context<'_> {
     fn trace(
         &mut self,
         side: Side,
-        anchor: &Anchor,
+        anchor: &mut Anchor,
         model: &SnapshotModel,
         traces: &mut Traces,
     ) -> TraceResult<Rc<Vec<LineCommit>>> {
@@ -462,12 +483,23 @@ impl Context<'_> {
         if bytes.contains(&0) {
             return Err(Reason::RangeInvalid);
         }
-        source
+        let name = source
             .range(anchor.name)
             .map_err(|_| Reason::RangeInvalid)?;
-        if let Some(body) = anchor.body {
-            source.range(body).map_err(|_| Reason::RangeInvalid)?;
-        }
+        let body = anchor
+            .body
+            .map(|body| source.range(body))
+            .transpose()
+            .map_err(|_| Reason::RangeInvalid)?;
+        let whole_file = [Some(name), body]
+            .into_iter()
+            .flatten()
+            .any(|range| range.start.offset == 0 && range.end.offset == bytes.len());
+        anchor.scope = Some(if whole_file {
+            AnchorScope::WholeFile
+        } else {
+            AnchorScope::Definition
+        });
         let (first, last) = line_extent(anchor, &bytes)?;
         if self.ranks.is_empty() {
             return Err(Reason::NoLineChanges);
@@ -538,7 +570,7 @@ impl Context<'_> {
             if line.text != expected {
                 return Err(Reason::LineMappingAmbiguous);
             }
-            let Some(successor) = line.successor else {
+            let Some(successor) = &line.successor else {
                 if line.last_oid != self.revisions.new {
                     return Err(Reason::LineMappingAmbiguous);
                 }
@@ -546,21 +578,12 @@ impl Context<'_> {
             };
             let &rank = self
                 .ranks
-                .get(&successor)
+                .get(successor)
                 .ok_or(Reason::LineMappingAmbiguous)?;
-            if self.interval.as_ref().expect("supported interval")[rank].parent != line.last_oid {
-                return Err(Reason::LineMappingAmbiguous);
-            }
             let full = self.full_patch(rank, path)?;
-            if !full.hunks.iter().flat_map(|h| &h.edits).any(|edit| {
-                edit.sign == Sign::Removed && edit.line == line.last_line && edit.text == line.text
-            }) {
-                return Err(Reason::LineMappingAmbiguous);
-            }
-            records
-                .entry(rank)
-                .or_default()
-                .insert((Sign::Removed, line.last_line));
+            let parent = &self.interval.as_ref().expect("supported interval")[rank].parent;
+            let edit = qualified_deletion(parent, &full, &line)?;
+            records.entry(rank).or_default().insert(edit);
             if records.len() > ENTRY_COMMIT_CAP {
                 return Err(Reason::TraceLimit);
             }
@@ -644,21 +667,59 @@ fn line_extent(anchor: &Anchor, bytes: &[u8]) -> TraceResult<(u32, u32)> {
 }
 
 fn verified_edits(clipped: &Patch, full: &Patch) -> TraceResult<BTreeSet<(Sign, u32)>> {
-    let all: BTreeMap<_, _> = full
-        .hunks
-        .iter()
-        .flat_map(|h| &h.edits)
-        .map(|edit| ((edit.sign, edit.line), edit))
-        .collect();
+    // Git versions can clip the same child range with different edit boundaries.
+    // Take line counts from the full patch once the child ranges correspond.
     let mut edits = BTreeSet::new();
-    for edit in clipped.hunks.iter().flat_map(|h| &h.edits) {
-        let key = (edit.sign, edit.line);
-        if all.get(&key).copied() != Some(edit) {
+    for hunk in &clipped.hunks {
+        let start = hunk.new_start;
+        let end = start + hunk.new_count;
+        let first = full
+            .hunks
+            .partition_point(|candidate| candidate.new_start + candidate.new_count < start);
+        let mut matched = false;
+        for candidate in full.hunks[first..]
+            .iter()
+            .take_while(|candidate| candidate.new_start <= end)
+        {
+            let covers_line = |line| start <= line && line < end;
+            let overlaps = if candidate.new_count > 0 {
+                start.max(candidate.new_start) < end.min(candidate.new_start + candidate.new_count)
+            } else {
+                (start <= candidate.new_start && candidate.new_start < end.saturating_sub(1))
+                    || (hunk.new_count == 0
+                        && start == candidate.new_start
+                        && hunk.old_start.max(candidate.old_start)
+                            < (hunk.old_start + hunk.old_count)
+                                .min(candidate.old_start + candidate.old_count))
+            };
+            if overlaps {
+                matched = true;
+                edits.extend(candidate.edits.iter().filter_map(|edit| {
+                    (edit.sign == Sign::Removed || covers_line(edit.line))
+                        .then_some((edit.sign, edit.line))
+                }));
+            }
+        }
+        if !matched {
             return Err(Reason::LineMappingAmbiguous);
         }
-        edits.insert(key);
     }
     Ok(edits)
+}
+
+fn qualified_deletion(
+    parent: &str,
+    patch: &Patch,
+    line: &patch::BlameLine,
+) -> TraceResult<(Sign, u32)> {
+    if parent != line.last_oid
+        || !patch.hunks.iter().flat_map(|h| &h.edits).any(|edit| {
+            edit.sign == Sign::Removed && edit.line == line.last_line && edit.text == line.text
+        })
+    {
+        return Err(Reason::LineMappingAmbiguous);
+    }
+    Ok((Sign::Removed, line.last_line))
 }
 
 fn merge_edits(full: &Patch, first: u32, last: u32) -> TraceResult<BTreeSet<(Sign, u32)>> {
@@ -705,7 +766,12 @@ fn path_changes(
             reasons.insert(SectionReason::ByteLimit);
             vec![]
         }
-        Err(_) => {
+        Err(git::Error::Malformed | git::Error::PathMismatch) => {
+            item.path_coverage = Coverage::Unavailable;
+            reasons.insert(SectionReason::GitOutputInvalid);
+            vec![]
+        }
+        Err(git::Error::Read) => {
             item.path_coverage = Coverage::Unavailable;
             reasons.insert(SectionReason::GitReadFailed);
             vec![]
@@ -757,21 +823,50 @@ mod tests {
     }
 
     #[test]
-    fn clipped_lines_must_match_parent_patch_coordinates_and_bytes() {
-        let full = decoded(b"@@ -5 +5 @@\n-before\n+after\n");
-        let good = decoded(b"@@ -4,3 +4,3 @@\n same\n-before\n+after\n last\n");
-        let wrong_line = decoded(b"@@ -4 +4 @@\n-before\n+after\n");
-        let wrong_bytes = decoded(b"@@ -5 +5 @@\n-before\n+unrelated\n");
+    fn trace_projection_counts_only_full_patch_edits() {
+        let full =
+            decoded(b"@@ -17,3 +17,4 @@\n-one\n-two\n-three\n+first\n+second\n+third\n+fourth\n");
+        let with_removals = decoded(b"@@ -17,3 +19,1 @@\n-one\n-two\n-three\n+third\n");
+        let without_removals = decoded(b"@@ -20,0 +19,1 @@\n+third\n");
+        let elsewhere = decoded(b"@@ -31 +31 @@\n-unrelated\n+unrelated change\n");
+        let edits = BTreeSet::from([
+            (Sign::Added, 19),
+            (Sign::Removed, 17),
+            (Sign::Removed, 18),
+            (Sign::Removed, 19),
+        ]);
+        assert_eq!(verified_edits(&with_removals, &full).unwrap(), edits);
+        assert_eq!(verified_edits(&without_removals, &full).unwrap(), edits);
+        assert!(matches!(
+            verified_edits(&elsewhere, &full),
+            Err(Reason::LineMappingAmbiguous)
+        ));
+    }
+
+    #[test]
+    fn reverse_blame_requires_a_direct_parent_and_an_exact_removal() {
+        let full = decoded(b"@@ -6 +5,0 @@\n-removed\n");
+        let mut line = patch::BlameLine {
+            last_oid: "previous".to_owned(),
+            last_line: 6,
+            successor: Some("current".to_owned()),
+            text: b"removed".to_vec(),
+        };
         assert_eq!(
-            verified_edits(&good, &full).unwrap(),
-            BTreeSet::from([(Sign::Added, 5), (Sign::Removed, 5)])
+            qualified_deletion("previous", &full, &line).unwrap(),
+            (Sign::Removed, 6)
         );
         assert!(matches!(
-            verified_edits(&wrong_line, &full),
+            qualified_deletion("too recent", &full, &line),
             Err(Reason::LineMappingAmbiguous)
         ));
         assert!(matches!(
-            verified_edits(&wrong_bytes, &full),
+            qualified_deletion("previous", &Patch::default(), &line),
+            Err(Reason::LineMappingAmbiguous)
+        ));
+        line.text = b"a different line".to_vec();
+        assert!(matches!(
+            qualified_deletion("previous", &full, &line),
             Err(Reason::LineMappingAmbiguous)
         ));
     }

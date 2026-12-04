@@ -86,13 +86,16 @@ impl BundleReader {
         let limits = Limits::default();
         let remaining = (limits.snapshot_bytes - self.bytes).min(limits.table_bytes);
         let path = self.root.join(name);
-        if !path.metadata()?.is_file() {
-            return Err(format!("input file {name} is not a regular file").into());
+        let read_error = |error| format!("cannot read input file {}: {error}", path.display());
+        if !path.metadata().map_err(read_error)?.is_file() {
+            return Err(format!("input file {} is not a regular file", path.display()).into());
         }
         let mut bytes = Vec::new();
-        File::open(path)?
+        File::open(&path)
+            .map_err(read_error)?
             .take(remaining as u64 + 1)
-            .read_to_end(&mut bytes)?;
+            .read_to_end(&mut bytes)
+            .map_err(read_error)?;
         if bytes.len() > remaining {
             return Err(format!("input file {name} exceeds the bundle or table byte limit").into());
         }
@@ -168,6 +171,7 @@ fn definition(
         body: first.body,
         file_bytes: first.file_bytes,
         file_sha256: first.file_sha256.clone(),
+        scope: None,
     };
     // A source larger than JSON's safe integer range cannot supply a v1 anchor.
     if anchor.file_bytes > (1_u64 << 53) - 1 {

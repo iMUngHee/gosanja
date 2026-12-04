@@ -59,8 +59,18 @@ fn run() -> Result<()> {
     };
     let inputs = input::load(Path::new(&old), Path::new(&new), Path::new(&diff))?;
     let mut git = git::Git::open(Path::new(&repo))?;
-    let old = git.revision(&old_rev)?;
-    let new = git.revision(&new_rev)?;
+    let old = git.revision(&old_rev).map_err(|error| {
+        format!(
+            "could not resolve --old-rev {}: {error}",
+            old_rev.to_string_lossy().escape_debug()
+        )
+    })?;
+    let new = git.revision(&new_rev).map_err(|error| {
+        format!(
+            "could not resolve --new-rev {}: {error}",
+            new_rev.to_string_lossy().escape_debug()
+        )
+    })?;
     let attachment = evidence::produce(inputs, &mut git, old, new)?;
     let mut bytes = Output(Vec::new());
     serde_json::to_writer(&mut bytes, &attachment)?;

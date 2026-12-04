@@ -16,6 +16,8 @@ pub struct Edit {
 
 #[derive(Debug)]
 pub struct Hunk {
+    pub old_start: u32,
+    pub old_count: u32,
     pub new_start: u32,
     pub new_count: u32,
     pub edits: Vec<Edit>,
@@ -51,11 +53,13 @@ pub fn parse(bytes: &[u8], path: &str) -> Result<Patch, Error> {
                     .ok_or(Error::Malformed)?;
                 let old = patch_path(old, b"a/")?;
                 let new = patch_path(new, b"b/")?;
+                if old.is_none() && new.is_none() {
+                    return Err(Error::Malformed);
+                }
                 if old.as_deref().is_some_and(|p| p != path.as_bytes())
                     || new.as_deref().is_some_and(|p| p != path.as_bytes())
-                    || old.is_none() && new.is_none()
                 {
-                    return Err(Error::Malformed);
+                    return Err(Error::PathMismatch);
                 }
                 headers = Some(());
             } else if !(line.is_empty()
@@ -79,7 +83,14 @@ pub fn parse(bytes: &[u8], path: &str) -> Result<Patch, Error> {
         if headers.is_none() {
             return Err(Error::Malformed);
         }
-        answer.hunks.push(hunk(line, &mut input)?);
+        let parsed = hunk(line, &mut input)?;
+        if answer.hunks.last().is_some_and(|previous| {
+            previous.new_start > parsed.new_start
+                || previous.new_start + previous.new_count > parsed.new_start + parsed.new_count
+        }) {
+            return Err(Error::Malformed);
+        }
+        answer.hunks.push(parsed);
     }
     Ok(answer)
 }
@@ -89,6 +100,7 @@ fn hunk<'a>(
     input: &mut std::iter::Peekable<impl Iterator<Item = &'a [u8]>>,
 ) -> Result<Hunk, Error> {
     let (mut old, mut new, old_count, new_count) = extents(line)?;
+    let old_start = old;
     let new_start = new;
     let mut old_left = old_count;
     let mut new_left = new_count;
@@ -135,6 +147,8 @@ fn hunk<'a>(
         return Err(Error::Malformed);
     }
     Ok(Hunk {
+        old_start,
+        old_count,
         new_start,
         new_count,
         edits,
@@ -292,14 +306,20 @@ pub fn reverse(
                 break;
             }
             if let Some(file) = meta.strip_prefix(b"filename ") {
-                if file_seen || quoted_path(file)? != path.as_bytes() {
+                if file_seen {
                     return Err(Error::Malformed);
+                }
+                if quoted_path(file)? != path.as_bytes() {
+                    return Err(Error::PathMismatch);
                 }
                 file_seen = true;
             } else if let Some(previous) = meta.strip_prefix(b"previous ") {
                 let (oid, file) = previous.split_once_byte(b' ').ok_or(Error::Malformed)?;
-                if successor.is_some() || quoted_path(file)? != path.as_bytes() {
+                if successor.is_some() {
                     return Err(Error::Malformed);
+                }
+                if quoted_path(file)? != path.as_bytes() {
+                    return Err(Error::PathMismatch);
                 }
                 successor = Some(git.oid(oid)?);
             }

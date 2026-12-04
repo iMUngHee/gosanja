@@ -29,7 +29,12 @@ if [ "$bindgen_actual" != "wasm-bindgen $bindgen_version" ]; then
 fi
 
 if ! "$browser"; then
-    if ! command -v git >/dev/null 2>&1; then
+    if ! git_version=$(git version 2>/dev/null) || ! printf '%s\n' "$git_version" | awk '
+        {
+            split($3, version, /[.]/)
+            exit !($1 == "git" && $2 == "version" && $3 ~ /^[0-9]+[.][0-9]+([.]|$)/ &&
+                (version[1] + 0 > 2 || (version[1] + 0 == 2 && version[2] + 0 >= 45)))
+        }'; then
         echo "viewer/check.sh: Git 2.45 or newer is required for commit evidence tests" >&2
         exit 1
     fi
