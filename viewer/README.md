@@ -141,6 +141,14 @@ tests. Select `SiteBasis::All` to count every site or `TestView::HideTests` to e
 observations and see how many were excluded. Coverage reports external and unassigned
 references both for the snapshot and for the scope.
 
+Use `View::edge_reference_sites` for the same page with the original from and to keys,
+optional roles and the relation row's raw `src`. Provenance can name the core without
+identifying the layer or adapter that supplied a role. `Edge::role_counts` counts each
+observation once for every recorded role, with a separate entry for observations without
+a role. Those counts can overlap. `Edge::provenance_counts` counts each observation
+once by its raw provenance, so the shown and hidden counts sum to the edge totals.
+Both summaries use the same site basis and test selection as `Edge::references`.
+
 Use `StructureModel::scope_dependencies` to page through outgoing targets by definition
 key. Targets with the same display name have distinct rows, and the page counts outgoing
 observations without an unambiguous definition separately. Read `View.coverage` for

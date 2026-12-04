@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::Layer;
+use gosanja_schema::snapshot::{Layer, RefRole};
 use gosanja_structure_graph::{Counts, LayoutEdge, NodeOrder, order};
 
 use crate::coverage::CoverageSlice;
@@ -84,12 +84,62 @@ pub struct Edge<'a> {
     pub from: Endpoint,
     pub to: Endpoint,
     pub references: SelectionCount,
-    sites: Vec<ReferenceSite<'a>>,
+    sites: Vec<EdgeReferenceSite<'a>>,
+    roles: Vec<RoleCount>,
+    provenance: Vec<ProvenanceCount<'a>>,
+}
+
+impl<'a> Edge<'a> {
+    /// Counts per recorded role, with a separate entry for observations without one.
+    ///
+    /// A site can contribute to several roles, so these counts can overlap.
+    #[must_use]
+    pub fn role_counts(&self) -> &[RoleCount] {
+        &self.roles
+    }
+
+    /// Counts by the original relation's provenance. They sum to `references`.
+    #[must_use]
+    pub fn provenance_counts(&self) -> &[ProvenanceCount<'a>] {
+        &self.provenance
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoleCount {
+    /// Absent when no role was recorded.
+    pub role: Option<RefRole>,
+    pub references: SelectionCount,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvenanceCount<'a> {
+    /// The original relation row's `src`.
+    pub provenance: &'a str,
+    pub references: SelectionCount,
+}
+
+/// One projected site with the original reference identity and provenance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EdgeReferenceSite<'a> {
+    pub site: ReferenceSite<'a>,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub roles: Option<&'a [RefRole]>,
+    /// The original relation row's `src`.
+    pub provenance: &'a str,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct EdgePage<'a> {
     pub items: Vec<ReferenceSite<'a>>,
+    pub counts: SelectionCount,
+    pub next_offset: Option<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct EdgeReferencePage<'a> {
+    pub items: Vec<EdgeReferenceSite<'a>>,
     pub counts: SelectionCount,
     pub next_offset: Option<usize>,
 }
@@ -147,14 +197,43 @@ impl<'a> View<'a> {
         edge: usize,
         request: PageRequest,
     ) -> Result<EdgePage<'a>, StructureError> {
+        let (sites, counts, next_offset) = self.reference_site_page(edge, request)?;
+        Ok(EdgePage {
+            items: sites.iter().map(|item| item.site).collect(),
+            counts,
+            next_offset,
+        })
+    }
+
+    /// Pages the same sites as `edge_sites` and preserves each original reference row.
+    ///
+    /// Original keys, recorded roles and provenance break ties between equal sites.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown edge handle or an invalid page size.
+    pub fn edge_reference_sites(
+        &self,
+        edge: usize,
+        request: PageRequest,
+    ) -> Result<EdgeReferencePage<'a>, StructureError> {
+        let (sites, counts, next_offset) = self.reference_site_page(edge, request)?;
+        Ok(EdgeReferencePage {
+            items: sites.to_vec(),
+            counts,
+            next_offset,
+        })
+    }
+
+    fn reference_site_page(
+        &self,
+        edge: usize,
+        request: PageRequest,
+    ) -> Result<(&[EdgeReferenceSite<'a>], SelectionCount, Option<usize>), StructureError> {
         let edge = self.edges.get(edge).ok_or(StructureError::UnknownEdge)?;
         let (range, next_offset) =
             page_window(edge.sites.len(), request).map_err(|_| StructureError::InvalidLimit)?;
-        Ok(EdgePage {
-            items: edge.sites[range].to_vec(),
-            counts: edge.references,
-            next_offset,
-        })
+        Ok((&edge.sites[range], edge.references, next_offset))
     }
 }
 
@@ -168,7 +247,9 @@ struct ScopeProjection<'a> {
 #[derive(Default)]
 struct Aggregate<'a> {
     counts: SelectionCount,
-    sites: Vec<ReferenceSite<'a>>,
+    sites: Vec<EdgeReferenceSite<'a>>,
+    roles: BTreeMap<Option<RefRole>, SelectionCount>,
+    provenance: BTreeMap<&'a str, SelectionCount>,
 }
 
 impl StructureModel<'_> {
@@ -323,12 +404,37 @@ impl<'a> ScopeProjection<'a> {
             }
             let aggregate = self.edges.entry((from, to)).or_default();
             aggregate.counts.add(count);
-            aggregate.sites.extend(
-                edge.sites
-                    .iter()
-                    .map(|site| site.evidence)
-                    .filter(|site| tests.accepts(site.test)),
-            );
+            for site in &edge.sites {
+                let relation = site.relation;
+                let roles = relation.roles.as_deref();
+                let provenance = relation.src.as_str();
+                let shown = usize::from(tests.accepts(site.evidence.test));
+                let count = SelectionCount {
+                    shown,
+                    hidden: 1 - shown,
+                };
+                aggregate
+                    .provenance
+                    .entry(provenance)
+                    .or_default()
+                    .add(count);
+                let recorded_roles = roles.unwrap_or_default();
+                if recorded_roles.is_empty() {
+                    aggregate.roles.entry(None).or_default().add(count);
+                }
+                for role in recorded_roles.iter().copied().collect::<BTreeSet<_>>() {
+                    aggregate.roles.entry(Some(role)).or_default().add(count);
+                }
+                if shown != 0 {
+                    aggregate.sites.push(EdgeReferenceSite {
+                        site: site.evidence,
+                        from: model.snapshot.node_key(relation.from),
+                        to: model.snapshot.node_key(relation.to),
+                        roles,
+                        provenance,
+                    });
+                }
+            }
         }
     }
 
@@ -376,6 +482,19 @@ impl<'a> ScopeProjection<'a> {
                 to,
                 references: aggregate.counts,
                 sites: aggregate.sites,
+                roles: aggregate
+                    .roles
+                    .into_iter()
+                    .map(|(role, references)| RoleCount { role, references })
+                    .collect(),
+                provenance: aggregate
+                    .provenance
+                    .into_iter()
+                    .map(|(provenance, references)| ProvenanceCount {
+                        provenance,
+                        references,
+                    })
+                    .collect(),
             });
         }
         let clusters: Vec<_> = visible.iter().map(|(node, _)| node.cluster).collect();

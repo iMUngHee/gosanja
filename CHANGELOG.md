@@ -22,6 +22,8 @@ change may break compatibility, and an entry here says so when it does.
 - Place named file groups under their common directory in the snapshot structure model.
   Add queries for definition neighbors, outgoing dependencies and optional grouping
   suggestions with recorded evidence.
+- Expose the original reference keys, roles and provenance on scoped viewer model edges,
+  with counts by role and provenance and a paginated reference query.
 
 ## 0.4.0
 

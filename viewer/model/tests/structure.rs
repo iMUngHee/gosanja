@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use gosanja_schema::position::Range;
-use gosanja_schema::snapshot::{Layer, LayerState};
+use gosanja_schema::snapshot::{Layer, LayerState, RefRole};
 use gosanja_viewer_model::structure::{
     Endpoint, ModuleRule, NodeId, NodeKind, Scope, SelectionCount, SiteBasis, StructureError,
     StructureModel, StructureOptions, StructureQuery, TestPath, TestView, View,
@@ -126,6 +126,191 @@ fn child(view: &View<'_>, path: &str) -> NodeId {
         .unwrap()
         .info
         .id
+}
+
+fn reference_fixture(reversed: bool) -> SnapshotModel {
+    let mut probe = file("app/probe.rs");
+    probe["test"] = json!("file");
+    let files = vec![file("app/main.rs"), probe, file("core/lib.rs")];
+    let entities = vec![
+        entity("reader", "app/main.rs", 0),
+        entity("probe", "app/probe.rs", 0),
+        entity("target", "core/lib.rs", 0),
+    ];
+    let mut access = relation(
+        "reader",
+        "target",
+        json!([["app/main.rs", 2, 0, 2, 1], ["app/main.rs", 4, 0, 4, 1]]),
+    );
+    access["roles"] = json!(["read", "write"]);
+    let mut import = relation("reader", "target", json!([["app/main.rs", 2, 0, 2, 1]]));
+    import["roles"] = json!(["import"]);
+    import["src"] = json!("adapter:fixture/base");
+    let mut test = relation("probe", "target", json!([["app/probe.rs", 1, 0, 1, 1]]));
+    test["roles"] = json!(["read"]);
+    test["src"] = json!("adapter:fixture/base");
+    let unclassified = relation("reader", "target", json!([["app/main.rs", 5, 0, 5, 1]]));
+    build_snapshot(
+        files,
+        entities,
+        vec![],
+        vec![access, import, test, unclassified],
+        "present",
+        reversed,
+    )
+}
+
+#[test]
+fn projected_reference_pages_preserve_rows_at_the_same_coordinates() {
+    let snapshot = reference_fixture(false);
+    let reversed = reference_fixture(true);
+    let options = StructureOptions {
+        modules: vec![ModuleRule {
+            path: "app".into(),
+            prefix: true,
+            module: "Producers".into(),
+            cluster: "Workspace".into(),
+        }],
+        ..StructureOptions::default()
+    };
+    let graph = snapshot.structure(&options).unwrap();
+    let other = reversed.structure(&options).unwrap();
+    let root = graph.view(StructureQuery::default()).unwrap();
+    let app = child(&root, "app");
+    let grouped = open(&graph, app);
+    assert_eq!(
+        grouped.edges()[0].from,
+        Endpoint::Child(child(&grouped, "Producers"))
+    );
+    assert_eq!(
+        grouped.edges()[0].to,
+        Endpoint::Outside(child(&root, "core"))
+    );
+    for (view, same_view) in [
+        (root, other.view(StructureQuery::default()).unwrap()),
+        (grouped, open(&other, app)),
+    ] {
+        let edge = &view.edges()[0];
+        let first = PageRequest {
+            offset: 0,
+            limit: 1,
+        };
+        let second = PageRequest {
+            offset: 1,
+            limit: 1,
+        };
+        let import = view.edge_reference_sites(edge.id, first).unwrap();
+        let access = view.edge_reference_sites(edge.id, second).unwrap();
+        assert_eq!(
+            import,
+            same_view.edge_reference_sites(edge.id, first).unwrap()
+        );
+        assert_eq!(
+            access,
+            same_view.edge_reference_sites(edge.id, second).unwrap()
+        );
+        assert_eq!(import.counts, edge.references);
+        assert_eq!(import.next_offset, Some(1));
+        assert_eq!(access.next_offset, Some(2));
+        assert_eq!(import.items[0].site, access.items[0].site);
+        assert_eq!(
+            import.items[0].site,
+            view.edge_sites(edge.id, first).unwrap().items[0]
+        );
+        assert_eq!(
+            (import.items[0].from, import.items[0].to),
+            ("reader", "target")
+        );
+        assert_eq!(
+            (access.items[0].from, access.items[0].to),
+            ("reader", "target")
+        );
+        assert_eq!(import.items[0].roles, Some(&[RefRole::Import][..]));
+        assert_eq!(
+            access.items[0].roles,
+            Some(&[RefRole::Read, RefRole::Write][..])
+        );
+        assert_eq!(import.items[0].provenance, "adapter:fixture/base");
+        assert_eq!(access.items[0].provenance, "core:reference-in-body");
+        let remaining = view
+            .edge_reference_sites(
+                edge.id,
+                PageRequest {
+                    offset: 2,
+                    limit: 2,
+                },
+            )
+            .unwrap();
+        assert_eq!(remaining.items[0].roles, None);
+        assert_eq!(remaining.items[1].from, "probe");
+        assert!(remaining.items[1].site.test);
+        assert_eq!(remaining.next_offset, None);
+    }
+}
+
+#[test]
+fn reference_counts_follow_site_basis_and_test_visibility() {
+    let snapshot = reference_fixture(false);
+    for basis in [SiteBasis::First, SiteBasis::All] {
+        let options = StructureOptions {
+            sites: basis,
+            ..StructureOptions::default()
+        };
+        let graph = snapshot.structure(&options).unwrap();
+        for tests in [TestView::Include, TestView::HideTests] {
+            let view = graph
+                .view(StructureQuery {
+                    tests,
+                    ..StructureQuery::default()
+                })
+                .unwrap();
+            let edge = &view.edges()[0];
+            let extra = usize::from(basis == SiteBasis::All);
+            let hidden = usize::from(tests == TestView::HideTests);
+            let count = |shown, hidden| SelectionCount { shown, hidden };
+            assert_eq!(edge.references, count(4 + extra - hidden, hidden));
+            assert_eq!(
+                edge.role_counts()
+                    .iter()
+                    .map(|entry| (entry.role, entry.references))
+                    .collect::<Vec<_>>(),
+                [
+                    (None, count(1, 0)),
+                    (Some(RefRole::Import), count(1, 0)),
+                    (Some(RefRole::Write), count(1 + extra, 0)),
+                    (Some(RefRole::Read), count(2 + extra - hidden, hidden)),
+                ],
+            );
+            let provenance = edge.provenance_counts();
+            assert_eq!(provenance.len(), 2);
+            assert_eq!(provenance[0].provenance, "adapter:fixture/base");
+            assert_eq!(provenance[0].references, count(2 - hidden, hidden));
+            assert_eq!(provenance[1].provenance, "core:reference-in-body");
+            assert_eq!(provenance[1].references, count(2 + extra, 0));
+            assert_eq!(
+                provenance
+                    .iter()
+                    .map(|entry| entry.references.shown)
+                    .sum::<usize>(),
+                edge.references.shown
+            );
+            assert_eq!(
+                provenance
+                    .iter()
+                    .map(|entry| entry.references.hidden)
+                    .sum::<usize>(),
+                edge.references.hidden
+            );
+            let page = view
+                .edge_reference_sites(edge.id, PageRequest::default())
+                .unwrap();
+            assert_eq!(page.items.len(), edge.references.shown);
+            assert_eq!(
+                page.items.iter().filter(|item| item.site.test).count(),
+                1 - hidden
+            );
+        }
+    }
 }
 
 #[test]

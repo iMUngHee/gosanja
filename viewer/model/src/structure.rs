@@ -29,8 +29,9 @@ pub use neighbors::{
 };
 pub use suggestions::{GroupingAnchor, GroupingSuggestion, GroupingSuggestionPage};
 pub use view::{
-    Edge, EdgePage, Endpoint, Node, ScopeDependency, ScopeDependencyPage, SelectionCount,
-    StructureCoverage, Totals, View,
+    Edge, EdgePage, EdgeReferencePage, EdgeReferenceSite, Endpoint, Node, ProvenanceCount,
+    RoleCount, ScopeDependency, ScopeDependencyPage, SelectionCount, StructureCoverage, Totals,
+    View,
 };
 
 /// Input policies used to build the file-level reference projection.
