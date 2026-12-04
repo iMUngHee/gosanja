@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { problemFrom, type Problem } from "../input.ts";
 import { ProblemNotice } from "../notice.tsx";
-import type { Evidence, IntervalCommit } from "./commit-evidence.ts";
+import type { Evidence } from "./commit-evidence.ts";
 import { useCompareText } from "./messages.ts";
 import type { CompareSend } from "./request.ts";
 import type { CompareReply } from "./worker.ts";
@@ -55,10 +55,11 @@ export function EvidenceAttachment({
 
   return (
     <div class="compare-attachment">
-      <label>
+      <label class="file-button">
         {labels.attachEvidence}
         <input
           type="file"
+          aria-label={labels.attachEvidence}
           accept=".json,application/json"
           disabled={pending}
           onChange={(event) => {
@@ -77,22 +78,6 @@ export function EvidenceAttachment({
           >
             {labels.detachEvidence}
           </button>
-          <span>
-            {
-              labels[
-                summary.revisionSource === "input"
-                  ? "inputRevision"
-                  : "attachmentRevision"
-              ]
-            }
-          </span>
-          <code title={summary.revisions.old}>
-            {summary.revisions.old.slice(0, 12)}
-          </code>
-          <span aria-hidden="true">→</span>
-          <code title={summary.revisions.new}>
-            {summary.revisions.new.slice(0, 12)}
-          </code>
           <OutsideHistory
             key={attachmentRevision}
             send={send}
@@ -105,32 +90,59 @@ export function EvidenceAttachment({
                 : labels.partialHistory}
             </span>
           )}
+          {summary.referenceCoverage === "truncated" && (
+            <span>{labels.partialReferenceHistory}</span>
+          )}
+          {summary.referenceCoverage === "unavailable" && (
+            <span>{labels.unavailableReferenceHistory}</span>
+          )}
         </>
-      ) : (
+      ) : !pending ? (
         <span>{labels.evidenceAbsent}</span>
-      )}
+      ) : null}
+      {pending && <span role="status">{labels.pending}</span>}
       {rejected && <p role="alert">{labels[rejected]}</p>}
       {problem && <ProblemNotice problem={problem} />}
     </div>
   );
 }
 
-export function EvidenceMark({ evidence }: { evidence?: Evidence }) {
+export function EvidenceMark({
+  evidence = { kind: "noRecord" },
+}: {
+  evidence?: Evidence;
+}) {
   const { labels } = useCompareText();
-  const kind = evidence?.kind ?? "none";
+  const { kind } = evidence;
+  if (kind === "fileContext")
+    return (
+      <span class="compare-proof" data-kind={kind}>
+        <span>
+          {labels.contextCount(evidence.commitsCount, evidence.pathsCount)}
+        </span>
+        {evidence.partial && <span>{labels.partialHistory}</span>}
+      </span>
+    );
   const label =
-    kind === "definitionLine"
-      ? labels.definitionLine
-      : kind === "file"
-        ? labels.fileEvidence
-        : kind === "ambiguous"
-          ? labels.ambiguous
-          : labels.noEvidence;
-  const commit =
-    evidence && "commits" in evidence ? evidence.commits[0] : undefined;
+    kind === "file"
+      ? labels.fileEvidence
+      : kind === "failed"
+        ? labels.failedEvidence
+        : labels[kind];
+  const commit = "commits" in evidence ? evidence.commits[0] : undefined;
   return (
     <span class="compare-proof" data-kind={kind}>
       <span>{label}</span>
+      {"reason" in evidence && (
+        <span>{labels.evidenceReasons[evidence.reason]}</span>
+      )}
+      {kind === "referenceLine" && (
+        <span>
+          {labels.siteCount(
+            evidence.commits.reduce((total, item) => total + item.sites, 0),
+          )}
+        </span>
+      )}
       {commit && (
         <>
           <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>
@@ -142,7 +154,7 @@ export function EvidenceMark({ evidence }: { evidence?: Evidence }) {
 }
 
 export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
-  const { number } = useCompareText();
+  const { labels, number } = useCompareText();
   if (!evidence || !("commits" in evidence) || evidence.commits.length === 0)
     return <EvidenceMark evidence={evidence} />;
   return (
@@ -165,47 +177,7 @@ export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
                 </span>
               </>
             )}
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-export function FileHistory({ items }: { items: readonly IntervalCommit[] }) {
-  const { labels, number } = useCompareText();
-  if (items.length === 0) return <EvidenceMark />;
-  return (
-    <details class="compare-commit-list">
-      <summary>
-        <EvidenceMark evidence={{ kind: "file", commits: items }} />{" "}
-        <span>{number.format(items.length)}</span>
-      </summary>
-      <ul>
-        {items.map((commit) => (
-          <li key={commit.oid}>
-            <details>
-              <summary>
-                <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
-                {commit.subject}
-              </summary>
-              {commit.path_coverage !== "complete" && (
-                <p>{labels.partialHistory}</p>
-              )}
-              <ul>
-                {commit.paths.map((path) => (
-                  <li key={JSON.stringify([path.old_path, path.new_path])}>
-                    <code>
-                      {path.old_path &&
-                      path.new_path &&
-                      path.old_path !== path.new_path
-                        ? path.old_path + " → " + path.new_path
-                        : (path.new_path ?? path.old_path)}
-                    </code>
-                  </li>
-                ))}
-              </ul>
-            </details>
+            {"sites" in commit && <> · {labels.siteCount(commit.sites)}</>}
           </li>
         ))}
       </ul>

@@ -15,16 +15,20 @@ export function CompareEntry({
   send,
   progress,
   theme,
+  visible,
   controls,
 }: {
   send: CompareSend;
   progress?: ComparisonProgress;
   theme: string;
+  visible: boolean;
   controls?: ComponentChild;
 }) {
   const [comparison, setComparison] = useState<{
     view: CompareOverview;
     revision: number;
+    bundle: string;
+    revisions?: RevisionIds;
   }>();
   const nextRevision = useRef(0);
   const [choosing, setChoosing] = useState(true);
@@ -46,6 +50,8 @@ export function CompareEntry({
         setComparison({
           view: reply.view.overview,
           revision: ++nextRevision.current,
+          revisions,
+          bundle: reply.bundle,
         });
         setChoosing(false);
       }
@@ -71,6 +77,9 @@ export function CompareEntry({
             overview={comparison.view}
             send={send}
             theme={theme}
+            revisions={comparison.revisions}
+            bundle={comparison.bundle}
+            visible={visible && !choosing}
             controls={controls}
             onOpenAnother={() => {
               setProblem(undefined);

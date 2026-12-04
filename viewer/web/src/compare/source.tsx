@@ -16,7 +16,7 @@ import { ProblemNotice } from "../notice.tsx";
 import { useDisplay } from "../display-text.ts";
 import { SourceText } from "../source-text.ts";
 import type { Tokens } from "../source-syntax.ts";
-import type { VisualAnchor } from "../../bindings/gosanja_web.js";
+import type { Location, VisualAnchor } from "../../bindings/gosanja_web.js";
 import { alignLines, type AlignedRow } from "./source-alignment.ts";
 import type { ByteRange, Side } from "./commit-evidence.ts";
 import { useCompareText } from "./messages.ts";
@@ -30,6 +30,14 @@ export type SourceFocus = {
   kind: "definition" | "reference";
 };
 
+type ContextSource = {
+  path: string;
+  kind: "context";
+  range?: never;
+  body?: never;
+};
+type FileFocus = SourceFocus | ContextSource;
+
 type SelectedSource = Partial<Record<Side, SourceFocus>>;
 type Attachment = Extract<
   CompareReply,
@@ -37,18 +45,23 @@ type Attachment = Extract<
 >["attachment"];
 
 const sides = ["old", "new"] as const;
-const windowLines = 80;
+const lineHeight = 19.5;
+const overscan = 10;
+const maxScrollHeight = 12_000_000;
 
 export function CompareSource({
-  selection,
+  selection: picked,
+  contextSides,
   send,
 }: {
   selection: SelectedSource;
+  contextSides: readonly Side[];
   send: CompareSend;
 }) {
-  const { labels, number } = useCompareText();
+  const { labels } = useCompareText();
   const { text } = useDisplay();
   const code = useRef<HTMLDivElement>(null);
+  const windowRows = useRef<HTMLDivElement>(null);
   const rails = useRef<Partial<Record<Side, HTMLDivElement>>>({});
   const [overflow, setOverflow] = useState<Record<Side, number>>({
     old: 0,
@@ -60,7 +73,40 @@ export function CompareSource({
   >({});
   const [wrap, setWrap] = useState(false);
   const [bodyOnly, setBodyOnly] = useState(false);
-  const [offset, setOffset] = useState<number>();
+  const [extent, setExtent] = useState({ width: 0, height: 0 });
+  const [scroll, setScroll] = useState(0);
+  const [measured, setMeasured] = useState(new Map<number, number>());
+  const preserveScroll = useRef<{ row: number; inset: number } | undefined>(
+    undefined,
+  );
+  const [context, setContext] = useState<{
+    picked: SelectedSource;
+    side: Side;
+    file: ContextSource;
+  }>();
+  useEffect(() => {
+    const side = picked.old ? "new" : "old";
+    const path = picked[side === "old" ? "new" : "old"]?.path;
+    if (!path || picked[side] || !contextSides.includes(side)) return;
+    let current = true;
+    void send({ kind: "compareHasFile", side, path }).then(
+      (reply) => {
+        if (current && reply.kind === "compareHasFileResult" && reply.recorded)
+          setContext({ picked, side, file: { kind: "context", path } });
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [picked, contextSides, send]);
+  const selection = useMemo<Partial<Record<Side, FileFocus>>>(
+    () =>
+      context?.picked === picked
+        ? { ...picked, [context.side]: context.file }
+        : picked,
+    [context, picked],
+  );
   const old = useAttachedSource("old", selection.old, folders.old, send);
   const next = useAttachedSource("new", selection.new, folders.new, send);
 
@@ -79,6 +125,10 @@ export function CompareSource({
       const count = text
         ? text.starts.length - Number(text.starts.at(-1) === text.text.length)
         : 0;
+      if (bodyOnly && selection[side]?.kind === "context") {
+        range[side] = [0, 0];
+        continue;
+      }
       const body = bodyOnly ? selection[side]?.body : undefined;
       const start = body ? Math.min(body[0], count) : 0;
       const end = body
@@ -104,21 +154,48 @@ export function CompareSource({
 
   const rows = alignment?.kind === "aligned" ? alignment.rows : undefined;
   const total = rows?.length ?? Math.max(bounds.old[1], bounds.new[1]);
+  const oldLine = old.attachment?.evidence.anchor?.line;
+  const newLine = next.attachment?.evidence.anchor?.line;
   const selectedOld =
-    (old.attachment?.evidence.anchor?.line ?? bounds.old[0]) - bounds.old[0];
+    oldLine === undefined ? undefined : oldLine - bounds.old[0];
   const selectedNew =
-    (next.attachment?.evidence.anchor?.line ?? bounds.new[0]) - bounds.new[0];
+    newLine === undefined ? undefined : newLine - bounds.new[0];
+  const anchorSide =
+    selection.old?.kind === "reference" || selectedNew === undefined
+      ? "old"
+      : "new";
+  const anchorLine = anchorSide === "old" ? selectedOld : selectedNew;
   const anchorIndex =
-    rows?.findIndex(
-      (row) =>
-        (old.attachment && row.old === selectedOld) ||
-        (next.attachment && row.new === selectedNew),
-    ) ?? Math.max(selectedOld, selectedNew);
-  const start = Math.max(
+    rows?.findIndex((row) => row[anchorSide] === anchorLine) ?? anchorLine ?? 0;
+
+  const wrapped = useMemo(() => new WrappedRows(measured), [measured]);
+  const rowTop = (row: number) =>
+    row * lineHeight + (wrap ? wrapped.extraBefore(row) : 0);
+  const height = rowTop(total);
+  const scrollHeight = Math.min(height, maxScrollHeight);
+  const scale =
+    height > maxScrollHeight
+      ? (height - extent.height) / (scrollHeight - extent.height)
+      : 1;
+  const logicalScroll = Math.max(
     0,
-    Math.min(Math.max(0, total - 1), offset ?? Math.max(0, anchorIndex - 4)),
+    Math.min(height - extent.height, scroll * scale),
   );
-  const end = Math.min(total, start + windowLines);
+  function rowAt(position: number) {
+    let first = 0;
+    let end = total + 1;
+    while (end - first > 1) {
+      const middle = first + Math.floor((end - first) / 2);
+      if (rowTop(middle) <= position) first = middle;
+      else end = middle;
+    }
+    return first;
+  }
+  const start = Math.max(0, rowAt(logicalScroll) - overscan);
+  const end = Math.min(
+    total,
+    rowAt(logicalScroll + extent.height) + overscan + 1,
+  );
   const visible =
     rows?.slice(start, end) ??
     Array.from({ length: end - start }, (_, index) => {
@@ -143,7 +220,71 @@ export function CompareSource({
   const [newStart, newCount] = lineWindow("new");
   const oldTokens = useTokens("old", old.attachment, oldStart, oldCount, send);
   const newTokens = useTokens("new", next.attachment, newStart, newCount, send);
-  useEffect(() => setOffset(undefined), [selection, source, bodyOnly]);
+
+  useLayoutEffect(() => {
+    const box = code.current;
+    if (!box) return;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry?.contentRect.height) return;
+      const { width, height } = entry.contentRect;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() =>
+        setExtent((current) =>
+          current.width === width && current.height === height
+            ? current
+            : { width, height },
+        ),
+      );
+    });
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [total > 0]);
+
+  useLayoutEffect(() => {
+    const box = code.current;
+    if (!box) return;
+    preserveScroll.current = undefined;
+    setMeasured(new Map());
+    box.scrollTop = (Math.max(0, anchorIndex - 4) * lineHeight) / scale;
+    setScroll(box.scrollTop);
+  }, [selection, rows, total, anchorIndex, wrap, extent.width]);
+
+  useLayoutEffect(() => {
+    const box = code.current;
+    const position = preserveScroll.current;
+    if (!box || !position) return;
+    preserveScroll.current = undefined;
+    box.scrollTop = (rowTop(position.row) + position.inset) / scale;
+    setScroll(box.scrollTop);
+  }, [wrapped]);
+
+  useLayoutEffect(() => {
+    if (!wrap || !windowRows.current) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = new Map(measured);
+      let changed = false;
+      for (const entry of entries) {
+        const row = Number(entry.target.getAttribute("data-row"));
+        const height = entry.borderBoxSize[0]?.blockSize ?? lineHeight;
+        if (height >= lineHeight && height !== (next.get(row) ?? lineHeight)) {
+          changed = true;
+          next.set(row, height);
+        }
+      }
+      if (!changed) return;
+      const position = (code.current?.scrollTop ?? 0) * scale;
+      const row = rowAt(position);
+      preserveScroll.current = { row, inset: position - rowTop(row) };
+      setMeasured(next);
+    });
+    for (const row of windowRows.current.children)
+      observer.observe(row, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [wrap, start, end, extent.width, measured]);
 
   function scrollSide(side: Side, offset: number) {
     code.current
@@ -171,12 +312,21 @@ export function CompareSource({
           );
         scrollSide(side, rails.current[side]?.scrollLeft ?? 0);
       }
-      setOverflow(next);
+      setOverflow((prior) =>
+        prior.old === next.old && prior.new === next.new ? prior : next,
+      );
     };
     update();
-    const resize = new ResizeObserver(update);
+    let frame = 0;
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    });
     resize.observe(region);
-    return () => resize.disconnect();
+    return () => {
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [source, start, end, wrap, oldTokens, newTokens]);
 
   async function copy(side: Side, value: string) {
@@ -241,10 +391,11 @@ export function CompareSource({
           return (
             <div key={side} class="compare-source-head">
               <h3>{labels[side]}</h3>
-              <label class="compare-source-picker">
+              <label class="compare-source-picker file-button">
                 {labels.sourceFolder}
                 <input
                   type="file"
+                  aria-label={labels.sourceFolder}
                   ref={directoryPicker}
                   multiple
                   onChange={(event) => {
@@ -259,6 +410,7 @@ export function CompareSource({
                 />
               </label>
               {focus && <code title={focus.path}>{focus.path}</code>}
+              {focus?.kind === "context" && <small>{labels.missingSide}</small>}
               {focus?.kind === "reference" && (
                 <small>
                   {labels.referenceLine} · {focus.range[0] + 1}
@@ -311,13 +463,29 @@ export function CompareSource({
             class={wrap ? "compare-code wrap" : "compare-code"}
             tabIndex={0}
             aria-label={labels.reviewSource}
+            onScroll={(event) => setScroll(event.currentTarget.scrollTop)}
           >
-            {visible.map((row, index) => (
-              <div class="compare-code-row" key={start + index}>
-                {line("old", row.old, row.kind)}
-                {line("new", row.new, row.kind)}
+            <div
+              class="compare-code-scroll"
+              style={{ height: `${scrollHeight}px` }}
+            >
+              <div
+                class="compare-code-window"
+                ref={windowRows}
+                style={{ top: `${scroll + rowTop(start) - logicalScroll}px` }}
+              >
+                {visible.map((row, index) => (
+                  <div
+                    class="compare-code-row"
+                    data-row={start + index}
+                    key={start + index}
+                  >
+                    {line("old", row.old, row.kind)}
+                    {line("new", row.new, row.kind)}
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
           </div>
           {!wrap && (overflow.old > 0 || overflow.new > 0) && (
             <div class="compare-code-scrollbars">
@@ -346,40 +514,45 @@ export function CompareSource({
               ))}
             </div>
           )}
-          <footer>
-            <button
-              type="button"
-              disabled={start === 0}
-              onClick={() => setOffset(Math.max(0, start - windowLines))}
-            >
-              {labels.previousLines}
-            </button>
-            <span>
-              {number.format(start + 1)}–{number.format(end)} /{" "}
-              {number.format(total)}
-            </span>
-            <button
-              type="button"
-              disabled={end === total}
-              onClick={() => setOffset(end)}
-            >
-              {labels.nextLines}
-            </button>
-          </footer>
         </>
       )}
     </section>
   );
 }
 
+class WrappedRows {
+  private readonly offsets: [row: number, extra: number][];
+
+  constructor(measured: ReadonlyMap<number, number>) {
+    let extra = 0;
+    this.offsets = [...measured]
+      .sort(([a], [b]) => a - b)
+      .map(([row, height]) => {
+        extra += height - lineHeight;
+        return [row, extra];
+      });
+  }
+
+  extraBefore(row: number): number {
+    let first = 0;
+    let end = this.offsets.length;
+    while (first < end) {
+      const middle = first + Math.floor((end - first) / 2);
+      if (this.offsets[middle]![0] < row) first = middle + 1;
+      else end = middle;
+    }
+    return this.offsets[first - 1]?.[1] ?? 0;
+  }
+}
+
 function useAttachedSource(
   side: Side,
-  focus: SourceFocus | undefined,
+  focus: FileFocus | undefined,
   folder: ReadonlyMap<string, File> | undefined,
   send: CompareSend,
 ): { attachment?: Attachment; problem?: Problem } {
   const [loaded, setLoaded] = useState<{
-    focus: SourceFocus;
+    focus: FileFocus;
     file: File;
     attachment?: Attachment;
     problem?: Problem;
@@ -388,22 +561,23 @@ function useAttachedSource(
   useEffect(() => {
     if (!focus || !file) return;
     let current = true;
-    const [line, column, endLine, endColumn] = focus.range;
+    let target: Location | undefined;
+    if (focus.kind !== "context") {
+      const [line, column, endLine, endColumn] = focus.range;
+      target = {
+        file: focus.path,
+        line,
+        column,
+        end: [endLine, endColumn],
+        kind: focus.kind,
+      };
+    }
     void send({
       kind: "compareSource",
       side,
       path: focus.path,
       file,
-      source: {
-        focus: {
-          file: focus.path,
-          line,
-          column,
-          end: [endLine, endColumn],
-          kind: focus.kind,
-        },
-        inspect: undefined,
-      },
+      source: { focus: target, inspect: undefined },
     }).then(
       (reply) => {
         if (current && reply.kind === "compareSourceResult")
@@ -472,7 +646,7 @@ function CodeLine({
   tokens?: Tokens[number];
   anchor?: VisualAnchor;
   change: AlignedRow["kind"];
-  kind?: SourceFocus["kind"];
+  kind?: FileFocus["kind"];
 }) {
   const endLine = anchor?.end?.[0] ?? anchor?.line;
   const selected =

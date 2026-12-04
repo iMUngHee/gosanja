@@ -140,7 +140,8 @@ pub struct ModuleReference {
     pub roles: Box<[RefRole]>,
     pub test: bool,
     pub counterpart_from: Option<Arc<str>>,
-    pub retained: bool,
+    /// Whether the same reference exists between the proven counterpart entities.
+    pub retained: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,11 +212,45 @@ fn profile_error(detail: &str) -> LoadError {
     )
 }
 
-fn reference_roles(row: &Relation) -> u16 {
-    row.roles
+fn role_bits(roles: &[RefRole]) -> u16 {
+    roles
         .iter()
-        .flatten()
         .fold(0, |bits, role| bits | (1 << (*role as u8)))
+}
+
+impl SnapshotModel {
+    /// Checks a reference's raw endpoints, roles and byte range against this snapshot.
+    #[must_use]
+    pub fn has_reference_site(
+        &self,
+        from: &str,
+        to: &str,
+        roles: &[RefRole],
+        path: &str,
+        range: Range,
+    ) -> bool {
+        let Some(origin) = self.entity_index(from) else {
+            return false;
+        };
+        let Some(target) = self
+            .entity_index(to)
+            .or_else(|| self.external_index(to).map(|id| self.entities.len() + id))
+        else {
+            return false;
+        };
+        let roles = role_bits(roles);
+        self.entities[origin].outgoing.iter().any(|&index| {
+            let row = &self.relations[index];
+            row.rel == Rel::Ref
+                && row.to as usize == target
+                && role_bits(row.roles.as_deref().unwrap_or_default()) == roles
+                && row
+                    .sites
+                    .iter()
+                    .flatten()
+                    .any(|site| site.file() == path && site.range() == range)
+        })
+    }
 }
 
 struct ReferencePeers<'a> {
@@ -230,7 +265,13 @@ impl<'a> ReferencePeers<'a> {
             .relations
             .iter()
             .filter(|row| row.rel == Rel::Ref)
-            .map(|row| (row.from as usize, row.to as usize, reference_roles(row)))
+            .map(|row| {
+                (
+                    row.from as usize,
+                    row.to as usize,
+                    role_bits(row.roles.as_deref().unwrap_or_default()),
+                )
+            })
             .collect();
         Self {
             snapshot,
@@ -239,14 +280,17 @@ impl<'a> ReferencePeers<'a> {
         }
     }
 
-    fn of(&self, relation: &Relation) -> (Option<&'a str>, bool) {
+    fn of(&self, relation: &Relation) -> (Option<&'a str>, Option<bool>) {
         let Some(origin) = self.partners[relation.from as usize] else {
-            return (None, false);
+            return (None, None);
         };
         let EntityRow { key: symbol, .. } = &self.snapshot.tables.entities[origin];
-        let retained = self.partners[relation.to as usize].is_some_and(|target| {
-            self.references
-                .contains(&(origin, target, reference_roles(relation)))
+        let retained = self.partners[relation.to as usize].map(|target| {
+            self.references.contains(&(
+                origin,
+                target,
+                role_bits(relation.roles.as_deref().unwrap_or_default()),
+            ))
         });
         (Some(symbol.as_str()), retained)
     }

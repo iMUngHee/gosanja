@@ -144,6 +144,9 @@ pub struct CandidateEvidence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CandidatePeer<'a> {
     pub old_entity_key: &'a str,
+    pub new_entity_key: &'a str,
+    pub old_name: &'a str,
+    pub new_name: &'a str,
     pub rank: u32,
     pub score: u32,
 }
@@ -367,7 +370,11 @@ pub(super) fn entities(
     }
     graph.sort_treemap();
     result.sort_unstable_by(|a, b| {
-        (key(a.old.as_ref()), key(a.new.as_ref())).cmp(&(key(b.old.as_ref()), key(b.new.as_ref())))
+        (a.test_only, key(a.old.as_ref()), key(a.new.as_ref())).cmp(&(
+            b.test_only,
+            key(b.old.as_ref()),
+            key(b.new.as_ref()),
+        ))
     });
     result
 }
@@ -437,6 +444,8 @@ pub(super) fn candidates(
             })
         })
         .collect();
-    result.sort_unstable_by(|a, b| a.row.old.cmp(&b.row.old).then(a.row.rank.cmp(&b.row.rank)));
+    result.sort_unstable_by(|a, b| {
+        (a.test_only, &a.row.old, a.row.rank).cmp(&(b.test_only, &b.row.old, b.row.rank))
+    });
     result
 }

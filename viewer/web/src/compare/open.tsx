@@ -129,10 +129,11 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
       {roles.map((role) => (
         <fieldset key={role} disabled={pending}>
           <legend>{titles[role]}</legend>
-          <label>
+          <label class="file-button">
             {labels.chooseFolder}
             <input
               type="file"
+              aria-label={labels.chooseFolder}
               ref={directoryPicker}
               multiple
               onChange={(event) => {
@@ -145,6 +146,9 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
               }}
             />
           </label>
+          {folders[role] && (
+            <small role="status">{labels.folderSelected}</small>
+          )}
           <label>
             {labels.orUrl}
             <input
@@ -158,15 +162,17 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
           </label>
         </fieldset>
       ))}
-      <label>
+      <label class="file-button">
         {labels.profile}
         <input
           type="file"
+          aria-label={labels.profile}
           accept=".json,application/json"
           disabled={pending}
           onChange={(event) => setProfile(event.currentTarget.files?.[0])}
         />
       </label>
+      {profile && <small role="status">{profile.name}</small>}
       <details>
         <summary>{labels.expectedRevisions}</summary>
         {(["old", "new"] as const).map((side) => (

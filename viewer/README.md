@@ -103,19 +103,25 @@ and test paths. With the default profile, file directories supply the modules an
 the viewer leaves language-specific visibility unclassified.
 
 Attach the Old and New source directories independently. A file becomes visible
-after its size and SHA-256 match the selected snapshot. The paired panes retain
-the original file line numbers and align changed lines when the alignment fits
-within the viewer's limits. Use **Body** to focus on recorded body ranges or
-**Copy original file** for the verified text.
+after its size and SHA-256 match the selected snapshot. The paired panes scroll
+through the verified source with syntax highlighting and original line numbers.
+They align changed lines when the alignment fits within the viewer's limits.
+When only one side records a definition, the other side can still show the
+verified file at the same path. Use **Body** to focus on recorded body ranges
+or **Copy original file** for the verified text.
 
-**Attach commit evidence** accepts the [version 1.0 attachment](docs/commit-evidence.md).
-The worker checks the ordered hashes of all 21 bundle files and resolves each
-anchor against its snapshot. Enter both full commit IDs to check them independently of the attachment.
-Otherwise, the viewer labels the displayed Git revisions as attachment-reported.
-Definition evidence with a verified definition span can report line counts.
-Whole-file anchors and module directions report file history. Ambiguous and
-unavailable entries carry separate states. Path coverage describes limits on
-history, and **Paths outside the snapshot indexes** checks both sides of a rename.
+**Attach commit evidence** accepts [versions 1.0 and 1.1](docs/commit-evidence.md).
+The worker checks the ordered hashes of all 21 bundle files and resolves the
+attachment's definition anchors and reference sites against the corresponding
+snapshots. Enter both full commit IDs to check the attachment against those IDs.
+The viewer marks Git revisions read solely from the attachment as
+attachment-reported. Definition evidence can report line counts. Whole-file
+anchors report file history. A direction reports commits tied to the exact
+counted reference sites from a 1.1 attachment. When no commit matches those
+sites, it can show how many commits touched the files and how many file paths
+the counted sites cover. An unconfirmed counterpart is labeled separately from
+a retained, new, or removed reference. **Paths outside the snapshot indexes**
+checks both sides of a rename.
 
 ## Build and host the web viewer
 

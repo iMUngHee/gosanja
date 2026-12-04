@@ -20,7 +20,7 @@ import {
 } from "./input.js";
 import type { Input, Problem } from "./input.js";
 import { Snapshot } from "./snapshot.js";
-import { Brand } from "./dashboard.js";
+import { Brand, sections } from "./dashboard.js";
 import { ProblemNotice } from "./notice.js";
 import { AtlasIcon } from "./icons.js";
 import { readAddress, themes, writeAddress, writeLanguage } from "./address.js";
@@ -110,6 +110,7 @@ function Viewer({
 
   const navigate = useCallback(
     (next: Navigation, replace = false) => {
+      if (comparing) return;
       const previous = navigation.current;
       const advance =
         previous &&
@@ -136,7 +137,7 @@ function Viewer({
         documentId,
       );
     },
-    [theme, documentId],
+    [theme, documentId, comparing],
   );
 
   useEffect(() => () => worker.current?.close(), []);
@@ -161,7 +162,13 @@ function Viewer({
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    if (overview)
+    if (comparing) {
+      const url = new URL(location.href);
+      if (theme === themes[0]) url.searchParams.delete("theme");
+      else url.searchParams.set("theme", theme);
+      if (url.href !== location.href)
+        globalThis.history.replaceState(globalThis.history.state, "", url);
+    } else if (overview)
       writeAddress(
         theme,
         base.current,
@@ -170,7 +177,7 @@ function Viewer({
         inputIndex.current,
         documentId,
       );
-  }, [theme, overview]);
+  }, [theme, overview, comparing]);
 
   useEffect(() => {
     function restoreAddress(event: PopStateEvent) {
@@ -188,6 +195,8 @@ function Viewer({
         writeLanguage(restoredLanguage);
       }
       setLanguage(restoredLanguage);
+      if (new URLSearchParams(location.search).get("mode") === "compare")
+        return;
       setUrl(saved.snapshot ?? "");
       navigation.current = saved.navigation;
       if (
@@ -324,12 +333,34 @@ function Viewer({
     return () => window.removeEventListener("popstate", restore);
   }, []);
 
-  function selectMode(value: boolean) {
+  function selectMode(value: boolean, section?: Navigation["section"]) {
     const url = new URL(location.href);
     if (value) url.searchParams.set("mode", "compare");
-    else url.searchParams.delete("mode");
+    else {
+      url.searchParams.delete("mode");
+      for (const name of [...url.searchParams.keys()]) {
+        if (name.startsWith("compare")) url.searchParams.delete(name);
+      }
+      if (section && overview) {
+        const next: Navigation = {
+          section,
+          directory: "",
+          route: { kind: "files", directory: "" },
+          offset: 0,
+          hideTests: navigation.current?.hideTests ?? false,
+        };
+        navigation.current = next;
+        setInitialNavigation(next);
+        setNavigationRevision((revision) => revision + 1);
+        url.searchParams.set("view", JSON.stringify(next));
+      }
+    }
     if (url.href !== location.href)
-      globalThis.history.pushState(globalThis.history.state, "", url);
+      globalThis.history.pushState(
+        { input: inputIndex.current, documentId },
+        "",
+        url,
+      );
     setComparing(value);
   }
 
@@ -590,19 +621,70 @@ function Viewer({
     <>
       {compareWorker && (
         <div hidden={!comparing}>
-          <header class="masthead">
-            <Brand />
-            {languagePicker}
-            {themePicker}
-            <button type="button" onClick={() => selectMode(false)}>
-              {messages.openSnapshot}
-            </button>
-          </header>
-          <CompareEntry
-            send={compareWorker.compare}
-            progress={compareProgress}
-            theme={theme}
-          />
+          <div class="application compare-application">
+            <header class="masthead app-bar">
+              <Brand />
+              <div class="app-actions">
+                {themePicker}
+                {languagePicker}
+                {!overview && (
+                  <button type="button" onClick={() => selectMode(false)}>
+                    {messages.openSnapshot}
+                  </button>
+                )}
+              </div>
+            </header>
+            <aside class="app-rail" aria-label={messages.viewerNavigation}>
+              <nav aria-label={messages.viewerSections}>
+                {sections.map((entry) => {
+                  const reason =
+                    entry === "Cycles" || entry === "Rules"
+                      ? messages.unavailableMenu[entry]
+                      : undefined;
+                  return (
+                    <div class="nav-item" key={entry}>
+                      <button
+                        type="button"
+                        class="nav-link"
+                        aria-current={entry === "Compare" ? "page" : undefined}
+                        aria-disabled={reason ? true : undefined}
+                        aria-describedby={
+                          reason ? "compare-nav-reason-" + entry : undefined
+                        }
+                        onClick={() => {
+                          if (
+                            entry === "Overview" ||
+                            entry === "Structure" ||
+                            entry === "Confidence"
+                          )
+                            selectMode(false, entry);
+                        }}
+                      >
+                        <AtlasIcon name={entry} />
+                        {messages.menu[entry]}
+                      </button>
+                      {reason && (
+                        <span
+                          class="nav-reason"
+                          id={"compare-nav-reason-" + entry}
+                        >
+                          {reason}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </nav>
+            </aside>
+            <div class="app-workspace compare-app-workspace">
+              <CompareEntry
+                send={compareWorker.compare}
+                progress={compareProgress}
+                theme={theme}
+                visible={comparing}
+              />
+            </div>
+          </div>
         </div>
       )}
       <div

@@ -5,10 +5,12 @@ import {
   definitionEvidence,
   intervalFileEvidence,
   readCommitEvidence,
+  referenceEvidence,
   sameAnchor,
   unindexedHistory,
   type BundleDigests,
   type DefinitionAnchor,
+  type ReferenceSite,
 } from "../src/compare/commit-evidence.ts";
 import { readComparison } from "../src/compare/input.ts";
 
@@ -119,7 +121,7 @@ test("joins an exact group anchor and retains independent, side-scoped file hist
     definitionEvidence(stored, "new", "group", [
       { ...anchor, name: [1, 4, 1, 10] },
     ]),
-    { kind: "none" },
+    { kind: "noRecord" },
   );
   assert.equal(stored.revisionSource, "attachment");
   assert.deepEqual(
@@ -193,6 +195,105 @@ test("refuses a swapped bundle, incorrect anchor or revision, and duplicate entr
   assert.throws(() => readCommitEvidence(asBytes(repeated), digests, verify), {
     code: "invalidAttachment",
   });
+});
+
+test("reference evidence uses all fields of the recorded site key", () => {
+  const site: ReferenceSite = {
+    side: "new",
+    from: "group~2",
+    to: "external@3.2",
+    roles: ["import", "read"],
+    path: anchor.path,
+    range: [1, 3, 1, 10],
+  };
+  const value = {
+    ...input(),
+    version: "1.1",
+    reference_sites: {
+      coverage: "complete",
+      counts: {
+        recorded: 3,
+        unchanged: 1,
+        attributed: 1,
+        ambiguous: 1,
+        unavailable: 0,
+        omitted: 0,
+      },
+      reasons: { unverified_movement: 1 },
+      git_calls: 4,
+      items: [
+        {
+          ...site,
+          status: "attributed",
+          reason: null,
+          commits: input().entries[0]!.commits,
+        },
+        {
+          ...site,
+          range: [1, 15, 1, 22],
+          status: "ambiguous",
+          reason: "unverified_movement",
+          commits: [],
+        },
+      ],
+    },
+  };
+  const stored = readCommitEvidence(
+    asBytes(value),
+    digests,
+    verify,
+    undefined,
+    () => true,
+  );
+  assert.deepEqual(referenceEvidence(stored, site), {
+    kind: "referenceLine",
+    commits: [{ oid: newOid, subject: authored, sites: 1 }],
+  });
+  assert.deepEqual(
+    referenceEvidence(stored, { ...site, range: [1, 15, 1, 22] }),
+    {
+      kind: "ambiguous",
+      reason: "unverified_movement",
+    },
+  );
+  for (const changed of [
+    { side: "old" as const },
+    { from: "group" },
+    { to: "external" },
+    { roles: ["read", "import"] },
+    { path: "src/other.rs" },
+    { range: [1, 3, 1, 9] as ReferenceSite["range"] },
+  ])
+    assert.deepEqual(referenceEvidence(stored, { ...site, ...changed }), {
+      kind: "noRecord",
+    });
+  assert.throws(
+    () =>
+      readCommitEvidence(
+        asBytes(value),
+        digests,
+        verify,
+        undefined,
+        () => false,
+      ),
+    {
+      code: "attachmentAnchorMismatch",
+    },
+  );
+  value.reference_sites.counts.unchanged = 0;
+  assert.throws(
+    () =>
+      readCommitEvidence(
+        asBytes(value),
+        digests,
+        verify,
+        undefined,
+        () => true,
+      ),
+    {
+      code: "invalidAttachment",
+    },
+  );
 });
 
 test("hashes three local bundles in canonical order without reinterpreting their bytes", async () => {

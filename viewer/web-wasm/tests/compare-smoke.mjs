@@ -25,6 +25,58 @@ try {
   assert.deepEqual(view.overview.selected, { added: 12, removed: 7, changed: 4, rekeyed: 2 });
   assert.throws(() => compare.query({ route: { kind: "sites", side: "old", from: 2 ** 32 - 1, to: 0 } }), { kind: "request" });
   assert.equal(compare.has_file("old", "src/lib.rs"), true);
+
+  const rows = async (file) => (await readFile(
+    join(fixture, "old", "expected", file), "utf8",
+  )).trimEnd().split("\n").map((row) => JSON.parse(row));
+  const entities = await rows("entities.jsonl");
+  const files = await rows("files.jsonl");
+  const makeAnchor = (entity) => {
+    const { file: path, name, body } = entity.def;
+    const file = files.find((entry) => entry.path === path);
+    return { definition_key: entity.key, path, name, body,
+      file_bytes: file.bytes, file_sha256: file.sha256 };
+  };
+  const definition = entities.find((row) => row.name === "callee");
+  const anchor = makeAnchor(definition);
+  assert.equal(compare.verify_evidence_anchor("old", definition.key, anchor, "definition"), true);
+  assert.equal(compare.verify_evidence_anchor("old", definition.key), true);
+  assert.equal(compare.verify_evidence_anchor("old", "absent", anchor, "definition"), false);
+  assert.equal(compare.verify_evidence_anchor("old", "absent"), false);
+  assert.equal(compare.verify_evidence_anchor("new", definition.key, anchor, "definition"), false);
+  assert.equal(compare.verify_evidence_anchor("old", definition.key, anchor, "whole_file"), false);
+  for (const changed of [
+    { definition_key: "absent" },
+    { name: [0, 0, 0, 1] },
+    { body: undefined },
+    { file_bytes: anchor.file_bytes + 1 },
+    { file_sha256: "0".repeat(64) },
+    { path: "src/main.rs" },
+  ]) {
+    assert.equal(compare.verify_evidence_anchor("old", definition.key, { ...anchor, ...changed }, "definition"), false);
+  }
+  const member = entities.find((row) => row.member_of && row.def.file === "src/bin/tool.rs");
+  const whole = makeAnchor(member);
+  assert.equal(compare.verify_evidence_anchor("old", member.member_of, whole, "whole_file"), true);
+  assert.equal(compare.verify_evidence_anchor("old", definition.key, whole, "whole_file"), false);
+  assert.equal(compare.verify_evidence_anchor("old", member.member_of, whole, "definition"), false);
+
+  const exterior = new Set((await rows("externals.jsonl")).map((row) => row.key));
+  const relation = (await rows("relations.jsonl")).find(
+    (row) => row.rel === "ref" && exterior.has(row.to) && row.sites.length > 1,
+  );
+  const [path, ...range] = relation.sites[1];
+  const site = { side: "old", from: relation.from, to: relation.to, roles: relation.roles, path, range };
+  assert.equal(compare.verify_reference_site(site), true);
+  for (const changed of [
+    { side: "new" },
+    { from: definition.key },
+    { to: definition.key },
+    { roles: ["test"] },
+    { path: "src/main.rs" },
+    { range: [0, 0, 0, 1] },
+  ]) assert.equal(compare.verify_reference_site({ ...site, ...changed }), false);
+
   const source = await readFile(join(fixture, "old", "src", "lib.rs"));
   assert.ok(compare.verify_source("old", "src/lib.rs", source, {}).recorded_lines > 0);
   source[0] ^= 1;
@@ -35,4 +87,4 @@ try {
 } finally {
   compare.free();
 }
-console.log("viewer: comparison bindings admit all three bundles and verify a side's source");
+console.log("viewer: comparison bindings verify source, anchor scope, and exact reference sites");

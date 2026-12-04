@@ -12,6 +12,13 @@ export type ComparisonProgress = {
   bytes: number;
 };
 
+export async function comparisonHash(bytes: Uint8Array<ArrayBuffer>) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 // The model consumes each table before its input buffer can be released. Hash
 // those same bytes, including empty tables, rather than their parsed contents.
 export async function readComparison(
@@ -39,16 +46,7 @@ export async function readComparison(
           buffer instanceof ArrayBuffer
             ? new Uint8Array(buffer, byteOffset, byteLength)
             : new Uint8Array(table);
-        hashes.push(
-          crypto.subtle
-            .digest("SHA-256", bytes)
-            .then((digest) => [
-              file,
-              Array.from(new Uint8Array(digest), (byte) =>
-                byte.toString(16).padStart(2, "0"),
-              ).join(""),
-            ]),
-        );
+        hashes.push(comparisonHash(bytes).then((digest) => [file, digest]));
       },
       (file, index, _count, bytes) =>
         progress({

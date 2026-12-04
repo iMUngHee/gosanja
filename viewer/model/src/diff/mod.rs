@@ -210,6 +210,7 @@ pub struct DiffModel {
     candidates: Vec<CandidateEvidence>,
     graph: modules::Graph,
     coverage: [DiffCoverage; 2],
+    languages: [Vec<String>; 2],
 }
 
 impl DiffModel {
@@ -243,6 +244,17 @@ impl DiffModel {
             }
         });
         graph.filtered_packages = modules::filtered_packages(&sides, &manifest.not_compared);
+        let languages = snapshots.map(|snapshot| {
+            snapshot
+                .tables
+                .files
+                .iter()
+                .filter_map(|file| file.language.as_deref())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
         Ok(Self {
             manifest,
             tables,
@@ -250,12 +262,19 @@ impl DiffModel {
             candidates,
             graph,
             coverage,
+            languages,
         })
     }
 
     #[must_use]
     pub const fn manifest(&self) -> &Manifest {
         &self.manifest
+    }
+
+    /// The file languages recorded in the Old and New snapshot bundles.
+    #[must_use]
+    pub fn languages(&self) -> &[Vec<String>; 2] {
+        &self.languages
     }
 
     #[must_use]
@@ -430,7 +449,7 @@ impl DiffModel {
         }
     }
 
-    /// Lists competing old definitions recorded for the same new key as a candidate.
+    /// Lists other candidates sharing either endpoint, starting with the same old definition.
     /// The handle is the zero-based original candidate table row index.
     ///
     /// # Errors
@@ -446,15 +465,29 @@ impl DiffModel {
             .candidates
             .get(candidate)
             .ok_or(DiffQueryError::UnknownCandidate)?;
-        let rows = self
+        let mut rows: Vec<_> = self
             .candidates
             .iter()
-            .filter(move |row| row.row.new == sought.new && row.row.old != sought.old);
+            .filter(|row| {
+                row.id != candidate && (row.row.new == sought.new || row.row.old == sought.old)
+            })
+            .collect();
+        rows.sort_unstable_by_key(|row| {
+            (
+                row.row.old != sought.old,
+                row.row.rank,
+                row.row.old.as_str(),
+                row.row.new.as_str(),
+            )
+        });
         page(
-            rows.map(|row| {
+            rows.into_iter().map(|row| {
                 (
                     CandidatePeer {
                         old_entity_key: &row.row.old,
+                        new_entity_key: &row.row.new,
+                        old_name: &row.old.name,
+                        new_name: &row.new.name,
                         rank: row.row.rank,
                         score: row.row.score,
                     },

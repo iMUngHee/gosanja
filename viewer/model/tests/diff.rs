@@ -467,8 +467,8 @@ fn module_reference_pages_use_the_same_first_sites_as_the_counts() {
     );
     assert_eq!(site.range, Range([2, 0, 2, 1]));
     assert_eq!(site.counterpart_from.as_deref(), Some("root"));
-    assert!(!site.retained);
-    assert!(sites.items.iter().any(|site| site.retained));
+    assert_eq!(site.retained, Some(false));
+    assert!(sites.items.iter().any(|site| site.retained == Some(true)));
     assert_eq!(
         model
             .edge_paths(module("app/main"), module("schema/api"), TestView::Include)
@@ -486,6 +486,64 @@ fn module_reference_pages_use_the_same_first_sites_as_the_counts() {
             )
             .is_err()
     );
+    let (from, to) = (module("tests/check"), module("app/main"));
+    let production = model
+        .edge_sites(CompareSide::New, from, to, TestView::HideTests, all)
+        .unwrap();
+    assert_eq!(
+        production.items,
+        [] as [&gosanja_viewer_model::diff::ModuleReference; 0]
+    );
+    assert_eq!(production.visibility.test_only, 1);
+    let included = model
+        .edge_sites(CompareSide::New, from, to, TestView::Include, all)
+        .unwrap();
+    assert_eq!(included.items.len(), 1);
+    assert!(included.items[0].test);
+    assert_eq!(included.items[0].path.as_ref(), "tests/check");
+    assert_eq!(
+        model.edge_paths(from, to, TestView::Include).unwrap(),
+        [vec![], vec!["tests/check"]],
+    );
+    assert_eq!(
+        model.edge_paths(from, to, TestView::HideTests).unwrap(),
+        [Vec::<&str>::new(), vec![]],
+    );
+}
+
+#[test]
+fn references_to_an_unpaired_endpoint_have_no_retention_verdict() {
+    let (old, mut new, mut packet) = example();
+    new.tables[4].extend([
+        json!({"from":"root","to":"alt","rel":"ref","roles":[],"sites":[["app/main",3,0,3,1]],"src":"test"}),
+        json!({"from":"alt","to":"root","rel":"ref","roles":[],"sites":[["core/middle",13,0,13,1]],"src":"test"}),
+    ]);
+    let count = new.tables[4].len();
+    new.manifest["counts"]["relations"] = json!(count);
+    packet.manifest["new"]["counts"]["relations"] = json!(count);
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let view = TestView::Include;
+    let page = PageRequest::default();
+    let modules = model.modules(view, page).unwrap().items;
+    let module = |path| modules.iter().find(|row| row.path == path).unwrap().id;
+    let (app, core) = (module("app/main"), module("core/middle"));
+    for (from, to, key, counterpart) in
+        [(app, core, "root", Some("root")), (core, app, "alt", None)]
+    {
+        let sites = model
+            .edge_sites(CompareSide::New, from, to, view, page)
+            .unwrap();
+        let site = sites
+            .items
+            .iter()
+            .find(|site| {
+                site.from.as_ref() == key
+                    && (site.from.as_ref() == "alt" || site.to.as_ref() == "alt")
+            })
+            .unwrap();
+        assert_eq!(site.retained, None);
+        assert_eq!(site.counterpart_from.as_deref(), counterpart);
+    }
 }
 
 #[test]
@@ -517,7 +575,7 @@ fn counted_reference_identity_uses_the_recorded_role_set() {
         .iter()
         .find(|site| site.roles.len() == 2)
         .unwrap();
-    assert!(repeated_role.retained);
+    assert_eq!(repeated_role.retained, Some(true));
 }
 
 #[test]
@@ -1116,6 +1174,41 @@ fn candidate_competition_and_an_absent_runner_are_distinct() {
         (3, 3)
     );
     assert_eq!(both.items, []);
+}
+
+#[test]
+fn candidate_alternatives_start_with_the_same_old_definition() {
+    let (old, new, packet) = example();
+    let model = load(&packet, [&snapshot(&old), &snapshot(&new)], &options());
+    let leading = model
+        .impact(
+            ImpactKind::RenameCandidates,
+            DiffFilter::default(),
+            PageRequest::default(),
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|row| match row {
+            ImpactRow::Candidate(candidate)
+                if candidate.row.old == "vanish" && candidate.row.rank == 1 =>
+            {
+                Some(candidate.id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let peers = model
+        .candidate_competitors(leading, PageRequest::default())
+        .unwrap();
+    assert_eq!(
+        (
+            peers.items[0].old_entity_key,
+            peers.items[0].new_name,
+            peers.items[0].rank
+        ),
+        ("vanish", "alt", 2),
+    );
 }
 
 #[test]

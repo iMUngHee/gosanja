@@ -3,6 +3,7 @@ import type {
   CompareAnchor,
   CompareLocation,
   CompareProfile,
+  CompareReference,
   CompareRequest,
   CompareView,
   SourceEvidence,
@@ -16,15 +17,16 @@ import {
   evidenceByteLimit,
   intervalFileEvidence,
   readCommitEvidence,
+  referenceEvidence,
   unindexedHistory,
   type BundleDigests,
   type CommitEvidence,
   type Evidence,
-  type IntervalCommit,
   type RevisionIds,
   type Side,
 } from "./commit-evidence.ts";
 import {
+  comparisonHash,
   readComparison,
   type ComparisonInput,
   type ComparisonProgress,
@@ -53,9 +55,10 @@ export type CompareCommand =
   | {
       kind: "compareEvidence";
       definitions: EvidenceTarget[];
-      paths: SourcePath[];
       directions?: Direction[];
+      sites?: CompareReference[];
     }
+  | (SourcePath & { kind: "compareHasFile" })
   | { kind: "compareLocations"; old?: string; new?: string }
   | (SourcePath & { kind: "compareSource"; file: File; source: SourceRequest })
   | {
@@ -72,15 +75,17 @@ type EvidenceSummary = Pick<
   "revisions" | "revisionSource" | "history"
 > & {
   coverage: CommitEvidence["interval"]["coverage"];
+  referenceCoverage?: NonNullable<CommitEvidence["referenceSites"]>["coverage"];
   reasons: CommitEvidence["interval"]["reasons"];
   entries: [number, number];
   intervalCommits: number;
   outsidePaths: number;
+  outsideLanguages: string[];
 };
 
 export type CompareReply =
   | (ComparisonProgress & { kind: "compareProgress" })
-  | { kind: "compareLoaded"; view: CompareView; bytes: number }
+  | { kind: "compareLoaded"; view: CompareView; bytes: number; bundle: string }
   | { kind: "compareResult"; view: CompareView }
   | { kind: "compareEvidenceAttached"; summary: EvidenceSummary }
   | { kind: "compareEvidenceDetached" }
@@ -93,14 +98,15 @@ export type CompareReply =
   | {
       kind: "compareEvidenceResult";
       definitions: Evidence[];
-      files: readonly IntervalCommit[];
       directions: Evidence[];
+      sites: Evidence[];
     }
   | {
       kind: "compareLocationsResult";
       old: CompareLocation[];
       new: CompareLocation[];
     }
+  | { kind: "compareHasFileResult"; recorded: boolean }
   | { kind: "compareSourceResult"; attachment: SourceAttachment }
   | { kind: "compareSyntaxResult"; tokens: Tokens }
   | { kind: "compareSourceDetached"; side: Side }
@@ -112,7 +118,85 @@ type ActiveComparison = {
   revisions?: RevisionIds;
   evidence?: CommitEvidence;
   outside?: ReturnType<typeof unindexedHistory>;
+  directions: Map<string, Evidence>;
 };
+
+function directionEvidence(
+  { evidence, session, directions }: ActiveComparison,
+  { from, to, hideTests }: Direction,
+): Evidence {
+  if (!evidence) return { kind: "noAttachment" };
+  const key = JSON.stringify([from, to, hideTests]);
+  const cached = directions.get(key);
+  if (cached) return cached;
+  const filter = { hide_tests: hideTests };
+  const commits = new Map<
+    string,
+    { oid: string; subject: string; sites: number }
+  >();
+  if (evidence.referenceSites?.records.size) {
+    for (const side of ["old", "new"] as const) {
+      let offset: number | undefined = 0;
+      do {
+        const view: CompareView = session.query({
+          route: { kind: "sites", side, from, to },
+          filter,
+          offset,
+          limit: 200,
+        });
+        if (view.kind !== "sites") throw new Error("Unexpected reference page");
+        for (const site of view.page.items) {
+          const proof = referenceEvidence(evidence, site);
+          if (proof.kind !== "referenceLine") continue;
+          for (const commit of proof.commits) {
+            const total = commits.get(commit.oid);
+            if (total) total.sites += commit.sites;
+            else commits.set(commit.oid, { ...commit });
+          }
+        }
+        offset = view.page.next_offset;
+      } while (offset !== undefined);
+    }
+  }
+
+  let result: Evidence;
+  if (commits.size) {
+    result = {
+      kind: "referenceLine",
+      commits: [...commits.values()].sort(
+        (a, b) => b.sites - a.sites || a.oid.localeCompare(b.oid),
+      ),
+    };
+  } else {
+    const view = session.query({
+      route: { kind: "directionPaths", from, to },
+      filter,
+      limit: undefined,
+    });
+    if (view.kind !== "directionPaths")
+      throw new Error("Unexpected direction paths");
+    const [old, next] = view.paths;
+    const touched = intervalFileEvidence(evidence, [
+      ...old.map((path) => ({ side: "old", path }) as const),
+      ...next.map((path) => ({ side: "new", path }) as const),
+    ]);
+    const partial =
+      evidence.interval.coverage !== "complete" ||
+      touched.some((commit) => commit.path_coverage !== "complete");
+    result = touched.length
+      ? {
+          kind: "fileContext",
+          commitsCount: touched.length,
+          pathsCount: new Set([...old, ...next]).size,
+          partial,
+        }
+      : { kind: "noRecord" };
+  }
+  // Limit cached directions for comparisons with many modules.
+  if (directions.size >= 512) directions.clear();
+  directions.set(key, result);
+  return result;
+}
 
 export class CompareWorker {
   private active?: ActiveComparison;
@@ -142,11 +226,21 @@ export class CompareWorker {
             route: { kind: "overview" },
             limit: undefined,
           });
+          const bundle = await comparisonHash(
+            new TextEncoder().encode(
+              JSON.stringify([digests, command.profile]),
+            ),
+          );
           this.active?.session.free();
           this.detachSource("old");
           this.detachSource("new");
-          this.active = { session, digests, revisions: command.revisions };
-          send({ kind: "compareLoaded", view, bytes });
+          this.active = {
+            session,
+            digests,
+            revisions: command.revisions,
+            directions: new Map(),
+          };
+          send({ kind: "compareLoaded", view, bytes, bundle });
         } catch (error) {
           session.free();
           throw error;
@@ -179,14 +273,28 @@ export class CompareWorker {
                 anchor
                   ? { ...anchor, body: anchor.body ?? undefined }
                   : undefined,
+                anchor?.anchor_scope ?? undefined,
               ),
             active.revisions,
+            (site) =>
+              active.session.verify_reference_site({
+                ...site,
+                roles: [...site.roles],
+              }),
           );
           const outside = unindexedHistory(evidence, (side, path) =>
             active.session.has_file(side, path),
           );
           active.evidence = evidence;
           active.outside = outside;
+          active.directions.clear();
+          const outsideLanguages = new Set<string>();
+          for (const { path } of outside) {
+            const extension = path.split(".").at(-1);
+            if (extension === "go") outsideLanguages.add("go");
+            if (extension && ["ts", "tsx", "mts", "cts"].includes(extension))
+              outsideLanguages.add("typescript");
+          }
           send({
             kind: "compareEvidenceAttached",
             summary: {
@@ -194,10 +302,12 @@ export class CompareWorker {
               revisionSource: evidence.revisionSource,
               history: evidence.history,
               coverage: evidence.interval.coverage,
+              referenceCoverage: evidence.referenceSites?.coverage,
               reasons: evidence.interval.reasons,
               entries: [evidence.entries.old.size, evidence.entries.new.size],
               intervalCommits: evidence.interval.items.length,
               outsidePaths: outside.length,
+              outsideLanguages: [...outsideLanguages].sort(),
             },
           });
           break;
@@ -205,6 +315,7 @@ export class CompareWorker {
         case "compareDetachEvidence":
           active.evidence = undefined;
           active.outside = undefined;
+          active.directions.clear();
           send({ kind: "compareEvidenceDetached" });
           break;
         case "compareOutside": {
@@ -231,32 +342,18 @@ export class CompareWorker {
                 })),
               ),
             ),
-            files: intervalFileEvidence(active.evidence, command.paths),
-            directions: (command.directions ?? []).map(
-              ({ from, to, hideTests }) => {
-                if (!active.evidence) return { kind: "none" };
-                const view = active.session.query({
-                  route: { kind: "directionPaths", from, to },
-                  filter: { hide_tests: hideTests },
-                  limit: undefined,
-                });
-                if (view.kind !== "directionPaths") return { kind: "none" };
-                const [old, next] = view.paths;
-                const commits = intervalFileEvidence(active.evidence, [
-                  ...old.map((path) => ({ side: "old", path }) as const),
-                  ...next.map((path) => ({ side: "new", path }) as const),
-                ]);
-                return commits.length
-                  ? {
-                      kind: "file",
-                      commits: commits.map(({ oid, subject }) => ({
-                        oid,
-                        subject,
-                      })),
-                    }
-                  : { kind: "none" };
-              },
+            directions: (command.directions ?? []).map((direction) =>
+              directionEvidence(active, direction),
             ),
+            sites: (command.sites ?? []).map((site) =>
+              referenceEvidence(active.evidence, site),
+            ),
+          });
+          break;
+        case "compareHasFile":
+          send({
+            kind: "compareHasFileResult",
+            recorded: active.session.has_file(command.side, command.path),
           });
           break;
         case "compareLocations": {

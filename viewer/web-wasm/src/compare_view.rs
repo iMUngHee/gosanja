@@ -171,6 +171,7 @@ pub struct CompareSideReport {
 #[derive(Debug, Serialize, Tsify)]
 pub struct CompareOverview {
     sides: [CompareSideReport; 2],
+    languages: [Vec<String>; 2],
     raw: CompareCounts,
     selected: CompareCounts,
     entities: CompareVisibility,
@@ -224,6 +225,7 @@ fn overview(model: &DiffModel, tests: TestView) -> CompareOverview {
     );
     CompareOverview {
         sides,
+        languages: model.languages().clone(),
         raw: (&value.raw_counts.entities).into(),
         selected: (&value.entity_counts).into(),
         entities: value.entity_visibility.into(),
@@ -431,7 +433,7 @@ pub struct CompareReference {
     range: [u32; 4],
     test: bool,
     counterpart_from: Option<String>,
-    retained: bool,
+    retained: Option<bool>,
 }
 
 impl CompareReference {
@@ -491,6 +493,9 @@ pub struct CompareTile {
 #[derive(Debug, Serialize, Tsify)]
 pub struct ComparePeer {
     old: String,
+    new: String,
+    old_name: String,
+    new_name: String,
     rank: u32,
     score: u32,
 }
@@ -594,6 +599,9 @@ pub(crate) fn view(
             page: page(model.candidate_competitors(candidate, window)?, |peer| {
                 ComparePeer {
                     old: peer.old_entity_key.to_owned(),
+                    new: peer.new_entity_key.to_owned(),
+                    old_name: peer.old_name.to_owned(),
+                    new_name: peer.new_name.to_owned(),
                     rank: peer.rank,
                     score: peer.score,
                 }

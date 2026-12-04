@@ -46,6 +46,20 @@ type Entry =
       commits: [];
     };
 
+export type ReferenceSite = {
+  side: Side;
+  from: string;
+  to: string;
+  roles: readonly string[];
+  path: string;
+  range: ByteRange;
+};
+
+type ReferenceRecord =
+  | { kind: "referenceLine"; commits: readonly ReferenceCommit[] }
+  | { kind: "ambiguous" | "unavailable"; reason: EvidenceReason };
+type ReferenceCommit = GitCommit & { sites: number };
+
 type Coverage = "complete" | "truncated" | "unavailable";
 export type ChangedPath = {
   old_path: string | null;
@@ -70,13 +84,23 @@ export type CommitEvidence = {
   };
   entries: Record<Side, ReadonlyMap<string, Entry>>;
   files: Record<Side, ReadonlyMap<string, readonly IntervalCommit[]>>;
+  referenceSites?: {
+    coverage: Coverage;
+    records: ReadonlyMap<string, ReferenceRecord>;
+  };
 };
 
 export type Evidence =
   | { kind: "definitionLine"; commits: readonly LineCommit[] }
   | { kind: "file"; commits: readonly GitCommit[] }
-  | { kind: "ambiguous"; reason: EntryReason }
-  | { kind: "none"; reason?: EntryReason };
+  | ReferenceRecord
+  | {
+      kind: "fileContext";
+      commitsCount: number;
+      pathsCount: number;
+      partial: boolean;
+    }
+  | { kind: "noAttachment" | "noRecord" | "pending" | "failed" | "competitor" };
 
 const MiB = 1024 * 1024;
 export const evidenceByteLimit = 64 * MiB;
@@ -97,6 +121,24 @@ const entryReasons = [
   "line_mapping_ambiguous",
 ] as const;
 export type EntryReason = (typeof entryReasons)[number];
+const referenceReasons = [
+  ...entryReasons,
+  "unsupported_range",
+  "unverified_movement",
+  "path_coverage_incomplete",
+  "entry_limit",
+  "byte_limit",
+] as const;
+export type EvidenceReason = (typeof referenceReasons)[number];
+const referenceRoles = [
+  "forward-definition",
+  "generated",
+  "import",
+  "read",
+  "render",
+  "test",
+  "write",
+] as const;
 const coverageReasons = [
   "commit_limit",
   "path_limit",
@@ -219,6 +261,33 @@ function commitIdentity(
   return { oid, subject };
 }
 
+function lineCommit(item: unknown, oidPattern: RegExp): LineCommit {
+  const fields = object(item);
+  const added = natural(fields.added);
+  const removed = natural(fields.removed);
+  const methods = array(fields.methods, 2).map((method) =>
+    oneOf(method, ["line_history", "reverse_blame_deletion"]),
+  );
+  if (
+    (added === 0 && removed === 0) ||
+    methods.length === 0 ||
+    new Set(methods).size !== methods.length
+  )
+    return invalid();
+  return {
+    ...commitIdentity(fields, oidPattern),
+    added,
+    removed,
+    methods,
+    file_scope: oneOf(fields.file_scope, [
+      "whole_file",
+      "broad",
+      "narrow",
+      "unknown",
+    ]),
+  };
+}
+
 function definitionEntry(value: unknown, oidPattern: RegExp): Entry {
   const fields = object(value);
   const side = oneOf(fields.side, ["old", "new"]);
@@ -245,35 +314,12 @@ function definitionEntry(value: unknown, oidPattern: RegExp): Entry {
     return invalid();
 
   const ids = new Set<string>();
-  const found = commits.map((item): LineCommit => {
-    const values = object(item);
-    const git = commitIdentity(values, oidPattern);
-    const added = natural(values.added);
-    const removed = natural(values.removed);
-    const methods = array(values.methods, 2).map((method) =>
-      oneOf(method, ["line_history", "reverse_blame_deletion"]),
-    );
-    if (
-      ids.has(git.oid) ||
-      (added === 0 && removed === 0) ||
-      methods.length === 0 ||
-      new Set(methods).size !== methods.length ||
-      (side === "old" && added !== 0)
-    )
+  const found = commits.map((item) => {
+    const commit = lineCommit(item, oidPattern);
+    if (ids.has(commit.oid) || (side === "old" && commit.added !== 0))
       return invalid();
-    ids.add(git.oid);
-    return {
-      ...git,
-      added,
-      removed,
-      methods,
-      file_scope: oneOf(values.file_scope, [
-        "whole_file",
-        "broad",
-        "narrow",
-        "unknown",
-      ]),
-    };
+    ids.add(commit.oid);
+    return commit;
   });
   return {
     side,
@@ -283,6 +329,110 @@ function definitionEntry(value: unknown, oidPattern: RegExp): Entry {
     reason: null,
     commits: found,
   };
+}
+
+function siteKey({ side, from, to, roles, path, range }: ReferenceSite) {
+  return JSON.stringify([side, from, to, roles, path, range]);
+}
+
+export function referenceEvidence(
+  attachment: CommitEvidence | undefined,
+  site: ReferenceSite,
+): Evidence {
+  if (!attachment) return { kind: "noAttachment" };
+  return (
+    attachment.referenceSites?.records.get(siteKey(site)) ?? {
+      kind: "noRecord",
+    }
+  );
+}
+
+function decodeReferenceSites(
+  value: unknown,
+  oidPattern: RegExp,
+  verify: (site: ReferenceSite) => boolean,
+  subjects: ReadonlyMap<string, string>,
+): NonNullable<CommitEvidence["referenceSites"]> {
+  const section = object(value);
+  const coverage = oneOf(section.coverage, coverageStates);
+  const counts = object(section.counts);
+  const omitted = natural(counts.omitted);
+  const unchanged = natural(counts.unchanged);
+  const recorded = natural(counts.recorded);
+  natural(section.git_calls, 8000);
+  if (utf8.encode(JSON.stringify(section)).byteLength > 16 * MiB)
+    return invalid();
+
+  const records = new Map<string, ReferenceRecord>();
+  const found = { attributed: 0, ambiguous: 0, unavailable: 0 };
+  for (const item of array(section.items, 25000)) {
+    const row = object(item);
+    const roles = array(row.roles, referenceRoles.length).map((role) =>
+      oneOf(role, referenceRoles),
+    );
+    if (roles.some((role, i) => i > 0 && roles[i - 1]! >= role))
+      return invalid();
+    const site: ReferenceSite = {
+      side: oneOf(row.side, ["old", "new"]),
+      from: word(row.from),
+      to: word(row.to),
+      roles,
+      path: recordedPath(row.path),
+      range: range(row.range),
+    };
+    const [line, start, endLine, end] = site.range;
+    const key = siteKey(site);
+    if (line !== endLine || start === end || records.has(key)) return invalid();
+    const status = oneOf(row.status, [
+      "attributed",
+      "ambiguous",
+      "unavailable",
+    ]);
+    const commits = array(row.commits, 1);
+    let record: ReferenceRecord;
+    if (status === "attributed") {
+      const commit = lineCommit(commits[0], oidPattern);
+      const isNew = site.side === "new";
+      if (
+        row.reason !== null ||
+        subjects.get(commit.oid) !== commit.subject ||
+        commit.added !== Number(isNew) ||
+        commit.removed !== Number(!isNew) ||
+        commit.methods.length !== 1 ||
+        commit.methods[0] !==
+          (isNew ? "line_history" : "reverse_blame_deletion")
+      )
+        return invalid();
+      record = {
+        kind: "referenceLine",
+        commits: [{ oid: commit.oid, subject: commit.subject, sites: 1 }],
+      };
+    } else {
+      if (commits.length) return invalid();
+      record = { kind: status, reason: oneOf(row.reason, referenceReasons) };
+    }
+    if (!verify(site)) throw new EvidenceError("attachmentAnchorMismatch");
+    records.set(key, record);
+    found[status]++;
+  }
+  const reasonCount = Object.entries(object(section.reasons)).reduce(
+    (sum, [reason, count]) => {
+      oneOf(reason, referenceReasons);
+      return sum + natural(count, recorded);
+    },
+    0,
+  );
+  if (
+    Object.entries(found).some(
+      ([status, total]) => natural(counts[status]) !== total,
+    ) ||
+    recorded !== records.size + unchanged + omitted ||
+    reasonCount !== found.ambiguous + found.unavailable + omitted ||
+    (coverage === "complete" && omitted !== 0) ||
+    (coverage === "unavailable" && (records.size !== 0 || unchanged !== 0))
+  )
+    return invalid();
+  return { coverage, records };
 }
 
 function changedPath(value: unknown): ChangedPath {
@@ -345,9 +495,10 @@ export function readCommitEvidence(
   verifyAnchor: (
     side: Side,
     entity: string,
-    anchor: DefinitionAnchor | null,
+    anchor: EvidenceAnchor | null,
   ) => boolean,
   revisions?: RevisionIds,
+  verifySite?: (site: ReferenceSite) => boolean,
 ): CommitEvidence {
   if (bytes.byteLength > evidenceByteLimit)
     throw new EvidenceError("attachmentTooLarge");
@@ -359,8 +510,8 @@ export function readCommitEvidence(
     return invalid();
   }
   const raw = object(value);
-  if (raw.format !== "gosanja-commit-evidence" || raw.version !== "1.0")
-    return invalid();
+  if (raw.format !== "gosanja-commit-evidence") return invalid();
+  const version = oneOf(raw.version, ["1.0", "1.1"]);
   const format = oneOf(raw.object_format, ["sha1", "sha256"]);
   const oidPattern = format === "sha1" ? /^[a-f0-9]{40}$/ : digestPattern;
   word(raw.git_version);
@@ -391,14 +542,14 @@ export function readCommitEvidence(
     old: new Map<string, IntervalCommit[]>(),
     new: new Map<string, IntervalCommit[]>(),
   };
-  const commitIds = new Set<string>();
+  const commitSubjects = new Map<string, string>();
   let pathCount = 0;
   const items = rawItems.map((item): IntervalCommit => {
     const fields = object(item);
     const identity = commitIdentity(fields, oidPattern);
-    if (commitIds.has(identity.oid) || identity.oid === reported.old)
+    if (commitSubjects.has(identity.oid) || identity.oid === reported.old)
       return invalid();
-    commitIds.add(identity.oid);
+    commitSubjects.set(identity.oid, identity.subject);
     const paths = array(fields.paths, 16384).map(changedPath);
     pathCount += paths.length;
     if (pathCount > 200000) return invalid();
@@ -444,6 +595,15 @@ export function readCommitEvidence(
     interval: { coverage, reasons, items },
     entries,
     files,
+    referenceSites:
+      version === "1.1"
+        ? decodeReferenceSites(
+            raw.reference_sites,
+            oidPattern,
+            verifySite ?? invalid,
+            commitSubjects,
+          )
+        : undefined,
   };
 }
 
@@ -453,7 +613,8 @@ export function definitionEvidence(
   entity: string,
   anchors: readonly DefinitionAnchor[],
 ): Evidence {
-  const entry = attachment?.entries[side].get(entity);
+  if (!attachment) return { kind: "noAttachment" };
+  const entry = attachment.entries[side].get(entity);
   if (
     !entry ||
     (entry.anchor &&
@@ -461,11 +622,11 @@ export function definitionEvidence(
         (expected) => entry.anchor && sameAnchor(entry.anchor, expected),
       ))
   )
-    return { kind: "none" };
+    return { kind: "noRecord" };
   if (entry.status === "ambiguous")
     return { kind: "ambiguous", reason: entry.reason };
   if (entry.status !== "attributed")
-    return { kind: "none", reason: entry.reason };
+    return { kind: "unavailable", reason: entry.reason };
   if (entry.anchor.anchor_scope === "definition")
     return { kind: "definitionLine", commits: entry.commits };
   return {

@@ -1,5 +1,11 @@
 import type { ComponentChild } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import type {
   CompareAnchor,
   CompareEdge,
@@ -13,6 +19,13 @@ import type {
 } from "../../bindings/gosanja_web.js";
 import { problemFrom, type Problem } from "../input.ts";
 import { ProblemNotice } from "../notice.tsx";
+import { MapWorkspace } from "../map-workspace.tsx";
+import {
+  readCompareAddress,
+  writeCompareAddress,
+  type CompareNavigation,
+  type ComparePane,
+} from "./address.ts";
 import {
   ChangesPane,
   DirectionSites,
@@ -30,23 +43,9 @@ import {
 } from "./request.ts";
 import { CompareSource, type SourceFocus } from "./source.tsx";
 import { CompareTreemap } from "./treemap.tsx";
-import type { ByteRange, Side } from "./commit-evidence.ts";
+import type { ByteRange, RevisionIds, Side } from "./commit-evidence.ts";
 import "./style.css";
 
-type CompareNavigation = {
-  group: CompareImpact;
-  module?: number;
-  hideTests: boolean;
-  hideLines: boolean;
-  hideHeld: boolean;
-};
-
-const initialNavigation: CompareNavigation = {
-  group: "publicSurface",
-  hideTests: false,
-  hideLines: false,
-  hideHeld: false,
-};
 const layerLabels = [
   "baseLayer",
   "syntaxLayer",
@@ -60,42 +59,165 @@ const states = {
   "not-requested": "notRequested",
   unknown: "unknown",
 } as const;
-const panes = ["map", "changes", "source"] as const;
-type Pane = (typeof panes)[number];
 type SourceSelection = Partial<Record<Side, SourceFocus>>;
 type CandidateLocations = Partial<Record<Side, CompareLocation[]>>;
+type Competitor = [old: string, after: string];
+const splitDrawers = "(min-width: 65rem)";
+type SavedSelection = {
+  bundle: string;
+  selection?: CompareRow;
+  source: SourceSelection;
+  locations: CandidateLocations;
+  competitor?: Competitor;
+};
+function savedSelection(
+  bundle: string,
+  state: unknown,
+): SavedSelection | undefined {
+  if (!state || typeof state !== "object" || !("gosanjaCompare" in state))
+    return undefined;
+  const saved = state.gosanjaCompare;
+  if (
+    !saved ||
+    typeof saved !== "object" ||
+    !("bundle" in saved) ||
+    saved.bundle !== bundle
+  )
+    return undefined;
+  return saved as SavedSelection;
+}
+const languageNames = {
+  rust: "Rust",
+  go: "Go",
+  typescript: "TypeScript",
+  javascript: "JavaScript",
+};
+const languageName = (name: string) =>
+  languageNames[name as keyof typeof languageNames] ?? name;
 
 export function CompareScreen({
   overview,
   send,
   theme,
   controls,
+  revisions,
+  bundle,
+  visible,
   onOpenAnother,
 }: {
   overview: CompareOverview;
   send: CompareSend;
   theme: string;
   controls?: ComponentChild;
+  revisions?: RevisionIds;
+  bundle: string;
+  visible: boolean;
   onOpenAnother: () => void;
 }) {
   const { labels, number, locale } = useCompareText();
-  const [state, setState] = useState(initialNavigation);
-  const select = (value: Partial<CompareNavigation>) =>
+  const [initial] = useState(() => readCompareAddress());
+  const [saved] = useState(() => savedSelection(bundle, history.state));
+  const [state, setState] = useState(initial.navigation);
+  const historyPush = useRef(false);
+  const select = (value: Partial<CompareNavigation>) => {
+    historyPush.current = true;
     setState((previous) => ({ ...previous, ...value }));
-  const [pane, setPane] = useState<Pane>("map");
-  const [mapKind, setMapKind] = useState<"map" | "treemap">("map");
+  };
+  const [pane, setPane] = useState<ComparePane>(initial.pane);
+  const [wide, setWide] = useState(() => matchMedia(splitDrawers).matches);
+  useEffect(() => {
+    const media = matchMedia(splitDrawers);
+    const update = () => setWide(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const changesOpen = pane === "changes" || (wide && pane === "both");
+  const sourceOpen = pane === "source" || pane === "both";
+  const [mapKind, setMapKind] = useState(initial.mapKind);
   const [report, setReport] = useState(overview);
   const [modules, setModules] = useState<CompareModule[]>([]);
   const [edges, setEdges] = useState<CompareEdge[]>([]);
-  const [selection, setSelection] = useState<CompareRow>();
-  const [selectedSource, setSelectedSource] = useState<SourceSelection>({});
-  const [options, setOptions] = useState<CandidateLocations>({});
+  const [selection, setSelection] = useState(saved?.selection);
+  const [selectedSource, setSelectedSource] = useState<SourceSelection>(
+    saved?.source ?? {},
+  );
+  const [options, setOptions] = useState<CandidateLocations>(
+    saved?.locations ?? {},
+  );
+  const [competitor, setCompetitor] = useState(saved?.competitor);
+  const contextSides = useMemo(
+    () =>
+      (["old", "new"] as const).filter((side) => options[side]?.length === 0),
+    [options],
+  );
   const [summary, setSummary] = useState<EvidenceSummary>();
   const [problem, setProblem] = useState<Problem>();
   const [totals, setTotals] = useState<Partial<Record<CompareImpact, number>>>(
     {},
   );
   const sourceGeneration = useRef(0);
+
+  useEffect(() => {
+    function restore(event: PopStateEvent) {
+      if (new URLSearchParams(window.location.search).get("mode") !== "compare")
+        return;
+      const address = readCompareAddress();
+      const saved = savedSelection(bundle, event.state);
+      historyPush.current = false;
+      sourceGeneration.current++;
+      setState(address.navigation);
+      setPane(address.pane);
+      setMapKind(address.mapKind);
+      setSelection(saved?.selection);
+      setSelectedSource(saved?.source ?? {});
+      setOptions(saved?.locations ?? {});
+      setCompetitor(saved?.competitor);
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [bundle]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const item =
+      selection?.kind === "edge"
+        ? ["edge", selection.edge.from, selection.edge.to]
+        : selection?.kind === "candidate"
+          ? ["candidate", selection.id]
+          : selection
+            ? ["entity", selection.old?.["key"], selection.new?.["key"]]
+            : undefined;
+    const sources = Object.entries(selectedSource)
+      .filter(([, source]) => source)
+      .map(([side, source]) => [side, source.path, source.range]);
+    const locator =
+      item || sources.length ? JSON.stringify({ item, sources }) : undefined;
+    writeCompareAddress(
+      state,
+      pane,
+      mapKind,
+      locator,
+      {
+        bundle,
+        selection,
+        source: selectedSource,
+        locations: options,
+        competitor,
+      } satisfies SavedSelection,
+      historyPush.current,
+    );
+    historyPush.current = false;
+  }, [
+    bundle,
+    state,
+    pane,
+    mapKind,
+    selection,
+    selectedSource,
+    options,
+    competitor,
+    visible,
+  ]);
 
   const index = useMemo(
     () => new Map(modules.map((module) => [module.id, module])),
@@ -175,7 +297,13 @@ export function CompareScreen({
     sourceGeneration.current++;
     setSelection(undefined);
     setOptions({});
+    setCompetitor(undefined);
     setSelectedSource({});
+  }
+
+  function movePane(next: ComparePane) {
+    historyPush.current = pane !== next;
+    setPane(next);
   }
 
   function chooseModule(id: number) {
@@ -184,6 +312,7 @@ export function CompareScreen({
   }
 
   function chooseRow(row: CompareRow) {
+    historyPush.current = true;
     clearSelection();
     setSelection(row);
     if (row.kind === "edge") {
@@ -197,13 +326,14 @@ export function CompareScreen({
       old: before.length === 1 ? focus(location(before[0]!)) : undefined,
       new: after.length === 1 ? focus(location(after[0]!)) : undefined,
     });
-    setPane("source");
+    setPane(wide && changesOpen ? "both" : "source");
   }
 
   async function openLocations(
     ids: Partial<Record<Side, string>>,
     reference?: CompareReference,
   ) {
+    historyPush.current = true;
     const request = ++sourceGeneration.current;
     const picked: SourceSelection = reference
       ? {
@@ -216,7 +346,9 @@ export function CompareScreen({
       : {};
     setSelectedSource(picked);
     setOptions({});
-    setPane("source");
+    setPane(
+      wide && changesOpen && (selection || reference) ? "both" : "source",
+    );
     try {
       const reply = await send({ kind: "compareLocations", ...ids });
       if (
@@ -259,8 +391,14 @@ export function CompareScreen({
       ? `정의 ${number.format(report.selected.added)}개 추가, ${number.format(report.selected.removed)}개 삭제, ${number.format(report.selected.changed)}개 수정. 의존 방향 ${number.format(report.changed_edges)}개가 바뀌었습니다.`
       : `${number.format(report.selected.added)} definitions added, ${number.format(report.selected.removed)} removed, ${number.format(report.selected.changed)} changed. ${number.format(report.changed_edges)} dependency directions changed.`;
   const controlsKey = JSON.stringify(filter);
+  const languageCoverage = new Set(report.languages.flat());
+  const outsideLanguages =
+    summary?.outsideLanguages.filter(
+      (language) => !languageCoverage.has(language),
+    ) ?? [];
+  const revisionIds = revisions ?? summary?.revisions;
   return (
-    <main class="compare-screen" data-pane={pane}>
+    <main class="compare-screen">
       <header class="compare-heading">
         <h1>{labels.title}</h1>
         {controls}
@@ -278,6 +416,42 @@ export function CompareScreen({
             </>
           )}
         </p>
+        <p>
+          {labels.revisions}
+          {" · "}
+          {revisionIds ? (
+            <>
+              <code title={revisionIds.old}>
+                {revisionIds.old.slice(0, 12)}
+              </code>
+              {" → "}
+              <code title={revisionIds.new}>
+                {revisionIds.new.slice(0, 12)}
+              </code>
+              {summary && (
+                <>
+                  {" "}
+                  ·{" "}
+                  {revisions ? labels.inputRevision : labels.attachmentRevision}
+                </>
+              )}
+            </>
+          ) : (
+            labels.missingRevisions
+          )}
+        </p>
+        {languageCoverage.size > 0 && (
+          <p>
+            {labels.languageCoverage} ·{" "}
+            {[...languageCoverage].map(languageName).join(", ")}
+          </p>
+        )}
+        {outsideLanguages.length > 0 && (
+          <p>
+            {labels.outsideLanguageCoverage} ·{" "}
+            {outsideLanguages.map(languageName).join(", ")}
+          </p>
+        )}
         <div class="compare-options">
           <label>
             <input
@@ -299,7 +473,8 @@ export function CompareScreen({
                 select({ hideLines: event.currentTarget.checked });
               }}
             />{" "}
-            {labels.hideLinesOnly}
+            {labels.hideLinesOnly} ·{" "}
+            {number.format(report.entities.lines_outline_only)}
           </label>
           <label>
             <input
@@ -380,44 +555,80 @@ export function CompareScreen({
         />
         {problem && <ProblemNotice problem={problem} />}
       </header>
-      <nav class="compare-panes" aria-label={labels.title}>
-        {panes.map((name) => (
+      <MapWorkspace
+        className="map-workspace compare-map-workspace"
+        drawer={changesOpen ? "changes" : undefined}
+        sourceOpen={sourceOpen}
+        dismissDrawer={() => movePane(sourceOpen ? "source" : "map")}
+        dismissSource={() => movePane(changesOpen ? "changes" : "map")}
+      >
+        <nav class="map-workspace-actions" aria-label={labels.map}>
           <button
             type="button"
-            key={name}
-            aria-pressed={pane === name}
-            onClick={() => setPane(name)}
+            aria-pressed={mapKind === "map"}
+            onClick={() => {
+              historyPush.current = mapKind !== "map";
+              setMapKind("map");
+            }}
           >
-            {labels[name]}
+            {labels.map}
           </button>
-        ))}
-      </nav>
-      <div class="compare-columns">
+          <button
+            type="button"
+            aria-pressed={mapKind === "treemap"}
+            onClick={() => {
+              historyPush.current = mapKind !== "treemap";
+              setMapKind("treemap");
+            }}
+          >
+            {labels.treemap}
+          </button>
+          <button
+            type="button"
+            disabled={state.module === undefined}
+            onClick={() => chooseModule(-1)}
+          >
+            {labels.allModules}
+          </button>
+          <button
+            type="button"
+            data-map-toggle="changes"
+            aria-expanded={changesOpen}
+            onClick={() =>
+              movePane(
+                changesOpen
+                  ? sourceOpen
+                    ? "source"
+                    : "map"
+                  : wide && sourceOpen
+                    ? "both"
+                    : "changes",
+              )
+            }
+          >
+            {labels.changes}
+          </button>
+          <button
+            type="button"
+            data-map-toggle="source"
+            aria-expanded={sourceOpen}
+            onClick={() =>
+              movePane(
+                sourceOpen
+                  ? changesOpen
+                    ? "changes"
+                    : "map"
+                  : wide && changesOpen
+                    ? "both"
+                    : "source",
+              )
+            }
+          >
+            {labels.source}
+          </button>
+        </nav>
         <section class="compare-graph-pane" aria-label={labels.map}>
-          <header>
-            <button
-              type="button"
-              aria-pressed={mapKind === "map"}
-              onClick={() => setMapKind("map")}
-            >
-              {labels.map}
-            </button>
-            <button
-              type="button"
-              aria-pressed={mapKind === "treemap"}
-              onClick={() => setMapKind("treemap")}
-            >
-              {labels.treemap}
-            </button>
-            <button
-              type="button"
-              disabled={state.module === undefined}
-              onClick={() => chooseModule(-1)}
-            >
-              {labels.allModules}
-            </button>
-          </header>
-          {mapKind === "map" ? (
+          <div hidden={mapKind !== "map"} class="compare-map-view">
             <CompareMap
               modules={modules}
               edges={edges}
@@ -432,7 +643,8 @@ export function CompareScreen({
                 chooseRow({ kind: "edge", edge });
               }}
             />
-          ) : (
+          </div>
+          <div hidden={mapKind !== "treemap"} class="compare-treemap-view">
             <CompareTreemap
               key={controlsKey}
               send={send}
@@ -445,9 +657,14 @@ export function CompareScreen({
                 void openLocations({ old: tile.old, new: tile.new });
               }}
             />
-          )}
+          </div>
         </section>
-        <section class="compare-change-pane" aria-label={labels.changes}>
+        <section
+          class="compare-change-pane"
+          aria-label={labels.changes}
+          hidden={!changesOpen}
+          data-map-drawer="changes"
+        >
           <h2>{labels.changes}</h2>
           <nav aria-label={labels.changes}>
             {impactGroups.map((group) => (
@@ -506,15 +723,26 @@ export function CompareScreen({
           {selection && selection.kind !== "edge" && (
             <EntityEvidence
               selected={selection}
+              competitor={competitor}
               send={send}
               summary={summary}
-              onCompetitor={(old, after) =>
-                void openLocations({ old, new: after })
-              }
+              onCompetitor={(old, after) => {
+                setCompetitor(
+                  old === selection.old?.["key"] &&
+                    after === selection.new?.["key"]
+                    ? undefined
+                    : [old, after],
+                );
+                void openLocations({ old, new: after });
+              }}
             />
           )}
         </section>
-        <div class="compare-source-pane">
+        <div
+          class="compare-source-pane"
+          hidden={!sourceOpen}
+          data-map-drawer="source"
+        >
           {(["old", "new"] as const).map((side) => {
             const list = options[side];
             if (!list || list.length <= 1) return null;
@@ -536,6 +764,7 @@ export function CompareScreen({
                         JSON.stringify([item.path, item.range]) ===
                         event.currentTarget.value,
                     );
+                    historyPush.current = true;
                     setSelectedSource((previous) => ({
                       ...previous,
                       [side]: picked ? focus(picked) : undefined,
@@ -555,9 +784,13 @@ export function CompareScreen({
               </label>
             );
           })}
-          <CompareSource selection={selectedSource} send={send} />
+          <CompareSource
+            selection={selectedSource}
+            contextSides={contextSides}
+            send={send}
+          />
         </div>
-      </div>
+      </MapWorkspace>
     </main>
   );
 }

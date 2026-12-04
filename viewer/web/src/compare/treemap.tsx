@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import type {
   CompareChange,
   CompareModule,
@@ -88,6 +94,8 @@ export function CompareTreemap({
   const [page, setPage] = useState<ComparePage<CompareTile>>();
   const [offset, setOffset] = useState(0);
   const [problem, setProblem] = useState<Problem>();
+  const tiles = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(0);
   useEffect(() => {
     if (!selected) return;
     let active = true;
@@ -118,18 +126,16 @@ export function CompareTreemap({
     if (selected) {
       crates.set(
         selected.path,
-        (page?.items ?? [])
-          .filter((tile) => !tile.contains_children)
-          .map((tile) => ({
-            label: tile.name,
-            name: tile.name,
-            weight: Number(tile.weight ?? 0),
-            change: tile.change,
-            description: tile.weight
-              ? number.format(BigInt(tile.weight))
-              : labels.unmeasured,
-            select: () => onTile(tile),
-          })),
+        (page?.items ?? []).map((tile) => ({
+          label: tile.name,
+          name: tile.name,
+          weight: tile.contains_children ? 0 : Number(tile.weight ?? 0),
+          change: tile.change,
+          description: tile.weight
+            ? number.format(BigInt(tile.weight))
+            : labels.unmeasured,
+          select: () => onTile(tile),
+        })),
       );
     } else {
       for (const module of modules) {
@@ -161,10 +167,42 @@ export function CompareTreemap({
       .filter((item) => item.weight > 0)
       .sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name)),
   }));
+  const unplotted = groups.reduce(
+    (count, group) => count + group.items.length - group.measured.length,
+    0,
+  );
+  useLayoutEffect(() => {
+    const surface = tiles.current;
+    if (!surface) return;
+    const update = () => {
+      const buttons = [...surface.querySelectorAll("button")];
+      setClipped(
+        buttons.filter(
+          (button) =>
+            button.offsetWidth > 0 &&
+            (button.scrollWidth > button.clientWidth ||
+              button.scrollHeight > button.clientHeight),
+        ).length,
+      );
+    };
+    update();
+    const resize = new ResizeObserver(update);
+    resize.observe(surface);
+    return () => resize.disconnect();
+  }, [leaves]);
   return (
     <>
       {problem && <ProblemNotice problem={problem} />}
-      <div class="compare-treemap" aria-label={labels.treemap}>
+      <ul class="compare-treemap-legend" aria-label={labels.treemapLegend}>
+        {(["added", "removed", "changed", "unchanged"] as const).map(
+          (change) => (
+            <li key={change} data-change={change}>
+              {labels[change]}
+            </li>
+          ),
+        )}
+      </ul>
+      <div class="compare-treemap" ref={tiles} aria-label={labels.treemap}>
         {groups
           .filter(({ measured }) => measured.length > 0)
           .map(({ name, measured }) => (
@@ -209,6 +247,8 @@ export function CompareTreemap({
             </div>
           ))}
       </div>
+      {clipped > 0 && <p>{labels.treemapOmittedLabels(clipped)}</p>}
+      {unplotted > 0 && <p>{labels.treemapUnplotted(unplotted)}</p>}
       <details class="compare-tile-list">
         <summary>{selected?.path ?? labels.allModules}</summary>
         {groups.map(({ name, items }) => (
@@ -228,7 +268,8 @@ export function CompareTreemap({
       </details>
       {page?.next_offset !== undefined && (
         <button type="button" onClick={() => setOffset(page.next_offset!)}>
-          {labels.displayMore}
+          {labels.displayMore} ·{" "}
+          {number.format(page.visibility.matching - page.next_offset)}
         </button>
       )}
     </>

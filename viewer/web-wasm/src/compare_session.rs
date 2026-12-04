@@ -3,7 +3,8 @@
 use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, CompareView};
 use crate::dto::{DisplayMessage as M, LimitName, Problem};
 use crate::source::{Attachment, SourceEvidence, SourceRequest};
-use gosanja_schema::snapshot::EntityRow;
+use gosanja_schema::position::Range;
+use gosanja_schema::snapshot::{EntityRow, FileRow, RefRole};
 use gosanja_viewer_model::{
     Limits, SnapshotBuilder, SnapshotModel, Table,
     diff::{
@@ -145,6 +146,49 @@ pub struct CompareLocation {
 #[derive(Debug, serde::Serialize, Tsify)]
 pub struct CompareLocations {
     items: Vec<CompareLocation>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareAnchorScope {
+    Definition,
+    WholeFile,
+}
+
+impl CompareAnchorScope {
+    fn matches(&self, anchor: &CompareAnchor, file: &FileRow) -> bool {
+        let mut possible = false;
+        let mut definite = false;
+        for [start_line, start_column, end_line, end_column] in
+            std::iter::once(anchor.name).chain(anchor.body)
+        {
+            if (start_line, start_column) != (0, 0) {
+                continue;
+            }
+            let (line, column) = (u64::from(end_line), u64::from(end_column));
+            definite |= line == file.lines && column == 0;
+            // File metadata does not give the final column of a file without a trailing LF.
+            if line + 1 == file.lines && column > 0 && line + column <= file.bytes {
+                possible = true;
+                definite |= line + column == file.bytes;
+            }
+        }
+        match self {
+            Self::Definition => !definite,
+            Self::WholeFile => definite || possible,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct CompareEvidenceSite {
+    side: CompareSide,
+    from: String,
+    to: String,
+    #[tsify(type = "string[]")]
+    roles: Vec<RefRole>,
+    path: String,
+    range: [u32; 4],
 }
 
 #[derive(Debug)]
@@ -351,17 +395,22 @@ impl CompareSession {
         side: Ts<CompareSide>,
         entity: &str,
         value: Option<Ts<CompareAnchor>>,
+        scope: Option<Ts<CompareAnchorScope>>,
     ) -> Result<bool, JsValue> {
         let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
         let anchor = value
             .map(|anchor| anchor.to_rust())
             .transpose()
             .map_err(invalid_request)?;
+        let scope = scope
+            .map(|scope| scope.to_rust())
+            .transpose()
+            .map_err(invalid_request)?;
         if model.entity(entity).detail.is_none() {
             return Ok(false);
         }
         let Some(anchor) = anchor else {
-            return Ok(true);
+            return Ok(scope.is_none());
         };
         let Some(file) = model.file_row(&anchor.path) else {
             return Ok(false);
@@ -383,8 +432,25 @@ impl CompareSession {
                 && definition.name.0 == anchor.name
                 && definition.body.map(|body| body.0) == anchor.body
                 && file.bytes == anchor.file_bytes
-                && file.sha256.eq_ignore_ascii_case(&anchor.file_sha256),
+                && file.sha256.eq_ignore_ascii_case(&anchor.file_sha256)
+                && scope.is_none_or(|scope| scope.matches(&anchor, file)),
         )
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn verify_reference_site(&self, value: Ts<CompareEvidenceSite>) -> Result<bool, JsValue> {
+        let site = value.to_rust().map_err(invalid_request)?;
+        let model = &self.comparison()?.snapshots[site.side.index()];
+        Ok(model.has_reference_site(
+            &site.from,
+            &site.to,
+            &site.roles,
+            &site.path,
+            Range(site.range),
+        ))
     }
 }
 
