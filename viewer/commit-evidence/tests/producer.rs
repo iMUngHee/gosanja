@@ -665,6 +665,35 @@ fn old_definition_cannot_cross_an_ambiguous_intermediate_commit() {
 }
 
 #[test]
+fn new_definition_follows_replaced_parent_lines() {
+    let f = Fixture::new();
+    let before = "\n// comment\n    if q {\n        z\n        zz();\nfn b() {\n    y();\n";
+    let first = "\n// comment\n#[test]\n        z\n}\n        zz();\n#[test]\n    if q {\n";
+    let second = "\n// comment\n}\n}\n\n// comment\n#[test]\n        z\n}\n        zz();\n#[test]\n    if q {\n";
+    let after = "    if q {\n    if q {\n}\n}\n}\n\n        z\n// comment\n#[test]\n        z\n}\n        zz();\n#[test]\n    if q {\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before adding a repeated comment");
+    fs::write(f.repo.join(PATH), first).unwrap();
+    commit(&f.repo, "Replace the first group");
+    fs::write(f.repo.join(PATH), second).unwrap();
+    commit(
+        &f.repo,
+        "Add a second group beginning with the same comment",
+    );
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Replace the parent lines of the definition");
+    reference_comparison(&f, [before, after], [[4, 5], [1, 1]], [&[], &[]], &[]);
+
+    let (_, attachment) = f.run_between(&old, &new);
+    let definition = entry(&attachment, "new", "route");
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
+}
+
+#[test]
 fn a_removal_next_to_a_repeated_attribute_is_ambiguous_on_the_old_side() {
     let f = Fixture::new();
     fs::write(f.repo.join(PATH), DOUBLED_TEST).unwrap();
