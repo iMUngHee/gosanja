@@ -85,6 +85,16 @@ and reports how many it hides. On compact screens, open **Map controls** for
 the filter and scroll controls. **Include tests** reports hidden observations.
 Coverage reports external and unassigned references separately.
 
+Use **Reference role** to inspect one recorded role or sites with no recorded role.
+On compact screens, the selector is in **Map controls**. The map keeps its layout
+and dims directions with no matching sites. The site list and on-map counts use
+the selected role, with separate totals for sites excluded by role and by the
+test filter. Changing roles keeps the attached source open until you choose
+another site. A bookmark restores the role together with the scope and selection.
+Each site shows its recorded roles and raw provenance. Expand **Recorded roles
+and provenance** for totals for the whole direction under the current test
+filter. One site can count under several roles.
+
 Review the recorded definition locations under **Grouping suggestions** before applying
 a group. Use **Remove group** to return its files to directory placement. A bookmark
 restores the groups you applied and the selected scope when you reopen the same snapshot.

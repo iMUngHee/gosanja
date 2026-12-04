@@ -6,6 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Filter Structure map references by recorded role and restore the filter in
+  bookmarks. Show each site's raw provenance and the selected direction's role
+  and provenance totals.
 - Add a Structure map direction setting. Keep the top-to-bottom default and
   let readers share a left-to-right view in its bookmark.
 - Lay out Structure maps in dependency layers with shared corridors and separate

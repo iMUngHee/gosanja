@@ -118,6 +118,32 @@ export function korean(): Catalog {
         outputs: "외부를 사용",
         allEdges: "지도 간선",
         noEdges: "이 범위 안의 항목 사이에 기록된 참조가 없습니다.",
+        roleFilter: "참조 역할",
+        allRoles: "모든 역할",
+        roles: {
+          roleless: "기록된 역할 없음",
+          import: "가져오기",
+          write: "쓰기",
+          read: "읽기",
+          render: "렌더링",
+          generated: "생성된 코드",
+          test: "테스트",
+          "forward-definition": "전방 선언",
+          unknown: "알 수 없는 역할",
+        },
+        roleFilterCounts: (shown, hidden, tests) =>
+          "표시 " +
+          formatNumber(shown) +
+          "건 · 역할로 숨김 " +
+          formatNumber(hidden) +
+          "건" +
+          (tests ? " · 테스트 필터로 숨김 " + formatNumber(tests) + "건" : ""),
+        noRoleSites: "이 화살표에는 선택한 역할의 참조 위치가 없습니다.",
+        recordedRoleEvidence: "기록된 역할과 출처",
+        roleCountExplanation:
+          "현재 테스트 필터를 적용한 화살표 전체의 개수입니다. 한 위치가 여러 역할에 들어갈 수 있습니다.",
+        roleCounts: "역할별 개수",
+        provenanceCounts: "출처별 개수",
         edgeDirection:
           "층은 위에서 아래로 이어집니다. 화살표는 참조 대상을 가리킵니다.",
         counts: (shown, hidden) =>

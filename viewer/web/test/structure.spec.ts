@@ -1470,7 +1470,10 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   await expect(sourcePath).toContainText(selected ?? "");
 });
 
-async function holdStructureReply(page: Page, mode: "root" | "second-page") {
+async function holdStructureReply(
+  page: Page,
+  mode: "root" | "first-sites" | "second-page",
+) {
   await page.addInitScript((wanted) => {
     const descriptor = Object.getOwnPropertyDescriptor(
       Worker.prototype,
@@ -1487,7 +1490,8 @@ async function holdStructureReply(page: Page, mode: "root" | "second-page") {
           const matches =
             wanted === "root"
               ? result?.kind === "view" && result.view.scope.path === ""
-              : result?.kind === "sites" && result.next === 100;
+              : result?.kind === "sites" &&
+                (wanted === "first-sites" || result.next === 100);
           if (matches && !document.documentElement.dataset.structureDelay) {
             document.documentElement.dataset.structureDelay = "held";
             document.addEventListener(
@@ -1513,6 +1517,88 @@ async function deliverStructureReply(page: Page) {
     });
   });
 }
+
+test("a role filter ignores a late site reply and restores matching evidence", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await holdStructureReply(page, "first-sites");
+  await openMap(page, "/snap/rust-basic/");
+  await drill(page, "src");
+  await page
+    .getByRole("combobox", { name: "Map direction" })
+    .selectOption("right");
+  const evidence = await openEdge(page, "lib.rs → views.rs 3");
+  const filter = page.getByRole("combobox", { name: "Reference role" });
+  await expect(filter).toHaveValue("");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-structure-delay", "held");
+  await filter.selectOption("read");
+  await expect(evidence).toContainText("0 shown · 3 hidden by role");
+  await expect(evidence).toContainText(
+    "No sites on this arrow match this role.",
+  );
+  await deliverStructureReply(page);
+  await expect(html).toHaveAttribute("data-structure-delay", "delivered");
+  await expect(evidence.locator(".structure-site-list li")).toHaveCount(0);
+
+  await filter.selectOption("roleless");
+  await expect(evidence).toContainText("3 shown · 0 hidden by role");
+  const site = evidence.getByRole("button", { name: "src/lib.rs:3:9" });
+  await site.click();
+  await page
+    .getByLabel("Attach source file", { exact: true })
+    .setInputFiles(resolve(fixtures, "rust-basic/src/lib.rs"));
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await expect(site.locator("..")).toContainText("No recorded role");
+  await expect(site.locator("..")).toContainText("core:reference-in-body");
+  const source = page.getByRole("region", { name: "Source evidence" });
+  await filter.selectOption("read");
+  await expect(source).toContainText("src/lib.rs:3:9");
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await page.goBack();
+  await expect(filter).toHaveValue("roleless");
+  await expect(site).toHaveAttribute("aria-current", "location");
+  await page.reload();
+  await expect(filter).toHaveValue("roleless");
+  await expect(html).toHaveAttribute("data-structure-delay", "held");
+  await deliverStructureReply(page);
+  await expect(site).toHaveAttribute("aria-current", "location");
+});
+
+test("the Korean role filter fits and keeps focus at narrow widths", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await openMap(page, "/snap/rust-basic/");
+  await drill(page, "src");
+  await page.getByLabel("Language").selectOption("ko");
+  const filter = page.getByRole("combobox", { name: "참조 역할" });
+  for (const width of [740, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    const options = page.getByRole("button", { name: "지도 조작" });
+    if ((await options.getAttribute("aria-expanded")) !== "true")
+      await options.click();
+    await expect(filter).toBeVisible();
+    await filter.focus();
+    await expect(filter).toBeFocused();
+    await filter.selectOption("roleless");
+    await expect(page.locator(".structure-role-status")).toContainText(
+      "표시 3건 · 역할로 숨김 0건",
+    );
+    await filter.scrollIntoViewIfNeeded();
+    const bounds = await filter.boundingBox();
+    expect(bounds?.x).toBeGreaterThanOrEqual(0);
+    expect((bounds?.x ?? width) + (bounds?.width ?? width)).toBeLessThanOrEqual(
+      width,
+    );
+    expect(bounds?.height).toBeGreaterThanOrEqual(36);
+    if (captures)
+      await page.screenshot({
+        path: resolve(captures, "role-filter-ko-" + width + ".png"),
+      });
+  }
+});
 
 test("a late root view cannot replace a directory opened from the tree", async ({
   page,
@@ -1995,6 +2081,8 @@ const projects = [
     target: "crates/core/src/validate/token_sites.rs",
     position: "23:5",
     token: "token_sites",
+    role: "roleless",
+    roleLabel: "No recorded role",
   },
   {
     name: "typescript",
@@ -2004,6 +2092,8 @@ const projects = [
     target: "packages/utils/src/ts-eslint/Config.ts",
     position: "2:3",
     token: "ClassicConfig",
+    role: "import",
+    roleLabel: "Import",
   },
 ];
 
@@ -2217,6 +2307,50 @@ for (const project of projects) {
         project.token,
       );
       await expect(expectedSite).toHaveAttribute("aria-current", "location");
+      await expect(expectedSite.locator("..")).toContainText(project.roleLabel);
+      await expect(expectedSite.locator("..")).toContainText(
+        "core:reference-in-body",
+      );
+      const properties = sites.locator(".structure-role-evidence");
+      await properties.locator("summary").click();
+      const roleCount = properties
+        .getByText(project.roleLabel, { exact: true })
+        .locator("..")
+        .locator("dd");
+      const countAt = (value: string | null) =>
+        Number(value?.match(/^[\d,]+/)?.[0].replaceAll(",", ""));
+      const shown = countAt(await roleCount.textContent());
+      const all = countAt(
+        await sites.locator(":scope > p").first().textContent(),
+      );
+      expect(shown).toBeGreaterThan(0);
+      expect(all).toBeGreaterThanOrEqual(shown);
+      const filter = page.getByRole("combobox", { name: "Reference role" });
+      await filter.selectOption(project.role);
+      await expect(sites).toContainText(
+        shown.toLocaleString("en-US") +
+          " shown · " +
+          (all - shown).toLocaleString("en-US") +
+          " hidden by role",
+      );
+      await expect(page.locator(".source-code mark.reference")).toHaveText(
+        project.token,
+      );
+      await expect(expectedSite).not.toHaveAttribute(
+        "aria-current",
+        "location",
+      );
+      await expectedSite.click();
+      await expect(expectedSite).toHaveAttribute("aria-current", "location");
+      if (captures) {
+        await page.screenshot({
+          path: resolve(captures, "role-filter-" + project.name + ".png"),
+        });
+      }
+      await filter.selectOption("");
+      await expectedSite.click();
+      await expect(expectedSite).toHaveAttribute("aria-current", "location");
+      await properties.locator("summary").click();
       for (const [width, height] of [
         [1480, 960],
         [1366, 768],

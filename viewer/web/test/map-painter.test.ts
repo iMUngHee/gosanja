@@ -302,6 +302,81 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     assert.equal(arrow?.points[2][0], tail);
   }
 
+  for (const direction of ["down", "right"]) {
+    const intoScene = (point: number[]) =>
+      direction === "right" ? point.toReversed() : point;
+    const filtered: MapGeometry = {
+      ...shared,
+      points:
+        direction === "right"
+          ? shared.points.map((_, index) => shared.points[index ^ 1])
+          : shared.points,
+      muted_edges: new Set([2, 3]),
+      role_opacity: 0.72,
+    };
+    const size = { width: 250, height: 250 };
+    const segment = (from: number[], to: number[]) =>
+      strokes
+        .filter(
+          ({ points }) =>
+            points.length === 2 &&
+            points[0].every(
+              (value, index) => value === intoScene(from)[index],
+            ) &&
+            points[1].every((value, index) => value === intoScene(to)[index]),
+        )
+        .map(({ color, alpha }) => [color, alpha]);
+    const roleBranch = () => segment([80, 36], [120, 36]);
+    const trunk = () => segment([80, 36], [80, 96]);
+    strokes.length = 0;
+    labelOpacity.clear();
+    paintMap(context, size, size, filtered, sharedCamera, colors);
+    assert.deepEqual(trunk(), [[colors.mixed, 1]], direction);
+    assert.deepEqual(roleBranch(), [["plum", 0.72]], direction);
+    assert.equal(labelOpacity.get("34"), 0.72, direction);
+
+    strokes.length = 0;
+    const matching = { kind: "edge" as const, id: 1 };
+    paintMap(
+      context,
+      size,
+      size,
+      filtered,
+      sharedCamera,
+      colors,
+      undefined,
+      matching,
+      {
+        directions: new Set([matching.id]),
+        routeOpacity: 0.24,
+        cardOpacity: 0.32,
+      },
+    );
+    assert.deepEqual(trunk(), [[colors.active, 1]], direction);
+    assert.deepEqual(roleBranch(), [["plum", 0.24]], direction);
+
+    strokes.length = 0;
+    labelOpacity.clear();
+    const nonmatching = { kind: "edge" as const, id: 2 };
+    paintMap(
+      context,
+      size,
+      size,
+      filtered,
+      sharedCamera,
+      colors,
+      nonmatching,
+      undefined,
+      {
+        directions: new Set([nonmatching.id]),
+        routeOpacity: 0.24,
+        cardOpacity: 0.32,
+      },
+    );
+    assert.deepEqual(roleBranch(), [[colors.active, 1]], direction);
+    assert.equal(labelOpacity.get("34"), 1, direction);
+  }
+
   const neighbouringArrivals: MapGeometry = {
     ...shared,
     edges: Uint32Array.of(1, 10, 11, 0, 2, 2, 12, 13, 2, 2),

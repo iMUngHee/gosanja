@@ -37,6 +37,7 @@
   --map-kind-constant: #c080f8;
   --map-kind-other: var(--muted);
   --map-kind-mixed: #60e0b0;
+  --map-role-context-opacity: 0.72;
   --map-unrelated-route-opacity: 0.24;
   --map-unrelated-card-opacity: 0.32;
 }
@@ -1356,6 +1357,10 @@ mark.point {
   flex: 1 1 5.5rem;
   min-inline-size: 5.5rem;
   max-inline-size: 9rem;
+}
+
+.structure-map-card-select,
+.structure-role-filter {
   font-size: 0.81rem;
   color: var(--text);
   background: var(--surface);
@@ -1375,6 +1380,50 @@ mark.point {
 
 .structure-map-first .structure-map-options {
   display: contents;
+}
+
+.structure-role-filter {
+  inline-size: 8rem;
+  min-inline-size: 0;
+  min-block-size: 36px;
+}
+
+.structure-role-desktop {
+  display: none;
+}
+
+@media (min-width: 1400px) {
+  .structure-map-first .structure-map-notices {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+
+  .structure-role-desktop {
+    display: block;
+  }
+
+  .structure-role-desktop .structure-role-filter {
+    min-block-size: 27px;
+  }
+
+  .structure-role-in-options {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .structure-role-in-options .structure-role-filter,
+  .structure-role-desktop .structure-role-filter {
+    min-block-size: 44px;
+  }
+}
+
+.structure-role-status {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.structure-role-status:empty {
+  position: absolute;
 }
 
 .structure-map-first
@@ -1806,6 +1855,21 @@ mark.point {
 .structure-edge data,
 .structure-counts dd {
   font-variant-numeric: tabular-nums;
+}
+
+.structure-edge[data-role-context]:not([aria-pressed="true"]) {
+  color: var(--muted);
+}
+
+.structure-site-evidence {
+  color: var(--muted);
+  grid-column: 1 / -1;
+  margin-block: 4px;
+}
+
+.structure-site-evidence code,
+.structure-role-evidence code {
+  overflow-wrap: anywhere;
 }
 
 .structure-site-controls {

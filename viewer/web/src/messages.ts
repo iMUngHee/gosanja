@@ -133,6 +133,31 @@ const messages = {
     outputs: "Uses outside",
     allEdges: "Map edges",
     noEdges: "No references between items in this scope.",
+    roleFilter: "Reference role",
+    allRoles: "All roles",
+    roles: {
+      roleless: "No recorded role",
+      import: "Import",
+      write: "Write",
+      read: "Read",
+      render: "Render",
+      generated: "Generated",
+      test: "Test",
+      "forward-definition": "Forward definition",
+      unknown: "Unknown role",
+    },
+    roleFilterCounts: (shown: number, hidden: number, tests: number) =>
+      formatNumber(shown) +
+      " shown · " +
+      formatNumber(hidden) +
+      " hidden by role" +
+      (tests ? " · " + formatNumber(tests) + " hidden by the test filter" : ""),
+    noRoleSites: "No sites on this arrow match this role.",
+    recordedRoleEvidence: "Recorded roles and provenance",
+    roleCountExplanation:
+      "Counts cover the whole arrow under the current test filter. One site can count under several roles.",
+    roleCounts: "By role",
+    provenanceCounts: "By provenance",
     edgeDirection:
       "Layers read from top to bottom. Arrows point to the referenced item.",
     counts: (shown: number, hidden: number) =>

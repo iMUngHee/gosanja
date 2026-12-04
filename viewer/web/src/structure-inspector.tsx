@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   Location,
   StructureAction,
@@ -8,10 +8,12 @@ import type {
   StructureNode,
   StructureReply,
   StructureRelationFactCounts,
+  StructureRole,
   StructureScope,
   StructureSite,
 } from "../bindings/gosanja_web.js";
 import type { MapDirection, StructureBookmark } from "./address.js";
+import { structureRoles } from "./address.js";
 import type { Send } from "./browser-worker.js";
 import { PathLabel } from "./details.js";
 import { useDisplay } from "./display-text.js";
@@ -85,6 +87,7 @@ export function StructureInspector({
   const [sites, setSites] = useState<{
     request: string;
     edge: string;
+    role?: StructureRole;
     offset: number;
     result: Sites;
   }>();
@@ -117,6 +120,21 @@ export function StructureInspector({
   const view = loaded?.view;
   const viewReady = loaded?.request === scopeRequest;
   const loadingView = !viewReady && !problem;
+  const role = bookmark.role;
+  const roleMatches = useMemo(
+    () =>
+      role &&
+      view &&
+      new Map(
+        view.edges.map(({ id, role_counts }) => [
+          id,
+          role_counts.find((entry) => entry.role === role)?.counts.shown ?? 0,
+        ]),
+      ),
+    [role, view],
+  );
+  const shownFor = (item: StructureEdge) =>
+    roleMatches?.get(item.id) ?? item.counts.shown;
   useEffect(() => {
     if (viewReady && focusMap.current) {
       focusMap.current = false;
@@ -184,16 +202,21 @@ export function StructureInspector({
       );
     });
   const edgeMissing = !!(viewReady && selectedArrow && !edge);
+  const shownSites = edge ? shownFor(edge) : 0;
+  const hasMatchingSites = role === undefined || shownSites > 0;
   const site = bookmark.site ?? 0;
   const siteOffset = Math.floor(site / 50) * 50;
   const siteRequest =
-    edge && viewReady
-      ? [loaded?.revision, edge.id, siteOffset].join("/")
+    edge && viewReady && hasMatchingSites
+      ? [loaded?.revision, edge.id, role, siteOffset].join("/")
       : undefined;
   const page =
     siteRequest && sites?.request === siteRequest ? sites.result : undefined;
-  const displayedSites = sites?.edge === edgeKey ? sites : undefined;
-  const loadingSites = !!edge && !page && !detailProblem;
+  const displayedSites =
+    hasMatchingSites && sites?.edge === edgeKey && sites?.role === role
+      ? sites
+      : undefined;
+  const loadingSites = !!edge && hasMatchingSites && !page && !detailProblem;
   const selectedSite =
     bookmark.site === undefined ? undefined : page?.items[site - siteOffset];
 
@@ -228,6 +251,7 @@ export function StructureInspector({
           from: edge.from,
           to: edge.to,
           offset: siteOffset,
+          role,
         },
       },
     }).then(
@@ -240,6 +264,7 @@ export function StructureInspector({
           setSites({
             request: siteRequest,
             edge: edgeKey,
+            role,
             offset: siteOffset,
             result: reply.result,
           });
@@ -320,7 +345,7 @@ export function StructureInspector({
       setCleared(false);
       setOffset(0);
       setNeighbor(undefined);
-      if (onBookmark({ scope: node.scope, groups: bookmark.groups })) {
+      if (onBookmark({ scope: node.scope, groups: bookmark.groups, role })) {
         focusMap.current = true;
       }
     } else onSource({ file: node.path });
@@ -339,7 +364,7 @@ export function StructureInspector({
         ...bookmark,
         scope: view?.scope.scope ?? root,
         edge: { from: nodeKey(from), to: nodeKey(to) },
-        site: 0,
+        site: role === undefined || shownFor(item) > 0 ? 0 : undefined,
       })
     )
       onProperties();
@@ -347,7 +372,8 @@ export function StructureInspector({
 
   function selectSite(next: StructureBookmark) {
     if (!onBookmark(next)) return false;
-    if (
+    if (next.site === undefined) openSelectedSite.current = false;
+    else if (
       selectedSite &&
       next.edge?.from === bookmark.edge?.from &&
       next.edge?.to === bookmark.edge?.to &&
@@ -356,6 +382,17 @@ export function StructureInspector({
       source.current(selectedSite.location, "site");
     else openSelectedSite.current = true;
     return true;
+  }
+
+  function changeRole(next: StructureRole | undefined) {
+    if (
+      next === role ||
+      !onBookmark({ ...bookmark, role: next, site: undefined })
+    )
+      return;
+    setCleared(false);
+    setDetailProblem(undefined);
+    openSelectedSite.current = false;
   }
 
   function chooseMap(item: MapItem) {
@@ -388,7 +425,7 @@ export function StructureInspector({
       applied && currentScope.kind === "group" && currentScope.owner === owner
         ? (view?.breadcrumbs.at(-1)?.scope ?? root)
         : currentScope;
-    if (!onBookmark({ scope, groups })) return;
+    if (!onBookmark({ scope, groups, role })) return;
     setCleared(false);
     setOffset(0);
   }
@@ -409,8 +446,24 @@ export function StructureInspector({
       .map((item) => item.id),
   );
   const visible = directions.filter((item) => !hidden.has(item.id));
-  const incomingDirections = visible.filter((item) => item.incoming);
-  const outgoingDirections = visible.filter((item) => item.outgoing);
+  const incomingDirections = visible.filter(
+    (item) => item.incoming && (role === undefined || shownFor(item) > 0),
+  );
+  const outgoingDirections = visible.filter(
+    (item) => item.outgoing && (role === undefined || shownFor(item) > 0),
+  );
+  const roleTotals = role
+    ? directions.reduce(
+        (total, item) => {
+          const shown = shownFor(item);
+          total.shown += shown;
+          total.hidden += item.counts.shown - shown;
+          total.tests += item.counts.hidden;
+          return total;
+        },
+        { shown: 0, hidden: 0, tests: 0 },
+      )
+    : undefined;
   const outsideCount = incomingDirections.length + outgoingDirections.length;
   useEffect(() => onOutsideCount(outsideCount), [onOutsideCount, outsideCount]);
   const boundary = (edges: StructureEdge[], atStart: boolean) => {
@@ -418,7 +471,7 @@ export function StructureInspector({
     const totals = new Map<number, number>();
     for (const edge of edges) {
       const target = atStart ? edge.from : edge.to;
-      totals.set(target, (totals.get(target) ?? 0) + edge.counts.shown);
+      totals.set(target, (totals.get(target) ?? 0) + shownFor(edge));
     }
     const names = [...totals].sort(
       ([a, left], [b, right]) => right - left || a - b,
@@ -468,12 +521,15 @@ export function StructureInspector({
                 class="text-button structure-edge"
                 aria-pressed={edge?.id === item.id}
                 title={from.path + " → " + to.path}
+                data-role-context={
+                  role && shownFor(item) === 0 ? "" : undefined
+                }
                 onClick={() => chooseEdge(item)}
               >
                 <span>
                   {from.name} → {to.name}
                 </span>{" "}
-                <data>{formatNumber(item.counts.shown)}</data>
+                <data>{formatNumber(shownFor(item))}</data>
               </button>
             </li>
           );
@@ -507,7 +563,10 @@ export function StructureInspector({
           <dd>{labels.counts(count.shown, count.hidden)}</dd>
         </div>
       ));
-  const siteButton = ({ location, target }: StructureSite, index: number) => {
+  const siteButton = (
+    { location, target, roles, provenance }: StructureSite,
+    index: number,
+  ) => {
     const line = ":" + (location.line + 1) + ":" + ((location.column ?? 0) + 1);
     const address = location.file + line;
     return (
@@ -535,6 +594,17 @@ export function StructureInspector({
             {labels.target}
           </button>
         )}
+        <div class="structure-site-evidence">
+          <span>
+            {roles?.length
+              ? [...new Set(roles)]
+                  .map((item) => labels.roles[item])
+                  .join(" · ")
+              : labels.roles.roleless}
+          </span>
+          {" · "}
+          <code title={provenance}>{provenance}</code>
+        </div>
       </li>
     );
   };
@@ -609,6 +679,36 @@ export function StructureInspector({
                 revision={loaded.revision}
                 mapDirection={mapDirection}
                 hiddenEdges={hidden}
+                roleMatches={roleMatches}
+                roleStatus={
+                  roleTotals &&
+                  labels.roleFilterCounts(
+                    roleTotals.shown,
+                    roleTotals.hidden,
+                    roleTotals.tests,
+                  )
+                }
+                roleControl={
+                  <select
+                    class="structure-role-filter"
+                    aria-label={labels.roleFilter}
+                    value={role ?? ""}
+                    onChange={(event) =>
+                      changeRole(
+                        structureRoles.find(
+                          (item) => item === event.currentTarget.value,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">{labels.allRoles}</option>
+                    {structureRoles.map((item) => (
+                      <option key={item} value={item}>
+                        {labels.roles[item]}
+                      </option>
+                    ))}
+                  </select>
+                }
                 action={
                   <>
                     <label class="structure-threshold">
@@ -726,7 +826,39 @@ export function StructureInspector({
             {edge && (
               <section class="structure-evidence" aria-label={labels.sites}>
                 <h3>{labels.sites}</h3>
-                <p>{labels.counts(edge.counts.shown, edge.counts.hidden)}</p>
+                <p>
+                  {role
+                    ? labels.roleFilterCounts(
+                        shownSites,
+                        edge.counts.shown - shownSites,
+                        edge.counts.hidden,
+                      )
+                    : labels.counts(edge.counts.shown, edge.counts.hidden)}
+                </p>
+                <details class="structure-role-evidence">
+                  <summary>{labels.recordedRoleEvidence}</summary>
+                  <p>{labels.roleCountExplanation}</p>
+                  <h4>{labels.roleCounts}</h4>
+                  <dl class="structure-counts">
+                    {edge.role_counts.map(({ role: item, counts }) => (
+                      <div key={item}>
+                        <dt>{labels.roles[item]}</dt>
+                        <dd>{labels.counts(counts.shown, counts.hidden)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <h4>{labels.provenanceCounts}</h4>
+                  <dl class="structure-counts">
+                    {edge.provenance_counts.map(({ provenance, counts }) => (
+                      <div key={provenance}>
+                        <dt>
+                          <code>{provenance}</code>
+                        </dt>
+                        <dd>{labels.counts(counts.shown, counts.hidden)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
                 <details class="structure-index">
                   <summary>{labels.kindCounts}</summary>
                   <p>{labels.references(edge.counts.shown)}</p>
@@ -756,68 +888,79 @@ export function StructureInspector({
                   )}
                   <p class="muted">{labels.kindCountsNote}</p>
                 </details>
-                <div class="detail-actions structure-site-controls">
-                  <button
-                    class="quiet"
-                    aria-label={labels.earlier}
-                    title={labels.earlier}
-                    disabled={
-                      site === 0 || !page || bookmark.site === undefined
-                    }
-                    onClick={() => selectSite({ ...bookmark, site: site - 1 })}
-                  >
-                    ‹ {labels.siteShort}
-                  </button>
-                  <button
-                    class="quiet"
-                    aria-label={labels.later}
-                    title={labels.later}
-                    disabled={
-                      !page ||
-                      (bookmark.site !== undefined &&
-                        site + 1 >= edge.counts.shown)
-                    }
-                    onClick={() =>
-                      selectSite({
-                        ...bookmark,
-                        site: bookmark.site === undefined ? 0 : site + 1,
-                      })
-                    }
-                  >
-                    {labels.siteShort} ›
-                  </button>
-                  <button
-                    class="quiet"
-                    aria-label={labels.earlierPage}
-                    title={labels.earlierPage}
-                    disabled={!page || siteOffset === 0}
-                    onClick={() =>
-                      selectSite({
-                        ...bookmark,
-                        site: Math.max(0, siteOffset - 50),
-                      })
-                    }
-                  >
-                    {labels.earlierPage}
-                  </button>
-                  <span>
-                    {labels.sitePage(
-                      Math.floor(siteOffset / 50) + 1,
-                      Math.ceil(edge.counts.shown / 50),
-                    )}
-                  </span>
-                  <button
-                    class="quiet"
-                    aria-label={labels.nextPage}
-                    title={labels.nextPage}
-                    disabled={page?.next == null}
-                    onClick={() =>
-                      selectSite({ ...bookmark, site: siteOffset + 50 })
-                    }
-                  >
-                    {labels.nextPage}
-                  </button>
-                </div>
+                {!hasMatchingSites && (
+                  <p class="muted">
+                    {labels.noRoleSites}{" "}
+                    <button class="quiet" onClick={() => changeRole(undefined)}>
+                      {labels.allRoles}
+                    </button>
+                  </p>
+                )}
+                {hasMatchingSites && (
+                  <div class="detail-actions structure-site-controls">
+                    <button
+                      class="quiet"
+                      aria-label={labels.earlier}
+                      title={labels.earlier}
+                      disabled={
+                        site === 0 || !page || bookmark.site === undefined
+                      }
+                      onClick={() =>
+                        selectSite({ ...bookmark, site: site - 1 })
+                      }
+                    >
+                      ‹ {labels.siteShort}
+                    </button>
+                    <button
+                      class="quiet"
+                      aria-label={labels.later}
+                      title={labels.later}
+                      disabled={
+                        !page ||
+                        (bookmark.site !== undefined && site + 1 >= shownSites)
+                      }
+                      onClick={() =>
+                        selectSite({
+                          ...bookmark,
+                          site: bookmark.site === undefined ? 0 : site + 1,
+                        })
+                      }
+                    >
+                      {labels.siteShort} ›
+                    </button>
+                    <button
+                      class="quiet"
+                      aria-label={labels.earlierPage}
+                      title={labels.earlierPage}
+                      disabled={!page || siteOffset === 0}
+                      onClick={() =>
+                        selectSite({
+                          ...bookmark,
+                          site: Math.max(0, siteOffset - 50),
+                        })
+                      }
+                    >
+                      {labels.earlierPage}
+                    </button>
+                    <span>
+                      {labels.sitePage(
+                        Math.floor(siteOffset / 50) + 1,
+                        Math.ceil(shownSites / 50),
+                      )}
+                    </span>
+                    <button
+                      class="quiet"
+                      aria-label={labels.nextPage}
+                      title={labels.nextPage}
+                      disabled={page?.next == null}
+                      onClick={() =>
+                        selectSite({ ...bookmark, site: siteOffset + 50 })
+                      }
+                    >
+                      {labels.nextPage}
+                    </button>
+                  </div>
+                )}
                 {loadingSites && (
                   <p class="structure-progress" role="status">
                     {labels.loadingSites}

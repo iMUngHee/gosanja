@@ -651,6 +651,7 @@ export function Snapshot({
     const scope = {
       scope: { kind: "directory" as const, path },
       groups: structure?.groups ?? [],
+      role: structure?.role,
     };
     const route = { kind: "files" as const, directory: path };
     if (
@@ -1233,6 +1234,7 @@ export function Snapshot({
                         const next = {
                           scope: { kind: "directory" as const, path: "" },
                           groups: structure?.groups ?? [],
+                          role: structure?.role,
                         };
                         if (
                           !acceptBookmark({

@@ -1,6 +1,6 @@
 import type { MapDirection } from "./address.js";
 import type { ComponentChild } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { AtlasIcon } from "./icons.js";
 import type { MapScene as Scene } from "../bindings/gosanja_map.js";
 import type {
@@ -61,6 +61,9 @@ export function StructureMap({
   mapDirection,
   selection,
   hiddenEdges,
+  roleMatches,
+  roleStatus,
+  roleControl,
   action,
   onSelect,
   onTrunk,
@@ -71,6 +74,9 @@ export function StructureMap({
   mapDirection: MapDirection;
   selection?: MapItem;
   hiddenEdges: ReadonlySet<number>;
+  roleMatches?: ReadonlyMap<number, number>;
+  roleStatus?: string;
+  roleControl: ComponentChild;
   action: ComponentChild;
   onSelect: (item: MapItem) => void;
   onTrunk: (ids: number[]) => void;
@@ -85,6 +91,16 @@ export function StructureMap({
   selected.current = selection;
   const hidden = useRef(hiddenEdges);
   hidden.current = hiddenEdges;
+  const mutedRoleEdges = useMemo(
+    () =>
+      roleMatches &&
+      new Set(
+        [...roleMatches].filter(([, count]) => count === 0).map(([id]) => id),
+      ),
+    [roleMatches],
+  );
+  const roles = useRef({ matches: roleMatches, muted: mutedRoleEdges });
+  roles.current = { matches: roleMatches, muted: mutedRoleEdges };
   const format = useRef(formatNumber);
   format.current = formatNumber;
   const formatFiles = useRef(labels.cardFiles);
@@ -246,6 +262,10 @@ export function StructureMap({
         {
           ...current.geometry,
           hidden_edges: hidden.current,
+          muted_edges: roles.current.muted,
+          role_opacity: roles.current.muted
+            ? Number(value("--map-role-context-opacity"))
+            : undefined,
           edge_colors: new Map(
             Array.from(current.kindsByEdge, ([id, kind]) => [
               id,
@@ -255,8 +275,11 @@ export function StructureMap({
           node_details: current.fileCounts.map((count) =>
             formatFiles.current(count),
           ),
-          edge_labels: current.geometry.edge_labels.map((count) =>
-            format.current(Number(count)),
+          edge_labels: current.geometry.edge_labels.map((count, index) =>
+            format.current(
+              roles.current.matches?.get(current.geometry.edges[index * 5]) ??
+                Number(count),
+            ),
           ),
         },
         camera,
@@ -559,7 +582,7 @@ export function StructureMap({
     };
   }, []);
 
-  useEffect(repaint, [selection, formatNumber]);
+  useEffect(repaint, [selection, formatNumber, roleMatches]);
 
   useEffect(() => {
     active.current?.map.set_hidden_edges(Uint32Array.from(hiddenEdges));
@@ -654,26 +677,30 @@ export function StructureMap({
   const hoveredName = view.nodes.find(({ node }) => node.id === hoveredCard)
     ?.node.name;
   const hoveredDirection = view.edges.find((edge) => edge.id === hoveredEdge);
+  const shownFor = ({ id, counts }: StructureEdge) =>
+    roleMatches?.get(id) ?? counts.shown;
   const hoveredDescription =
     hoveredDirection &&
-    [
-      labels.references(hoveredDirection.counts.shown) +
-        " (" +
-        hoveredDirection.reference_kinds
-          .filter(({ counts }) => counts.shown > 0)
-          .map(
-            ({ kind, counts }) =>
-              labels.relationKinds[kind] + " " + formatNumber(counts.shown),
-          )
-          .join(", ") +
-        ")",
-      view.call_facts.observed_call_rows
-        ? labels.callCount(hoveredDirection.independent_facts.calls.shown)
-        : labels.callFacts.absent,
-      labels.implementationCount(
-        hoveredDirection.independent_facts.implements.shown,
-      ),
-    ].join(" · ");
+    (roleMatches
+      ? labels.references(shownFor(hoveredDirection))
+      : [
+          labels.references(hoveredDirection.counts.shown) +
+            " (" +
+            hoveredDirection.reference_kinds
+              .filter(({ counts }) => counts.shown > 0)
+              .map(
+                ({ kind, counts }) =>
+                  labels.relationKinds[kind] + " " + formatNumber(counts.shown),
+              )
+              .join(", ") +
+            ")",
+          view.call_facts.observed_call_rows
+            ? labels.callCount(hoveredDirection.independent_facts.calls.shown)
+            : labels.callFacts.absent,
+          labels.implementationCount(
+            hoveredDirection.independent_facts.implements.shown,
+          ),
+        ].join(" · "));
   const sharedIds =
     hoveredDirections.length > 1 ? new Set(hoveredDirections) : undefined;
   const sharedDirections = sharedIds
@@ -682,10 +709,11 @@ export function StructureMap({
   const names = sharedIds
     ? new Map(view.nodes.map(({ node }) => [node.id, node.name]))
     : undefined;
-  const selectedCount =
+  const selectedDirection =
     selection?.kind === "edge"
-      ? view.edges.find((edge) => edge.id === selection.id)?.counts.shown
+      ? view.edges.find((edge) => edge.id === selection.id)
       : undefined;
+  const selectedCount = selectedDirection && shownFor(selectedDirection);
   function scrollTo(axis: number, offset: number) {
     const current = active.current;
     const surface = canvas.current;
@@ -884,12 +912,17 @@ export function StructureMap({
                 />
               ) : null,
             )}
+            <div class="structure-role-in-options">{roleControl}</div>
             {action}
           </div>
         </div>
       )}
       <div class="structure-map-notices map-workspace-notices">
+        <div class="structure-role-desktop">{roleControl}</div>
         <div class="structure-notice-copy">
+          <span class="structure-role-status" role="status">
+            {roleStatus}
+          </span>
           {sharedDirections.length > 1 ? (
             <div
               class="structure-shared-tooltip"
@@ -902,10 +935,10 @@ export function StructureMap({
             >
               <p>{labels.directionCount(sharedDirections.length)}</p>
               <ul aria-label={labels.trunkDirections}>
-                {sharedDirections.map(({ id, from, to, counts }) => (
-                  <li key={id}>
-                    {names?.get(from)} → {names?.get(to)} ·{" "}
-                    {labels.references(counts.shown)}
+                {sharedDirections.map((edge) => (
+                  <li key={edge.id}>
+                    {names?.get(edge.from)} → {names?.get(edge.to)} ·{" "}
+                    {labels.references(shownFor(edge))}
                   </li>
                 ))}
               </ul>

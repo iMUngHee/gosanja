@@ -11,6 +11,7 @@ export type MapGeometry = {
   branches?: ReadonlyMap<number, { trunk: number; atTarget: boolean }>;
   hidden_edges?: ReadonlySet<number>;
   muted_edges?: ReadonlySet<number>;
+  role_opacity?: number;
   dashed_edges?: ReadonlySet<number>;
   linked_edge_labels?: boolean;
   shared_corridors?: boolean;
@@ -687,10 +688,12 @@ function paintCorridors(
       : parts.every((part) => part.color === color)
         ? color
         : (colors.mixed ?? colors.edge);
-    context.globalAlpha =
-      !active && (focused !== undefined || parts.every((part) => part.muted))
-        ? backgroundOpacity
-        : 1;
+    const roleOpacity = parts.every((part) => part.muted)
+      ? (geometry.role_opacity ?? backgroundOpacity)
+      : 1;
+    context.globalAlpha = active
+      ? 1
+      : Math.min(roleOpacity, focused ? backgroundOpacity : 1);
     context.lineWidth = (active ? 3 : parts.length > 1 ? 2.4 : 1.25) / zoom;
     return active;
   }
@@ -863,7 +866,12 @@ function paintEdgeLabels(
     const width = halfWidth * 2;
     const height = halfHeight * 2;
     const active = focused?.has(id);
-    const opacity = !focused || active ? 1 : backgroundOpacity;
+    const roleOpacity = geometry.muted_edges?.has(id)
+      ? (geometry.role_opacity ?? 1)
+      : 1;
+    const opacity = active
+      ? 1
+      : Math.min(roleOpacity, focused ? backgroundOpacity : 1);
     const ignoreDimmed = focusCounts && active;
     const blocksLabel = (blocker: PaintBlocker) =>
       !(ignoreDimmed && blocker.dimmed);
