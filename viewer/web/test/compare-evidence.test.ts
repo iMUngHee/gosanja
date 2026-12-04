@@ -60,6 +60,7 @@ test("direction coverage includes ambiguous and unavailable sites after the firs
       test: false,
       counterpart_from: undefined,
       retained: false,
+      ordinal: line,
     }));
   const sites = { old: makeSites("old"), new: makeSites("new") };
   const attachment: CommitEvidence = {
@@ -181,21 +182,165 @@ function input() {
 const verify = (side: string, key: string, raw: DefinitionAnchor | null) =>
   side === "new" && key === "group" && raw !== null && sameAnchor(raw, anchor);
 
-test("distinguishes 1.2 attachments from malformed evidence", () => {
-  assert.throws(
-    () =>
-      readCommitEvidence(
-        asBytes({ ...input(), version: "1.2" }),
-        digests,
-        verify,
-      ),
-    { code: "unsupportedAttachmentVersion" },
-  );
+test("rejects malformed evidence versions", () => {
   assert.throws(
     () =>
       readCommitEvidence(asBytes({ ...input(), version: {} }), digests, verify),
     { code: "invalidAttachment" },
   );
+});
+
+const countedSite: ReferenceSite = {
+  side: "old",
+  from: "caller",
+  to: "callee",
+  roles: ["read"],
+  path: "src/lib.rs",
+  range: [0, 1, 0, 2],
+};
+
+function countedEvidence() {
+  return {
+    ...input(),
+    version: "1.2",
+    reference_sites: {
+      coverage: "truncated",
+      counts: {
+        recorded: 19,
+        unchanged: 15,
+        omitted: 3,
+        attributed: 0,
+        ambiguous: 1,
+        unavailable: 0,
+      },
+      reasons: { unverified_movement: 1, entry_limit: 3 },
+      git_calls: 0,
+      items: [
+        {
+          ...countedSite,
+          status: "ambiguous",
+          reason: "unverified_movement",
+          commits: [],
+        },
+      ],
+      omission_index: {
+        old: { recorded: 9, omitted_bits: "8001" },
+        new: { recorded: 10, omitted_bits: "0100" },
+      },
+    },
+  };
+}
+
+const countedDomain = {
+  count: (side: ReferenceSite["side"]) => (side === "old" ? 9 : 10),
+  find: (site: ReferenceSite) =>
+    referenceSiteKey(site) === referenceSiteKey(countedSite) ? 0 : undefined,
+};
+
+test("1.2 validates exact side ordinals and all bitmap admission invariants", () => {
+  const read = (value: ReturnType<typeof countedEvidence>) =>
+    readCommitEvidence(
+      asBytes(value),
+      digests,
+      verify,
+      undefined,
+      countedDomain,
+    );
+  assert.equal(
+    referenceEvidence(read(countedEvidence()), countedSite).kind,
+    "ambiguous",
+  );
+
+  for (const [label, mutate] of Object.entries({
+    truncated: (s) => {
+      s.omission_index.old.omitted_bits = "81";
+    },
+    paddedLength: (s) => {
+      s.omission_index.old.omitted_bits = "800100";
+    },
+    uppercase: (s) => {
+      s.omission_index.old.omitted_bits = "A000";
+    },
+    nonHex: (s) => {
+      s.omission_index.old.omitted_bits = "8g01";
+    },
+    padding: (s) => {
+      s.omission_index.old.omitted_bits = "8002";
+    },
+    sideTotal: (s) => {
+      s.omission_index.old = { recorded: 17, omitted_bits: "800100" };
+      s.omission_index.new = { recorded: 2, omitted_bits: "01" };
+    },
+    globalTotal: (s) => {
+      s.counts.recorded++;
+      s.counts.unchanged++;
+    },
+    popcount: (s) => {
+      s.omission_index.old.omitted_bits = "8000";
+    },
+    duplicateKey: (s) => {
+      s.items.push(s.items[0]!);
+      s.counts.ambiguous++;
+      s.reasons.unverified_movement++;
+    },
+    retainedOverlap: (s) => {
+      s.omission_index.old.omitted_bits = "0101";
+    },
+  } satisfies Record<
+    string,
+    (section: ReturnType<typeof countedEvidence>["reference_sites"]) => void
+  >)) {
+    const value = countedEvidence();
+    mutate(value.reference_sites);
+    assert.throws(() => read(value), { code: "invalidAttachment" }, label);
+  }
+  const wrongSite = countedEvidence();
+  wrongSite.reference_sites.items[0]!.to = "different";
+  assert.throws(() => read(wrongSite), { code: "attachmentAnchorMismatch" });
+  const wrongBundle = countedEvidence();
+  wrongBundle.bundles = structuredClone(digests);
+  wrongBundle.bundles.old[5]![1] = "b".repeat(64);
+  assert.throws(() => read(wrongBundle), { code: "attachmentBundleMismatch" });
+});
+
+test("1.2 counts bitmap omissions on filtered pages with no retained items", () => {
+  const value = countedEvidence();
+  value.reference_sites.items = [];
+  value.reference_sites.counts.ambiguous = 0;
+  value.reference_sites.counts.unchanged = 16;
+  value.reference_sites.reasons.unverified_movement = 0;
+  const attachment = readCommitEvidence(
+    asBytes(value),
+    digests,
+    verify,
+    undefined,
+    countedDomain,
+  );
+  const pages = {
+    old: [0, 7, 8],
+    new: [0, 1],
+  };
+  function summarize(hideTests: boolean) {
+    return summarizeDirectionReferences(attachment, (side, offset) => {
+      const visible = pages[side].filter(
+        (ordinal) => !hideTests || ordinal !== 0,
+      );
+      const ordinal = visible[offset]!;
+      return {
+        items: [{ ...countedSite, side, ordinal }],
+        matching: visible.length,
+        next: offset + 1 < visible.length ? offset + 1 : undefined,
+      };
+    });
+  }
+  assert.deepEqual(summarize(false).status.exact, {
+    old: { unchanged: 1, omitted: 2 },
+    new: { unchanged: 1, omitted: 1 },
+  });
+  assert.deepEqual(summarize(true).status.exact, {
+    old: { unchanged: 0, omitted: 2 },
+    new: { unchanged: 1, omitted: 0 },
+  });
 });
 
 test("joins an exact group anchor and retains independent, side-scoped file history", () => {
@@ -332,7 +477,7 @@ test("reference evidence uses all fields of the recorded site key", () => {
     digests,
     verify,
     undefined,
-    () => true,
+    { find: () => 0, count: () => 3 },
   );
   assert.deepEqual(referenceEvidence(stored, site), {
     kind: "referenceLine",
@@ -358,13 +503,10 @@ test("reference evidence uses all fields of the recorded site key", () => {
     });
   assert.throws(
     () =>
-      readCommitEvidence(
-        asBytes(value),
-        digests,
-        verify,
-        undefined,
-        () => false,
-      ),
+      readCommitEvidence(asBytes(value), digests, verify, undefined, {
+        find: () => undefined,
+        count: () => 3,
+      }),
     {
       code: "attachmentAnchorMismatch",
     },

@@ -209,7 +209,20 @@ export function writeCompareAddress(
 ) {
   const url = new URL(location.href);
   if (url.searchParams.get("mode") !== "compare") return;
-  const locator = bookmark && JSON.stringify(bookmark);
+  const site = bookmark?.reference;
+  const locator =
+    bookmark &&
+    JSON.stringify({
+      ...bookmark,
+      reference: site && {
+        side: site.side,
+        from: site.from,
+        to: site.to,
+        roles: site.roles,
+        path: site.path,
+        range: site.range,
+      },
+    });
   const keys = {
     compareGroup:
       navigation.group === "publicSurface" ? undefined : navigation.group,

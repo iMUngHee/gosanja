@@ -434,10 +434,11 @@ pub struct CompareReference {
     test: bool,
     counterpart_from: Option<String>,
     retained: Option<bool>,
+    ordinal: usize,
 }
 
 impl CompareReference {
-    fn from_site(reference: &ModuleReference, side: CompareSide) -> Self {
+    fn from_site(reference: &ModuleReference, side: CompareSide, ordinal: usize) -> Self {
         let mut roles = reference
             .roles
             .iter()
@@ -464,6 +465,7 @@ impl CompareReference {
             test: reference.test,
             counterpart_from: reference.counterpart_from.as_ref().map(ToString::to_string),
             retained: reference.retained,
+            ordinal,
         }
     }
 }
@@ -577,8 +579,14 @@ pub(crate) fn view(
         },
         CompareRoute::Sites { side, from, to } => CompareView::Sites {
             page: page(
-                model.edge_sites(side.into(), ModuleId(from), ModuleId(to), tests, window)?,
-                |site| CompareReference::from_site(site, side),
+                model.edge_sites_with_ordinals(
+                    side.into(),
+                    ModuleId(from),
+                    ModuleId(to),
+                    tests,
+                    window,
+                )?,
+                |(site, ordinal)| CompareReference::from_site(site, side, ordinal),
             ),
         },
         CompareRoute::Treemap { module } => CompareView::Treemap {

@@ -24,8 +24,8 @@ change may break compatibility, and an entry here says so when it does.
   a visible reference edge, and rows with unknown placement. Reference counts,
   evidence pages and bookmarked reference selections keep their existing meaning.
 - Use `--reference-site-counts` to produce commit evidence 1.2. It identifies
-  omitted reference sites so readers can count omitted and unchanged sites for
-  each comparison direction. The viewer has yet to gain support for 1.2.
+  omitted reference sites so Compare can show separate omitted and unchanged
+  site counts for the selected direction and test filter.
   Readers that support only 1.0 and 1.1 reject 1.2. Use `--reference-sites`
   for those readers.
 

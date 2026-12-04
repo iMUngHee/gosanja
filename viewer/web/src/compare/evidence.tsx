@@ -199,12 +199,23 @@ export function EvidenceMark({
 function ReferenceStatus({ status }: { status?: DirectionReferenceStatus }) {
   const { labels, number } = useCompareText();
   if (!status) return;
-  const entries = (
+  const entries: [string, number][] = (
     [
       [labels.ambiguousSites, status.ambiguous],
       [labels.unavailableSites, status.unavailable],
-    ] as const
+    ] satisfies [string, number][]
   ).filter(([, count]) => count > 0);
+  if (status.exact)
+    entries.push(
+      [
+        labels.unchangedSites,
+        status.exact.old.unchanged + status.exact.new.unchanged,
+      ],
+      [
+        labels.omittedSites,
+        status.exact.old.omitted + status.exact.new.omitted,
+      ],
+    );
   if (!entries.length && !status.unrecorded) return;
   return (
     <span class="compare-reference-status">

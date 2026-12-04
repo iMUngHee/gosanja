@@ -144,6 +144,12 @@ pub struct ModuleReference {
     pub retained: Option<bool>,
 }
 
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct DirectionSite {
+    pub reference: ModuleReference,
+    pub ordinal: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreemapEntity {
     pub module: ModuleId,
@@ -190,7 +196,8 @@ pub(super) struct Graph {
     pub edges: Vec<ModuleEdge>,
     pub treemap: Vec<TreemapEntity>,
     pub filtered_packages: Option<PackageChanges>,
-    pub sites: [BTreeMap<(ModuleId, ModuleId), Vec<ModuleReference>>; 2],
+    pub sites: [BTreeMap<(ModuleId, ModuleId), Vec<DirectionSite>>; 2],
+    pub reference_ordinals: [ReferenceOrdinals; 2],
     file_modules: [Vec<ModuleId>; 2],
     unassigned: [[usize; 2]; 2],
     pub unassigned_entities: [usize; 2],
@@ -229,27 +236,66 @@ impl SnapshotModel {
         path: &str,
         range: Range,
     ) -> bool {
-        let Some(origin) = self.entity_index(from) else {
-            return false;
-        };
-        let Some(target) = self
+        self.reference_site_position(from, to, roles, path, range)
+            .is_some()
+    }
+
+    pub(super) fn reference_site_position(
+        &self,
+        from: &str,
+        to: &str,
+        roles: &[RefRole],
+        path: &str,
+        range: Range,
+    ) -> Option<(usize, usize)> {
+        let origin = self.entity_index(from)?;
+        let target = self
             .entity_index(to)
-            .or_else(|| self.external_index(to).map(|id| self.entities.len() + id))
-        else {
-            return false;
-        };
+            .or_else(|| self.external_index(to).map(|id| self.entities.len() + id))?;
         let roles = role_bits(roles);
-        self.entities[origin].outgoing.iter().any(|&index| {
+        self.entities[origin].outgoing.iter().find_map(|&index| {
             let row = &self.relations[index];
-            row.rel == Rel::Ref
-                && row.to as usize == target
-                && role_bits(row.roles.as_deref().unwrap_or_default()) == roles
-                && row
-                    .sites
-                    .iter()
-                    .flatten()
-                    .any(|site| site.file() == path && site.range() == range)
+            if row.rel != Rel::Ref
+                || row.to as usize != target
+                || role_bits(row.roles.as_deref().unwrap_or_default()) != roles
+            {
+                return None;
+            }
+            row.sites
+                .iter()
+                .flatten()
+                .position(|site| site.file() == path && site.range() == range)
+                .map(|site| (index, site))
         })
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct ReferenceOrdinals {
+    starts: Vec<usize>,
+    pub count: usize,
+}
+
+impl ReferenceOrdinals {
+    fn new(snapshot: &SnapshotModel) -> Self {
+        let mut count = 0;
+        // The compact relations and their site arrays preserve the admitted table order.
+        let starts = snapshot
+            .relations
+            .iter()
+            .map(|row| {
+                let start = count;
+                if row.rel == Rel::Ref {
+                    count += row.sites.as_deref().unwrap_or_default().len();
+                }
+                start
+            })
+            .collect();
+        Self { starts, count }
+    }
+
+    pub fn at(&self, row: usize, site: usize) -> Option<usize> {
+        self.starts.get(row)?.checked_add(site)
     }
 }
 
@@ -370,6 +416,9 @@ impl Graph {
             treemap: Vec::new(),
             filtered_packages: None,
             sites: Default::default(),
+            reference_ordinals: sides
+                .each_ref()
+                .map(|side| ReferenceOrdinals::new(side.snapshot)),
             file_modules,
             unassigned: [[0; 2]; 2],
             unassigned_entities: [0; 2],
@@ -498,13 +547,14 @@ impl Graph {
         let references = snapshot
             .relations
             .iter()
-            .filter(|relation| relation.rel == Rel::Ref)
-            .filter_map(|relation| {
+            .enumerate()
+            .filter(|(_, relation)| relation.rel == Rel::Ref)
+            .filter_map(|(row, relation)| {
                 let target = relation.to as usize;
                 let entity = snapshot.tables.entities.get(target)?;
                 let positions = relation.sites.as_deref().unwrap_or_default();
                 if let Some(site) = positions.first() {
-                    rows_by_site.insert(std::ptr::from_ref(site), relation);
+                    rows_by_site.insert(std::ptr::from_ref(site), row);
                 }
                 Some(Reference {
                     target_module: self
@@ -543,14 +593,15 @@ impl Graph {
                     .into_iter()
                     .map(|observation| {
                         // Equal ranges can belong to different rows. The borrowed site keeps its row identity.
-                        let relation = rows_by_site[&std::ptr::from_ref(observation.site)];
+                        let row = rows_by_site[&std::ptr::from_ref(observation.site)];
+                        let relation = &snapshot.relations[row];
                         let entity = |id| {
                             let EntityRow { key: symbol, .. } =
                                 &snapshot.tables.entities[id as usize];
                             symbol.as_str()
                         };
                         let (partner, retained) = peers.of(relation);
-                        ModuleReference {
+                        let reference = ModuleReference {
                             path: intern(observation.site.file()),
                             range: observation.site.range(),
                             from: intern(entity(relation.from)),
@@ -559,6 +610,10 @@ impl Graph {
                             test: observation.test,
                             counterpart_from: partner.map(&mut intern),
                             retained,
+                        };
+                        DirectionSite {
+                            reference,
+                            ordinal: self.reference_ordinals[i].starts[row],
                         }
                     })
                     .collect::<Vec<_>>();

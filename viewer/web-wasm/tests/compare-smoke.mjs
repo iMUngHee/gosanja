@@ -26,8 +26,8 @@ try {
   assert.throws(() => compare.query({ route: { kind: "sites", side: "old", from: 2 ** 32 - 1, to: 0 } }), { kind: "request" });
   assert.equal(compare.has_file("old", "src/lib.rs"), true);
 
-  const rows = async (file) => (await readFile(
-    join(fixture, "old", "expected", file), "utf8",
+  const rows = async (file, side = "old") => (await readFile(
+    join(fixture, side, "expected", file), "utf8",
   )).trimEnd().split("\n").map((row) => JSON.parse(row));
   const entities = await rows("entities.jsonl");
   const files = await rows("files.jsonl");
@@ -76,6 +76,26 @@ try {
     { path: "src/main.rs" },
     { range: [0, 0, 0, 1] },
   ]) assert.equal(compare.verify_reference_site({ ...site, ...changed }), false);
+
+  const moduleEdges = compare.query({ route: { kind: "edges" } }).page.items;
+  for (const side of ["old", "new"]) {
+    const positions = (await rows("relations.jsonl", side))
+      .filter((row) => row.rel === "ref")
+      .flatMap(({ from, to, roles, sites }) => sites.map(([path, ...range]) => ({
+        side, from, to, roles: [...(roles ?? [])].sort(), path, range,
+      })));
+    assert.equal(compare.reference_site_count(side), positions.length);
+    for (const [ordinal, position] of positions.entries()) {
+      assert.equal(compare.reference_site_ordinal(position), ordinal);
+    }
+    assert.equal(compare.reference_site_ordinal({ ...site, side, from: "absent" }), undefined);
+    for (const { from, to } of moduleEdges) {
+      const direction = compare.query({ route: { kind: "sites", side, from, to } });
+      for (const { ordinal, test, counterpart_from, retained, ...position } of direction.page.items) {
+        assert.deepEqual(position, positions[ordinal]);
+      }
+    }
+  }
 
   const source = await readFile(join(fixture, "old", "src", "lib.rs"));
   assert.ok(compare.verify_source("old", "src/lib.rs", source, {}).recorded_lines > 0);

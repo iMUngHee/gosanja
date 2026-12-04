@@ -967,7 +967,7 @@ test("direction rows and details share exact site evidence and preserve selectio
   const total = (await totalSites("old")) + (await totalSites("new"));
   await attachEvidence(page, { ...attachment, version: "1.2" });
   await expect(page.getByRole("alert")).toContainText(
-    "Commit evidence version 1.2 is unsupported. Use --reference-sites to generate version 1.1.",
+    "The commit evidence has an invalid format.",
   );
   await attachEvidence(page, attachment);
   await expect(row).toContainText(/1 commit touched these files/);
@@ -1064,6 +1064,10 @@ test("direction rows and details share exact site evidence and preserve selectio
   expect(reader!.y).toBeGreaterThanOrEqual(map!.y + map!.height);
   await expect(page).toHaveURL(/comparePane=both/);
   const bookmark = page.url();
+  expect(
+    JSON.parse(new URL(bookmark).searchParams.get("compareSelection")!)
+      .reference,
+  ).not.toHaveProperty("ordinal");
   const fresh = await page.context().newPage();
   try {
     await fresh.goto(bookmark);
@@ -1102,6 +1106,101 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(/comparePane=changes/);
+});
+
+test("1.2 shows omitted sites for the selected direction and retains evidence after a bad upload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1480, height: 960 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByRole("button", { name: "Compare releases", exact: true })
+    .click();
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Module dependencies/ }).click();
+  const row = page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "src/bin → src" });
+  await row.click();
+  const detail = page.locator(".compare-row-detail");
+
+  const makeIndex = async (side: "old" | "new") => {
+    const relations = await readFile(
+      resolve(fixture, side, "expected", "relations.jsonl"),
+      "utf8",
+    );
+    const sites: [string, number, number, number, number][] = relations
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((row) => row.rel === "ref")
+      .flatMap((row) => row.sites);
+    const bits = Buffer.alloc(Math.ceil(sites.length / 8));
+    if (side === "new") {
+      const ordinal = sites.findIndex(
+        ([path, line, col]) =>
+          path === "src/bin/extra.rs" && line === 1 && col === 24,
+      );
+      expect(ordinal).toBeGreaterThanOrEqual(0);
+      bits[Math.floor(ordinal / 8)]! |= 1 << (ordinal % 8);
+    }
+    return { recorded: sites.length, omitted_bits: bits.toString("hex") };
+  };
+  const [old, latest] = await Promise.all([makeIndex("old"), makeIndex("new")]);
+  const recorded = old.recorded + latest.recorded;
+  const attachment = {
+    format: "gosanja-commit-evidence",
+    version: "1.2",
+    object_format: "sha1",
+    git_version: "2.56.0",
+    history: "first-parent-interval",
+    revisions: { old: "1".repeat(40), new: "2".repeat(40) },
+    bundles: await comparisonDigests(),
+    entries: [],
+    interval_commits: { coverage: "complete", reasons: [], items: [] },
+    reference_sites: {
+      coverage: "truncated",
+      counts: {
+        recorded,
+        unchanged: recorded - 1,
+        attributed: 0,
+        ambiguous: 0,
+        unavailable: 0,
+        omitted: 1,
+      },
+      reasons: { trace_limit: 1 },
+      git_calls: 0,
+      items: [],
+      omission_index: { old, new: latest },
+    },
+  };
+  await attachEvidence(page, attachment);
+  await expect(
+    row.getByText("Omitted sites · 1", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    detail.getByText("Omitted sites · 1", { exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByText(/^Unchanged sites · \d+$/)).toBeVisible();
+
+  const invalid = structuredClone(attachment);
+  invalid.reference_sites.omission_index.new.omitted_bits = "";
+  await attachEvidence(page, invalid);
+  await expect(page.getByRole("alert")).toContainText(
+    "The commit evidence has an invalid format.",
+  );
+  await expect(
+    detail.getByText("Omitted sites · 1", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await expect(
+    detail.getByText("생략된 위치 · 1", { exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByText(/^변경 없는 위치 · \d+$/)).toBeVisible();
 });
 
 test("direction rows keep commit-specific counts and complete subjects readable", async ({

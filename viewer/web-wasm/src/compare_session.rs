@@ -452,6 +452,35 @@ impl CompareSession {
             Range(site.range),
         ))
     }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn reference_site_count(&self, side: Ts<CompareSide>) -> Result<usize, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        Ok(self.comparison()?.diff.reference_site_count(side.into()))
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a JavaScript value"
+    )]
+    pub fn reference_site_ordinal(
+        &self,
+        value: Ts<CompareEvidenceSite>,
+    ) -> Result<Option<usize>, JsValue> {
+        let site = value.to_rust().map_err(invalid_request)?;
+        let comparison = self.comparison()?;
+        Ok(comparison.diff.reference_site_ordinal(
+            site.side.into(),
+            &comparison.snapshots[site.side.index()],
+            (&site.from, &site.to),
+            &site.roles,
+            &site.path,
+            Range(site.range),
+        ))
+    }
 }
 
 impl CompareSession {

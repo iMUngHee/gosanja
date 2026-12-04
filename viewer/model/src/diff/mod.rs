@@ -12,7 +12,8 @@ use crate::{LoadError, PageRequest, SnapshotModel};
 use gosanja_schema::diff::{
     CandidateRow, Counts, EntityCounts, EntityRow, Excluded, ExternalRow, Manifest, RelationRow,
 };
-use gosanja_schema::snapshot::{LayerState, Layers};
+use gosanja_schema::position::Range;
+use gosanja_schema::snapshot::{LayerState, Layers, RefRole};
 
 pub use crate::snapshot_evidence::{TestEvidence, TestPath, TestView};
 pub use impact::{
@@ -38,6 +39,15 @@ pub struct DiffOptions {
 pub enum CompareSide {
     Old,
     New,
+}
+
+impl CompareSide {
+    const fn index(self) -> usize {
+        match self {
+            Self::Old => 0,
+            Self::New => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -553,23 +563,71 @@ impl DiffModel {
         view: TestView,
         request: PageRequest,
     ) -> Result<DiffPage<'_, &ModuleReference>, DiffQueryError> {
+        self.map_edge_sites(side, (from, to), view, request, |site| &site.reference)
+    }
+
+    /// The first-site page with each site's ordinal in the original side's reference data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid limit or either unknown module.
+    pub fn edge_sites_with_ordinals(
+        &self,
+        side: CompareSide,
+        from: ModuleId,
+        to: ModuleId,
+        view: TestView,
+        request: PageRequest,
+    ) -> Result<DiffPage<'_, (&ModuleReference, usize)>, DiffQueryError> {
+        self.map_edge_sites(side, (from, to), view, request, |site| {
+            (&site.reference, site.ordinal)
+        })
+    }
+
+    /// The number of raw reference sites on this side, before projection.
+    #[must_use]
+    pub fn reference_site_count(&self, side: CompareSide) -> usize {
+        self.graph.reference_ordinals[side.index()].count
+    }
+
+    /// The side-local ordinal of an exact site. Supply the snapshot admitted for this side.
+    #[must_use]
+    pub fn reference_site_ordinal(
+        &self,
+        side: CompareSide,
+        snapshot: &SnapshotModel,
+        endpoints: (&str, &str),
+        roles: &[RefRole],
+        path: &str,
+        range: Range,
+    ) -> Option<usize> {
+        let (relation_index, site_index) =
+            snapshot.reference_site_position(endpoints.0, endpoints.1, roles, path, range)?;
+        self.graph.reference_ordinals[side.index()].at(relation_index, site_index)
+    }
+
+    fn map_edge_sites<'a, T>(
+        &'a self,
+        side: CompareSide,
+        direction: (ModuleId, ModuleId),
+        view: TestView,
+        request: PageRequest,
+        map: impl Fn(&'a modules::DirectionSite) -> T,
+    ) -> Result<DiffPage<'a, T>, DiffQueryError> {
+        let (from, to) = direction;
         self.graph.check_module(Some(from))?;
         self.graph.check_module(Some(to))?;
-        let index = match side {
-            CompareSide::Old => 0,
-            CompareSide::New => 1,
-        };
-        let sites = self.graph.sites[index]
-            .get(&(from, to))
+        let sites = self.graph.sites[side.index()]
+            .get(&direction)
             .into_iter()
             .flatten();
         page(
             sites.map(|item| {
                 let tags = Tags {
-                    test_only: item.test,
+                    test_only: item.reference.test,
                     ..Tags::default()
                 };
-                (item, tags, view.accepts(item.test))
+                (map(item), tags, view.accepts(item.reference.test))
             }),
             request,
             self.coverage(view),
@@ -591,6 +649,7 @@ impl DiffModel {
         Ok(self.graph.sites.each_ref().map(|edges| {
             let mut paths = Vec::new();
             for item in edges.get(&(from, to)).into_iter().flatten() {
+                let item = &item.reference;
                 if view.accepts(item.test) && paths.last().copied() != Some(item.path.as_ref()) {
                     paths.push(item.path.as_ref());
                 }

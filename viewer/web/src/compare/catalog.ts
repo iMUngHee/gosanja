@@ -171,14 +171,14 @@ export const englishCompare = {
   unavailableReferenceHistory: "Reference-site coverage unavailable",
   ambiguousSites: "Ambiguous sites",
   unavailableSites: "Unavailable sites",
+  unchangedSites: "Unchanged sites",
+  omittedSites: "Omitted sites",
   unrecordedSites: (count: number) =>
     `Unrecorded sites · ${new Intl.NumberFormat("en").format(count)} (unchanged or omitted)`,
   omittedAttachmentSites: "Omitted sites in attachment",
   bookmarkSelectionMissing: "The saved change or reference could not be found.",
   outsidePaths: "Paths outside the snapshot indexes",
   invalidAttachment: "The commit evidence has an invalid format.",
-  unsupportedAttachmentVersion:
-    "Commit evidence version 1.2 is unsupported. Use --reference-sites to generate version 1.1.",
   attachmentBundleMismatch: "The commit evidence belongs to different bundles.",
   attachmentRevisionMismatch: "The commit evidence has different revisions.",
   attachmentAnchorMismatch:
@@ -383,6 +383,8 @@ export const koreanCompare: typeof englishCompare = {
   unavailableReferenceHistory: "참조 위치 근거를 확인할 수 없습니다.",
   ambiguousSites: "모호한 위치",
   unavailableSites: "확인 불가 위치",
+  unchangedSites: "변경 없는 위치",
+  omittedSites: "생략된 위치",
   unrecordedSites: (count: number) =>
     `미기록 ${new Intl.NumberFormat("ko").format(count)}개 (변경 없는 위치 또는 생략)`,
   omittedAttachmentSites: "첨부에서 생략된 위치",
@@ -390,8 +392,6 @@ export const koreanCompare: typeof englishCompare = {
     "저장된 변경 항목이나 참조 위치를 찾을 수 없습니다.",
   outsidePaths: "스냅샷에 기록되지 않은 경로",
   invalidAttachment: "커밋 근거 형식이 잘못되었습니다.",
-  unsupportedAttachmentVersion:
-    "커밋 근거 1.2 버전은 지원하지 않습니다. --reference-sites로 만든 1.1 버전을 사용하세요.",
   attachmentBundleMismatch: "커밋 근거가 다른 번들에 속합니다.",
   attachmentRevisionMismatch: "커밋 근거의 리비전이 다릅니다.",
   attachmentAnchorMismatch: "커밋 근거 위치가 스냅샷과 다릅니다.",

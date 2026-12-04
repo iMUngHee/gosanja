@@ -38,6 +38,8 @@ fn encoded_rows<T: serde::Serialize>(rows: &[T]) -> Vec<u8> {
 
 #[test]
 fn diff_loader_accepts_nonempty_core_output() {
+    use gosanja_schema::snapshot::{RefRole, Rel, RelationRow};
+
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/diff-basic");
     let old_path = fixtures.join("old/expected");
     let new_path = fixtures.join("new/expected");
@@ -76,6 +78,46 @@ fn diff_loader_accepts_nonempty_core_output() {
             .zip(&product.relations)
             .all(|(actual, expected)| *actual == RawDiffRow::Relation(expected))
     );
+
+    let relations = fs::read_to_string(old_path.join("relations.jsonl")).unwrap();
+    let mut expected = 0;
+    for row in relations
+        .lines()
+        .map(|row| serde_json::from_str::<RelationRow>(row).unwrap())
+    {
+        if row.rel == Rel::Ref {
+            let roles = row.roles.as_deref().unwrap_or_default();
+            for site in row.sites.iter().flatten() {
+                assert!(old.has_reference_site(
+                    &row.from,
+                    &row.to,
+                    roles,
+                    site.file(),
+                    site.range()
+                ));
+                assert!(!old.has_reference_site(
+                    &row.from,
+                    &row.to,
+                    &[RefRole::Unknown],
+                    site.file(),
+                    site.range()
+                ));
+                assert_eq!(
+                    model.reference_site_ordinal(
+                        CompareSide::Old,
+                        &old,
+                        (&row.from, &row.to),
+                        roles,
+                        site.file(),
+                        site.range()
+                    ),
+                    Some(expected)
+                );
+                expected += 1;
+            }
+        }
+    }
+    assert_eq!(model.reference_site_count(CompareSide::Old), expected);
 }
 
 #[test]
@@ -509,6 +551,85 @@ fn module_reference_pages_use_the_same_first_sites_as_the_counts() {
         model.edge_paths(from, to, TestView::HideTests).unwrap(),
         [Vec::<&str>::new(), vec![]],
     );
+}
+
+#[test]
+fn reference_ordinals_follow_original_rows_and_survive_page_filters() {
+    use gosanja_schema::{position::Range, snapshot::RefRole};
+
+    let (mut old, mut new, mut packet) = example();
+    new.tables[4][1]["sites"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(["app/main", 2, 0, 2, 1]));
+    for (side, snapshot) in [("old", &mut old), ("new", &mut new)] {
+        snapshot.tables[4].insert(
+            0,
+            json!({
+                "from": "worker", "to": "enum", "rel": "implements",
+                "sites": [["app/main", 2, 0, 2, 1]], "src": "test"
+            }),
+        );
+        let rows = json!(snapshot.tables[4].len());
+        snapshot.manifest["counts"]["relations"] = rows.clone();
+        packet.manifest[side]["counts"]["relations"] = rows;
+    }
+    let snapshots = [snapshot(&old), snapshot(&new)];
+    let model = load(&packet, snapshots.each_ref(), &options());
+    assert_eq!(model.reference_site_count(CompareSide::Old), 3);
+    assert_eq!(model.reference_site_count(CompareSide::New), 6);
+    let middle_second = |side, snapshot| {
+        model.reference_site_ordinal(
+            side,
+            snapshot,
+            ("root", "middle"),
+            &[],
+            "app/main",
+            Range([2, 0, 2, 1]),
+        )
+    };
+    assert_eq!(middle_second(CompareSide::New, &snapshots[1]), Some(2));
+    assert_eq!(middle_second(CompareSide::Old, &snapshots[0]), None);
+    assert_eq!(
+        model.reference_site_ordinal(
+            CompareSide::New,
+            &snapshots[1],
+            ("root", "enum"),
+            &[RefRole::Read],
+            "app/main",
+            Range([2, 0, 2, 1]),
+        ),
+        Some(3)
+    );
+
+    let all = PageRequest::default();
+    for tests in [TestView::Include, TestView::HideTests] {
+        for edge in model.edges(tests, all).unwrap().items {
+            for (index, side) in [CompareSide::Old, CompareSide::New].into_iter().enumerate() {
+                let sites = model
+                    .edge_sites(side, edge.from, edge.to, tests, all)
+                    .unwrap();
+                let indexed = model
+                    .edge_sites_with_ordinals(side, edge.from, edge.to, tests, all)
+                    .unwrap();
+                assert_eq!(indexed.items.len(), sites.items.len());
+                for ((site, ordinal), expected) in indexed.items.iter().zip(&sites.items) {
+                    assert_eq!(site, expected);
+                    assert_eq!(
+                        model.reference_site_ordinal(
+                            side,
+                            &snapshots[index],
+                            (&site.from, &site.to),
+                            &site.roles,
+                            &site.path,
+                            site.range,
+                        ),
+                        Some(*ordinal)
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

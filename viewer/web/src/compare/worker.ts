@@ -273,11 +273,14 @@ export class CompareWorker {
                 anchor?.anchor_scope ?? undefined,
               ),
             active.revisions,
-            (site) =>
-              active.session.verify_reference_site({
-                ...site,
-                roles: [...site.roles],
-              }),
+            {
+              count: (side) => active.session.reference_site_count(side),
+              find: (site) =>
+                active.session.reference_site_ordinal({
+                  ...site,
+                  roles: [...site.roles],
+                }),
+            },
           );
           const outside = unindexedHistory(evidence, (side, path) =>
             active.session.has_file(side, path),

@@ -67,6 +67,7 @@ export type DirectionReferenceStatus = {
   ambiguous: number;
   unavailable: number;
   unrecorded: number;
+  exact?: Record<Side, { unchanged: number; omitted: number }>;
 };
 export type ChangedPath = {
   old_path: string | null;
@@ -95,7 +96,13 @@ export type CommitEvidence = {
     coverage: Coverage;
     records: ReadonlyMap<string, ReferenceRecord>;
     omitted: number;
+    omissionIndex?: Record<Side, Uint8Array>;
   };
+};
+
+type ReferenceDomain = {
+  count: (side: Side) => number;
+  find: (site: ReferenceSite) => number | undefined;
 };
 
 export type Evidence =
@@ -212,7 +219,6 @@ const coverageStates = ["complete", "truncated", "unavailable"] as const;
 
 type EvidenceErrorCode =
   | "invalidAttachment"
-  | "unsupportedAttachmentVersion"
   | "attachmentBundleMismatch"
   | "attachmentRevisionMismatch"
   | "attachmentAnchorMismatch"
@@ -420,19 +426,29 @@ export function summarizeDirectionReferences(
     side: Side,
     offset: number,
   ) => {
-    items: readonly (ReferenceSite & { retained?: boolean })[];
+    items: readonly (ReferenceSite & { retained?: boolean; ordinal: number })[];
     matching: number;
     next?: number;
   },
 ) {
-  const status = { ambiguous: 0, unavailable: 0, unrecorded: 0 };
-  const hasRecords = attachment.referenceSites?.records.size;
+  const status: DirectionReferenceStatus = {
+    ambiguous: 0,
+    unavailable: 0,
+    unrecorded: 0,
+  };
+  const sites = attachment.referenceSites;
+  const index = sites?.omissionIndex;
+  const exact = index && {
+    old: { unchanged: 0, omitted: 0 },
+    new: { unchanged: 0, omitted: 0 },
+  };
+  if (exact) status.exact = exact;
   function* attributedSites() {
     for (const side of ["old", "new"] as const) {
       let offset: number | undefined = 0;
       do {
         const page = read(side, offset);
-        if (!hasRecords) {
+        if (!index && !sites?.records.size) {
           status.unrecorded += page.matching;
           break;
         }
@@ -442,7 +458,13 @@ export function summarizeDirectionReferences(
             yield { retained: site.retained, commits: proof.commits };
           else if (proof.kind === "ambiguous" || proof.kind === "unavailable")
             status[proof.kind]++;
-          else if (proof.kind === "noRecord") status.unrecorded++;
+          else if (proof.kind === "noRecord") {
+            if (index && exact)
+              exact[side][
+                omittedAt(index[side], site.ordinal) ? "omitted" : "unchanged"
+              ]++;
+            else status.unrecorded++;
+          }
         }
         offset = page.next;
       } while (offset !== undefined);
@@ -451,11 +473,53 @@ export function summarizeDirectionReferences(
   return { groups: summarizeReferenceEdits(attributedSites()), status };
 }
 
+function omittedAt(bits: Uint8Array, ordinal: number): boolean {
+  return ((bits[Math.floor(ordinal / 8)]! >> (ordinal % 8)) & 1) !== 0;
+}
+
+function decodeOmissionIndex(
+  value: unknown,
+  count: ReferenceDomain["count"],
+  recorded: number,
+  omitted: number,
+): Record<Side, Uint8Array> {
+  const index = object(value);
+  let total = 0;
+  let set = 0;
+  const read = (side: Side) => {
+    const value = object(index[side]);
+    const length = natural(value.recorded);
+    const hex = value.omitted_bits;
+    if (
+      length !== count(side) ||
+      typeof hex !== "string" ||
+      hex.length !== 2 * Math.ceil(length / 8) ||
+      /[^0-9a-f]/.test(hex)
+    )
+      return invalid();
+
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+      let byte = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+      bytes[i] = byte;
+      for (; byte !== 0; byte &= byte - 1) set++;
+    }
+    const usedBits = length % 8;
+    if (usedBits && bytes.at(-1)! >> usedBits) return invalid();
+    total += length;
+    return bytes;
+  };
+  const bits = { old: read("old"), new: read("new") };
+  if (total !== recorded || set !== omitted) return invalid();
+  return bits;
+}
+
 function decodeReferenceSites(
   value: unknown,
   oidPattern: RegExp,
-  verify: (site: ReferenceSite) => boolean,
+  references: ReferenceDomain | undefined,
   subjects: ReadonlyMap<string, string>,
+  exact: boolean,
 ): NonNullable<CommitEvidence["referenceSites"]> {
   const section = object(value);
   const coverage = oneOf(section.coverage, coverageStates);
@@ -466,6 +530,14 @@ function decodeReferenceSites(
   natural(section.git_calls, 8000);
   if (utf8.encode(JSON.stringify(section)).byteLength > 16 * MiB)
     return invalid();
+  const omissionIndex = exact
+    ? decodeOmissionIndex(
+        section.omission_index,
+        references?.count ?? invalid,
+        recorded,
+        omitted,
+      )
+    : undefined;
 
   const records = new Map<string, ReferenceRecord>();
   const found = { attributed: 0, ambiguous: 0, unavailable: 0 };
@@ -515,7 +587,11 @@ function decodeReferenceSites(
       if (commits.length) return invalid();
       record = { kind: status, reason: oneOf(row.reason, referenceReasons) };
     }
-    if (!verify(site)) throw new EvidenceError("attachmentAnchorMismatch");
+    const ordinal = (references?.find ?? invalid)(site);
+    if (ordinal === undefined)
+      throw new EvidenceError("attachmentAnchorMismatch");
+    if (omissionIndex && omittedAt(omissionIndex[site.side], ordinal))
+      return invalid();
     records.set(key, record);
     found[status]++;
   }
@@ -536,7 +612,7 @@ function decodeReferenceSites(
     (coverage === "unavailable" && (records.size !== 0 || unchanged !== 0))
   )
     return invalid();
-  return { coverage, records, omitted };
+  return { coverage, records, omitted, omissionIndex };
 }
 
 function changedPath(value: unknown): ChangedPath {
@@ -602,7 +678,7 @@ export function readCommitEvidence(
     anchor: EvidenceAnchor | null,
   ) => boolean,
   revisions?: RevisionIds,
-  verifySite?: (site: ReferenceSite) => boolean,
+  references?: ReferenceDomain,
 ): CommitEvidence {
   if (bytes.byteLength > evidenceByteLimit)
     throw new EvidenceError("attachmentTooLarge");
@@ -615,9 +691,7 @@ export function readCommitEvidence(
   }
   const raw = object(value);
   if (raw.format !== "gosanja-commit-evidence") return invalid();
-  if (raw.version === "1.2")
-    throw new EvidenceError("unsupportedAttachmentVersion");
-  const version = oneOf(raw.version, ["1.0", "1.1"]);
+  const version = oneOf(raw.version, ["1.0", "1.1", "1.2"]);
   const format = oneOf(raw.object_format, ["sha1", "sha256"]);
   const oidPattern = format === "sha1" ? /^[a-f0-9]{40}$/ : digestPattern;
   word(raw.git_version);
@@ -702,12 +776,13 @@ export function readCommitEvidence(
     entries,
     files,
     referenceSites:
-      version === "1.1"
+      version !== "1.0"
         ? decodeReferenceSites(
             raw.reference_sites,
             oidPattern,
-            verifySite ?? invalid,
+            references,
             commitSubjects,
+            version === "1.2",
           )
         : undefined,
   };
