@@ -80,6 +80,16 @@ export function EvidenceAttachment({
         <details class="compare-attachment-details">
           <summary>
             {labels.evidence}
+            {summary.coverage !== "complete" && (
+              <>
+                {" · "}
+                {summary.history === "unsupported-interval"
+                  ? labels.unsupportedHistory
+                  : labels.partialHistory}
+                {" · "}
+                {labels.commitCount(summary.intervalCommits)}
+              </>
+            )}
             {summary.referenceCoverage === "truncated" && (
               <> · {labels.partialReferenceHistory}</>
             )}
@@ -108,13 +118,6 @@ export function EvidenceAttachment({
             send={send}
             summary={summary}
           />
-          {summary.coverage !== "complete" && (
-            <span>
-              {summary.history === "unsupported-interval"
-                ? labels.unsupportedHistory
-                : labels.partialHistory}
-            </span>
-          )}
         </details>
       ) : null}
       {pending && <span role="status">{labels.pending}</span>}

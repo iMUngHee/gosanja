@@ -42,7 +42,7 @@ export const englishCompare = {
     directions: string,
   ) =>
     `+${added} / −${removed} / ${changed} changed · ${directions} directions`,
-  hiddenFilters: "Hidden",
+  hiddenFilters: "Hidden (counts may overlap)",
   testChanges: "tests",
   outlineOnlyChanges: "line and outline changes",
   heldCandidates: "held candidates",
@@ -68,6 +68,7 @@ export const englishCompare = {
   selectedDirectionHidden:
     "The selected direction is below the current minimum.",
   mapLegend: "Map legend",
+  moduleGroups: "Module groups",
   shortMapLegend: "Legend",
   incomingDirections: "Directions into this module",
   outgoingDirections: "Directions out of this module",
@@ -176,6 +177,8 @@ export const englishCompare = {
   bookmarkSelectionMissing: "The saved change or reference could not be found.",
   outsidePaths: "Paths outside the snapshot indexes",
   invalidAttachment: "The commit evidence has an invalid format.",
+  unsupportedAttachmentVersion:
+    "Commit evidence version 1.2 is unsupported. Use --reference-sites to generate version 1.1.",
   attachmentBundleMismatch: "The commit evidence belongs to different bundles.",
   attachmentRevisionMismatch: "The commit evidence has different revisions.",
   attachmentAnchorMismatch:
@@ -259,7 +262,7 @@ export const koreanCompare: typeof englishCompare = {
     changed: string,
     directions: string,
   ) => `+${added} / −${removed} / 수정 ${changed} · 방향 ${directions}개`,
-  hiddenFilters: "숨김",
+  hiddenFilters: "숨김(중복 가능)",
   testChanges: "테스트",
   outlineOnlyChanges: "줄·개요 변경",
   heldCandidates: "보류 후보",
@@ -283,6 +286,7 @@ export const koreanCompare: typeof englishCompare = {
   changedDirection: "변경된 방향",
   selectedDirectionHidden: "선택한 방향이 최소 참조 수보다 작습니다.",
   mapLegend: "지도 범례",
+  moduleGroups: "모듈 묶음",
   shortMapLegend: "범례",
   incomingDirections: "이 모듈로 들어오는 방향",
   outgoingDirections: "이 모듈에서 나가는 방향",
@@ -386,6 +390,8 @@ export const koreanCompare: typeof englishCompare = {
     "저장된 변경 항목이나 참조 위치를 찾을 수 없습니다.",
   outsidePaths: "스냅샷에 기록되지 않은 경로",
   invalidAttachment: "커밋 근거 형식이 잘못되었습니다.",
+  unsupportedAttachmentVersion:
+    "커밋 근거 1.2 버전은 지원하지 않습니다. --reference-sites로 만든 1.1 버전을 사용하세요.",
   attachmentBundleMismatch: "커밋 근거가 다른 번들에 속합니다.",
   attachmentRevisionMismatch: "커밋 근거의 리비전이 다릅니다.",
   attachmentAnchorMismatch: "커밋 근거 위치가 스냅샷과 다릅니다.",

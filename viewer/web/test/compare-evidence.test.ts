@@ -181,6 +181,23 @@ function input() {
 const verify = (side: string, key: string, raw: DefinitionAnchor | null) =>
   side === "new" && key === "group" && raw !== null && sameAnchor(raw, anchor);
 
+test("distinguishes 1.2 attachments from malformed evidence", () => {
+  assert.throws(
+    () =>
+      readCommitEvidence(
+        asBytes({ ...input(), version: "1.2" }),
+        digests,
+        verify,
+      ),
+    { code: "unsupportedAttachmentVersion" },
+  );
+  assert.throws(
+    () =>
+      readCommitEvidence(asBytes({ ...input(), version: {} }), digests, verify),
+    { code: "invalidAttachment" },
+  );
+});
+
 test("joins an exact group anchor and retains independent, side-scoped file history", () => {
   const stored = readCommitEvidence(asBytes(input()), digests, verify);
   const result = definitionEvidence(stored, "new", "group", [anchor]);

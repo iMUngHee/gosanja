@@ -57,6 +57,16 @@ export function directionLabel(
   );
 }
 
+export function compareCodePoints(left: string, right: string): number {
+  for (let i = 0; i < Math.min(left.length, right.length);) {
+    const a = left.codePointAt(i)!;
+    const b = right.codePointAt(i)!;
+    if (a !== b) return a - b;
+    i += a > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
+}
+
 function entityLabel(entity: CompareEntity | undefined) {
   return [entity?.parent, entity?.name].filter((part) => part).join(" › ");
 }

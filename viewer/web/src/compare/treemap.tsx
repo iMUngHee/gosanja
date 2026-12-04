@@ -13,6 +13,7 @@ import type {
 } from "../../bindings/gosanja_web.js";
 import { problemFrom, type Problem } from "../input.ts";
 import { ProblemNotice } from "../notice.tsx";
+import { compareCodePoints } from "./changes.tsx";
 import { useCompareText } from "./messages.ts";
 import {
   comparePage,
@@ -165,7 +166,7 @@ export function CompareTreemap({
     items,
     measured: items
       .filter((item) => item.weight > 0)
-      .sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name)),
+      .sort((a, b) => b.weight - a.weight || compareCodePoints(a.name, b.name)),
   }));
   const unplotted = groups.reduce(
     (count, group) => count + group.items.length - group.measured.length,

@@ -153,10 +153,12 @@ export function CompareScreen({
   const sourceOpen = pane === "source" || pane === "both";
   const inspecting = changesOpen || sourceOpen;
   const [mapKind, setMapKind] = useState(initial.mapKind);
-  const mapFirst = mapKind === "map" && pane === "map" && !bookmarkMissing;
+  const showMap = mapKind === "map" && !bookmarkMissing;
+  const mapFirst = showMap && pane === "map";
+  const mapLayout = showMap && (wide || mapFirst);
   useLayoutEffect(() => {
     screen.current?.scrollIntoView({ block: "start", inline: "nearest" });
-  }, [mapFirst]);
+  }, [mapLayout]);
   const [report, setReport] = useState(overview);
   const [modules, setModules] = useState<CompareModule[]>([]);
   const [edges, setEdges] = useState<CompareEdge[]>([]);
@@ -522,7 +524,7 @@ export function CompareScreen({
   return (
     <main
       class="compare-screen"
-      data-map-first={mapFirst || undefined}
+      data-map-first={mapLayout || undefined}
       data-inspecting={inspecting || undefined}
       data-reader-open={sourceOpen || undefined}
       ref={screen}
@@ -609,7 +611,7 @@ export function CompareScreen({
           </button>
         </nav>
         <div class="compare-quick-status">
-          <p title={verdict} aria-label={verdict}>
+          <p title={verdict} role="status" aria-label={verdict}>
             {labels.compactVerdict(added, removed, changed, directions)}
           </p>
           {activeFilters.length > 0 && (
@@ -651,6 +653,7 @@ export function CompareScreen({
               modules={modules}
               edges={edges}
               theme={theme}
+              wide={wide}
               activeModule={state.module}
               activeEdge={
                 selection?.kind === "edge" ? selection.edge : undefined

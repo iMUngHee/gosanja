@@ -274,8 +274,23 @@ test("a filtered mobile bookmark shows active counts and keeps map controls in v
     /line and outline changes \d+ · held candidates \d+/,
   );
   await expect(live).toBeInViewport();
+  const rail = page.locator(".compare-application .app-rail");
+  async function expectRailFits() {
+    await expect
+      .poll(() =>
+        rail.evaluate((element) => element.scrollWidth - element.clientWidth),
+      )
+      .toBe(0);
+    const links = rail.locator(".nav-link");
+    await expect(links).toHaveCount(6);
+    for (const link of await links.all()) {
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+  }
+  await expectRailFits();
   await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
   await expect(live).toHaveText(/줄·개요 변경 \d+ · 보류 후보 \d+/);
+  await expectRailFits();
   for (const label of ["원문", "요약 및 설정", "축소", "지도 맞추기", "확대"]) {
     await expect(
       page.getByRole("button", { name: label, exact: true }),
@@ -287,6 +302,13 @@ test("a filtered mobile bookmark shows active counts and keeps map controls in v
   await expect(page.getByLabel("지도 범례", { exact: true })).toBeInViewport({
     ratio: 1,
   });
+  const legend = page.getByLabel("지도 범례", { exact: true });
+  await legend.click();
+  const groups = page.getByRole("list", { name: "모듈 묶음" });
+  await expect(groups).toBeVisible();
+  await groups.getByRole("button").first().click();
+  await expect(groups).toBeHidden();
+  await expect(page.locator(".compare-map-scroll")).toBeFocused();
 });
 
 test("a rejected comparison keeps the prior comparison available", async ({
@@ -344,7 +366,7 @@ test.describe("Compare at DPR 2", () => {
           return [
             node.width === box.width * 2,
             node.height === box.height * 2,
-            box.width === sheet.width,
+            box.left > sheet.left && Math.abs(box.right - sheet.right) < 1,
             box.height === sheet.height,
           ];
         }),
@@ -465,6 +487,245 @@ test("map hover and click follow the canvas after scrolling under the pointer", 
   await expect(page).not.toHaveURL(/compareSelection=/);
 });
 
+test("map group captions avoid canvas ink and the wheel moves the map", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 600 });
+  await page.goto("/viewer/?mode=compare&lang=en");
+  await chooseBundles(page);
+  await page.getByRole("button", { name: "Open comparison" }).click();
+  const canvas = page.locator(".compare-map-sheet canvas");
+  const groups = page.locator(".compare-crate-band");
+  await expect(groups.first()).toBeVisible();
+  await expect
+    .poll(() =>
+      canvas.evaluate((surface: HTMLCanvasElement) => {
+        const ctx = surface.getContext("2d")!;
+        const [r, g, b, alpha] = ctx.getImageData(0, 0, 1, 1).data;
+        if (!alpha) return ["The map is waiting for its first paint"];
+        const frame = surface.getBoundingClientRect();
+        const sx = surface.width / frame.width;
+        const sy = surface.height / frame.height;
+        return Array.from(
+          surface.parentElement!.querySelectorAll(".compare-crate-band"),
+        )
+          .filter((title) => {
+            const box = title.getBoundingClientRect();
+            const left = Math.max(box.left, frame.left);
+            const right = Math.min(box.right, frame.right);
+            const top = Math.max(box.top, frame.top);
+            const bottom = Math.min(box.bottom, frame.bottom);
+            if (left >= right || top >= bottom) return false;
+            const pixels = ctx.getImageData(
+              Math.round((left - frame.left) * sx),
+              Math.round((top - frame.top) * sy),
+              Math.max(1, Math.round((right - left) * sx)),
+              Math.max(1, Math.round((bottom - top) * sy)),
+            ).data;
+            for (let i = 0; i < pixels.length; i += 4)
+              if (pixels[i] !== r || pixels[i + 1] !== g || pixels[i + 2] !== b)
+                return true;
+            return false;
+          })
+          .map((title) => title.textContent);
+      }),
+    )
+    .toEqual([]);
+
+  const host = page.locator(".compare-map-scroll");
+  const canvasWidth = await canvas.evaluate(
+    (node: HTMLCanvasElement) => node.width,
+  );
+  await host.evaluate((node) => {
+    node.style.width = "220px";
+    node.style.maxHeight = "150px";
+  });
+  await expect
+    .poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.width))
+    .toBeLessThan(canvasWidth);
+  await host.evaluate((node) => node.scrollTo(40, 35));
+  const box = (await host.boundingBox())!;
+  const point = { x: box.x + 145, y: box.y + 105 };
+  const view = () =>
+    canvas.evaluate((surface: HTMLCanvasElement, point) => {
+      const box = surface.getBoundingClientRect();
+      const transform = surface.getContext("2d")!.getTransform();
+      return {
+        x:
+          (((point.x - box.left) * surface.width) / box.width - transform.e) /
+          transform.a,
+        y:
+          (((point.y - box.top) * surface.height) / box.height - transform.f) /
+          transform.d,
+        scale: (transform.a * box.width) / surface.width,
+      };
+    }, point);
+  const start = await view();
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -70);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(async () => (await view()).scale)
+    .toBeGreaterThan(start.scale);
+  const zoomed = await view();
+  expect(Math.abs(zoomed.x - start.x) * zoomed.scale).toBeLessThan(1.5);
+  expect(Math.abs(zoomed.y - start.y) * zoomed.scale).toBeLessThan(1.5);
+  const top = await host.evaluate((node) => node.scrollTop);
+  await page.mouse.wheel(0, top > 0 ? -20 : 20);
+  await expect
+    .poll(() => host.evaluate((node) => node.scrollTop))
+    .not.toBe(top);
+  expect((await view()).scale).toBeCloseTo(zoomed.scale);
+});
+
+test("shared direction counts exclude a closer hidden-only stroke at a crossing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 700 });
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...options) {
+      if (
+        message.kind !== "compareQuery" ||
+        message.query.route.kind !== "edges"
+      ) {
+        Reflect.apply(post, this, [message, ...options]);
+        return;
+      }
+      const items = [
+        { from: 0, to: 1, counts: [8, 9] },
+        { from: 1, to: 0, counts: [6, 8] },
+        { from: 0, to: 1, counts: [1, 1] },
+      ];
+      queueMicrotask(() =>
+        this.dispatchEvent(
+          new MessageEvent("message", {
+            data: {
+              id: message.id,
+              kind: "compareResult",
+              view: { kind: "edges", page: { items } },
+            },
+          }),
+        ),
+      );
+    };
+  });
+  await page.goto("/viewer/?mode=compare&lang=en");
+  await chooseBundles(page);
+  await page.getByRole("button", { name: "Open comparison" }).click();
+  const canvas = page.locator(".compare-map-sheet canvas");
+  await expect(canvas).toBeVisible();
+  await page.evaluate(async () => {
+    const asset = performance
+      .getEntriesByType("resource")
+      .find(({ name }) => /\/gosanja_map-[\w-]+\.js$/.test(name))!;
+    const { MapScene } = (await import(
+      asset.name
+    )) as typeof import("../bindings/gosanja_map.js");
+    const proto = MapScene.prototype;
+    const { pick, set_hidden_edges } = proto;
+    const point = new WeakMap<typeof proto, number>();
+    const filtered = new WeakMap<typeof proto, boolean>();
+    // Give the view solver a shared stroke and a crossing at known positions.
+    proto.pick = function (x, y) {
+      point.set(this, x);
+      pick.call(this, x, y);
+    };
+    proto.set_hidden_edges = function (ids) {
+      filtered.set(this, ids.includes(2));
+      set_hidden_edges.call(this, ids);
+    };
+    proto.picked_edges = function () {
+      if (filtered.get(this)) return Uint32Array.of(0, 1);
+      return point.get(this)! < 150
+        ? Uint32Array.of(0, 1, 2)
+        : Uint32Array.of(2);
+    };
+  });
+  await page
+    .getByRole("slider", { name: /^Minimum references/ })
+    .evaluate((slider: HTMLInputElement) => {
+      slider.value = "5";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await expect(page.locator(".compare-map-status")).toContainText(
+    "Hidden directions · 1",
+  );
+  const tooltip = page.getByRole("tooltip");
+  const picker = page.getByRole("region", {
+    name: "Directions on this connection",
+  });
+  for (const [x, shared] of [
+    [100, true],
+    [200, false],
+  ] as const) {
+    await canvas.evaluate((node) => {
+      node.closest(".compare-app-workspace")!.scrollTop = 0;
+    });
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + x, box.y + 12);
+    await expect(tooltip).toContainText("2 directions");
+    if (shared) await expect(tooltip).toContainText("Hidden directions 1");
+    else await expect(tooltip).not.toContainText("Hidden directions");
+    await page.mouse.click(box.x + x, box.y + 12);
+    await expect(picker.getByRole("listitem")).toHaveCount(2);
+    if (shared) await expect(picker).toContainText("Hidden directions 1");
+    else await expect(picker).not.toContainText("Hidden directions");
+    await picker
+      .getByRole("button", { name: "Close directions" })
+      .dispatchEvent("click");
+  }
+});
+
+test("desktop drawers preserve the comparison map camera", async ({ page }) => {
+  await page.setViewportSize({ width: 1120, height: 400 });
+  await page.goto("/viewer/?mode=compare&lang=en");
+  await chooseBundles(page);
+  await page
+    .getByRole("button", { name: "Open comparison", exact: true })
+    .click();
+  const canvas = page.locator(".compare-map-sheet canvas");
+  await expect(canvas).toBeVisible();
+  const pose = () =>
+    canvas.evaluate((element: HTMLCanvasElement) => {
+      const box = element.getBoundingClientRect();
+      const transform = element.getContext("2d")!.getTransform();
+      const x = box.width / element.width;
+      const y = box.height / element.height;
+      return {
+        scale: Math.round(transform.a * x * 1000),
+        x: Math.round(box.left + transform.e * x),
+        y: Math.round(box.top + transform.f * y),
+      };
+    });
+  await expect.poll(async () => (await pose()).scale).toBeGreaterThan(500);
+  const before = await pose();
+  const size = () =>
+    canvas.evaluate((node: HTMLCanvasElement) => ({
+      width: node.width,
+      height: node.height,
+    }));
+  const overviewSize = await size();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Module dependencies/ }).click();
+  await page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "src/bin → src" })
+    .click();
+  await expect(page.locator(".compare-row-detail")).toBeVisible();
+  await expect
+    .poll(async () => (await size()).width)
+    .toBeLessThan(overviewSize.width);
+  await expect.poll(pose).toEqual(before);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.locator(".compare-source-pane")).toBeVisible();
+  await expect
+    .poll(async () => (await size()).height)
+    .toBeLessThan(overviewSize.height);
+  await expect.poll(pose).toEqual(before);
+});
+
 test("direction rows and details share exact site evidence and preserve selection on Back", async ({
   page,
 }) => {
@@ -539,6 +800,10 @@ test("direction rows and details share exact site evidence and preserve selectio
         0,
       );
   const total = (await totalSites("old")) + (await totalSites("new"));
+  await attachEvidence(page, { ...attachment, version: "1.2" });
+  await expect(page.getByRole("alert")).toContainText(
+    "Commit evidence version 1.2 is unsupported. Use --reference-sites to generate version 1.1.",
+  );
   await attachEvidence(page, attachment);
   await expect(row).toContainText(/1 commit touched these files/);
   await expect(detail).toContainText(/1 commit touched these files/);
@@ -548,6 +813,8 @@ test("direction rows and details share exact site evidence and preserve selectio
     version: "1.1",
     interval_commits: {
       ...attachment.interval_commits,
+      coverage: "truncated",
+      reasons: ["path_limit"],
       items: [
         ...attachment.interval_commits.items,
         {
@@ -599,6 +866,9 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(row).toContainText("Partial reference-site coverage");
   const attachmentDetails = page.locator(".compare-attachment-details");
   await expect(attachmentDetails).not.toHaveAttribute("open");
+  await expect(attachmentDetails.locator("summary").first()).toContainText(
+    "Partial Git path coverage · 2 commits",
+  );
   await expect(
     attachmentDetails.getByText("Omitted sites in attachment · 1"),
   ).toBeVisible();

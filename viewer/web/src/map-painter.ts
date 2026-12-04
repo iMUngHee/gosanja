@@ -650,6 +650,13 @@ function lineBounds(
   };
 }
 
+function distanceToBounds(x: number, y: number, box: Bounds): number {
+  return Math.hypot(
+    Math.max(box.left - x, 0, x - box.right),
+    Math.max(box.top - y, 0, y - box.bottom),
+  );
+}
+
 function paintEdgeLabels(
   context: PaintContext,
   geometry: MapGeometry,
@@ -787,6 +794,50 @@ function paintEdgeLabels(
         )
       )
         continue;
+      if (geometry.shared_corridors) {
+        const midY =
+          y +
+          (metrics.actualBoundingBoxDescent - metrics.actualBoundingBoxAscent) /
+            2;
+        const gap = 4 / zoom;
+        let distanceToEdge = link
+          ? Math.hypot(x - link.x, midY - link.y)
+          : Infinity;
+        if (!link) {
+          for (const { point } of segments)
+            distanceToEdge = Math.min(
+              distanceToEdge,
+              distanceToBounds(x, midY, segmentBounds(points, point)),
+            );
+        }
+        const reach = distanceToEdge + gap;
+        const nearby = new Set(
+          stripsFor({
+            left: x - reach,
+            right: x + reach,
+            top: midY - reach,
+            bottom: midY + reach,
+          }).flat(),
+        );
+        let nearest = Infinity;
+        let secondNearest = Infinity;
+        let owner: number | undefined;
+        for (const { route } of nearby) {
+          if (!route) continue;
+          const distance = distanceToBounds(x, midY, route);
+          if (distance < nearest) {
+            secondNearest = nearest;
+            nearest = distance;
+            owner = route.segment;
+          } else {
+            secondNearest = Math.min(secondNearest, distance);
+          }
+        }
+        const ownsLabel =
+          owner !== undefined &&
+          (link ? owner === link.segment : owner > from && owner < to);
+        if (!ownsLabel || secondNearest - nearest < gap) continue;
+      }
       if (link) {
         const end: [number, number] = [
           Math.max(box.left, Math.min(link.x, box.right)),
@@ -802,41 +853,6 @@ function paintEdgeLabels(
           )
         )
           continue;
-        if (geometry.shared_corridors) {
-          const midY =
-            y +
-            (metrics.actualBoundingBoxDescent -
-              metrics.actualBoundingBoxAscent) /
-              2;
-          const gap = 4 / zoom;
-          const reach = Math.hypot(x - link.x, midY - link.y) + gap;
-          const nearby = new Set(
-            stripsFor({
-              left: x - reach,
-              right: x + reach,
-              top: midY - reach,
-              bottom: midY + reach,
-            }).flat(),
-          );
-          let nearest = Infinity;
-          let secondNearest = Infinity;
-          let owner: number | undefined;
-          for (const { route } of nearby) {
-            if (!route) continue;
-            const distance = Math.hypot(
-              Math.max(route.left - x, 0, x - route.right),
-              Math.max(route.top - midY, 0, midY - route.bottom),
-            );
-            if (distance < nearest) {
-              secondNearest = nearest;
-              nearest = distance;
-              owner = route.segment;
-            } else {
-              secondNearest = Math.min(secondNearest, distance);
-            }
-          }
-          if (owner !== link.segment || secondNearest - nearest < gap) continue;
-        }
         block(lead);
         context.globalAlpha =
           active || focusedEdge === undefined ? 1 : mutedRouteOpacity;

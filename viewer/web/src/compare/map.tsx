@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +16,7 @@ import {
   returningEdges,
 } from "../map-painter.ts";
 import type { MapGeometry, MapItem } from "../map-painter.ts";
-import { directionLabel } from "./changes.tsx";
+import { compareCodePoints, directionLabel } from "./changes.tsx";
 import { useCompareText } from "./messages.ts";
 
 type Bindings = typeof import("../../bindings/gosanja_map.js");
@@ -44,7 +45,7 @@ function moduleGroups(modules: readonly CompareModule[]) {
     .sort(([a], [b]) => a - b)
     .flatMap(([, layer]) =>
       [...layer.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCodePoints(a, b))
         .map(([, cluster]) =>
           cluster.sort((a, b) => a.order - b.order || a.id - b.id),
         ),
@@ -57,6 +58,7 @@ export function CompareMap({
   activeModule,
   activeEdge,
   theme,
+  wide,
   onModule,
   onEdge,
 }: {
@@ -65,6 +67,7 @@ export function CompareMap({
   activeModule?: number;
   activeEdge?: CompareEdge;
   theme: string;
+  wide: boolean;
   onModule: (id: number) => void;
   onEdge: (edge: CompareEdge) => void;
 }) {
@@ -83,6 +86,15 @@ export function CompareMap({
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
+  const wheelAnchor = useRef<
+    | {
+        x: number;
+        y: number;
+        worldX: number;
+        worldY: number;
+      }
+    | undefined
+  >(undefined);
   const moduleById = useMemo(
     () => new Map(modules.map((module) => [module.id, module])),
     [modules],
@@ -259,18 +271,25 @@ export function CompareMap({
   );
   const marginX = 14;
   const marginY = 42;
+  const groupWidth = 110;
+  const gutter = wide ? groupWidth + 14 : 0;
   const fitted =
     bounds && scene
       ? Math.max(
           scene.minimum,
           Math.min(
             1,
-            (viewport.width - marginX * 2) / (bounds.right - bounds.left),
+            (viewport.width - gutter - marginX * 2) /
+              (bounds.right - bounds.left),
             (viewport.height - marginY - marginX) /
               (bounds.bottom - bounds.top),
           ),
         )
       : 1;
+  useLayoutEffect(() => {
+    if (scene && viewport.width > 1 && viewport.height > 1)
+      setZoom((current) => current ?? fitted);
+  }, [scene, fitted, viewport]);
   const scale = zoom ?? fitted;
   const geometry = scene?.geometry;
   const edgeId = activeEdge
@@ -280,7 +299,7 @@ export function CompareMap({
     : -1;
   const width = bounds
     ? Math.max(
-        Math.floor(viewport.width),
+        Math.floor(viewport.width - gutter),
         Math.ceil((bounds.right - bounds.left) * scale + marginX * 2),
       )
     : 1;
@@ -292,34 +311,57 @@ export function CompareMap({
     : 1;
   const left = bounds ? marginX - bounds.left * scale : 0;
   const top = bounds ? marginY - bounds.top * scale : 0;
+  useLayoutEffect(() => {
+    const anchor = wheelAnchor.current;
+    const area = host.current;
+    if (!anchor || !area) return;
+    wheelAnchor.current = undefined;
+    area.scrollLeft = gutter + left + anchor.worldX * scale - anchor.x;
+    area.scrollTop = top + anchor.worldY * scale - anchor.y;
+  }, [gutter, left, top, scale]);
+  useEffect(() => {
+    const area = host.current;
+    if (!area || !scene) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        if (!event.deltaY) return;
+        const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+        const next = Math.max(scene.minimum, Math.min(1.3, scale * factor));
+        if (next === scale) return;
+        const rect = area.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        wheelAnchor.current = {
+          x,
+          y,
+          worldX: (x + area.scrollLeft - gutter - left) / scale,
+          worldY: (y + area.scrollTop - top) / scale,
+        };
+        setZoom(next);
+        return;
+      }
+      const unit = [1, 16, area.clientHeight][event.deltaMode] ?? 1;
+      const horizontal = event.shiftKey && !event.deltaX;
+      area.scrollLeft += (horizontal ? event.deltaY : event.deltaX) * unit;
+      if (!horizontal) area.scrollTop += event.deltaY * unit;
+    };
+    area.addEventListener("wheel", wheel, { passive: false });
+    return () => area.removeEventListener("wheel", wheel);
+  }, [gutter, left, top, scale, scene]);
   const pixels = width * height;
   const drawable = pixels <= 16_000_000;
   const groups = useMemo(() => {
     if (!scene) return [];
-    const bands = new Map<
-      string,
-      { x: number; y: number; width: number; name: string }
-    >();
+    const bands = new Map<string, { y: number; name: string }>();
     const { nodes, cards } = scene.geometry;
     for (let i = 0; i < nodes.length; i += 3) {
       const module = moduleById.get(nodes[i]!);
       if (!module) continue;
       const group = JSON.stringify([module.layer, module.cluster]);
-      const x = cards[(i / 3) * 4]!;
       const y = cards[(i / 3) * 4 + 1]!;
-      const right = x + cards[(i / 3) * 4 + 2]!;
       const band = bands.get(group);
-      if (band && band.y === y) {
-        const start = Math.min(band.x, x);
-        band.width = Math.max(band.x + band.width, right) - start;
-        band.x = start;
-      } else if (!band || y < band.y)
-        bands.set(group, {
-          x,
-          y,
-          width: right - x,
-          name: module.cluster,
-        });
+      if (!band || y < band.y) bands.set(group, { y, name: module.cluster });
     }
     return Array.from(bands, ([group, layout]) => ({ group, ...layout }));
   }, [scene, moduleById]);
@@ -417,9 +459,11 @@ export function CompareMap({
       map.set_hidden_edges(new Uint32Array());
       try {
         map.pick(...target);
-        const hiddenCount = map
-          .picked_edges()
-          .filter((id) => hidden.has(id)).length;
+        const unfiltered = map.picked_edges();
+        // A closer hidden-only stroke can cover a different connection.
+        const hiddenCount = unfiltered.some((id) => ids.includes(id))
+          ? unfiltered.filter((id) => hidden.has(id)).length
+          : 0;
         return { directions: { ids, hidden: hiddenCount } };
       } finally {
         map.set_hidden_edges(Uint32Array.from(hidden));
@@ -521,7 +565,7 @@ export function CompareMap({
           class="quiet"
           type="button"
           aria-label={labels.fitMap}
-          onClick={() => setZoom(undefined)}
+          onClick={() => setZoom(fitted)}
         >
           {labels.shortFitMap}
         </button>
@@ -558,6 +602,28 @@ export function CompareMap({
           <div class="panel">
             <div data-direction="changed">{labels.changedDirection}</div>
             <div data-direction="unchanged">{labels.unchangedDirection}</div>
+            {!wide && groups.length > 0 && (
+              <ul class="compare-map-groups" aria-label={labels.moduleGroups}>
+                {groups.map((group) => (
+                  <li key={group.group}>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        const legend = event.currentTarget.closest("details");
+                        if (legend) legend.open = false;
+                        const area = host.current;
+                        if (area) {
+                          area.scrollTop = top + group.y * scale - marginY;
+                          area.focus({ preventScroll: true });
+                        }
+                      }}
+                    >
+                      {group.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </details>
       </div>
@@ -570,10 +636,11 @@ export function CompareMap({
         {scene && drawable && (
           <div
             class="compare-map-sheet"
-            style={{ width: `${width}px`, height: `${height}px` }}
+            style={{ width: `${width + gutter}px`, height: `${height}px` }}
           >
             <canvas
               ref={canvas}
+              style={{ marginInlineStart: `${gutter}px`, width: `${width}px` }}
               onClick={(event) => {
                 const item = itemAt(event.clientX, event.clientY);
                 if (!item) return;
@@ -606,20 +673,20 @@ export function CompareMap({
               }
               aria-hidden="true"
             />
-            {groups.map((group) => (
-              <strong
-                key={group.group}
-                class="compare-crate-band"
-                title={group.name}
-                style={{
-                  left: `${left + group.x * scale}px`,
-                  top: `${top + group.y * scale - 26}px`,
-                  width: `${group.width * scale}px`,
-                }}
-              >
-                {group.name}
-              </strong>
-            ))}
+            {wide &&
+              groups.map((group) => (
+                <strong
+                  key={group.group}
+                  class="compare-crate-band"
+                  title={group.name}
+                  style={{
+                    top: `${top + group.y * scale}px`,
+                    width: `${groupWidth}px`,
+                  }}
+                >
+                  {group.name}
+                </strong>
+              ))}
           </div>
         )}
       </div>

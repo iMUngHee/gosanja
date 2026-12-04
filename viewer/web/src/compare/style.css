@@ -20,13 +20,17 @@
 .compare-screen[data-map-first] .compare-map-workspace {
   --compare-overview-chrome: 116px;
   height: auto;
+  align-content: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
   grid-template-rows:
     [actions] minmax(36px, auto)
     [tools] auto
     [quick] auto
     [notice] minmax(25px, auto)
-    [content] max(12rem, calc(100cqh - var(--compare-overview-chrome)))
+    [content] var(
+      --compare-map-track,
+      max(12rem, calc(100cqh - var(--compare-overview-chrome)))
+    )
     [scope] auto
     [context] auto
     [incoming] auto
@@ -71,6 +75,15 @@
 .compare-screen[data-map-first] .compare-map-hover {
   grid-area: notice / 2;
 }
+@media (max-width: 480px) {
+  .compare-application .app-rail {
+    padding-inline: 2px;
+  }
+  .compare-application .app-rail .nav-link {
+    padding-inline: 1px;
+    overflow-wrap: anywhere;
+  }
+}
 @media (40rem < width <= 940px) {
   .compare-application .app-actions {
     width: auto;
@@ -84,7 +97,10 @@
     grid-template-rows:
       [actions] minmax(36px, auto)
       [quick] minmax(24px, auto)
-      [content] max(12rem, calc(100cqh - var(--compare-overview-chrome)))
+      [content] var(
+        --compare-map-track,
+        max(12rem, calc(100cqh - var(--compare-overview-chrome)))
+      )
       [scope] auto
       [context] auto
       [incoming] auto
@@ -441,6 +457,16 @@
   position: static;
   inline-size: auto;
 }
+.compare-map-groups {
+  max-block-size: 8rem;
+  margin: 4px 0 0;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+.compare-map-groups button {
+  overflow-wrap: anywhere;
+}
 .compare-map-scope select {
   max-width: min(12rem, 100%);
   min-width: 0;
@@ -474,8 +500,7 @@
 }
 .compare-crate-band {
   position: absolute;
-  top: 12px;
-  border-top: 2px solid var(--source-function);
+  inset-inline-start: 6px;
   color: var(--text);
   overflow-wrap: anywhere;
   font: 0.75rem/1.4 var(--mono);

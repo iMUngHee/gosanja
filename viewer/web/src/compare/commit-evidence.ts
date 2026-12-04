@@ -212,6 +212,7 @@ const coverageStates = ["complete", "truncated", "unavailable"] as const;
 
 type EvidenceErrorCode =
   | "invalidAttachment"
+  | "unsupportedAttachmentVersion"
   | "attachmentBundleMismatch"
   | "attachmentRevisionMismatch"
   | "attachmentAnchorMismatch"
@@ -614,6 +615,8 @@ export function readCommitEvidence(
   }
   const raw = object(value);
   if (raw.format !== "gosanja-commit-evidence") return invalid();
+  if (raw.version === "1.2")
+    throw new EvidenceError("unsupportedAttachmentVersion");
   const version = oneOf(raw.version, ["1.0", "1.1"]);
   const format = oneOf(raw.object_format, ["sha1", "sha256"]);
   const oidPattern = format === "sha1" ? /^[a-f0-9]{40}$/ : digestPattern;

@@ -238,6 +238,54 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     paintMap(context, size, size, separatedArrivals, sharedCamera, colors),
     { drawn: 2, omitted: 0 },
   );
+  const compareLabels = {
+    ...neighbouringArrivals,
+    linked_edge_labels: false,
+    edge_label_positions: Float64Array.of(50, 60, 210, 60),
+  };
+  assert.deepEqual(
+    paintMap(context, size, size, compareLabels, sharedCamera, colors),
+    { drawn: 0, omitted: 2 },
+  );
+  const distinctLabels = {
+    ...compareLabels,
+    points: Float64Array.of(80, 12, 80, 96, 180, 12, 180, 96),
+  };
+  captions.length = 0;
+  assert.deepEqual(
+    paintMap(context, size, size, distinctLabels, sharedCamera, colors),
+    { drawn: 2, omitted: 0 },
+  );
+  assert.deepEqual(
+    captions.map(([label, x]) => [label, x]),
+    [
+      ["12", 50],
+      ["34", 210],
+    ],
+  );
+  captions.length = 0;
+  assert.deepEqual(
+    paintMap(
+      context,
+      size,
+      size,
+      {
+        ...distinctLabels,
+        edge_label_positions: Float64Array.of(210, 60, 50, 60),
+      },
+      sharedCamera,
+      colors,
+    ),
+    { drawn: 2, omitted: 0 },
+  );
+  assert.deepEqual(
+    captions.map(([label, x]) => [label, x < 130]),
+    [
+      ["12", true],
+      ["34", false],
+    ],
+  );
+
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);
   captions.length = 0;
