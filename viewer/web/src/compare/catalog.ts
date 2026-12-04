@@ -33,6 +33,7 @@ export const englishCompare = {
   internal: "Internal changes",
   scope: "Comparison scope",
   comparisonDetails: "Comparison details",
+  summaryAndOptions: "Summary & options",
   moduleScope: "Module scope",
   languageCoverage: "Recorded languages",
   outsideLanguageCoverage: "Languages outside the recorded scope",
@@ -60,8 +61,8 @@ export const englishCompare = {
   selectedMapCount: "Selected direction",
   omittedMapLabels: (count: number) =>
     new Intl.NumberFormat("en").format(count) +
-    (count === 1 ? " label omitted" : " labels omitted") +
-    " at this zoom. Counts are available in the list and on hover.",
+    (count === 1 ? " label omitted" : " labels omitted"),
+  mapLabelHelp: "Counts are available in the list and on hover.",
   mapUnavailable:
     "The map cannot be drawn. Use the module and direction lists.",
   treemap: "Treemap",
@@ -235,6 +236,7 @@ export const koreanCompare: typeof englishCompare = {
   internal: "내부 변경",
   scope: "비교 범위",
   comparisonDetails: "비교 세부 정보",
+  summaryAndOptions: "요약 및 설정",
   moduleScope: "모듈 범위",
   languageCoverage: "기록된 언어",
   outsideLanguageCoverage: "기록 범위 밖의 언어",
@@ -259,9 +261,8 @@ export const koreanCompare: typeof englishCompare = {
   fitMap: "지도 맞추기",
   selectedMapCount: "선택한 방향",
   omittedMapLabels: (count: number) =>
-    "이 배율에서 라벨 " +
-    new Intl.NumberFormat("ko").format(count) +
-    "개 생략. 목록에서 확인하거나 화살표에 마우스를 올리세요.",
+    "라벨 " + new Intl.NumberFormat("ko").format(count) + "개 생략",
+  mapLabelHelp: "목록에서 확인하거나 화살표에 마우스를 올리세요.",
   mapUnavailable:
     "지도를 그릴 수 없습니다. 모듈과 의존 방향 목록을 이용하세요.",
   treemap: "트리맵",

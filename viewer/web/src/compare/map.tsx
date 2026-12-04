@@ -657,19 +657,19 @@ export function CompareMap({
             {directionList(directions)}
           </details>
         ))}
+      <div class="compare-map-hover">
+        {hoveredDirections.length > 0 && (
+          <p class="compare-map-count" role="tooltip">
+            {(hoveredDirections.length > 1 || hiddenHovered > 0) && (
+              <>{labels.directionCount(hoveredDirections.length)} · </>
+            )}
+            {showCounts(hoveredDirections)}
+            {showHidden(hiddenHovered)}
+          </p>
+        )}
+      </div>
       <div class="compare-map-status map-workspace-notices">
         {(failed || !drawable) && <p role="status">{labels.mapUnavailable}</p>}
-        <div class="compare-map-hover">
-          {hoveredDirections.length > 0 && (
-            <p class="compare-map-count" role="tooltip">
-              {(hoveredDirections.length > 1 || hiddenHovered > 0) && (
-                <>{labels.directionCount(hoveredDirections.length)} · </>
-              )}
-              {showCounts(hoveredDirections)}
-              {showHidden(hiddenHovered)}
-            </p>
-          )}
-        </div>
         {activeEdge && (
           <p class="compare-map-count">
             {labels.selectedMapCount} · {showCounts([activeEdge])}
@@ -691,9 +691,10 @@ export function CompareMap({
           <p class="compare-map-count">{labels.selectedDirectionHidden}</p>
         )}
         {scene && drawable && omittedLabels > 0 && (
-          <p class="compare-map-count" role="status">
-            {labels.omittedMapLabels(omittedLabels)}
-          </p>
+          <details class="compare-map-notice">
+            <summary>{labels.omittedMapLabels(omittedLabels)}</summary>
+            <p>{labels.mapLabelHelp}</p>
+          </details>
         )}
       </div>
     </section>

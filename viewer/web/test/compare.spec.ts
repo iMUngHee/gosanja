@@ -76,6 +76,18 @@ async function attachEvidence(page: Page, value: object) {
   });
 }
 
+function visibleMapShare(page: Page) {
+  return page.locator(".compare-map-scroll").evaluate((element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    const width = Math.max(0, Math.min(right, innerWidth) - Math.max(left, 0));
+    const height = Math.max(
+      0,
+      Math.min(bottom, innerHeight) - Math.max(top, 0),
+    );
+    return (width * height) / (innerWidth * innerHeight);
+  });
+}
+
 test("compare opens a matched pair and verifies a selected source on mobile", async ({
   page,
 }) => {
@@ -102,6 +114,7 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
   await expect(
     page.getByRole("checkbox", { name: /^Hide tests/ }),
   ).not.toBeChecked();
+  await expect.poll(() => visibleMapShare(page)).toBeGreaterThan(0.6);
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: /^Internal changes/ }).click();
   await page
@@ -180,6 +193,8 @@ test("the changes and direction remain reachable in a short window", async ({
     "12 definitions added, 7 removed, 4 changed.",
     { exact: false },
   );
+  await expect.poll(() => visibleMapShare(page)).toBeGreaterThan(0.6);
+  await page.getByRole("button", { name: "Summary & options" }).click();
   await expect(verdict).toBeInViewport();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: /^Module dependencies/ }).click();

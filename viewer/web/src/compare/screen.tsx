@@ -121,9 +121,7 @@ export function CompareScreen({
 }) {
   const { labels, number, locale } = useCompareText();
   const screen = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    screen.current?.scrollIntoView({ block: "start", inline: "nearest" });
-  }, []);
+  const mapOptions = useRef<HTMLLabelElement>(null);
   const [initial] = useState(() => readCompareAddress());
   const [saved] = useState(() => savedSelection(bundle, history.state));
   const bookmarkForBundle = (bookmark?: CompareBookmark) =>
@@ -153,6 +151,10 @@ export function CompareScreen({
   const changesOpen = pane === "changes" || (wide && pane === "both");
   const sourceOpen = pane === "source" || pane === "both";
   const [mapKind, setMapKind] = useState(initial.mapKind);
+  const mapFirst = mapKind === "map" && pane === "map" && !bookmarkMissing;
+  useLayoutEffect(() => {
+    screen.current?.scrollIntoView({ block: "start", inline: "nearest" });
+  }, [mapFirst]);
   const [report, setReport] = useState(overview);
   const [modules, setModules] = useState<CompareModule[]>([]);
   const [edges, setEdges] = useState<CompareEdge[]>([]);
@@ -495,175 +497,11 @@ export function CompareScreen({
     ) ?? [];
   const revisionIds = revisions ?? summary?.revisions;
   return (
-    <main class="compare-screen" ref={screen}>
-      <header class="compare-heading">
-        <div class="compare-heading-title">
-          <h1>{labels.title}</h1>
-          {controls}
-          <button type="button" onClick={onOpenAnother}>
-            {labels.openAnother}
-          </button>
-        </div>
-        <h2 class="compare-verdict">{verdict}</h2>
-        <p>
-          {labels.scope} · {report.sides[0].project} → {report.sides[1].project}
-          {report.sides[1].adapter && <> · {report.sides[1].adapter}</>}
-          {activeModule && (
-            <>
-              {" "}
-              · <code>{activeModule.path}</code>
-            </>
-          )}
-        </p>
-        <div class="compare-context">
-          <div class="compare-options">
-            <label>
-              <input
-                type="checkbox"
-                checked={state.hideTests}
-                onChange={(event) => {
-                  clearSelection();
-                  select({ hideTests: event.currentTarget.checked });
-                }}
-              />{" "}
-              {labels.hideTests} · {number.format(report.entities.test_only)}
-            </label>
-          </div>
-          <details class="compare-coverage">
-            <summary>{labels.comparisonDetails}</summary>
-            <div class="compare-options">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={state.hideLines}
-                  onChange={(event) => {
-                    clearSelection();
-                    select({ hideLines: event.currentTarget.checked });
-                  }}
-                />{" "}
-                {labels.hideLinesOnly} ·{" "}
-                {number.format(report.entities.lines_outline_only)}
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={state.hideHeld}
-                  onChange={(event) => {
-                    clearSelection();
-                    select({ hideHeld: event.currentTarget.checked });
-                  }}
-                />{" "}
-                {labels.hideHeld} · {number.format(report.held_candidates)}
-              </label>
-            </div>
-            <p>
-              {labels.revisions}
-              {" · "}
-              {revisionIds ? (
-                <>
-                  <code title={revisionIds.old}>
-                    {revisionIds.old.slice(0, 12)}
-                  </code>
-                  {" → "}
-                  <code title={revisionIds.new}>
-                    {revisionIds.new.slice(0, 12)}
-                  </code>
-                  {summary && (
-                    <>
-                      {" "}
-                      ·{" "}
-                      {revisions
-                        ? labels.inputRevision
-                        : labels.attachmentRevision}
-                    </>
-                  )}
-                </>
-              ) : (
-                labels.missingRevisions
-              )}
-            </p>
-            {languageCoverage.size > 0 && (
-              <p>
-                {labels.languageCoverage} ·{" "}
-                {[...languageCoverage].map(languageName).join(", ")}
-              </p>
-            )}
-            {outsideLanguages.length > 0 && (
-              <p>
-                {labels.outsideLanguageCoverage} ·{" "}
-                {outsideLanguages.map(languageName).join(", ")}
-              </p>
-            )}
-            <h3>{labels.coverage}</h3>
-            {report.sides.map((side, i) => (
-              <div key={i}>
-                <strong>{i === 0 ? labels.old : labels.new}</strong>
-                {side.layers.map((layer, n) => (
-                  <span key={n}>
-                    {" "}
-                    · {labels[layerLabels[n]!]}{" "}
-                    {labels[states[layer as keyof typeof states] ?? "unknown"]}
-                  </span>
-                ))}
-                {side.gaps.length > 0 && (
-                  <div>
-                    {labels.gapDetails} ·{" "}
-                    {side.gaps
-                      .map(
-                        ([reason, value]) =>
-                          reason + " " + number.format(BigInt(value)),
-                      )
-                      .join(" · ")}
-                  </div>
-                )}
-              </div>
-            ))}
-            {report.not_compared.length > 0 && (
-              <p>
-                {labels.notCompared} ·{" "}
-                {report.not_compared
-                  .map(
-                    (layer) =>
-                      labels[
-                        (
-                          {
-                            build: "buildLayer",
-                            calls: "callsLayer",
-                            syntax: "syntaxLayer",
-                            test: "testLayer",
-                          } as const
-                        )[layer as "build" | "calls" | "syntax" | "test"] ??
-                          "unknown"
-                      ],
-                  )
-                  .join(" · ")}
-              </p>
-            )}
-            {report.sides.some((side) => side.missing_test_build_evidence) && (
-              <p>{labels.missingTestEvidence}</p>
-            )}
-            <p>
-              {labels.unassigned} ·{" "}
-              {report.unassigned_references.map(number.format).join(" → ")}
-            </p>
-            {report.packages && (
-              <p>
-                {labels.packages} · +{report.packages[0].length} / −
-                {report.packages[1].length}
-              </p>
-            )}
-          </details>
-          <EvidenceAttachment
-            send={send}
-            summary={summary}
-            onChange={setSummary}
-          />
-        </div>
-        {problem && <ProblemNotice problem={problem} />}
-        {bookmarkMissing && (
-          <p role="status">{labels.bookmarkSelectionMissing}</p>
-        )}
-      </header>
+    <main
+      class="compare-screen"
+      data-map-first={mapFirst || undefined}
+      ref={screen}
+    >
       <MapWorkspace
         className="map-workspace map-workspace-toolbar compare-map-workspace"
         drawer={changesOpen ? "changes" : undefined}
@@ -732,8 +570,25 @@ export function CompareScreen({
           >
             {labels.source}
           </button>
+          {mapFirst && (
+            <button
+              type="button"
+              class="quiet"
+              onClick={() => {
+                mapOptions.current
+                  ?.querySelector("select")
+                  ?.focus({ preventScroll: true });
+                mapOptions.current?.scrollIntoView({
+                  block: "start",
+                  inline: "nearest",
+                });
+              }}
+            >
+              {labels.summaryAndOptions}
+            </button>
+          )}
         </nav>
-        <label class="compare-map-scope map-workspace-scope">
+        <label class="compare-map-scope map-workspace-scope" ref={mapOptions}>
           {labels.moduleScope}
           <select
             value={state.module ?? ""}
@@ -910,6 +765,174 @@ export function CompareScreen({
           />
         </div>
       </MapWorkspace>
+      <header class="compare-heading">
+        <div class="compare-heading-title">
+          <h1>{labels.title}</h1>
+          {controls}
+          <button type="button" onClick={onOpenAnother}>
+            {labels.openAnother}
+          </button>
+        </div>
+        <h2 class="compare-verdict">{verdict}</h2>
+        <p>
+          {labels.scope} · {report.sides[0].project} → {report.sides[1].project}
+          {report.sides[1].adapter && <> · {report.sides[1].adapter}</>}
+          {activeModule && (
+            <>
+              {" "}
+              · <code>{activeModule.path}</code>
+            </>
+          )}
+        </p>
+        <div class="compare-context">
+          <div class="compare-options">
+            <label>
+              <input
+                type="checkbox"
+                checked={state.hideTests}
+                onChange={(event) => {
+                  clearSelection();
+                  select({ hideTests: event.currentTarget.checked });
+                }}
+              />{" "}
+              {labels.hideTests} · {number.format(report.entities.test_only)}
+            </label>
+          </div>
+          <details class="compare-coverage">
+            <summary>{labels.comparisonDetails}</summary>
+            <div class="compare-options">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={state.hideLines}
+                  onChange={(event) => {
+                    clearSelection();
+                    select({ hideLines: event.currentTarget.checked });
+                  }}
+                />{" "}
+                {labels.hideLinesOnly} ·{" "}
+                {number.format(report.entities.lines_outline_only)}
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={state.hideHeld}
+                  onChange={(event) => {
+                    clearSelection();
+                    select({ hideHeld: event.currentTarget.checked });
+                  }}
+                />{" "}
+                {labels.hideHeld} · {number.format(report.held_candidates)}
+              </label>
+            </div>
+            <p>
+              {labels.revisions}
+              {" · "}
+              {revisionIds ? (
+                <>
+                  <code title={revisionIds.old}>
+                    {revisionIds.old.slice(0, 12)}
+                  </code>
+                  {" → "}
+                  <code title={revisionIds.new}>
+                    {revisionIds.new.slice(0, 12)}
+                  </code>
+                  {summary && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      {revisions
+                        ? labels.inputRevision
+                        : labels.attachmentRevision}
+                    </>
+                  )}
+                </>
+              ) : (
+                labels.missingRevisions
+              )}
+            </p>
+            {languageCoverage.size > 0 && (
+              <p>
+                {labels.languageCoverage} ·{" "}
+                {[...languageCoverage].map(languageName).join(", ")}
+              </p>
+            )}
+            {outsideLanguages.length > 0 && (
+              <p>
+                {labels.outsideLanguageCoverage} ·{" "}
+                {outsideLanguages.map(languageName).join(", ")}
+              </p>
+            )}
+            <h3>{labels.coverage}</h3>
+            {report.sides.map((side, i) => (
+              <div key={i}>
+                <strong>{i === 0 ? labels.old : labels.new}</strong>
+                {side.layers.map((layer, n) => (
+                  <span key={n}>
+                    {" "}
+                    · {labels[layerLabels[n]!]}{" "}
+                    {labels[states[layer as keyof typeof states] ?? "unknown"]}
+                  </span>
+                ))}
+                {side.gaps.length > 0 && (
+                  <div>
+                    {labels.gapDetails} ·{" "}
+                    {side.gaps
+                      .map(
+                        ([reason, value]) =>
+                          reason + " " + number.format(BigInt(value)),
+                      )
+                      .join(" · ")}
+                  </div>
+                )}
+              </div>
+            ))}
+            {report.not_compared.length > 0 && (
+              <p>
+                {labels.notCompared} ·{" "}
+                {report.not_compared
+                  .map(
+                    (layer) =>
+                      labels[
+                        (
+                          {
+                            build: "buildLayer",
+                            calls: "callsLayer",
+                            syntax: "syntaxLayer",
+                            test: "testLayer",
+                          } as const
+                        )[layer as "build" | "calls" | "syntax" | "test"] ??
+                          "unknown"
+                      ],
+                  )
+                  .join(" · ")}
+              </p>
+            )}
+            {report.sides.some((side) => side.missing_test_build_evidence) && (
+              <p>{labels.missingTestEvidence}</p>
+            )}
+            <p>
+              {labels.unassigned} ·{" "}
+              {report.unassigned_references.map(number.format).join(" → ")}
+            </p>
+            {report.packages && (
+              <p>
+                {labels.packages} · +{report.packages[0].length} / −
+                {report.packages[1].length}
+              </p>
+            )}
+          </details>
+          <EvidenceAttachment
+            send={send}
+            summary={summary}
+            onChange={setSummary}
+          />
+        </div>
+        {problem && <ProblemNotice problem={problem} />}
+        {bookmarkMissing && (
+          <p role="status">{labels.bookmarkSelectionMissing}</p>
+        )}
+      </header>
     </main>
   );
 }
