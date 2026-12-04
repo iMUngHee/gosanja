@@ -25,6 +25,18 @@ pub struct Hunk {
     pub edits: Vec<Edit>,
 }
 
+impl Hunk {
+    fn span(&self, side: usize) -> Range<u32> {
+        let (start, count) = if side == 0 {
+            (self.old_start, self.old_count)
+        } else {
+            (self.new_start, self.new_count)
+        };
+        let start = start - u32::from(count != 0);
+        start..start + count
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Patch {
     pub hunks: Vec<Hunk>,
@@ -36,17 +48,15 @@ impl Patch {
         self.ambiguity.get().is_some()
     }
 
-    pub fn qualify(&self, old: &[u8], new: &[u8]) -> Result<(), Error> {
+    pub fn qualify(&self, alternates: &[Self], old: &[u8], new: &[u8]) -> Result<(), Error> {
         let old: Vec<_> = old.split_inclusive(|&byte| byte == b'\n').collect();
         let new: Vec<_> = new.split_inclusive(|&byte| byte == b'\n').collect();
         let mut ranges = [Vec::new(), Vec::new()];
         let mut remaining = (old.len() + new.len()).saturating_mul(8);
         for hunk in &self.hunks {
-            let start = [
-                hunk.old_start - u32::from(hunk.old_count != 0),
-                hunk.new_start - u32::from(hunk.new_count != 0),
-            ];
-            let end = [start[0] + hunk.old_count, start[1] + hunk.new_count];
+            let [old_span, new_span] = [hunk.span(0), hunk.span(1)];
+            let start = [old_span.start, new_span.start];
+            let end = [old_span.end, new_span.end];
             let left = old
                 .get(..end[0] as usize)
                 .ok_or(Error::Malformed)?
@@ -80,7 +90,13 @@ impl Patch {
             }
         }
 
-        for ranges in &mut ranges {
+        for (side, (ranges, length)) in ranges.iter_mut().zip([old.len(), new.len()]).enumerate() {
+            let length = u32::try_from(length).map_err(|_| Error::Limit)?;
+            let primary = self.line_runs(side, length)?;
+            for alternate in alternates {
+                let secondary = alternate.line_runs(side, length)?;
+                ranges.extend(disagreements(&primary, &secondary));
+            }
             ranges.sort_unstable_by_key(|range| range.start);
             let mut merged: Vec<Range<u32>> = Vec::new();
             for range in ranges.drain(..).filter(|range| !range.is_empty()) {
@@ -92,8 +108,51 @@ impl Patch {
             }
             *ranges = merged;
         }
-        self.ambiguity.set(ranges).ok();
+        self.ambiguity.get_or_init(|| ranges);
         Ok(())
+    }
+
+    pub fn ambiguity_bytes(&self) -> usize {
+        self.ambiguity.get().map_or(0, |ranges| {
+            ranges
+                .iter()
+                .map(|side| side.capacity() * size_of::<Range<u32>>())
+                .sum()
+        })
+    }
+
+    fn line_runs(&self, side: usize, length: u32) -> Result<Vec<LineRun>, Error> {
+        let mut runs = Vec::new();
+        let mut cursor = 0;
+        let mut offset = 0;
+        for hunk in &self.hunks {
+            let span = hunk.span(side);
+            let opposite = hunk.span(1 - side);
+            if span.start < cursor || span.end > length {
+                return Err(Error::Malformed);
+            }
+            if cursor < span.start {
+                runs.push(LineRun {
+                    end: span.start,
+                    offset: Some(offset),
+                });
+            }
+            if !span.is_empty() {
+                runs.push(LineRun {
+                    end: span.end,
+                    offset: None,
+                });
+            }
+            cursor = span.end;
+            offset = i64::from(opposite.end) - i64::from(span.end);
+        }
+        if cursor < length {
+            runs.push(LineRun {
+                end: length,
+                offset: Some(offset),
+            });
+        }
+        Ok(runs)
     }
 
     pub fn ambiguous(&self, sign: Sign, first: u32, last: u32) -> bool {
@@ -103,6 +162,35 @@ impl Patch {
         let next = ranges.partition_point(|range| range.end <= start);
         ranges.get(next).is_some_and(|range| range.start < last)
     }
+}
+
+struct LineRun {
+    end: u32,
+    // Edits have no corresponding line. Mapped lines share a constant offset.
+    offset: Option<i64>,
+}
+
+fn disagreements(primary: &[LineRun], alternate: &[LineRun]) -> Vec<Range<u32>> {
+    let mut primary = primary.iter().peekable();
+    let mut alternate = alternate.iter().peekable();
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    while let Some((left, right)) = primary.peek().zip(alternate.peek()) {
+        let end = left.end.min(right.end);
+        if left.offset != right.offset {
+            ranges.push(start..end);
+        }
+        let advance_primary = left.end == end;
+        let advance_alternate = right.end == end;
+        if advance_primary {
+            primary.next();
+        }
+        if advance_alternate {
+            alternate.next();
+        }
+        start = end;
+    }
+    ranges
 }
 
 fn slide<'a>(
@@ -438,6 +526,7 @@ mod tests {
         )
         .unwrap();
         diff.qualify(
+            &[],
             b"before\nleft\nold\nafter\nlast\n",
             b"before\nleft\nnew\nold\nafter\nlast\n",
         )

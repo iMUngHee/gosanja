@@ -12,6 +12,9 @@ const ROUTE: &str = include_str!("fixtures/route.txt");
 const ADDED: &str = "fn added() {}\n";
 const PATH: &str = "src/route.rs";
 const ADDED_PATH: &str = "src/added.rs";
+const SINGLE_TEST: &str = "fn route() {}\n\n#[test] // a test\nfn retired() {}\n";
+const DOUBLED_TEST: &str =
+    "fn route() {}\n\n#[test] // a test\nfn inserted() {}\n\n#[test] // a test\nfn retired() {}\n";
 
 struct Fixture {
     temp: tempfile::TempDir,
@@ -140,7 +143,11 @@ impl Fixture {
     }
 
     fn run(&self, new: &str) -> (Vec<u8>, Value) {
-        let output = self.command(new).output().unwrap();
+        self.run_between(&self.old, new)
+    }
+
+    fn run_between(&self, old: &str, new: &str) -> (Vec<u8>, Value) {
+        let output = self.command_between(old, new, &self.repo).output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -401,10 +408,70 @@ fn reference_comparison(
 }
 
 #[test]
+fn different_hunk_grouping_cannot_prove_an_edit() {
+    let f = Fixture::new();
+    let before = "        z\nfn b() {\n\n    y();\n#[test]\n\n";
+    let after = "        z\nfn b() {\n\nfn b() {\n\n    y();\n#[test]\n    y();\n#[test]\n\n";
+    fs::write(f.repo.join(PATH), before).unwrap();
+    let old = commit(&f.repo, "Before adjacent insertions");
+    fs::write(f.repo.join(PATH), after).unwrap();
+    let new = commit(&f.repo, "Insert two line groups near the original group");
+    reference_comparison(
+        &f,
+        [before, after],
+        [[1, 4], [3, 6]],
+        [
+            &[],
+            &[reference(
+                "added",
+                &json!([[PATH, 3, 3, 3, 4], [PATH, 5, 4, 5, 5], [PATH, 6, 2, 6, 6]]),
+            )],
+        ],
+        &[
+            json!({"change":"added","from":{"old":"route","new":"route"},"to":{"new":"added"},"endpoint":"to","rel":"ref","roles":["read"]}),
+        ],
+    );
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let sites = value["reference_sites"]["items"].as_array().unwrap();
+    assert_eq!(sites.len(), 3);
+    for site in sites {
+        assert_eq!(site["reason"], "line_mapping_ambiguous", "{site}");
+        assert_eq!(site["commits"], json!([]));
+    }
+    assert_eq!(
+        entry(&value, "new", "route")["reason"],
+        "line_mapping_ambiguous"
+    );
+    git(&f.repo, &["config", "diff.algorithm", "patience"]);
+    git(&f.repo, &["config", "diff.indentHeuristic", "false"]);
+    let configured = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        configured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&configured.stderr)
+    );
+    assert_eq!(configured.stdout, output.stdout);
+}
+
+#[test]
 fn repeated_attribute_at_an_insertion_boundary_has_no_commit() {
     let f = Fixture::new();
-    let before = "fn route() {}\n\n#[test] // a test\nfn retired() {}\n";
-    let after = "fn route() {}\n\n#[test] // a test\nfn inserted() {}\n\n#[test] // a test\nfn retired() {}\n";
+    let before = SINGLE_TEST;
+    let after = DOUBLED_TEST;
     fs::write(f.repo.join(PATH), before).unwrap();
     let old = commit(&f.repo, "Old test");
     fs::write(f.repo.join(PATH), after).unwrap();
@@ -444,6 +511,95 @@ fn repeated_attribute_at_an_insertion_boundary_has_no_commit() {
         .iter()
         .find(|row| row["side"] == "new" && row["entity_key"] == "route")
         .unwrap();
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
+
+    // The first occurrence maps without an edit in the range trace.
+    reference_comparison(&f, [before, after], [[3, 3], [2, 2]], [&[], &[]], &[]);
+    let (_, empty_trace) = f.run_between(&old, &new);
+    let definition = entry(&empty_trace, "new", "route");
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+}
+
+#[test]
+fn renamed_attribute_does_not_hide_an_ambiguous_intermediate_mapping() {
+    let f = Fixture::new();
+    let before = SINGLE_TEST.replace("#[test]", "#[former]");
+    fs::write(f.repo.join(PATH), &before).unwrap();
+    let old = commit(&f.repo, "Begin with another attribute");
+    fs::write(f.repo.join(PATH), SINGLE_TEST).unwrap();
+    let first = commit(&f.repo, "Introduce the test attribute");
+    fs::write(f.repo.join(PATH), DOUBLED_TEST).unwrap();
+    let middle = commit(&f.repo, "Insert another test with the same attribute");
+    let after = DOUBLED_TEST.replace(
+        "#[test] // a test\nfn retired",
+        "#[different] // a test\nfn retired",
+    );
+    fs::write(f.repo.join(PATH), &after).unwrap();
+    let new = commit(&f.repo, "Rename the second attribute");
+    reference_comparison(
+        &f,
+        [&before, &after],
+        [[3, 3], [0, 0]],
+        [&[], &[reference("added", &json!([[PATH, 2, 2, 2, 6]]))]],
+        &[],
+    );
+    let output = f
+        .command_between(&old, &new, &f.repo)
+        .arg("--reference-sites")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let site = &value["reference_sites"]["items"][0];
+    assert_eq!(site["reason"], "line_mapping_ambiguous", "{site}");
+    assert_eq!(site["commits"], json!([]));
+
+    // The other ending maps the retained attribute cleanly at the endpoints.
+    // The range trace nevertheless counts its insertion in the middle commit.
+    git(&f.repo, &["switch", "--detach", &middle]);
+    let after = DOUBLED_TEST.replace(
+        "#[test] // a test\nfn inserted",
+        "#[different] // a test\nfn inserted",
+    );
+    fs::write(f.repo.join(PATH), &after).unwrap();
+    let new = commit(&f.repo, "Rename the first attribute");
+    reference_comparison(&f, [SINGLE_TEST, &after], [[3, 3], [5, 5]], [&[], &[]], &[]);
+    let (_, value) = f.run_between(&first, &new);
+    let definition = entry(&value, "new", "route");
+    assert_eq!(
+        definition["reason"], "line_mapping_ambiguous",
+        "{definition}"
+    );
+    assert_eq!(definition["commits"], json!([]));
+}
+
+#[test]
+fn a_removal_next_to_a_repeated_attribute_is_ambiguous_on_the_old_side() {
+    let f = Fixture::new();
+    fs::write(f.repo.join(PATH), DOUBLED_TEST).unwrap();
+    let old = commit(&f.repo, "Two tests share an attribute");
+    fs::write(f.repo.join(PATH), SINGLE_TEST).unwrap();
+    let new = commit(&f.repo, "Remove one of the tests");
+    reference_comparison(
+        &f,
+        [DOUBLED_TEST, SINGLE_TEST],
+        [[5, 6], [0, 0]],
+        [&[], &[]],
+        &[],
+    );
+    let (_, value) = f.run_between(&old, &new);
+    let definition = entry(&value, "old", "retired");
     assert_eq!(
         definition["reason"], "line_mapping_ambiguous",
         "{definition}"

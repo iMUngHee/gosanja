@@ -10,6 +10,23 @@ use std::time::{Duration, Instant};
 
 pub const PATCH_LIMIT: usize = 16 * 1024 * 1024;
 pub const BLOB_LIMIT: usize = 32 * 1024 * 1024;
+const REPOSITORY_OPTIONS: &[&str] = &[
+    "--no-pager",
+    "--no-replace-objects",
+    "--no-lazy-fetch",
+    "--no-optional-locks",
+    "--literal-pathspecs",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.quotePath=true",
+    "-c",
+    "diff.algorithm=myers",
+    "-c",
+    "diff.indentHeuristic=true",
+    "-c",
+    "diff.submodule=short",
+];
 const MAX_HISTORY: usize = 65_536;
 const MAX_COMMANDS: usize = 24_000;
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -45,6 +62,13 @@ pub struct Git {
     command_limit: usize,
     pub object_format: &'static str,
     pub version: String,
+}
+
+#[derive(Clone, Copy)]
+pub enum PatchAlignment {
+    Myers,
+    IndentedMyers,
+    IndentedHistogram,
 }
 
 #[derive(Debug)]
@@ -296,7 +320,20 @@ impl Git {
         self.read(&["cat-file", "blob", oid], None, BLOB_LIMIT)
     }
 
-    pub fn patch(&mut self, parent: &str, oid: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub fn patch(
+        &mut self,
+        parent: &str,
+        oid: &str,
+        path: &str,
+        alignment: PatchAlignment,
+    ) -> Result<Vec<u8>, Error> {
+        let (algorithm, indent) = match alignment {
+            PatchAlignment::Myers => ("--diff-algorithm=myers", "--no-indent-heuristic"),
+            PatchAlignment::IndentedMyers => ("--diff-algorithm=myers", "--indent-heuristic"),
+            PatchAlignment::IndentedHistogram => {
+                ("--diff-algorithm=histogram", "--indent-heuristic")
+            }
+        };
         self.read(
             &[
                 "diff",
@@ -304,7 +341,8 @@ impl Git {
                 "--no-textconv",
                 "--no-color",
                 "--no-renames",
-                "--no-indent-heuristic",
+                algorithm,
+                indent,
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 "--unified=0",
@@ -432,21 +470,7 @@ impl Git {
         }
         // Older Git can reject repository options before dispatching the version command.
         if arguments.first().map(AsRef::as_ref) != Some(OsStr::new("version")) {
-            cmd.arg("-C").arg(&self.root).args([
-                "--no-pager",
-                "--no-replace-objects",
-                "--no-lazy-fetch",
-                "--no-optional-locks",
-                "--literal-pathspecs",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "core.quotePath=true",
-                "-c",
-                "diff.algorithm=myers",
-                "-c",
-                "diff.submodule=short",
-            ]);
+            cmd.arg("-C").arg(&self.root).args(REPOSITORY_OPTIONS);
             for (key, file) in [("core.attributesFile=", empty), ("core.hooksPath=", hooks)] {
                 let mut option = OsString::from(key);
                 option.push(file);

@@ -313,6 +313,7 @@ impl Measure<'_, '_, '_> {
             let mut patch_bytes = 0;
             for &rank in ranks {
                 let diff = self.context.full_patch(rank, path)?;
+                patch_bytes += diff.ambiguity_bytes();
                 for hunk in &diff.hunks {
                     patch_bytes += size_of::<crate::patch::Hunk>();
                     patch_bytes += hunk
@@ -642,7 +643,7 @@ mod tests {
             "file",
         )
         .unwrap();
-        diff.qualify(b"first\nlast\n", b"first\nextra\nlast\n")
+        diff.qualify(&[], b"first\nlast\n", b"first\nextra\nlast\n")
             .unwrap();
         assert!(matches!(
             qualified_project(&diff, Side::Old, 1),

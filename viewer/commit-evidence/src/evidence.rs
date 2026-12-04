@@ -207,7 +207,7 @@ pub struct Attachment {
 struct Cache {
     blob_ids: BTreeMap<(String, String), Option<String>>,
     blobs: BTreeMap<String, Rc<[u8]>>,
-    patches: BTreeMap<(usize, String), Rc<Patch>>,
+    patches: BTreeMap<(usize, String), (Rc<Patch>, usize)>,
     endpoints: BTreeMap<String, Rc<Patch>>,
     subjects: BTreeMap<usize, String>,
     bytes: usize,
@@ -483,6 +483,16 @@ impl Context<'_> {
             let commit = &self.interval.as_ref().expect("supported interval")[rank];
             let (parent, oid) = (commit.parent.clone(), commit.oid.clone());
             self.qualify_patch(&diff, &parent, &oid, path)?;
+            if let Some((_, size)) = self.cache.patches.get_mut(&key) {
+                let additional = diff.ambiguity_bytes();
+                if self.cache.bytes + additional <= CACHE_BYTES {
+                    self.cache.bytes += additional;
+                    *size += additional;
+                } else {
+                    self.cache.bytes -= *size;
+                    self.cache.patches.remove(&key);
+                }
+            }
         }
         Ok(diff)
     }
@@ -492,7 +502,7 @@ impl Context<'_> {
             return Ok(Rc::clone(patch));
         }
         let (old, new) = (&self.revisions.old, &self.revisions.new);
-        let bytes = self.git.patch(old, new, path)?;
+        let bytes = self.git.patch(old, new, path, git::PatchAlignment::Myers)?;
         let diff = Rc::new(patch::parse(&bytes, path)?);
         self.qualify_patch(&diff, old, new, path)?;
         let size = patch_cache_size(&diff, bytes.len());
@@ -507,26 +517,44 @@ impl Context<'_> {
 
     fn qualify_patch(&mut self, diff: &Patch, old: &str, new: &str, path: &str) -> TraceResult<()> {
         if diff.hunks.is_empty() {
-            return Ok(diff.qualify(&[], &[])?);
+            return Ok(diff.qualify(&[], &[], &[])?);
+        }
+        let alternates = [
+            git::PatchAlignment::IndentedMyers,
+            git::PatchAlignment::IndentedHistogram,
+        ];
+        let mut aligned = Vec::with_capacity(alternates.len());
+        for alignment in alternates {
+            let bytes = self.git.patch(old, new, path, alignment)?;
+            aligned.push(patch::parse(&bytes, path)?);
         }
         let old = self.blob(old, path)?;
         let new = self.blob(new, path)?;
-        Ok(diff.qualify(old.as_deref().unwrap_or(b""), new.as_deref().unwrap_or(b""))?)
+        Ok(diff.qualify(
+            &aligned,
+            old.as_deref().unwrap_or(b""),
+            new.as_deref().unwrap_or(b""),
+        )?)
     }
 
     pub(super) fn parent_patch(&mut self, rank: usize, path: &str) -> TraceResult<Rc<Patch>> {
         let key = (rank, path.to_owned());
-        if let Some(patch) = self.cache.patches.get(&key) {
+        if let Some((patch, _)) = self.cache.patches.get(&key) {
             self.cache.hits += 1;
             return Ok(Rc::clone(patch));
         }
         let commit = &self.interval.as_ref().expect("supported interval")[rank];
-        let bytes = self.git.patch(&commit.parent, &commit.oid, path)?;
+        let bytes = self.git.patch(
+            &commit.parent,
+            &commit.oid,
+            path,
+            git::PatchAlignment::Myers,
+        )?;
         let parsed = Rc::new(patch::parse(&bytes, path)?);
         let size = patch_cache_size(&parsed, bytes.len());
         if self.cache.bytes + size <= CACHE_BYTES {
             self.cache.bytes += size;
-            self.cache.patches.insert(key, Rc::clone(&parsed));
+            self.cache.patches.insert(key, (Rc::clone(&parsed), size));
         }
         Ok(parsed)
     }
@@ -589,14 +617,13 @@ impl Context<'_> {
     }
 
     fn new_lines(&mut self, path: &str, first: u32, last: u32) -> TraceResult<Vec<LineCommit>> {
-        let records = self.new_records(path, first, last)?;
-        if !records.is_empty()
-            && self
-                .endpoint_patch(path)?
-                .ambiguous(Sign::Added, first, last)
+        if self
+            .endpoint_patch(path)?
+            .ambiguous(Sign::Added, first, last)
         {
             return Err(Reason::LineMappingAmbiguous);
         }
+        let records = self.new_records(path, first, last)?;
         self.commits(path, records, Method::LineHistory)
     }
 
@@ -650,14 +677,13 @@ impl Context<'_> {
         last: u32,
         source: &[u8],
     ) -> TraceResult<Vec<LineCommit>> {
-        let records = self.old_records(path, first, last, source)?;
-        if !records.is_empty()
-            && self
-                .endpoint_patch(path)?
-                .ambiguous(Sign::Removed, first, last)
+        if self
+            .endpoint_patch(path)?
+            .ambiguous(Sign::Removed, first, last)
         {
             return Err(Reason::LineMappingAmbiguous);
         }
+        let records = self.old_records(path, first, last, source)?;
         self.commits(path, records, Method::ReverseBlameDeletion)
     }
 
@@ -757,14 +783,11 @@ impl Context<'_> {
 
 fn patch_cache_size(patch: &Patch, bytes: usize) -> usize {
     bytes
+        + patch.ambiguity_bytes()
         + patch
             .hunks
             .iter()
-            .map(|hunk| {
-                hunk.edits.len() * size_of::<Edit>()
-                    + size_of::<patch::Hunk>()
-                    + 4 * size_of::<std::ops::Range<u32>>()
-            })
+            .map(|hunk| hunk.edits.len() * size_of::<Edit>() + size_of::<patch::Hunk>())
             .sum::<usize>()
 }
 

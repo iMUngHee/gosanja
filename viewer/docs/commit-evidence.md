@@ -84,11 +84,13 @@ ordered by decreasing sum of counts, then newest first in the first-parent
 interval, with the full ID as the final tie-breaker. The subject is empty when its
 encoding or size exceeds the supported representation.
 
-Repeated lines can move the boundaries of a hunk without changing either file.
-The producer checks that counted lines stay edited at every placement of the
-hunk supported by the source bytes. It also checks whether a movable hunk in
-the Old-to-New patch makes the anchor's correspondence uncertain. An affected
-definition entry reports `line_mapping_ambiguous`.
+Repeated lines can move a hunk boundary or change how adjacent edits are grouped.
+The producer checks same-size shifts of Myers hunks and compares the line
+correspondence with two additional Git alignments, Myers and Histogram with the
+indent heuristic enabled. A difference in whether or where a line maps makes it
+ambiguous. These checks apply to counted edits and to the definition's anchor
+in the Old-to-New patch, including when the range trace reports no edits.
+An affected definition entry reports `line_mapping_ambiguous`.
 
 File scope is `whole_file` for creation or deletion. It is `broad` for an existing
 file when the full patch's added and removed line count reaches half the combined
@@ -180,8 +182,9 @@ An unchanged line maps across the endpoint patch without an edit. Its reference
 sites contribute to `counts.unchanged` and are omitted from `items`. A changed
 line must survive exact coordinate and byte checks against the first-parent
 patch selected by the trace. A line that could be left intact or mapped to a
-different line by shifting a hunk is ambiguous. The producer checks the
-endpoint patch and the first-parent patches used to project the site.
+different line under the checked alignments or hunk shifts is ambiguous.
+The producer checks the endpoint patch and the first-parent patches used to
+project the site.
 The producer checks for surviving or moved tokens
 in opposite edits of the endpoint file patch and the textual first-parent patches
 of the selected commit. An identifier edge must meet an identifier boundary.
