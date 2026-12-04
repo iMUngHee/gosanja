@@ -255,6 +255,38 @@ fn edge_pages_merge_target_files_and_skip_source_files_in_recorded_order() {
     }
 }
 
+#[test]
+fn edge_equality_distinguishes_sites_with_the_same_counts() {
+    let snapshot_with_site_at = |line| {
+        build_snapshot(
+            vec![file("app.rs"), file("core.rs")],
+            vec![
+                entity("caller", "app.rs", 0),
+                entity("target", "core.rs", 0),
+            ],
+            vec![],
+            vec![relation(
+                "caller",
+                "target",
+                json!([["app.rs", line, 0, line, 1]]),
+            )],
+            "present",
+            true,
+        )
+    };
+    let first = snapshot_with_site_at(1);
+    let second = snapshot_with_site_at(2);
+    let options = StructureOptions::default();
+    let first_graph = first.structure(&options).unwrap();
+    let second_graph = second.structure(&options).unwrap();
+    let first_view = first_graph.view(StructureQuery::default()).unwrap();
+    let second_view = second_graph.view(StructureQuery::default()).unwrap();
+    let first_edge = &first_view.edges()[0];
+    let second_edge = &second_view.edges()[0];
+    assert_eq!(first_edge.references, second_edge.references);
+    assert_ne!(first_edge, second_edge);
+}
+
 fn reference_fixture(reversed: bool) -> SnapshotModel {
     let mut probe = file("app/probe.rs");
     probe["test"] = json!("file");
