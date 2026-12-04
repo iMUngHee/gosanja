@@ -347,3 +347,79 @@ fn place_bank(row: &[usize], cards: &mut [Card], start: f64, width: f64, y: f64)
         x += cards[index].size[0] + gap;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LABEL_MINIMUM_ZOOM;
+
+    fn layout(ranks: &[u32], pairs: &[(u32, u32)]) -> Scene {
+        let nodes = (0_u32..)
+            .zip(ranks)
+            .map(|(id, &rank)| NodeInput {
+                id,
+                rank,
+                ordinal: id,
+                label: String::new(),
+            })
+            .collect();
+        let edges = (0_u32..)
+            .zip(pairs)
+            .map(|(id, &(source, target))| EdgeInput {
+                id,
+                source,
+                target,
+                label: String::new(),
+            })
+            .collect();
+        Scene::layout_top_down(nodes, edges, &BTreeMap::new()).unwrap()
+    }
+
+    #[test]
+    fn feedback_order_keeps_four_directions_of_a_permuted_five_cycle() {
+        let cycle = [1 << 2, 1 << 3, 1 << 4, 1, 1 << 1];
+        let order = minimum_feedback_order(&[0, 1, 2, 3, 4], &cycle);
+        let forward: u32 = order
+            .iter()
+            .enumerate()
+            .map(|(i, &node)| {
+                let later = order[i + 1..].iter().fold(0, |mask, &v| mask | (1 << v));
+                (cycle[node] & later).count_ones()
+            })
+            .sum();
+        assert_eq!(forward, 4);
+    }
+
+    #[test]
+    fn band_cuts_retain_the_most_forward_directions() {
+        let ordered = [0, 1, 2, 3, 4, 5, 6, 7];
+        let outgoing = [254, 252, 248, 240, 224, 192, 128, 0];
+        let bands = best_bands(&ordered, &outgoing);
+        assert_eq!(
+            bands.iter().map(|band| band.len()).collect::<Vec<_>>(),
+            [2; 4]
+        );
+    }
+
+    #[test]
+    fn grouped_banks_remove_a_crossing_with_a_through_direction() {
+        // The short edge would cross the divider between opposite default
+        // banks while the long edge travels vertically through the aisle.
+        let scene = layout(&[0, 1, 2, 3, 4, 5], &[(0, 5), (1, 2)]);
+        assert_eq!(order::score(&scene).crossings, 0);
+    }
+
+    #[test]
+    fn arrival_forks_keep_independent_stems_apart_at_the_label_floor() {
+        let scene = layout(&[0, 0, 0, 1], &[(0, 3), (1, 3), (2, 3)]);
+        let mut ports: Vec<_> = scene
+            .connections()
+            .iter()
+            .map(|connection| connection.points.last().unwrap()[0])
+            .collect();
+        ports.sort_unstable_by(f64::total_cmp);
+        for &[left, right] in ports.array_windows() {
+            assert!((right - left) * LABEL_MINIMUM_ZOOM >= 4.0);
+        }
+    }
+}

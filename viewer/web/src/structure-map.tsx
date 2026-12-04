@@ -14,6 +14,8 @@ import {
   geometryBounds,
   measureCardWidths,
   paintMap,
+  referenceInk,
+  returningEdges,
   zoomMultiplier,
 } from "./map-painter.js";
 import type { Bounds, MapGeometry, MapItem } from "./map-painter.js";
@@ -114,128 +116,128 @@ export function StructureMap({
 
   function repaint() {
     if (frame.current) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
-      const surface = canvas.current;
-      const current = active.current;
-      if (!surface || !current) return;
-      const { width, height } = surface.getBoundingClientRect();
-      if (!width || !height) return;
-      const size = { width, height };
-      const backing = backingSize(size, devicePixelRatio);
-      if (surface.width !== backing.width) surface.width = backing.width;
-      if (surface.height !== backing.height) surface.height = backing.height;
-      const context = surface.getContext("2d");
-      if (!context) return;
-      const style = getComputedStyle(surface);
-      const value = (name: string) => style.getPropertyValue(name).trim();
-      if (pointer.current) current.map.pick(...pointer.current);
-      const camera = current.map.state();
-      try {
-        surface.dataset.zoom = String(camera.zoom);
-        const cropped = cardsOutside(current.geometry, camera, size);
-        setOutside((old) => (old === cropped ? old : cropped));
-        if (current.bounds) {
-          const { left, top, right, bottom } = current.bounds;
-          const axis = (
-            begin: number,
-            end: number,
-            translation: number,
-            room: number,
-          ) => {
-            const maximum = Math.max(
-              0,
-              Math.ceil((end - begin) * camera.zoom - room + 28),
-            );
-            const offset = Math.round(14 - (begin * camera.zoom + translation));
-            return {
-              maximum,
-              position: Math.max(0, Math.min(maximum, offset)),
-            };
-          };
-          const next = [
-            axis(left, right, camera.x, width),
-            axis(top, bottom, camera.y, height),
-          ] as const;
-          setScroll((old) =>
-            old?.every(
-              (value, index) =>
-                value.maximum === next[index].maximum &&
-                value.position === next[index].position,
-            )
-              ? old
-              : [...next],
+    frame.current = requestAnimationFrame(paintFrame);
+  }
+
+  function paintFrame() {
+    frame.current = 0;
+    const surface = canvas.current;
+    const current = active.current;
+    if (!surface || !current) return;
+    const { width, height } = surface.getBoundingClientRect();
+    if (!width || !height) return;
+    const size = { width, height };
+    const backing = backingSize(size, devicePixelRatio);
+    if (surface.width !== backing.width) surface.width = backing.width;
+    if (surface.height !== backing.height) surface.height = backing.height;
+    const context = surface.getContext("2d");
+    if (!context) return;
+    const style = getComputedStyle(surface);
+    const value = (name: string) => style.getPropertyValue(name).trim();
+    if (pointer.current) current.map.pick(...pointer.current);
+    const camera = current.map.state();
+    try {
+      surface.dataset.zoom = String(camera.zoom);
+      const cropped = cardsOutside(current.geometry, camera, size);
+      setOutside((old) => (old === cropped ? old : cropped));
+      if (current.bounds) {
+        const { left, top, right, bottom } = current.bounds;
+        const axis = (
+          begin: number,
+          end: number,
+          translation: number,
+          room: number,
+        ) => {
+          const maximum = Math.max(
+            0,
+            Math.ceil((end - begin) * camera.zoom - room + 28),
           );
-        }
-        const directions =
-          pointer.current && camera.selection === current.kinds.Edge
-            ? trunkMatches(current, camera.id).length
-            : 0;
-        const hovered =
-          pointer.current &&
-          camera.selection === current.kinds.Edge &&
-          directions < 2
-            ? { kind: "edge" as const, id: camera.id }
-            : undefined;
-        setHoveredDirections(directions);
-        setHoveredCard(
-          pointer.current && camera.selection === current.kinds.Card
-            ? camera.id
-            : undefined,
+          const offset = Math.round(14 - (begin * camera.zoom + translation));
+          return {
+            maximum,
+            position: Math.max(0, Math.min(maximum, offset)),
+          };
+        };
+        const next = [
+          axis(left, right, camera.x, width),
+          axis(top, bottom, camera.y, height),
+        ] as const;
+        setScroll((old) =>
+          old?.every(
+            (value, index) =>
+              value.maximum === next[index].maximum &&
+              value.position === next[index].position,
+          )
+            ? old
+            : [...next],
         );
-        setHoveredEdge(hovered?.id);
-        const labelCounts = paintMap(
-          context,
-          size,
-          backing,
-          {
-            ...current.geometry,
-            hidden_edges: hidden.current,
-            edge_colors: new Map(
-              Array.from(current.kindsByEdge, ([id, kind]) => [
-                id,
-                value("--map-kind-" + kind),
-              ]),
-            ),
-            node_details: current.fileCounts.map((count) =>
-              formatFiles.current(count),
-            ),
-            edge_labels: current.geometry.edge_labels.map((count) =>
-              format.current(Number(count)),
-            ),
-          },
-          camera,
-          {
-            background: value("--canvas"),
-            card: value("--surface"),
-            border: value("--line"),
-            text: value("--text"),
-            edge: value("--map-kind-other"),
-            active: value("--amber"),
-            mono: value("--mono"),
-          },
-          selected.current,
-          hovered,
-        );
-        setOmittedLabels(labelCounts.omitted);
-        setOmittedFiles(labelCounts.fileCountsOmitted ?? 0);
-        if (current.initialFit && !surface.dataset.initialFit) {
-          const viewport = current.viewport;
-          requestAnimationFrame(() => {
-            if (active.current !== current || current.viewport !== viewport)
-              return;
-            const rect = surface.getBoundingClientRect();
-            if (
-              viewport?.width === rect.width &&
-              viewport.height === rect.height
-            )
-              surface.dataset.initialFit = "complete";
-          });
-        }
-      } finally {
-        camera.free();
       }
-    });
+      const directions =
+        pointer.current && camera.selection === current.kinds.Edge
+          ? trunkMatches(current, camera.id).length
+          : 0;
+      const hovered =
+        pointer.current &&
+        camera.selection === current.kinds.Edge &&
+        directions < 2
+          ? { kind: "edge" as const, id: camera.id }
+          : undefined;
+      setHoveredDirections(directions);
+      setHoveredCard(
+        pointer.current && camera.selection === current.kinds.Card
+          ? camera.id
+          : undefined,
+      );
+      setHoveredEdge(hovered?.id);
+      const labelCounts = paintMap(
+        context,
+        size,
+        backing,
+        {
+          ...current.geometry,
+          hidden_edges: hidden.current,
+          edge_colors: new Map(
+            Array.from(current.kindsByEdge, ([id, kind]) => [
+              id,
+              value("--map-kind-" + kind),
+            ]),
+          ),
+          node_details: current.fileCounts.map((count) =>
+            formatFiles.current(count),
+          ),
+          edge_labels: current.geometry.edge_labels.map((count) =>
+            format.current(Number(count)),
+          ),
+        },
+        camera,
+        {
+          background: value("--canvas"),
+          card: value("--surface"),
+          border: value("--line"),
+          text: value("--text"),
+          edge: value("--map-kind-other"),
+          mixed: value("--map-kind-mixed"),
+          active: value("--amber"),
+          mono: value("--mono"),
+        },
+        selected.current,
+        hovered,
+      );
+      setOmittedLabels(labelCounts.omitted);
+      setOmittedFiles(labelCounts.fileCountsOmitted ?? 0);
+      if (current.initialFit && !surface.dataset.initialFit) {
+        const viewport = current.viewport;
+        requestAnimationFrame(() => {
+          if (active.current !== current || current.viewport !== viewport)
+            return;
+          const rect = surface.getBoundingClientRect();
+          if (viewport?.width === rect.width && viewport.height === rect.height)
+            surface.dataset.initialFit = "complete";
+        });
+      }
+    } finally {
+      camera.free();
+    }
   }
 
   function zoom(multiplier: number, anchor?: [number, number]) {
@@ -355,11 +357,6 @@ export function StructureMap({
               });
             const edges = packed.edges;
             const points = packed.points;
-            const dashed = new Set<number>();
-            for (let i = 0; i < edges.length; i += 5) {
-              const final = (edges[i + 3] + edges[i + 4] - 1) * 2;
-              if (points[final + 1] < points[final - 1]) dashed.add(edges[i]);
-            }
             const geometry = {
               nodes,
               cards: packed.cards,
@@ -369,7 +366,7 @@ export function StructureMap({
               node_labels: packed.node_labels,
               edge_labels: packed.edge_labels,
               branches,
-              dashed_edges: dashed,
+              dashed_edges: returningEdges(edges, points),
               linked_edge_labels: true,
               shared_corridors: packed.shared_corridors,
             };
@@ -387,17 +384,10 @@ export function StructureMap({
               minimum,
               kinds: bindings.MapSelection,
               kindsByEdge: new Map(
-                view.edges.map(({ id, reference_kinds }) => {
-                  const visible = reference_kinds.filter(
-                    ({ counts }) => counts.shown > 0,
-                  );
-                  return [
-                    id,
-                    visible.length > 1
-                      ? "mixed"
-                      : (visible[0]?.kind ?? "other"),
-                  ];
-                }),
+                view.edges.map(({ id, reference_kinds }) => [
+                  id,
+                  referenceInk(reference_kinds),
+                ]),
               ),
               fileCounts: Array.from(
                 { length: nodes.length / 3 },
@@ -438,24 +428,25 @@ export function StructureMap({
       if (!current || !width || !height) return;
       if (!current.initialFit) {
         fit();
-        return;
+      } else {
+        // Compact drawers preserve the camera origin at the same width.
+        const previous = current.viewport;
+        if (previous?.width === width && previous.height === height) return;
+        surface.removeAttribute("data-initial-fit");
+        if (previous) {
+          const compactDrawer =
+            width === previous.width &&
+            matchMedia("(max-width: 1000px)").matches;
+          current.map.pan(
+            (width - previous.width) / 2,
+            compactDrawer ? 0 : (height - previous.height) / 2,
+          );
+        }
+        current.viewport = { width, height };
       }
-
-      // Desktop panes resize around the map center. Compact drawers keep
-      // the viewport origin in place and expose more of the map when closed.
-      const previous = current.viewport;
-      if (previous?.width === width && previous.height === height) return;
-      surface.removeAttribute("data-initial-fit");
-      if (previous) {
-        const compactDrawer =
-          width === previous.width && matchMedia("(max-width: 1000px)").matches;
-        current.map.pan(
-          (width - previous.width) / 2,
-          compactDrawer ? 0 : (height - previous.height) / 2,
-        );
-      }
-      current.viewport = { width, height };
-      repaint();
+      // Match the new CSS size and backing size before this frame is presented.
+      cancelAnimationFrame(frame.current);
+      paintFrame();
     });
     resize.observe(surface);
     const theme = new MutationObserver(repaint);

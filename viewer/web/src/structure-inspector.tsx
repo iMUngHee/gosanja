@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
   Location,
@@ -434,7 +435,12 @@ export function StructureInspector({
           const target = nodes.get(id);
           return (
             <span class="structure-outside-name" key={id} title={target?.path}>
-              {target?.name}
+              {target?.name.split(/(?<=[/_.-])/u).map((part, index) => (
+                <Fragment key={index}>
+                  {index > 0 && <wbr />}
+                  <span>{part}</span>
+                </Fragment>
+              ))}
             </span>
           );
         })}

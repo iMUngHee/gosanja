@@ -122,7 +122,7 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
   await threshold.press("Home");
   await expect(hidden).toHaveText("0 hidden");
   const legend = toolbar.getByRole("region", { name: "Legend" });
-  await expect(legend.getByText("Cyclic reference")).toBeVisible();
+  await expect(legend.getByText("Cycle return direction")).toBeVisible();
   await expect(legend.getByText("Number of references")).toBeVisible();
 });
 
@@ -130,6 +130,33 @@ for (const locale of ["en", "ko"]) {
   test(
     "Structure controls and reference rows fit in " + locale,
     async ({ page }) => {
+      await page.addInitScript(() => {
+        const Observer = window.ResizeObserver;
+        window.ResizeObserver = class extends Observer {
+          constructor(callback: ResizeObserverCallback) {
+            super((entries, observer) => {
+              callback(entries, observer);
+              for (const { target } of entries) {
+                if (
+                  !(target instanceof HTMLCanvasElement) ||
+                  !target.matches(".structure-canvas") ||
+                  !target.dataset.zoom
+                )
+                  continue;
+                const { width, height } = target.getBoundingClientRect();
+                if (
+                  width &&
+                  height &&
+                  (target.width !== Math.round(width * devicePixelRatio) ||
+                    target.height !== Math.round(height * devicePixelRatio))
+                ) {
+                  target.dataset.testBackingSizeMismatch = "true";
+                }
+              }
+            });
+          }
+        };
+      });
       await page.setViewportSize({ width: 1480, height: 960 });
       await openMap(page, "/snap/rust-basic/");
       await drill(page, "src");
@@ -250,6 +277,8 @@ for (const locale of ["en", "ko"]) {
             const canvas = rect(
               section.querySelector(".structure-map-viewport")!,
             );
+            const surface =
+              section.querySelector<HTMLCanvasElement>(".structure-canvas")!;
             const overlapsCanvas = (box: DOMRect) =>
               Math.min(box.right, canvas.right) -
                 Math.max(box.left, canvas.left) >
@@ -262,6 +291,11 @@ for (const locale of ["en", "ko"]) {
               clippedRows,
               mapUncovered: ![source, properties, actions].some(overlapsCanvas),
               readerBelowMap: canvas.bottom <= source.top,
+              mapTakesHalf:
+                canvas.height >= slot.height / 2 &&
+                canvas.height >= source.height,
+              backingReadyWithinResize:
+                !surface.dataset.testBackingSizeMismatch,
               pathLines,
               controlsVisible: actions.top >= slot.top,
               readerFitsWorkspace:
@@ -282,6 +316,8 @@ for (const locale of ["en", "ko"]) {
             clippedRows: 0,
             mapUncovered: true,
             readerBelowMap: true,
+            mapTakesHalf: true,
+            backingReadyWithinResize: true,
             pathLines: 1,
             controlsVisible: true,
             readerFitsWorkspace: true,
@@ -499,6 +535,8 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
     const { beginPath, moveTo, lineTo, fillRect, stroke } = prototype;
     const paths = new WeakMap<CanvasRenderingContext2D, number[][]>();
     const prior = new WeakMap<CanvasRenderingContext2D, [number, number]>();
+    const dashes: number[][] = [];
+    const arrows: number[][] = [];
     prototype.beginPath = function () {
       paths.set(this, []);
       return beginPath.call(this);
@@ -523,6 +561,8 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
         delete this.canvas.dataset.testSharedLength;
         delete this.canvas.dataset.testBranchPoint;
         delete this.canvas.dataset.testBranchLength;
+        delete this.canvas.dataset.testDashDirections;
+        dashes.length = arrows.length = 0;
       }
       return fillRect.call(this, x, y, width, height);
     };
@@ -530,6 +570,27 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
       const lines = paths.get(this);
       if (lines?.length && this.canvas.matches(".structure-canvas")) {
         const canvas = this.canvas;
+        if (this.getLineDash().length && lines.length === 1) {
+          dashes.push(lines[0]);
+        } else if (
+          lines.length === 2 &&
+          lines[0][0] !== lines[0][2] &&
+          lines[1][0] !== lines[1][2]
+        ) {
+          const [, tailY, tipX, tipY] = lines[0];
+          arrows.push([tipX, tipY, Math.sign(tipY - tailY)]);
+        }
+        if (dashes.length && arrows.length) {
+          const directions = dashes.flatMap(([x, y, u, v]) =>
+            arrows
+              .filter(
+                ([tipX, tipY]) =>
+                  x === u && x === tipX && (tipY === y || tipY === v),
+              )
+              .map(([, , direction]) => direction),
+          );
+          canvas.dataset.testDashDirections = directions.join(",");
+        }
         const rect = canvas.getBoundingClientRect();
         const transform = this.getTransform();
         const width = this.lineWidth * Number(canvas.dataset.zoom);
@@ -592,6 +653,10 @@ test("clicking a shared stroke lists the directions and hovering a branch reads 
     await drill(page, path);
   const canvas = page.locator(".structure-canvas");
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
+  await expect(canvas).toHaveAttribute(
+    "data-test-dash-directions",
+    /^-1(?:,-1)*$/,
+  );
   const point = (which: "shared" | "branch") =>
     canvas.evaluate((element: HTMLCanvasElement, which) => {
       const { x, y } = JSON.parse(
@@ -1094,6 +1159,25 @@ test("paging and filtering an edge keeps the selected source until a new site is
 test("Structure distinguishes recorded relationship kinds from references", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    CanvasRenderingContext2D.prototype.stroke = function (path?: Path2D) {
+      const canvas = this.canvas;
+      const mixed = getComputedStyle(canvas)
+        .getPropertyValue("--map-kind-mixed")
+        .trim();
+      const width = this.lineWidth * Number(canvas.dataset.zoom);
+      if (
+        canvas.matches(".structure-canvas") &&
+        this.strokeStyle === mixed &&
+        Math.abs(width - 1.25) < 0.01
+      ) {
+        canvas.dataset.testMixedDirection = "true";
+      }
+      if (path) return stroke.call(this, path);
+      return Reflect.apply(stroke, this, []);
+    };
+  });
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
@@ -1107,6 +1191,10 @@ test("Structure distinguishes recorded relationship kinds from references", asyn
 
   await openMap(page, "/snap/ts-flow/");
   await expect(localeLegend.getByText("Partial call facts")).toBeVisible();
+  await expect(page.locator(".structure-canvas")).toHaveAttribute(
+    "data-test-mixed-direction",
+    "true",
+  );
   sites = await openEdge(page, "src → packages");
   const kinds = sites.locator(".structure-index");
   await kinds.getByText("Recorded relationship kinds", { exact: true }).click();
@@ -1302,7 +1390,7 @@ for (const project of projects) {
       });
       const reveal = page.getByRole("button", { name: "Reveal selection" });
       if (project.name === "typescript")
-        await page.setViewportSize({ width: 1480, height: 600 });
+        await page.setViewportSize({ width: 1480, height: 480 });
       await reveal.click();
       if (project.name === "typescript") {
         const canvas = page.locator(".structure-canvas");

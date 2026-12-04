@@ -7,9 +7,24 @@ import {
   geometryBounds,
   measureCardWidths,
   paintMap,
+  referenceInk,
+  returningEdges,
   zoomMultiplier,
 } from "../src/map-painter.ts";
 import type { MapGeometry } from "../src/map-painter.ts";
+
+test("route ink and return styles follow visible kinds and terminal direction", () => {
+  const type = { kind: "type", counts: { shown: 1 } };
+  const other = { kind: "other", counts: { shown: 2 } };
+  assert.equal(referenceInk([type, other]), "mixed");
+  assert.equal(
+    referenceInk([type, { ...other, counts: { shown: 0 } }]),
+    "type",
+  );
+  const edges = Uint32Array.of(5, 1, 2, 0, 2, 6, 2, 1, 2, 2);
+  const points = Float64Array.of(20, 10, 20, 40, 40, 80, 40, 50);
+  assert.deepEqual([...returningEdges(edges, points)], [6]);
+});
 
 test("the painter uses packed card bounds and applies backing scale once", () => {
   const geometry: MapGeometry = {
@@ -26,6 +41,8 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
   const transforms: unknown[][] = [];
   const vertices: unknown[][] = [];
   const routeOpacity: number[] = [];
+  const strokes: { points: unknown[][]; color: unknown; alpha: number }[] = [];
+  let strokeStart = 0;
   const labelOpacity = new Map<string, number>();
   const captions: [string, number, number, number | undefined][] = [];
   const noop = () => {};
@@ -46,10 +63,17 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     lineTo: (...args: unknown[]) => {
       vertices.push(args);
     },
-    beginPath: noop,
+    beginPath() {
+      strokeStart = vertices.length;
+    },
     setLineDash: noop,
     fill: noop,
     stroke() {
+      strokes.push({
+        points: vertices.slice(strokeStart),
+        color: this.strokeStyle,
+        alpha: this.globalAlpha,
+      });
       if (this.strokeStyle === routeColor) routeOpacity.push(this.globalAlpha);
     },
     strokeText: noop,
@@ -81,6 +105,7 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     border: "white",
     text: "white",
     edge: routeColor,
+    mixed: "mediumseagreen",
     active: "yellow",
     mono: "monospace",
   };
@@ -117,18 +142,75 @@ test("the painter uses packed card bounds and applies backing scale once", () =>
     assert(count);
     assert(count[2] < 82);
   }
-  routeOpacity.length = 0;
-  paintMap(
-    context,
-    size,
-    size,
-    { ...geometry, muted_edges: new Set([3]) },
-    { x: 4, y: 8, zoom: 0.75 },
-    colors,
+  const shared: MapGeometry = {
+    nodes: new Uint32Array(),
+    cards: new Float64Array(),
+    edges: Uint32Array.of(1, 10, 11, 0, 4, 2, 12, 11, 4, 4, 3, 13, 14, 8, 2),
+    points: Float64Array.of(
+      30,
+      12,
+      30,
+      36,
+      80,
+      36,
+      80,
+      96,
+      120,
+      12,
+      120,
+      36,
+      80,
+      36,
+      80,
+      96,
+      200,
+      12,
+      200,
+      96,
+    ),
+    edge_label_positions: new Float64Array(6),
+    node_labels: [],
+    edge_labels: ["12", "34", ""],
+    shared_corridors: true,
+    linked_edge_labels: true,
+    edge_colors: new Map([
+      [1, "cyan"],
+      [2, "plum"],
+    ]),
+  };
+  const sharedCamera = { x: 0, y: 0, zoom: 1 };
+  strokes.length = 0;
+  assert.deepEqual(
+    paintMap(context, size, size, shared, sharedCamera, colors),
+    { drawn: 0, omitted: 2 },
   );
-  assert.ok(routeOpacity.length > 0);
-  // The viewer palettes exceed 3:1 for routes painted at this opacity.
-  assert.ok(routeOpacity.every((opacity) => opacity === 0.72));
+  const sharedArrival = () =>
+    strokes.filter(
+      ({ points }) =>
+        points.length === 2 &&
+        points[0][0] === 80 &&
+        points[0][1] === 36 &&
+        points[1][0] === 80 &&
+        points[1][1] === 96,
+    );
+  assert.deepEqual(
+    sharedArrival().map(({ color, alpha }) => [color, alpha]),
+    [[colors.mixed, 1]],
+  );
+  strokes.length = 0;
+  const unselected = { kind: "edge" as const, id: 3 };
+  paintMap(context, size, size, shared, sharedCamera, colors, unselected);
+  assert.deepEqual(
+    sharedArrival().map(({ color, alpha }) => [color, alpha]),
+    [[colors.mixed, 0.72]],
+  );
+  assert.deepEqual(
+    paintMap(context, size, size, shared, sharedCamera, colors, {
+      kind: "edge",
+      id: 1,
+    }),
+    { drawn: 1, omitted: 1 },
+  );
   const longName = "rule-schema-to-typescript-types";
   const [measured] = measureCardWidths(context, [longName], 0.53, colors.mono);
   captions.length = 0;

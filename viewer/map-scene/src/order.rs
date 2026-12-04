@@ -626,6 +626,8 @@ mod tests {
         let work = SEARCH_SPENT.with_borrow_mut(std::mem::take);
         assert!(work.len() >= 3);
         assert_eq!(work[0].0.work, MAX_WORK / 4);
+        assert_eq!(work[2].0.work, MAX_WORK - MAX_WORK / 4);
+        assert_eq!(work[2].0.candidates, MAX_CANDIDATES - MAX_CANDIDATES / 4);
         assert_eq!(work[1].0.work, work[0].0.work - work[0].1.work);
         assert_eq!(
             work[1].0.candidates,

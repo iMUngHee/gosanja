@@ -34,7 +34,7 @@
   --source-reference: var(--indigo);
   --source-gap: var(--red);
   --map-kind-type: var(--source-type);
-  --map-kind-constant: var(--source-literal);
+  --map-kind-constant: #bd8ac7;
   --map-kind-other: var(--muted);
   --map-kind-mixed: #96d9b1;
 }
@@ -58,6 +58,8 @@
   --source-comment: #9399b2;
   --source-type: #f9e2af;
   --source-function: #89b4fa;
+  --map-kind-type: var(--indigo);
+  --map-kind-constant: var(--source-literal);
   --map-kind-mixed: #7ea38d;
 }
 :root[data-theme="Dracula"] {
@@ -80,6 +82,7 @@
   --source-comment: #6272a4;
   --source-type: #8be9fd;
   --source-function: #50fa7b;
+  --map-kind-constant: var(--source-literal);
   --map-kind-mixed: #5ac199;
 }
 
@@ -1048,7 +1051,7 @@ mark.point {
     [legend] auto
     [outgoing] auto
     [drawer] auto
-    [reader] auto;
+    [reader] var(--structure-reader-track, auto);
 }
 
 @media (min-width: 1400px) {
@@ -1103,6 +1106,10 @@ mark.point {
 
 .structure-legend .legend-cycle::before {
   border-block-start-style: dashed;
+}
+.structure-legend .legend-shared::before {
+  --legend-ink: var(--map-kind-mixed);
+  border-block-start-width: 3px;
 }
 
 .structure-legend [data-kind="type"] {
@@ -1203,8 +1210,13 @@ mark.point {
 
 .structure-outside-name {
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
   font-family: var(--mono);
+}
+.structure-outside-name > span {
+  white-space: nowrap;
 }
 
 .structure-map-first .structure-map-notices {
@@ -1265,6 +1277,14 @@ mark.point {
 }
 
 @media (min-width: 1001px) {
+  .structure-map-first:has([data-map-drawer="source"]:not([hidden])) {
+    --structure-reader-track: minmax(0, 0.47fr);
+  }
+
+  .structure-map-first [data-map-drawer="source"]:not([hidden]) {
+    max-height: none;
+  }
+
   .structure-map-first [data-map-drawer]:not([data-map-drawer="source"]) {
     grid-row: content;
     justify-self: end;

@@ -24,6 +24,7 @@ export type MapColors = {
   border: string;
   text: string;
   edge: string;
+  mixed?: string;
   active: string;
   mono: string;
 };
@@ -61,6 +62,25 @@ type PaintContext = Pick<
   | "globalAlpha"
   | "setLineDash"
 >;
+
+export function referenceInk<Kind extends string>(
+  kinds: readonly { kind: Kind; counts: { shown: number } }[],
+): Kind | "other" | "mixed" {
+  const visible = kinds.filter(({ counts }) => counts.shown > 0);
+  return visible.length > 1 ? "mixed" : (visible[0]?.kind ?? "other");
+}
+
+export function returningEdges(
+  edges: Uint32Array,
+  points: Float64Array,
+): Set<number> {
+  const returning = new Set<number>();
+  for (let i = 0; i < edges.length; i += 5) {
+    const final = (edges[i + 3] + edges[i + 4] - 1) * 2;
+    if (points[final + 1] < points[final - 1]) returning.add(edges[i]);
+  }
+  return returning;
+}
 
 export function backingSize({ width, height }: Size, dpr: number): Size {
   return { width: Math.round(width * dpr), height: Math.round(height * dpr) };
@@ -554,7 +574,7 @@ function paintCorridors(
       ? colors.active
       : parts.every((part) => part.color === color)
         ? color
-        : colors.edge;
+        : (colors.mixed ?? colors.edge);
     context.globalAlpha =
       !active &&
       (focusedEdge !== undefined || parts.every((part) => part.muted))
