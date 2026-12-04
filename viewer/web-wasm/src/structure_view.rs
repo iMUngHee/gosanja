@@ -645,10 +645,16 @@ mod tests {
         assert_eq!(items[0].location.line, 2);
         assert_eq!(items[0].location.column, Some(8));
         assert_eq!(items[0].target.as_ref().unwrap().file, "src/views.rs");
-        assert!(matches!(
-            project_structure(&model, &mut cache, request(sites(edge.to, edge.from))),
-            Err(StructureError::UnknownEdge)
-        ));
+        for (from, to) in [
+            (edge.to, edge.from),
+            (edge.from, edge.from),
+            (edge.to, edge.to),
+        ] {
+            assert!(matches!(
+                project_structure(&model, &mut cache, request(sites(from, to))),
+                Err(StructureError::UnknownEdge)
+            ));
+        }
     }
 
     #[test]
