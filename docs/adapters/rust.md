@@ -66,8 +66,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.358 with three patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.358+gosanja.2`, the last number counting the patch sets. It reads the
+0.0.358 with four patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.358+gosanja.3`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -389,6 +389,30 @@ the target. What the snapshot then holds for code that is compiled more than onc
 So a snapshot does not say which configuration a definition or a reference comes from. And
 as in any build, two targets of one package that define the same path, two binaries' `main`
 or a module file that a library and a binary both declare, share its symbols.
+
+### Items declared within a function
+
+The base index can give a constant or a free function in a named function's direct body
+a symbol under the written owner's full descriptor. A reference to the local item then
+names that definition. Method owners include their impl or trait in the descriptor, so two
+methods with the same name can keep separate local items.
+An item in the direct body of a named `async fn` can qualify, while an item in an
+anonymous `async` block keeps its legacy symbol.
+
+The analyser must prove the written declaration and owner. A built-in `#[test]` body can
+qualify when it maps back to that exact written body. Macro-generated items, custom test
+attributes, statics, deeper blocks and ambiguous owners keep their existing symbols. If
+observations disagree for one declaration site and its original symbol, or the proposed
+symbol is occupied, the original symbol is kept. If it names several definitions, the
+snapshot retains the collision group.
+
+The producer change can alter keys, parents and references without any source edits.
+Reindex both source revisions with the same gosanja, Rust adapter and analyser build,
+toolchain, layers and configuration before comparing them. A mixed-producer diff compares
+what each index recorded. It may show additions and removals or pair a surviving symbol
+that now names a different declaration. An owner rename changes the qualified symbol of
+its local items. Moving a declaration into or out of an eligible body can also change which
+declaration a surviving symbol names.
 
 ### Which cfgs the analyser takes as set
 

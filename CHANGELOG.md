@@ -20,6 +20,11 @@ change may break compatibility, and an entry here says so when it does.
   `structure explain`. Use `explain --config-only` to read declared file scope,
   membership and permitted directions without a snapshot. Structure commands
   can emit a separate JSON timing record with `--timings`.
+- The Rust adapter's embedded analyser, `rust-analyzer 0.0.358+gosanja.3`,
+  qualifies written constants and free functions in direct named function
+  bodies when it can prove a unique owner. This can change snapshot keys,
+  parents and reference targets. Reindex both revisions with the same
+  analyser, toolchain, layers and configuration before comparing them.
 - Publish [structure report schema 0.1](spec/structure.md) for the JSON reports
   and exit codes of `structure check` and `structure explain` (initial minor
   publication). The current JSON still uses `format-version: 1`. For reports

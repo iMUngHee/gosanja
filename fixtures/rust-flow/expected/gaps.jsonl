@@ -5,6 +5,8 @@
 {"gap":"opaque-region","file":"app/src/main.rs","range":[37,4,37,17],"keys":["cargo:flow-app:flow()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"app/src/main.rs","range":[37,26,37,42],"keys":["cargo:flow-app:flow()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"app/src/main.rs","range":[37,55,37,71],"keys":["cargo:flow-app:flow()."],"src":"adapter:rust/syntax"}
+{"gap":"opaque-region","file":"kit/src/function_items.rs","range":[41,8,41,39],"keys":["cargo:flow-kit:function_items/tests/narrow_limit()."],"src":"adapter:rust/syntax"}
+{"gap":"opaque-region","file":"kit/src/function_items.rs","range":[47,8,47,37],"keys":["cargo:flow-kit:function_items/tests/wide_limit()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"kit/src/lib.rs","range":[3,0,3,8],"keys":["cargo:flow-kit:crate/"],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"kit/src/lib.rs","range":[16,4,16,12],"keys":["cargo:flow-kit:Adjust#"],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"app/src/main.rs","range":[34,4,34,13],"src":"adapter:rust/syntax"}

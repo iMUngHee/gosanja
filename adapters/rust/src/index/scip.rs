@@ -1,13 +1,12 @@
 //! The SCIP index of a loaded project, written a few files at a time.
 //!
-//! The symbols, occurrences and symbol information are those of rust-analyzer's own `scip`
-//! command, whose emitting code this follows (rust-analyzer `crates/rust-analyzer/src/cli/scip.rs`,
-//! MIT OR Apache-2.0). What differs is how the work is cut: the files are indexed in parts of
-//! at most [`PART`] files by a few worker threads, each with a snapshot of its own, and the
-//! analyser's caches are collected after every batch, so that the token data of the whole
-//! project is never held at once. The parts' results are merged in order by one thread, and
-//! the decision that depends on order, whether a symbol's information was already written,
-//! is taken there, so the index does not depend on the number of workers.
+//! The emission follows rust-analyzer's `crates/rust-analyzer/src/cli/scip.rs` (MIT OR
+//! Apache-2.0). A compiler-proven declaration directly in a named function body may add
+//! that function's descriptors. A few worker threads index parts of at most [`PART`] files
+//! in separate database snapshots. The analyser collects its caches after every batch, so the
+//! token data of the whole project is never held at once. One thread merges the results in
+//! order and decides whether each symbol's information has been written, so the index does
+//! not depend on the number of workers.
 //!
 //! Two things are not rust-analyzer's, because it decides them over the tokens of the whole
 //! project at once. The symbols that are referred to and defined in no indexed file are
@@ -18,13 +17,15 @@
 //! A process indexes one project at a time: two databases indexed at once in one process end
 //! in a segmentation fault.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ra_ap_hir::Crate;
 use ra_ap_ide::{
-    Analysis, AnalysisHost, FileId, LineCol, LineIndex, Moniker, MonikerDescriptorKind,
+    Analysis, AnalysisHost, FileId, FileRange, LineCol, LineIndex, Moniker, MonikerDescriptorKind,
     MonikerIdentifier, MonikerResult, RootDatabase, StaticIndex, StaticIndexedFile,
     SymbolInformationKind, TextRange, TokenId, TokenStaticData,
 };
@@ -79,6 +80,48 @@ pub fn parts(unit: Option<&(Crate, String)>, files: &[FileId]) -> Vec<Part> {
         .collect()
 }
 
+/// The names and files that retain their identities when the split index is restored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SplitScope {
+    pub package_names: BTreeMap<String, String>,
+    pub documents: BTreeMap<String, BTreeSet<PathBuf>>,
+}
+
+impl SplitScope {
+    fn canonical<'a>(&self, raw: &'a str) -> Cow<'a, str> {
+        let mut fields = raw.splitn(4, ' ');
+        if let (Some("rust-analyzer"), Some("cargo"), Some(name), Some(tail)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+            && let Some(package) = self.package_names.get(name)
+        {
+            return Cow::Owned(format!("rust-analyzer cargo {package} {tail}"));
+        }
+        Cow::Borrowed(raw)
+    }
+
+    fn publishes(&self, root: &AbsPath, path: &str) -> bool {
+        if self.documents.is_empty() {
+            return true;
+        }
+        let Some((unit, written)) = path.split_once('/') else {
+            return false;
+        };
+        let root = Path::new(root.as_str());
+        self.documents.get(unit).is_some_and(|files| {
+            root.join(written).canonicalize().is_ok_and(|path| {
+                path.strip_prefix(root)
+                    .is_ok_and(|path| files.contains(path))
+            })
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Options<'a> {
+    pub metadata: Metadata,
+    pub split: &'a SplitScope,
+}
+
 /// The index of `parts`, whose files lie under `root`. `observe` is told about each batch
 /// after its caches were collected.
 ///
@@ -90,7 +133,7 @@ pub fn index(
     root: &AbsPath,
     parts: &[Part],
     workers: usize,
-    metadata: Metadata,
+    options: Options<'_>,
     observe: &mut dyn FnMut(Batch),
 ) -> Index {
     let workers = workers.clamp(1, WORKERS);
@@ -117,7 +160,7 @@ pub fn index(
             alive: gauge.alive.load(Ordering::Relaxed),
         });
     }
-    merge.finish(host.raw_database(), vfs, root, metadata)
+    merge.finish(host.raw_database(), vfs, root, options)
 }
 
 /// Counts what a batch has in flight.
@@ -205,16 +248,42 @@ struct Pending {
     information: SymbolInformation,
     inherent_impl: bool,
     location: String,
+    definition: Option<FileRange>,
+    enclosing_definition: Option<FileRange>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ScopeProposal {
+    owner: FileRange,
+    owner_symbol: String,
+    symbol: String,
+}
+
+struct ItemOccurrence {
+    occurrence: usize,
+    definition: FileRange,
+    proposal: Option<ScopeProposal>,
+}
+
+struct IndexedDocument {
+    file: FileId,
+    document: Document,
+    pending: Vec<Pending>,
+    items: Vec<ItemOccurrence>,
 }
 
 /// What one part gives: its documents, each with the symbol information still to pass the
 /// duplicate check, and the symbols its files refer to and do not define.
 struct Output {
     unit: bool,
-    documents: Vec<(FileId, Document, Vec<Pending>)>,
+    documents: Vec<IndexedDocument>,
     externals: Vec<(FileId, SymbolInformation, TextRange)>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass keeps occurrence offsets and symbol information aligned"
+)]
 fn index_part(
     analysis: &Analysis,
     db: &RootDatabase,
@@ -253,6 +322,7 @@ fn index_part(
         let lines = line_index(db, file_id);
         let mut occurrences = Vec::new();
         let mut pending = Vec::new();
+        let mut items = Vec::new();
 
         for (range, id) in tokens {
             let token = si.tokens.get(id).expect("a token of this index");
@@ -261,6 +331,8 @@ fn index_part(
                 symbol,
                 enclosing_symbol,
                 inherent_impl,
+                proposal,
+                enclosing_definition,
             }) = symbols.of(id, token)
             else {
                 continue;
@@ -272,15 +344,33 @@ fn index_part(
                         information: information(symbol.clone(), enclosing_symbol, token),
                         inherent_impl,
                         location: location(&path, lines, range),
+                        definition: token.definition,
+                        enclosing_definition,
                     });
                 }
             } else {
                 referenced.insert(id);
             }
-            // The definition is the token whose range is the definition's own.
-            let definition = token
-                .definition
-                .is_some_and(|def| def.file_id == file_id && def.range == range);
+            let definition = token.definition == Some(FileRange { file_id, range });
+            if let Some(site) = token.definition
+                && !symbol.starts_with("local ")
+                && (definition
+                    || matches!(
+                        token.kind,
+                        SymbolInformationKind::Constant
+                            | SymbolInformationKind::Function
+                            | SymbolInformationKind::StaticVariable
+                            | SymbolInformationKind::Method
+                            | SymbolInformationKind::StaticMethod
+                            | SymbolInformationKind::TraitMethod
+                    ))
+            {
+                items.push(ItemOccurrence {
+                    occurrence: occurrences.len(),
+                    definition: site,
+                    proposal,
+                });
+            }
             let enclosing_range = match token.definition_body {
                 Some(body) if body.file_id == file_id => scip_range(lines, body.range),
                 _ => Vec::new(),
@@ -300,9 +390,9 @@ fn index_part(
         if occurrences.is_empty() {
             continue;
         }
-        output.documents.push((
-            file_id,
-            Document {
+        output.documents.push(IndexedDocument {
+            file: file_id,
+            document: Document {
                 relative_path: path,
                 language: "rust".to_owned(),
                 occurrences,
@@ -310,7 +400,8 @@ fn index_part(
                 ..Document::default()
             },
             pending,
-        ));
+            items,
+        });
     }
 
     output.externals = undefined(&si, &mut symbols, &referenced, &emitted);
@@ -352,7 +443,7 @@ fn undefined(
 /// The parts' results put together in order.
 #[derive(Default)]
 struct Merge {
-    documents: Vec<Document>,
+    documents: Vec<IndexedDocument>,
     files: HashSet<FileId>,
     /// Symbols that are not local and whose information was written.
     written: HashSet<String>,
@@ -367,14 +458,72 @@ struct Merge {
 impl Merge {
     fn add(&mut self, output: Output) {
         self.units |= output.unit;
-        for (file, mut document, pending) in output.documents {
+        for document in output.documents {
+            assert!(
+                self.files.insert(document.file) || self.units,
+                "a file is indexed once unless several crates compile it"
+            );
+            self.documents.push(document);
+        }
+        for external in output.externals {
+            if self.sighted.insert(external.1.symbol.clone()) {
+                self.externals.push(external);
+            }
+        }
+    }
+
+    fn finish(
+        mut self,
+        db: &RootDatabase,
+        vfs: &Vfs,
+        root: &AbsPath,
+        options: Options<'_>,
+    ) -> Index {
+        let published: Vec<bool> = self
+            .documents
+            .iter()
+            .map(|doc| options.split.publishes(root, &doc.document.relative_path))
+            .collect();
+        let scoped = scoped_symbols(&self.documents, &published, options.split);
+        let mut documents = Vec::with_capacity(self.documents.len());
+        for (part, published) in self.documents.into_iter().zip(published) {
+            let IndexedDocument {
+                mut document,
+                pending,
+                items,
+                ..
+            } = part;
+            if published {
+                for item in items {
+                    rewrite(
+                        &scoped,
+                        options.split,
+                        &mut document.occurrences[item.occurrence].symbol,
+                        Some(item.definition),
+                    );
+                }
+            }
             for Pending {
-                information,
+                mut information,
                 inherent_impl,
                 location,
+                definition,
+                enclosing_definition,
             } in pending
             {
                 let local = information.symbol.starts_with("local ");
+                if published {
+                    if local {
+                        rewrite(
+                            &scoped,
+                            options.split,
+                            &mut information.enclosing_symbol,
+                            enclosing_definition,
+                        );
+                    } else {
+                        rewrite(&scoped, options.split, &mut information.symbol, definition);
+                    }
+                }
                 if !local && !self.written.insert(information.symbol.clone()) {
                     // Inherent impls of one type share a symbol; only the first one's
                     // information is written. Any other repeat is kept and reported.
@@ -385,20 +534,8 @@ impl Merge {
                 }
                 document.symbols.push(information);
             }
-            self.documents.push(document);
-            assert!(
-                self.files.insert(file) || self.units,
-                "a file is indexed once unless several crates compile it"
-            );
+            documents.push(document);
         }
-        for external in output.externals {
-            if self.sighted.insert(external.1.symbol.clone()) {
-                self.externals.push(external);
-            }
-        }
-    }
-
-    fn finish(mut self, db: &RootDatabase, vfs: &Vfs, root: &AbsPath, metadata: Metadata) -> Index {
         self.externals
             .sort_by(|one, other| one.1.symbol.cmp(&other.1.symbol));
         let mut external_symbols = Vec::new();
@@ -424,12 +561,93 @@ impl Merge {
             }
         }
         Index {
-            metadata: Some(metadata).into(),
-            documents: self.documents,
+            metadata: Some(options.metadata).into(),
+            documents,
             external_symbols,
             ..Index::default()
         }
     }
+}
+
+type ItemIdentity = (String, FileRange);
+
+fn scoped_symbols(
+    documents: &[IndexedDocument],
+    published: &[bool],
+    split: &SplitScope,
+) -> FxHashMap<ItemIdentity, String> {
+    let mut definitions = FxHashMap::<String, Vec<FileRange>>::default();
+    let mut observed = FxHashMap::<ItemIdentity, Option<ScopeProposal>>::default();
+    for (doc, _) in documents.iter().zip(published).filter(|(_, keep)| **keep) {
+        for item in &doc.items {
+            let occurrence = &doc.document.occurrences[item.occurrence];
+            let before = split.canonical(&occurrence.symbol).into_owned();
+            if occurrence.symbol_roles == SymbolRole::Definition as i32 {
+                let sites = definitions.entry(before.clone()).or_default();
+                if !sites.contains(&item.definition) {
+                    sites.push(item.definition);
+                }
+            }
+            let proposal = item.proposal.as_ref().map(|proposal| ScopeProposal {
+                owner: proposal.owner,
+                owner_symbol: split.canonical(&proposal.owner_symbol).into_owned(),
+                symbol: split.canonical(&proposal.symbol).into_owned(),
+            });
+            // A later observation cannot restore a proposal lost to disagreement.
+            observed
+                .entry((before, item.definition))
+                .and_modify(|first| {
+                    if *first != proposal {
+                        *first = None;
+                    }
+                })
+                .or_insert(proposal);
+        }
+    }
+    let mut contenders = FxHashMap::<String, Option<ItemIdentity>>::default();
+    for ((before, site), proposal) in observed {
+        let Some(proposal) = proposal else { continue };
+        if definitions.get(&proposal.owner_symbol).map(Vec::as_slice) != Some(&[proposal.owner])
+            || !definitions
+                .get(&before)
+                .is_some_and(|sites| sites.contains(&site))
+            || definitions.contains_key(&proposal.symbol)
+        {
+            continue;
+        }
+        contenders
+            .entry(proposal.symbol)
+            .and_modify(|first| *first = None)
+            .or_insert(Some((before, site)));
+    }
+    contenders
+        .into_iter()
+        .filter_map(|(after, before)| Some((before?, after)))
+        .collect()
+}
+
+fn rewrite(
+    scoped: &FxHashMap<ItemIdentity, String>,
+    split: &SplitScope,
+    raw: &mut String,
+    site: Option<FileRange>,
+) {
+    let Some(site) = site else { return };
+    let before = split.canonical(raw);
+    let Some(after) = scoped.get(&(before.into_owned(), site)) else {
+        return;
+    };
+    // Keep the document's unit name until the parent process restores the published name.
+    let old_descriptors = raw
+        .splitn(5, ' ')
+        .nth(4)
+        .expect("a global SCIP symbol has descriptors");
+    let new_descriptors = after
+        .splitn(5, ' ')
+        .nth(4)
+        .expect("a qualified SCIP symbol has descriptors");
+    raw.truncate(raw.len() - old_descriptors.len());
+    raw.push_str(new_descriptors);
 }
 
 fn information(
@@ -535,6 +753,8 @@ struct TokenSymbols {
     enclosing_symbol: Option<String>,
     /// Inherent impls of one type are not told apart by their symbols.
     inherent_impl: bool,
+    proposal: Option<ScopeProposal>,
+    enclosing_definition: Option<FileRange>,
 }
 
 /// The symbol of each token of one part; local symbols are numbered within a document.
@@ -554,6 +774,8 @@ impl SymbolGenerator {
                     MonikerResult::Moniker(moniker) => TokenSymbols {
                         symbol: scip::symbol::format_symbol(symbol(moniker)),
                         enclosing_symbol: None,
+                        proposal: scope_proposal(moniker, token),
+                        enclosing_definition: None,
                         // An inherent impl is `impl#[SelfType]`.
                         inherent_impl: matches!(
                             &*moniker.identifier.description,
@@ -572,12 +794,35 @@ impl SymbolGenerator {
                                 .map(symbol)
                                 .map(scip::symbol::format_symbol),
                             inherent_impl: false,
+                            proposal: None,
+                            enclosing_definition: token
+                                .lexical_parent
+                                .as_ref()
+                                .map(|(site, _)| *site),
                         }
                     }
                 })
             })
             .clone()
     }
+}
+
+fn scope_proposal(item: &Moniker, token: &TokenStaticData) -> Option<ScopeProposal> {
+    let (owner_site, owner) = token.lexical_parent.as_ref()?;
+    let item_symbol = symbol(item);
+    let mut parent = symbol(owner);
+    if parent.package != item_symbol.package {
+        return None;
+    }
+    let owner_symbol = scip::symbol::format_symbol(parent.clone());
+    parent
+        .descriptors
+        .push(item_symbol.descriptors.into_iter().last()?);
+    Some(ScopeProposal {
+        owner: *owner_site,
+        owner_symbol,
+        symbol: scip::symbol::format_symbol(parent),
+    })
 }
 
 fn symbol(moniker: &Moniker) -> Symbol {

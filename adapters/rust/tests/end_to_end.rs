@@ -29,6 +29,7 @@ mod stand_in;
 
 const APP: &str = "app/src/main.rs";
 const KIT: &str = "kit/src/lib.rs";
+const FUNCTION_ITEMS: &str = "kit/src/function_items.rs";
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-flow")
@@ -116,7 +117,7 @@ fn snapshot_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
 
 /// Every item the adapter describes in the fixture except the inactive one: file, name,
 /// entity kind and the position of its name token (all columns here are ASCII).
-const ITEMS: [(&str, &str, &str, u32, u32); 36] = [
+const ITEMS: [(&str, &str, &str, u32, u32); 53] = [
     (APP, "crate", "rust:module", 0, 0),
     (APP, "marker", "rust:macro", 5, 13),
     (APP, "Shell", "rust:struct", 8, 7),
@@ -153,6 +154,23 @@ const ITEMS: [(&str, &str, &str, u32, u32); 36] = [
     (KIT, "int", "rust:macro", 50, 13),
     (KIT, "ping", "rust:function", 52, 7),
     (KIT, "pong", "rust:function", 56, 3),
+    (FUNCTION_ITEMS, "narrow", "rust:function", 0, 7),
+    (FUNCTION_ITEMS, "LIMIT", "rust:constant", 1, 10),
+    (FUNCTION_ITEMS, "adjust", "rust:function", 2, 7),
+    (FUNCTION_ITEMS, "wide", "rust:function", 9, 7),
+    (FUNCTION_ITEMS, "LIMIT", "rust:constant", 10, 10),
+    (FUNCTION_ITEMS, "adjust", "rust:function", 11, 7),
+    (FUNCTION_ITEMS, "Small", "rust:struct", 17, 11),
+    (FUNCTION_ITEMS, "Large", "rust:struct", 18, 11),
+    (FUNCTION_ITEMS, "size", "rust:static-method", 21, 11),
+    (FUNCTION_ITEMS, "SIZE", "rust:constant", 22, 14),
+    (FUNCTION_ITEMS, "size", "rust:static-method", 28, 11),
+    (FUNCTION_ITEMS, "SIZE", "rust:constant", 29, 14),
+    (FUNCTION_ITEMS, "tests", "rust:module", 35, 4),
+    (FUNCTION_ITEMS, "narrow_limit", "rust:function", 39, 7),
+    (FUNCTION_ITEMS, "EXPECTED", "rust:constant", 40, 14),
+    (FUNCTION_ITEMS, "wide_limit", "rust:function", 45, 7),
+    (FUNCTION_ITEMS, "EXPECTED", "rust:constant", 46, 14),
 ];
 
 /// The join on a snapshot of the fixture.
@@ -177,9 +195,33 @@ fn assert_joined(snapshot: &Path) {
             (Some(name), Some(kind)),
             "{file}:{line}:{col}"
         );
+        if (file, name) == (APP, "nested") {
+            assert_eq!(entity["key"], "cargo:flow-app:flow().nested().");
+            assert_eq!(entity["parent"], "cargo:flow-app:flow().");
+        }
         let key = entity["key"].as_str().expect("a key");
         assert!(syntax.contains(key), "no syntax row for {key}");
         assert!(keys.insert(key.to_owned()), "{key} twice");
+    }
+
+    for (owner, item) in [
+        ("narrow().", "LIMIT."),
+        ("narrow().", "adjust()."),
+        ("wide().", "LIMIT."),
+        ("wide().", "adjust()."),
+        ("impl#[Small]size().", "SIZE."),
+        ("impl#[Large]size().", "SIZE."),
+        ("tests/narrow_limit().", "EXPECTED."),
+        ("tests/wide_limit().", "EXPECTED."),
+    ] {
+        let parent = format!("cargo:flow-kit:function_items/{owner}");
+        let key = format!("{parent}{item}");
+        let entity = entities
+            .iter()
+            .find(|entity| entity["key"] == key)
+            .unwrap_or_else(|| panic!("no entity with the key {key}"));
+        assert_eq!(entity["parent"], parent);
+        assert!(syntax.contains(&key), "no syntax row for {key}");
     }
 
     let gaps = table(snapshot, "gaps.jsonl");
@@ -206,7 +248,7 @@ fn assert_joined(snapshot: &Path) {
 
 /// Every call relation of the fixture and the references the calls keep.
 fn assert_calls(relations: &[Value]) {
-    // The calls layer gives one relation, the fixture's control: `ping` calls `pong`.
+    // The calls layer records `ping` calling `pong` and both calls to local `adjust` functions.
     let compiled: Vec<_> = relations
         .iter()
         .filter(|r| r["src"] == "adapter:rust/calls")
@@ -214,6 +256,8 @@ fn assert_calls(relations: &[Value]) {
     assert_eq!(
         compiled,
         [
+            &json!({"from": "cargo:flow-kit:function_items/narrow().", "to": "cargo:flow-kit:function_items/narrow().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
+            &json!({"from": "cargo:flow-kit:function_items/wide().", "to": "cargo:flow-kit:function_items/wide().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
             &json!({"from": "cargo:flow-kit:ping().", "to": "cargo:flow-kit:pong().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": KIT, "line": 53, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"})
         ]
     );
@@ -235,7 +279,8 @@ fn assert_calls(relations: &[Value]) {
     // Every call the syntax layer gives the fixture, with the byte column of its callee token:
     // by path across the member crates after `/*é*/` (byte 29), by method syntax, `outer`
     // twice (in the closure and in `outer(INNER_VALUE)`, which calls no constant), `make` in
-    // `make()(x)`, the constructor `Some`, and `outer` in the nested function.
+    // `make()(x)`, the constructor `Some`, `outer` in the nested function, and `adjust` and `min`
+    // in each of the two function item cases.
     let found: BTreeSet<(String, String, String)> = calls
         .iter()
         .map(|c| {
@@ -269,9 +314,31 @@ fn assert_calls(relations: &[Value]) {
             call(flow, "cargo:flow-kit:make().", &[(34, 4, 8)]),
             call(flow, "cargo:flow-kit:step().", &[(31, 29, 33)]),
             call(
-                "cargo:flow-app:nested().",
+                "cargo:flow-app:flow().nested().",
                 "cargo:flow-app:outer().",
                 &[(17, 18, 23)]
+            ),
+            (
+                "cargo:flow-kit:function_items/narrow().".to_owned(),
+                "cargo:flow-kit:function_items/narrow().adjust().".to_owned(),
+                json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "end": [6, 10]}]).to_string()
+            ),
+            (
+                "cargo:flow-kit:function_items/narrow().".to_owned(),
+                "cargo:core:cmp/Ord#min().".to_owned(),
+                json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 18, "end": [6, 21]}]).to_string()
+            ),
+            (
+                "cargo:flow-kit:function_items/wide().".to_owned(),
+                "cargo:flow-kit:function_items/wide().adjust().".to_owned(),
+                json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "end": [14, 10]}])
+                    .to_string()
+            ),
+            (
+                "cargo:flow-kit:function_items/wide().".to_owned(),
+                "cargo:core:cmp/Ord#min().".to_owned(),
+                json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 18, "end": [14, 21]}])
+                    .to_string()
             ),
         ])
     );
@@ -322,6 +389,18 @@ fn assert_syntax_gaps(gaps: &[Value]) {
             gap("opaque-region", APP, [37, 26, 37, 42], Some(flow)), // type position
             gap("opaque-region", APP, [37, 55, 37, 71], Some(flow)), // pattern position
             gap("opaque-region", KIT, [3, 0, 3, 8], kit_module),
+            gap(
+                "opaque-region",
+                FUNCTION_ITEMS,
+                [41, 8, 41, 39],
+                Some("cargo:flow-kit:function_items/tests/narrow_limit().")
+            ),
+            gap(
+                "opaque-region",
+                FUNCTION_ITEMS,
+                [47, 8, 47, 37],
+                Some("cargo:flow-kit:function_items/tests/wide_limit().")
+            ),
             gap(
                 "opaque-region",
                 KIT,

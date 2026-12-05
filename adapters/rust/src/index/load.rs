@@ -22,7 +22,7 @@ pub const TOOL: &str = "rust-analyzer";
 
 /// The libraries' version and the number of the patch set applied to it
 /// (`adapters/rust/analyser/pin.toml`).
-pub const VERSION: &str = "0.0.358+gosanja.2";
+pub const VERSION: &str = "0.0.358+gosanja.3";
 
 /// The variable that limits glibc's allocator to so many arenas.
 ///
@@ -73,6 +73,7 @@ pub struct Request {
     /// description of compiler invocations. A file is then indexed once for each such crate
     /// that compiles it, as that crate sees it, and its documents carry the label.
     pub unit: Option<String>,
+    pub split: scip::SplitScope,
 }
 
 impl Request {
@@ -86,6 +87,7 @@ impl Request {
             "build_messages": self.build_messages,
             "set_test": self.set_test,
             "unit": self.unit,
+            "split": self.split,
         })
     }
 
@@ -121,6 +123,8 @@ impl Request {
                 .as_bool()
                 .ok_or("the request has no set_test")?,
             unit: value["unit"].as_str().map(str::to_owned),
+            split: serde_json::from_value(value["split"].clone())
+                .map_err(|error| format!("the request's split scope: {error}"))?,
         })
     }
 }
@@ -315,7 +319,10 @@ fn index(request: &Request) -> Result<(), Failure> {
         &root,
         &parts,
         workers,
-        metadata,
+        scip::Options {
+            metadata,
+            split: &request.split,
+        },
         &mut |_| (),
     );
     ::scip::write_message_to_file(&request.output, index)
@@ -467,6 +474,7 @@ mod tests {
             build_messages: Some(vec!["adapter".into(), "cargo-build-messages".into()]),
             set_test: false,
             unit: Some("GOSANJA_UNIT".into()),
+            split: scip::SplitScope::default(),
         };
         assert_eq!(Request::from_json(&request.to_json()), Ok(request.clone()));
         let bare = Request {

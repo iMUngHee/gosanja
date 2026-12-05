@@ -20,7 +20,7 @@ use std::path::Path;
 use std::process::Output;
 use support::{Case, shipped_binary};
 
-const TOOL: &str = "0.0.358+gosanja.2";
+const TOOL: &str = "0.0.358+gosanja.3";
 
 /// One run of the analyser at a time, across the test programs of a run: each takes about half
 /// a gibibyte, and a test runner starts as many tests as the host has threads.

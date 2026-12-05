@@ -57,3 +57,5 @@ pub fn ping() -> u32 {
 fn pong() -> u32 {
     1
 }
+
+pub mod function_items;

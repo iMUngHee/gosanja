@@ -287,6 +287,10 @@ fn embedded(
             .transpose()?,
         set_test: graph.is_none(),
         unit: graph.map(|_| graph::UNIT.to_owned()),
+        split: graph.map_or_else(Default::default, |graph| crate::index::scip::SplitScope {
+            package_names: graph.package_names.clone(),
+            documents: graph.documents.clone(),
+        }),
     };
     let file = work.join("index-request.json");
     fs::write(&file, request.to_json().to_string()).map_err(failed)?;

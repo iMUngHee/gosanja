@@ -70,8 +70,8 @@
 {"key":"cargo:calls-lib:chained().","visibility":"pub","outline":[{"k":"call","range":[363,4,364,14],"callee":[364,9,364,12],"children":[{"k":"call","range":[363,4,363,16],"callee":[363,4,363,11]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:clippy/","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:const_run/","visibility":"pub","src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:const_run/nested().","outline":[{"k":"call","range":[603,55,603,60],"callee":[603,55,603,58]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:const_run/run().","visibility":"pub","outline":[{"k":"call","range":[603,75,603,88],"callee":[603,82,603,86]},{"k":"call","range":[605,16,605,23],"callee":[605,16,605,21]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:const_run/run().nested().","outline":[{"k":"call","range":[603,55,603,60],"callee":[603,55,603,58]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:const_run/run.","attributes":["#[allow(non_upper_case_globals)]"],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:direct().","visibility":"pub","outline":[{"k":"call","range":[16,4,16,10],"callee":[16,4,16,8]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:drops/Guard#","visibility":"pub","src":"adapter:rust/syntax"}
@@ -127,7 +127,6 @@
 {"key":"cargo:calls-lib:impl#[`Slot<u8>`]run().","visibility":"pub","outline":[{"k":"call","range":[241,8,241,14],"callee":[241,8,241,12]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:impl#[`Wrapper<T>`]get().","visibility":"pub","outline":[{"k":"call","range":[127,8,127,14],"callee":[127,8,127,12]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:impl#[`Wrapper<i16>`]concrete().","visibility":"pub","outline":[{"k":"call","range":[154,8,154,14],"callee":[154,8,154,12]}],"src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:inner().","outline":[{"k":"closure","detail":"closure","range":[580,23,582,9],"name":[580,12,580,20],"children":[{"k":"opaque","detail":"saved!","range":[581,12,581,20]}]},{"k":"call","range":[583,8,583,18],"callee":[583,8,583,16]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:kept().","visibility":"pub","attributes":["#[calls_derive::keep]"],"outline":[{"k":"call","range":[424,4,424,10],"callee":[424,4,424,8]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:leaf().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:local_derive().","visibility":"pub","outline":[{"k":"call","range":[626,44,626,50],"callee":[626,44,626,48]},{"k":"call","range":[627,17,627,23],"callee":[627,17,627,21]}],"src":"adapter:rust/syntax"}
@@ -152,6 +151,7 @@
 {"key":"cargo:calls-lib:run_after_await().","visibility":"pub","outline":[{"k":"opaque","detail":"pin!","range":[57,21,57,40]},{"k":"call","range":[58,16,58,29],"callee":[58,23,58,27]},{"k":"branch","detail":"match","range":[59,4,62,5],"children":[{"k":"call","range":[59,10,59,63],"callee":[59,26,59,30],"children":[{"k":"call","range":[59,10,59,25],"callee":[59,17,59,23]},{"k":"call","range":[59,36,59,62],"callee":[59,45,59,55]}]},{"k":"arm","range":[60,8,60,36]},{"k":"arm","range":[61,8,61,27]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:save!","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:saver().","visibility":"pub","outline":[{"k":"opaque","detail":"save!","range":[578,4,578,17]},{"k":"call","range":[585,16,585,23],"callee":[585,16,585,21]},{"k":"call","range":[586,12,586,20],"callee":[586,12,586,18]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:saver().inner().","outline":[{"k":"closure","detail":"closure","range":[580,23,582,9],"name":[580,12,580,20],"children":[{"k":"opaque","detail":"saved!","range":[581,12,581,20]}]},{"k":"call","range":[583,8,583,18],"callee":[583,8,583,16]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:second/","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:second/same().","visibility":"pub","outline":[{"k":"call","range":[178,4,178,17],"callee":[178,11,178,15]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:shared/shared_call().","visibility":"pub","outline":[{"k":"call","range":[7,4,7,17],"callee":[7,4,7,15]}],"src":"adapter:rust/syntax"}

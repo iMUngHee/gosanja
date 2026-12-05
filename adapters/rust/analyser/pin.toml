@@ -8,7 +8,7 @@ upstream_commit = "2ad81e72b7e978cb800dffe1bcce5c9f98032acf"
 lock_sha256 = "69258e8a89f0a311810f942c7ef788167a8dc715476596d613ed488c749304a4"
 # Counts the patch sets applied to this version; an index names the analyser as
 # `rust-analyzer <version>+gosanja.<patch_set>`.
-patch_set = "2"
+patch_set = "3"
 # The compiler releases whose procedural-macro server these libraries were seen to expand a
 # macro with; 1.85 did not.
 toolchain_lowest = "1.90"
@@ -30,6 +30,7 @@ ra_ap_ide = "4c086e07372f390a40e9f15b3534a9e259001330767333f9f4a410cc264cd047"
 "ra_ap_hir-1-file-in-crate.patch" = "9beb1a454007d956cff6980aeda29725956f055275726c917fd8ef281190311a"
 "ra_ap_ide-1-static-index-files.patch" = "82a474907003dadef083363973a6c160c2d5a30e5373d97338554bd867eeaf0e"
 "ra_ap_ide-2-format-string-references.patch" = "219f7fd518a808164a9efaa3b399e9b49fdb758bbc768042b6030566a144e6f3"
+"ra_ap_ide-3-function-item-scope.patch" = "27a5f080de1beda683de48b451a6cb2e79ee9b3acec2ba469f20c6eab84965dc"
 
 # SHA-256 of the licence texts, copied from the upstream commit.
 [licences]

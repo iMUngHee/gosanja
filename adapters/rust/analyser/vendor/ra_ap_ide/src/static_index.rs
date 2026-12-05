@@ -3,7 +3,10 @@
 
 use arrayvec::ArrayVec;
 use either::Either;
-use hir::{Crate, Module, Semantics, db::HirDatabase};
+use hir::{
+    Crate, Function, HasSource, InFile, MacroKind, Module, ModuleDef, PathResolution, Semantics,
+    db::HirDatabase,
+};
 use ide_db::{
     FileId, FileRange, FxHashMap, FxHashSet, RootDatabase,
     base_db::{SourceDatabase, VfsPath},
@@ -12,13 +15,16 @@ use ide_db::{
     famous_defs::FamousDefs,
     ra_fixture::RaFixtureConfig,
 };
-use syntax::{AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, ast};
+use syntax::{
+    AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
+    ast::{self, HasName},
+};
 
 use crate::navigation_target::UpmappingResult;
 use crate::{
     Analysis, Fold, HoverConfig, HoverResult, TryToNav,
     hover::{SubstTyLen, hover_for_definition},
-    moniker::{MonikerResult, SymbolInformationKind, def_to_kind, def_to_moniker},
+    moniker::{Moniker, MonikerResult, SymbolInformationKind, def_to_kind, def_to_moniker},
     parent_module::crates_for,
 };
 
@@ -74,6 +80,9 @@ pub struct TokenStaticData {
     pub definition_body: Option<FileRange>,
     pub references: Vec<ReferenceData>,
     pub moniker: Option<MonikerResult>,
+    /// For a const or function declared directly in a named body, the proven owner.
+    /// For a SCIP local inside such an item, that item's exact identity.
+    pub lexical_parent: Option<(FileRange, Moniker)>,
     pub display_name: Option<String>,
     pub signature: Option<String>,
     pub kind: SymbolInformationKind,
@@ -161,6 +170,188 @@ fn get_definitions<'db>(
     None
 }
 
+/// The written name of an item and the function whose body directly contains it.
+fn function_item<'db>(
+    sema: &Semantics<'db, RootDatabase>,
+    def: Definition<'db>,
+) -> Option<(FileRange, FileRange, Function)> {
+    let db = sema.db;
+    let item = match def {
+        Definition::Const(value) => value.source(db)?.map(ast::Item::Const),
+        Definition::Function(value) => value
+            .source_with_range(db)?
+            .map(|(_, item)| item).transpose()?
+            .map(ast::Item::Fn),
+        _ => return None,
+    };
+    let name = item_name(&item.value)?;
+    let function = direct_owner(item.value.syntax())?;
+    if inside_block(&function) {
+        return None;
+    }
+    let named = sema.to_def2(InFile::new(item.file_id, &function))?;
+    let owner = named.source_with_range(db)?.map(|(_, function)| function).transpose()?;
+    if owner.file_id != item.file_id || owner.value != function {
+        return None;
+    }
+    if has_custom_test_attribute(sema, function.syntax())
+        || has_custom_test_attribute(sema, item.value.syntax())
+    {
+        return None;
+    }
+    let owner_name = function.name()?;
+    let (file, item_range, owner_range) = if let Some(call) = item.file_id.macro_file() {
+        let parent = call.parent(db).file_id()?;
+        // This is the name of the resolved built-in macro definition. The invocation's
+        // spelling could refer to a procedure macro or come from a further expansion.
+        if call.kind(db) != MacroKind::AttrBuiltIn
+            || call.loc(db).def.ast_id().left()?.to_node(db).name()?.text() != "test"
+        {
+            return None;
+        }
+        let original = call.loc(db).to_node_item(db);
+        let ast::Item::Fn(written) = original.value else {
+            return None;
+        };
+        if original.file_id.file_id()? != parent
+            || inside_block(&written)
+            || has_custom_test_attribute(sema, written.syntax())
+        {
+            return None;
+        }
+        let written_name = written.name()?;
+        let file = parent.file_id(db);
+        let owner_range = original_name(sema, item.file_id, &owner_name)?;
+        let item_range = original_name(sema, item.file_id, &name)?;
+        if owner_range
+            != (FileRange {
+                file_id: file,
+                range: written_name.syntax().text_range(),
+            })
+            || owner_name.text() != written_name.text()
+            || !written.body()?.stmt_list()?.statements().any(|stmt| {
+                let ast::Stmt::Item(written_item) = stmt else {
+                    return false;
+                };
+                written_item.syntax().kind() == item.value.syntax().kind()
+                    && item_name(&written_item).is_some_and(|written_item_name| {
+                        written_item_name.syntax().text_range() == item_range.range
+                            && item_range.file_id == file
+                            && written_item_name.text() == name.text()
+                    })
+            })
+        {
+            return None;
+        }
+        (file, item_range.range, owner_range.range)
+    } else {
+        (
+            item.file_id.file_id()?.file_id(db),
+            name.syntax().text_range(),
+            owner_name.syntax().text_range(),
+        )
+    };
+    Some((
+        FileRange {
+            file_id: file,
+            range: item_range,
+        },
+        FileRange {
+            file_id: file,
+            range: owner_range,
+        },
+        named,
+    ))
+}
+
+// When cfg(test) is set, name collection can retain these built-ins in the real
+// file without recording an expansion. The spelling can veto a proposal, but
+// only the resolved macro can prove the allowed expansion.
+fn has_custom_test_attribute(sema: &Semantics<'_, RootDatabase>, node: &SyntaxNode) -> bool {
+    node.children()
+        .filter_map(ast::Attr::cast)
+        .filter_map(|attr| attr.meta())
+        .flat_map(ast::Meta::skip_cfg_attrs)
+        .filter_map(|meta| meta.path())
+        .any(|path| {
+            if let Some(PathResolution::Def(ModuleDef::Macro(mac))) = sema.resolve_path(&path)
+                && mac.kind(sema.db) == MacroKind::AttrBuiltIn
+            {
+                return matches!(mac.name(sema.db).as_str(), "bench" | "test_case");
+            }
+            path.segment().and_then(|part| part.name_ref()).is_some_and(|name| {
+                matches!(name.text(), "bench" | "test_case")
+            })
+        })
+}
+
+fn item_name(item: &ast::Item) -> Option<ast::Name> {
+    match item {
+        ast::Item::Const(item) => item.name(),
+        ast::Item::Fn(item) => item.name(),
+        _ => None,
+    }
+}
+
+fn direct_owner(item: &SyntaxNode) -> Option<ast::Fn> {
+    let list = ast::StmtList::cast(item.parent()?)?;
+    let body = ast::BlockExpr::cast(list.syntax().parent()?)?;
+    let function = ast::Fn::cast(body.syntax().parent()?)?;
+    (function.body()? == body).then_some(function)
+}
+
+fn inside_block(function: &ast::Fn) -> bool {
+    function.syntax().ancestors().any(|node| ast::BlockExpr::can_cast(node.kind()))
+}
+
+fn original_name(
+    sema: &Semantics<'_, RootDatabase>,
+    file: hir::HirFileId,
+    name: &ast::Name,
+) -> Option<FileRange> {
+    let (range, context) = InFile::new(file, name.syntax()).original_file_range_opt(sema.db)?;
+    context.is_root().then(|| FileRange {
+        file_id: range.file_id.file_id(sema.db),
+        range: range.range,
+    })
+}
+
+fn lexical_parent<'db>(
+    sema: &Semantics<'db, RootDatabase>,
+    def: Definition<'db>,
+    site: Option<FileRange>,
+    moniker: &MonikerResult,
+    current_crate: Crate,
+) -> Option<(FileRange, Moniker)> {
+    let db = sema.db;
+    match moniker {
+        MonikerResult::Moniker(_) => {
+            let (item, owner_site, owner) = function_item(sema, def)?;
+            if site != Some(item) {
+                return None;
+            }
+            let MonikerResult::Moniker(owner) =
+                def_to_moniker(db, Definition::Function(owner), current_crate)?
+            else {
+                return None;
+            };
+            Some((owner_site, owner))
+        }
+        MonikerResult::Local { enclosing_moniker } => {
+            let parent = def.enclosing_definition(db)?;
+            let (parent_site, _, _) = function_item(sema, parent)?;
+            let MonikerResult::Moniker(parent_moniker) = def_to_moniker(db, parent, current_crate)?
+            else {
+                return None;
+            };
+            let moniker = enclosing_moniker.as_ref()?;
+            (moniker.identifier == parent_moniker.identifier
+                && moniker.package_information == parent_moniker.package_information)
+                .then_some((parent_site, parent_moniker))
+        }
+    }
+}
+
 pub enum VendoredLibrariesConfig<'a> {
     Included { workspace_root: &'a VfsPath },
     Excluded,
@@ -210,6 +401,14 @@ impl<'a> StaticIndex<'a> {
                 *it
             } else {
                 let nav = def.try_to_nav(&sema).map(UpmappingResult::call_site);
+                let definition = nav.as_ref().map(|it| FileRange {
+                    file_id: it.file_id,
+                    range: it.focus_or_full_range(),
+                });
+                let moniker = current_crate.and_then(|cc| def_to_moniker(self.db, def, cc));
+                let lexical_parent = current_crate
+                    .zip(moniker.as_ref())
+                    .and_then(|(cc, moniker)| lexical_parent(&sema, def, definition, moniker, cc));
                 let it = self.tokens.insert(TokenStaticData {
                     documentation: documentation_for_definition(&sema, def, scope_node),
                     hover: hover_config.as_ref().map(|hover_config| {
@@ -226,16 +425,14 @@ impl<'a> StaticIndex<'a> {
                             display_target,
                         )
                     }),
-                    definition: nav.as_ref().map(|it| FileRange {
-                        file_id: it.file_id,
-                        range: it.focus_or_full_range(),
-                    }),
+                    definition,
                     definition_body: nav.as_ref().map(|it| FileRange {
                         file_id: it.file_id,
                         range: definition_range_excluding_trivia(&sema, it.file_id, it.full_range),
                     }),
                     references: vec![],
-                    moniker: current_crate.and_then(|cc| def_to_moniker(self.db, def, cc)),
+                    moniker,
+                    lexical_parent,
                     display_name: def
                         .name(self.db)
                         .map(|name| name.display(self.db, edition).to_string()),

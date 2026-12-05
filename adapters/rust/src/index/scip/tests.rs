@@ -1,7 +1,7 @@
 use super::*;
 use protobuf::Message as _;
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
-use ra_ap_project_model::CargoConfig;
+use ra_ap_project_model::{CargoConfig, RustLibSource};
 use ra_ap_vfs::AbsPathBuf;
 use std::fmt::Write as _;
 use std::fs;
@@ -32,10 +32,23 @@ pub fn one() {
     let first = Nested;
     let second = first;
     let _ = second;
+    const LIMIT: usize = 1;
+    fn nested() -> usize {
+        const DEEP: usize = 4;
+        let here = DEEP;
+        here
+    }
+    let _ = LIMIT + nested();
 }
 pub fn other() {
     struct Nested;
     let _ = Nested;
+    const LIMIT: usize = 2;
+    fn nested() -> usize {
+        const DEEP: usize = 5;
+        DEEP
+    }
+    let _ = LIMIT + nested();
 }
 ";
 
@@ -53,6 +66,10 @@ struct Project {
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn project() -> Project {
+    project_source(COMMON, &CargoConfig::default())
+}
+
+fn project_source(source: &str, cargo: &CargoConfig) -> Project {
     let alone = ALONE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -73,7 +90,7 @@ fn project() -> Project {
     )
     .expect("write");
     let mut lib = String::from("pub mod common;\n");
-    fs::write(path.join("src/common.rs"), COMMON).expect("write");
+    fs::write(path.join("src/common.rs"), source).expect("write");
     for n in 0..MODULES {
         writeln!(lib, "pub mod m{n:03};").expect("a string takes it");
         let next = (n + 1) % MODULES;
@@ -83,10 +100,6 @@ fn project() -> Project {
         fs::write(path.join(format!("src/m{n:03}.rs")), module).expect("write");
     }
     fs::write(path.join("src/lib.rs"), lib).expect("write");
-    let cargo = CargoConfig {
-        sysroot: None,
-        ..CargoConfig::default()
-    };
     let load = LoadCargoConfig {
         load_out_dirs_from_check: false,
         with_proc_macro_server: ProcMacroServerChoice::None,
@@ -94,7 +107,7 @@ fn project() -> Project {
         num_worker_threads: 1,
         proc_macro_processes: 1,
     };
-    let (db, vfs, _) = load_workspace_at(&path, &cargo, &load, &|_| ()).expect("the project loads");
+    let (db, vfs, _) = load_workspace_at(&path, cargo, &load, &|_| ()).expect("the project loads");
     Project {
         _alone: alone,
         root: AbsPathBuf::assert_utf8(path),
@@ -132,9 +145,12 @@ impl Project {
             &self.root,
             &parts,
             workers,
-            Metadata {
-                project_root: "file:///the/root".into(),
-                ..Metadata::default()
+            Options {
+                metadata: Metadata {
+                    project_root: "file:///the/root".into(),
+                    ..Metadata::default()
+                },
+                split: &SplitScope::default(),
             },
             &mut |batch| batches.push(batch),
         );
@@ -148,6 +164,15 @@ fn document<'a>(index: &'a Index, path: &str) -> &'a Document {
         .iter()
         .find(|document| document.relative_path == path)
         .unwrap_or_else(|| panic!("no document for {path}"))
+}
+
+fn roles(document: &Document, symbol: &str) -> Vec<i32> {
+    document
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.symbol == symbol)
+        .map(|occurrence| occurrence.symbol_roles)
+        .collect()
 }
 
 #[test]
@@ -242,6 +267,579 @@ fn the_index_holds_definitions_references_and_local_symbols() {
 }
 
 #[test]
+fn direct_function_items_follow_their_owners() {
+    let mut project = project();
+    let (index, _) = project.index(PART, WORKERS);
+    let common = document(&index, "src/common.rs");
+    let roles = |descriptor: &str| {
+        roles(
+            common,
+            &format!("rust-analyzer cargo probe 0.1.0 common/{descriptor}"),
+        )
+    };
+    let definition = SymbolRole::Definition as i32;
+    for owner in ["one().", "other()."] {
+        assert_eq!(roles(&format!("{owner}LIMIT.")), [definition, 0]);
+        assert_eq!(roles(&format!("{owner}nested().")), [definition, 0]);
+    }
+    assert_eq!(roles("LIMIT."), Vec::<i32>::new());
+    assert_eq!(roles("nested()."), Vec::<i32>::new());
+    assert_eq!(roles("DEEP."), [definition, 0, definition, 0]);
+    let here = common
+        .symbols
+        .iter()
+        .find(|information| information.display_name == "here")
+        .expect("the local binding inside a qualified function");
+    assert_eq!(
+        here.enclosing_symbol,
+        "rust-analyzer cargo probe 0.1.0 common/one().nested()."
+    );
+}
+
+const BODY_AND_ATTRIBUTE_SCOPES: &str = "
+        pub fn shared() {}
+        macro_rules! make_item {
+            ($definition:ident, $reference:ident) => {
+                const $definition: u8 = 3;
+                let _ = $reference;
+            };
+        }
+        #[test]
+        fn tested() {
+            const YES: u8 = 1;
+            let _ = YES;
+            make_item!(GENERATED, GENERATED);
+        }
+        #[test_case]
+        fn custom() {
+            const CASE: u8 = 1;
+            let _ = CASE;
+        }
+        #[bench]
+        fn benchmark() {
+            const BENCH: u8 = 2;
+            let _ = BENCH;
+        }
+        #[cfg_attr(all(), bench)]
+        fn configured_benchmark() {
+            const CFG_BENCH: u8 = 2;
+            let _ = CFG_BENCH;
+        }
+        #[cfg_attr(all(), cfg_attr(test, test_case))]
+        fn configured_case() {
+            const CFG_CASE: u8 = 2;
+            let _ = CFG_CASE;
+        }
+        fn outer() {
+            #[test]
+            fn inner_test() {
+                const NESTED_TEST: u8 = 8;
+                let _ = NESTED_TEST;
+            }
+        }
+        async fn async_owner() -> u8 {
+            const ASYNC_ITEM: u8 = 1;
+            ASYNC_ITEM
+        }
+        macro_rules! make_test {
+            ($name:ident, $definition:ident, $reference:ident) => {
+                #[test]
+                fn $name() {
+                    const $definition: u8 = 3;
+                    let _ = $reference;
+                }
+            };
+        }
+        make_test!(macro_test, MACRO_TEST, MACRO_TEST);
+        #[inline]
+        fn ordinary() {
+            #[cfg(all())]
+            const VALUE: u8 = 4;
+            #[inline]
+            fn written() -> u8 { VALUE }
+            let _ = written();
+            static STATIC: u8 = 5;
+            let _ = STATIC;
+            { const BLOCK: u8 = 6; let _ = BLOCK; }
+            { const BLOCK: u8 = 7; let _ = BLOCK; }
+            let _ = || { const CLOSURE: u8 = 7; CLOSURE };
+            let _ = async { const ASYNC: u8 = 7; ASYNC };
+            let _ = const { const CONST_BLOCK: u8 = 7; CONST_BLOCK };
+            if true { const CONDITIONAL: u8 = 7; let _ = CONDITIONAL; }
+            match 0 {
+                _ => { const ARM: u8 = 7; let _ = ARM; }
+            }
+            const INIT: u8 = { const INSIDE: u8 = 8; INSIDE };
+            let _ = INIT;
+            static STATIC_INIT: u8 = { const STATIC_INSIDE: u8 = 8; STATIC_INSIDE };
+            let _ = STATIC_INIT;
+            struct Local;
+            impl Local {
+                const ITEM: u8 = 9;
+                fn method() -> u8 { const METHOD: u8 = 10; METHOD }
+            }
+            let _ = Local::method() + Local::ITEM;
+            trait LocalTrait {
+                fn method() -> u8 { const TRAIT_BODY: u8 = 11; TRAIT_BODY }
+            }
+        }
+    ";
+
+#[test]
+fn only_written_body_items_and_the_builtin_test_owner_qualify() {
+    let cargo = CargoConfig {
+        set_test: true,
+        sysroot: Some(RustLibSource::Discover),
+        ..CargoConfig::default()
+    };
+    let mut project = project_source(BODY_AND_ATTRIBUTE_SCOPES, &cargo);
+    let (index, _) = project.index(PART, 2);
+    let common = document(&index, "src/common.rs");
+    let symbols = |descriptor: &str| {
+        roles(
+            common,
+            &format!("rust-analyzer cargo probe 0.1.0 common/{descriptor}"),
+        )
+    };
+    let definition = SymbolRole::Definition as i32;
+    assert_eq!(symbols("tested().YES."), [definition, 0]);
+    assert_eq!(symbols("async_owner().ASYNC_ITEM."), [definition, 0]);
+    assert_eq!(symbols("ordinary().VALUE."), [definition, 0]);
+    assert_eq!(symbols("ordinary().written()."), [definition, 0]);
+    assert_eq!(symbols("ordinary().INIT."), [definition, 0]);
+    assert_eq!(symbols("BLOCK."), [definition, 0, definition, 0]);
+    for item in [
+        "CASE.",
+        "BENCH.",
+        "CFG_BENCH.",
+        "CFG_CASE.",
+        "NESTED_TEST.",
+        "GENERATED.",
+        "MACRO_TEST.",
+        "STATIC.",
+        "CLOSURE.",
+        "ASYNC.",
+        "CONST_BLOCK.",
+        "CONDITIONAL.",
+        "ARM.",
+        "INSIDE.",
+        "STATIC_INIT.",
+        "STATIC_INSIDE.",
+        "METHOD.",
+        "TRAIT_BODY.",
+    ] {
+        assert_eq!(symbols(item), [definition, 0], "{item}");
+    }
+    assert_eq!(symbols("impl#[Local]ITEM."), [definition, 0]);
+}
+
+#[test]
+fn builtin_test_expansion_without_test_cfg_emits_no_body() {
+    let cargo = CargoConfig {
+        sysroot: Some(RustLibSource::Discover),
+        ..CargoConfig::default()
+    };
+    let source = "
+        pub fn shared() {}
+        #[test]
+        fn tested() { const TEST_ONLY: u8 = 1; let _ = TEST_ONLY; }
+        fn ordinary() { const CONTROL: u8 = 2; let _ = CONTROL; }
+    ";
+    let mut project = project_source(source, &cargo);
+    let (index, _) = project.index(PART, 1);
+    let common = document(&index, "src/common.rs");
+    assert!(
+        !common
+            .occurrences
+            .iter()
+            .any(|occ| occ.symbol.ends_with("TEST_ONLY."))
+    );
+    assert_eq!(
+        roles(
+            common,
+            "rust-analyzer cargo probe 0.1.0 common/ordinary().CONTROL."
+        ),
+        [SymbolRole::Definition as i32, 0]
+    );
+}
+
+const PROC_MACROS: &str = r#"
+use proc_macro::TokenStream;
+
+fn append(marker: TokenStream, mut item: TokenStream) -> TokenStream {
+    item.extend(format!("fn {marker}() {{}}").parse::<TokenStream>().unwrap());
+    item
+}
+
+#[proc_macro_attribute]
+pub fn test(marker: TokenStream, item: TokenStream) -> TokenStream {
+    append(marker, item)
+}
+
+#[proc_macro_attribute]
+pub fn preserve(marker: TokenStream, item: TokenStream) -> TokenStream {
+    append(marker, item)
+}
+
+#[proc_macro_derive(GeneratedMethod)]
+pub fn generate_method(_: TokenStream) -> TokenStream {
+    "impl Derived { fn generated() -> u8 { const DERIVED: u8 = 4; DERIVED } }"
+        .parse().unwrap()
+}
+"#;
+
+const PROC_USERS: &str = r"
+#[fixture_attrs::test(test_marker)]
+fn wrapped() -> u8 {
+    const WRAPPED: u8 = 1;
+    WRAPPED
+}
+
+#[fixture_attrs::test(first_test)]
+#[fixture_attrs::preserve(second_preserve)]
+fn test_first() -> u8 {
+    const TEST_FIRST: u8 = 2;
+    TEST_FIRST
+}
+
+#[fixture_attrs::preserve(first_preserve)]
+#[fixture_attrs::test(second_test)]
+fn preserve_first() -> u8 {
+    const PRESERVE_FIRST: u8 = 3;
+    PRESERVE_FIRST
+}
+
+#[derive(fixture_attrs::GeneratedMethod)]
+struct Derived;
+
+fn calls_expansions() -> u8 {
+    test_marker();
+    first_test();
+    second_preserve();
+    first_preserve();
+    second_test();
+    Derived::generated()
+}
+
+fn written() -> u8 {
+    const CONTROL: u8 = 5;
+    CONTROL
+}
+";
+
+#[test]
+fn real_procedural_attributes_keep_the_legacy_symbols() {
+    let alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().canonicalize().expect("resolvable");
+    for (name, contents) in [
+        (
+            "Cargo.toml",
+            "[package]\nname='fixture_user'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nfixture_attrs={path='attrs'}\n",
+        ),
+        ("src/lib.rs", PROC_USERS),
+        (
+            "attrs/Cargo.toml",
+            "[package]\nname='fixture_attrs'\nversion='0.1.0'\nedition='2024'\n[lib]\nproc-macro=true\n",
+        ),
+        ("attrs/src/lib.rs", PROC_MACROS),
+    ] {
+        let file = path.join(name);
+        fs::create_dir_all(file.parent().expect("a file in the project")).expect("mkdir");
+        fs::write(file, contents).expect("write");
+    }
+    let cargo = CargoConfig {
+        sysroot: Some(RustLibSource::Discover),
+        ..CargoConfig::default()
+    };
+    let load = LoadCargoConfig {
+        load_out_dirs_from_check: true,
+        with_proc_macro_server: ProcMacroServerChoice::Sysroot,
+        prefill_caches: false,
+        num_worker_threads: 1,
+        proc_macro_processes: 1,
+    };
+    let (db, vfs, server) =
+        load_workspace_at(&path, &cargo, &load, &|_| ()).expect("the project loads");
+    assert!(server.is_some(), "the procedural macro server started");
+    let mut project = Project {
+        host: AnalysisHost::with_database(db),
+        vfs,
+        root: AbsPathBuf::assert_utf8(path),
+        _dir: dir,
+        _alone: alone,
+    };
+    let (index, _) = project.index(PART, 1);
+    let source = document(&index, "src/lib.rs");
+    let symbols = |descriptor: &str| {
+        roles(
+            source,
+            &format!("rust-analyzer cargo fixture_user 0.1.0 {descriptor}"),
+        )
+    };
+    for descriptor in [
+        "test_marker().",
+        "first_test().",
+        "second_preserve().",
+        "first_preserve().",
+        "second_test().",
+        "impl#[Derived]generated().",
+    ] {
+        assert_eq!(
+            symbols(descriptor),
+            [0],
+            "expanded reference to {descriptor}"
+        );
+    }
+    let definition = SymbolRole::Definition as i32;
+    for descriptor in ["WRAPPED.", "TEST_FIRST.", "PRESERVE_FIRST."] {
+        assert_eq!(symbols(descriptor), [definition, 0], "{descriptor}");
+    }
+    assert!(
+        source
+            .occurrences
+            .iter()
+            .all(|occ| !occ.symbol.ends_with("DERIVED.")),
+        "the derive's generated constant has no written occurrence"
+    );
+    assert_eq!(symbols("written().CONTROL."), [definition, 0]);
+}
+
+fn scoped_item_document(package: &str, proves_owner: bool) -> IndexedDocument {
+    let file = FileId::from_raw(1);
+    let owner = FileRange {
+        file_id: file,
+        range: TextRange::new(1.into(), 6.into()),
+    };
+    let item = FileRange {
+        file_id: file,
+        range: TextRange::new(10.into(), 15.into()),
+    };
+    let original = format!("rust-analyzer cargo {package} 1 owner().");
+    let legacy = format!("rust-analyzer cargo {package} 1 VALUE.");
+    let qualified = format!("rust-analyzer cargo {package} 1 owner().VALUE.");
+    IndexedDocument {
+        file,
+        document: Document {
+            occurrences: vec![
+                Occurrence {
+                    symbol: original.clone(),
+                    symbol_roles: SymbolRole::Definition as i32,
+                    ..Occurrence::default()
+                },
+                Occurrence {
+                    symbol: legacy,
+                    symbol_roles: SymbolRole::Definition as i32,
+                    ..Occurrence::default()
+                },
+            ],
+            ..Document::default()
+        },
+        pending: Vec::new(),
+        items: vec![
+            ItemOccurrence {
+                occurrence: 0,
+                definition: owner,
+                proposal: None,
+            },
+            ItemOccurrence {
+                occurrence: 1,
+                definition: item,
+                proposal: proves_owner.then_some(ScopeProposal {
+                    owner,
+                    owner_symbol: original,
+                    symbol: qualified,
+                }),
+            },
+        ],
+    }
+}
+
+#[test]
+fn observations_fall_back_only_in_the_disagreeing_cargo_package() {
+    let split = SplitScope {
+        package_names: [
+            ("a-first".into(), "a".into()),
+            ("a-second".into(), "a".into()),
+            ("b".into(), "other".into()),
+        ]
+        .into_iter()
+        .collect(),
+        ..SplitScope::default()
+    };
+    let mut documents = vec![
+        scoped_item_document("a-first", true),
+        scoped_item_document("a-second", false),
+        scoped_item_document("b", true),
+    ];
+    let item = documents[2].items[1].definition;
+    let expected = [(
+        ("rust-analyzer cargo other 1 VALUE.".to_owned(), item),
+        "rust-analyzer cargo other 1 owner().VALUE.".to_owned(),
+    )]
+    .into_iter()
+    .collect();
+    let accepted = scoped_symbols(&documents, &[true, true, true], &split);
+    assert_eq!(accepted, expected);
+    assert_eq!(
+        scoped_symbols(&documents, &[false, true, true], &split),
+        expected
+    );
+    documents.reverse();
+    assert_eq!(
+        scoped_symbols(&documents, &[true, true, true], &split),
+        expected
+    );
+
+    let mut raw = String::from("rust-analyzer cargo b 1 VALUE.");
+    rewrite(&accepted, &split, &mut raw, Some(item));
+    assert_eq!(raw, "rust-analyzer cargo b 1 owner().VALUE.");
+    let mut raw = String::from("rust-analyzer cargo a-first 1 VALUE.");
+    rewrite(&accepted, &split, &mut raw, Some(item));
+    assert_eq!(raw, "rust-analyzer cargo a-first 1 VALUE.");
+
+    assert_eq!(
+        scoped_symbols(
+            &[
+                scoped_item_document("b", true),
+                scoped_item_document("b", true)
+            ],
+            &[true, true],
+            &split,
+        ),
+        expected
+    );
+}
+
+#[test]
+fn a_proposal_requires_one_published_owner_and_one_unclaimed_symbol() {
+    let unit = || scoped_item_document("b", true);
+    let split = SplitScope::default();
+    let mut occupied = unit();
+    occupied.items.push(ItemOccurrence {
+        occurrence: 2,
+        definition: FileRange {
+            file_id: occupied.file,
+            range: TextRange::new(20.into(), 25.into()),
+        },
+        proposal: None,
+    });
+    occupied.document.occurrences.push(Occurrence {
+        symbol: "rust-analyzer cargo b 1 owner().VALUE.".into(),
+        symbol_roles: SymbolRole::Definition as i32,
+        ..Occurrence::default()
+    });
+    assert!(scoped_symbols(&[occupied], &[true], &split).is_empty());
+
+    let mut unrecorded_owner = unit();
+    unrecorded_owner.document.occurrences[0].symbol_roles = 0;
+    assert!(scoped_symbols(&[unrecorded_owner], &[true], &split).is_empty());
+
+    let mut alternate = unit();
+    alternate.items[1].definition.range = TextRange::new(30.into(), 35.into());
+    assert!(scoped_symbols(&[unit(), alternate], &[true, true], &split).is_empty());
+
+    let mut duplicate_owner = unit();
+    duplicate_owner.items[0].definition.range = TextRange::new(40.into(), 45.into());
+    duplicate_owner.items.truncate(1);
+    duplicate_owner.document.occurrences.truncate(1);
+    assert!(scoped_symbols(&[unit(), duplicate_owner], &[true, true], &split).is_empty());
+}
+
+#[test]
+fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
+    let _alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().canonicalize().expect("resolvable");
+    fs::write(
+        path.join("shared.rs"),
+        "pub fn owner() -> u8 { const VALUE: u8 = 1; VALUE }\n",
+    )
+    .expect("write");
+    fs::write(path.join("alternate.rs"), "pub fn owner() {}\n").expect("write");
+    let units = [
+        ("first", "package_a", "shared.rs"),
+        ("second", "package_a", "alternate.rs"),
+        ("third", "package_b", "shared.rs"),
+    ];
+    let crates = units.map(|(name, _, source)| {
+        serde_json::json!({
+            "root_module": source, "edition": "2024", "display_name": name,
+            "version": "0.1.0", "deps": [], "is_workspace_member": true,
+            "source": { "include_dirs": ["."], "exclude_dirs": [] },
+        })
+    });
+    fs::write(
+        path.join("rust-project.json"),
+        serde_json::json!({ "crates": crates }).to_string(),
+    )
+    .expect("write");
+    let load = LoadCargoConfig {
+        load_out_dirs_from_check: false,
+        with_proc_macro_server: ProcMacroServerChoice::None,
+        prefill_caches: false,
+        num_worker_threads: 1,
+        proc_macro_processes: 1,
+    };
+    let (db, vfs, _) = load_workspace_at(&path, &CargoConfig::default(), &load, &|_| ())
+        .expect("the project loads");
+    let root = AbsPathBuf::assert_utf8(path);
+    let mut host = AnalysisHost::with_database(db);
+    let mut cut = Vec::new();
+    for (krate, files) in StaticIndex::crate_files(
+        &host.analysis(),
+        ra_ap_ide::VendoredLibrariesConfig::Included {
+            workspace_root: &root.clone().into(),
+        },
+    ) {
+        let db = host.raw_database();
+        let label = ra_ap_hir::attach_db(db, || {
+            krate.display_name(db).expect("the unit name").to_string()
+        });
+        cut.extend(parts(Some(&(krate, label)), &files));
+    }
+    let split = SplitScope {
+        package_names: units
+            .map(|(name, package, _)| (name.into(), package.into()))
+            .into(),
+        documents: units
+            .map(|(name, _, source)| (name.into(), [source.into()].into()))
+            .into(),
+    };
+    let index = index(
+        &mut host,
+        &vfs,
+        &root,
+        &cut,
+        2,
+        Options {
+            metadata: Metadata::default(),
+            split: &split,
+        },
+        &mut |_| (),
+    );
+    let definition = SymbolRole::Definition as i32;
+    assert_eq!(
+        roles(
+            document(&index, "first/shared.rs"),
+            "rust-analyzer cargo first 0.1.0 VALUE."
+        ),
+        [definition, 0]
+    );
+    assert_eq!(
+        roles(
+            document(&index, "third/shared.rs"),
+            "rust-analyzer cargo third 0.1.0 owner().VALUE."
+        ),
+        [definition, 0]
+    );
+}
+
+#[test]
 fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
     let mut project = project();
     // Everything but two modules, each a definition of its own, whose functions others call.
@@ -268,7 +866,10 @@ fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
             &project.root,
             &parts,
             2,
-            Metadata::default(),
+            Options {
+                metadata: Metadata::default(),
+                split: &SplitScope::default(),
+            },
             &mut |_| (),
         );
         seen.push(index.external_symbols);
@@ -414,7 +1015,10 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
         &project.root,
         &cut,
         2,
-        Metadata::default(),
+        Options {
+            metadata: Metadata::default(),
+            split: &SplitScope::default(),
+        },
         &mut |_| (),
     );
     let paths: Vec<&str> = index
@@ -444,7 +1048,10 @@ fn a_file_given_twice_outside_a_crates_view_is_refused() {
         &project.root,
         &cut,
         1,
-        Metadata::default(),
+        Options {
+            metadata: Metadata::default(),
+            split: &SplitScope::default(),
+        },
         &mut |_| (),
     );
 }

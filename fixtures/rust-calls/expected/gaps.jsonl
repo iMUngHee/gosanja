@@ -12,7 +12,7 @@
 {"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[109,80,109,94],"keys":["cargo:calls-lib:made_by_macro/"],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[194,14,194,22],"keys":["cargo:calls-lib:macro_closure()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[578,4,578,17],"keys":["cargo:calls-lib:saver()."],"src":"adapter:rust/syntax"}
-{"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[581,12,581,20],"keys":["cargo:calls-lib:inner()."],"src":"adapter:rust/syntax"}
+{"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[581,12,581,20],"keys":["cargo:calls-lib:saver().inner()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"calls-lib/src/lib.rs","range":[617,17,617,30],"keys":["cargo:calls-lib:templated/inner/run()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"calls-lib/tests/mount.rs","range":[7,4,7,40],"keys":["cargo:calls-lib:shared_call_is_seven()."],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[44,4,44,20],"src":"adapter:rust/syntax"}

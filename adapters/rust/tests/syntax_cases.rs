@@ -159,6 +159,7 @@ fn every_item_kind_has_one_row_at_its_name_and_rows_come_in_order() {
     // The file modules at 0:0, then every item in source order; no row for the impl blocks
     // (A9, K19, K23), `mod extra;` (A3), the variants, the fields, or `foreign_item` in the
     // extern block (K43).
+    let src = "kit/src/function_items.rs";
     let expected = [
         (APP, 0, 0),   // file module
         (APP, 5, 13),  // marker, macro_rules
@@ -169,6 +170,23 @@ fn every_item_kind_has_one_row_at_its_name_and_rows_come_in_order() {
         (APP, 17, 7),  // nested, function in a body
         (APP, 18, 17), // item, macro_rules in a body
         (APP, 41, 3),  // main
+        (src, 0, 7),   // narrow
+        (src, 1, 10),  // LIMIT in narrow
+        (src, 2, 7),   // adjust in narrow
+        (src, 9, 7),   // wide
+        (src, 10, 10), // LIMIT in wide
+        (src, 11, 7),  // adjust in wide
+        (src, 17, 11), // Small
+        (src, 18, 11), // Large
+        (src, 21, 11), // Small::size
+        (src, 22, 14), // SIZE in Small::size
+        (src, 28, 11), // Large::size
+        (src, 29, 14), // SIZE in Large::size
+        (src, 35, 4),  // tests
+        (src, 39, 7),  // narrow_limit
+        (src, 40, 14), // EXPECTED in narrow_limit
+        (src, 45, 7),  // wide_limit
+        (src, 46, 14), // EXPECTED in wide_limit
         (KIT, 0, 0),   // file module
         (KIT, 2, 13),  // slot, macro_rules
         (KIT, 5, 11),  // Op, struct
