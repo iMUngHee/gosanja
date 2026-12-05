@@ -103,5 +103,7 @@ if "$browser"; then
     web_run npm run test:browser
 else
     web_run npm run check
+    echo "viewer: check TypeScript for explicit any"
+    web_run node_modules/.bin/oxlint -A all -D typescript/no-explicit-any src
     web_run npm run build
 fi

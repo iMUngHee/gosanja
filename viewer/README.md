@@ -378,6 +378,13 @@ npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
 viewer/check.sh
 ```
 
+The viewer gate runs the locked Oxlint with only
+`typescript/no-explicit-any` enabled in `viewer/web/src`. Run the cache
+preparation command above with optional dependencies enabled on the target
+OS and CPU, using the same C library on Linux. npm selects the matching
+native binding from the lock. Keep that npm cache available when running
+the offline gate.
+
 The browser check needs the Chromium build pinned by the npm lock and its OS
 libraries. Install it once, then run the live section from the repository root.
 

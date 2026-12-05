@@ -125,9 +125,12 @@ WASM standard library once with `rustup target add wasm32-unknown-unknown`.
 The browser binding requires `wasm-bindgen-cli` 0.2.130 on PATH, installed with
 `cargo install --locked wasm-bindgen-cli --version 0.2.130`, and Node 22.23.4 or
 later with npm. Prime the web lock with
-`npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund`.
-The gate generates the bindings, installs the lock offline, checks the browser
-types and licenses, and builds the static bundle in scratch.
+`npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund`
+on the target OS and CPU, with the target C library on Linux and optional
+dependencies enabled. This caches the matching native Oxlint binding.
+The gate generates the bindings, installs the lock offline, checks browser
+types, runs pinned Oxlint with only `typescript/no-explicit-any` enabled in
+`viewer/web/src`, checks licenses, and builds the static bundle in scratch.
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
 directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
