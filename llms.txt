@@ -1,0 +1,94 @@
+# gosanja
+
+> gosanja maps a source tree from compiler and indexer evidence. It records definitions, containment, references, calls, and gaps with their positions and origins.
+
+The installed `gosanja llms` command prints this guide from its build.
+The links name paths in the [Gosanja repository](https://github.com/iMUngHee/gosanja).
+Read them at the source revision of your installation when that revision is
+known.
+
+Index a project with an installed language adapter or supply a SCIP index.
+Validate the snapshot before using it. Pass the source root to validate the
+recorded file contents and positions against that checkout. To compare
+revisions, index both with the same engine, adapter, and layers. A diff
+describes differences between recorded facts. A rename candidate is a
+suggestion to inspect.
+
+A snapshot or diff directory contains `manifest.json` and JSONL tables.
+`structure` with `--format json` writes one JSON report to stdout. Its
+policy is a TOML file, `gosanja.toml` by default. Snapshot explain reads an
+indexed module or file. Declaration-only explain reads the policy for a
+repository-relative file and works before that file is indexed.
+
+Use `src` on snapshot rows to identify the origin of a fact. A `scip:`
+prefix names an indexer, `adapter:` names an adapter and layer, and `core:`
+names an engine pass. Distinguish references and calls by the relation kind.
+Read the manifest's scopes, layer states, and indexers alongside
+`gaps.jsonl`. A missing edge can reflect missing evidence.
+In a structure report, `inputs.current.tool` and `inputs.current.scopes`
+describe the input snapshot's producer and evidence.
+
+The example uses the repository's public `fixtures/rust-basic` as
+`project/`, including its prebuilt `index.scip`. Save the policy below in
+`policy.toml` next to `project/` and run the commands from that parent
+directory. The same fixture creates both snapshots here. Use the respective
+source roots and indexes when comparing two real revisions.
+
+A violation can appear alongside held directions when evidence is missing.
+Snapshot explain can produce a report showing a violation and still exit 0.
+The structure report specification defines the JSON fields and the full
+exit rules, including invalid policy, snapshot compatibility, and report
+write failures.
+
+### Example policy
+
+```toml
+format-version = 1
+[scope]
+include = ["."]
+[[module]]
+name = "demo"
+paths = ["src/"]
+[[rule]]
+name = "directions"
+kind = "allowed-dependencies"
+group-by = "module"
+allowed = []
+```
+
+### Worked example
+
+```sh
+gosanja index --scip project/index.scip --root project --out baseline  # exit 0
+gosanja index --scip project/index.scip --root project --out candidate  # exit 0
+gosanja validate candidate --root project  # exit 0
+gosanja diff baseline candidate --out delta  # exit 0
+gosanja structure check candidate --config policy.toml --format json  # exit 0
+gosanja structure explain candidate src/lib.rs --config policy.toml --format json  # exit 0
+gosanja structure explain --config-only src/lib.rs --config policy.toml --format json  # exit 0
+```
+
+### Structure exit status
+
+| Form | Outcome | Exit |
+| --- | --- | --- |
+| check | no-observed-violations | 0 |
+| check | violation | 1 |
+| check | indeterminate | 4 |
+| snapshot explain | report written | 0 |
+| declaration-only explain | report written | 0 |
+| all three | usage refusal | 2 |
+| all three | input failure | 3 |
+
+## CLI guides
+
+- [Quick start](README.md)
+- [Adapter discovery, options, and prerequisites](docs/adapters.md)
+- [Comparing snapshots](docs/diff.md)
+- [Structure policy and command usage](docs/structure-policy.md)
+
+## Versioned specifications
+
+- [Snapshot format and provenance](spec/snapshot.md)
+- [Diff format](spec/diff.md)
+- [Structure reports and exit codes](spec/structure.md)

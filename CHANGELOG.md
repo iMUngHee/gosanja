@@ -6,6 +6,8 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- Print the usage guide shipped with the CLI using `gosanja llms`. The guide
+  includes tested examples and links to the versioned output specifications.
 - Filter Structure map references by recorded role and restore the filter in
   bookmarks. Show each site's raw provenance and the selected direction's role
   and provenance totals.

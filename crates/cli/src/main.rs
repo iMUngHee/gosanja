@@ -28,6 +28,7 @@ const USAGE: &str = "usage:
   gosanja index --scip <file> --root <dir> --out <dir>
   gosanja adapter list
   gosanja adapter describe <name or path>
+  gosanja llms
   gosanja validate <snapshot> [--root <dir>]
   gosanja diff <old> <new> --out <dir>
   gosanja structure check <snapshot> [--previous <snapshot>]
@@ -106,6 +107,14 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         Some("validate") => validate(&Options::parse(rest, &["--root"])?),
         Some("diff") => diff(&Options::parse(rest, &["--out"])?),
         Some("structure") => structure::run(rest),
+        Some("llms") if rest.is_empty() => {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(include_str!("../../../llms.txt").as_bytes())
+                .and_then(|()| stdout.flush())
+                .map_err(|error| fail(INPUT_FAILED, error.to_string()))
+        }
+        Some("llms") => Err(usage("llms takes no arguments")),
         _ => Err(usage(&format!(
             "unknown command {}",
             command.to_string_lossy()
