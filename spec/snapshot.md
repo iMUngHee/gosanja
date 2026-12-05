@@ -1,7 +1,9 @@
 # Snapshot, schema 0.9
 
-A snapshot is what `gosanja index` writes: the facts established about one source tree at one
-moment. It is a directory of eight files. The same input always produces the same bytes.
+A snapshot records facts established about one source tree at one moment. Its graph
+consists of eight files. The same input produces the same graph bytes. A snapshot
+directory may carry an independently versioned [source set](snapshot-bundle.md).
+A [bundle](snapshot-bundle.md) transports the same files in one archive.
 
 | File | Holds | Schema |
 | --- | --- | --- |
@@ -15,7 +17,7 @@ moment. It is a directory of eight files. The same input always produces the sam
 | `gaps.jsonl` | what could not be established, and what an adapter noted about a layer it completed | `gap.schema.json` |
 
 Every file is always present. The conventions for paths, ranges and versions are in
-[README.md](README.md). A snapshot holds no timestamp, no absolute path and no source text.
+[README.md](README.md). The graph files hold positions and digests. The optional source set holds the original bytes.
 
 ## Guarantees
 

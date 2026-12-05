@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32 } from "node:zlib";
 
 const fixtures =
   process.env.GOSANJA_FIXTURES ||
@@ -355,6 +356,156 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
       "The snapshot worker could not start or ran out of resources. Try another input.",
     ),
   ).toBeVisible();
+});
+
+async function openRenderOriginal(page: Page) {
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("searchbox").fill("render");
+  await page.getByRole("searchbox").press("Enter");
+  await page
+    .getByRole("button", { name: "render", exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: "Definition name", exact: true })
+    .click();
+}
+
+function bundleMember(file: Buffer, name: string) {
+  const end = file.length - 22;
+  let central = file.readUInt32LE(end + 16);
+  while (central < end) {
+    const nameBytes = file.readUInt16LE(central + 28);
+    if (
+      file.toString("ascii", central + 46, central + 46 + nameBytes) === name
+    ) {
+      const local = file.readUInt32LE(central + 42);
+      const data = local + 30 + file.readUInt16LE(local + 26);
+      return { central, local, data };
+    }
+    central += 46 + nameBytes;
+  }
+  throw new Error(`Missing fixture member ${name}`);
+}
+
+test("a local .gj shows an original without a folder attachment", async ({
+  page,
+}) => {
+  const dir = resolve(fixtures, "snapshot-bundle");
+  const files = await Promise.all(
+    ["src/lib.rs", "src/views.rs"].map((name) => readFile(resolve(dir, name))),
+  );
+  const archive = await readFile(resolve(dir, "example.gj"));
+  const payloads = files.map((body) => {
+    const name = "source-" + createHash("sha256").update(body).digest("hex");
+    const { data } = bundleMember(archive, name);
+    return [data, data + body.length];
+  });
+  const spans: number[][] = [];
+  await page.exposeFunction(
+    "recordBundleRead",
+    (start: number, end: number) => {
+      spans.push([start, end]);
+    },
+  );
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", ({ data }) => {
+          if (data.kind === "test-bundle-read")
+            void Reflect.get(window, "recordBundleRead")(data.start, data.end);
+        });
+      }
+    };
+  });
+  await page.route("**/assets/worker-*.js", async (route) => {
+    const response = await route.fetch();
+    const probe = `
+const originalSlice = Blob.prototype.slice;
+Blob.prototype.slice = function (start, end, type) {
+  if (this instanceof File && this.name === "example.gj")
+    self.postMessage({ kind: "test-bundle-read", start, end });
+  return originalSlice.call(this, start, end, type);
+};
+`;
+    await route.fulfill({ response, body: probe + (await response.text()) });
+  });
+  await page.goto("/viewer/");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(resolve(dir, "example.gj"));
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  expect(spans).not.toHaveLength(0);
+  const sourceReads = () =>
+    spans.filter(([start, end]) =>
+      payloads.some(([left, right]) => start < right && left < end),
+    );
+  expect(sourceReads()).toEqual([]);
+  await openRenderOriginal(page);
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  await expect(page.locator(".source-code mark")).toHaveText("render");
+  expect(sourceReads()).toEqual([payloads[1]]);
+});
+
+test("a local snapshot directory attaches its declared original", async ({
+  page,
+}) => {
+  await page.goto("/viewer/");
+  await page
+    .getByLabel("Choose snapshot folder", { exact: true })
+    .setInputFiles(resolve(fixtures, "snapshot-bundle/expected"));
+  await openRenderOriginal(page);
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+});
+
+test("a hosted snapshot fetches only the selected original", async ({
+  page,
+}) => {
+  const bodies: string[] = [];
+  page.on("request", (request) => {
+    const name = new URL(request.url()).pathname.split("/").at(-1);
+    if (name?.startsWith("source-")) bodies.push(name);
+  });
+  await page.goto("/viewer/");
+  await openUrl(page, "/snap/snapshot-bundle/");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  expect(bodies).toEqual([]);
+  await openRenderOriginal(page);
+  await expect(page.getByText("SHA-256 verified")).toBeVisible();
+  const original = await readFile(
+    resolve(fixtures, "snapshot-bundle/src/views.rs"),
+  );
+  expect(bodies).toEqual([
+    "source-" + createHash("sha256").update(original).digest("hex"),
+  ]);
+});
+
+test("a bundle original with a valid CRC still needs its indexed SHA-256", async ({
+  page,
+}) => {
+  const dir = resolve(fixtures, "snapshot-bundle");
+  const original = await readFile(resolve(dir, "src/views.rs"));
+  const name = "source-" + createHash("sha256").update(original).digest("hex");
+  const file = await readFile(resolve(dir, "example.gj"));
+  const { central, local, data } = bundleMember(file, name);
+  file[data] ^= 1;
+  const checksum = crc32(file.subarray(data, data + original.length));
+  file.writeUInt32LE(checksum, local + 14);
+  file.writeUInt32LE(checksum, central + 16);
+  await page.goto("/viewer/");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles({
+      name: "damaged.gj",
+      mimeType: "application/zip",
+      buffer: file,
+    });
+  await openRenderOriginal(page);
+  await expect(page.getByRole("alert")).toContainText("SHA-256 differs");
+  await expect(page.locator(".source-code")).toHaveCount(0);
 });
 
 test("snapshot detail and verified source are keyboard reachable and preserve evidence", async ({

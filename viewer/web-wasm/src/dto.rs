@@ -15,6 +15,9 @@ pub struct Admission {
     pub record_bytes: usize,
     pub records: u32,
     pub source_bytes: usize,
+    pub bundle_bytes: u32,
+    pub bundle_end_bytes: u32,
+    pub source_descriptor_bytes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Tsify)]

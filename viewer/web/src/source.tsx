@@ -30,6 +30,7 @@ type Props = {
   onEntity: (route: Route, focus?: Location) => void;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
+  hasOriginals: boolean;
   wrapSource: RefObject<boolean>;
   hideTests: boolean;
   onAttachment: (source?: CachedSource) => void;
@@ -43,6 +44,7 @@ export function SourcePane({
   onEntity,
   cachedSource,
   sourceFolder,
+  hasOriginals,
   wrapSource,
   hideTests,
   onAttachment,
@@ -104,7 +106,9 @@ export function SourcePane({
     if (cachedSource.current?.path === path) return;
     const file = sourceFolder.current?.get(path);
     if (file) void read({ focus, inspect: undefined }, file);
-  }, [path, send]);
+    else if (hasOriginals)
+      void read({ focus, inspect: undefined }, undefined, true);
+  }, [path, send, hasOriginals]);
 
   useEffect(
     () => () => {
@@ -137,9 +141,9 @@ export function SourcePane({
     setJump(undefined);
   }
 
-  async function read(source: SourceRequest, file?: File) {
-    const current = ++generation.current;
-    setProblem(undefined);
+  async function read(source: SourceRequest, file?: File, automatic = false) {
+    const current = automatic ? generation.current : ++generation.current;
+    if (!automatic) setProblem(undefined);
     if (file) {
       cachedSource.current = undefined;
       clearSource();
@@ -149,7 +153,9 @@ export function SourcePane({
       const reply = await send(
         file
           ? { kind: "attach", path, file, source }
-          : { kind: "source", source },
+          : automatic
+            ? { kind: "open-source", path, source }
+            : { kind: "source", source },
       );
       if (current !== generation.current || reply.kind !== "source") return;
       setObservation({ focus: source.focus, evidence: reply.evidence });
@@ -167,7 +173,7 @@ export function SourcePane({
       if (current === generation.current)
         setProblem(problemFrom(error, "sourceOpenFailed"));
     } finally {
-      if (current === generation.current) setBusy(false);
+      if (!automatic && current === generation.current) setBusy(false);
     }
   }
 

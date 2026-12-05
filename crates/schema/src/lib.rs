@@ -4,6 +4,7 @@
 //! Rust can use this crate to write its side-car files, and a consumer can use it to read a
 //! snapshot.
 
+pub mod bundle;
 pub mod compat;
 pub mod contract;
 pub mod diff;

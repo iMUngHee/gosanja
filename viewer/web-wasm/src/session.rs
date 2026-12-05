@@ -214,6 +214,38 @@ impl Session {
             })
     }
 
+    pub fn bundled_sources(
+        &self,
+        descriptor: &[u8],
+    ) -> Result<Ts<crate::bundle::Originals>, JsValue> {
+        let members = self
+            .model()?
+            .bundled_sources(descriptor)
+            .map_err(|error| crate::bundle::archive_problem(error.to_string()))?;
+        crate::bundle::Originals {
+            files: members
+                .into_iter()
+                .map(|(name, size)| crate::bundle::Original {
+                    name,
+                    size: u32::try_from(size).expect("admitted source size"),
+                })
+                .collect(),
+        }
+        .into_ts()
+        .map_err(|error| crate::bundle::archive_problem(error.to_string()).into())
+    }
+
+    pub fn bundled_source(
+        &self,
+        path: &str,
+    ) -> Result<Option<Ts<crate::bundle::Original>>, JsValue> {
+        self.model()?
+            .bundled_source(path)
+            .map(|(name, size)| crate::bundle::Original { name, size }.into_ts())
+            .transpose()
+            .map_err(|error| crate::bundle::archive_problem(error.to_string()).into())
+    }
+
     pub fn detach_source(&mut self) {
         self.attachment = None;
     }

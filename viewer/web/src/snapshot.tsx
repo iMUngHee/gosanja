@@ -44,6 +44,7 @@ export function Snapshot({
   onNavigate,
   cachedSource,
   sourceFolder,
+  hasOriginals,
   wrapSource,
   snapshotPicker,
   themePicker,
@@ -59,6 +60,7 @@ export function Snapshot({
   onNavigate: (navigation: Navigation, replace?: boolean) => void;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
+  hasOriginals: boolean;
   wrapSource: RefObject<boolean>;
   snapshotPicker: ComponentChild;
   themePicker: ComponentChild;
@@ -1407,6 +1409,7 @@ export function Snapshot({
                     onEntity={go}
                     cachedSource={cachedSource}
                     sourceFolder={sourceFolder}
+                    hasOriginals={hasOriginals}
                     wrapSource={wrapSource}
                     hideTests={hideTests}
                     onAttachment={setAttached}

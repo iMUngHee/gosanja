@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gosanja.invalid/schema/snapshot-bundle.schema.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "gosanja-snapshot-bundle"
+    },
+    "schema": {
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "format",
+    "schema"
+  ],
+  "additionalProperties": false
+}

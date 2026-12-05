@@ -1,4 +1,8 @@
-import init, { admission, Session } from "../bindings/gosanja_web.js";
+import init, {
+  admission,
+  BundleDirectory,
+  Session,
+} from "../bindings/gosanja_web.js";
 import type {
   Row,
   Request,
@@ -12,6 +16,8 @@ import { beyondLimit, problemFrom, readSnapshot } from "./input.js";
 import type { Input, Problem } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
 import type { Tokens } from "./source-syntax.js";
+import { openBundle, originalReader } from "./worker/source-input.ts";
+import type { BundleFile, OriginalReader } from "./worker/source-input.ts";
 
 import {
   CompareWorker,
@@ -27,6 +33,7 @@ export type SnapshotCommand = { id: number } & (
   | { kind: "structure"; query: StructureRequest }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
   | { kind: "source"; source: SourceRequest }
+  | { kind: "open-source"; path: string; source: SourceRequest }
   | { kind: "markers"; hideTests: boolean }
   | { kind: "source-lines"; path: string; file: File; lines: number[] }
   | { kind: "syntax"; revision: number; start: number; lines: number }
@@ -41,7 +48,13 @@ export type SnapshotReply = { id: number } & (
       count: number;
       bytes: number;
     }
-  | { kind: "loaded"; view: View; bytes: number; linear_bytes: number }
+  | {
+      kind: "loaded";
+      view: View;
+      bytes: number;
+      linear_bytes: number;
+      hasOriginals: boolean;
+    }
   | { kind: "result"; view: View }
   | { kind: "structure"; result: StructureReply }
   | {
@@ -49,6 +62,7 @@ export type SnapshotReply = { id: number } & (
       evidence: SourceEvidence;
       attachment?: { revision: number; text: string };
     }
+  | { kind: "source-unavailable" }
   | { kind: "syntax"; tokens: Tokens }
   | { kind: "markers"; rows: Row[] }
   | { kind: "source-lines"; snippets: string[] }
@@ -66,7 +80,9 @@ function comparisonCommand(
   return command.kind.startsWith("compare");
 }
 
-let session: Session | undefined;
+let active:
+  | { session: Session; bundle?: BundleFile; originals?: OriginalReader }
+  | undefined;
 let syntax: { revision: number; source: SourceSyntax } | undefined;
 let queue = Promise.resolve();
 self.addEventListener("message", ({ data }: MessageEvent<Command>) => {
@@ -78,6 +94,23 @@ function cancelSyntax() {
   syntax = undefined;
 }
 
+function attach(
+  session: Session,
+  path: string,
+  bytes: Uint8Array,
+  source: SourceRequest,
+  revision: number,
+): Payload<SnapshotReply> {
+  session.attach_source(path, bytes);
+  const evidence = session.source_evidence(source);
+  const text = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(bytes);
+  syntax = { revision, source: new SourceSyntax(path, text) };
+  return { kind: "source", evidence, attachment: { revision, text } };
+}
+
 async function dispatch(command: Command) {
   const send = (message: Payload<Reply>) =>
     self.postMessage({ ...message, id: command.id });
@@ -87,19 +120,22 @@ async function dispatch(command: Command) {
   }
   try {
     if (command.kind === "open") {
-      cancelSyntax();
       const instance = await init();
       const candidate = new Session();
+      let bundle: BundleFile | undefined;
       try {
+        const limits = admission();
+        bundle = await openBundle(command.input, limits, BundleDirectory);
         const bytes = await readSnapshot(
           command.input,
-          admission(),
+          limits,
           (name, content) => {
             if (name === "manifest.json") candidate.begin(content);
             else candidate.read_table(name, content);
           },
           (file, index, count, loaded) =>
             send({ kind: "progress", file, index, count, bytes: loaded }),
+          bundle?.member,
         );
         candidate.finish();
         const view = candidate.query({
@@ -108,20 +144,38 @@ async function dispatch(command: Command) {
           target: undefined,
           hide_tests: false,
         });
-        session?.free();
-        session = candidate;
+        let originals: OriginalReader | undefined;
+        try {
+          originals = await originalReader(
+            command.input,
+            bundle,
+            candidate,
+            limits,
+          );
+        } catch (error) {
+          originals = async () => {
+            throw error;
+          };
+        }
+        cancelSyntax();
+        active?.session.free();
+        active?.bundle?.close();
+        active = { session: candidate, bundle, originals };
         send({
           kind: "loaded",
           view,
           bytes,
+          hasOriginals: Boolean(originals),
           linear_bytes: instance.memory.buffer.byteLength,
         });
       } catch (error) {
         candidate.free();
+        bundle?.close();
         throw error;
       }
       return;
     }
+    const session = active?.session;
     if (!session)
       throw {
         kind: "snapshot",
@@ -147,21 +201,23 @@ async function dispatch(command: Command) {
           );
         }
         const bytes = new Uint8Array(await command.file.arrayBuffer());
-        session.attach_source(command.path, bytes);
-        const evidence = session.source_evidence(command.source);
-        const text = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(bytes);
-        syntax = {
-          revision: command.id,
-          source: new SourceSyntax(command.path, text),
-        };
-        send({
-          kind: "source",
-          evidence,
-          attachment: { revision: command.id, text },
-        });
+        send(attach(session, command.path, bytes, command.source, command.id));
+        break;
+      }
+      case "open-source": {
+        const originals = active?.originals;
+        if (!originals) {
+          send({ kind: "source-unavailable" });
+          break;
+        }
+        cancelSyntax();
+        session.detach_source();
+        const bytes = await originals(command.path);
+        send(
+          bytes
+            ? attach(session, command.path, bytes, command.source, command.id)
+            : { kind: "source-unavailable" },
+        );
         break;
       }
       case "source":

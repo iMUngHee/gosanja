@@ -13,7 +13,7 @@ fn the_real_indexer_gives_the_golden_snapshot_on_a_relocated_read_only_copy() {
     copy(&fixture, &root);
     read_only(&root, true);
     let before = listing(&root);
-    let snap = snapshot(&root, temp.path());
+    let snap = snapshot_with_options(&root, temp.path(), &["--without-sources"]);
     let after = listing(&root);
     read_only(&root, false);
     assert_eq!(difference(&before, &after), Vec::<PathBuf>::new());

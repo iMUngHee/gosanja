@@ -96,11 +96,95 @@ fn publish_with(
     write: impl FnOnce(&Path) -> io::Result<()>,
     install: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), PublishError> {
+    let out = guarded_path(protected, out, "directory")?;
+    let parent = out.parent().expect("guarded output has a parent");
+    replaceable(&out, marker)?;
+    let stage = tempfile::tempdir_in(parent)?;
+    write(stage.path())?;
+    // Serialize competing publishers across the check and both renames.
+    let lock = directory_handle(parent)?;
+    lock.lock()?;
+    if !replaceable(&out, marker)? {
+        install(stage.path(), &out)?;
+        return Ok(());
+    }
+    let backup = tempfile::tempdir_in(parent)?;
+    let old = backup.path().join("previous");
+    fs::rename(&out, &old)?;
+    if let Err(failure) = install(stage.path(), &out) {
+        if let Err(restore) = fs::rename(&old, &out) {
+            let preserved = backup.keep();
+            return Err(io::Error::other(format!(
+                "install failed ({failure}); rollback failed ({restore}); previous output at {}",
+                preserved.join("previous").display()
+            ))
+            .into());
+        }
+        return Err(failure.into());
+    }
+    Ok(())
+}
+
+/// Publishes a finished bundle file under a new name.
+///
+/// # Errors
+///
+/// Refuses a colliding or overlapping path. Returns writer and installation errors.
+pub fn publish_bundle(
+    protected: &[&Path],
+    out: &Path,
+    write: impl FnOnce(&Path, &mut fs::File) -> Result<(), PublishError>,
+) -> Result<(), PublishError> {
+    publish_bundle_with(protected, out, write, |file, out| {
+        file.persist_noclobber(out)
+            .map(drop)
+            .map_err(|error| error.error)
+    })
+}
+
+fn publish_bundle_with(
+    protected: &[&Path],
+    out: &Path,
+    write: impl FnOnce(&Path, &mut fs::File) -> Result<(), PublishError>,
+    install: impl FnOnce(tempfile::NamedTempFile, &Path) -> io::Result<()>,
+) -> Result<(), PublishError> {
+    let out = guarded_path(protected, out, "bundle file")?;
+    let collision = || PublishError::Refused(format!("{} already exists", out.display()));
+    match fs::symlink_metadata(&out) {
+        Ok(_) => return Err(collision()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let parent = out
+        .parent()
+        .ok_or_else(|| PublishError::Refused("output needs a parent".into()))?;
+    let stage = tempfile::tempdir_in(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    write(stage.path(), file.as_file_mut())?;
+    file.as_file().sync_all()?;
+    install(file, &out).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            collision()
+        } else {
+            io::Error::new(
+                error.kind(),
+                format!("cannot install {}: {}", out.display(), error),
+            )
+            .into()
+        }
+    })
+}
+
+fn guarded_path(
+    protected: &[&Path],
+    out: &Path,
+    kind: &str,
+) -> Result<std::path::PathBuf, PublishError> {
     let protected = protected
         .iter()
         .map(|dir| dir.canonicalize())
         .collect::<io::Result<Vec<_>>>()?;
-    let name_required = || PublishError::Refused("output must name a directory".into());
+    let name_required = || PublishError::Refused(format!("output must name a {kind}"));
     // Path normalization drops a trailing dot. Inspect the spelling before resolving links.
     let leaf = out
         .as_os_str()
@@ -114,6 +198,9 @@ fn publish_with(
             out.components().next_back(),
             Some(std::path::Component::CurDir | std::path::Component::ParentDir)
         );
+    if resolves_directory && kind != "directory" {
+        return Err(name_required());
+    }
     let absolute = if resolves_directory {
         let directory_error = |err: io::Error| match err.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => name_required(),
@@ -162,31 +249,7 @@ fn publish_with(
             dir.display()
         )));
     }
-    replaceable(&out, marker)?;
-    let stage = tempfile::tempdir_in(&parent)?;
-    write(stage.path())?;
-    // Serialize competing publishers across the check and both renames.
-    let lock = directory_handle(&parent)?;
-    lock.lock()?;
-    if !replaceable(&out, marker)? {
-        install(stage.path(), &out)?;
-        return Ok(());
-    }
-    let backup = tempfile::tempdir_in(&parent)?;
-    let old = backup.path().join("previous");
-    fs::rename(&out, &old)?;
-    if let Err(failure) = install(stage.path(), &out) {
-        if let Err(restore) = fs::rename(&old, &out) {
-            let preserved = backup.keep();
-            return Err(io::Error::other(format!(
-                "install failed ({failure}); rollback failed ({restore}); previous output at {}",
-                preserved.join("previous").display()
-            ))
-            .into());
-        }
-        return Err(failure.into());
-    }
-    Ok(())
+    Ok(out)
 }
 
 fn directory_handle(path: &Path) -> io::Result<fs::File> {
@@ -204,6 +267,41 @@ fn directory_handle(path: &Path) -> io::Result<fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_destination_created_during_bundle_staging_is_left_intact() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("snapshot.gj");
+        let result = publish_bundle(&[], &out, |_, file| {
+            file.write_all(b"new bytes")?;
+            fs::write(&out, b"other producer")?;
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().exit_code(), 2);
+        assert_eq!(fs::read(out).unwrap(), b"other producer");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_unsupported_bundle_installation_releases_the_complete_stage() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("snapshot.gj");
+        let error = publish_bundle_with(
+            &[],
+            &out,
+            |_, file| {
+                file.write_all(b"complete staged bundle")?;
+                Ok(())
+            },
+            |_, _| Err(io::ErrorKind::Unsupported.into()),
+        )
+        .unwrap_err();
+        assert_eq!(error.exit_code(), 3);
+        assert!(error.to_string().contains("cannot install"));
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn final_rename_failure_restores_previous_directory() {
         let temp = tempfile::tempdir().unwrap();

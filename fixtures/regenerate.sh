@@ -203,7 +203,7 @@ require_build() {
 # snapshot <copy directory> <staged snapshot> <snapshot path relative to fixtures/>
 snapshot() {
     tools gosanja
-    rust_env XDG_CACHE_HOME="$work/cache" "$bin/gosanja" index --adapter "$bin/gosanja-adapter-rust" \
+    rust_env XDG_CACHE_HOME="$work/cache" "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-rust" \
         --root "$1" --out "$2" >&2
     require_layer "$2" "$3" calls
     require_build "$2" "$3"
@@ -237,7 +237,7 @@ go_env() {
 
 # go_snapshot <copy directory> <staged snapshot>: the Go adapter's snapshot.
 go_snapshot() {
-    go_env "$bin/gosanja" index --adapter "$bin/gosanja-adapter-go" --root "$1" --out "$2" >&2
+    go_env "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-go" --root "$1" --out "$2" >&2
     layers=$(grep -o '"layers":{[^}]*}' "$2/manifest.json")
     case $layers in
     *'"base":"present"'*'"syntax":"present"'*) ;;
@@ -256,7 +256,7 @@ ts_env() {
 # base, syntax and build layers present and the control membership of fixtures/README.md.
 ts_snapshot() {
     tools gosanja
-    ts_env "$bin/gosanja" index --adapter "$ts_package/bin/gosanja-adapter-typescript" \
+    ts_env "$bin/gosanja" index --without-sources --adapter "$ts_package/bin/gosanja-adapter-typescript" \
         --root "$1" --out "$2" >&2
     require_layer "$2" ts-flow/expected base
     require_layer "$2" ts-flow/expected syntax
@@ -282,7 +282,7 @@ rust_basic() {
     rust_index "$root/rust-basic" "$stage/rust-basic/index.scip"
     if [ -z "$indexes_only" ]; then
         tools gosanja
-        rust_env "$bin/gosanja" index --scip "$stage/rust-basic/index.scip" \
+        rust_env "$bin/gosanja" index --without-sources --scip "$stage/rust-basic/index.scip" \
             --root "$root/rust-basic" --out "$stage/rust-basic/expected" >&2
         rust_env "$bin/gosanja" validate "$stage/rust-basic/expected" --root "$root/rust-basic" >&2
     fi
@@ -338,7 +338,7 @@ go_fixture() {
     if [ -z "$indexes_only" ]; then
         tools gosanja
         if [ "$1" = go-basic ]; then
-            go_env "$bin/gosanja" index --scip "$stage/$1/index.scip" \
+            go_env "$bin/gosanja" index --without-sources --scip "$stage/$1/index.scip" \
                 --root "$root/$1" --out "$stage/$1/expected" >&2
         else
             go_snapshot "$root/$1" "$stage/$1/expected"

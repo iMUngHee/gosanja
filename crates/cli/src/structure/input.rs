@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
+use gosanja_core::bundle::Input;
 use gosanja_core::validate::{self, ReadSnapshot};
 use gosanja_core::write::SnapshotFiles;
 use sha2::{Digest, Sha256};
@@ -18,14 +19,16 @@ pub(super) struct Checked {
 
 pub(super) fn checked(path: &Path, include_identity: bool) -> Result<Checked, Failure> {
     let mut phase = Instant::now();
-    let mut files = SnapshotFiles::read_manifest(path);
+    let mut input = Input::open(path)
+        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
+    let mut files = input.read_manifest();
     let manifest_read = phase.elapsed();
     let refuse = |error| fail(REFUSED, format!("{}: {error}", path.display()));
     phase = Instant::now();
     validate::check_version(&files).map_err(refuse)?;
     let version_check = phase.elapsed();
     phase = Instant::now();
-    files.read_tables(path);
+    input.read_tables(&mut files);
     let table_read = phase.elapsed();
     phase = Instant::now();
     let snapshot = validate::read_checked(&files, None).map_err(refuse)?;

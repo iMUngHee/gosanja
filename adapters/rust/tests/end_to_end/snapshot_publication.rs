@@ -301,7 +301,10 @@ fn assert_syntax_gaps(gaps: &[Value]) {
 fn the_engine_finds_and_runs_the_adapter_and_gives_the_golden_snapshot() {
     let (case, root) = rust_flow();
     let out = case.temp.path().join("snapshot");
-    ok(&index(&case, &root, &out));
+    ok(&index_command(&case, &root, &out)
+        .arg("--without-sources")
+        .output()
+        .expect("gosanja runs"));
     ok(&case
         .command(engine())
         .arg("validate")
@@ -350,7 +353,7 @@ fn selecting_only_base_keeps_all_snapshot_files() {
     let (case, root) = rust_flow();
     let out = case.temp.path().join("snapshot");
     ok(&index_command(&case, &root, &out)
-        .args(["--layers", "base"])
+        .args(["--layers", "base", "--without-sources"])
         .output()
         .expect("gosanja runs"));
     let files = snapshot_bytes(&out);

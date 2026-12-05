@@ -241,9 +241,9 @@ if selected go-fixtures; then
     done
     # go-flow's adapter snapshot has sidecars. Also compare the base facts
     # read directly from its checked-in and regenerated SCIP indexes.
-    "$bin/gosanja" index --scip fixtures/go-flow/index.scip --root fixtures/go-flow \
+    "$bin/gosanja" index --without-sources --scip fixtures/go-flow/index.scip --root fixtures/go-flow \
         --out "$fresh/go/base-checked"
-    "$bin/gosanja" index --scip "$fresh/go/go-flow/index.scip" --root fixtures/go-flow \
+    "$bin/gosanja" index --without-sources --scip "$fresh/go/go-flow/index.scip" --root fixtures/go-flow \
         --out "$fresh/go/base-fresh"
     if ! diff -r "$fresh/go/base-checked" "$fresh/go/base-fresh" >"$fresh/diff" 2>&1; then
         head -n 20 "$fresh/diff" >&2
@@ -262,7 +262,7 @@ if selected ts-fixtures; then
     echo "== ts-fixtures"
     GOSANJA_TS_PACKAGE="$ts_package" regenerate "$fresh/ts" ts-basic ts-flow
     # The ts-basic snapshot records only the facts in its standalone SCIP index.
-    "$bin/gosanja" index --scip "$fresh/ts/ts-basic/index.scip" --root fixtures/ts-basic \
+    "$bin/gosanja" index --without-sources --scip "$fresh/ts/ts-basic/index.scip" --root fixtures/ts-basic \
         --out "$fresh/ts/ts-basic/expected"
     for fixture in ts-basic ts-flow; do
         for path in "$fixture/index.scip" "$fixture/expected"; do

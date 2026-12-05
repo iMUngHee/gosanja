@@ -15,6 +15,10 @@ describes differences between recorded facts. A rename candidate is a
 suggestion to inspect.
 
 A snapshot or diff directory contains `manifest.json` and JSONL tables.
+Snapshot indexing also saves original contents by default. Use `index --without-sources`
+for graph-only output. `index --bundle --out <file.gj>` exports a single file.
+`pack <snapshot-dir> --out <file.gj>` and `unpack <file.gj> --out <snapshot-dir>`
+convert between the two forms. See [snapshot bundles](spec/snapshot-bundle.md).
 `structure` with `--format json` writes one JSON report to stdout. Its
 policy is a TOML file, `gosanja.toml` by default. Snapshot explain reads an
 indexed module or file. Declaration-only explain reads the policy for a

@@ -140,7 +140,7 @@ func TestLiveGolden(t *testing.T) {
 	before := listing(t, root)
 	stop = watch(t, root, config)
 	out := filepath.Join(w.dir, "snapshot")
-	code, output := w.engineWith(map[string]string{"HOME": home}, "index", "--root", root, "--out", out)
+	code, output := w.engineWith(map[string]string{"HOME": home}, "index", "--without-sources", "--root", root, "--out", out)
 	events := stop()
 	if code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, output)

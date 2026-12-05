@@ -139,9 +139,14 @@ fn adapter(root: &Path, env: &[(&str, &OsStr)]) -> (Value, tempfile::TempDir) {
 /// contributor's own Cargo home cannot decide the calls layer; the projects run here have
 /// path dependencies only.
 fn snapshot(root: &Path, cache: &Path) -> PathBuf {
+    snapshot_with_options(root, cache, &[])
+}
+
+fn snapshot_with_options(root: &Path, cache: &Path, options: &[&str]) -> PathBuf {
     let out = cache.join("snapshot");
     let output = Command::new(engine())
         .arg("index")
+        .args(options)
         .arg("--adapter")
         .arg(shipped_binary())
         .arg("--root")

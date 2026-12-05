@@ -33,7 +33,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         .split_first()
         .ok_or_else(|| usage("no command given"))?;
     match command.to_str() {
-        Some("index") => index::index(&Options::parse(
+        Some("index") => index::index(&Options::parse_with_switches(
             rest,
             &[
                 "--scip",
@@ -43,8 +43,15 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
                 "--layers",
                 "--cache",
             ],
+            &["--bundle", "--without-sources"],
         )?),
         Some("adapter") => discover::command::run(rest),
+        Some("pack") => snapshot::pack(&Options::parse_with_switches(
+            rest,
+            &["--out"],
+            &["--without-sources"],
+        )?),
+        Some("unpack") => snapshot::unpack(&Options::parse(rest, &["--out"])?),
         Some("validate") => snapshot::validate(&Options::parse(rest, &["--root"])?),
         Some("diff") => snapshot::diff(&Options::parse(rest, &["--out"])?),
         Some("structure") => structure::run(rest),

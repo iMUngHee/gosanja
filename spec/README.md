@@ -1,10 +1,11 @@
 # gosanja specifications
 
-Four interfaces of gosanja are specified here and are normative:
+These documents define the normative interfaces of gosanja.
 
 | Document | Interface | Version |
 | --- | --- | --- |
 | [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.9 |
+| [snapshot-bundle.md](snapshot-bundle.md) | source attachments and single-file transport | source-set 1.0, bundle 1.0 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
 | [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.8 |
 | [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schema 0.1 |
@@ -30,12 +31,14 @@ same commit as the specification, schemas, goldens and changelog.
   specified in their interface documents. Structure reports use a deterministic
   serialization order without requiring an order for readers.
 
-## Five independent versions
+## Seven independent versions
 
 | Version | Where it is recorded | Governs |
 | --- | --- | --- |
 | gosanja release | the workspace package version, semver | the command line and the Rust API |
-| snapshot schema | `schema` in `manifest.json` | every file of a snapshot |
+| snapshot schema | `schema` in `manifest.json` | the eight graph files |
+| source-set schema | `schema` in `sources.json` | the declaration and original bytes keyed by digest |
+| bundle schema | `schema` in `bundle.json` | the archive profile, member names and envelope |
 | adapter contract | `contract` in an adapter's manifest and `result.json` | `describe`, `index` and every file an adapter writes |
 | diff schema | `schema` in a diff's `manifest.json` | every file of a diff |
 | structure report schema | `format-version` in a JSON report, integer 1 for schema 0.1 | `structure` JSON and command exit codes |
@@ -170,6 +173,11 @@ reads a snapshot or a diff.
    for adapter output means discarding the layer.
 
 The engine implements rules 2 to 5 in one function, `gosanja_schema::compat`.
+
+Source-set and bundle readers use the closed profiles in [snapshot-bundle.md](snapshot-bundle.md).
+They admit only implemented revisions and the fields and member names those revisions define.
+A new optional bundle member namespace requires a new bundle minor and has an explicit allowlist.
+A reader that does not implement that minor refuses it before processing graph or source payloads.
 
 Structure report readers select a supported integer `format-version`, validate
 the report's form and ignore unknown members in that revision. Each published

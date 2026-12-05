@@ -106,6 +106,7 @@ function Viewer({
     { input: Input; title: DisplayText }[]
   >([]);
   const [overview, setOverview] = useState<View>();
+  const [hasOriginals, setHasOriginals] = useState(false);
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [progress, setProgress] = useState<Progress>();
@@ -259,6 +260,7 @@ function Viewer({
     cachedSource.current = undefined;
     sourceFolder.current = undefined;
     setOverview(undefined);
+    setHasOriginals(false);
     setBusy(false);
     setProgress(undefined);
     setProblem(undefined);
@@ -306,6 +308,7 @@ function Viewer({
             inputIndex.current,
             documentId,
           );
+        setHasOriginals(reply.hasOriginals);
         setOverview(reply.view);
         performance.mark("gosanja:snapshot-ready", {
           detail: { bytes: reply.bytes, linearBytes: reply.linear_bytes },
@@ -443,6 +446,7 @@ function Viewer({
           onNavigate={navigate}
           cachedSource={cachedSource}
           sourceFolder={sourceFolder}
+          hasOriginals={hasOriginals}
           wrapSource={wrapSource}
           snapshotPicker={
             <select

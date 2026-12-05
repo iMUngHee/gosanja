@@ -28,7 +28,11 @@ export function localFiles(files: Iterable<File>): LocalFile[] {
   }));
 }
 
-export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
+export function bundleFiles(
+  files: LocalFile[],
+  expected: readonly string[],
+  withSources = false,
+) {
   const byName = new Map<string, File>();
   let root: string | undefined;
   for (const { path, file } of files) {
@@ -47,7 +51,14 @@ export function bundleFiles(files: LocalFile[], expected: readonly string[]) {
       } satisfies Problem;
     }
     root = directory;
-    if (!expected.includes(name)) continue;
+    if (
+      !expected.includes(name) &&
+      !(
+        withSources &&
+        (name === "sources.json" || /^source-[0-9a-f]{64}$/.test(name))
+      )
+    )
+      continue;
     if (byName.has(name)) {
       throw {
         kind: "duplicate-file",
@@ -177,14 +188,19 @@ export function beyondLimit(
   };
 }
 
+export type ReadMember = { size: number; read: () => Promise<Uint8Array> };
+
 export async function readSnapshot(
   input: Input,
   limits: Admission,
   ingest: (name: string, bytes: Uint8Array) => void,
   progress: (name: string, index: number, count: number, size: number) => void,
+  member?: (name: string) => ReadMember | undefined,
 ) {
   const byName =
-    "files" in input ? bundleFiles(input.files, limits.files) : undefined;
+    !member && "files" in input
+      ? bundleFiles(input.files, limits.files)
+      : undefined;
   let total = 0;
   for (const [index, name] of limits.files.entries()) {
     progress(name, index, limits.files.length, total);
@@ -206,9 +222,13 @@ export async function readSnapshot(
           atLeast,
         );
     };
+    const packaged = member?.(name);
     const local = byName?.get(name);
     let bytes: Uint8Array;
-    if (local) {
+    if (packaged) {
+      enforce(packaged.size);
+      bytes = await packaged.read();
+    } else if (local) {
       enforce(local.size);
       bytes = new Uint8Array(await local.arrayBuffer());
     } else if ("base" in input) {
@@ -226,10 +246,22 @@ export async function readSnapshot(
   return total;
 }
 
-async function fetchTable(
+export function fetchTable(
   url: URL,
   file: string,
   enforce: (length: number, atLeast?: boolean) => void,
+): Promise<Uint8Array>;
+export function fetchTable(
+  url: URL,
+  file: string,
+  enforce: (length: number, atLeast?: boolean) => void,
+  optionalDescriptor: true,
+): Promise<Uint8Array | undefined>;
+export async function fetchTable(
+  url: URL,
+  file: string,
+  enforce: (length: number, atLeast?: boolean) => void,
+  optionalDescriptor = false,
 ) {
   let response: Response;
   try {
@@ -243,6 +275,17 @@ async function fetchTable(
       message: { label: "unreadableResponse" },
       file,
     } satisfies Problem;
+  }
+  if (
+    optionalDescriptor &&
+    (response.status === 404 ||
+      (response.ok &&
+        /^text\/html(?:\s*;|$)/i.test(
+          response.headers.get("content-type") ?? "",
+        )))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
   }
   if (!response.ok) {
     throw {

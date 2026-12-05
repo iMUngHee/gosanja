@@ -47,9 +47,10 @@ function serve(port, cors) {
         dir = resolve(here, "../dist");
         file = path.slice("/viewer/".length) || "index.html";
       } else {
-        const match = /^\/(snap|denied|slow)\/([a-z0-9-]+)\/([a-z.]+)$/.exec(
-          path,
-        );
+        const match =
+          /^\/(snap|denied|slow)\/([a-z0-9-]+)\/([a-z.]+|source-[0-9a-f]{64})$/.exec(
+            path,
+          );
         if (!match) {
           response.writeHead(404).end();
           return;

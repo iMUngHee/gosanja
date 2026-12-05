@@ -83,6 +83,7 @@ test(
           path.join(bin, "gosanja"),
           [
             "index",
+            "--without-sources",
             "--root",
             root,
             "--out",

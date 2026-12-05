@@ -7,6 +7,7 @@ mod relations;
 mod similarity;
 #[cfg(test)]
 mod tests;
+use crate::bundle::Input;
 use crate::validate::{Diagnostic, ReadSnapshot};
 use crate::write::SnapshotFiles;
 use gosanja_schema::{
@@ -106,18 +107,26 @@ fn side(snapshot: &ReadSnapshot) -> Result<(Side, &Scope), CompareError> {
 /// # Errors
 /// Returns a version or scope refusal, or a diagnostic for an invalid input.
 pub fn compare(old: &Path, new: &Path) -> Result<Comparison, CompareError> {
-    compare_inputs(old, new, SnapshotFiles::read_tables)
+    compare_inputs(old, new, |files, input| input.read_tables(files))
 }
 
 fn compare_inputs(
     old: &Path,
     new: &Path,
-    load_tables: impl Fn(&mut SnapshotFiles, &Path),
+    load_tables: impl Fn(&mut SnapshotFiles, &mut Input),
 ) -> Result<Comparison, CompareError> {
     use crate::validate;
     use gosanja_schema::compat::Refusal;
     let prepare = |path| {
-        let files = SnapshotFiles::read_manifest(path);
+        let mut input = Input::open(path).map_err(|error| {
+            CompareError::Invalid(Diagnostic {
+                file: "bundle.json",
+                line: None,
+                code: "bundle",
+                detail: error.to_string(),
+            })
+        })?;
+        let files = input.read_manifest();
         let (rows, acceptance) = validate::read_manifest(
             &files,
             gosanja_schema::snapshot::SCHEMA_VERSION,
@@ -126,18 +135,18 @@ fn compare_inputs(
             let (Refusal::Major { writer, .. } | Refusal::UnstableMinor { writer, .. }) = err;
             CompareError::SchemaVersion(writer.to_string())
         })?;
-        Ok((files, rows, acceptance))
+        Ok((input, files, rows, acceptance))
     };
-    let (old_files, old_rows, old_mode) = prepare(old)?;
-    let (new_files, new_rows, new_mode) = prepare(new)?;
+    let (old_input, old_files, old_rows, old_mode) = prepare(old)?;
+    let (new_input, new_files, new_rows, new_mode) = prepare(new)?;
     for rows in [&old_rows, &new_rows] {
         if let Some(diagnostic) = rows.diagnostics.first() {
             return Err(CompareError::Invalid(diagnostic.clone()));
         }
         single_scope(rows)?;
     }
-    let load = |path, mut files: SnapshotFiles, rows, acceptance| {
-        load_tables(&mut files, path);
+    let load = |mut input, mut files: SnapshotFiles, rows, acceptance| {
+        load_tables(&mut files, &mut input);
         let rows = validate::read_tables(rows, &files, acceptance);
         let (rows, symbols) = validate::checked(rows, &files, None);
         if let Some(diagnostic) = rows.diagnostics.first() {
@@ -145,8 +154,8 @@ fn compare_inputs(
         }
         Ok((rows, symbols))
     };
-    let (left, old_symbols) = load(old, old_files, old_rows, old_mode)?;
-    let (right, new_symbols) = load(new, new_files, new_rows, new_mode)?;
+    let (left, old_symbols) = load(old_input, old_files, old_rows, old_mode)?;
+    let (right, new_symbols) = load(new_input, new_files, new_rows, new_mode)?;
     compare_rows(&left, &right, &old_symbols, &new_symbols)
 }
 

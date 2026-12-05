@@ -6,6 +6,8 @@ const USAGE: &str = "usage:
   gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
                 [--cache <dir>]
   gosanja index --scip <file> --root <dir> --out <dir>
+  gosanja pack <snapshot-dir> --out <file.gj> [--without-sources]
+  gosanja unpack <file.gj> --out <snapshot-dir>
   gosanja adapter list
   gosanja adapter describe <name or path>
   gosanja llms
@@ -16,6 +18,8 @@ const USAGE: &str = "usage:
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
                             [--config <path>] [--format text|json] [--timings]
   gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]
+Index includes original source by default. Sharing that output shares the source code.
+Use --without-sources to write graph data only, or --bundle --out <file.gj> to write one file.
 Structure policy syntax is experimental. JSON reports and exit codes are specified in spec/structure.md.
 An adapter argument that is absolute or holds a path separator is a program; any other is the
 name of an installed adapter. To run a program found on PATH, give its path.";

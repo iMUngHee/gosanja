@@ -19,7 +19,7 @@ origin. The facts come from compilers and indexers. Nothing is guessed.
   │               anchors join the side-cars                          │
   └──────────────────────────────┬───────────────────────────────────┘
                                  ▼
-                    snapshot (eight files) ─► validate
+                    snapshot graph ──────────► validate
                                  │
                                  ▼  two of them, old and new
                  validate ─► pair ─► compare ─► candidates      (core: diff)
@@ -228,7 +228,7 @@ this entry when the adapter's policy and witnesses exist.
 ## What is deliberately not here
 
 - No query interface in the engine and no storage engine. A snapshot is files.
-- No source text in a snapshot, only paths, sizes and digests.
+- The eight graph files carry paths, sizes and digests. The separate [source set and bundle](../spec/snapshot-bundle.md) carry exact originals and transport the graph.
 - No incremental indexing. Every row is tied to a file, which keeps that possible later.
 - No adapter for a language other than Rust, Go, TypeScript and JavaScript, and no calls layer
   for Go or TypeScript (see [adapters/go.md](adapters/go.md) and

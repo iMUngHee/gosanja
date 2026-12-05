@@ -26,6 +26,13 @@ tests also index that fixture with syntax and check that `pub use views::render`
 exact tokens and the `Joined` impls link to their self type and `Display`. The `rust-calls`
 snapshot exercises grouped targets, external traits and aliases.
 
+The `snapshot-bundle` fixture reuses the small `rust-basic` SCIP index and source.
+Its graph records `render` in `src/views.rs`. The sourceful `expected/` directory
+and canonical `example.gj` check that the graph and its exact originals travel
+together. Generate the directory outside the fixture root with `gosanja index
+--scip fixtures/snapshot-bundle/index.scip --root fixtures/snapshot-bundle
+--out <scratch>/expected`, then pack it as `example.gj`.
+
 ## Regenerating the indexes
 
 The tests read the checked-in indexes and need none of the indexers. The Rust indexes are

@@ -13,7 +13,10 @@ type Site = (String, u64, u64);
 fn the_calls_of_the_fixture_reach_the_snapshot() {
     let (case, root) = rust_calls();
     let out = case.temp.path().join("snapshot");
-    ok(&index(&case, &root, &out));
+    ok(&index_command(&case, &root, &out)
+        .arg("--without-sources")
+        .output()
+        .expect("gosanja runs"));
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-calls/expected");
     assert_eq!(
         on_golden_host(snapshot_bytes(&out)),

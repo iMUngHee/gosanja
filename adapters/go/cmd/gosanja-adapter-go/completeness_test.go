@@ -224,7 +224,7 @@ func TestExtraDocument(t *testing.T) {
 		}
 	}
 	snap := filepath.Join(w.dir, "snapshot")
-	if code, output := w.engine("index", "--root", root, "--out", snap); code != 0 {
+	if code, output := w.engine("index", "--without-sources", "--root", root, "--out", snap); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, output)
 	}
 	if differ := sameTree(t, snap, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {

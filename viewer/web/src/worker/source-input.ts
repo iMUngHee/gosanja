@@ -1,0 +1,163 @@
+import type {
+  Admission,
+  BundleDirectory,
+  Session,
+} from "../../bindings/gosanja_web.js";
+import {
+  beyondLimit,
+  bundleFiles,
+  fetchTable,
+  type Input,
+  type Problem,
+  type ReadMember,
+} from "../input.ts";
+
+const descriptor = "sources.json";
+
+type LocalMembers = {
+  member: (name: string) => ReadMember | undefined;
+  sourceNames: () => string[];
+};
+
+export type BundleFile = LocalMembers & { close: () => void };
+export type OriginalReader = (path: string) => Promise<Uint8Array | undefined>;
+
+export async function openBundle(
+  input: Input,
+  limits: Admission,
+  Directory: typeof BundleDirectory,
+): Promise<BundleFile | undefined> {
+  if (!("files" in input) || input.files.length !== 1) return undefined;
+  const { file } = input.files[0];
+  if (!/\.gj$/i.test(file.name)) return undefined;
+  if (file.size < limits.bundle_end_bytes || file.size > limits.bundle_bytes) {
+    throw unreadable(file.name, "Invalid bundle size");
+  }
+  const read = async (offset: number, length: number) =>
+    new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+  const tail = await read(
+    file.size - limits.bundle_end_bytes,
+    limits.bundle_end_bytes,
+  );
+  const directory = new Directory(file.size, tail);
+  const archive = await (async () => {
+    try {
+      return directory.read(await read(directory.offset(), directory.size()));
+    } finally {
+      directory.free();
+    }
+  })();
+  const member: LocalMembers["member"] = (name) => {
+    const entry = archive.member(name);
+    if (!entry) return undefined;
+    const { offset, header_size, size } = entry;
+    return {
+      size,
+      async read() {
+        archive.check_header(name, await read(offset, header_size));
+        const bytes = await read(offset + header_size, size);
+        archive.check_body(name, bytes);
+        return bytes;
+      },
+    };
+  };
+  try {
+    const marker = member("bundle.json");
+    if (!marker) throw unreadable(file.name, "Missing bundle descriptor");
+    await marker.read();
+    return {
+      member,
+      sourceNames: () => archive.source_names(),
+      close: () => archive.free(),
+    };
+  } catch (error) {
+    archive.free();
+    throw error;
+  }
+}
+
+function unreadable(file: string, diagnostic: string): Problem {
+  return {
+    kind: "bundle",
+    file,
+    diagnostic,
+    message: { label: "sourceOpenFailed" },
+  };
+}
+
+export async function originalReader(
+  input: Input,
+  bundle: BundleFile | undefined,
+  session: Session,
+  limits: Admission,
+): Promise<OriginalReader | undefined> {
+  const enforce = (
+    name: string,
+    limit: number,
+    size: number,
+    atLeast = false,
+  ) => {
+    if (size > limit)
+      throw beyondLimit(name, "sourceBytes", limit, size, atLeast);
+  };
+  if ("base" in input) {
+    const base = input.base;
+    const bytes = await fetchTable(
+      new URL(descriptor, base),
+      descriptor,
+      (size, atLeast) =>
+        enforce(descriptor, limits.source_descriptor_bytes, size, atLeast),
+      true,
+    );
+    if (!bytes) return undefined;
+    session.bundled_sources(bytes);
+    return async (path) => {
+      const source = session.bundled_source(path);
+      if (!source) return undefined;
+      return fetchTable(new URL(source.name, base), path, (size, atLeast) =>
+        enforce(path, source.size, size, atLeast),
+      );
+    };
+  }
+
+  let local: LocalMembers;
+  if (bundle) {
+    local = bundle;
+  } else {
+    const files = bundleFiles(input.files, limits.files, true);
+    local = {
+      member(name) {
+        const file = files.get(name);
+        return (
+          file && {
+            size: file.size,
+            read: async () => new Uint8Array(await file.arrayBuffer()),
+          }
+        );
+      },
+      sourceNames: () =>
+        Array.from(files.keys()).filter((name) => name.startsWith("source-")),
+    };
+  }
+  const marker = local.member(descriptor);
+  const actual = new Set(local.sourceNames());
+  if (!marker) {
+    if (actual.size)
+      throw unreadable(descriptor, "Missing source-set descriptor");
+    return undefined;
+  }
+  enforce(descriptor, limits.source_descriptor_bytes, marker.size);
+  const expected = session.bundled_sources(await marker.read()).files;
+  for (const source of expected) {
+    if (!actual.delete(source.name))
+      throw unreadable(source.name, "Missing declared source");
+    if (local.member(source.name)?.size !== source.size)
+      throw unreadable(source.name, "Declared source size mismatch");
+  }
+  const extra = actual.values().next().value;
+  if (extra) throw unreadable(extra, "Orphaned source member");
+  return async (path) => {
+    const source = session.bundled_source(path);
+    return source && local.member(source.name)?.read();
+  };
+}

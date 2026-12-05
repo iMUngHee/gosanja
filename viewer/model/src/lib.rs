@@ -1,6 +1,7 @@
 //! Queries and source views for a Gosanja snapshot.
 #![forbid(unsafe_code)]
 
+pub mod bundle;
 mod coverage;
 pub mod diff;
 mod files;

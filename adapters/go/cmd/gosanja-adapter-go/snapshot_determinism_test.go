@@ -58,7 +58,7 @@ func TestDeterminism(t *testing.T) {
 		}
 	}
 	snap := filepath.Join(w.dir, "reversed-snapshot")
-	if code, stderr := w.engine("index", "--root", root, "--out", snap); code != 0 {
+	if code, stderr := w.engine("index", "--without-sources", "--root", root, "--out", snap); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, stderr)
 	}
 	if differ := sameTree(t, snap, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {

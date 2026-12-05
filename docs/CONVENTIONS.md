@@ -54,7 +54,8 @@ and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/re
 - **Indexer quirks are keyed by SCIP scheme** and kept in one small module. A trait is
   introduced when a second indexer needs different behaviour, not before.
 - **The core does no I/O** except running an adapter (`adapter.rs`) and writing a snapshot or
-  a diff (`write.rs`, `publish.rs`). Source text reaches it through one reader, so a test can see what
+  a diff (`write.rs`, `publish.rs`), and transporting stored snapshots and source sets (`bundle.rs`).
+  Original project text reaches it through one rooted reader, so a test can see what
   was asked for. The command-line crate does the rest.
 - **The engine and its adapters leave the analysed tree alone.** The engine creates, changes
   and deletes nothing under the root being indexed, and the output path may not overlap it.

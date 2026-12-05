@@ -37,7 +37,7 @@ before(() => {
     GOSANJA_ADAPTER_PATH: path.join(dir, "adapters"),
   };
   for (const args of [
-    ["index", "--root", root, "--out", snapshot],
+    ["index", "--without-sources", "--root", root, "--out", snapshot],
     ["validate", snapshot, "--root", root],
   ]) {
     const run = spawnSync(engine(), args, { encoding: "utf8", env });

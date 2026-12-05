@@ -18,7 +18,7 @@ func flowSnapshot(t *testing.T, w *world, extra ...string) (root, out string) {
 	t.Helper()
 	root = w.flow("go-flow")
 	out = filepath.Join(w.dir, "snapshot-"+strings.Join(extra, "-"))
-	args := append([]string{"index", "--root", root, "--out", out}, extra...)
+	args := append([]string{"index", "--without-sources", "--root", root, "--out", out}, extra...)
 	if code, stderr := w.engine(args...); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, stderr)
 	}

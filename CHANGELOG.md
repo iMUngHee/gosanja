@@ -6,6 +6,19 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Snapshot bundles and sources
+
+- Introduce source-set 1.0 and bundle 1.0. The eight graph files stay at
+  snapshot schema 0.9. Existing directory graphs still open.
+- `index` now includes original source by default. Sharing that output
+  shares the indexed files' contents. Pass `--without-sources` to keep the
+  previous eight-file directory and to skip source capture and its limits.
+- Use `index --bundle` or `pack` for a single `.gj` file, and `unpack` to
+  restore a directory. `pack --without-sources` exports the graph alone.
+  `validate`, `diff` and `structure` can read either form.
+- The Snapshot viewer opens a local `.gj` and automatically shows verified
+  originals from a bundle or a sourceful directory, including a static URL.
+
 ## 0.6.0
 
 If you are upgrading from 0.5.0, existing snapshot schema 0.9 and diff

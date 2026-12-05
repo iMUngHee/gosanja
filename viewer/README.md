@@ -173,12 +173,17 @@ header to both responses, one example is
 Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://snapshots.example; base-uri 'none'
 ```
 
-Drop the folder containing `manifest.json` and the seven JSONL tables, use the
-folder or file chooser, or enter the bundle's base URL. Every filename must be
-readable at that URL, including empty tables. A different origin must allow the
-app's origin in its CORS response. A signed S3 object URL authorizes one object.
-Download the eight files individually and open them locally, or serve the bundle
-from a readable base URL.
+Drop a local `.gj` into Snapshot or select it with the existing file chooser.
+Directory input can still be dropped, selected or opened from its base URL.
+A sourceful export opens verified originals as soon as a file is selected.
+Thin exports support attaching a source file or folder.
+
+Serve the graph files, including empty tables, at one static base URL. To display
+attached originals, serve `sources.json` and each `source-<sha256>` beside them.
+A different origin must allow the app's origin in its CORS response. A signed
+object URL authorizes one object. Hosted `.gj` files can be downloaded and opened
+locally. Use `index --without-sources` or `pack --without-sources` when distributing
+only graph data. A sourceful export shares the original file contents.
 
 The browser uses the model's default limits: 256 MiB per snapshot, 128 MiB per
 table, 8 MiB per JSONL record, 2,000,000 records and 32 MiB per source file. Limits

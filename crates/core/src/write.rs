@@ -8,7 +8,7 @@
 //! one reader through which source text reaches the core.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use gosanja_schema::position::Range;
@@ -64,6 +64,29 @@ impl FsSource {
             root: root.canonicalize()?,
         })
     }
+
+    fn resolve(&self, path: &str) -> io::Result<PathBuf> {
+        let resolved = self.root.join(path).canonicalize()?;
+        if !resolved.starts_with(&self.root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the path resolves outside the root",
+            ));
+        }
+        Ok(resolved)
+    }
+
+    pub(crate) fn read_for_capture(&self, path: &str, expected: u64) -> io::Result<Vec<u8>> {
+        let resolved = self.resolve(path)?;
+        if !fs::metadata(&resolved)?.is_file() {
+            return Err(io::Error::other("the source is not a regular file"));
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(resolved)?
+            .take(expected + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
 }
 
 impl SourceReader for FsSource {
@@ -90,14 +113,7 @@ impl SourceReader for FsSource {
     /// Opens the resolved path, and only after checking that it is below the root, so the file
     /// read is the one that was checked. The tree is assumed not to change during a run.
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        let resolved = self.root.join(path).canonicalize()?;
-        if !resolved.starts_with(&self.root) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the path resolves outside the root",
-            ));
-        }
-        fs::read(resolved)
+        fs::read(self.resolve(path)?)
     }
 }
 
@@ -163,8 +179,12 @@ impl SnapshotFiles {
     /// cannot be read is `None` too and is listed in `unreadable`.
     #[must_use]
     pub fn read_manifest(dir: &Path) -> Self {
+        Self::from_manifest(|name| fs::read(dir.join(name)))
+    }
+
+    pub(crate) fn from_manifest(mut read: impl FnMut(&'static str) -> io::Result<Vec<u8>>) -> Self {
         let mut files = Self::default();
-        files.manifest = read_file(dir, "manifest.json", &mut files.unreadable);
+        files.manifest = read_file(&mut read, "manifest.json", &mut files.unreadable);
         files
     }
 
@@ -172,24 +192,31 @@ impl SnapshotFiles {
     /// manifest. Reading again replaces what an earlier read said about the tables and keeps
     /// what was said about the manifest.
     pub fn read_tables(&mut self, dir: &Path) {
+        self.read_tables_from(|name| fs::read(dir.join(name)));
+    }
+
+    pub(crate) fn read_tables_from(
+        &mut self,
+        mut read: impl FnMut(&'static str) -> io::Result<Vec<u8>>,
+    ) {
         self.unreadable.retain(|(name, _)| *name == "manifest.json");
         let unreadable = &mut self.unreadable;
-        self.files = read_file(dir, "files.jsonl", unreadable);
-        self.entities = read_file(dir, "entities.jsonl", unreadable);
-        self.externals = read_file(dir, "externals.jsonl", unreadable);
-        self.relations = read_file(dir, "relations.jsonl", unreadable);
-        self.syntax = read_file(dir, "syntax.jsonl", unreadable);
-        self.targets = read_file(dir, "targets.jsonl", unreadable);
-        self.gaps = read_file(dir, "gaps.jsonl", unreadable);
+        self.files = read_file(&mut read, "files.jsonl", unreadable);
+        self.entities = read_file(&mut read, "entities.jsonl", unreadable);
+        self.externals = read_file(&mut read, "externals.jsonl", unreadable);
+        self.relations = read_file(&mut read, "relations.jsonl", unreadable);
+        self.syntax = read_file(&mut read, "syntax.jsonl", unreadable);
+        self.targets = read_file(&mut read, "targets.jsonl", unreadable);
+        self.gaps = read_file(&mut read, "gaps.jsonl", unreadable);
     }
 }
 
 fn read_file(
-    dir: &Path,
+    read: &mut impl FnMut(&'static str) -> io::Result<Vec<u8>>,
     name: &'static str,
     unreadable: &mut Vec<(&'static str, String)>,
 ) -> Option<Vec<u8>> {
-    match fs::read(dir.join(name)) {
+    match read(name) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => {

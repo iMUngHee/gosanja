@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gosanja_core::write::{self, FsSource};
-use gosanja_core::{adapter, graph, publish, sidecar};
+use gosanja_core::{adapter, bundle, graph, publish, sidecar};
 use gosanja_schema::contract::LayerRequest;
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
@@ -34,6 +34,12 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
     }
     let root = options.require("--root")?;
     let out = options.require("--out")?;
+    let output = Output {
+        root,
+        destination: out,
+        bundle: options.has("--bundle"),
+        include_sources: !options.has("--without-sources"),
+    };
     let adapter_argument = options.get("--adapter");
     let layers = options.get("--layers");
     let named_cache = options.get("--cache");
@@ -47,7 +53,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         if adapter_argument.is_some() {
             return Err(usage("give at most one of --scip and --adapter"));
         }
-        return index_scip(scip, root, out);
+        return index_scip(scip, &output);
     }
     let request = match layers {
         None => LayerRequest::ALL,
@@ -66,7 +72,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         decided = Some(failure);
         io::Error::other("decided")
     };
-    let published = publish::publish(root, out, |stage| {
+    let published = output.publish(|stage| {
         let cache =
             adapter_cache(root, out).map_err(|e| decide(fail(INPUT_FAILED, e.to_string())))?;
         if let Some(chosen) = named_cache {
@@ -97,12 +103,12 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         run_options.cache = adapter_dir;
         let sources = FsSource::new(root)?;
         fs::create_dir_all(&cache)?;
-        let output = described
+        let adapter_output = described
             .run_with_options(root, &cache, &run_options)
             .map_err(io::Error::other)?;
-        let snapshot =
-            sidecar::build(output, &sources, &project_name(root)).map_err(io::Error::other)?;
-        write::write_snapshot(stage, &snapshot)
+        let snapshot = sidecar::build(adapter_output, &sources, &project_name(root))
+            .map_err(io::Error::other)?;
+        output.save(stage, &snapshot, &sources)
     });
     published.map_err(|e| {
         if let Some(failure) = decided {
@@ -119,7 +125,8 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
     })
 }
 
-fn index_scip(scip: &Path, root: &Path, out: &Path) -> Result<(), Failure> {
+fn index_scip(scip: &Path, output: &Output<'_>) -> Result<(), Failure> {
+    let root = output.root;
     let sources = FsSource::new(root).map_err(|e| {
         fail(
             INPUT_FAILED,
@@ -130,8 +137,40 @@ fn index_scip(scip: &Path, root: &Path, out: &Path) -> Result<(), Failure> {
         .map_err(|e| fail(INPUT_FAILED, format!("cannot open {}: {e}", scip.display())))?;
     let snapshot = graph::build(&mut file, &sources, &project_name(root))
         .map_err(|e| fail(INPUT_FAILED, format!("{}: {e}", scip.display())))?;
-    publish::publish(root, out, |dir| write::write_snapshot(dir, &snapshot))
+    output
+        .publish(|dir| output.save(dir, &snapshot, &sources))
         .map_err(|e| fail(e.exit_code(), e.to_string()))
+}
+
+struct Output<'a> {
+    root: &'a Path,
+    destination: &'a Path,
+    bundle: bool,
+    include_sources: bool,
+}
+
+impl Output<'_> {
+    fn publish(
+        &self,
+        write: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), publish::PublishError> {
+        if self.bundle {
+            publish::publish_bundle(&[self.root], self.destination, |stage, file| {
+                write(stage)?;
+                bundle::write_archive(stage, file, false)
+            })
+        } else {
+            publish::publish(self.root, self.destination, write)
+        }
+    }
+
+    fn save(&self, stage: &Path, snapshot: &graph::Snapshot, sources: &FsSource) -> io::Result<()> {
+        write::write_snapshot(stage, snapshot)?;
+        if self.include_sources {
+            bundle::capture_sources(stage, sources, &snapshot.files)?;
+        }
+        Ok(())
+    }
 }
 
 /// `path` with links resolved as far as it exists, and the rest appended.

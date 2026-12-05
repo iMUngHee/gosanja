@@ -1,6 +1,7 @@
 //! Browser bindings for the read-only snapshot model.
 #![forbid(unsafe_code)]
 
+mod bundle;
 mod compare_session;
 mod compare_view;
 mod dto;
@@ -10,6 +11,7 @@ mod session;
 mod source;
 mod structure_view;
 
+use gosanja_viewer_model::bundle::{END_LEN, MAX_BUNDLE, MAX_DESCRIPTOR};
 use gosanja_viewer_model::{Limits, Table};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
@@ -33,6 +35,9 @@ pub fn admission() -> Result<Ts<Admission>, JsValue> {
         record_bytes: limits.record_bytes,
         records: limits.records,
         source_bytes: limits.source_bytes,
+        bundle_bytes: MAX_BUNDLE,
+        bundle_end_bytes: END_LEN,
+        source_descriptor_bytes: MAX_DESCRIPTOR,
     }
     .into_ts()
     .map_err(|error| {
