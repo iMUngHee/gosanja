@@ -20,6 +20,7 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [rust-index-part-reuse.md](rust-index-part-reuse.md) | 2026-12-05 | Which Rust body edits change references in untouched files, and why the fixed public regex sample fell short of the part-reuse preflight |
 | [graph-layout-references.md](graph-layout-references.md) | 2026-12-04 | Layered graph methods, route ambiguity and reader studies, editor precedents, and a deterministic structure-map evaluation plan |
 | [rust-public-reference-recall.md](rust-public-reference-recall.md) | 2026-12-04 | Reference site and exact-target recall on stratified samples from ripgrep and memchr, including an omitted macro reference, collision groups, and a recheck of target disagreements |
 | [code-health-baselines.md](code-health-baselines.md) | 2026-12-04 | How quality gates compare regressions, what dependency and complexity metrics count, what published studies observed, and which analysis gaps tools expose |
