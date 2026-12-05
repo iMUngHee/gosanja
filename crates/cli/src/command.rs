@@ -1,0 +1,108 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "usage:
+  gosanja index --root <dir> --out <dir> [--layers <names>] [--cache <dir>]
+  gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
+                [--cache <dir>]
+  gosanja index --scip <file> --root <dir> --out <dir>
+  gosanja adapter list
+  gosanja adapter describe <name or path>
+  gosanja llms
+  gosanja validate <snapshot> [--root <dir>]
+  gosanja diff <old> <new> --out <dir>
+  gosanja structure check <snapshot> [--previous <snapshot>]
+                          [--config <path>] [--format text|json] [--timings]
+  gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
+                            [--config <path>] [--format text|json] [--timings]
+  gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]
+Structure policy syntax is experimental. JSON reports and exit codes are specified in spec/structure.md.
+An adapter argument that is absolute or holds a path separator is a program; any other is the
+name of an installed adapter. To run a program found on PATH, give its path.";
+
+pub(super) const VALIDATION_FAILED: u8 = 1;
+pub(super) const REFUSED: u8 = 2;
+pub(super) const INPUT_FAILED: u8 = 3;
+
+/// A run that ended without success: the exit code and what to tell the user.
+#[derive(Debug)]
+pub(super) struct Failure {
+    pub(super) code: u8,
+    pub(super) message: String,
+}
+
+pub(super) fn fail(code: u8, message: impl Into<String>) -> Failure {
+    Failure {
+        code,
+        message: message.into(),
+    }
+}
+
+pub(super) fn usage(problem: &str) -> Failure {
+    fail(REFUSED, format!("{problem}\n{USAGE}"))
+}
+
+/// Named values, switches, and positional arguments.
+#[derive(Debug, Default)]
+pub(super) struct Options {
+    named: Vec<(&'static str, PathBuf)>,
+    switches: Vec<&'static str>,
+    pub(super) positional: Vec<PathBuf>,
+}
+
+impl Options {
+    pub(super) fn parse(args: &[OsString], known: &[&'static str]) -> Result<Self, Failure> {
+        Self::parse_with_switches(args, known, &[])
+    }
+
+    pub(super) fn parse_with_switches(
+        args: &[OsString],
+        known: &[&'static str],
+        switches: &[&'static str],
+    ) -> Result<Self, Failure> {
+        let mut out = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let text = arg.to_string_lossy();
+            if !text.starts_with("--") {
+                out.positional.push(PathBuf::from(arg));
+                continue;
+            }
+            if let Some(&name) = switches.iter().find(|name| **name == text) {
+                if out.switches.contains(&name) {
+                    return Err(usage(&format!("{name} given twice")));
+                }
+                out.switches.push(name);
+                continue;
+            }
+            let name = known
+                .iter()
+                .find(|k| **k == text)
+                .ok_or_else(|| usage(&format!("unknown option {text}")))?;
+            if out.get(name).is_some() {
+                return Err(usage(&format!("{name} given twice")));
+            }
+            let value = args
+                .next()
+                .ok_or_else(|| usage(&format!("{name} needs a value")))?;
+            out.named.push((name, PathBuf::from(value)));
+        }
+        Ok(out)
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Path> {
+        self.named
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_path())
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.switches.contains(&name)
+    }
+
+    pub(super) fn require(&self, name: &str) -> Result<&Path, Failure> {
+        self.get(name)
+            .ok_or_else(|| usage(&format!("{name} is required")))
+    }
+}

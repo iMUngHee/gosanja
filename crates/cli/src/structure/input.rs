@@ -6,7 +6,7 @@ use gosanja_core::validate::{self, ReadSnapshot};
 use gosanja_core::write::SnapshotFiles;
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, INPUT_FAILED, REFUSED, fail};
+use crate::command::{Failure, INPUT_FAILED, REFUSED, fail};
 
 pub(super) struct Checked {
     pub(super) snapshot: ReadSnapshot,

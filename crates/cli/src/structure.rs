@@ -7,7 +7,7 @@ use std::time::Instant;
 use gosanja_core::graph::is_valid_path;
 use serde::Serialize;
 
-use crate::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
+use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
 
 mod evaluate;
 mod evidence;

@@ -1,0 +1,228 @@
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use gosanja_core::write::{self, FsSource};
+use gosanja_core::{adapter, graph, publish, sidecar};
+use gosanja_schema::contract::LayerRequest;
+
+use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
+use crate::discover;
+use crate::discover::command::{automatic, named};
+
+/// The root of an adapter run must be a directory whose entries can be looked up.
+fn check_root(root: &Path) -> Result<(), Failure> {
+    let shown = discover::path_line(root);
+    match fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => fs::metadata(root.join("."))
+            .map(drop)
+            .map_err(|e| fail(INPUT_FAILED, format!("cannot search the root {shown}: {e}"))),
+        Ok(_) => Err(fail(
+            INPUT_FAILED,
+            format!("the root {shown} is not a directory"),
+        )),
+        Err(e) => Err(fail(
+            INPUT_FAILED,
+            format!("cannot use the root {shown}: {e}"),
+        )),
+    }
+}
+
+pub(super) fn index(options: &Options) -> Result<(), Failure> {
+    if !options.positional.is_empty() {
+        return Err(usage("index takes no positional argument"));
+    }
+    let root = options.require("--root")?;
+    let out = options.require("--out")?;
+    let adapter_argument = options.get("--adapter");
+    let layers = options.get("--layers");
+    let named_cache = options.get("--cache");
+    if let Some(scip) = options.get("--scip") {
+        if layers.is_some() {
+            return Err(usage("--scip and --layers cannot be combined"));
+        }
+        if named_cache.is_some() {
+            return Err(usage("--cache cannot be combined with --scip"));
+        }
+        if adapter_argument.is_some() {
+            return Err(usage("give at most one of --scip and --adapter"));
+        }
+        return index_scip(scip, root, out);
+    }
+    let request = match layers {
+        None => LayerRequest::ALL,
+        Some(list) => list
+            .to_str()
+            .ok_or_else(|| usage(&format!("invalid layer list {}", list.display())))?
+            .parse::<LayerRequest>()
+            .map_err(|error| usage(&error))?,
+    };
+    check_root(root)?;
+    // The output is judged first, as for every source; then nothing is described before the
+    // cache is known to lie outside the root and the output.
+    // A refusal decided inside the publication step keeps its own code and message.
+    let mut decided = None;
+    let mut decide = |failure: Failure| {
+        decided = Some(failure);
+        io::Error::other("decided")
+    };
+    let published = publish::publish(root, out, |stage| {
+        let cache =
+            adapter_cache(root, out).map_err(|e| decide(fail(INPUT_FAILED, e.to_string())))?;
+        if let Some(chosen) = named_cache {
+            outside(chosen, root, out).map_err(&mut decide)?;
+        }
+        let described = match adapter_argument {
+            Some(which) => named(which.as_os_str()),
+            None => automatic(root),
+        }
+        .map_err(&mut decide)?;
+        // The adapter's own directory in the named cache, judged before and after it is made,
+        // since a link may lead it elsewhere.
+        let adapter_dir = named_cache
+            .map(|chosen| {
+                let dir = chosen.join(&described.manifest().name);
+                outside(&dir, root, out)?;
+                fs::create_dir_all(&dir).map_err(|e| {
+                    fail(
+                        INPUT_FAILED,
+                        format!("cannot create the cache {}: {e}", discover::path_line(&dir)),
+                    )
+                })?;
+                outside(&dir, root, out)
+            })
+            .transpose()
+            .map_err(&mut decide)?;
+        let mut run_options = adapter::RunOptions::new(request);
+        run_options.cache = adapter_dir;
+        let sources = FsSource::new(root)?;
+        fs::create_dir_all(&cache)?;
+        let output = described
+            .run_with_options(root, &cache, &run_options)
+            .map_err(io::Error::other)?;
+        let snapshot =
+            sidecar::build(output, &sources, &project_name(root)).map_err(io::Error::other)?;
+        write::write_snapshot(stage, &snapshot)
+    });
+    published.map_err(|e| {
+        if let Some(failure) = decided {
+            return failure;
+        }
+        let code = match &e {
+            publish::PublishError::Io(error) => error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<adapter::AdapterError>())
+                .map_or(INPUT_FAILED, adapter::AdapterError::exit_code),
+            publish::PublishError::Refused(_) => REFUSED,
+        };
+        fail(code, e.to_string())
+    })
+}
+
+fn index_scip(scip: &Path, root: &Path, out: &Path) -> Result<(), Failure> {
+    let sources = FsSource::new(root).map_err(|e| {
+        fail(
+            INPUT_FAILED,
+            format!("cannot read the root {}: {e}", root.display()),
+        )
+    })?;
+    let mut file = File::open(scip)
+        .map_err(|e| fail(INPUT_FAILED, format!("cannot open {}: {e}", scip.display())))?;
+    let snapshot = graph::build(&mut file, &sources, &project_name(root))
+        .map_err(|e| fail(INPUT_FAILED, format!("{}: {e}", scip.display())))?;
+    publish::publish(root, out, |dir| write::write_snapshot(dir, &snapshot))
+        .map_err(|e| fail(e.exit_code(), e.to_string()))
+}
+
+/// `path` with links resolved as far as it exists, and the rest appended.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let mut missing = Vec::new();
+    let mut existing = path.as_path();
+    loop {
+        match existing.canonicalize() {
+            Ok(base) => return Ok(missing.iter().rev().fold(base, |acc, part| acc.join(part))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let (Some(part), Some(parent)) = (existing.file_name(), existing.parent()) else {
+                    return Err(e);
+                };
+                missing.push(part);
+                existing = parent;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The adapter cache directory, resolved but not created: it must lie neither inside the
+/// indexed root nor at or beneath the output, so that a failed run leaves both as they were.
+fn adapter_cache(root: &Path, out: &Path) -> io::Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let cache = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let cache = std::env::home_dir().map(|home| home.join("Library/Caches"));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cache")));
+    let cache = cache
+        .filter(|p| {
+            p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir)
+        })
+        .ok_or_else(|| io::Error::other("cannot resolve user cache directory"))?;
+    let cache = cache.join("gosanja");
+    let where_it_is = resolved(&cache)?;
+    if where_it_is.starts_with(root.canonicalize()?) {
+        return Err(io::Error::other("user cache is inside the indexed root"));
+    }
+    if where_it_is.starts_with(resolved(out)?) {
+        return Err(io::Error::other(format!(
+            "the adapter cache {} lies in the output {}",
+            discover::path_line(&cache),
+            discover::path_line(out)
+        )));
+    }
+    Ok(cache)
+}
+
+/// Where a cache the user named lies, links resolved as far as it exists. It may lie neither
+/// inside the indexed root nor at or beneath the output, which the adapter's writes there would
+/// change.
+fn outside(cache: &Path, root: &Path, out: &Path) -> Result<PathBuf, Failure> {
+    let unresolvable = |e: io::Error| {
+        fail(
+            INPUT_FAILED,
+            format!(
+                "cannot resolve the cache {}: {e}",
+                discover::path_line(cache)
+            ),
+        )
+    };
+    let place = resolved(cache).map_err(unresolvable)?;
+    let refused = |what: &str, which: &Path| {
+        Err(fail(
+            REFUSED,
+            format!(
+                "the cache {} lies in the {what} {}",
+                discover::path_line(cache),
+                discover::path_line(which)
+            ),
+        ))
+    };
+    if place.starts_with(root.canonicalize().map_err(unresolvable)?) {
+        return refused("root", root);
+    }
+    if place.starts_with(resolved(out).map_err(unresolvable)?) {
+        return refused("output", out);
+    }
+    Ok(place)
+}
+
+/// The display name of a project: the last component of its root.
+fn project_name(root: &Path) -> String {
+    root.canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default()
+}

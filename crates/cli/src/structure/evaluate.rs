@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use gosanja_core::validate::ReadSnapshot;
 
-use crate::{Failure, INPUT_FAILED, fail};
+use crate::command::{Failure, INPUT_FAILED, fail};
 
 use super::evidence::Notice;
 use super::policy::{self, GroupBy, Kind, Policy};
