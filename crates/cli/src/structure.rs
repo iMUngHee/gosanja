@@ -135,7 +135,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
             )?;
             let evaluate_us = phase.elapsed().as_micros();
             let phase = Instant::now();
-            write_report(json, &report, |out| report::write_text(&report, out))?;
+            write_report(json, &report, |out| report::text::write_text(&report, out))?;
             if timed {
                 write_timings(&Timings {
                     format_version: 1,

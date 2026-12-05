@@ -1,0 +1,316 @@
+use std::io::{self, Write};
+
+use serde::Serialize;
+
+use super::{
+    Comparison, ConfigReport, Direction, Evidence, Held, Input, Notice, Report, SiteEvidence,
+    Status,
+};
+
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NoObservedViolations => "no violations in observed scope",
+            Self::Indeterminate => "indeterminate",
+            Self::Violation => "observed violation",
+        }
+    }
+}
+
+impl<'a> ConfigReport<'a> {
+    pub fn write_text(&self, mut out: impl Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "declared guidance for {} ({})",
+            self.subject,
+            enum_name(self.policy_scope)
+        )?;
+        for module in &self.modules {
+            writeln!(out, "\nmodule {}", module.name)?;
+            if let Some(description) = &module.description {
+                writeln!(out, "{description}")?;
+            }
+            writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
+        }
+        for rule in &self.rules {
+            writeln!(out, "\n{} · {}", rule.name, enum_name(rule.group_by))?;
+            match &rule.membership {
+                None => writeln!(out, "  package membership requires a snapshot")?,
+                Some(names) if names.is_empty() => writeln!(out, "  no declared membership")?,
+                Some(names) => {
+                    writeln!(
+                        out,
+                        "  membership: {}",
+                        names.iter().copied().collect::<Vec<_>>().join(", ")
+                    )?;
+                }
+            }
+            write_allowed(&mut out, &rule.allowed)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'a> SiteEvidence<'a> {
+    fn write_text(&self, out: &mut impl Write) -> io::Result<()> {
+        for site in &self.sites {
+            writeln!(out, "      {}:{}", site.file, site.line)?;
+        }
+        if self.remaining_sites > 0 {
+            writeln!(out, "      {} more sites", self.remaining_sites)?;
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
+    if let Some(module) = report.module {
+        writeln!(out, "# {module}")?;
+        for module in &report.modules {
+            writeln!(out, "\nmodule {}", module.name)?;
+            if let Some(description) = module.description {
+                writeln!(out, "{description}")?;
+            }
+            writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
+            writeln!(out, "  resolved files: {}", module.files.len())?;
+            for file in &module.files {
+                writeln!(out, "    {file}")?;
+            }
+        }
+    }
+    writeln!(out, "{}", report.status.label())?;
+    for (label, input) in std::iter::once(("current", &report.inputs.current)).chain(
+        report
+            .inputs
+            .previous
+            .iter()
+            .map(|previous| ("previous", previous)),
+    ) {
+        input.write_text(label, &mut out)?;
+    }
+    for rule in &report.rules {
+        let c = &rule.coverage;
+        writeln!(out, "\n{} · {}", rule.name, rule.status.label())?;
+        write!(
+            out,
+            "  scope {} · {} files, {} groups, {} observed pairs",
+            c.include.join(", "),
+            c.files,
+            c.groups,
+            c.observed_pairs
+        )?;
+        if let Some(excluded) = c.excluded_files {
+            write!(out, ", {excluded} files outside scope")?;
+        }
+        writeln!(out)?;
+        if !c.exclude.is_empty() {
+            writeln!(out, "  excluded paths: {}", c.exclude.join(", "))?;
+        }
+        writeln!(
+            out,
+            "  {} violations, {} held pairs, {} gap rows",
+            rule.violations.len(),
+            c.held.count,
+            c.gap_rows.values().sum::<usize>()
+        )?;
+        write_allowed(&mut out, &rule.allowed)?;
+        if let Some(guidance) = &rule.guidance {
+            writeln!(
+                out,
+                "  incoming dependencies (group-by {}, reference-site {}):",
+                enum_name(guidance.group_by),
+                enum_name(guidance.reference_site)
+            )?;
+            if guidance.incoming.is_empty() {
+                writeln!(out, "    none")?;
+            }
+            for direction in &guidance.incoming {
+                writeln!(out, "    {} -> {}", direction.from, direction.to)?;
+                direction.locations.write_text(&mut out)?;
+            }
+            if guidance.remaining_incoming > 0 {
+                writeln!(
+                    out,
+                    "    {} more incoming directions",
+                    guidance.remaining_incoming
+                )?;
+            }
+        }
+        write_holds(&mut out, &c.held)?;
+        write_notices(&mut out, "current", &c.notes)?;
+        write_notices(&mut out, "previous", &c.previous)?;
+        if let Some(comparison) = &rule.comparison {
+            write_comparison(&mut out, comparison)?;
+        }
+        for violation in &rule.violations {
+            writeln!(out, "  {}", violation.kind)?;
+            if violation.cycle.is_empty() {
+                write_evidence(&mut out, &violation.evidence)?;
+            } else {
+                for edge in &violation.cycle {
+                    write_evidence(&mut out, edge)?;
+                }
+                if violation.remaining_cycle_edges > 0 {
+                    writeln!(
+                        out,
+                        "      {} more cycle edges",
+                        violation.remaining_cycle_edges
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Input<'_> {
+    fn write_text(&self, label: &str, out: &mut impl Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "{label}: snapshot {} · {} {}",
+            self.schema, self.tool.name, self.tool.version
+        )?;
+        if let Some(snapshot_id) = self.snapshot_id {
+            writeln!(out, "  snapshot id: {snapshot_id}")?;
+        }
+        for scope in self.scopes {
+            writeln!(
+                out,
+                "  scope {} · base {} · syntax {}",
+                scope.path,
+                enum_name(scope.layers.base),
+                enum_name(scope.layers.syntax)
+            )?;
+            if self.snapshot_id.is_some() {
+                if let Some(adapter) = &scope.adapter {
+                    writeln!(out, "    adapter: {} {}", adapter.name, adapter.version)?;
+                }
+                for indexer in &scope.indexers {
+                    writeln!(out, "    indexer: {} {}", indexer.name, indexer.version)?;
+                }
+                for build in &scope.builds {
+                    if let Some(profile) = &build.profile {
+                        writeln!(out, "    build {} · profile {profile}", build.id)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_allowed(out: &mut impl Write, directions: &[Direction<'_>]) -> io::Result<()> {
+    for direction in directions {
+        writeln!(
+            out,
+            "  allowed: {} -> {} ({})",
+            direction.from, direction.to, direction.scope
+        )?;
+    }
+    Ok(())
+}
+
+fn enum_name(value: impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => unreachable!("a layer or gap name is a string"),
+    }
+}
+
+fn write_holds(out: &mut impl Write, held: &Held<'_>) -> io::Result<()> {
+    if held.count == 0 {
+        return Ok(());
+    }
+    if held.scope {
+        writeln!(out, "  held across scope")?;
+    }
+    for (label, names) in [
+        ("held incident to", &held.incident),
+        ("held outgoing from", &held.outgoing),
+        ("holds shown for", &held.touching),
+    ] {
+        if !names.is_empty() {
+            writeln!(out, "  {label}: {}", names.join(", "))?;
+        }
+    }
+    if held.only_production {
+        writeln!(out, "  holds apply to production references")?;
+    }
+    for (label, directions) in [
+        ("held", &held.pairs),
+        ("except", &held.except),
+        ("held production only", &held.test_permitted),
+    ] {
+        for direction in directions {
+            writeln!(out, "  {label}: {} -> {}", direction.from, direction.to)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_evidence(out: &mut impl Write, evidence: &Evidence<'_>) -> io::Result<()> {
+    let d = evidence.direction;
+    writeln!(out, "    {} -> {} ({})", d.from, d.to, d.scope)?;
+    evidence.locations.write_text(out)
+}
+
+fn write_notices(out: &mut impl Write, side: &str, notes: &[Notice<'_>]) -> io::Result<()> {
+    for notice in notes {
+        write!(out, "  {side} {}", notice.reason)?;
+        if let Some(gap) = notice.gap {
+            write!(out, " ({})", enum_name(gap))?;
+        }
+        if let Some(layer) = notice.layer {
+            write!(out, " {}", enum_name(layer))?;
+        }
+        if let Some(code) = notice.code {
+            write!(out, " {code}")?;
+        }
+        if let Some(path) = notice.path {
+            write!(out, " {path}")?;
+        }
+        if let Some(line) = notice.line {
+            write!(out, ":{line}")?;
+        }
+        if !notice.groups.is_empty() {
+            write!(out, " [{}]", notice.groups.join(", "))?;
+        }
+        if let Some(count) = notice.occurrences {
+            write!(out, " · {count} occurrences")?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+fn write_comparison(out: &mut impl Write, comparison: &Comparison<'_>) -> io::Result<()> {
+    let current = comparison.current;
+    if let Some(old) = comparison.previous {
+        writeln!(
+            out,
+            "  observed cyclic nodes {} -> {}, internal edges {} -> {}",
+            old.nodes_in_cycles,
+            current.nodes_in_cycles,
+            old.edges_in_cycles,
+            current.edges_in_cycles
+        )?;
+    } else {
+        writeln!(
+            out,
+            "  observed cyclic nodes {}, internal edges {}",
+            current.nodes_in_cycles, current.edges_in_cycles
+        )?;
+    }
+    if let Some(reason) = comparison.reason {
+        writeln!(out, "  {reason}")?;
+    }
+    for (label, components) in [
+        ("added", &comparison.added_components),
+        ("removed", &comparison.removed_components),
+    ] {
+        for members in components {
+            writeln!(out, "  {label} observed component: {}", members.join(", "))?;
+        }
+    }
+    Ok(())
+}
