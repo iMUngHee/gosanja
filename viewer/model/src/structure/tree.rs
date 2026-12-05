@@ -162,7 +162,7 @@ impl Tree {
     }
 }
 
-fn common_directory<'a>(left: &'a str, right: &str) -> &'a str {
+pub(super) fn common_directory<'a>(left: &'a str, right: &str) -> &'a str {
     std::iter::once(left)
         .chain(left.rmatch_indices('/').map(|(end, _)| &left[..end]))
         .find(|&parent| {

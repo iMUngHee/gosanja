@@ -173,11 +173,7 @@ impl SnapshotModel {
     }
 
     fn gap_matches_slice(&self, gap: &GapRow, slice: &CoverageSlice<'_>) -> bool {
-        if let Some(path) = gap.file.as_deref().or_else(|| {
-            (gap.gap == GapKind::UnresolvedRoot)
-                .then(|| gap.anchor.as_ref().map(|anchor| anchor.file.as_str()))
-                .flatten()
-        }) {
+        if let Some(path) = gap_file(gap) {
             if slice.file.is_some_and(|file| file != path)
                 || slice
                     .directory
@@ -208,6 +204,13 @@ impl SnapshotModel {
     }
 }
 
+pub(crate) fn gap_file(gap: &GapRow) -> Option<&str> {
+    gap.file.as_deref().or_else(|| match gap.gap {
+        GapKind::UnresolvedRoot => gap.anchor.as_ref().map(|anchor| anchor.file.as_str()),
+        _ => None,
+    })
+}
+
 pub(crate) fn relative_to<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     if dir.is_empty() || dir == "." {
         Some(path)
@@ -216,7 +219,7 @@ pub(crate) fn relative_to<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     }
 }
 
-fn layer_state(layers: Layers, layer: Layer) -> LayerState {
+pub(crate) fn layer_state(layers: Layers, layer: Layer) -> LayerState {
     match layer {
         Layer::Base => layers.base,
         Layer::Syntax => layers.syntax,

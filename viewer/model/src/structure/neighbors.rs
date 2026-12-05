@@ -58,6 +58,12 @@ struct Neighbor<'a> {
 }
 
 impl<'a> DefinitionNeighbors<'a> {
+    pub(super) fn observations(&self) -> impl Iterator<Item = NeighborEvidence<'a>> + '_ {
+        self.neighbors
+            .values()
+            .flat_map(|neighbor| neighbor.evidence.iter().copied())
+    }
+
     /// Pages neighbors by decreasing site count and then definition key.
     ///
     /// # Errors

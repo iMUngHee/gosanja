@@ -1,0 +1,95 @@
+# Summary and scope queries
+
+The native viewer model builds a Summary from a loaded snapshot with
+`SnapshotModel::summary`. Open a whole snapshot, lexical directory or named
+policy module with `Summary::view`. A cycle returned by a view opens its own
+scope with the parent query's members and reference filter. Keep the
+Summary while requesting successive pages. The item totals do not depend on
+the page size.
+
+Reference figures use recorded `ref` sites from one indexed file to an
+actual primary definition in a different indexed file. A file participates
+in the cycle denominator when it appears at either end of an eligible
+reference inside the selected scope. A cycle has at least two member files.
+Fan-in counts distinct source files for each target file or declared module
+and can include sources outside the selection. File and definition totals
+are recorded item counts even when test paths are excluded from the reference
+figures.
+
+All paths are included by default. To exclude tests, supply the selected
+policy rule's path pattern and the complete set of indexed paths matched by
+the CLI when available. Both endpoints must be visible. A supplied rule
+can match zero files. With no policy test pattern, the model uses recorded
+file and test-target classifications. The query result identifies which
+evidence was used.
+
+The root gap total counts each recorded row, including rows from test files
+and rows with no known place. The place of an unresolved-root gap can come
+from its recorded anchor. Directory, module and cycle queries select gaps
+with a file in the chosen scope. Kind and place counts count rows, with
+any multiplicity still available on the original row.
+
+Selection panels group reference evidence by depending file or referenced
+definition. Scope selections report directions crossing their boundary.
+File and definition selections refer to separate identities. Definition
+neighbours include references involving owned members and retain
+unlocated observations and unplaced targets separately. Open a returned dependency group to
+page its source sites.
+
+Policy queries accept typed rule evidence from the CLI projection.
+Declarations, observations, external unresolved evidence and violations
+remain separate. The counts use the CLI's relation, site and placement
+choices. A count of zero with held evidence describes zero recorded
+occurrences within partial coverage. A matching complete report group can
+show its incident directions. For a folder or cycle without required
+file-level evidence, scoped policy counts are unavailable.
+
+Two native views can be compared directly from their snapshots. For each
+figure family the model returns the values on both sides and the reasons
+a change is unavailable. It supplies cycle files and observed directions
+that enter or leave when their scope and evidence are comparable. A later
+browser caller can wrap these queries in Session bindings and keep both
+loaded sessions in one worker and one WASM instance for comparison.
+An opened bundle can provide its policy and report with the snapshot, with
+source byte identity checked before the report becomes query evidence.
+
+## Native interface for a binding
+
+Types live under `gosanja_viewer_model::structure::summary` unless named
+otherwise. Returned rows borrow the loaded model or the report. Keep owned
+paths or keys in a binding handle, then use them to look up the evidence in
+the originating query.
+
+| Rust operation | Input and result |
+| --- | --- |
+| `SnapshotModel::summary` | `SummaryOptions<'_>` → `Result<Summary<'_>, SummaryError>` |
+| `Summary::view` | `Scope<'_>, ReferenceFilter` → `Result<SummaryView<'_, '_>, SummaryError>` |
+| `SummaryView::cycle_counts`, `cycles` | `CycleCounts`, or `PageRequest` → `Result<SummaryPage<Cycle<'_, '_>>, SummaryError>`. The cycle provides `files`, `directory` and `view`. |
+| `SummaryView::file_fan_in`, `module_fan_in` | `PageRequest` → `Result<SummaryPage<FanIn<'_>>, SummaryError>` |
+| `SummaryView::gap_kinds`, `gap_places`, `gap_rows` | Kind totals, paged places, or paged rows with an optional `GapKind` filter. |
+| `SummaryView::item_counts`, `dependencies` | A `DependencySelection` and, for dependencies, `Direction` and `DependencyGrouping` → `ItemCounts` or `Dependencies<'_>` on success. Open its `groups` and each group's `evidence` with `PageRequest`. |
+| `SummaryView::file_dependencies`, `file_dependency_sites` | Page the file pairs inside the view, then page a pair's `EdgeReferenceSite` rows by source and target path. |
+| `SummaryView::compare` | The other `SummaryView<'_, '_>` → `Comparison<'_>` with figure values and compatibility reasons. |
+| `SummaryView::policy`, `compare_policy` | Typed `PolicyRule<'_>` evidence → `PolicyView<'_>` or `PolicyComparison<'_>`. Policy pages are optional when the selected scope cannot be attributed from the report. |
+
+The query's origin comprises the loaded snapshot, selected scope and
+reference basis. Include that information in a binding handle for a cycle
+or dependency group and validate it on the next request. Do not put a
+snapshot-local numeric index on the wire as an identity across loads.
+
+## Release figures
+
+To check the Rust 0.5.0 and 0.6.0 workspaces, generate and validate both
+snapshots using the source commits and common toolchain recorded in
+[release self-index history](../../docs/self-index-history.md). The
+historical 0.6.0 CLI accepts the same index command with
+`--without-sources` omitted. Run the optional native test from the
+repository root with the two output directories:
+
+```sh
+GOSANJA_SUMMARY_BASELINE_OLD=/path/to/rust.old \
+GOSANJA_SUMMARY_BASELINE_NEW=/path/to/rust.new \
+cargo test --manifest-path viewer/Cargo.toml --locked -p gosanja-viewer-model \
+  --test structure_release historical_summary_matches_both_release_captures \
+  -- --ignored --nocapture
+```

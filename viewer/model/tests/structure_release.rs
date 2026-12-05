@@ -1,8 +1,12 @@
-//! Optional checks against the recorded Gosanja 0.4.0 release snapshot.
+//! Optional checks against recorded Gosanja release snapshots.
 
 use std::fs;
 use std::path::Path;
 
+use gosanja_viewer_model::structure::summary::{
+    DependencyGrouping, DependencySelection, PolicyModule, PolicyTestFiles, ReferenceFilter,
+    Scope as SummaryScope, Summary, SummaryOptions, SummaryView,
+};
 use gosanja_viewer_model::structure::{
     Endpoint, ModuleRule, NodeId, Scope, StructureModel, StructureOptions, StructureQuery,
     TestView, View,
@@ -131,5 +135,234 @@ fn validate_file_cycle_and_candidate_row_match_recorded_release_evidence() {
     println!(
         "rank -> CandidateRow: {direct} direct + {members} member = {} sites in {} relation rows",
         page.sites.shown, page.relations.shown
+    );
+}
+
+const TEST_PATTERN: &str = r"(^|/)tests/|/tests\.rs$|_test\.go$";
+const MODULES: [(&str, &str); 5] = [
+    ("gosanja", "crates/cli/"),
+    ("gosanja-core", "crates/core/"),
+    ("gosanja-schema", "crates/schema/"),
+    ("gosanja-structure-graph", "crates/structure-graph/"),
+    ("gosanja-adapter-rust", "adapters/rust/"),
+];
+
+struct PolicyFiles {
+    paths: Vec<String>,
+}
+
+impl PolicyFiles {
+    fn read(root: &Path) -> Self {
+        let paths = fs::read_to_string(root.join(Table::Files.file_name()))
+            .unwrap()
+            .lines()
+            .map(|row| {
+                serde_json::from_str::<gosanja_schema::snapshot::FileRow>(row)
+                    .unwrap()
+                    .path
+            })
+            .collect();
+        Self { paths }
+    }
+
+    fn marked_tests(&self) -> Vec<&str> {
+        self.paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| {
+                path.rsplit('/')
+                    .skip(1)
+                    .any(|component| component == "tests")
+                    || path.ends_with("/tests.rs")
+                    || path.ends_with("_test.go")
+            })
+            .collect()
+    }
+
+    fn modules(&self) -> Vec<Vec<&str>> {
+        MODULES
+            .iter()
+            .map(|(_, prefix)| {
+                self.paths
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|path| {
+                        path.starts_with(prefix)
+                            && !path.starts_with("adapters/rust/analyser/vendor/")
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+fn release_summary<'a>(snapshot: &'a SnapshotModel, path: &Path) -> Summary<'a> {
+    let files = PolicyFiles::read(path);
+    let policy_test_paths = files.marked_tests();
+    let members = files.modules();
+    let modules: Vec<_> = MODULES
+        .iter()
+        .zip(&members)
+        .map(|(&(name, selector), files)| PolicyModule {
+            name,
+            declaration: selector,
+            files,
+        })
+        .collect();
+    snapshot
+        .summary(SummaryOptions {
+            modules: &modules,
+            test_files: Some(PolicyTestFiles {
+                rule: "workspace-package-layering",
+                pattern: TEST_PATTERN,
+                files: &policy_test_paths,
+            }),
+        })
+        .unwrap()
+}
+
+fn check_summary_counts(
+    snapshot: &Summary<'_>,
+    excluded: [usize; 6],
+    included: [usize; 6],
+    gaps: usize,
+) {
+    for (filter, expected) in [
+        (ReferenceFilter::ExcludeTests, excluded),
+        (ReferenceFilter::All, included),
+    ] {
+        let view = snapshot.view(SummaryScope::Snapshot, filter).unwrap();
+        let cycles = view.cycle_counts();
+        let fan_in = view
+            .file_fan_in(PageRequest {
+                offset: 0,
+                limit: 200,
+            })
+            .unwrap();
+        let sources = fan_in
+            .items
+            .iter()
+            .find(|row| row.item == "crates/schema/src/snapshot.rs")
+            .unwrap();
+        let counts = view.counts();
+        let observed = [
+            counts.files,
+            cycles.participating_files,
+            cycles.files_in_cycles,
+            cycles.groups,
+            cycles.largest,
+            sources.depending_files,
+        ];
+        assert_eq!(observed, expected);
+        assert_eq!(
+            view.gap_rows(None, PageRequest::default()).unwrap().total,
+            gaps
+        );
+        println!(
+            "{filter:?}: {observed:?}; gaps {gaps}; placed definitions {}",
+            counts.definitions
+        );
+    }
+}
+
+fn check_snapshot_panel(view: &SummaryView<'_, '_>, expected: [usize; 5]) {
+    let selected = DependencySelection::File("crates/schema/src/snapshot.rs");
+    let incoming = view
+        .dependencies(
+            selected,
+            Direction::Incoming,
+            DependencyGrouping::DependingFile,
+        )
+        .unwrap();
+    let outgoing = view
+        .dependencies(
+            selected,
+            Direction::Outgoing,
+            DependencyGrouping::ReferencedDefinition,
+        )
+        .unwrap();
+    let observed = [
+        view.item_counts(selected).unwrap().definitions,
+        incoming.references,
+        incoming.groups(PageRequest::default()).unwrap().total,
+        outgoing.references,
+        outgoing.groups(PageRequest::default()).unwrap().total,
+    ];
+    assert_eq!(observed, expected);
+    println!(
+        "snapshot.rs [definitions, incoming sites, source files, outgoing sites, target definitions]: {observed:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires GOSANJA_SUMMARY_BASELINE_OLD and GOSANJA_SUMMARY_BASELINE_NEW release snapshots"]
+fn historical_summary_matches_both_release_captures() {
+    let older_path =
+        std::env::var_os("GOSANJA_SUMMARY_BASELINE_OLD").expect("old release snapshot path");
+    let newer_path =
+        std::env::var_os("GOSANJA_SUMMARY_BASELINE_NEW").expect("new release snapshot path");
+    let old = Path::new(&older_path);
+    let new = Path::new(&newer_path);
+    let older = release_snapshot(old);
+    let newer = release_snapshot(new);
+
+    let began = std::time::Instant::now();
+    let previous = release_summary(&older, old);
+    let current = release_summary(&newer, new);
+    println!("built both Summary projections in {:?}", began.elapsed());
+
+    for (snapshot, excluded, included, gaps) in [
+        (
+            &previous,
+            [108, 70, 45, 8, 14, 33],
+            [108, 104, 61, 12, 15, 44],
+            4682,
+        ),
+        (
+            &current,
+            [194, 98, 71, 10, 18, 43],
+            [194, 189, 112, 17, 19, 60],
+            5444,
+        ),
+    ] {
+        check_summary_counts(snapshot, excluded, included, gaps);
+    }
+
+    let previous_view = previous
+        .view(SummaryScope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let current_view = current
+        .view(SummaryScope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    check_snapshot_panel(&previous_view, [260, 1978, 33, 36, 12]);
+    check_snapshot_panel(&current_view, [260, 2009, 43, 36, 12]);
+    let began = std::time::Instant::now();
+    let comparison = previous_view.compare(&current_view);
+    let cycle_files = comparison.cycle_files.as_ref().unwrap();
+    assert_eq!(
+        (cycle_files.added.len(), cycle_files.removed.len()),
+        (28, 2)
+    );
+    let directory = comparison.directory_directions.changes.as_ref().unwrap();
+    assert_eq!(
+        (
+            comparison.directory_directions.observed.previous,
+            comparison.directory_directions.observed.current
+        ),
+        (33, 62)
+    );
+    assert_eq!((directory.added.len(), directory.removed.len()), (32, 3));
+    let modules = comparison.module_directions.changes.as_ref().unwrap();
+    assert_eq!(
+        (
+            comparison.module_directions.observed.previous,
+            comparison.module_directions.observed.current
+        ),
+        (6, 6)
+    );
+    assert_eq!((modules.added.len(), modules.removed.len()), (0, 0));
+    println!(
+        "comparison in {:?}: cycles +28/-2; directory pairs +32/-3; module pairs 6 to 6",
+        began.elapsed()
     );
 }

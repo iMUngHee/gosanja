@@ -5,6 +5,7 @@ mod pagination;
 mod projection;
 mod relation_kinds;
 mod suggestions;
+pub mod summary;
 mod tree;
 mod view;
 

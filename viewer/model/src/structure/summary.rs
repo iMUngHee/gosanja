@@ -1,0 +1,446 @@
+//! Observed reference and coverage figures for the Summary and selected scopes.
+
+mod comparison;
+mod dependencies;
+mod policy;
+mod references;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use gosanja_schema::snapshot::{GapKind, GapRow};
+
+use crate::coverage::{gap_file, relative_to};
+use crate::query::page_window;
+use crate::{PageRequest, QueryError, SnapshotModel};
+
+use super::{NodeId, SiteBasis, StructureError, StructureModel, StructureOptions};
+
+pub use comparison::{
+    Comparison, ComparisonIssue, DirectionChange, DirectionName, Figure, SetChange,
+};
+pub use dependencies::{
+    Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencySelection,
+    DependencySite,
+};
+pub use policy::{
+    DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
+    PermissionScope, PolicyComparison, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite,
+    PolicyStatus, PolicyView, PolicyViolation, ViolationDirection, ViolationKind,
+};
+pub use references::{Cycle, CycleCounts, FanIn, FileDependency};
+
+/// The effective file members of a declared policy module.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicyModule<'a> {
+    pub name: &'a str,
+    /// Canonical identity of the selectors and policy scope used for this membership.
+    pub declaration: &'a str,
+    pub files: &'a [&'a str],
+}
+
+/// Complete set of paths matched by a policy's test path pattern for one rule.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicyTestFiles<'a> {
+    pub rule: &'a str,
+    pub pattern: &'a str,
+    pub files: &'a [&'a str],
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SummaryOptions<'a> {
+    pub modules: &'a [PolicyModule<'a>],
+    pub test_files: Option<PolicyTestFiles<'a>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope<'a> {
+    Snapshot,
+    Directory(&'a str),
+    PolicyModule(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReferenceFilter {
+    #[default]
+    All,
+    ExcludeTests,
+}
+
+/// Evidence used to exclude endpoints of reference observations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceBasis<'a> {
+    All,
+    SnapshotTestFiles,
+    PolicyTestPaths { rule: &'a str, pattern: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryError {
+    InvalidPolicyFiles,
+    UnknownScope,
+    Query(QueryError),
+    Projection(StructureError),
+}
+
+impl fmt::Display for SummaryError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPolicyFiles => {
+                out.write_str("policy membership contains invalid or duplicate entries")
+            }
+            Self::UnknownScope => out.write_str("summary scope is not recorded in this snapshot"),
+            Self::Query(error) => error.fmt(out),
+            Self::Projection(error) => error.fmt(out),
+        }
+    }
+}
+
+impl std::error::Error for SummaryError {}
+
+/// A page of rows in canonical query order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryPage<T> {
+    pub items: Vec<T>,
+    pub total: usize,
+    pub next_offset: Option<usize>,
+}
+
+impl<T> SummaryPage<T> {
+    fn new(items: Vec<T>, request: PageRequest) -> Result<Self, SummaryError> {
+        let total = items.len();
+        let (range, next_offset) = page_window(total, request).map_err(SummaryError::Query)?;
+        let items = items
+            .into_iter()
+            .skip(range.start)
+            .take(range.len())
+            .collect();
+        Ok(Self {
+            items,
+            total,
+            next_offset,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ItemCounts {
+    pub files: usize,
+    pub definitions: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapPlace<'a> {
+    pub file: Option<&'a str>,
+    pub kind: GapKind,
+    pub rows: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapKindCount {
+    pub kind: GapKind,
+    pub rows: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapObservation<'a> {
+    pub file: Option<&'a str>,
+    pub row: &'a GapRow,
+}
+
+#[derive(Debug)]
+struct ModuleFiles {
+    declaration: String,
+    files: BTreeSet<NodeId>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Selection {
+    Snapshot,
+    Directory(String),
+    PolicyModule(String),
+    Cycle,
+}
+
+#[derive(Debug)]
+struct TestFiles {
+    rule: String,
+    pattern: String,
+    files: BTreeSet<NodeId>,
+}
+
+/// Reusable projection of a loaded snapshot on the Summary reference basis.
+#[derive(Debug)]
+pub struct Summary<'a> {
+    graph: StructureModel<'a>,
+    pairs: Vec<references::ReferencePair>,
+    modules: BTreeMap<String, ModuleFiles>,
+    policy_tests: Option<TestFiles>,
+    snapshot_tests: BTreeSet<NodeId>,
+}
+
+/// A query scope and selected test reference basis, tied to its originating model.
+#[derive(Debug)]
+pub struct SummaryView<'a, 'snapshot> {
+    summary: &'a Summary<'snapshot>,
+    members: BTreeSet<NodeId>,
+    selection: Selection,
+    filter: ReferenceFilter,
+}
+
+impl SnapshotModel {
+    /// Builds the complete-site reference projection used by summary queries.
+    ///
+    /// # Errors
+    /// Returns an error for invalid policy module or test-file membership.
+    pub fn summary(&self, options: SummaryOptions<'_>) -> Result<Summary<'_>, SummaryError> {
+        let graph = self
+            .structure(&StructureOptions {
+                sites: SiteBasis::All,
+                ..StructureOptions::default()
+            })
+            .map_err(SummaryError::Projection)?;
+        let files = |paths: &[&str]| -> Result<BTreeSet<NodeId>, SummaryError> {
+            let mut members = BTreeSet::new();
+            for path in paths {
+                let index = self
+                    .file_index(path)
+                    .ok_or(SummaryError::InvalidPolicyFiles)?;
+                if !members.insert(graph.data.tree.files[index]) {
+                    return Err(SummaryError::InvalidPolicyFiles);
+                }
+            }
+            Ok(members)
+        };
+        let mut modules = BTreeMap::new();
+        for module in options.modules {
+            if module.name.is_empty()
+                || modules
+                    .insert(
+                        module.name.to_owned(),
+                        ModuleFiles {
+                            declaration: module.declaration.to_owned(),
+                            files: files(module.files)?,
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(SummaryError::InvalidPolicyFiles);
+            }
+        }
+        let policy_tests = if let Some(test) = options.test_files {
+            if test.rule.is_empty() {
+                return Err(SummaryError::InvalidPolicyFiles);
+            }
+            Some(TestFiles {
+                rule: test.rule.to_owned(),
+                pattern: test.pattern.to_owned(),
+                files: files(test.files)?,
+            })
+        } else {
+            None
+        };
+        let snapshot_tests = graph
+            .data
+            .tree
+            .files
+            .iter()
+            .copied()
+            .filter(|node| graph.data.tree.nodes[node.0].files.production == 0)
+            .collect();
+        let pairs = references::reference_pairs(&graph);
+        Ok(Summary {
+            graph,
+            pairs,
+            modules,
+            policy_tests,
+            snapshot_tests,
+        })
+    }
+}
+
+impl<'snapshot> Summary<'snapshot> {
+    /// Selects a whole snapshot, a directory or an explicitly placed policy module.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown directory or policy module.
+    pub fn view(
+        &self,
+        scope: Scope<'_>,
+        filter: ReferenceFilter,
+    ) -> Result<SummaryView<'_, 'snapshot>, SummaryError> {
+        let files = &self.graph.data.tree.files;
+        let (members, selection) = match scope {
+            Scope::Snapshot => (files.iter().copied().collect(), Selection::Snapshot),
+            Scope::Directory(".") => (
+                files.iter().copied().collect(),
+                Selection::Directory(".".into()),
+            ),
+            Scope::Directory(directory) => {
+                if !crate::load::valid_path(directory) {
+                    return Err(SummaryError::UnknownScope);
+                }
+                let members: BTreeSet<_> = self
+                    .graph
+                    .snapshot
+                    .tables
+                    .files
+                    .iter()
+                    .zip(files)
+                    .filter(|(file, _)| relative_to(&file.path, directory).is_some())
+                    .map(|(_, &node)| node)
+                    .collect();
+                if members.is_empty() {
+                    return Err(SummaryError::UnknownScope);
+                }
+                (members, Selection::Directory(directory.to_owned()))
+            }
+            Scope::PolicyModule(module) => (
+                self.modules
+                    .get(module)
+                    .ok_or(SummaryError::UnknownScope)?
+                    .files
+                    .clone(),
+                Selection::PolicyModule(module.to_owned()),
+            ),
+        };
+        Ok(SummaryView {
+            summary: self,
+            members,
+            selection,
+            filter,
+        })
+    }
+
+    fn path(&self, node: NodeId) -> &str {
+        self.graph
+            .data
+            .tree
+            .info(node)
+            .expect("summary nodes are indexed files")
+            .path
+    }
+
+    fn node(&self, path: &str) -> Option<NodeId> {
+        self.graph
+            .snapshot
+            .file_index(path)
+            .map(|index| self.graph.data.tree.files[index])
+    }
+}
+
+impl<'a> SummaryView<'a, '_> {
+    /// Identifies the file evidence actually used by reference queries.
+    #[must_use]
+    pub fn basis(&self) -> ReferenceBasis<'_> {
+        match (self.filter, &self.summary.policy_tests) {
+            (ReferenceFilter::All, _) => ReferenceBasis::All,
+            (ReferenceFilter::ExcludeTests, Some(test)) => ReferenceBasis::PolicyTestPaths {
+                rule: &test.rule,
+                pattern: &test.pattern,
+            },
+            (ReferenceFilter::ExcludeTests, None) => ReferenceBasis::SnapshotTestFiles,
+        }
+    }
+
+    /// Counts all recorded files and placed primary definitions in this scope.
+    #[must_use]
+    pub fn counts(&self) -> ItemCounts {
+        let snapshot = self.summary.graph.snapshot;
+        let definitions = self
+            .members
+            .iter()
+            .map(|&node| {
+                snapshot
+                    .definitions_in_file(self.summary.path(node))
+                    .count()
+            })
+            .sum();
+        ItemCounts {
+            files: self.members.len(),
+            definitions,
+        }
+    }
+
+    /// Counts recorded gap rows by kind in the current scope.
+    #[must_use]
+    pub fn gap_kinds(&self) -> Vec<GapKindCount> {
+        let mut counts = BTreeMap::new();
+        for gap in self.gaps() {
+            *counts.entry(gap.row.gap).or_insert(0) += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(kind, rows)| GapKindCount { kind, rows })
+            .collect()
+    }
+
+    /// Counts gap rows by their recorded kind and place, folding unlocated rows into one bucket per kind.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn gap_places(
+        &self,
+        request: PageRequest,
+    ) -> Result<SummaryPage<GapPlace<'a>>, SummaryError> {
+        let mut counts = BTreeMap::new();
+        for gap in self.gaps() {
+            *counts.entry((gap.file, gap.row.gap)).or_insert(0) += 1;
+        }
+        let items = counts
+            .into_iter()
+            .map(|((file, kind), rows)| GapPlace { file, kind, rows })
+            .collect();
+        SummaryPage::new(items, request)
+    }
+
+    /// Lists individual gap observations with optional kind filtering.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn gap_rows(
+        &self,
+        kind: Option<GapKind>,
+        request: PageRequest,
+    ) -> Result<SummaryPage<GapObservation<'a>>, SummaryError> {
+        let mut items: Vec<_> = self
+            .gaps()
+            .filter(|gap| kind.is_none_or(|kind| gap.row.gap == kind))
+            .collect();
+        items.sort_by_key(|gap| (gap.file, gap.row.gap, gap.row.range));
+        SummaryPage::new(items, request)
+    }
+
+    fn gaps(&self) -> impl Iterator<Item = GapObservation<'a>> + '_ {
+        self.summary
+            .graph
+            .snapshot
+            .tables
+            .gaps
+            .iter()
+            .filter_map(|row| {
+                let file = gap_file(row);
+                (self.selection == Selection::Snapshot
+                    || file.is_some_and(|path| self.contains(path)))
+                .then_some(GapObservation { file, row })
+            })
+    }
+
+    fn contains(&self, path: &str) -> bool {
+        self.summary
+            .node(path)
+            .is_some_and(|node| self.members.contains(&node))
+    }
+
+    fn includes(&self, node: NodeId) -> bool {
+        if self.filter == ReferenceFilter::All {
+            return true;
+        }
+        let tests = self
+            .summary
+            .policy_tests
+            .as_ref()
+            .map_or(&self.summary.snapshot_tests, |test| &test.files);
+        !tests.contains(&node)
+    }
+}

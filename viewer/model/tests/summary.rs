@@ -1,0 +1,550 @@
+use std::fmt::Write;
+
+use gosanja_schema::snapshot::{GapKind, Layer, LayerState};
+use gosanja_viewer_model::structure::summary::{
+    ComparisonIssue, CycleCounts, DependencyGrouping, DependencyItem, DependencySelection,
+    ItemCounts, PolicyModule, PolicyTestFiles, ReferenceBasis, ReferenceFilter, Scope, Summary,
+    SummaryOptions,
+};
+use gosanja_viewer_model::structure::summary::{
+    DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
+    PermissionScope, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite, PolicyStatus,
+    PolicyViolation, ViolationDirection, ViolationKind,
+};
+use gosanja_viewer_model::{Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table};
+use serde_json::{Value, json};
+
+const A: &str = "app/a.rs";
+const B: &str = "app/b.rs";
+const C: &str = "lib/c.rs";
+const TEST: &str = "lib/tests/check.rs";
+const TEST_RS: &str = "other/tests.rs";
+const TEST_GO: &str = "other/case_test.go";
+const UNUSED: &str = "lib/unused.rs";
+const PATTERN: &str = r"(^|/)tests/|/tests\.rs$|_test\.go$";
+const TEST_PATHS: [&str; 3] = [TEST, TEST_RS, TEST_GO];
+
+fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
+    let files: Vec<_> = [A, B, C, TEST, TEST_RS, TEST_GO, UNUSED]
+        .into_iter()
+        .map(|path| {
+            let mut row = json!({"path":path,"lines":20,"bytes":100,"sha256":"0".repeat(64)});
+            if path == TEST {
+                row["test"] = json!("file");
+            }
+            row
+        })
+        .collect();
+    let mut entities: Vec<_> = [
+        ("a", A, 0),
+        ("b", B, 0),
+        ("c", C, 0),
+        ("c2", C, 1),
+        ("t", TEST, 0),
+        ("r", TEST_RS, 0),
+        ("g", TEST_GO, 0),
+    ]
+    .into_iter()
+    .map(|(key, file, line)| {
+        json!({"key":key,"symbol":key,"name":key,"role":"callable",
+            "def":{"file":file,"name":[line,0,line,1]},"src":"scip:fixture"})
+    })
+    .collect();
+    entities.push(
+        json!({"key":"ghost","symbol":"ghost","name":"ghost","role":"callable",
+        "decls":[{"file":UNUSED,"name":[0,0,0,1]},{"file":UNUSED,"name":[1,0,1,1]}],"src":"scip:fixture"}),
+    );
+    let relation = |from: &str, to: &str, path: &str, lines: &[u32]| {
+        let sites: Vec<Value> = lines
+            .iter()
+            .map(|&line| json!([path, line, 0, line, 1]))
+            .collect();
+        json!({"from":from,"to":to,"rel":"ref","src":"core:reference-in-body","sites":sites})
+    };
+    let mut relations = vec![
+        relation("a", "a", A, &[1]),
+        relation("a", "b", A, &[2, 3]),
+        relation("b", "a", B, &[2]),
+        relation("b", "c", B, &[3]),
+        relation("a", "c", A, &[4, 5]),
+        relation("a", "c2", A, &[6]),
+        relation("a", "ghost", A, &[7]),
+        relation("c", "t", C, &[2]),
+        relation("t", "c", TEST, &[2]),
+        relation("r", "c", TEST_RS, &[2]),
+        relation("g", "c", TEST_GO, &[2]),
+    ];
+    if join_cycle {
+        relations.push(relation("c", "a", C, &[3]));
+    }
+    let gaps = vec![
+        json!({"gap":"unattributed-references","file":A,"count":12,"src":"core:fixture"}),
+        json!({"gap":"position-out-of-range","file":C,"src":"core:fixture"}),
+        json!({"gap":"document-outside-root","src":"core:fixture"}),
+    ];
+    let manifest = json!({
+        "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":tool},
+        "project":{"name":"summary-test"},"scopes":[{"path":".","indexers":[],
+            "layers":{"base":"present","syntax":syntax,"build":"present","calls":"not-requested"},"builds":[]}],
+        "counts":{"files":files.len(),"entities":entities.len(),"relations":relations.len(),
+            "externals":0,"targets":0,"syntax":0,"gaps":gaps.len(),"dropped_local_references":0}
+    });
+    let mut builder =
+        SnapshotBuilder::begin(&serde_json::to_vec(&manifest).unwrap(), Limits::default()).unwrap();
+    for (table, rows) in [
+        (Table::Files, files),
+        (Table::Entities, entities),
+        (Table::Externals, vec![]),
+        (Table::Targets, vec![]),
+        (Table::Relations, relations),
+        (Table::Syntax, vec![]),
+        (Table::Gaps, gaps),
+    ] {
+        let mut body = String::new();
+        for row in rows {
+            writeln!(body, "{row}").unwrap();
+        }
+        builder.read_table(table, body.as_bytes()).unwrap();
+    }
+    builder.finish().unwrap()
+}
+
+fn summary<'a>(snapshot: &'a SnapshotModel, test_paths: Option<&[&str]>) -> Summary<'a> {
+    let modules = [
+        PolicyModule {
+            name: "app",
+            declaration: "app/",
+            files: &[A, B],
+        },
+        PolicyModule {
+            name: "service",
+            declaration: "lib/c.rs + other/tests.rs",
+            files: &[C, TEST_RS],
+        },
+    ];
+    snapshot
+        .summary(SummaryOptions {
+            modules: &modules,
+            test_files: test_paths.map(|files| PolicyTestFiles {
+                rule: "layers",
+                pattern: PATTERN,
+                files,
+            }),
+        })
+        .unwrap()
+}
+
+#[test]
+fn references_filter_both_ends_and_keep_scoped_components_and_distinct_dependents() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(
+        view.basis(),
+        ReferenceBasis::PolicyTestPaths {
+            rule: "layers",
+            pattern: PATTERN
+        }
+    );
+    assert_eq!(
+        view.cycle_counts(),
+        CycleCounts {
+            participating_files: 3,
+            files_in_cycles: 3,
+            groups: 1,
+            largest: 3
+        }
+    );
+    let groups = view.cycles(PageRequest::default()).unwrap();
+    assert_eq!(groups.items[0].files(), [A, B, C]);
+    assert_eq!(groups.items[0].directory(), ".");
+    let cycle = groups.items[0].view();
+    assert_eq!(
+        cycle
+            .file_dependencies(PageRequest::default())
+            .unwrap()
+            .total,
+        5
+    );
+    let sites = cycle
+        .file_dependency_sites(
+            A,
+            C,
+            PageRequest {
+                offset: 1,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        (sites.total, sites.items.len(), sites.next_offset),
+        (3, 2, None)
+    );
+    assert_eq!(sites.items[1].to, "c2");
+    assert!(
+        cycle
+            .file_dependency_sites(A, UNUSED, PageRequest::default())
+            .is_err()
+    );
+    let app = summary
+        .view(Scope::Directory("app"), ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(app.cycle_counts().files_in_cycles, 2);
+    let service = summary
+        .view(
+            Scope::PolicyModule("service"),
+            ReferenceFilter::ExcludeTests,
+        )
+        .unwrap();
+    assert_eq!(
+        service.counts(),
+        ItemCounts {
+            files: 2,
+            definitions: 3
+        }
+    );
+    assert_eq!(
+        service.file_fan_in(PageRequest::default()).unwrap().items[0].depending_files,
+        2
+    );
+    let module_fan_in = view.module_fan_in(PageRequest::default()).unwrap();
+    assert_eq!(module_fan_in.items[0].item, "service");
+    assert_eq!(module_fan_in.items[0].depending_files, 2);
+    assert!(
+        view.file_fan_in(PageRequest {
+            offset: 0,
+            limit: 0
+        })
+        .is_err()
+    );
+    assert!(
+        summary
+            .view(Scope::Directory("ap"), ReferenceFilter::All)
+            .is_err()
+    );
+}
+
+#[test]
+fn policy_can_match_no_paths_without_falling_back_to_snapshot_test_files() {
+    let snapshot = fixture(true, "fixture", "present");
+    let empty_policy = summary(&snapshot, Some(&[]));
+    let view = empty_policy
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert!(matches!(
+        view.basis(),
+        ReferenceBasis::PolicyTestPaths { .. }
+    ));
+    assert_eq!(view.cycle_counts().files_in_cycles, 4);
+    let inherited = summary(&snapshot, None);
+    let view = inherited
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(view.basis(), ReferenceBasis::SnapshotTestFiles);
+    assert_eq!(view.cycle_counts().files_in_cycles, 3);
+    assert_eq!(view.cycle_counts().participating_files, 5);
+}
+
+#[test]
+fn gap_rows_are_scoped_by_recorded_place_and_preserve_a_row_multiplicity() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let places = view.gap_places(PageRequest::default()).unwrap();
+    assert_eq!(places.total, 3);
+    assert_eq!(
+        view.gap_kinds()
+            .iter()
+            .map(|group| group.rows)
+            .sum::<usize>(),
+        3
+    );
+    assert_eq!(places.items[0].file, None);
+    let app = summary
+        .view(Scope::Directory("app"), ReferenceFilter::All)
+        .unwrap();
+    let rows = app
+        .gap_rows(
+            Some(GapKind::UnattributedReferences),
+            PageRequest::default(),
+        )
+        .unwrap();
+    assert_eq!(rows.total, 1);
+    assert_eq!(rows.items[0].row.count, Some(12));
+    let module = summary
+        .view(Scope::PolicyModule("service"), ReferenceFilter::All)
+        .unwrap();
+    assert_eq!(
+        module.gap_places(PageRequest::default()).unwrap().items[0].file,
+        Some(C)
+    );
+    let cycles = view.cycles(PageRequest::default()).unwrap();
+    assert_eq!(
+        cycles.items[0]
+            .view()
+            .gap_rows(None, PageRequest::default())
+            .unwrap()
+            .total,
+        2
+    );
+}
+
+#[test]
+fn selection_counts_and_dependency_groups_keep_the_site_and_target_identity() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(
+        view.item_counts(DependencySelection::File(C)).unwrap(),
+        ItemCounts {
+            files: 1,
+            definitions: 2
+        }
+    );
+    let incoming = view
+        .dependencies(
+            DependencySelection::File(C),
+            Direction::Incoming,
+            DependencyGrouping::DependingFile,
+        )
+        .unwrap();
+    assert_eq!(incoming.references, 4);
+    let sources = incoming.groups(PageRequest::default()).unwrap();
+    assert_eq!(
+        sources.items[0].item,
+        DependencyItem::DependingFile(Some(A))
+    );
+    assert_eq!(sources.items[0].references, 3);
+    assert_eq!(
+        sources.items[1].item,
+        DependencyItem::DependingFile(Some(B))
+    );
+    let targets = view
+        .dependencies(
+            DependencySelection::File(A),
+            Direction::Outgoing,
+            DependencyGrouping::ReferencedDefinition,
+        )
+        .unwrap();
+    let groups = targets.groups(PageRequest::default()).unwrap();
+    let c2 = groups
+        .items
+        .iter()
+        .find(|row| row.item == DependencyItem::ReferencedDefinition("c2"))
+        .unwrap();
+    let evidence = c2.evidence(PageRequest::default()).unwrap();
+    assert_eq!(evidence.items[0].from, "a");
+    assert_eq!(evidence.items[0].site.unwrap().file(), A);
+    let definition = view
+        .dependencies(
+            DependencySelection::Definition("a"),
+            Direction::Outgoing,
+            DependencyGrouping::ReferencedDefinition,
+        )
+        .unwrap();
+    let rows = definition.groups(PageRequest::default()).unwrap();
+    assert!(
+        rows.items
+            .iter()
+            .any(|row| row.item == DependencyItem::ReferencedDefinition("a"))
+    );
+    assert!(
+        rows.items
+            .iter()
+            .any(|row| row.item == DependencyItem::UnplacedTarget("ghost"))
+    );
+}
+
+#[test]
+fn comparison_applies_compatibility_to_the_figures_that_use_the_changed_layer() {
+    let one = fixture(false, "fixture", "present");
+    let two = fixture(true, "fixture", "not-requested");
+    let older = summary(&one, Some(&TEST_PATHS));
+    let newer = summary(&two, Some(&TEST_PATHS));
+    let prior = older
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let now = newer
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let comparison = prior.compare(&now);
+    assert_eq!(comparison.cycle_files.as_ref().unwrap().added, [C]);
+    assert_eq!(comparison.cycle_files.as_ref().unwrap().removed.len(), 0);
+    assert!(comparison.cycles.comparable());
+    assert_eq!(comparison.gaps.previous, 3);
+    assert_eq!(comparison.gaps.current, 3);
+    assert!(matches!(
+        &comparison.gaps.issues[..],
+        [ComparisonIssue::Layer {
+            layer: Layer::Syntax,
+            previous: LayerState::Present,
+            current: LayerState::NotRequested,
+            ..
+        }]
+    ));
+    let all = newer.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    assert!(
+        prior
+            .compare(&all)
+            .cycles
+            .issues
+            .contains(&ComparisonIssue::ReferenceBasis)
+    );
+    let other = fixture(true, "other tool", "present");
+    let other_summary = summary(&other, Some(&TEST_PATHS));
+    let newer_tool = other_summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(
+        prior.compare(&newer_tool).files.issues,
+        [ComparisonIssue::Tool]
+    );
+    assert_eq!(prior.compare(&prior).cycle_files.unwrap().added.len(), 0);
+}
+
+const POLICY_SITES: [PolicySite<'static>; 1] = [PolicySite { file: A, line: 5 }];
+const POLICY_RULE: PolicyRule<'static> = PolicyRule {
+    policy_id: "same-policy",
+    name: "layers",
+    kind: PolicyRuleKind::AllowedDependencies,
+    status: PolicyStatus::Violation,
+    held: true,
+    groups: &[GroupMembership {
+        name: "service",
+        files: &[C, TEST_RS],
+        complete: true,
+    }],
+    declarations: &[
+        DeclaredDirection {
+            from: "app",
+            to: "service",
+            permission: PermissionScope::Test,
+            references: 3,
+            unresolved_references: 0,
+            evidence_held: false,
+        },
+        DeclaredDirection {
+            from: "service",
+            to: "app",
+            permission: PermissionScope::All,
+            references: 0,
+            unresolved_references: 2,
+            evidence_held: true,
+        },
+    ],
+    observations: &[
+        ObservedDirection {
+            from: "app",
+            to: "service",
+            scope: EvidenceScope::Production,
+            kind: ObservationKind::Placed,
+            references: 2,
+            declared: false,
+            evidence_held: false,
+        },
+        ObservedDirection {
+            from: "app",
+            to: "service",
+            scope: EvidenceScope::Test,
+            kind: ObservationKind::Placed,
+            references: 3,
+            declared: true,
+            evidence_held: false,
+        },
+        ObservedDirection {
+            from: "service",
+            to: "app",
+            scope: EvidenceScope::Production,
+            kind: ObservationKind::UnresolvedExternal,
+            references: 2,
+            declared: true,
+            evidence_held: true,
+        },
+    ],
+    violations: &[PolicyViolation {
+        kind: ViolationKind::ForbiddenDependency,
+        direction: ViolationDirection {
+            from: "app",
+            to: "service",
+            scope: EvidenceScope::Production,
+            sites: &POLICY_SITES,
+            remaining_sites: 1,
+        },
+        cycle: &[],
+        remaining_cycle_edges: 0,
+    }],
+};
+
+#[test]
+fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let module = summary
+        .view(Scope::PolicyModule("service"), ReferenceFilter::All)
+        .unwrap();
+    let directory = summary
+        .view(Scope::Directory("lib"), ReferenceFilter::All)
+        .unwrap();
+    let rule = POLICY_RULE;
+    let page = PageRequest::default();
+    let whole = root.policy(rule);
+    assert_eq!(whole.scope, PolicyScope::WholeRule);
+    assert_eq!(whole.status, PolicyStatus::Violation);
+    assert!(whole.held);
+    let declarations = whole.declarations(page).unwrap().unwrap();
+    assert_eq!(declarations.items[0].permission, PermissionScope::Test);
+    assert_eq!(declarations.items[1].references, 0);
+    assert!(declarations.items[1].evidence_held);
+    assert_eq!(declarations.items[1].unresolved_references, 2);
+    let uncovered = whole.observations(true, page).unwrap().unwrap();
+    assert_eq!(uncovered.items.len(), 1);
+    assert_eq!(uncovered.items[0].scope, EvidenceScope::Production);
+    assert_eq!(uncovered.items[0].references, 2);
+    assert_eq!(
+        whole.observations(false, page).unwrap().unwrap().items[2].kind,
+        ObservationKind::UnresolvedExternal
+    );
+    let violations = whole.violations(page).unwrap().unwrap();
+    assert_eq!(violations.items[0].direction.sites, &POLICY_SITES);
+    assert_eq!(violations.items[0].direction.remaining_sites, 1);
+    assert_eq!(
+        module.policy(rule).scope,
+        PolicyScope::IncidentGroup("service")
+    );
+    assert!(
+        directory
+            .policy(rule)
+            .observations(false, page)
+            .unwrap()
+            .is_none()
+    );
+    let previous = PolicyRule {
+        violations: &[],
+        status: PolicyStatus::NoObservedViolations,
+        held: false,
+        ..rule
+    };
+    let current = PolicyRule {
+        held: false,
+        ..rule
+    };
+    let comparison = root.compare_policy(&root, previous, current);
+    assert_eq!(
+        comparison.reported_violations.unwrap().added[0]
+            .direction
+            .sites,
+        &POLICY_SITES
+    );
+    assert!(
+        root.compare_policy(&root, previous, rule)
+            .issues
+            .contains(&ComparisonIssue::PolicyCoverage)
+    );
+}

@@ -1,0 +1,323 @@
+use std::collections::BTreeSet;
+
+use gosanja_schema::snapshot::Layer;
+
+use crate::PageRequest;
+
+use super::{ComparisonIssue, Selection, SetChange, SummaryError, SummaryPage, SummaryView};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionScope {
+    All,
+    Test,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EvidenceScope {
+    Production,
+    Test,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationKind {
+    Placed,
+    UnresolvedExternal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyRuleKind {
+    AllowedDependencies,
+    NoCycleRegression,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyStatus {
+    NoObservedViolations,
+    Indeterminate,
+    Violation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyScope<'a> {
+    WholeRule,
+    IncidentGroup(&'a str),
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeclaredDirection<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub permission: PermissionScope,
+    pub references: u64,
+    pub unresolved_references: u64,
+    pub evidence_held: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservedDirection<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub scope: EvidenceScope,
+    pub kind: ObservationKind,
+    pub references: u64,
+    pub declared: bool,
+    pub evidence_held: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicySite<'a> {
+    pub file: &'a str,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViolationDirection<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub scope: EvidenceScope,
+    pub sites: &'a [PolicySite<'a>],
+    pub remaining_sites: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ViolationKind {
+    ForbiddenDependency,
+    CycleRegression,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyViolation<'a> {
+    pub kind: ViolationKind,
+    pub direction: ViolationDirection<'a>,
+    pub cycle: &'a [ViolationDirection<'a>],
+    pub remaining_cycle_edges: usize,
+}
+
+/// Recorded group membership supplied by the policy evaluator.
+#[derive(Debug, Clone, Copy)]
+pub struct GroupMembership<'a> {
+    pub name: &'a str,
+    pub files: &'a [&'a str],
+    pub complete: bool,
+}
+
+/// Directions and verdict from a single rule in the structure policy report.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicyRule<'a> {
+    pub policy_id: &'a str,
+    pub name: &'a str,
+    pub kind: PolicyRuleKind,
+    pub status: PolicyStatus,
+    pub held: bool,
+    pub groups: &'a [GroupMembership<'a>],
+    pub declarations: &'a [DeclaredDirection<'a>],
+    pub observations: &'a [ObservedDirection<'a>],
+    pub violations: &'a [PolicyViolation<'a>],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PolicyView<'a> {
+    pub scope: PolicyScope<'a>,
+    pub name: &'a str,
+    pub kind: PolicyRuleKind,
+    pub status: PolicyStatus,
+    pub held: bool,
+    rule: PolicyRule<'a>,
+}
+
+#[derive(Debug)]
+pub struct PolicyComparison<'a> {
+    pub previous: PolicyView<'a>,
+    pub current: PolicyView<'a>,
+    pub issues: Vec<ComparisonIssue<'a>>,
+    pub reported_violations: Option<SetChange<PolicyViolation<'a>>>,
+}
+
+impl SummaryView<'_, '_> {
+    /// Compares two reports using their existing judgments on compatible captures.
+    #[must_use]
+    pub fn compare_policy<'a>(
+        &'a self,
+        current: &'a SummaryView<'_, '_>,
+        previous_rule: PolicyRule<'a>,
+        current_rule: PolicyRule<'a>,
+    ) -> PolicyComparison<'a> {
+        let previous = self.policy(previous_rule);
+        let current_view = current.policy(current_rule);
+        let mut issues = self.capture_issues(
+            current,
+            &[Layer::Base, Layer::Syntax, Layer::Calls, Layer::Build],
+            true,
+        );
+        if previous_rule.policy_id != current_rule.policy_id
+            || previous_rule.name != current_rule.name
+            || previous_rule.kind != current_rule.kind
+        {
+            issues.push(ComparisonIssue::PolicyRule);
+        }
+        if previous.scope != current_view.scope
+            || previous.scope == PolicyScope::Unavailable
+            || previous.held
+            || current_view.held
+        {
+            issues.push(ComparisonIssue::PolicyCoverage);
+        }
+
+        let reported_violations = issues.is_empty().then(|| {
+            let previous = previous.reported_violations();
+            let current = current_view.reported_violations();
+            let before: BTreeSet<_> = previous.iter().map(violation_identity).collect();
+            let after: BTreeSet<_> = current.iter().map(violation_identity).collect();
+            SetChange {
+                added: current
+                    .iter()
+                    .filter(|row| !before.contains(&violation_identity(row)))
+                    .copied()
+                    .collect(),
+                removed: previous
+                    .iter()
+                    .filter(|row| !after.contains(&violation_identity(row)))
+                    .copied()
+                    .collect(),
+            }
+        });
+        PolicyComparison {
+            previous,
+            current: current_view,
+            issues,
+            reported_violations,
+        }
+    }
+
+    /// Filters existing report rows by a matching report group, without evaluating the policy.
+    #[must_use]
+    pub fn policy<'a>(&self, rule: PolicyRule<'a>) -> PolicyView<'a> {
+        let scope = match &self.selection {
+            Selection::Snapshot => PolicyScope::WholeRule,
+            Selection::PolicyModule(name) => rule
+                .groups
+                .iter()
+                .find(|group| {
+                    group.name == name
+                        && group.complete
+                        && group.files.len() == self.members.len()
+                        && group.files.windows(2).all(|pair| pair[0] < pair[1])
+                        && group.files.iter().all(|file| self.contains(file))
+                })
+                .map_or(PolicyScope::Unavailable, |group| {
+                    PolicyScope::IncidentGroup(group.name)
+                }),
+            Selection::Directory(_) | Selection::Cycle => PolicyScope::Unavailable,
+        };
+        PolicyView {
+            scope,
+            name: rule.name,
+            kind: rule.kind,
+            status: rule.status,
+            held: rule.held,
+            rule,
+        }
+    }
+}
+
+impl<'a> PolicyView<'a> {
+    /// Lists declared permissions and the reported counts for their evidence scope.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn declarations(
+        &self,
+        request: PageRequest,
+    ) -> Result<Option<SummaryPage<DeclaredDirection<'a>>>, SummaryError> {
+        self.page(
+            self.rule.declarations,
+            |row| self.includes(row.from, row.to),
+            request,
+        )
+    }
+
+    /// Lists observed directions. Restrict to uncovered observations with `undeclared_only`.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn observations(
+        &self,
+        undeclared_only: bool,
+        request: PageRequest,
+    ) -> Result<Option<SummaryPage<ObservedDirection<'a>>>, SummaryError> {
+        self.page(
+            self.rule.observations,
+            |row| self.includes(row.from, row.to) && (!undeclared_only || !row.declared),
+            request,
+        )
+    }
+
+    /// Lists the report's violations and their existing site witnesses.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn violations(
+        &self,
+        request: PageRequest,
+    ) -> Result<Option<SummaryPage<PolicyViolation<'a>>>, SummaryError> {
+        self.page(
+            self.rule.violations,
+            |row| self.includes_violation(row),
+            request,
+        )
+    }
+
+    fn reported_violations(&self) -> Vec<PolicyViolation<'a>> {
+        self.rule
+            .violations
+            .iter()
+            .copied()
+            .filter(|row| self.includes_violation(row))
+            .collect()
+    }
+
+    fn includes_violation(&self, row: &PolicyViolation<'_>) -> bool {
+        self.includes(row.direction.from, row.direction.to)
+            || row
+                .cycle
+                .iter()
+                .any(|edge| self.includes(edge.from, edge.to))
+    }
+
+    fn includes(&self, from: &str, to: &str) -> bool {
+        match self.scope {
+            PolicyScope::WholeRule => true,
+            PolicyScope::IncidentGroup(group) => from == group || to == group,
+            PolicyScope::Unavailable => false,
+        }
+    }
+
+    fn page<T: Copy>(
+        &self,
+        rows: &[T],
+        includes: impl Fn(&T) -> bool,
+        request: PageRequest,
+    ) -> Result<Option<SummaryPage<T>>, SummaryError> {
+        if self.scope == PolicyScope::Unavailable {
+            return Ok(None);
+        }
+        SummaryPage::new(
+            rows.iter().filter(|row| includes(row)).copied().collect(),
+            request,
+        )
+        .map(Some)
+    }
+}
+
+fn violation_identity<'a>(
+    row: &PolicyViolation<'a>,
+) -> (ViolationKind, &'a str, &'a str, EvidenceScope) {
+    (
+        row.kind,
+        row.direction.from,
+        row.direction.to,
+        row.direction.scope,
+    )
+}
