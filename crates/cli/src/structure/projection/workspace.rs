@@ -5,19 +5,21 @@ use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::snapshot::GapKind;
 use serde::Serialize;
 
-use super::policy::{Policy, Rule, TargetPlacement};
-use super::projection::{EntityIndex, Graph, Pair, package_key, selected_sites};
-use super::report::{Direction, Location};
+use super::edges::selected_sites;
+use super::entities::{EntityIndex, package_key};
+use super::{Graph, Pair};
+use crate::structure::evidence::{Direction, Location};
+use crate::structure::policy::{Policy, Rule, TargetPlacement};
 
 #[derive(Debug)]
-pub(super) struct Observations<'a> {
+pub(in crate::structure) struct Observations<'a> {
     external: BTreeMap<(Pair, bool), (usize, Location<'a>)>,
     undeclared: Vec<UndeclaredPackage<'a>>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) struct Report<'a> {
+pub(in crate::structure) struct Report<'a> {
     internal: Vec<DirectionCount<'a>>,
     unresolved_external: Vec<DirectionCount<'a>>,
     undeclared_packages: Vec<UndeclaredPackage<'a>>,
@@ -54,7 +56,7 @@ struct Hold<'a> {
 }
 
 impl<'a> Observations<'a> {
-    pub fn collect(
+    pub(super) fn collect(
         graph: &mut Graph<'a>,
         snapshot: &'a ReadSnapshot,
         policy: &Policy,
@@ -161,7 +163,7 @@ impl<'a> Observations<'a> {
         }
     }
 
-    pub fn report(
+    pub(in crate::structure) fn report(
         self,
         graph: &Graph<'a>,
         rule: &Rule,

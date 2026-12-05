@@ -1,0 +1,237 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use gosanja_core::validate::ReadSnapshot;
+use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Scope};
+
+use super::{Graph, group_ids};
+use crate::structure::evidence::Notice;
+use crate::structure::policy::{GroupBy, Policy, Rule};
+
+pub(super) fn scope_overlaps(selector: &str, scope: &str) -> bool {
+    let dir = selector.strip_suffix('/');
+    let selector = dir.unwrap_or(selector);
+    let above = |prefix: &str, path: &str| {
+        prefix == "."
+            || prefix == path
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|tail| tail.starts_with('/'))
+    };
+    above(scope, selector) || dir.is_some_and(|dir| above(dir, scope)) || selector == "."
+}
+
+pub(super) fn scope_for<'a>(scopes: &[&'a Scope], path: &str) -> Option<&'a Scope> {
+    scopes
+        .iter()
+        .copied()
+        .filter(|scope| {
+            scope.path == "."
+                || scope.path == path
+                || path
+                    .strip_prefix(&scope.path)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        })
+        .max_by_key(|scope| scope.path.len())
+}
+
+fn scope_groups(graph: &Graph<'_>, scope: &str) -> Vec<usize> {
+    graph
+        .files
+        .iter()
+        .filter(|(file, _)| scope_for(&graph.scopes, file).is_some_and(|owner| owner.path == scope))
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(super) fn document_missing(gap: &GapRow) -> bool {
+    matches!(
+        gap.gap,
+        GapKind::SourceUnavailable
+            | GapKind::UndecodableDocument
+            | GapKind::DocumentOutsideRoot
+            | GapKind::UnknownFile
+    ) || gap.gap == GapKind::SkippedFile && gap.layer == Some(Layer::Base)
+}
+
+pub(super) fn add_coverage<'a>(
+    graph: &mut Graph<'a>,
+    snapshot: &'a ReadSnapshot,
+    policy: &Policy,
+    rule: &Rule,
+    current: bool,
+) {
+    let mut assigned = BTreeSet::new();
+    for (line, file) in &snapshot.files {
+        let file = file.path.as_str();
+        let Some(ids) = graph.files.get(file) else {
+            continue;
+        };
+        assigned.extend(ids.iter().copied());
+        if ids.len() != 1 && !(rule.exclude_tests && rule.test_site(file)) {
+            let reason = if ids.is_empty() {
+                "unassigned-file"
+            } else {
+                "overlapping-groups"
+            };
+            let ids = ids.clone();
+            graph.impact.incident.extend(&ids);
+            let record = (!ids.is_empty()).then_some(("files.jsonl", *line));
+            graph.notice(reason, Some(file), &ids, record);
+        }
+    }
+    if rule.group_by != GroupBy::File {
+        for id in 0..graph.nodes.len() {
+            if !assigned.contains(&id) {
+                if current {
+                    graph.impact.incident.insert(id);
+                }
+                graph.notice(
+                    "empty-group",
+                    None,
+                    &[id],
+                    current.then_some(("manifest.json", 1)),
+                );
+            }
+        }
+    }
+    if graph.files.is_empty() || graph.scopes.is_empty() {
+        graph.impact.scope_unavailable = true;
+        graph.notice(
+            "no-observed-files-in-scope",
+            None,
+            &[],
+            Some(("manifest.json", 1)),
+        );
+    }
+    let syntax_required = rule.test_attribute_pattern.is_some();
+    for scope in graph.scopes.clone() {
+        if scope.layers.base == LayerState::Present
+            && (!syntax_required || scope.layers.syntax == LayerState::Present)
+        {
+            continue;
+        }
+        let groups = scope_groups(graph, &scope.path);
+        graph.uncertain_file(&groups, false);
+        if syntax_required && scope.layers.syntax != LayerState::Present {
+            graph.test_classification.incident.extend(&groups);
+            graph.test_classification.scope_unavailable |= groups.is_empty();
+        }
+        graph.notice(
+            "required-layer-unavailable",
+            Some(&scope.path),
+            &groups,
+            Some(("manifest.json", 1)),
+        );
+    }
+    if snapshot.skipped > 0 {
+        graph.impact.scope_unavailable = true;
+        graph.notice(
+            "snapshot-rows-skipped",
+            None,
+            &[],
+            Some(("manifest.json", 1)),
+        );
+    }
+    add_gap_coverage(graph, snapshot, policy, rule);
+}
+
+fn add_gap_coverage<'a>(
+    graph: &mut Graph<'a>,
+    snapshot: &'a ReadSnapshot,
+    policy: &Policy,
+    rule: &Rule,
+) {
+    let syntax_required = rule.test_attribute_pattern.is_some();
+    let mut advisories = BTreeMap::new();
+    for (row, gap) in &snapshot.gaps {
+        let file = gap
+            .file
+            .as_deref()
+            .or_else(|| gap.anchor.as_ref().map(|anchor| anchor.file.as_str()));
+        if file.is_some_and(|file| !policy.scope.contains(file))
+            || gap
+                .scope
+                .as_ref()
+                .is_some_and(|path| !graph.scopes.iter().any(|scope| &scope.path == path))
+        {
+            continue;
+        }
+        *graph
+            .gap_rows
+            .entry((file, gap.scope.as_deref(), gap.gap))
+            .or_default() += 1;
+        let gap_in_tests = rule.exclude_tests && file.is_some_and(|file| rule.test_site(file));
+        let syntax_loss = syntax_required
+            && gap.layer == Some(Layer::Syntax)
+            && matches!(gap.gap, GapKind::SkippedFile | GapKind::PositionOutOfRange);
+        let position_loss =
+            gap.gap == GapKind::PositionOutOfRange && matches!(gap.layer, None | Some(Layer::Base));
+        let skipped = gap.gap == GapKind::UnknownValue
+            && (matches!(gap.layer, None | Some(Layer::Base | Layer::Unknown))
+                || syntax_required && gap.layer == Some(Layer::Syntax));
+        let groups = if let Some(file) = file {
+            group_ids(&graph.nodes, policy, rule.group_by, file)
+        } else {
+            gap.scope
+                .as_deref()
+                .map_or_else(Vec::new, |scope| scope_groups(graph, scope))
+        };
+        let prevents_judgment = !gap_in_tests
+            && (file.is_none() || !groups.is_empty())
+            && (document_missing(gap) || syntax_loss || position_loss || skipped);
+        if prevents_judgment {
+            graph.uncertain_file(&groups, position_loss);
+            if syntax_loss || skipped && syntax_required {
+                graph.test_classification.incident.extend(&groups);
+                graph.test_classification.scope_unavailable |= groups.is_empty();
+            }
+        }
+        let note = Notice {
+            reason: if prevents_judgment {
+                "missing-observation"
+            } else {
+                "observation-note"
+            },
+            path: file.or(gap.scope.as_deref()),
+            line: gap
+                .range
+                .map(|range| u64::from(range.start().0) + 1)
+                .or_else(|| {
+                    gap.anchor
+                        .as_ref()
+                        .filter(|anchor| file == Some(anchor.file.as_str()))
+                        .map(|anchor| u64::from(anchor.line) + 1)
+                }),
+            gap: Some(gap.gap),
+            layer: gap.layer,
+            code: gap.code.as_deref(),
+            groups: groups.iter().map(|&id| graph.nodes[id]).collect(),
+            occurrences: None,
+            held: prevents_judgment,
+            record: prevents_judgment.then_some(("gaps.jsonl", *row)),
+        };
+        if prevents_judgment {
+            graph.notices.push(note);
+        } else if matches!(
+            gap.gap,
+            GapKind::UnresolvedModule
+                | GapKind::LayerDiagnostic
+                | GapKind::UnattributedReferences
+                | GapKind::OverlappingBodies
+                | GapKind::Unanchored
+                | GapKind::PositionOutOfRange
+                | GapKind::SourceUnavailable
+                | GapKind::SkippedFile
+        ) {
+            let count = advisories
+                .entry((gap.gap, gap.layer, gap.code.as_deref(), groups))
+                .or_insert(note)
+                .occurrences
+                .get_or_insert(0);
+            *count = count.saturating_add(gap.count.unwrap_or(1));
+        }
+    }
+    graph.notices.extend(advisories.into_values());
+}

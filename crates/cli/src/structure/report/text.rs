@@ -2,10 +2,8 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-use super::{
-    Comparison, ConfigReport, Direction, Evidence, Held, Input, Notice, Report, SiteEvidence,
-    Status,
-};
+use super::{Comparison, ConfigReport, Evidence, Held, Input, Report, SiteEvidence, Status};
+use crate::structure::evidence::{Direction, Notice};
 
 impl Status {
     fn label(self) -> &'static str {
@@ -17,7 +15,7 @@ impl Status {
     }
 }
 
-impl<'a> ConfigReport<'a> {
+impl ConfigReport<'_> {
     pub fn write_text(&self, mut out: impl Write) -> io::Result<()> {
         writeln!(
             out,
@@ -51,7 +49,7 @@ impl<'a> ConfigReport<'a> {
     }
 }
 
-impl<'a> SiteEvidence<'a> {
+impl SiteEvidence<'_> {
     fn write_text(&self, out: &mut impl Write) -> io::Result<()> {
         for site in &self.sites {
             writeln!(out, "      {}:{}", site.file, site.line)?;

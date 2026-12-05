@@ -1,13 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::position::Site;
-use gosanja_schema::snapshot::{GapKind, LayerState, Manifest, Scope, Tool};
-use gosanja_structure_graph::{Edge, LayoutEdge, order};
+use gosanja_schema::snapshot::{GapKind, Manifest, Scope, Tool};
+use gosanja_structure_graph::Edge;
 use serde::Serialize;
 
-use super::policy::{AllowScope, GroupBy, Metric, Module, PathScope, Policy, Rule, Sites};
-use super::projection::{Graph, Notice, Pair};
+use super::evidence::{Direction, Location, Notice};
+use super::policy::{GroupBy, Module, PathScope, Policy, Sites};
+use super::projection::{Graph, Pair};
 
+pub(super) mod comparison;
+pub(super) mod directions;
 pub(super) mod text;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -90,7 +93,7 @@ pub(super) struct RuleReport<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<super::workspace::Report<'a>>,
+    pub workspace: Option<super::projection::workspace::Report<'a>>,
     #[serde(flatten)]
     pub guidance: Option<RuleGuidance<'a>>,
 }
@@ -146,7 +149,7 @@ impl<'a> ConfigReport<'a> {
                         names.extend(modules.iter().map(|module| module.name.as_str()));
                     }
                 }
-                let mut allowed = allowed(rule);
+                let mut allowed = directions::allowed(rule);
                 allowed.retain(|direction| direction.includes(&names));
                 ConfigRule {
                     name: &rule.name,
@@ -204,19 +207,6 @@ pub(super) struct Held<'a> {
     test_permitted: Vec<Direction<'a>>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub(super) struct Direction<'a> {
-    pub from: &'a str,
-    pub to: &'a str,
-    pub scope: &'static str,
-}
-
-impl Direction<'_> {
-    pub fn includes(&self, names: &BTreeSet<&str>) -> bool {
-        names.contains(self.from) || names.contains(self.to)
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub(super) struct Violation<'a> {
     pub kind: &'static str,
@@ -262,41 +252,11 @@ impl<'a> SiteEvidence<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(super) struct Location<'a> {
-    pub file: &'a str,
-    pub line: u64,
-}
-
-impl<'a> From<&'a Site> for Location<'a> {
-    fn from(site: &'a Site) -> Self {
-        Self::source(site.file(), site.range().start().0)
-    }
-}
-
-impl<'a> Location<'a> {
-    pub fn source(file: &'a str, zero_based_line: u32) -> Self {
-        Self {
-            file,
-            line: u64::from(zero_based_line) + 1,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 struct Totals {
     nodes_in_cycles: usize,
     edges_in_cycles: usize,
-}
-
-impl Totals {
-    fn metric(self, metric: Metric) -> usize {
-        match metric {
-            Metric::NodesInCycles => self.nodes_in_cycles,
-            Metric::EdgesInCycles => self.edges_in_cycles,
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -310,25 +270,6 @@ pub(super) struct Comparison<'a> {
     observed: Option<Status>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
-}
-
-pub(super) fn allowed(rule: &Rule) -> Vec<Direction<'_>> {
-    let mut result: Vec<_> = rule
-        .allowed
-        .iter()
-        .flatten()
-        .map(|allow| Direction {
-            from: &allow.from,
-            to: &allow.to,
-            scope: if allow.scope == Some(AllowScope::Test) {
-                "test"
-            } else {
-                "all"
-            },
-        })
-        .collect();
-    result.sort_unstable_by_key(|edge| (edge.from, edge.to, edge.scope));
-    result
 }
 
 fn evidence<'a>(
@@ -350,373 +291,6 @@ fn evidence<'a>(
         },
         locations: SiteEvidence::new(sites),
     }
-}
-
-pub(super) fn incoming<'a>(
-    graph: &Graph<'a>,
-    rule: &Rule,
-    chosen: &BTreeSet<&str>,
-) -> RuleGuidance<'a> {
-    const LIMIT: usize = 20;
-    let mut incoming = Vec::new();
-    let mut remaining_incoming = 0;
-    for (&(from, to), edge) in &graph.edges {
-        if chosen.contains(graph.nodes[to]) && !chosen.contains(graph.nodes[from]) {
-            if incoming.len() < LIMIT {
-                incoming.push(IncomingDirection {
-                    from: graph.nodes[from],
-                    to: graph.nodes[to],
-                    locations: SiteEvidence::new(edge.sites.iter().map(|site| site.site)),
-                });
-            } else {
-                remaining_incoming += 1;
-            }
-        }
-    }
-    RuleGuidance {
-        group_by: rule.group_by,
-        reference_site: rule.reference_site,
-        incoming,
-        remaining_incoming,
-    }
-}
-
-pub(super) fn directions<'a>(
-    graph: &Graph<'a>,
-    rule: &Rule,
-    chosen: Option<&BTreeSet<&str>>,
-    allowed: &[Direction<'a>],
-) -> (Status, Held<'a>, Vec<Violation<'a>>) {
-    let held = held_directions(graph, rule, chosen, allowed);
-    let mut violations = Vec::new();
-    for (&pair @ (from, to), edge) in &graph.edges {
-        if chosen.is_some_and(|names| {
-            !names.contains(graph.nodes[from]) && !names.contains(graph.nodes[to])
-        }) {
-            continue;
-        }
-        for (scope, count, test) in [
-            ("production", edge.counts.production, false),
-            ("test", edge.counts.recorded - edge.counts.production, true),
-        ] {
-            if count > 0 && !rule.permits(graph.nodes[from], graph.nodes[to], test) {
-                violations.push(Violation {
-                    kind: "forbidden-dependency",
-                    evidence: evidence(graph, edge, pair, scope),
-                    cycle: Vec::new(),
-                    remaining_cycle_edges: 0,
-                });
-            }
-        }
-    }
-    let status = if !violations.is_empty() {
-        Status::Violation
-    } else if held.count != 0
-        || graph.impact.scope_unavailable && (graph.nodes.len() < 2 || graph.files.is_empty())
-    {
-        Status::Indeterminate
-    } else {
-        Status::NoObservedViolations
-    };
-    (status, held, violations)
-}
-
-fn held_directions<'a>(
-    graph: &Graph<'a>,
-    rule: &Rule,
-    chosen: Option<&BTreeSet<&str>>,
-    allowed: &[Direction<'a>],
-) -> Held<'a> {
-    let impact = &graph.impact;
-    let broad_count = |without: Option<&BTreeSet<&str>>| {
-        let (mut nodes, mut from, mut to) = (0_u64, 0, 0);
-        for (id, name) in graph.nodes.iter().enumerate() {
-            if without.is_some_and(|names| names.contains(name)) {
-                continue;
-            }
-            nodes += 1;
-            let incident = impact.scope_unavailable || impact.incident.contains(&id);
-            from += u64::from(incident || impact.outgoing.contains(&id));
-            to += u64::from(incident);
-        }
-        // Every incident column already has its self-pair excluded in an affected row.
-        from * nodes.saturating_sub(1) + (nodes - from) * to
-    };
-    let mut count = broad_count(None);
-    if chosen.is_some() {
-        count -= broad_count(chosen);
-    }
-    let mut except = Vec::new();
-    let mut test_permitted = Vec::new();
-    for &direction in allowed {
-        let (Ok(from), Ok(to)) = (
-            graph.nodes.binary_search(&direction.from),
-            graph.nodes.binary_search(&direction.to),
-        ) else {
-            continue;
-        };
-        if from == to
-            || chosen.is_some_and(|names| !direction.includes(names))
-            || !impact.broad((from, to))
-        {
-            continue;
-        }
-        if direction.scope == "all" {
-            except.push(direction);
-            count -= 1;
-        } else if !rule.exclude_tests && !rule.permits(direction.from, direction.to, false) {
-            test_permitted.push(direction);
-        }
-    }
-    let mut pairs = Vec::new();
-    for &(from, to) in &impact.pairs {
-        let (from_name, to_name) = (graph.nodes[from], graph.nodes[to]);
-        if !impact.broad((from, to))
-            && chosen.is_none_or(|names| names.contains(from_name) || names.contains(to_name))
-            && !rule.permits(from_name, to_name, false)
-        {
-            pairs.push(Direction {
-                from: from_name,
-                to: to_name,
-                scope: if rule.exclude_tests || rule.permits(from_name, to_name, true) {
-                    "production"
-                } else {
-                    "all"
-                },
-            });
-        }
-    }
-    let names = |ids: &BTreeSet<usize>| ids.iter().map(|&id| graph.nodes[id]).collect();
-    Held {
-        count: count + pairs.len() as u64,
-        scope: impact.scope_unavailable,
-        only_production: rule.exclude_tests,
-        incident: names(&impact.incident),
-        outgoing: names(&impact.outgoing),
-        pairs,
-        touching: graph
-            .nodes
-            .iter()
-            .copied()
-            .filter(|name| chosen.is_some_and(|names| names.contains(name)))
-            .collect(),
-        except,
-        test_permitted,
-    }
-}
-
-#[derive(Debug)]
-struct Cycles<'a> {
-    totals: Totals,
-    components: BTreeSet<Vec<&'a str>>,
-}
-
-fn cycles<'a>(nodes: &[&'a str], pairs: impl IntoIterator<Item = Pair>) -> Cycles<'a> {
-    let edges: Vec<_> = pairs
-        .into_iter()
-        .map(|(from, to)| LayoutEdge {
-            from,
-            to,
-            layer_constraint: true,
-            weight: None,
-        })
-        .collect();
-    let positions = order(nodes, &edges, false);
-    let mut by_component: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (&name, position) in nodes.iter().zip(&positions) {
-        by_component
-            .entry(position.component)
-            .or_default()
-            .push(name);
-    }
-    let nodes_in_cycles = by_component
-        .values()
-        .filter(|members| members.len() > 1)
-        .map(Vec::len)
-        .sum();
-    let edges_in_cycles = edges
-        .iter()
-        .filter(|edge| positions[edge.from].component == positions[edge.to].component)
-        .count();
-    Cycles {
-        totals: Totals {
-            nodes_in_cycles,
-            edges_in_cycles,
-        },
-        components: by_component
-            .into_values()
-            .filter(|members| members.len() > 1)
-            .collect(),
-    }
-}
-
-fn upper(graph: &Graph<'_>, observed: Totals) -> Totals {
-    if graph.impact.scope_unavailable {
-        return Totals {
-            nodes_in_cycles: usize::MAX,
-            edges_in_cycles: usize::MAX,
-        };
-    }
-    if !graph.impact.incident.is_empty() || !graph.impact.outgoing.is_empty() {
-        let nodes = graph.nodes.len();
-        return Totals {
-            nodes_in_cycles: nodes,
-            edges_in_cycles: nodes.saturating_mul(nodes.saturating_sub(1)),
-        };
-    }
-    if graph.impact.pairs.is_empty() {
-        return observed;
-    }
-    let pairs: BTreeSet<_> = graph
-        .edges
-        .keys()
-        .chain(&graph.impact.pairs)
-        .copied()
-        .collect();
-    cycles(&graph.nodes, pairs).totals
-}
-
-fn comparable(current: &Graph<'_>, previous: &Graph<'_>, rule: &Rule, tool_matches: bool) -> bool {
-    tool_matches
-        && !current.scopes.is_empty()
-        && current.scopes.len() == previous.scopes.len()
-        && current.scopes.iter().zip(&previous.scopes).all(|(a, b)| {
-            a.path == b.path
-                && a.adapter == b.adapter
-                && a.indexers == b.indexers
-                && a.layers.base == LayerState::Present
-                && b.layers.base == LayerState::Present
-                && (rule.test_attribute_pattern.is_none()
-                    || a.layers.syntax == LayerState::Present
-                        && b.layers.syntax == LayerState::Present)
-        })
-}
-
-pub(super) fn compare<'a>(
-    graph: &Graph<'a>,
-    previous: Option<&Graph<'a>>,
-    rule: &Rule,
-    tool_matches: bool,
-) -> (Status, Comparison<'a>, Vec<Violation<'a>>) {
-    let new = cycles(&graph.nodes, graph.edges.keys().copied());
-    let mut comparison = Comparison {
-        current: new.totals,
-        previous: None,
-        added_components: Vec::new(),
-        removed_components: Vec::new(),
-        observed: None,
-        reason: None,
-    };
-    let Some(previous) = previous else {
-        comparison.reason = Some("previous snapshot required");
-        return (Status::Indeterminate, comparison, Vec::new());
-    };
-    let old = cycles(&previous.nodes, previous.edges.keys().copied());
-    comparison.previous = Some(old.totals);
-    comparison.added_components = new
-        .components
-        .difference(&old.components)
-        .cloned()
-        .collect();
-    comparison.removed_components = old
-        .components
-        .difference(&new.components)
-        .cloned()
-        .collect();
-    let metrics = rule
-        .non_increasing
-        .as_deref()
-        .expect("cycle rule has comparison metrics");
-    let greater = |a: Totals, b: Totals| {
-        metrics
-            .iter()
-            .map(|&metric| a.metric(metric))
-            .gt(metrics.iter().map(|&metric| b.metric(metric)))
-    };
-    comparison.observed = Some(if greater(new.totals, old.totals) {
-        Status::Violation
-    } else {
-        Status::NoObservedViolations
-    });
-    let status = if !comparable(graph, previous, rule, tool_matches) {
-        comparison.reason = Some("snapshot scopes, required layers or tooling cannot be compared");
-        Status::Indeterminate
-    } else if greater(new.totals, upper(previous, old.totals)) {
-        Status::Violation
-    } else if !greater(upper(graph, new.totals), old.totals) {
-        Status::NoObservedViolations
-    } else {
-        comparison.reason = Some("missing observations could change the cycle comparison");
-        Status::Indeterminate
-    };
-    let violations = if status == Status::Violation {
-        cycle_evidence(graph, previous, &new)
-    } else {
-        Vec::new()
-    };
-    (status, comparison, violations)
-}
-
-fn cycle_evidence<'a>(
-    graph: &Graph<'a>,
-    previous: &Graph<'_>,
-    cycles: &Cycles<'a>,
-) -> Vec<Violation<'a>> {
-    let mut violations = Vec::new();
-    let old: BTreeSet<_> = previous
-        .edges
-        .keys()
-        .map(|&(from, to)| (previous.nodes[from], previous.nodes[to]))
-        .collect();
-    for component in &cycles.components {
-        let member = |id: usize| component.binary_search(&graph.nodes[id]).is_ok();
-        let mut pairs = graph
-            .edges
-            .keys()
-            .copied()
-            .filter(|&(from, to)| member(from) && member(to));
-        let Some(first) =
-            pairs.find(|&(from, to)| !old.contains(&(graph.nodes[from], graph.nodes[to])))
-        else {
-            continue;
-        };
-        let mut path = vec![first];
-        let mut visited = BTreeMap::from([(first.1, first.1)]);
-        let mut pending = VecDeque::from([first.1]);
-        while let Some(from) = pending.pop_front() {
-            if from == first.0 {
-                let mut vertex = from;
-                let mut back = Vec::new();
-                while vertex != first.1 {
-                    let parent = visited[&vertex];
-                    back.push((parent, vertex));
-                    vertex = parent;
-                }
-                path.extend(back.into_iter().rev());
-                break;
-            }
-            for (&(_, to), _) in graph.edges.range((from, 0)..=(from, usize::MAX)) {
-                if member(to)
-                    && let std::collections::btree_map::Entry::Vacant(entry) = visited.entry(to)
-                {
-                    entry.insert(from);
-                    pending.push_back(to);
-                }
-            }
-        }
-        let cycle = path
-            .iter()
-            .take(12)
-            .map(|&pair| evidence(graph, &graph.edges[&pair], pair, "all"))
-            .collect();
-        violations.push(Violation {
-            kind: "cycle-regression",
-            evidence: evidence(graph, &graph.edges[&first], first, "all"),
-            cycle,
-            remaining_cycle_edges: path.len().saturating_sub(12),
-        });
-    }
-    violations
 }
 
 impl Violation<'_> {
