@@ -6,60 +6,84 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-- Print the usage guide shipped with the CLI using `gosanja llms`. The guide
-  includes tested examples and links to the versioned output specifications.
-- Filter Structure map references by recorded role and restore the filter in
-  bookmarks. Show each site's raw provenance and the selected direction's role
-  and provenance totals.
-- Add a Structure map direction setting. Keep the top-to-bottom default and
-  let readers share a left-to-right view in its bookmark.
-- Lay out Structure maps in dependency layers with shared corridors and separate
-  arrival ports. Hover or select a card to highlight its recorded directions, or
-  hover a shared line to highlight the directions that use it.
-- Show recorded incoming dependencies and identify each snapshot in
-  `structure explain`. Use `explain --config-only` to read declared file scope,
-  membership and permitted directions without a snapshot. Structure commands
-  can emit a separate JSON timing record with `--timings`.
-- The Rust adapter's embedded analyser, `rust-analyzer 0.0.358+gosanja.3`,
-  qualifies written constants and free functions in direct named function
-  bodies when it can prove a unique owner. This can change snapshot keys,
-  parents and reference targets. Reindex both revisions with the same
-  analyser, toolchain, layers and configuration before comparing them.
-- Publish [structure report schema 0.1](spec/structure.md) for the JSON reports
-  and exit codes of `structure check` and `structure explain` (initial minor
-  publication). The current JSON still uses `format-version: 1`. For reports
-  from experimental writers, verify the report shape as well as the integer.
-  The explanation from gosanja 0.5.0 lacks fields required by the normative schema.
-- Fit the rail on narrow screens and show explanations for unavailable
-  screens below its buttons. Keep Overview tiles and paths readable beside
-  an open drawer, and give recorded gaps more room to show their full titles.
-- Apply repository structure policies to the Rust viewer, browser, Go adapter and
-  TypeScript adapter on every self-check. Check production source coverage and path
-  dependencies between the two Cargo workspaces.
-- Commit evidence 1.0 and 1.1 can count lines added to a New definition by a
-  pure insertion even when Git alignments place its hunk boundaries differently.
-  The lines must agree across alignments, remain stable under same-size hunk
-  shifts, and appear in Git's range trace. This recovers one definition in the
-  measured 0.3.0 to 0.4.0 comparison.
-- Structure views break down reference sites into type, constant and other.
-  Calls and implementations count separate recorded rows and can overlap
-  with those references. The model and browser bindings also expose call
-  coverage with its layer evidence, external target pages, directions without
-  a visible reference edge, and rows with unknown placement. Reference counts,
-  evidence pages and bookmarked reference selections keep their existing meaning.
-- Use `--reference-site-counts` to produce commit evidence 1.2. It identifies
-  omitted reference sites so Compare can show separate omitted and unchanged
-  site counts for the selected direction and test filter.
-  Readers that support only 1.0 and 1.1 reject 1.2. Use `--reference-sites`
-  for those readers.
+## 0.6.0
 
-- Give the Structure map the workspace, with collapsible file and reference
-  drawers and an on-demand source reader. Size cards for their names, spread
-  crowded layers, and report edge counts whose labels need more room.
-- Compare two snapshots and their structural diff in the web viewer. Explore
-  changes by module, inspect rename candidates, and read verified source side
-  by side. Attach Git evidence for definition spans and exact reference sites.
-  Directions without site attribution can show counts from file history.
+If you are upgrading from 0.5.0, existing snapshot schema 0.9 and diff
+schema 0.8 bundles still open, and adapters still use contract 0.8.
+Gosanja and its Rust adapter are 0.6.0. This release includes the Go
+adapter 0.2.1 and TypeScript adapter 0.1.1. To compare Rust revisions
+that contain named functions or constants inside function bodies, reindex
+both revisions with the 0.6.0 adapter and the same toolchain, layers and
+configuration. Older keys can differ even when the source did not change.
+
+### Command line and structure reports
+
+- Print the shipped usage guide with `gosanja llms`. It includes tested
+  examples and links to the versioned specifications.
+- `structure explain` identifies the input snapshots and shows recorded
+  incoming dependencies. Use `explain --config-only FILE` for the policy
+  scope, owner and allowed directions before indexing a file. Structure
+  commands can write a separate JSON timing record on stderr with
+  `--timings`.
+- Gosanja 0.6.0 is the first normative writer of
+  [structure report schema 0.1](spec/structure.md) for JSON reports and
+  exit codes of `structure check` and `structure explain`. Reports still
+  encode `format-version: 1`. Validate the shape of archived experimental
+  reports before using them. The 0.5.0 explanation lacks required fields.
+  Regenerate it with 0.6.0 for consumers of the normative schema.
+
+### Snapshot viewer
+
+- Give the Structure map the workspace, with collapsible file and
+  reference drawers and an on-demand source reader. Size cards for their
+  names and spread crowded layers.
+- Lay out dependencies in layers with shared corridors and separate
+  arrival ports. Hover or select a card to highlight its recorded
+  directions, or hover a shared line to highlight the directions that
+  use it. The default is top-to-bottom. Bookmarks can also preserve a
+  left-to-right direction.
+- Filter reference sites by recorded role and include the selection in
+  bookmarks. Inspect raw provenance at each site and role and provenance
+  totals for the selected direction. Call and implementation counts are
+  separate recorded rows and can overlap references. The model also
+  exposes call coverage and its layer evidence, external target pages,
+  directions without a visible edge, and rows with unknown placement.
+- Compare two snapshots and their structural diff by module. Inspect
+  rename candidates and read verified source side by side. Attach Git
+  evidence for definition spans and exact reference sites. Directions
+  without site attribution can show counts from file history.
+- Keep the navigation rail, Overview tiles and folder paths readable on
+  narrow screens. Show why unavailable screens are disabled and give
+  recorded gaps room to show their full titles.
+
+### Rust snapshot keys
+
+The embedded `rust-analyzer 0.0.358+gosanja.3` qualifies written constants
+and free functions in direct named function bodies when their enclosing
+owner is unique. This can change keys, parents and reference targets in
+a fresh index. Apply the re-indexing guidance above when comparing such
+snapshots.
+
+### Git commit evidence
+
+- Evidence 1.0 and 1.1 now count lines added to a New definition by a pure
+  insertion when the lines agree across Git alignments, remain stable
+  under same-size hunk shifts and appear in Git's range trace. This
+  recovered one definition in the 0.3.0 to 0.4.0 comparison.
+- Use `--reference-site-counts` to produce evidence 1.2. Compare can show
+  omitted and unchanged reference-site counts for the selected direction
+  and test filter. Readers that accept only 1.0 and 1.1 reject 1.2. Use
+  `--reference-sites` for those readers.
+
+### Adapter maintenance and repository checks
+
+- Go 0.2.1 separates preflight, source admission and destination handling.
+  TypeScript 0.1.1 separates source admission and project configuration
+  responsibilities. Both retain their adapter contract and pinned indexers.
+- The repository checks declared Cargo dependencies and observed module
+  directions for the CLI, Rust adapter, Go and TypeScript adapters,
+  viewer Rust and viewer web. The guidance and ownership checks are in
+  [the contributor conventions](docs/CONVENTIONS.md).
 
 ## 0.5.0
 

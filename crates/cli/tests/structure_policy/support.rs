@@ -125,7 +125,7 @@ pub(super) fn snapshot(
         (a["from"].as_str(), a["to"].as_str()).cmp(&(b["from"].as_str(), b["to"].as_str()))
     });
     let manifest = json!({
-        "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":"0.5.0"},
+        "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":"0.6.0"},
         "project":{"name":"fixture"},"scopes":[{"path":".","indexers":[{"name":"fixture","version":"1.0.0"}],
         "layers":{"base":"present","syntax":"absent","calls":"absent","build":"absent"},"builds":[]}],
         "counts":{"files":files.len(),"entities":entities.len(),"externals":0,"relations":relations.len(),
