@@ -4,10 +4,10 @@ import {
   readAddress,
   writeLanguage,
   writeMapDirection,
-} from "../src/address.ts";
-import { BrowserWorker } from "../src/browser-worker.ts";
-import { autoOpenSnapshot, sourceFolderFiles } from "../src/input.ts";
-import { positionLabel, SourceText } from "../src/source-text.ts";
+} from "../src/app/address.ts";
+import { BrowserWorker } from "../src/data/browser-worker.ts";
+import { autoOpenSnapshot, sourceFolderFiles } from "../src/data/input.ts";
+import { positionLabel, SourceText } from "../src/data/source-text.ts";
 
 test("opens same-origin bookmarks automatically and leaves other origins to the form", () => {
   const origin = "https://viewer.example";

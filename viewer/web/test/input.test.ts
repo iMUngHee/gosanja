@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { baseUrl, bundleFiles, readSnapshot } from "../src/input.ts";
+import { baseUrl, bundleFiles, readSnapshot } from "../src/data/input.ts";
 
 const manifest = {
   path: "saved/manifest.json",

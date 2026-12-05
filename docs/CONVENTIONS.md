@@ -20,7 +20,7 @@ as an example and check it against these rules before copying it.
 The area rules build on the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/dependability.html),
 [Go review guidance](https://go.dev/wiki/CodeReviewComments),
 [TypeScript narrowing](https://www.typescriptlang.org/docs/handbook/2/narrowing.html),
-[Preact hooks](https://preactjs.com/guide/v11/hooks/#side-effects),
+[React effects](https://react.dev/reference/react/useEffect),
 [WCAG focus visibility](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html)
 and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/reference/types/exported-rust-types.html).
 

@@ -11,8 +11,8 @@ paths:
 - Define public model result types in `viewer/web-wasm/` and public scene types in `viewer/map-wasm/` at their Rust-to-JavaScript boundary. [unchecked: review the exported type and its consumer]
 - Use a name that describes the public operation or wire value, as in `Session`, `CompareSession` and `MapSelection`. [unchecked: compare Rust exports and resulting TypeScript declarations]
 - Mark a Rust type or operation with wasm-bindgen only when browser code uses that API. [unchecked: inspect the worker or presentation caller]
-- Keep runtime data bindings in the snapshot and Compare loader workers. See `viewer/web/src/worker.ts` and `viewer/web/src/compare/worker.ts`. [unchecked: review runtime imports and the self-check binding report]
-- Keep runtime map bindings in Structure and Compare map presentation. See `viewer/web/src/snapshot/structure-map.tsx` and `viewer/web/src/compare/map.tsx`. [unchecked: inspect value imports and literal dynamic imports]
+- Keep runtime data bindings in the snapshot and Compare loader workers. See `viewer/web/src/data/worker.ts` and `viewer/web/src/data/compare/worker.ts`. [unchecked: review runtime imports and the self-check binding report]
+- Keep runtime map bindings in Structure and Compare map presentation. See `viewer/web/src/map/structure-map.tsx` and `viewer/web/src/map/compare-map.tsx`. [unchecked: inspect value imports and literal dynamic imports]
 - Use `import type` to consume generated declarations in shared TypeScript. [unchecked: run the binding checks in scripts/self-check.sh]
 - Keep worker implementation values behind the worker boundary and use Vite's literal worker construction in the client. [unchecked: inspect the worker client and runtime import direction]
 

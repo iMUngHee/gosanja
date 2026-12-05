@@ -16,12 +16,12 @@ if (config.error)
   );
 const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
 const bindings = join(root, "bindings");
-const snapshotWorker = "src/worker.ts";
-const compareWorker = "src/compare/worker.ts";
+const snapshotWorker = "src/data/worker.ts";
+const compareWorker = "src/data/compare/worker.ts";
 const dataOwners = new Set([snapshotWorker, compareWorker]);
 const mapOwners = new Set([
-  "src/snapshot/structure-map.tsx",
-  "src/compare/map.tsx",
+  "src/map/structure-map.tsx",
+  "src/map/compare-map.tsx",
 ]);
 const workerEntries = new Set(
   [snapshotWorker, compareWorker].map((file) => join(root, file)),

@@ -1187,7 +1187,15 @@ test("Fit readiness waits for a paint at the current canvas size", async ({
         canvas.dataset.fitDuringUnpaintedResize =
           canvas.dataset.initialFit ?? "pending";
         canvas.style.removeProperty("width");
-        canvas.dispatchEvent(new PointerEvent("pointerleave"));
+        canvas.dispatchEvent(
+          new PointerEvent("pointerout", {
+            bubbles: true,
+            pointerType: "mouse",
+          }),
+        );
+        canvas.dispatchEvent(
+          new PointerEvent("pointerleave", { pointerType: "mouse" }),
+        );
       });
     };
   });

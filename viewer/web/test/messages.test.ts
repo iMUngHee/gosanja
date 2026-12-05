@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { parsers } from "prettier/plugins/typescript";
-import { localeFrom, preferredLocale } from "../src/locale.ts";
-import { catalogs } from "../src/messages.ts";
-import { displayLabels, displays } from "../src/display-text.ts";
+import { localeFrom, preferredLocale } from "../src/i18n/locale.ts";
+import { catalogs } from "../src/i18n/messages.ts";
+import { displayLabels, displays } from "../src/i18n/display-text.ts";
 
 test("chooses the first supported browser language or falls back to English", () => {
   assert.equal(preferredLocale(["fr-CA", "ko-KR", "en"]), "ko");
@@ -120,9 +120,9 @@ test("each static Korean message and display label contains Hangul", () => {
 
 test("JSX labels use message tables except for the brand and language names", async () => {
   const permittedLiterals = new Set([
-    "dashboard.tsx:Gosanja",
-    "app.tsx:English",
-    "app.tsx:한국어",
+    "app/brand.tsx:Gosanja",
+    "app/app.tsx:English",
+    "app/app.tsx:한국어",
   ]);
   const labelAttributes = new Set([
     "aria-label",

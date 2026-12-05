@@ -17,8 +17,8 @@ import {
   type CommitEvidence,
   type DefinitionAnchor,
   type ReferenceSite,
-} from "../src/compare/commit-evidence.ts";
-import { readComparison } from "../src/compare/input.ts";
+} from "../src/data/compare/commit-evidence.ts";
+import { readComparison } from "../src/data/compare/input.ts";
 
 const hash = "a".repeat(64);
 const oldOid = "1".repeat(40);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alignLines } from "../src/compare/source-alignment.ts";
+import { alignLines } from "../src/data/compare/source-alignment.ts";
 
 test("aligns substitutions and inserted lines without losing original indexes", () => {
   assert.deepEqual(

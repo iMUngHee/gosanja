@@ -1,0 +1,91 @@
+:root {
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  color: var(--text);
+  background: var(--canvas);
+  font-size: 14px;
+  line-height: 1.5;
+  color-scheme: dark;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --canvas: #0c0e14;
+  --chrome: #16161e;
+  --paper: #1a1b26;
+  --surface: #24283b;
+  --text: #c0caf5;
+  --muted: #a9b1d6;
+  --line: #444b6a;
+  --indigo: #7dcfff;
+  --on-indigo: #161d31;
+  --pale: #292e42;
+  --amber: #e0af68;
+  --red: #f7768e;
+  --green: #9ece6a;
+  --source-keyword: #9d7cd8;
+  --source-string: #9ece6a;
+  --source-literal: #ff9e64;
+  --source-comment: #565f89;
+  --source-type: #2ac3de;
+  --source-function: #7aa2f7;
+  --source-mark: color-mix(in srgb, var(--amber) 26%, var(--surface));
+  --source-reference: var(--indigo);
+  --source-gap: var(--red);
+  --map-kind-type: #b0e8f8;
+  --map-kind-constant: #c080f8;
+  --map-kind-other: var(--muted);
+  --map-kind-mixed: #60e0b0;
+  --map-role-context-opacity: 0.579;
+  --map-unrelated-route-opacity: 0.24;
+  --map-unrelated-card-opacity: 0.32;
+}
+:root[data-theme="Catppuccin"] {
+  --canvas: #11111b;
+  --chrome: #181825;
+  --paper: #1e1e2e;
+  --surface: #313244;
+  --text: #cdd6f4;
+  --muted: #bac2de;
+  --line: #585b70;
+  --indigo: #89dceb;
+  --on-indigo: #211733;
+  --pale: #45475a;
+  --amber: #f9e2af;
+  --red: #f38ba8;
+  --green: #a6e3a1;
+  --source-keyword: #cba6f7;
+  --source-string: #a6e3a1;
+  --source-literal: #fab387;
+  --source-comment: #9399b2;
+  --source-type: #f9e2af;
+  --source-function: #89b4fa;
+  --map-kind-type: #c8e8f8;
+  --map-kind-constant: #f8b888;
+  --map-kind-mixed: #78a890;
+}
+:root[data-theme="Dracula"] {
+  --canvas: #21222c;
+  --chrome: #21222c;
+  --paper: #282a36;
+  --surface: #343746;
+  --text: #f8f8f2;
+  --muted: #f8f8f2;
+  --line: #565b79;
+  --indigo: #8be9fd;
+  --on-indigo: #311327;
+  --pale: #343746;
+  --amber: #ffb86c;
+  --red: #ff8080;
+  --green: #50fa7b;
+  --source-keyword: #ff79c6;
+  --source-string: #f1fa8c;
+  --source-literal: #bd93f9;
+  --source-comment: #6272a4;
+  --source-type: #8be9fd;
+  --source-function: #50fa7b;
+  --map-kind-type: #90d8f8;
+  --map-kind-constant: #c090f8;
+  --map-kind-mixed: #68b8a8;
+}

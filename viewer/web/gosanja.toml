@@ -4,98 +4,74 @@ format-version = 1
 include = ["src/", "vite.config.ts", "bindings/gosanja_web.d.ts", "bindings/gosanja_map.d.ts"]
 
 [[module]]
-name = "web-shell"
-paths = [
-  "src/app.tsx",
-  "src/main.tsx",
-  "src/shell/",
-]
-description = "Mounts the browser app and owns top-level routing and feature lifetimes."
+name = "app"
+paths = ["src/app/"]
+description = "Mounts the app and owns framing, history and feature lifetimes."
 
 [[module]]
-name = "web-snapshot"
-paths = [
-  "src/dashboard.tsx",
-  "src/details.tsx",
-  "src/snapshot.tsx",
-  "src/snapshot/",
-  "src/source-code.tsx",
-  "src/source.tsx",
-]
-description = "Renders snapshot browsing, verified source and Structure."
+name = "screen-map"
+paths = ["src/screens/map/"]
+description = "Connects snapshot focus and exploration to the map and panels."
 
 [[module]]
-name = "web-compare"
-paths = [
-  "src/compare/address.ts",
-  "src/compare/changes.tsx",
-  "src/compare/entry.tsx",
-  "src/compare/evidence.tsx",
-  "src/compare/map.tsx",
-  "src/compare/messages.ts",
-  "src/compare/open.tsx",
-  "src/compare/screen.tsx",
-  "src/compare/source.tsx",
-  "src/compare/treemap.tsx",
-  "src/compare/view/",
-]
-description = "Renders release comparisons and owns their interaction and evidence UI."
+name = "screen-summary"
+paths = ["src/screens/summary/"]
+description = "Presents snapshot overview and files."
 
 [[module]]
-name = "web-ui-common"
-paths = [
-  "src/display-text.ts",
-  "src/icons.tsx",
-  "src/map-painter.ts",
-  "src/map-workspace.tsx",
-  "src/notice.tsx",
-  "src/ui/",
-]
-description = "Provides reusable browser presentation and map painting for Snapshot and Compare."
+name = "screen-compare"
+paths = ["src/screens/compare/"]
+description = "Presents and coordinates comparison features."
 
 [[module]]
-name = "web-shared"
-paths = [
-  "src/address.ts",
-  "src/compare/catalog.ts",
-  "src/compare/commit-evidence.ts",
-  "src/compare/input.ts",
-  "src/compare/source-alignment.ts",
-  "src/input.ts",
-  "src/locale.ts",
-  "src/messages.ko.ts",
-  "src/messages.ts",
-  "src/shared/",
-  "src/source-syntax.ts",
-  "src/source-text.ts",
-]
-description = "Provides shared addresses, input, text, catalogs and data codecs."
+name = "panels"
+paths = ["src/panels/"]
+description = "Owns feature panels, source presentation and diagnostics."
 
 [[module]]
-name = "web-worker"
-paths = [
-  "src/browser-worker.ts",
-  "src/compare/request.ts",
-  "src/compare/worker.ts",
-  "src/worker.ts",
-  "src/worker/",
-]
-description = "Owns worker request transport and snapshot and comparison sessions."
+name = "map"
+paths = ["src/map/"]
+description = "Hosts and paints map scenes and handles surface input."
 
 [[module]]
-name = "web-build"
+name = "ui"
+paths = ["src/ui/"]
+description = "Provides reusable browser controls and layout."
+
+[[module]]
+name = "data"
+paths = ["src/data/"]
+description = "Owns data access, codecs, worker transport and session implementations."
+
+[[module]]
+name = "theme"
+paths = ["src/theme/"]
+description = "Provides colour schemes and theme tokens."
+
+[[module]]
+name = "i18n"
+paths = ["src/i18n/"]
+description = "Provides language catalogues, formatting and locale state."
+
+[[module]]
+name = "icons"
+paths = ["src/icons/"]
+description = "Provides interface and file icon assets."
+
+[[module]]
+name = "build"
 paths = ["vite.config.ts"]
 description = "Configures the Vite build."
 
 [[module]]
 name = "web-wasm-bindings"
 paths = ["bindings/gosanja_web.d.ts"]
-description = "Declares browser APIs generated from the viewer model."
+description = "Declares generated model APIs."
 
 [[module]]
 name = "map-wasm-bindings"
 paths = ["bindings/gosanja_map.d.ts"]
-description = "Declares browser APIs generated from the map layout engine."
+description = "Declares generated map APIs."
 
 [[rule]]
 name = "module-layering"
@@ -104,25 +80,67 @@ group-by = "module"
 relations = ["ref", "implements"]
 reference-site = "all"
 allowed = [
-  { from = "web-shell", to = "web-snapshot" },
-  { from = "web-shell", to = "web-compare" },
-  { from = "web-shell", to = "web-ui-common" },
-  { from = "web-shell", to = "web-worker" },
-  { from = "web-shell", to = "web-shared" },
-  { from = "web-shell", to = "web-wasm-bindings" },
-  { from = "web-snapshot", to = "web-ui-common" },
-  { from = "web-snapshot", to = "web-worker" },
-  { from = "web-snapshot", to = "web-shared" },
-  { from = "web-snapshot", to = "web-wasm-bindings" },
-  { from = "web-snapshot", to = "map-wasm-bindings" },
-  { from = "web-compare", to = "web-ui-common" },
-  { from = "web-compare", to = "web-worker" },
-  { from = "web-compare", to = "web-shared" },
-  { from = "web-compare", to = "web-wasm-bindings" },
-  { from = "web-compare", to = "map-wasm-bindings" },
-  { from = "web-ui-common", to = "web-shared" },
-  { from = "web-ui-common", to = "web-wasm-bindings" },
-  { from = "web-worker", to = "web-shared" },
-  { from = "web-worker", to = "web-wasm-bindings" },
-  { from = "web-shared", to = "web-wasm-bindings" },
+  { from = "app", to = "screen-map" },
+  { from = "app", to = "screen-summary" },
+  { from = "app", to = "screen-compare" },
+  { from = "app", to = "panels" },
+  { from = "app", to = "map" },
+  { from = "app", to = "ui" },
+  { from = "app", to = "data" },
+  { from = "app", to = "theme" },
+  { from = "app", to = "i18n" },
+  { from = "app", to = "icons" },
+  { from = "app", to = "web-wasm-bindings" },
+  { from = "app", to = "map-wasm-bindings" },
+  { from = "screen-map", to = "panels" },
+  { from = "screen-map", to = "map" },
+  { from = "screen-map", to = "ui" },
+  { from = "screen-map", to = "data" },
+  { from = "screen-map", to = "theme" },
+  { from = "screen-map", to = "i18n" },
+  { from = "screen-map", to = "icons" },
+  { from = "screen-map", to = "web-wasm-bindings" },
+  { from = "screen-map", to = "map-wasm-bindings" },
+  { from = "screen-summary", to = "panels" },
+  { from = "screen-summary", to = "map" },
+  { from = "screen-summary", to = "ui" },
+  { from = "screen-summary", to = "data" },
+  { from = "screen-summary", to = "theme" },
+  { from = "screen-summary", to = "i18n" },
+  { from = "screen-summary", to = "icons" },
+  { from = "screen-summary", to = "web-wasm-bindings" },
+  { from = "screen-summary", to = "map-wasm-bindings" },
+  { from = "screen-compare", to = "panels" },
+  { from = "screen-compare", to = "map" },
+  { from = "screen-compare", to = "ui" },
+  { from = "screen-compare", to = "data" },
+  { from = "screen-compare", to = "theme" },
+  { from = "screen-compare", to = "i18n" },
+  { from = "screen-compare", to = "icons" },
+  { from = "screen-compare", to = "web-wasm-bindings" },
+  { from = "screen-compare", to = "map-wasm-bindings" },
+  { from = "panels", to = "ui" },
+  { from = "panels", to = "data" },
+  { from = "panels", to = "theme" },
+  { from = "panels", to = "i18n" },
+  { from = "panels", to = "icons" },
+  { from = "panels", to = "web-wasm-bindings" },
+  { from = "panels", to = "map-wasm-bindings" },
+  { from = "map", to = "data" },
+  { from = "map", to = "theme" },
+  { from = "map", to = "web-wasm-bindings" },
+  { from = "map", to = "map-wasm-bindings" },
+  { from = "ui", to = "theme" },
+  { from = "ui", to = "web-wasm-bindings" },
+  { from = "ui", to = "map-wasm-bindings" },
+  { from = "data", to = "web-wasm-bindings" },
+  { from = "data", to = "map-wasm-bindings" },
+  { from = "theme", to = "web-wasm-bindings" },
+  { from = "theme", to = "map-wasm-bindings" },
+  { from = "i18n", to = "web-wasm-bindings" },
+  { from = "i18n", to = "map-wasm-bindings" },
+  { from = "icons", to = "web-wasm-bindings" },
+  { from = "icons", to = "map-wasm-bindings" },
+  { from = "build", to = "web-wasm-bindings" },
+  { from = "build", to = "map-wasm-bindings" },
 ]

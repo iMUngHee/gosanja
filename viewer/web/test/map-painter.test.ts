@@ -10,8 +10,8 @@ import {
   referenceInk,
   returningEdges,
   zoomMultiplier,
-} from "../src/map-painter.ts";
-import type { MapGeometry } from "../src/map-painter.ts";
+} from "../src/map/map-painter.ts";
+import type { MapGeometry } from "../src/map/map-painter.ts";
 
 test("route ink and return styles follow visible kinds and terminal direction", () => {
   const type = { kind: "type", counts: { shown: 1 } };
