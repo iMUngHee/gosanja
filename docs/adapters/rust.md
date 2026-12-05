@@ -21,6 +21,18 @@ compiler's position decides which of them is the callee.
 Every call the syntax layer finds is also a `declared` call, as before: the callee name is
 bound to that declaration, and nothing is claimed about what runs.
 
+## Source ownership
+
+`src/index/load.rs` loads the analyser database and supplies files to the
+SCIP scheduler in `src/index/scip.rs`. Part emission and symbol construction
+live in `src/index/scip/part.rs` and `src/index/scip/symbols.rs`. Ordered
+publication and decisions about ownership across views live in
+`src/index/scip/merge.rs` and `src/index/scip/scoped.rs`. The build module
+owns the private cache under `src/build/cache.rs` and `src/build/cache/`.
+
+The [adapter policy](../../adapters/rust/gosanja.toml) checks production
+ownership and observed dependencies in the repository's self-check.
+
 ## What it does to your project
 
 The adapter takes these measures to keep itself and the tools it runs from writing in the

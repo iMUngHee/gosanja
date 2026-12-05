@@ -1,0 +1,115 @@
+format-version = 1
+
+[scope]
+include = ["adapters/rust/src/"]
+exclude = [
+  "adapters/rust/src/build/cache/tests.rs",
+  "adapters/rust/src/build/scripts/tests.rs",
+  "adapters/rust/src/build/units/tests.rs",
+  "adapters/rust/src/index/scip/tests.rs",
+  "adapters/rust/src/ownership/tests.rs",
+]
+
+[[module]]
+name = "entry"
+paths = ["adapters/rust/src/lib.rs", "adapters/rust/src/main.rs"]
+
+[[module]]
+name = "adapter"
+paths = ["adapters/rust/src/adapter.rs"]
+
+[[module]]
+name = "project"
+paths = ["adapters/rust/src/project.rs"]
+
+[[module]]
+name = "result"
+paths = ["adapters/rust/src/result.rs"]
+
+[[module]]
+name = "base"
+paths = ["adapters/rust/src/base.rs", "adapters/rust/src/base/"]
+
+[[module]]
+name = "build"
+paths = ["adapters/rust/src/build/"]
+
+[[module]]
+name = "calls"
+paths = ["adapters/rust/src/calls/"]
+
+[[module]]
+name = "syntax"
+paths = ["adapters/rust/src/syntax/"]
+
+[[module]]
+name = "ownership"
+paths = ["adapters/rust/src/ownership.rs"]
+
+[[module]]
+name = "index-load"
+paths = ["adapters/rust/src/index.rs", "adapters/rust/src/index/load.rs"]
+
+[[module]]
+name = "scip"
+paths = ["adapters/rust/src/index/scip.rs"]
+
+[[module]]
+name = "scip-part"
+paths = ["adapters/rust/src/index/scip/part.rs", "adapters/rust/src/index/scip/symbols.rs"]
+
+[[module]]
+name = "scip-shared"
+paths = ["adapters/rust/src/index/scip/scope.rs", "adapters/rust/src/index/scip/source.rs"]
+
+[[module]]
+name = "scip-merge"
+paths = ["adapters/rust/src/index/scip/merge.rs", "adapters/rust/src/index/scip/scoped.rs"]
+
+[[rule]]
+name = "rust-adapter-module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+target-placement = "direct-definition"
+exclude-target-kinds = ["rust:module"]
+test-attribute-pattern = '^#\[(test|cfg\((test|all\(test,unix\))\))\]$'
+test-entity-and-ancestors = true
+exclude-tests = true
+allowed = [
+  { from = "entry", to = "adapter" },
+  { from = "entry", to = "index-load" },
+  { from = "adapter", to = "base" },
+  { from = "adapter", to = "build" },
+  { from = "adapter", to = "calls" },
+  { from = "adapter", to = "index-load" },
+  { from = "adapter", to = "ownership" },
+  { from = "adapter", to = "project" },
+  { from = "adapter", to = "result" },
+  { from = "adapter", to = "syntax" },
+  { from = "project", to = "result" },
+  { from = "result", to = "calls" },
+  { from = "result", to = "index-load" },
+  { from = "base", to = "build" },
+  { from = "base", to = "index-load" },
+  { from = "base", to = "ownership" },
+  { from = "base", to = "project" },
+  { from = "base", to = "result" },
+  { from = "base", to = "scip-shared" },
+  { from = "base", to = "syntax" },
+  { from = "build", to = "project" },
+  { from = "build", to = "result" },
+  { from = "build", to = "syntax" },
+  { from = "calls", to = "ownership" },
+  { from = "calls", to = "syntax" },
+  { from = "index-load", to = "scip" },
+  { from = "index-load", to = "scip-part" },
+  { from = "index-load", to = "scip-shared" },
+  { from = "scip", to = "scip-merge" },
+  { from = "scip", to = "scip-part" },
+  { from = "scip", to = "scip-shared" },
+  { from = "scip-part", to = "scip-shared" },
+  { from = "scip-merge", to = "scip-part" },
+  { from = "scip-merge", to = "scip-shared" },
+]

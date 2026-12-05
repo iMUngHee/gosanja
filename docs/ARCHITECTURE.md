@@ -91,6 +91,13 @@ evidence they were ranked by. See [diff.md](diff.md) and
 Build the command line with `cargo build -p gosanja` and the Rust adapter with
 `cargo build -p gosanja-adapter-rust`. Both builds use the root workspace's `Cargo.lock`.
 
+The Rust adapter owns Cargo preparation, indexing and the optional layers.
+Within SCIP emission, the scheduler dispatches parts, the part emitter
+produces records, and the merge publishes them in order and resolves
+function-local ownership across views. The [adapter module policy](../adapters/rust/gosanja.toml)
+checks these directions on the root Rust snapshot alongside the root
+package rule.
+
 The TypeScript adapter, `gosanja-adapter-typescript`, is a Node package of its own in
 `adapters/typescript`, written in TypeScript and run by Node without a build step. It runs the
 scip-typescript its lock pins for the base layer and reads source with the same TypeScript's
@@ -201,6 +208,7 @@ to find test and fixture placement.
 
 The current policies live next to their owners in
 [the engine](../gosanja.toml), [CLI](../crates/cli/gosanja.toml),
+[the Rust adapter](../adapters/rust/gosanja.toml),
 [the viewer model](../viewer/gosanja.toml),
 [viewer web](../viewer/web/gosanja.toml), [Go](../adapters/go/gosanja.toml)
 and [the TypeScript adapter](../adapters/typescript/gosanja.toml).

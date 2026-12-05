@@ -73,6 +73,23 @@ existing root Rust snapshot and omits Rust module targets. Self-check reports
 forbidden directions at their recorded sites. Files missing from the
 snapshot, outside the policy scope or without an owner also fail the check.
 
+### Rust adapter ownership
+
+Keep production Rust files under `adapters/rust/src/` in exactly one group
+in the [adapter policy](../adapters/rust/gosanja.toml). The check uses the root
+Rust snapshot and builds its inventory from tracked and unignored source paths
+independently of the policy scope. It verifies the guards on the known
+out-of-line test modules before omitting their exact files, and uses syntax
+attributes to classify inline tests. Give a new production file an owner
+even when its name resembles a test file.
+Self-check includes new out-of-line test files in the production inventory
+until their guarded declarations and exact policy exclusions are registered.
+
+The policy follows references to directly defined items, including items
+reached through a re-export. The SCIP driver may dispatch parts and merge
+their output. Part emission and merging use shared path and scope helpers
+within their recorded directions.
+
 ### Viewer ownership
 
 The [viewer architecture](ARCHITECTURE.md#snapshot-viewer) assigns ownership
