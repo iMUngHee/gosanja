@@ -8,7 +8,7 @@ import type {
   SourceEvidence,
   SourceRequest,
 } from "../bindings/gosanja_web.js";
-import type { Send } from "./app.js";
+import type { Send } from "./browser-worker.js";
 import { Coverage, PathLabel } from "./details.js";
 import { AtlasIcon } from "./icons.js";
 import { directoryPicker, problemFrom, sourceFolderFiles } from "./input.js";

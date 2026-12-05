@@ -129,10 +129,19 @@ fn check(
             let allowed = if crossing {
                 *crossings += 1;
                 CROSSINGS.contains(&(from, to.as_deref().unwrap_or(""), &dep.name, kind, target))
-            } else if !viewer && member {
+            } else if member {
+                // The viewer policy names each crate by its workspace-relative directory.
+                let (from_group, to_group) = if viewer {
+                    (
+                        from.strip_prefix("viewer/"),
+                        to.as_deref().and_then(|path| path.strip_prefix("viewer/")),
+                    )
+                } else {
+                    (Some(package.name.as_str()), Some(dep.name.as_str()))
+                };
                 permissions.iter().any(|permission| {
-                    permission.from == package.name
-                        && permission.to == dep.name
+                    Some(permission.from.as_str()) == from_group
+                        && Some(permission.to.as_str()) == to_group
                         && match permission.scope {
                             Some(Scope::Test) => kind == "dev",
                             None => matches!(kind, "normal" | "dev"),
@@ -165,6 +174,16 @@ fn check(
     passed
 }
 
+fn read_permissions(path: &Path, name: &str) -> Result<Vec<Permission>, Box<dyn Error>> {
+    let policy: Policy = toml::from_str(&fs::read_to_string(path)?)?;
+    let rule = policy
+        .rules
+        .into_iter()
+        .find(|rule| rule.name == name)
+        .ok_or_else(|| format!("{} lacks {name}", path.display()))?;
+    Ok(rule.allowed)
+}
+
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let [engine, viewer] = arguments.as_slice() else {
@@ -172,22 +191,19 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     };
     let engine: Workspace = serde_json::from_slice(&fs::read(engine)?)?;
     let viewer: Workspace = serde_json::from_slice(&fs::read(viewer)?)?;
-    let policy: Policy = toml::from_str(&fs::read_to_string(
-        engine.workspace_root.join("gosanja.toml"),
-    )?)?;
-    let permissions = &policy
-        .rules
-        .iter()
-        .find(|rule| rule.name == "workspace-package-layering")
-        .ok_or("gosanja.toml lacks workspace-package-layering")?
-        .allowed;
     let root = &engine.workspace_root;
+    let engine_permissions =
+        read_permissions(&root.join("gosanja.toml"), "workspace-package-layering")?;
+    let viewer_permissions = read_permissions(
+        &viewer.workspace_root.join("gosanja.toml"),
+        "module-layering",
+    )?;
     let mut crossings = 0;
-    let engine_ok = check(&engine, root, false, permissions, &mut crossings);
-    let viewer_ok = check(&viewer, root, true, permissions, &mut crossings);
+    let engine_ok = check(&engine, root, false, &engine_permissions, &mut crossings);
+    let viewer_ok = check(&viewer, root, true, &viewer_permissions, &mut crossings);
     if engine_ok && viewer_ok {
         println!(
-            "Cargo boundary passed: {crossings} declared cross-workspace directions and root package layering"
+            "Cargo boundary passed: {crossings} declared cross-workspace directions and engine and viewer package layering"
         );
         Ok(ExitCode::SUCCESS)
     } else {

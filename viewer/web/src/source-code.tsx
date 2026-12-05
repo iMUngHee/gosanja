@@ -13,7 +13,7 @@ import type {
   Row,
   VisualAnchor,
 } from "../bindings/gosanja_web.js";
-import type { Send } from "./app.js";
+import type { Send } from "./browser-worker.js";
 import type { Tokens } from "./source-syntax.js";
 import type { SourceText } from "./source-text.js";
 import { AtlasIcon } from "./icons.js";

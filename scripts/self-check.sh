@@ -314,8 +314,6 @@ mv "$work/web-tsconfig.json" "$web/tsconfig.json"
 index "$web" "$work/viewer-web.new" --adapter "$ts_adapter" --cache "$work/ts-cache"
 policy viewer-web viewer/web/ "$work/viewer-web.new" "$here/viewer/web/gosanja.toml" \
     "$work/cargo-viewer.json" module
-"$gosanja" structure explain "$work/viewer-web.new" web-shared \
-    --config "$here/viewer/web/gosanja.toml" --format json >"$work/web-shared.json"
-node "$jqdir/check-web-binding-types.mjs" "$web" "$work/web-shared.json" "$ts_new" || failed=1
+node "$jqdir/check-web-binding-types.mjs" "$web" "$work/viewer-web.expected.json" "$ts_new" || failed=1
 
 exit "$failed"

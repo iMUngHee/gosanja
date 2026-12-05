@@ -11,17 +11,17 @@ import type {
   StructureRole,
   StructureScope,
   StructureSite,
-} from "../bindings/gosanja_web.js";
-import type { MapDirection, StructureBookmark } from "./address.js";
-import { structureRoles } from "./address.js";
-import type { Send } from "./browser-worker.js";
-import { PathLabel } from "./details.js";
-import { useDisplay } from "./display-text.js";
-import { problemFrom } from "./input.js";
-import type { Problem } from "./input.js";
-import { ProblemNotice } from "./notice.js";
+} from "../../bindings/gosanja_web.js";
+import type { MapDirection, StructureBookmark } from "../address.js";
+import { structureRoles } from "../address.js";
+import type { Send } from "../browser-worker.js";
+import { PathLabel } from "../details.js";
+import { useDisplay } from "../display-text.js";
+import { problemFrom } from "../input.js";
+import type { Problem } from "../input.js";
+import { ProblemNotice } from "../notice.js";
 import { StructureMap } from "./structure-map.js";
-import type { MapItem } from "./map-painter.js";
+import type { MapItem } from "../map-painter.js";
 
 type Loaded = { request: string; revision: number; view: StructureMapView };
 type Panel =

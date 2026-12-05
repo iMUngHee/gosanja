@@ -1,14 +1,14 @@
-import type { MapDirection } from "./address.js";
+import type { MapDirection } from "../address.js";
 import type { ComponentChild } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { AtlasIcon } from "./icons.js";
-import type { MapScene as Scene } from "../bindings/gosanja_map.js";
+import { AtlasIcon } from "../icons.js";
+import type { MapScene as Scene } from "../../bindings/gosanja_map.js";
 import type {
   StructureMapView,
   StructureEdge,
-} from "../bindings/gosanja_web.js";
-import { useDisplay } from "./display-text.js";
-import { catalogs } from "./messages.js";
+} from "../../bindings/gosanja_web.js";
+import { useDisplay } from "../display-text.js";
+import { catalogs } from "../messages.js";
 import {
   backingSize,
   cardBounds,
@@ -19,13 +19,13 @@ import {
   referenceInk,
   returningEdges,
   zoomMultiplier,
-} from "./map-painter.js";
-import type { Bounds, MapGeometry, MapItem } from "./map-painter.js";
+} from "../map-painter.js";
+import type { Bounds, MapGeometry, MapItem } from "../map-painter.js";
 
-type Bindings = typeof import("../bindings/gosanja_map.js");
+type Bindings = typeof import("../../bindings/gosanja_map.js");
 let loading: Promise<Bindings> | undefined;
 function loadMap() {
-  loading ??= import("../bindings/gosanja_map.js")
+  loading ??= import("../../bindings/gosanja_map.js")
     .then(async (bindings) => {
       await bindings.default();
       return bindings;

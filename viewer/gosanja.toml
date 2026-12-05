@@ -7,27 +7,27 @@ exclude = ["map-scene/proof/"]
 [[module]]
 name = "model"
 paths = ["model/"]
-description = "Loads snapshots and serves source and structure queries."
+description = "Validates snapshot and diff input and serves model queries and verified source."
 
 [[module]]
 name = "web-wasm"
 paths = ["web-wasm/"]
-description = "Exposes viewer model queries and result types to the browser worker."
+description = "Owns the generated snapshot, structure, comparison and source APIs used by browser workers."
 
 [[module]]
 name = "map-scene"
 paths = ["map-scene/"]
-description = "Computes map card geometry and routes edges."
+description = "Computes host-independent layout, routes, viewport transforms and hit selection."
 
 [[module]]
 name = "map-wasm"
 paths = ["map-wasm/"]
-description = "Exports the map layout engine through browser bindings."
+description = "Admits browser geometry inputs and exports packed map data and operations."
 
 [[module]]
 name = "commit-evidence"
 paths = ["commit-evidence/"]
-description = "Derives commit evidence for a snapshot comparison from Git history."
+description = "Produces verified comparison evidence from Git as a native command."
 
 [[rule]]
 name = "module-layering"

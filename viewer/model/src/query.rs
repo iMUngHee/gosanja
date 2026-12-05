@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+mod files;
+mod outside;
+
+use std::collections::BTreeSet;
 
 use gosanja_schema::position::Site;
 use gosanja_schema::snapshot::{
@@ -6,7 +9,7 @@ use gosanja_schema::snapshot::{
     Package, RefRole, Rel, Resolution, SyntaxRow, TargetRow,
 };
 
-use crate::coverage::{Coverage, CoverageSlice, relative_to};
+use crate::coverage::{Coverage, CoverageSlice};
 use crate::index::SnapshotModel;
 
 /// An offset in a sorted projection and the maximum number of rows to return.
@@ -224,135 +227,6 @@ impl SnapshotModel {
             CoverageSlice::default(),
         );
         page(items, request, coverage)
-    }
-
-    /// Lists recorded source files, ordered by path.
-    ///
-    /// # Errors
-    ///
-    /// Rejects invalid page limits and unknown scope or target selectors.
-    pub fn files(
-        &self,
-        selection: FileSelection<'_>,
-        request: PageRequest,
-    ) -> Result<Page<'_, &FileRow>, QueryError> {
-        let scopes = self.file_selection_scopes(selection)?;
-        let items = self.selected_files(selection, &scopes);
-        let coverage = self.file_coverage(selection, &scopes, None, !items.is_empty());
-        page(items, request, coverage)
-    }
-
-    /// Lists source files visible under both the file selection and the test evidence.
-    ///
-    /// # Errors
-    ///
-    /// Rejects invalid page limits and unknown scope or target selectors.
-    pub fn visible_files(
-        &self,
-        selection: FileSelection<'_>,
-        visibility: &crate::TestVisibility<'_>,
-        request: PageRequest,
-    ) -> Result<Page<'_, &FileRow>, QueryError> {
-        let scopes = self.file_selection_scopes(selection)?;
-        let mut items = self.selected_files(selection, &scopes);
-        items.retain(|row| visibility.includes_position(&row.path, None));
-        let coverage = self.file_coverage(selection, &scopes, None, !items.is_empty());
-        page(items, request, coverage)
-    }
-
-    /// Finds the owning scope of an indexed or gap-only file, if a scope contains its path.
-    #[must_use]
-    pub fn scope_of_file(&self, path: &str) -> Option<FileScope<'_>> {
-        (self.file_index(path).is_some()
-            || self
-                .tables
-                .gaps
-                .iter()
-                .any(|gap| gap.file.as_deref() == Some(path)))
-        .then(|| {
-            self.file_scope(path)
-                .map_or(FileScope::OutsideScopes, |index| {
-                    FileScope::Recorded(&self.manifest.scopes[index].path)
-                })
-        })
-    }
-
-    /// Lists one directory's immediate files and subdirectories, including paths known only from gaps.
-    ///
-    /// # Errors
-    ///
-    /// Rejects invalid page limits and unknown scope or target selectors.
-    pub fn file_children<'a>(
-        &'a self,
-        directory: &str,
-        selection: FileSelection<'_>,
-        request: PageRequest,
-    ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
-        self.file_children_matching(directory, selection, |_| true, request)
-    }
-
-    /// Lists immediate paths after applying the shared test evidence.
-    ///
-    /// # Errors
-    ///
-    /// Rejects invalid page limits and unknown scope or target selectors.
-    pub fn visible_file_children<'a>(
-        &'a self,
-        directory: &str,
-        selection: FileSelection<'_>,
-        visibility: &crate::TestVisibility<'_>,
-        request: PageRequest,
-    ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
-        self.file_children_matching(
-            directory,
-            selection,
-            |path| visibility.includes_position(path, None),
-            request,
-        )
-    }
-
-    fn file_children_matching<'a>(
-        &'a self,
-        directory: &str,
-        selection: FileSelection<'_>,
-        includes: impl Fn(&str) -> bool,
-        request: PageRequest,
-    ) -> Result<Page<'a, FileNode<'a>>, QueryError> {
-        let scopes = self.file_selection_scopes(selection)?;
-        let mut children = BTreeMap::new();
-        let mut add = |path: &'a str, node: FileNode<'a>| {
-            if includes(path)
-                && let Some(tail) = relative_to(path, directory)
-            {
-                if let Some((segment, _)) = tail.split_once('/') {
-                    let end = path.len() - tail.len() + segment.len();
-                    children
-                        .entry(segment)
-                        .or_insert(FileNode::Directory(&path[..end]));
-                } else {
-                    children.entry(tail).or_insert(node);
-                }
-            }
-        };
-        for file in self.selected_files(selection, &scopes) {
-            add(&file.path, FileNode::File(file));
-        }
-        if selection.target.is_none() {
-            for path in self
-                .tables
-                .gaps
-                .iter()
-                .filter_map(|gap| gap.file.as_deref())
-            {
-                if self.file_index(path).is_none() && self.file_in_scopes(path, selection, &scopes)
-                {
-                    add(path, FileNode::GapOnly(path));
-                }
-            }
-        }
-        let coverage =
-            self.file_coverage(selection, &scopes, Some(directory), !children.is_empty());
-        page(children.into_values().collect(), request, coverage)
     }
 
     /// Looks up an entity together with the facts needed to render its detail.
@@ -774,106 +648,6 @@ impl SnapshotModel {
         Ok((page(sites, request, coverage)?, excluded))
     }
 
-    /// Lists external package identities and their recorded symbol counts.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an invalid page limit.
-    pub fn external_packages(
-        &self,
-        request: PageRequest,
-    ) -> Result<Page<'_, ExternalPackage<'_>>, QueryError> {
-        let mut packages = BTreeMap::new();
-        for external in &self.tables.externals {
-            let package = &external.package;
-            let item = packages
-                .entry((&package.manager, &package.name, &package.version))
-                .or_insert(ExternalPackage {
-                    package,
-                    symbols: 0,
-                });
-            item.symbols += 1;
-        }
-        let coverage = self.coverage(
-            &self.all_scopes(),
-            &[Layer::Base],
-            CoverageSlice {
-                observed: !packages.is_empty(),
-                ..CoverageSlice::default()
-            },
-        );
-        page(packages.into_values().collect(), request, coverage)
-    }
-
-    /// Lists recorded uses of the external symbols in one exact package version.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an unknown scope and invalid page limits.
-    pub fn external_usages(
-        &self,
-        package: &Package,
-        kind: Option<Rel>,
-        scope: Option<&str>,
-        request: PageRequest,
-    ) -> Result<Page<'_, Relationship<'_>>, QueryError> {
-        self.external_usages_matching(package, kind, scope, |_| true, request)
-            .map(|(page, _)| page)
-    }
-
-    /// Lists visible external usages and returns the count excluded by test evidence.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an unknown scope and invalid page limits.
-    pub fn visible_external_usages(
-        &self,
-        package: &Package,
-        kind: Option<Rel>,
-        scope: Option<&str>,
-        visibility: &crate::TestVisibility<'_>,
-        request: PageRequest,
-    ) -> Result<(Page<'_, Relationship<'_>>, usize), QueryError> {
-        self.external_usages_matching(
-            package,
-            kind,
-            scope,
-            |relation| visibility.includes_relation(relation.id),
-            request,
-        )
-    }
-
-    fn external_usages_matching(
-        &self,
-        package: &Package,
-        kind: Option<Rel>,
-        scope: Option<&str>,
-        includes: impl Fn(Relationship<'_>) -> bool,
-        request: PageRequest,
-    ) -> Result<(Page<'_, Relationship<'_>>, usize), QueryError> {
-        let scopes = self.selected_scopes(scope)?;
-        let rows = self
-            .tables
-            .externals
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.package == *package)
-            .flat_map(|(id, _)| self.inbound_external[id].iter().copied());
-        let mut items = self.selected_relationships(rows, kind, &scopes);
-        let recorded = items.len();
-        items.retain(|&relation| includes(relation));
-        let excluded = recorded - items.len();
-        let coverage = self.coverage(
-            &scopes,
-            relation_layers(kind),
-            CoverageSlice {
-                observed: !items.is_empty(),
-                ..CoverageSlice::default()
-            },
-        );
-        Ok((page(items, request, coverage)?, excluded))
-    }
-
     /// Lists gaps recorded in the snapshot with optional kind, file, entity or scope filters.
     ///
     /// # Errors
@@ -993,25 +767,6 @@ impl SnapshotModel {
         Ok(scopes)
     }
 
-    fn selected_files(
-        &self,
-        selection: FileSelection<'_>,
-        scopes: &BTreeSet<usize>,
-    ) -> Vec<&FileRow> {
-        self.order
-            .files
-            .iter()
-            .map(|&id| &self.tables.files[id])
-            .filter(|row| {
-                (!selection.hide_tests || row.test.is_none())
-                    && self.file_in_scopes(&row.path, selection, scopes)
-                    && selection
-                        .target
-                        .is_none_or(|target| includes_target(row, target))
-            })
-            .collect()
-    }
-
     fn file_in_scopes(
         &self,
         path: &str,
@@ -1021,35 +776,6 @@ impl SnapshotModel {
         self.file_scope(path).map_or_else(
             || selection.scope.is_none() && selection.target.is_none(),
             |scope| scopes.contains(&scope),
-        )
-    }
-
-    fn file_coverage(
-        &self,
-        selection: FileSelection<'_>,
-        scopes: &BTreeSet<usize>,
-        directory: Option<&str>,
-        observed: bool,
-    ) -> Coverage<'_> {
-        let layers = if selection.target.is_some() {
-            &[Layer::Base, Layer::Build][..]
-        } else {
-            &[Layer::Base]
-        };
-        self.coverage(
-            scopes,
-            layers,
-            CoverageSlice {
-                target: selection.target,
-                directory,
-                observed,
-                test_layers: if selection.hide_tests {
-                    &[Layer::Build]
-                } else {
-                    &[]
-                },
-                ..CoverageSlice::default()
-            },
         )
     }
 

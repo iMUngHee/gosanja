@@ -4,9 +4,29 @@ format-version = 1
 include = ["src/", "vite.config.ts", "bindings/gosanja_web.d.ts", "bindings/gosanja_map.d.ts"]
 
 [[module]]
-name = "web-ui"
+name = "web-shell"
 paths = [
   "src/app.tsx",
+  "src/main.tsx",
+  "src/shell/",
+]
+description = "Mounts the browser app and owns top-level routing and feature lifetimes."
+
+[[module]]
+name = "web-snapshot"
+paths = [
+  "src/dashboard.tsx",
+  "src/details.tsx",
+  "src/snapshot.tsx",
+  "src/snapshot/",
+  "src/source-code.tsx",
+  "src/source.tsx",
+]
+description = "Renders snapshot browsing, verified source and Structure."
+
+[[module]]
+name = "web-compare"
+paths = [
   "src/compare/address.ts",
   "src/compare/changes.tsx",
   "src/compare/entry.tsx",
@@ -17,20 +37,21 @@ paths = [
   "src/compare/screen.tsx",
   "src/compare/source.tsx",
   "src/compare/treemap.tsx",
-  "src/dashboard.tsx",
-  "src/details.tsx",
+  "src/compare/view/",
+]
+description = "Renders release comparisons and owns their interaction and evidence UI."
+
+[[module]]
+name = "web-ui-common"
+paths = [
+  "src/display-text.ts",
   "src/icons.tsx",
-  "src/main.tsx",
   "src/map-painter.ts",
   "src/map-workspace.tsx",
   "src/notice.tsx",
-  "src/snapshot.tsx",
-  "src/source-code.tsx",
-  "src/source.tsx",
-  "src/structure-inspector.tsx",
-  "src/structure-map.tsx",
+  "src/ui/",
 ]
-description = "Renders viewer screens and handles interaction and map painting."
+description = "Provides reusable browser presentation and map painting for Snapshot and Compare."
 
 [[module]]
 name = "web-shared"
@@ -40,20 +61,26 @@ paths = [
   "src/compare/commit-evidence.ts",
   "src/compare/input.ts",
   "src/compare/source-alignment.ts",
-  "src/display-text.ts",
   "src/input.ts",
   "src/locale.ts",
   "src/messages.ko.ts",
   "src/messages.ts",
-  "src/source-text.ts",
+  "src/shared/",
   "src/source-syntax.ts",
+  "src/source-text.ts",
 ]
-description = "Provides address, input, localisation and source text handling."
+description = "Provides shared addresses, input, text, catalogs and data codecs."
 
 [[module]]
 name = "web-worker"
-paths = ["src/worker.ts", "src/browser-worker.ts", "src/compare/worker.ts", "src/compare/request.ts"]
-description = "Loads snapshots and carries messages to and from the browser worker."
+paths = [
+  "src/browser-worker.ts",
+  "src/compare/request.ts",
+  "src/compare/worker.ts",
+  "src/worker.ts",
+  "src/worker/",
+]
+description = "Owns worker request transport and snapshot and comparison sessions."
 
 [[module]]
 name = "web-build"
@@ -63,12 +90,12 @@ description = "Configures the Vite build."
 [[module]]
 name = "web-wasm-bindings"
 paths = ["bindings/gosanja_web.d.ts"]
-description = "Declares the browser APIs generated from the viewer model."
+description = "Declares browser APIs generated from the viewer model."
 
 [[module]]
 name = "map-wasm-bindings"
 paths = ["bindings/gosanja_map.d.ts"]
-description = "Declares the browser APIs generated from the map layout engine."
+description = "Declares browser APIs generated from the map layout engine."
 
 [[rule]]
 name = "module-layering"
@@ -77,10 +104,24 @@ group-by = "module"
 relations = ["ref", "implements"]
 reference-site = "all"
 allowed = [
-  { from = "web-ui", to = "web-shared" },
-  { from = "web-ui", to = "web-worker" },
-  { from = "web-ui", to = "web-wasm-bindings" },
-  { from = "web-ui", to = "map-wasm-bindings" },
+  { from = "web-shell", to = "web-snapshot" },
+  { from = "web-shell", to = "web-compare" },
+  { from = "web-shell", to = "web-ui-common" },
+  { from = "web-shell", to = "web-worker" },
+  { from = "web-shell", to = "web-shared" },
+  { from = "web-shell", to = "web-wasm-bindings" },
+  { from = "web-snapshot", to = "web-ui-common" },
+  { from = "web-snapshot", to = "web-worker" },
+  { from = "web-snapshot", to = "web-shared" },
+  { from = "web-snapshot", to = "web-wasm-bindings" },
+  { from = "web-snapshot", to = "map-wasm-bindings" },
+  { from = "web-compare", to = "web-ui-common" },
+  { from = "web-compare", to = "web-worker" },
+  { from = "web-compare", to = "web-shared" },
+  { from = "web-compare", to = "web-wasm-bindings" },
+  { from = "web-compare", to = "map-wasm-bindings" },
+  { from = "web-ui-common", to = "web-shared" },
+  { from = "web-ui-common", to = "web-wasm-bindings" },
   { from = "web-worker", to = "web-shared" },
   { from = "web-worker", to = "web-wasm-bindings" },
   { from = "web-shared", to = "web-wasm-bindings" },

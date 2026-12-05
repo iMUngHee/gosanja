@@ -36,7 +36,6 @@ import type { Progress } from "./browser-worker.js";
 import { CompareEntry } from "./compare/entry.tsx";
 import { useCompareText } from "./compare/messages.ts";
 import type { CompareProgress } from "./browser-worker.js";
-export type { Send } from "./browser-worker.js";
 import type { CachedSource } from "./source.js";
 
 export function App() {

@@ -2,15 +2,12 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 
-const [, , root, reportPath, adapterRoot] = process.argv;
+const [, , root, inventoryPath, adapterRoot] = process.argv;
 const require = createRequire(join(adapterRoot, "package.json"));
 const ts = require("typescript");
-const report = JSON.parse(readFileSync(reportPath, "utf8"));
-const files = report.modules.find(
-  (module) => module.name === "web-shared",
-)?.files;
-if (!files?.length)
-  throw new Error("self-check: web-shared has no indexed files");
+const files = JSON.parse(readFileSync(inventoryPath, "utf8"));
+if (!Array.isArray(files) || files.length === 0)
+  throw new Error("self-check: empty viewer web source inventory");
 
 const config = ts.readConfigFile(join(root, "tsconfig.json"), ts.sys.readFile);
 if (config.error)
@@ -19,6 +16,16 @@ if (config.error)
   );
 const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
 const bindings = join(root, "bindings");
+const snapshotWorker = "src/worker.ts";
+const compareWorker = "src/compare/worker.ts";
+const dataOwners = new Set([snapshotWorker, compareWorker]);
+const mapOwners = new Set([
+  "src/snapshot/structure-map.tsx",
+  "src/compare/map.tsx",
+]);
+const workerEntries = new Set(
+  [snapshotWorker, compareWorker].map((file) => join(root, file)),
+);
 
 for (const file of files) {
   const fileName = join(root, file);
@@ -45,12 +52,22 @@ for (const file of files) {
       (name.startsWith("/")
         ? join(root, name)
         : resolve(dirname(fileName), name));
+    const binding =
+      dirname(target) === bindings
+        ? /^gosanja_(web|map)[._]/.exec(basename(target))?.[1]
+        : undefined;
+    if (binding && !(binding === "web" ? dataOwners : mapOwners).has(file)) {
+      console.error(
+        `self-check: runtime WASM binding import: ${file} → ${specifier}`,
+      );
+      process.exitCode = 1;
+    }
     if (
-      dirname(target) === bindings &&
-      /^gosanja_(web|map)[._]/.test(basename(target))
+      workerEntries.has(target) &&
+      !(file === snapshotWorker && target === join(root, compareWorker))
     ) {
       console.error(
-        `self-check: runtime WASM binding import in web-shared: ${file} → ${specifier}`,
+        `self-check: worker implementation import: ${file} → ${specifier}`,
       );
       process.exitCode = 1;
     }
@@ -58,4 +75,6 @@ for (const file of files) {
 }
 
 if (!process.exitCode)
-  console.log("web-shared WASM binding imports are type-only");
+  console.log(
+    "viewer runtime WASM and worker implementation imports have allowed owners",
+  );

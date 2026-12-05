@@ -142,11 +142,38 @@ gate runs the viewer's own checks against the producer and schema in the same ch
 The single-snapshot structure query projects a directory or group into its children,
 reference edges, and paginated source evidence.
 
+The viewer's native and WebAssembly packages own these boundaries.
+
+| Package | Responsibility | Other viewer package it uses |
+| --- | --- | --- |
+| [Model](../viewer/model/) | Admits snapshot and diff input, indexes facts, verifies source and projects queries. File and outside-reference queries live behind the model query API. | None |
+| [Model WASM](../viewer/web-wasm/) | Admits browser data and translates the model's queries into typed snapshot, Structure, source and comparison replies. Scope, map and site projections stay behind the exported session API. | Model |
+| [Commit evidence](../viewer/commit-evidence/) | Produces verified comparison evidence from Git, including the mapping to recorded reference sites. | Model |
+| [Map scene](../viewer/map-scene/) | Lays out and routes cards, computes view transforms and handles geometry selection. | None |
+| [Map WASM](../viewer/map-wasm/) | Admits browser scene inputs and exposes the packed geometry and viewport operations. | Map scene |
+
+Map scene runs without a browser or a snapshot model. Its standalone
+[Iced proof](../viewer/map-scene/proof/iced/) consumes the scene
+outside the viewer workspace. The model uses shared schema and graph types
+from the engine workspace. Its native tests can use the core to check that
+producer output remains readable.
+
 The static browser app keeps snapshot intake and queries in a dedicated worker.
-The separate `viewer/web-wasm` crate owns the generated TypeScript boundary.
-It calls the same model APIs as native consumers. The main thread renders pages
-and owns interaction state. The worker validates inputs through the model and
-releases the active model on replacement or cancellation.
+The snapshot and comparison workers call the same model APIs as native consumers
+and release the active session on replacement or cancellation. Main-thread
+transport owns request IDs, progress and cancellation. The Structure and
+Compare map views load geometry bindings as needed. Browser rendering owns
+CSS sizes, gestures and painting.
+
+The browser shell opens the Snapshot and Compare features. Both features use
+common UI, shared data and worker transport. Common UI and workers can use
+shared data, and shared data can use generated types. Feature code belongs
+with the feature that owns its state and interaction. Put reusable presentation
+in common UI once both features use the same behavior. The
+[web policy](../viewer/web/gosanja.toml) declares each group and the allowed
+directions, including generated types. The runtime check also limits model
+and geometry binding loads to their owners and keeps the worker's implementation
+out of main-thread imports.
 
 ## Boundaries and extension paths
 
@@ -169,21 +196,19 @@ The current policies live next to their owners in
 [the engine](../gosanja.toml), [the viewer model](../viewer/gosanja.toml),
 [viewer web](../viewer/web/gosanja.toml), [Go](../adapters/go/gosanja.toml)
 and [the TypeScript adapter](../adapters/typescript/gosanja.toml).
-The full gate checks root Cargo declarations, including unused declarations,
-and the viewer-to-engine boundary. Self-check measures source references as
-a separate check. Where a target design splits a feature into more modules, put
+The full gate checks Cargo declarations within each workspace and across
+the viewer-to-engine boundary, including unused declarations. Self-check
+measures source references and also checks browser runtime import ownership.
+Where a target design splits a feature into more modules, put
 the new placement and dependency rule in its owning policy and show a passing
 path and a refused neighbour before changing the rule's status.
 
 ### Open enforcement decisions
 
-Viewer worker and binding ownership has browser and shared-import evidence.
-Enforcement of the full viewer-internal Cargo and runtime-import directions
-belongs with the viewer's module policy. Land it with a real unused declaration
-and an import witness alongside legitimate test and worker paths. CLI and Rust
-adapter module directions can reuse the same Rust snapshot while selecting a
-separate source inventory for each area. Keep the root package rule when adding
-those checks and retire this entry when the area policies and witnesses exist.
+CLI and Rust adapter module directions can reuse the same Rust snapshot
+while selecting a separate source inventory for each area. Keep the root
+package rule when adding those checks and retire this entry when the area
+policies and witnesses exist.
 
 ## What is deliberately not here
 

@@ -63,6 +63,31 @@ and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/re
   build code or configuration writes there is outside the rule, as the adapter contract
   states, and an adapter documents it.
 
+### Viewer ownership
+
+The [viewer architecture](ARCHITECTURE.md#snapshot-viewer) assigns ownership
+for native packages, bindings, workers and browser rendering. Keep new
+production paths covered by the [viewer Rust policy](../viewer/gosanja.toml)
+or [viewer web policy](../viewer/web/gosanja.toml). The Rust policy names
+viewer crate groups by their workspace-relative directories. The declaration
+gate checks Cargo metadata against those same names, including declared
+dependencies that source indexing does not observe.
+
+Use the [viewer web placement rules](../.ai/rules/viewer-web.md) when adding
+feature, shared UI, worker or data files. Keep browser dependency directions
+and runtime import ownership aligned with the policy and
+[WASM rules](../.ai/rules/wasm.md). Self-check uses the production source
+inventory for the runtime inspection. Type-only imports of generated
+declarations are checked as references. Runtime imports of generated model
+and map modules, and value imports of worker entry modules, must follow
+their runtime owners. A client can still start its worker through Vite’s
+literal module worker construction.
+
+Move tests only within their owning contracts and check the selected test
+inventory before and after. For a source move verify the generated declarations
+and binding smoke cases, and use the browser gate and affected layout and focus
+comparisons to check the unchanged behavior.
+
 ## Specifications
 
 `spec/` is normative. A change to a document, its JSON Schema, the goldens under `fixtures/` and

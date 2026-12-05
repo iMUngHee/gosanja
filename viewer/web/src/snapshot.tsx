@@ -4,7 +4,7 @@ import type { ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import type { Location, Route, Row, View } from "../bindings/gosanja_web.js";
-import type { Send } from "./app.js";
+import type { Send } from "./browser-worker.js";
 import { Brand, Dashboard, Confidence, sections } from "./dashboard.js";
 import type { Section } from "./dashboard.js";
 import { Details, EvidenceNav, PathLabel } from "./details.js";
@@ -16,7 +16,7 @@ import { SourcePane } from "./source.js";
 import type { CachedSource } from "./source.js";
 import type { MapDirection, Navigation, StructureBookmark } from "./address.js";
 import { navigationLimit } from "./address.js";
-import { StructureInspector } from "./structure-inspector.js";
+import { StructureInspector } from "./snapshot/structure-inspector.js";
 import { MapWorkspace } from "./map-workspace.js";
 
 const rootFiles: Route = { kind: "files", directory: "" };
