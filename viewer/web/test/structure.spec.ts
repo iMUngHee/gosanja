@@ -1585,6 +1585,12 @@ test("the Korean role filter fits and keeps focus at narrow widths", async ({
     await expect(filter).toBeFocused();
     await filter.selectOption("");
     const canvas = page.locator(".structure-canvas");
+    if (width === 390) {
+      // The previous viewport can still be marked fitted before the narrow notice renders.
+      await expect(
+        page.getByText("카드 2개가 화면 밖에 있습니다."),
+      ).toBeVisible();
+    }
     await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
     const before = await canvas.boundingBox();
     await filter.selectOption("roleless");
