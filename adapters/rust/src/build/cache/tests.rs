@@ -1,5 +1,7 @@
+use super::fingerprint::Inputs;
 use super::identity::{config, environment};
 use super::*;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::process::{Command, Stdio};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard};

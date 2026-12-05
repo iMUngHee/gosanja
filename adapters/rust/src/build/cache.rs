@@ -9,96 +9,29 @@
 
 mod fingerprint;
 mod identity;
+mod reuse;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::NOTE;
-use super::scripts::{Scripts, Seen};
-use super::units::{Invocation, Known};
+use super::scripts::Scripts;
+use super::units::Known;
 
+use fingerprint::hex;
 pub(super) use fingerprint::{Hashes, Sources};
-use fingerprint::{Inputs, file_digest, hex};
 pub(super) use identity::identity;
 use identity::{FORMAT, Identity};
+pub(super) use reuse::Reuse;
+use reuse::{RecordedInvocation, RecordedScript, State};
 
 const STATE: &str = "state.json";
 const CURRENT: &str = "current";
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RecordedInvocation {
-    depfile: PathBuf,
-    invocation: Invocation,
-    files: Option<BTreeMap<PathBuf, String>>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RecordedScript {
-    out_dir: PathBuf,
-    seen: Seen,
-    inputs: Option<Inputs>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct State {
-    #[serde(flatten)]
-    identity: Identity,
-    generation: String,
-    invocations: Vec<RecordedInvocation>,
-    scripts: Vec<RecordedScript>,
-}
-
-/// What a run starts from in a generation an earlier run left.
-#[derive(Default)]
-pub(super) struct Reuse {
-    pub known: Known,
-    pub scripts: Scripts,
-    /// The dep-info files of recorded invocations whose files now differ or cannot be read.
-    pub changed: BTreeSet<PathBuf>,
-    pub hashes: Hashes,
-}
-
-impl Reuse {
-    fn load(state: State, started: SystemTime) -> Self {
-        let mut reuse = Self::default();
-        for recorded in state.invocations {
-            let unchanged = recorded.files.as_ref().is_some_and(|files| {
-                files
-                    .iter()
-                    .all(|(path, digest)| file_digest(path).as_ref() == Some(digest))
-            });
-            if !unchanged {
-                reuse.changed.insert(recorded.depfile.clone());
-            }
-            reuse
-                .hashes
-                .files
-                .insert(recorded.depfile.clone(), recorded.files);
-            reuse.known.insert(recorded.depfile, recorded.invocation);
-        }
-        let mut first = BTreeMap::new();
-        let mut changed = BTreeSet::new();
-        for recorded in state.scripts {
-            if !recorded.inputs.as_ref().is_some_and(Inputs::unchanged) {
-                changed.insert(recorded.out_dir.clone());
-            }
-            reuse
-                .hashes
-                .inputs
-                .insert(recorded.out_dir.clone(), recorded.inputs);
-            first.insert(recorded.out_dir, recorded.seen);
-        }
-        reuse.scripts = Scripts::recorded(first, changed, started);
-        reuse
-    }
-}
 
 /// Whether only this user can write the cache directory `dir` and the directory that holds
 /// it: Cargo runs build scripts and loads procedural macros it finds fresh there, so another
