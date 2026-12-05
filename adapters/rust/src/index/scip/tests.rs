@@ -1,8 +1,16 @@
+use super::part::{IndexedDocument, ItemOccurrence};
+use super::scoped::{rewrite, scoped_symbols};
+use super::symbols::ScopeProposal;
 use super::*;
 use protobuf::Message as _;
+use ra_ap_ide::{FileRange, StaticIndex, TextRange};
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
 use ra_ap_project_model::{CargoConfig, RustLibSource};
 use ra_ap_vfs::AbsPathBuf;
+use scip::types::{
+    Document, Metadata, Occurrence, PositionEncoding, SymbolInformation, SymbolRole,
+    symbol_information::Kind,
+};
 use std::fmt::Write as _;
 use std::fs;
 
