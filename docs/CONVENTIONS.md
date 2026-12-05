@@ -63,6 +63,16 @@ and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/re
   build code or configuration writes there is outside the rule, as the adapter contract
   states, and an adapter documents it.
 
+### CLI ownership
+
+Keep each production Rust file under `crates/cli/src/` in exactly one group in
+the [CLI policy](../crates/cli/gosanja.toml). Self-check builds the inventory
+from tracked and unignored source paths, independently of the policy scope.
+The rule checks production references to directly defined items on the
+existing root Rust snapshot and omits Rust module targets. Self-check reports
+forbidden directions at their recorded sites. Files missing from the
+snapshot, outside the policy scope or without an owner also fail the check.
+
 ### Viewer ownership
 
 The [viewer architecture](ARCHITECTURE.md#snapshot-viewer) assigns ownership

@@ -130,6 +130,13 @@ and report observed violations and gaps under the [structure report specificatio
 The graph receives resolved module IDs and recorded sites. The CLI owns TOML parsing
 and evidence coverage judgments.
 
+The CLI entry point dispatches commands and sets process exits. Adapter
+discovery, indexing and snapshot commands own their calls into core. The
+structure command admits snapshots and evaluates rules. Its text renderer
+reads the resulting report and shared evidence. The [CLI module
+policy](../crates/cli/gosanja.toml) checks these directions on the root
+Rust snapshot, alongside the root package policy.
+
 ## Snapshot viewer
 
 The [viewer model](../viewer/README.md) is a consumer of the published snapshot. It
@@ -193,7 +200,8 @@ test together. Use [the area conventions](CONVENTIONS.md#sources-and-area-rules)
 to find test and fixture placement.
 
 The current policies live next to their owners in
-[the engine](../gosanja.toml), [the viewer model](../viewer/gosanja.toml),
+[the engine](../gosanja.toml), [CLI](../crates/cli/gosanja.toml),
+[the viewer model](../viewer/gosanja.toml),
 [viewer web](../viewer/web/gosanja.toml), [Go](../adapters/go/gosanja.toml)
 and [the TypeScript adapter](../adapters/typescript/gosanja.toml).
 The full gate checks Cargo declarations within each workspace and across
@@ -205,10 +213,9 @@ path and a refused neighbour before changing the rule's status.
 
 ### Open enforcement decisions
 
-CLI and Rust adapter module directions can reuse the same Rust snapshot
-while selecting a separate source inventory for each area. Keep the root
-package rule when adding those checks and retire this entry when the area
-policies and witnesses exist.
+A Rust adapter module policy can reuse the root Rust snapshot with an
+adapter-specific source inventory. Keep the root package rule and retire
+this entry when the adapter's policy and witnesses exist.
 
 ## What is deliberately not here
 

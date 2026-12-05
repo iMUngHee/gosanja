@@ -84,17 +84,19 @@ cargo metadata --no-deps --locked --offline --format-version 1 >"$work/cargo-eng
 cargo metadata --no-deps --locked --offline --format-version 1 \
     --manifest-path viewer/Cargo.toml >"$work/cargo-viewer.json"
 
-# policy NAME SOURCE_PREFIX SNAP CONFIG CARGO_METADATA GROUPING
+# policy NAME SOURCE_PREFIX SNAP CONFIG CARGO_METADATA GROUPING [SNAPSHOT_PREFIX]
+# Inventory selection uses SOURCE_PREFIX; a snapshot taken at the repository root keeps full paths.
 policy() {
     echo
     echo "== $1: structure policy"
     run_jq "$work/$1.expected.json" -n --arg area "$1" --arg prefix "$2" --arg repo "$here/" \
+        --arg snapshot_prefix "${7-$2}" \
         --rawfile paths "$work/source-paths" --rawfile deleted "$work/deleted-paths" \
         --slurpfile cargo "$5" '
         [ $cargo[0].packages[].manifest_path | ltrimstr($repo) | rtrimstr("Cargo.toml") ] as $packages |
         (($paths | split("\u0000") | unique) - ($deleted | split("\u0000"))) |
         map(. as $path | select(startswith($prefix)) |
-            select(if $area == "rust" or $area == "viewer-rust" then
+            select(if $area == "rust" or $area == "viewer-rust" or $area == "cli" then
                 endswith(".rs") and
                 any($packages[]; . as $package | $path |
                     startswith($package) and (ltrimstr($package) | startswith("tests/") | not)) and
@@ -105,7 +107,7 @@ policy() {
                 test("^adapters/typescript/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte)|indexer/pin\\.ts)$")
             else
                 test("^viewer/web/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte)|vite\\.config\\.ts)$")
-            end) | ltrimstr($prefix))
+            end) | ltrimstr($snapshot_prefix))
     '
     if ! sh "$jqdir/check-policy.sh" "$gosanja" "$3" "$4" "$work/$1.policy.json" "$work/$1.expected.json" "$6"; then
         failed=1
@@ -219,6 +221,7 @@ done
 report rust "$work/rust.old" "$work/rust.new" "$here"
 
 policy rust "" "$work/rust.new" "$here/gosanja.toml" "$work/cargo-engine.json" workspace-package
+policy cli crates/cli/src/ "$work/rust.new" "$here/crates/cli/gosanja.toml" "$work/cargo-engine.json" module ""
 index "$here/viewer" "$work/viewer-rust.new" --adapter "$rust_adapter"
 policy viewer-rust viewer/ "$work/viewer-rust.new" "$here/viewer/gosanja.toml" "$work/cargo-viewer.json" module
 echo

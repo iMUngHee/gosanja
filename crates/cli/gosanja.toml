@@ -1,0 +1,94 @@
+format-version = 1
+
+[scope]
+include = ["crates/cli/src/"]
+
+[[module]]
+name = "entry"
+paths = ["crates/cli/src/main.rs"]
+
+[[module]]
+name = "command"
+paths = ["crates/cli/src/command.rs"]
+
+[[module]]
+name = "discovery"
+paths = ["crates/cli/src/discover.rs", "crates/cli/src/discover/"]
+
+[[module]]
+name = "index"
+paths = ["crates/cli/src/index.rs"]
+
+[[module]]
+name = "snapshot-commands"
+paths = ["crates/cli/src/snapshot.rs"]
+
+[[module]]
+name = "structure"
+paths = [
+  "crates/cli/src/structure.rs",
+  "crates/cli/src/structure/input.rs",
+  "crates/cli/src/structure/evaluate.rs",
+]
+
+[[module]]
+name = "policy"
+paths = ["crates/cli/src/structure/policy.rs"]
+
+[[module]]
+name = "projection"
+paths = ["crates/cli/src/structure/projection.rs", "crates/cli/src/structure/projection/"]
+
+[[module]]
+name = "report"
+paths = [
+  "crates/cli/src/structure/report.rs",
+  "crates/cli/src/structure/report/directions.rs",
+  "crates/cli/src/structure/report/comparison.rs",
+]
+
+[[module]]
+name = "text"
+paths = ["crates/cli/src/structure/report/text.rs"]
+
+[[module]]
+name = "evidence"
+paths = ["crates/cli/src/structure/evidence.rs"]
+
+[[rule]]
+name = "cli-module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+# Count defined items. Module path and visibility qualifiers reference namespaces.
+target-placement = "direct-definition"
+exclude-target-kinds = ["rust:module"]
+test-attribute-pattern = '^#\[(test|cfg\(test\))\]$'
+test-entity-and-ancestors = true
+exclude-tests = true
+allowed = [
+  { from = "entry", to = "command" },
+  { from = "entry", to = "discovery" },
+  { from = "entry", to = "index" },
+  { from = "entry", to = "snapshot-commands" },
+  { from = "entry", to = "structure" },
+  { from = "discovery", to = "command" },
+  { from = "index", to = "command" },
+  { from = "index", to = "discovery" },
+  { from = "snapshot-commands", to = "command" },
+  { from = "structure", to = "command" },
+  { from = "structure", to = "policy" },
+  { from = "structure", to = "projection" },
+  { from = "structure", to = "report" },
+  { from = "structure", to = "text" },
+  { from = "structure", to = "evidence" },
+  { from = "projection", to = "policy" },
+  { from = "projection", to = "evidence" },
+  { from = "report", to = "policy" },
+  { from = "report", to = "projection" },
+  { from = "report", to = "evidence" },
+  { from = "text", to = "report" },
+  { from = "text", to = "evidence" },
+  { from = "text", to = "policy" },
+]

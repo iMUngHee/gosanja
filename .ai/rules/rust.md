@@ -13,7 +13,7 @@ paths:
 - Put snapshot joins and publication in `crates/core/`. [unchecked: trace the snapshot state and publisher]
 - Put process options and exit codes in `crates/cli/src/main.rs` or the command it calls. [unchecked: trace the public process entry point]
 - Keep CLI structure projection separate from rendering, with the renderer consuming the report it receives. See `crates/cli/src/structure/`. [unchecked: inspect the renderer imports and output]
-- Assign each new production CLI module to one owner in the CLI area inventory, using its repository-relative path. [unchecked: verify coverage on the root Rust snapshot when the area policy is registered]
+- Assign each production CLI source file to one group in `crates/cli/gosanja.toml` with its repository-relative path. [unchecked: run scripts/self-check.sh and inspect the CLI policy report]
 - Keep compiler-specific facts inside `adapters/rust/src/`, with syntax, calls, build and emission in their respective modules. [unchecked: inspect the adapter module and its call direction]
 - Keep private adapter children behind their parent interface when splitting a module. See `adapters/rust/src/build/mod.rs`. [unchecked: review visibility and direct or re-exported references in the adapter inventory]
 - Follow the owner's existing module layout, such as `build/units.rs` with `build/units/tests.rs` or `build/mod.rs` with named children. [unchecked: compare the neighbouring module and its tests]
