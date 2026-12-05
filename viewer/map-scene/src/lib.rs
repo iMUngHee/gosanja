@@ -2,6 +2,7 @@
 
 mod bundle;
 mod camera;
+mod compound;
 mod flow;
 mod layered;
 mod layout;
@@ -13,6 +14,11 @@ mod theme;
 
 pub use bundle::Branch;
 pub use camera::{Camera, MapView, Selection};
+pub use compound::{
+    Arrival, BorderPort, CompoundDirection, CompoundError, CompoundInput, CompoundItem,
+    CompoundScene, CompoundView, DirectionEmphasis, Focus, ItemEmphasis, LabelAnchor, Overview,
+    Pin, PlacedItem, Rect, RoutedDirection, SceneHit, Stroke,
+};
 pub use layered::LayerDirection;
 pub use layout::{Card, Connection, EdgeInput, LayoutError, NodeInput, Scene};
 pub use theme::{Palette, Theme};

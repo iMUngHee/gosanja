@@ -1,0 +1,412 @@
+use std::collections::BTreeMap;
+
+use crate::Point;
+
+use super::{Rect, add, routing::RoutedDirection, sub};
+
+/// A line or quadratic arc, with the real directed IDs using that paint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub from: Point,
+    pub to: Point,
+    pub control: Option<Point>,
+    pub style_group: u32,
+    pub feedback: bool,
+    pub members: Vec<u32>,
+}
+
+/// One arrow for a physical arrival, possibly shared by several directions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrival {
+    pub target: u32,
+    pub tip: Point,
+    pub direction: Point,
+    pub style_group: u32,
+    pub feedback: bool,
+    pub members: Vec<u32>,
+}
+
+impl Arrival {
+    /// Tip and base corners of the filled, six-world-unit arrival triangle.
+    #[must_use]
+    pub fn triangle(&self) -> [Point; 3] {
+        let [dx, dy] = self.direction;
+        let base = sub(self.tip, [dx * 6.0, dy * 6.0]);
+        [
+            self.tip,
+            add(base, [-dy * 3.0, dx * 3.0]),
+            add(base, [dy * 3.0, -dx * 3.0]),
+        ]
+    }
+}
+
+/// The reserved world rectangle for a direction's reference count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelAnchor {
+    pub at: Point,
+    pub attach: Point,
+    pub bounds: Rect,
+}
+
+#[derive(Clone, Copy)]
+struct Piece {
+    from: Point,
+    to: Point,
+    control: Option<Point>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PieceKey {
+    from: [u64; 2],
+    to: [u64; 2],
+    control: Option<[u64; 2]>,
+    style: u32,
+    feedback: bool,
+}
+
+type ArrivalKey = (u32, [u64; 2], [u64; 2], u32, bool);
+
+pub(super) fn build(
+    routes: &mut [RoutedDirection],
+    obstacle_boxes: &[Rect],
+) -> (Vec<Stroke>, Vec<Arrival>) {
+    let raw: Vec<_> = routes.iter().map(|route| rounded(&route.points)).collect();
+    let cuts = straight_cuts(&raw);
+    let mut strokes = Vec::<Stroke>::new();
+    let mut indices = BTreeMap::new();
+    let mut arrivals = Vec::<Arrival>::new();
+    let mut heads = BTreeMap::<ArrivalKey, usize>::new();
+    for (route, pieces) in routes.iter_mut().zip(raw) {
+        let direction = route.direction;
+        let mut store = |piece: Piece| {
+            let key = PieceKey {
+                from: piece.from.map(bits),
+                to: piece.to.map(bits),
+                control: piece.control.map(|p| p.map(bits)),
+                style: direction.style_group,
+                feedback: route.feedback,
+            };
+            let index = *indices.entry(key).or_insert_with(|| {
+                let next = strokes.len();
+                strokes.push(Stroke {
+                    from: piece.from,
+                    to: piece.to,
+                    control: piece.control,
+                    style_group: direction.style_group,
+                    feedback: route.feedback,
+                    members: Vec::new(),
+                });
+                next
+            });
+            let members = &mut strokes[index].members;
+            if members.last() != Some(&direction.id) {
+                members.push(direction.id);
+            }
+            route.strokes.push(index);
+        };
+        for piece in pieces {
+            if piece.control.is_some() {
+                store(piece);
+            } else {
+                let run = axis(piece.from, piece.to);
+                let offsets = &cuts[&(run, bits(piece.from[1 - run]))];
+                let a = offsets
+                    .binary_search_by(|v| v.total_cmp(&piece.from[run]))
+                    .unwrap();
+                let b = offsets
+                    .binary_search_by(|v| v.total_cmp(&piece.to[run]))
+                    .unwrap();
+                for i in 0..a.abs_diff(b) {
+                    let (start, end) = if a < b {
+                        (a + i, a + i + 1)
+                    } else {
+                        (a - i, a - i - 1)
+                    };
+                    let mut from = piece.from;
+                    let mut to = piece.to;
+                    from[run] = offsets[start];
+                    to[run] = offsets[end];
+                    store(Piece {
+                        from,
+                        to,
+                        control: None,
+                    });
+                }
+            }
+        }
+
+        let [.., last, tip] = route.points.as_slice() else {
+            continue;
+        };
+        let forward = unit(sub(*tip, *last));
+        let key = (
+            direction.to,
+            tip.map(bits),
+            forward.map(bits),
+            direction.style_group,
+            route.feedback,
+        );
+        let index = *heads.entry(key).or_insert_with(|| {
+            let next = arrivals.len();
+            arrivals.push(Arrival {
+                target: direction.to,
+                tip: *tip,
+                direction: forward,
+                style_group: direction.style_group,
+                feedback: route.feedback,
+                members: Vec::new(),
+            });
+            next
+        });
+        arrivals[index].members.push(direction.id);
+        route.arrival = index;
+    }
+    place_labels(routes, &strokes, obstacle_boxes);
+    (strokes, arrivals)
+}
+
+fn straight_cuts(raw: &[Vec<Piece>]) -> BTreeMap<(usize, u64), Vec<f64>> {
+    let mut cuts = BTreeMap::<(usize, u64), Vec<f64>>::new();
+    for piece in raw.iter().flatten() {
+        if piece.control.is_none() {
+            let run = axis(piece.from, piece.to);
+            cuts.entry((run, bits(piece.from[1 - run])))
+                .or_default()
+                .extend([piece.from[run], piece.to[run]]);
+        }
+    }
+    for line in cuts.values_mut() {
+        line.sort_unstable_by(f64::total_cmp);
+        line.dedup_by(|a, b| a.total_cmp(b).is_eq());
+    }
+
+    cuts
+}
+
+fn place_labels(routes: &mut [RoutedDirection], strokes: &[Stroke], obstacle_boxes: &[Rect]) {
+    // The small overview draws all counts. Larger scenes ask for counts in
+    // the focus view; their full geometry need not carry thousands of labels.
+    if routes.len() > 128 {
+        return;
+    }
+    let mut reserved = Vec::new();
+    for i in 0..routes.len() {
+        let route = &routes[i];
+        let size = label_size(route.direction.count);
+        let mut segments: Vec<_> = route.points.array_windows::<2>().copied().collect();
+        segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
+        let mut result = None;
+        'search: for distance in [0.0, 3.0, 8.0, 14.0, 22.0, 34.0, 50.0, 72.0, 100.0] {
+            for &[from, to] in &segments {
+                let delta = sub(to, from);
+                let run = axis(from, to);
+                let across = 1 - run;
+                if length(delta) < if distance > 0.0 { 3.0 } else { size[run] + 4.0 } {
+                    continue;
+                }
+                for fraction in [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9] {
+                    let attach = add(from, delta.map(|v| v * fraction));
+                    for side in [-1.0, 1.0] {
+                        let mut at = attach;
+                        let mut lead = attach;
+                        if distance > 0.0 {
+                            at[across] += side * (size[across] / 2.0 + distance);
+                            lead[across] += side * distance;
+                        }
+                        let bounds = Rect::at(sub(at, size.map(|v| v / 2.0)), size);
+                        let leader = span(attach, lead);
+                        let obstructions = |region| {
+                            obstacle_boxes
+                                .iter()
+                                .chain(&reserved)
+                                .any(|&side| overlaps(region, side))
+                                || routes.iter().enumerate().any(|(j, other)| {
+                                    i != j
+                                        && other
+                                            .points
+                                            .array_windows()
+                                            .any(|&[a, b]| overlaps(region, span(a, b)))
+                                })
+                        };
+                        if obstructions(bounds) || (distance > 0.0 && obstructions(leader)) {
+                            continue;
+                        }
+                        result = Some(LabelAnchor { at, attach, bounds });
+                        break 'search;
+                    }
+                }
+            }
+        }
+        if let Some(label) = result {
+            reserved.push(label.bounds);
+            routes[i].label = Some(label);
+        }
+    }
+    if routes.len() <= 12 {
+        place_margin_labels(routes, strokes, obstacle_boxes, &mut reserved);
+    }
+}
+
+fn label_size(count: u32) -> Point {
+    [
+        12.0 + 7.0 * f64::from(count.checked_ilog10().unwrap_or(0) + 1),
+        16.0,
+    ]
+}
+
+fn place_margin_labels(
+    routes: &mut [RoutedDirection],
+    strokes: &[Stroke],
+    obstacle_boxes: &[Rect],
+    reserved: &mut Vec<Rect>,
+) {
+    let left = obstacle_boxes
+        .iter()
+        .map(|rect| rect.max[0])
+        .chain(
+            routes
+                .iter()
+                .flat_map(|route| route.points.iter().map(|p| p[0])),
+        )
+        .chain(reserved.iter().map(|rect| rect.max[0]))
+        .fold(f64::NEG_INFINITY, f64::max)
+        + 12.0;
+    for route in routes.iter_mut().filter(|route| route.label.is_none()) {
+        let attach = route
+            .strokes
+            .iter()
+            .map(|&index| {
+                let stroke = &strokes[index];
+                let midpoint = |axis: usize| {
+                    let middle = f64::midpoint(stroke.from[axis], stroke.to[axis]);
+                    stroke
+                        .control
+                        .map_or(middle, |control| f64::midpoint(middle, control[axis]))
+                };
+                ([midpoint(0), midpoint(1)], stroke.members.len())
+            })
+            .min_by(|(a, members_a), (b, members_b)| {
+                members_a.cmp(members_b).then_with(|| b[0].total_cmp(&a[0]))
+            })
+            .map_or(route.points[0], |(point, _)| point);
+        let size = label_size(route.direction.count);
+        let top = reserved
+            .iter()
+            .filter(|rect| rect.min[0] >= left)
+            .map(|rect| rect.max[1] + 4.0)
+            .fold(attach[1] - size[1] / 2.0, f64::max);
+        let bounds = Rect::at([left, top], size);
+        let at = add(bounds.min, size.map(|v| v / 2.0));
+        reserved.push(bounds);
+        route.label = Some(LabelAnchor { at, attach, bounds });
+    }
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    (0..2).all(|axis| a.min[axis] < b.max[axis] && b.min[axis] < a.max[axis])
+}
+
+fn span(a: Point, b: Point) -> Rect {
+    Rect {
+        min: [a[0].min(b[0]), a[1].min(b[1])],
+        max: [a[0].max(b[0]), a[1].max(b[1])],
+    }
+}
+
+fn rounded(points: &[Point]) -> Vec<Piece> {
+    let Some((&first, rest)) = points.split_first() else {
+        return Vec::new();
+    };
+    let mut takeoff = first;
+    let mut pieces = Vec::new();
+    for &[previous, corner, next] in points.array_windows() {
+        let incoming = sub(previous, corner);
+        let outgoing = sub(next, corner);
+        let radius = (length(incoming) / 2.0)
+            .min(length(outgoing) / 2.0)
+            .min(5.0);
+        if axis(previous, corner) == axis(corner, next) || radius <= 0.0 {
+            continue;
+        }
+        let entry = add(corner, unit(incoming).map(|v| v * radius));
+        let exit = add(corner, unit(outgoing).map(|v| v * radius));
+        line(&mut pieces, takeoff, entry);
+        pieces.push(Piece {
+            from: entry,
+            to: exit,
+            control: Some(corner),
+        });
+        takeoff = exit;
+    }
+    if let Some(&end) = rest.last() {
+        line(&mut pieces, takeoff, end);
+    }
+    pieces
+}
+
+fn line(pieces: &mut Vec<Piece>, from: Point, to: Point) {
+    if from.map(bits) != to.map(bits) {
+        pieces.push(Piece {
+            from,
+            to,
+            control: None,
+        });
+    }
+}
+
+fn bits(value: f64) -> u64 {
+    (value + 0.0).to_bits()
+}
+
+fn axis(a: Point, b: Point) -> usize {
+    usize::from(bits(a[0]) == bits(b[0]))
+}
+
+fn length(point: Point) -> f64 {
+    point[0].abs() + point[1].abs()
+}
+
+fn unit(point: Point) -> Point {
+    point.map(|value| {
+        if value > 0.0 {
+            1.0
+        } else if value < 0.0 {
+            -1.0
+        } else {
+            0.0
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CompoundDirection;
+
+    #[test]
+    fn a_count_with_no_clear_space_beside_its_line_uses_the_margin() {
+        let mut routes = [RoutedDirection {
+            direction: CompoundDirection {
+                id: 1,
+                from: 2,
+                to: 3,
+                count: 10_000,
+                style_group: 0,
+            },
+            points: vec![[40.0, 0.0], [60.0, 0.0]],
+            borders: vec![],
+            feedback: false,
+            strokes: vec![],
+            arrival: 0,
+            label: None,
+        }];
+        let boxes = [
+            Rect::at([-200.0, -200.0], [400.0, 192.0]),
+            Rect::at([-200.0, 8.0], [400.0, 192.0]),
+        ];
+        build(&mut routes, &boxes);
+        let anchor = routes[0].label.unwrap();
+        assert!(anchor.bounds.min[0] > 200.0);
+        assert_eq!(anchor.attach.map(bits), [50.0, 0.0].map(bits));
+    }
+}

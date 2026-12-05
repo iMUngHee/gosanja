@@ -1,0 +1,575 @@
+use gosanja_viewer_map_scene::{
+    CompoundDirection, CompoundError, CompoundInput, CompoundItem, CompoundScene, LayerDirection,
+    Pin, PlacedItem,
+};
+
+fn item(id: u32, parent: Option<u32>, container: bool) -> CompoundItem {
+    CompoundItem {
+        id,
+        parent,
+        container,
+        rank: 0,
+        ordinal: id,
+        label: format!("module_{id:02}"),
+        kind: if container { "directory" } else { "module" }.into(),
+        language: "rust".into(),
+        width: None,
+        files: 1,
+        definitions: 7,
+    }
+}
+
+fn direction(id: u32, from: u32, to: u32) -> CompoundDirection {
+    CompoundDirection {
+        id,
+        from,
+        to,
+        count: 1,
+        style_group: 0,
+    }
+}
+
+fn pin(id: u32, origin: [f64; 2]) -> Pin {
+    Pin { id, origin }
+}
+
+#[test]
+fn contains_nested_groups_and_preserves_upright_cards_in_both_flows() {
+    let mut input = CompoundInput {
+        items: vec![
+            item(1, None, true),
+            item(2, Some(1), true),
+            item(3, Some(2), false),
+            item(4, Some(2), false),
+            item(5, None, true),
+            item(6, Some(5), false),
+        ],
+        directions: vec![direction(1, 3, 4), direction(2, 4, 6)],
+        ..CompoundInput::default()
+    };
+    for flow in [LayerDirection::Down, LayerDirection::Right] {
+        input.flow = flow;
+        let scene = CompoundScene::layout(input.clone()).unwrap();
+        let placed = scene.items();
+        assert_eq!(placed[2].bounds.size(), [156.0, 54.0]);
+        assert_eq!(placed[2].depth, 2);
+        assert!(placed[1].bounds.contains(placed[2].bounds.min));
+        assert!(placed[0].bounds.contains(placed[1].bounds.max));
+        assert!(placed[1].hit_box().max[1] < placed[2].bounds.min[1]);
+        assert_eq!(placed[2].rank, 0);
+        assert_eq!(placed[3].rank, 1);
+        assert_eq!(scene.directions(), &input.directions);
+    }
+}
+
+#[test]
+fn pin_is_exact_conflicts_are_typed_and_a_nearby_drop_is_available() {
+    let input = CompoundInput {
+        items: (1..=3).map(|id| item(id, None, false)).collect(),
+        ..CompoundInput::default()
+    };
+    let default = CompoundScene::layout(input.clone()).unwrap();
+    let original = default.items()[0].bounds.min;
+    let other = default.items()[1].bounds.min;
+    let far = default.items()[2].bounds.min;
+    let pinned = CompoundScene::layout(CompoundInput {
+        pins: vec![pin(1, [0.0, 20.0])],
+        ..input.clone()
+    })
+    .unwrap();
+    assert_eq!(pinned.items()[0].bounds.min, [0.0, 20.0]);
+    assert_eq!(pinned.items()[2].bounds.min, far);
+    assert_eq!(pinned.items()[0].rank, default.items()[0].rank);
+    assert!(pinned.items()[0].pinned);
+    assert_eq!(
+        CompoundScene::layout(CompoundInput {
+            pins: vec![pin(1, other), pin(2, other)],
+            ..input.clone()
+        })
+        .unwrap_err(),
+        CompoundError::PinConflict {
+            first: 2,
+            second: 1
+        },
+    );
+    let proposed = default.nearest_pin(1, other).unwrap();
+    assert_eq!(proposed.origin, [other[0], other[1] - 74.0]);
+    let moved = CompoundScene::layout(CompoundInput {
+        pins: vec![proposed],
+        ..input.clone()
+    })
+    .unwrap();
+    assert_eq!(moved.items()[0].bounds.min, proposed.origin);
+    assert_eq!(moved.items()[1].bounds.min, other);
+    assert_eq!(CompoundScene::layout(input).unwrap(), default);
+    assert_eq!(default.items()[0].bounds.min, original);
+}
+
+#[test]
+fn a_fixed_child_only_moves_its_unpinned_container_border() {
+    let input = CompoundInput {
+        items: vec![
+            item(1, None, true),
+            item(2, Some(1), false),
+            item(3, Some(1), false),
+        ],
+        ..CompoundInput::default()
+    };
+    let default = CompoundScene::layout(input.clone()).unwrap();
+    let moved = CompoundScene::layout(CompoundInput {
+        pins: vec![pin(2, [-100.0, -80.0])],
+        ..input.clone()
+    })
+    .unwrap();
+    assert_eq!(moved.items()[1].bounds.min, [-100.0, -80.0]);
+    assert_eq!(moved.items()[0].bounds.min, [-120.0, -124.0]);
+    assert_eq!(moved.items()[2].bounds.min, default.items()[2].bounds.min);
+    assert_eq!(
+        CompoundScene::layout(CompoundInput {
+            pins: vec![pin(1, [0.0, 0.0]), pin(2, [-100.0, -80.0])],
+            ..input
+        })
+        .unwrap_err(),
+        CompoundError::PinConflict {
+            first: 1,
+            second: 2
+        },
+    );
+}
+
+#[test]
+fn rejects_cycles_and_missing_direction_endpoints() {
+    let input = CompoundInput {
+        items: vec![item(1, Some(2), true), item(2, Some(1), true)],
+        ..CompoundInput::default()
+    };
+    assert_eq!(
+        CompoundScene::layout(input).unwrap_err(),
+        CompoundError::InvalidGraph(1)
+    );
+    let input = CompoundInput {
+        items: vec![item(1, None, false)],
+        directions: vec![direction(20, 1, 8)],
+        ..CompoundInput::default()
+    };
+    assert_eq!(
+        CompoundScene::layout(input).unwrap_err(),
+        CompoundError::InvalidGraph(20)
+    );
+}
+
+#[test]
+fn nested_paths_cross_only_the_borders_between_the_actual_endpoints() {
+    let input = CompoundInput {
+        items: vec![
+            item(1, None, true),
+            item(2, Some(1), true),
+            item(3, Some(2), false),
+            item(4, None, true),
+            item(5, Some(4), false),
+            item(6, Some(4), false),
+        ],
+        directions: vec![
+            direction(10, 3, 5),
+            direction(11, 3, 6),
+            direction(12, 5, 2),
+        ],
+        ..CompoundInput::default()
+    };
+    let scene = CompoundScene::layout(input).unwrap();
+    let first = &scene.routes()[0];
+    assert_eq!(first.borders, scene.routes()[1].borders);
+    assert_eq!(
+        first
+            .borders
+            .iter()
+            .map(|port| port.container)
+            .collect::<Vec<_>>(),
+        [2, 1, 4]
+    );
+    let from = &scene.items()[2];
+    let to = &scene.items()[4];
+    assert!(from.bounds.contains(first.points[0]));
+    assert!(to.bounds.contains(*first.points.last().unwrap()));
+    for port in &first.borders {
+        let container = scene
+            .items()
+            .iter()
+            .find(|i| i.item.id == port.container)
+            .unwrap();
+        assert!(container.bounds.contains(port.point));
+        assert!(
+            port.point[0].total_cmp(&container.bounds.min[0]).is_eq()
+                || port.point[0].total_cmp(&container.bounds.max[0]).is_eq()
+        );
+    }
+    assert_eq!(
+        scene.routes()[2]
+            .borders
+            .iter()
+            .map(|p| p.container)
+            .collect::<Vec<_>>(),
+        [4, 1]
+    );
+}
+
+#[test]
+fn strokes_keep_real_members_and_coalesce_a_shared_arrival() {
+    let input = CompoundInput {
+        items: (1..=4).map(|id| item(id, None, false)).collect(),
+        directions: vec![direction(4, 1, 3), direction(5, 2, 3), direction(6, 3, 4)],
+        ..CompoundInput::default()
+    };
+    let scene = CompoundScene::layout(input.clone()).unwrap();
+    let heads: Vec<_> = scene
+        .arrivals()
+        .iter()
+        .filter(|head| head.target == 3)
+        .collect();
+    assert_eq!(heads.len(), 1);
+    assert_eq!(heads[0].members, [4, 5]);
+    assert_eq!(heads[0].direction, [0.0, 1.0]);
+    assert!(
+        scene
+            .strokes()
+            .iter()
+            .any(|stroke| stroke.members == [4, 5])
+    );
+    assert!(
+        scene
+            .strokes()
+            .iter()
+            .any(|stroke| stroke.control.is_some())
+    );
+    let mut reordered = input;
+    reordered.items.reverse();
+    reordered.directions.reverse();
+    assert_eq!(scene, CompoundScene::layout(reordered).unwrap());
+}
+
+#[test]
+fn nearby_styles_do_not_lose_their_own_heads_or_members() {
+    let input = CompoundInput {
+        items: (1..=3).map(|id| item(id, None, false)).collect(),
+        directions: vec![
+            direction(7, 1, 3),
+            CompoundDirection {
+                style_group: 1,
+                ..direction(8, 2, 3)
+            },
+        ],
+        ..CompoundInput::default()
+    };
+    let scene = CompoundScene::layout(input).unwrap();
+    let arrivals: Vec<_> = scene
+        .arrivals()
+        .iter()
+        .filter(|head| head.target == 3)
+        .collect();
+    assert_eq!(arrivals.len(), 2);
+    assert_ne!(arrivals[0].style_group, arrivals[1].style_group);
+    assert!(
+        scene
+            .strokes()
+            .iter()
+            .all(|stroke| stroke.members.len() == 1)
+    );
+}
+
+#[test]
+fn a_shared_departure_and_a_shared_arrival_preserve_only_the_three_real_paths() {
+    let scene = CompoundScene::layout(CompoundInput {
+        items: (1..=4).map(|id| item(id, None, false)).collect(),
+        directions: vec![direction(7, 1, 3), direction(8, 1, 4), direction(9, 2, 4)],
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let routes = scene.routes();
+    for route in routes {
+        let id = route.direction.id;
+        assert!(
+            route
+                .strokes
+                .iter()
+                .all(|&i| scene.strokes()[i].members.contains(&id))
+        );
+    }
+    assert!(scene.strokes().iter().any(|s| s.members == [7, 8]));
+    assert!(scene.strokes().iter().any(|s| s.members == [8, 9]));
+    assert!(
+        !scene
+            .strokes()
+            .iter()
+            .any(|s| s.members.contains(&7) && s.members.contains(&9))
+    );
+    assert_eq!(scene.arrivals()[routes[1].arrival].members, [8, 9]);
+}
+
+#[test]
+fn every_count_has_an_anchor_in_a_small_scope_with_crowded_ports() {
+    let pairs = [
+        (2, 6),
+        (0, 4),
+        (2, 3),
+        (2, 3),
+        (0, 6),
+        (2, 6),
+        (0, 4),
+        (1, 2),
+        (2, 2),
+        (3, 2),
+        (3, 5),
+    ];
+    let counts = [5, 5, 120, 120, 120, 120, 5, 120, 120, 10_000, 5];
+    let scene = CompoundScene::layout(CompoundInput {
+        items: (0..7).map(|id| item(id, None, false)).collect(),
+        directions: (0..)
+            .zip(pairs)
+            .zip(counts)
+            .map(|((id, (from, to)), count)| CompoundDirection {
+                count,
+                ..direction(id, from, to)
+            })
+            .collect(),
+        flow: LayerDirection::Right,
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let mut labels = Vec::new();
+    for route in scene.routes() {
+        let anchor = route.label.unwrap();
+        assert!(scene.bounds().contains(anchor.bounds.min));
+        assert!(scene.bounds().contains(anchor.bounds.max));
+        assert!(scene.bounds().contains(anchor.attach));
+        for other in scene
+            .items()
+            .iter()
+            .map(PlacedItem::hit_box)
+            .chain(labels.iter().copied())
+        {
+            assert!(
+                (0..2).any(|i| anchor.bounds.min[i] >= other.max[i]
+                    || other.min[i] >= anchor.bounds.max[i])
+            );
+        }
+        labels.push(anchor.bounds);
+    }
+}
+
+#[test]
+fn pinned_obstacle_detours_a_dependency_without_touching_the_card() {
+    let input = CompoundInput {
+        items: (1..=3).map(|id| item(id, None, false)).collect(),
+        directions: vec![direction(4, 1, 2)],
+        ..CompoundInput::default()
+    };
+    let default = CompoundScene::layout(input.clone()).unwrap();
+    let direct = &default.routes()[0];
+    let from = direct.points[0];
+    let to = *direct.points.last().unwrap();
+    let origin = [from[0] - 78.0, f64::midpoint(from[1], to[1]) - 27.0];
+    let scene = CompoundScene::layout(CompoundInput {
+        pins: vec![pin(3, origin)],
+        ..input.clone()
+    })
+    .unwrap();
+    let obstacle = scene.items()[2].bounds;
+    assert_eq!(obstacle.min, origin);
+    let routed = &scene.routes()[0];
+    assert_eq!(routed.direction, direct.direction);
+    assert_ne!(routed.points, direct.points);
+    for [a, b] in routed.points.array_windows::<2>() {
+        let penetrates = (0..2).all(|axis| {
+            a[axis].min(b[axis]) < obstacle.max[axis] + 8.0
+                && a[axis].max(b[axis]) > obstacle.min[axis] - 8.0
+        });
+        assert!(
+            !penetrates,
+            "{a:?} to {b:?} enters the card clearance of {obstacle:?}"
+        );
+    }
+    assert_eq!(CompoundScene::layout(input).unwrap(), default);
+}
+
+#[test]
+fn camera_fit_minimap_and_directional_focus_are_independent_of_geometry() {
+    use gosanja_viewer_map_scene::{
+        CompoundView, DirectionEmphasis, ItemEmphasis, SceneHit, Selection,
+    };
+    let input = CompoundInput {
+        items: (1..=4).map(|id| item(id, None, false)).collect(),
+        directions: vec![
+            direction(4, 1, 3),
+            direction(5, 2, 3),
+            direction(6, 3, 4),
+            direction(7, 3, 3),
+        ],
+        ..CompoundInput::default()
+    };
+    let scene = CompoundScene::layout(input).unwrap();
+    let mut view = CompoundView::default();
+    let viewport = [800.0, 900.0];
+    assert!(view.fit(&scene, viewport));
+    assert!(view.camera().zoom().total_cmp(&1.0).is_eq());
+    assert!(
+        !view
+            .overview(&scene, viewport, [160.0, 112.0])
+            .unwrap()
+            .show
+    );
+    view.pan([800.0, 0.0]);
+    let outside = view.overview(&scene, viewport, [160.0, 112.0]).unwrap();
+    assert!(outside.show);
+    assert!(outside.viewport.is_none());
+    assert!(view.fit(&scene, viewport));
+    let center = scene.items()[2].bounds.min;
+    let [tx, ty] = view.camera().offset();
+    assert_eq!(
+        view.pick(&scene, [center[0] + tx + 10.0, center[1] + ty + 10.0]),
+        Some(SceneHit::Item(3))
+    );
+    assert_eq!(view.selection(), Some(Selection::Card(3)));
+    let focus = view.focus(&scene);
+    assert_eq!(
+        focus.items,
+        [
+            ItemEmphasis::Neighbour,
+            ItemEmphasis::Neighbour,
+            ItemEmphasis::Selected,
+            ItemEmphasis::Neighbour
+        ]
+    );
+    assert_eq!(
+        focus.directions,
+        [
+            DirectionEmphasis::Incoming,
+            DirectionEmphasis::Incoming,
+            DirectionEmphasis::Outgoing,
+            DirectionEmphasis::Both
+        ]
+    );
+    view.set_hidden_edges([4]);
+    assert_eq!(view.focus(&scene).directions[0], DirectionEmphasis::Hidden);
+    view.zoom_at([400.0, 450.0], 3.0);
+    assert!(
+        view.overview(&scene, viewport, [160.0, 112.0])
+            .unwrap()
+            .show
+    );
+    let original = view.overview(&scene, viewport, [160.0, 112.0]).unwrap();
+    view.pan([80.0, 140.0]);
+    let panned = view.overview(&scene, viewport, [160.0, 112.0]).unwrap();
+    assert_ne!(original.viewport, panned.viewport);
+    assert_eq!(original.offset, panned.offset);
+}
+
+#[test]
+fn selecting_a_group_highlights_only_dependencies_crossing_its_boundary() {
+    use gosanja_viewer_map_scene::{CompoundView, DirectionEmphasis, ItemEmphasis, Selection};
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![
+            item(1, None, true),
+            item(2, Some(1), false),
+            item(3, Some(1), false),
+            item(4, None, false),
+        ],
+        directions: vec![
+            direction(10, 2, 3),
+            direction(11, 3, 4),
+            direction(12, 4, 2),
+        ],
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let mut view = CompoundView::default();
+    assert!(view.select(&scene, Some(Selection::Card(1))));
+    let focus = view.focus(&scene);
+    assert_eq!(
+        focus.items,
+        [
+            ItemEmphasis::Selected,
+            ItemEmphasis::Other,
+            ItemEmphasis::Other,
+            ItemEmphasis::Neighbour
+        ]
+    );
+    assert_eq!(
+        focus.directions,
+        [
+            DirectionEmphasis::Other,
+            DirectionEmphasis::Outgoing,
+            DirectionEmphasis::Incoming
+        ]
+    );
+}
+
+#[test]
+fn focus_reports_visible_counts_that_have_no_line_anchor() {
+    use gosanja_viewer_map_scene::{CompoundView, Selection};
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![item(1, None, false), item(2, None, false)],
+        directions: (0..129).map(|id| direction(id, 1, 2)).collect(),
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let mut view = CompoundView::default();
+    assert_eq!(view.focus(&scene).unplaced_labels, Vec::<u32>::new());
+    assert!(view.select(&scene, Some(Selection::Edge(23))));
+    assert_eq!(view.focus(&scene).unplaced_labels, [23]);
+    view.set_hidden_edges([23]);
+    assert_eq!(view.focus(&scene).unplaced_labels, Vec::<u32>::new());
+}
+
+#[test]
+fn fit_below_the_interaction_floor_does_not_jump_on_zoom_out() {
+    use gosanja_viewer_map_scene::CompoundView;
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![item(1, None, false), item(2, None, false)],
+        pins: vec![pin(1, [-20_000.0, 0.0]), pin(2, [20_000.0, 0.0])],
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let mut view = CompoundView::default();
+    assert!(view.fit(&scene, [800.0, 900.0]));
+    let scale = view.camera().zoom();
+    assert!(scale < 0.16);
+    view.zoom_at([400.0, 450.0], 0.8);
+    assert!(scale.total_cmp(&view.camera().zoom()).is_eq());
+}
+
+#[test]
+fn crowded_compartments_keep_every_direction_and_arrival() {
+    let mut input = CompoundInput::default();
+    for group in 0..30 {
+        let root = group * 10;
+        input.items.push(item(root, None, true));
+        input
+            .items
+            .extend((1..10).map(|child| item(root + child, Some(root), false)));
+        input.directions.extend(
+            (0..9)
+                .flat_map(|source| (1..=5).map(move |distance| (source, (source + distance) % 9)))
+                .take(40)
+                .enumerate()
+                .map(|(index, (from, to))| {
+                    direction(
+                        group * 40 + u32::try_from(index).unwrap(),
+                        root + from + 1,
+                        root + to + 1,
+                    )
+                }),
+        );
+    }
+    let scene = CompoundScene::layout(input).unwrap();
+    assert_eq!(scene.items().len(), 300);
+    assert_eq!(scene.routes().len(), 1_200);
+    assert!(scene.routes().iter().all(|route| route.borders.is_empty()));
+    assert_eq!(
+        scene
+            .arrivals()
+            .iter()
+            .map(|head| head.members.len())
+            .sum::<usize>(),
+        1_200
+    );
+}

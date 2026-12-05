@@ -1,0 +1,464 @@
+//! Layout for explicit nested items and stable, directed dependency IDs.
+
+mod placement;
+mod routing;
+mod strokes;
+mod view;
+
+pub use routing::{BorderPort, RoutedDirection};
+pub use strokes::{Arrival, LabelAnchor, Stroke};
+pub use view::{CompoundView, DirectionEmphasis, Focus, ItemEmphasis, Overview, SceneHit};
+
+use std::{collections::BTreeMap, error::Error, fmt};
+
+use crate::{LayerDirection, Point};
+
+const ITEM_LIMIT: usize = 4_096;
+const DIRECTION_LIMIT: usize = 32_768;
+const DEPTH_LIMIT: usize = 32;
+const COORDINATE_LIMIT: f64 = 1_000_000.0;
+const CARD_WIDTH: f64 = 156.0;
+const CARD_HEIGHT: f64 = 54.0;
+const HEADER: f64 = 24.0;
+const CLEARANCE: f64 = 20.0;
+
+/// A closed, axis-aligned rectangle in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub min: Point,
+    pub max: Point,
+}
+
+impl Rect {
+    #[must_use]
+    pub fn at(origin: Point, size: Point) -> Self {
+        Self {
+            min: origin,
+            max: add(origin, size),
+        }
+    }
+
+    #[must_use]
+    pub fn size(self) -> Point {
+        sub(self.max, self.min)
+    }
+
+    #[must_use]
+    pub fn contains(self, [x, y]: Point) -> bool {
+        (self.min[0]..=self.max[0]).contains(&x) && (self.min[1]..=self.max[1]).contains(&y)
+    }
+
+    fn interior(self, [x, y]: Point) -> bool {
+        self.min[0] < x && x < self.max[0] && self.min[1] < y && y < self.max[1]
+    }
+
+    fn shifted(self, delta: Point) -> Self {
+        Self {
+            min: add(self.min, delta),
+            max: add(self.max, delta),
+        }
+    }
+
+    fn include(self, other: Self) -> Self {
+        Self {
+            min: [self.min[0].min(other.min[0]), self.min[1].min(other.min[1])],
+            max: [self.max[0].max(other.max[0]), self.max[1].max(other.max[1])],
+        }
+    }
+}
+
+/// The caller owns the identity, ancestry and display metadata of each visible item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompoundItem {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub container: bool,
+    pub rank: u32,
+    pub ordinal: u32,
+    pub label: String,
+    pub kind: String,
+    pub language: String,
+    /// A measured upright width. The layout reserves at least a two-row card.
+    pub width: Option<f64>,
+    pub files: u32,
+    pub definitions: u32,
+}
+
+/// An original dependency. Style groups with different values keep separate strokes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompoundDirection {
+    pub id: u32,
+    pub from: u32,
+    pub to: u32,
+    pub count: u32,
+    pub style_group: u32,
+}
+
+/// A fixed world origin for an item or container.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pin {
+    pub id: u32,
+    pub origin: Point,
+}
+
+/// All geometry inputs for one scope. Empty pins restore the computed layout.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompoundInput {
+    pub items: Vec<CompoundItem>,
+    pub directions: Vec<CompoundDirection>,
+    pub pins: Vec<Pin>,
+    pub flow: LayerDirection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompoundError {
+    InvalidGraph(u32),
+    InvalidPin(u32),
+    PinConflict { first: u32, second: u32 },
+    Capacity(&'static str),
+    Unroutable { edge: u32 },
+}
+
+impl fmt::Display for CompoundError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::InvalidGraph(id) => write!(f, "invalid map graph record {id}"),
+            Self::InvalidPin(id) => write!(f, "invalid pin for item {id}"),
+            Self::PinConflict { first, second } => {
+                write!(
+                    f,
+                    "the fixed positions of items {first} and {second} conflict"
+                )
+            }
+            Self::Capacity(resource) => write!(f, "compound map exceeds its {resource} limit"),
+            Self::Unroutable { edge } => write!(f, "no clearance path for direction {edge}"),
+        }
+    }
+}
+
+impl Error for CompoundError {}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedItem {
+    pub item: CompoundItem,
+    pub bounds: Rect,
+    pub depth: usize,
+    pub pinned: bool,
+    pub rank: usize,
+    pub ordinal: usize,
+}
+
+impl PlacedItem {
+    /// Only the header of an expanded group covers its contents for picking.
+    #[must_use]
+    pub fn hit_box(&self) -> Rect {
+        if self.item.container {
+            Rect::at(self.bounds.min, [self.bounds.size()[0], HEADER])
+        } else {
+            self.bounds
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompoundScene {
+    items: Vec<PlacedItem>,
+    directions: Vec<CompoundDirection>,
+    routes: Vec<RoutedDirection>,
+    strokes: Vec<Stroke>,
+    arrivals: Vec<Arrival>,
+    bounds: Rect,
+}
+
+impl CompoundScene {
+    /// Computes a complete scene from admitted graph records and explicit pins.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid graph, out-of-range pins or conflicting fixed positions.
+    pub fn layout(input: CompoundInput) -> Result<Self, CompoundError> {
+        let graph = Graph::new(input)?;
+        let mut spacing = 0.0;
+        let mut expansions = [8.0, 16.0, 32.0, 64.0].into_iter();
+        let (rects, slots, bounds, mut routes) = loop {
+            let (rects, slots) = placement::place(&graph, spacing)?;
+            let bounds = rects
+                .iter()
+                .copied()
+                .reduce(Rect::include)
+                .unwrap_or_else(|| Rect::at([0.0; 2], [0.0; 2]));
+            match routing::route(&graph, &rects, &slots, bounds) {
+                Ok(routes) => break (rects, slots, bounds, routes),
+                Err(error @ CompoundError::Unroutable { .. }) => {
+                    spacing = expansions.next().ok_or(error)?;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let obstacles: Vec<_> = graph
+            .items
+            .iter()
+            .zip(&rects)
+            .map(|(item, rect)| {
+                if item.container {
+                    Rect::at(rect.min, [rect.size()[0], HEADER])
+                } else {
+                    *rect
+                }
+            })
+            .collect();
+        let (strokes, arrivals) = strokes::build(&mut routes, &obstacles);
+        let bounds = if routes.len() <= 12 {
+            routes
+                .iter()
+                .filter_map(|route| route.label)
+                .fold(bounds, |bounds, label| bounds.include(label.bounds))
+        } else {
+            bounds
+        };
+        let bounds = routes
+            .iter()
+            .flat_map(|route| route.points.iter())
+            .fold(bounds, |rect, &point| {
+                rect.include(Rect::at(point, [0.0; 2]))
+            });
+        let items = graph
+            .items
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let [rank, ordinal] = slots[i];
+                PlacedItem {
+                    item,
+                    bounds: rects[i],
+                    depth: graph.depths[i],
+                    pinned: graph.pins[i].is_some(),
+                    rank,
+                    ordinal,
+                }
+            })
+            .collect();
+        Ok(Self {
+            items,
+            directions: graph.directions,
+            routes,
+            strokes,
+            arrivals,
+            bounds,
+        })
+    }
+
+    #[must_use]
+    pub fn items(&self) -> &[PlacedItem] {
+        &self.items
+    }
+
+    #[must_use]
+    pub fn directions(&self) -> &[CompoundDirection] {
+        &self.directions
+    }
+
+    #[must_use]
+    pub fn routes(&self) -> &[RoutedDirection] {
+        &self.routes
+    }
+
+    #[must_use]
+    pub fn strokes(&self) -> &[Stroke] {
+        &self.strokes
+    }
+
+    #[must_use]
+    pub fn arrivals(&self) -> &[Arrival] {
+        &self.arrivals
+    }
+
+    #[must_use]
+    pub const fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    /// Finds the closest origin that clears the visible sibling rectangles.
+    ///
+    /// The caller can preview the proposal and use it as a pin in a new layout.
+    /// The current scene is immutable.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown items or nonfinite/out-of-range coordinates.
+    pub fn nearest_pin(&self, id: u32, requested: Point) -> Result<Pin, CompoundError> {
+        let item = self
+            .item(id)
+            .filter(|_| valid_point(requested))
+            .ok_or(CompoundError::InvalidPin(id))?;
+        let others = self
+            .items
+            .iter()
+            .filter(|other| other.item.id != id && other.item.parent == item.item.parent)
+            .map(|other| other.bounds);
+        let minimum = item
+            .item
+            .parent
+            .and_then(|parent| self.item(parent))
+            .filter(|parent| parent.pinned)
+            .map(|parent| add(parent.bounds.min, [CLEARANCE, HEADER + CLEARANCE]));
+        let origin = placement::nearest(requested, item.bounds.size(), others, minimum);
+        if !valid_point(origin) {
+            return Err(CompoundError::InvalidPin(id));
+        }
+        Ok(Pin { id, origin })
+    }
+
+    fn item(&self, id: u32) -> Option<&PlacedItem> {
+        self.items
+            .binary_search_by_key(&id, |placed| placed.item.id)
+            .ok()
+            .map(|index| &self.items[index])
+    }
+}
+
+#[derive(Debug)]
+struct Graph {
+    items: Vec<CompoundItem>,
+    directions: Vec<CompoundDirection>,
+    indices: BTreeMap<u32, usize>,
+    parents: Vec<usize>,
+    children: Vec<Vec<usize>>,
+    depths: Vec<usize>,
+    pins: Vec<Option<Point>>,
+    flow: LayerDirection,
+}
+
+impl Graph {
+    fn new(mut input: CompoundInput) -> Result<Self, CompoundError> {
+        let root = input.items.len();
+        if root > ITEM_LIMIT {
+            return Err(CompoundError::Capacity("item count"));
+        }
+        if input.directions.len() > DIRECTION_LIMIT {
+            return Err(CompoundError::Capacity("direction count"));
+        }
+        input.items.sort_unstable_by_key(|item| item.id);
+        input
+            .directions
+            .sort_unstable_by_key(|direction| direction.id);
+        input.pins.sort_unstable_by_key(|pin| pin.id);
+        let indices: BTreeMap<_, _> = input
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (item.id, i))
+            .collect();
+        let mut children = vec![Vec::new(); root + 1];
+        let mut parents = Vec::with_capacity(root);
+        for (i, item) in input.items.iter().enumerate() {
+            if indices[&item.id] != i
+                || item
+                    .width
+                    .is_some_and(|width| !width.is_finite() || width <= 0.0 || width > 65_536.0)
+            {
+                return Err(CompoundError::InvalidGraph(item.id));
+            }
+            let parent = if let Some(id) = item.parent {
+                indices
+                    .get(&id)
+                    .copied()
+                    .filter(|&parent| input.items[parent].container)
+                    .ok_or(CompoundError::InvalidGraph(item.id))?
+            } else {
+                root
+            };
+            parents.push(parent);
+            children[parent].push(i);
+        }
+        let mut depths = vec![0; root];
+        let mut pending = children[root].clone();
+        let mut visited = 0;
+        while let Some(index) = pending.pop() {
+            depths[index] = if parents[index] == root {
+                0
+            } else {
+                depths[parents[index]] + 1
+            };
+            if depths[index] > DEPTH_LIMIT {
+                return Err(CompoundError::Capacity("nesting depth"));
+            }
+            visited += 1;
+            pending.extend(&children[index]);
+        }
+        if visited != root {
+            let index = (0..root)
+                .find(|&i| parents[i] != root && depths[i] == 0)
+                .unwrap();
+            return Err(CompoundError::InvalidGraph(input.items[index].id));
+        }
+        if let Some(direction) = input.directions.iter().enumerate().find_map(|(i, edge)| {
+            let duplicate = i > 0 && input.directions[i - 1].id == edge.id;
+            (duplicate || !indices.contains_key(&edge.from) || !indices.contains_key(&edge.to))
+                .then_some(edge)
+        }) {
+            return Err(CompoundError::InvalidGraph(direction.id));
+        }
+        let mut pins = vec![None; root];
+        for pin in input.pins {
+            let index = indices
+                .get(&pin.id)
+                .copied()
+                .ok_or(CompoundError::InvalidPin(pin.id))?;
+            if !valid_point(pin.origin) || pins[index].replace(canonical(pin.origin)).is_some() {
+                return Err(CompoundError::InvalidPin(pin.id));
+            }
+        }
+        Ok(Self {
+            items: input.items,
+            directions: input.directions,
+            indices,
+            parents,
+            children,
+            depths,
+            pins,
+            flow: input.flow,
+        })
+    }
+
+    fn root(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Returns siblings at the first common compartment. When an endpoint is
+    /// itself that compartment, it has no sibling representative there.
+    fn sibling_pair(&self, mut a: usize, mut b: usize) -> Option<(usize, usize, usize)> {
+        while self.depths[a] > self.depths[b] {
+            a = self.parents[a];
+        }
+        while self.depths[b] > self.depths[a] {
+            b = self.parents[b];
+        }
+        if a == b {
+            return None;
+        }
+        while self.parents[a] != self.parents[b] {
+            a = self.parents[a];
+            b = self.parents[b];
+        }
+        Some((self.parents[a], a, b))
+    }
+}
+
+fn add(a: Point, b: Point) -> Point {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn valid_point(point: Point) -> bool {
+    point
+        .iter()
+        .all(|v| (-COORDINATE_LIMIT..=COORDINATE_LIMIT).contains(v))
+}
+
+fn canonical(point: Point) -> Point {
+    point.map(|value| if value == 0.0 { 0.0 } else { value })
+}

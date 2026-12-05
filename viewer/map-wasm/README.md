@@ -1,5 +1,11 @@
 # Map scene bindings
 
+`CompoundMapScene` supplies nested containers, exact pin revisions, shared
+strokes, capped Fit and minimap geometry. See the
+[compound scene input, packed arrays and browser proof](../docs/map-scene.md).
+The flat `MapScene` below serves the Structure and Compare viewers until
+they migrate.
+
 `gosanja-viewer-map-scene` lays out cards and routes edges from the supplied
 ranks, ordinals and IDs. `gosanja-viewer-map-wasm` exposes the same layout,
 camera and selection to browser callers. The model or caller owns the IDs and

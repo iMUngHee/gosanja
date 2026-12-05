@@ -1,0 +1,384 @@
+use std::collections::BTreeSet;
+
+use crate::{Camera, Point, Selection};
+
+use super::{CompoundScene, Rect, Stroke, add, sub};
+
+const MIN_ZOOM: f64 = 0.16;
+const HIT_RADIUS: f64 = 6.0;
+const HIT_TIE: f64 = 0.25;
+const FIT_TOLERANCE: f64 = 1.0e-8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemEmphasis {
+    Other,
+    Selected,
+    Neighbour,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectionEmphasis {
+    Other,
+    Incoming,
+    Outgoing,
+    Both,
+    Selected,
+    Hidden,
+}
+
+/// State entries in the scene's item and direction order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Focus {
+    pub items: Vec<ItemEmphasis>,
+    pub directions: Vec<DirectionEmphasis>,
+    /// Visible counts that need a list entry because they have no line label.
+    pub unplaced_labels: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SceneHit {
+    Item(u32),
+    Directions(Vec<u32>),
+}
+
+/// Maps scene coordinates to an aspect-preserving minimap and shows the clipped camera viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Overview {
+    pub scale: f64,
+    pub offset: Point,
+    pub viewport: Option<Rect>,
+    pub show: bool,
+}
+
+/// Camera and selection state for an immutable compound scene.
+#[derive(Debug)]
+pub struct CompoundView {
+    camera: Camera,
+    minimum: f64,
+    selection: Option<Selection>,
+    hidden: BTreeSet<u32>,
+}
+
+impl Default for CompoundView {
+    fn default() -> Self {
+        Self {
+            camera: Camera::default(),
+            minimum: MIN_ZOOM,
+            selection: None,
+            hidden: BTreeSet::new(),
+        }
+    }
+}
+
+impl CompoundView {
+    #[must_use]
+    pub const fn camera(&self) -> Camera {
+        self.camera
+    }
+
+    #[must_use]
+    pub const fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    pub fn pan(&mut self, delta: Point) {
+        self.camera.pan(delta);
+    }
+
+    pub fn zoom_at(&mut self, anchor: Point, multiplier: f64) {
+        self.camera
+            .zoom_with_floor(anchor, multiplier, self.minimum);
+    }
+
+    /// Fits the complete scene in CSS pixels, without magnifying small scopes.
+    /// Returns false for an invalid viewport and leaves the camera unchanged.
+    pub fn fit(&mut self, scene: &CompoundScene, viewport: Point) -> bool {
+        let Some((offset, scale)) = transform(scene.bounds(), viewport, 14.0, 1.0) else {
+            return false;
+        };
+        self.minimum = MIN_ZOOM.min(scale);
+        self.camera.frame(offset, scale);
+        true
+    }
+
+    pub fn set_hidden_edges(&mut self, ids: impl IntoIterator<Item = u32>) {
+        self.hidden = ids.into_iter().collect();
+        if matches!(self.selection, Some(Selection::Edge(id)) if self.hidden.contains(&id)) {
+            self.selection = None;
+        }
+    }
+
+    pub fn select(&mut self, scene: &CompoundScene, selection: Option<Selection>) -> bool {
+        let valid = match selection {
+            Some(Selection::Card(id)) => scene.item(id).is_some(),
+            Some(Selection::Edge(id)) => {
+                scene
+                    .directions()
+                    .binary_search_by_key(&id, |e| e.id)
+                    .is_ok()
+                    && !self.hidden.contains(&id)
+            }
+            None => true,
+        };
+        if valid {
+            self.selection = selection;
+        }
+        valid
+    }
+
+    #[must_use]
+    pub fn focus(&self, scene: &CompoundScene) -> Focus {
+        let mut items = vec![ItemEmphasis::Other; scene.items().len()];
+        let directions: Vec<_> = scene
+            .directions()
+            .iter()
+            .map(|edge| {
+                if self.hidden.contains(&edge.id) {
+                    return DirectionEmphasis::Hidden;
+                }
+                match self.selection {
+                    Some(Selection::Edge(id)) if edge.id == id => {
+                        neighbour(scene, &mut items, edge.from);
+                        neighbour(scene, &mut items, edge.to);
+                        DirectionEmphasis::Selected
+                    }
+                    Some(Selection::Card(id)) if edge.from == id && edge.to == id => {
+                        DirectionEmphasis::Both
+                    }
+                    Some(Selection::Card(id)) => {
+                        match (inside(scene, edge.from, id), inside(scene, edge.to, id)) {
+                            (true, false) => {
+                                neighbour(scene, &mut items, edge.to);
+                                DirectionEmphasis::Outgoing
+                            }
+                            (false, true) => {
+                                neighbour(scene, &mut items, edge.from);
+                                DirectionEmphasis::Incoming
+                            }
+                            _ => DirectionEmphasis::Other,
+                        }
+                    }
+                    _ => DirectionEmphasis::Other,
+                }
+            })
+            .collect();
+        if let Some(Selection::Card(id)) = self.selection
+            && let Ok(index) = scene.items().binary_search_by_key(&id, |item| item.item.id)
+        {
+            items[index] = ItemEmphasis::Selected;
+        }
+        let always_show = directions.len() <= 12;
+        let unplaced_labels = scene
+            .routes()
+            .iter()
+            .zip(&directions)
+            .filter_map(|(route, &emphasis)| {
+                (route.label.is_none()
+                    && emphasis != DirectionEmphasis::Hidden
+                    && (always_show || emphasis != DirectionEmphasis::Other))
+                    .then_some(route.direction.id)
+            })
+            .collect();
+        Focus {
+            items,
+            directions,
+            unplaced_labels,
+        }
+    }
+
+    /// Picks the deepest item or the visible arrival/stroke membership under a CSS point.
+    #[must_use]
+    pub fn hit(&self, scene: &CompoundScene, viewport: Point) -> Option<SceneHit> {
+        let world = self.camera.world_point(viewport);
+        if let Some(item) = scene
+            .items()
+            .iter()
+            .filter(|item| item.hit_box().contains(world))
+            .max_by_key(|item| item.depth)
+        {
+            return Some(SceneHit::Item(item.item.id));
+        }
+        let heads = scene
+            .arrivals()
+            .iter()
+            .filter(|head| triangle_contains(head.triangle(), world))
+            .flat_map(|head| self.visible(&head.members))
+            .collect::<BTreeSet<_>>();
+        if !heads.is_empty() {
+            return Some(SceneHit::Directions(heads.into_iter().collect()));
+        }
+
+        let limit = HIT_RADIUS / self.camera.zoom();
+        let tie = HIT_TIE / self.camera.zoom();
+        let candidates: Vec<_> = scene
+            .strokes()
+            .iter()
+            .filter(|stroke| self.visible(&stroke.members).next().is_some())
+            .filter_map(|stroke| {
+                let distance = distance(stroke, world);
+                (distance <= limit).then_some((distance, stroke))
+            })
+            .collect();
+        if let Some(closest) = candidates.iter().map(|(d, _)| *d).min_by(f64::total_cmp) {
+            let members: BTreeSet<_> = candidates
+                .into_iter()
+                .filter(|(dist, _)| *dist <= closest + tie)
+                .flat_map(|(_, stroke)| self.visible(&stroke.members))
+                .collect();
+            return Some(SceneHit::Directions(members.into_iter().collect()));
+        }
+        scene
+            .items()
+            .iter()
+            .filter(|item| item.item.container && item.bounds.contains(world))
+            .max_by_key(|item| item.depth)
+            .map(|item| SceneHit::Item(item.item.id))
+    }
+
+    /// A shared hit remains a choice. It does not implicitly select an edge.
+    pub fn pick(&mut self, scene: &CompoundScene, viewport: Point) -> Option<SceneHit> {
+        let hit = self.hit(scene, viewport);
+        match &hit {
+            Some(SceneHit::Item(id)) => self.selection = Some(Selection::Card(*id)),
+            Some(SceneHit::Directions(ids)) if ids.len() == 1 => {
+                self.selection = Some(Selection::Edge(ids[0]));
+            }
+            None => self.selection = None,
+            _ => {}
+        }
+        hit
+    }
+
+    /// Supplies the minimap transform and the clipped camera viewport in minimap pixels.
+    #[must_use]
+    pub fn overview(
+        &self,
+        scene: &CompoundScene,
+        viewport: Point,
+        size: Point,
+    ) -> Option<Overview> {
+        if !valid_size(viewport) {
+            return None;
+        }
+        let bounds = scene.bounds();
+        let (offset, scale) = transform(bounds, size, 4.0, f64::MAX)?;
+        let min = self.camera.world_point([0.0; 2]);
+        let max = self.camera.world_point(viewport);
+        let clipped = Rect {
+            min: [bounds.min[0].max(min[0]), bounds.min[1].max(min[1])],
+            max: [bounds.max[0].min(max[0]), bounds.max[1].min(max[1])],
+        };
+        let mini = |point: Point| add(offset, point.map(|v| v * scale));
+        Some(Overview {
+            scale,
+            offset,
+            viewport: (0..2)
+                .all(|i| clipped.min[i] <= clipped.max[i])
+                .then(|| Rect {
+                    min: mini(clipped.min),
+                    max: mini(clipped.max),
+                }),
+            show: (0..2).any(|i| {
+                bounds.min[i] < min[i] - FIT_TOLERANCE || bounds.max[i] > max[i] + FIT_TOLERANCE
+            }),
+        })
+    }
+
+    fn visible<'a>(&'a self, members: &'a [u32]) -> impl Iterator<Item = u32> + 'a {
+        members
+            .iter()
+            .copied()
+            .filter(|id| !self.hidden.contains(id))
+    }
+}
+
+fn valid_size(size: Point) -> bool {
+    size.into_iter().all(|v| v.is_finite() && v > 0.0)
+}
+
+fn transform(bounds: Rect, viewport: Point, inset: f64, ceiling: f64) -> Option<(Point, f64)> {
+    if !valid_size(viewport) {
+        return None;
+    }
+    let [width, height] = bounds.size();
+    let pad = inset.min(viewport[0].min(viewport[1]) / 4.0);
+    let scale = if width > 0.0 || height > 0.0 {
+        ceiling
+            .min((viewport[0] - 2.0 * pad) / width)
+            .min((viewport[1] - 2.0 * pad) / height)
+    } else {
+        1.0
+    };
+    let offset = [
+        (viewport[0] - width * scale) / 2.0 - bounds.min[0] * scale,
+        (viewport[1] - height * scale) / 2.0 - bounds.min[1] * scale,
+    ];
+    Some((offset, scale))
+}
+
+fn neighbour(scene: &CompoundScene, items: &mut [ItemEmphasis], id: u32) {
+    if let Ok(index) = scene.items().binary_search_by_key(&id, |item| item.item.id) {
+        items[index] = ItemEmphasis::Neighbour;
+    }
+}
+
+fn inside(scene: &CompoundScene, mut id: u32, ancestor: u32) -> bool {
+    loop {
+        if id == ancestor {
+            return true;
+        }
+        let Some(parent) = scene.item(id).and_then(|item| item.item.parent) else {
+            return false;
+        };
+        id = parent;
+    }
+}
+
+fn triangle_contains(vertices: [Point; 3], point: Point) -> bool {
+    let cross = |start, end| {
+        let [dx, dy] = sub(end, start);
+        let [px, py] = sub(point, start);
+        dx * py - dy * px
+    };
+    let [first, second, third] = vertices;
+    let areas = [
+        cross(first, second),
+        cross(second, third),
+        cross(third, first),
+    ];
+    areas.iter().all(|&area| area >= 0.0) || areas.iter().all(|&area| area <= 0.0)
+}
+
+fn distance(stroke: &Stroke, point: Point) -> f64 {
+    let Some(control) = stroke.control else {
+        return segment_distance(stroke.from, stroke.to, point);
+    };
+    let mut from = stroke.from;
+    let mut distance = f64::INFINITY;
+    // The scene bounds arcs to radius five. Twelve chords keep the picking
+    // approximation subpixel across the complete supported zoom range.
+    for step in 1..=12 {
+        let t = f64::from(step) / 12.0;
+        let s = 1.0 - t;
+        let next = [
+            s * s * stroke.from[0] + 2.0 * s * t * control[0] + t * t * stroke.to[0],
+            s * s * stroke.from[1] + 2.0 * s * t * control[1] + t * t * stroke.to[1],
+        ];
+        distance = distance.min(segment_distance(from, next, point));
+        from = next;
+    }
+    distance
+}
+
+fn segment_distance(start: Point, end: Point, point: Point) -> f64 {
+    let delta = sub(end, start);
+    let from = sub(point, start);
+    let square = delta[0] * delta[0] + delta[1] * delta[1];
+    let t = if square > 0.0 {
+        ((delta[0] * from[0] + delta[1] * from[1]) / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let [x, y] = sub(from, delta.map(|v| v * t));
+    x.hypot(y)
+}

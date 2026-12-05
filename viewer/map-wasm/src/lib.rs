@@ -1,5 +1,12 @@
 //! Browser bindings for the pure map scene.
 
+mod compound;
+
+pub use compound::{
+    CompoundFocus, CompoundHit, CompoundMapInput, CompoundMapScene, CompoundOverview,
+    PackedCompoundScene,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_viewer_map_scene::{

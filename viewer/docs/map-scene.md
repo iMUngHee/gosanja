@@ -1,0 +1,179 @@
+# Compound map scene
+
+`gosanja-viewer-map-scene` turns one visible scope into an immutable
+`CompoundScene`. The caller supplies stable item IDs, parent IDs for expanded
+groups, order hints, kind and language, measured widths, and file and definition
+counts. A collapsed directory is a card. An expanded directory is a container
+with a selectable 24-unit header and explicit children. Cards are 54 units high
+and at least 156 units wide in both flows. Measure the two rows with the active
+font and locale when deciding the width. A missing language produces empty
+display metadata.
+
+Supply a unique ID, actual source and target item IDs, and reference count for
+each visible direction. Keep the evidence handle associated with that ID in
+the caller. Use the same `style_group` for compatible lines and different
+groups for semantic styles that must stay distinct, such as production and
+test-only relationships. The scene orders siblings deterministically from
+their local dependency graph and hints. It routes through the borders between
+the actual endpoints. Ports on enclosing groups align with the descendant
+they serve. The router compares distance and bends so an inner corridor
+can win over an exterior detour. Strokes may share a lane when they have
+matching style and travel direction. Each shared border port collects
+directions crossing the same group face in the same direction and style.
+Return dependencies use a separate entry or exit when the geometry
+allows it. Parallel corridors that cannot share a track keep at least
+eight units between tracks. An unrelated card also has eight units
+of route clearance. The scene can widen its routing space
+when the initial placement cannot supply this clearance. A shared
+stroke or arrival names only its real members. An individual direction
+keeps its own ordered stroke indices.
+
+A pin is an exact world origin for an item or container. Recreate the scene
+with that pin to accept a move. Recreate it with empty pins to reset. A
+conflict rejects the revision as a whole. `nearest_pin(id, x, y)` proposes a
+nearby free origin against the visible siblings and an anchored parent's
+minimum interior. The caller can choose the exact drop or offer the
+proposal. Keep the current revision until the new one is admitted.
+
+## Browser interface
+
+Use `new CompoundMapScene({ revision, items, directions, pins, flow })` from
+the generated `gosanja_map` bindings. Flow is `down` by default, with
+`right` available. Take the packed arrays once using `take_packed()`.
+Keep the JavaScript arrays and release the wrapper. The tables sort items
+and directions by their respective IDs. All indices and offsets are in
+records or elements of the named table. World boxes use left, top, width,
+height. CSS pixels belong to the view API.
+
+| Field | Element type | Stride and fields |
+| --- | --- | --- |
+| `revision` | number | Caller-supplied unsigned ID |
+| `bounds` | Float64 | 4, scene box |
+| `items` | Uint32 | 8, ID, parent row plus one (zero for root items), flags, depth, computed rank, computed ordinal, files, definitions |
+| `boxes` | Float64 | 4, box in item order |
+| `text` | String | 3, label, kind, language in item order |
+| `directions` | Uint32 | 9, ID, source ID, target ID, references, style group, feedback flag, offset in `path`, path length, arrival row |
+| `path` | Uint32 | 1, stroke row in path order |
+| `strokes` | Uint32 | 4, offset in `members`, member count, flags, style group |
+| `curves` | Float64 | 6, start, quadratic control and end point, in stroke order |
+| `arrivals` | Uint32 | 5, offset in `members`, member count, target ID, style group, feedback flag |
+| `triangles` | Float64 | 6, filled head tip and two base corners, in arrival order |
+| `members` | Uint32 | 1, sorted direction IDs within each referenced run |
+| `borders` | Uint32 | 2, direction ID and crossed container ID, in travel order for each direction |
+| `border_points` | Float64 | 2, crossing point in border order |
+| `labels` | Uint32 | 1, direction ID per available anchor |
+| `label_boxes` | Float64 | 6, label box and leader attachment point, in label order |
+
+Item flag bits 0 and 1 indicate container and pinned. Stroke flag bits 0
+and 1 indicate quadratic and feedback. Draw a straight line when bit 0 is
+clear, ignoring its control point. Paint each shared stroke and filled head
+once, using the strongest visible emphasis among its members. When drawing
+a count away from the line, join its box to the leader attachment point.
+Keep the counts visible in scopes with at most 12 dependencies. For
+small scopes the scene can place a count outside the map when clearance
+near its line is unavailable. Render long leaders as annotations so they
+remain distinct from dependency paths. For denser scopes use selection,
+hover and the counts setting.
+
+`fit(width, height)` centers the whole scene with a scale ceiling of 1.
+`pan(dx, dy)`, `zoom_at(x, y, multiplier)` and `view_state()` share a
+CSS-pixel camera. Convert pointer coordinates through that camera to
+propose a pin. `hit(x, y)` reports an item ID or visible real direction IDs.
+`pick(x, y)` additionally selects a unique hit. An ambiguous hit is a
+candidate list for the caller. `select(kind, id)` supports explicit choices
+including groups and directions. `set_hidden_edges(ids)` updates focus and
+picking without replacing geometry.
+
+`focus()` returns one item code per packed item and one direction code
+per packed direction. Item codes are 0 other, 1 selected, 2 neighbour.
+Direction codes are 0 other, 1 incoming, 2 outgoing, 3 both, 4 selected,
+5 hidden. Retain blue for outgoing and orange for incoming. `minimap(width,
+height, miniWidth, miniHeight)` returns an aspect-preserving transform for
+the same geometry, a visibility flag and the clipped viewport box in
+minimap pixels. Draw the overview with the retained boxes and strokes.
+
+`focus().unplaced_labels` lists the visible direction IDs whose counts
+would be shown for the current selection and scope size but have no
+line anchor. Display their endpoint names and counts in the direction
+list. The direction table supplies the count and both endpoint IDs.
+
+## Structure and Compare integration
+
+The Structure view supplies stable scope and file identities. For
+expanded groups, load each child view for its internal dependencies and
+use the owning view's reference sites for cross-border endpoints. An
+outside endpoint moves to a displayed descendant only when its recorded
+source or target file identifies that descendant. Keep the aggregate
+group endpoint for remaining sites. Reconcile the split counts to the
+owning aggregate before routing. In Compare, retain evidence and pin
+state per snapshot and scope. Theme, locale, source navigation, pin
+persistence, the drag threshold, and the accessible item and direction
+list belong to the application.
+
+The browser can retire the flat `MapScene` input projection, packed
+card and edge readers, manual Fit and flat hit adapters in
+[`structure-map.tsx`](../web/src/map/structure-map.tsx) and
+[`compare-map.tsx`](../web/src/map/compare-map.tsx) once both maps use
+the compound interface. The same migration replaces the edge point and
+arrow reconstruction in [`map-painter.ts`](../web/src/map/map-painter.ts).
+Keep the flat export while a consumer still
+uses it. Remove the legacy native layout, paint adapters, and their
+comparisons only after the Iced proof and any retained benchmarks use the
+compound API. The rank and order pass and shared camera transform serve
+both interfaces.
+
+## Render a reference
+
+The browser proof accepts a JSON array. Each record has a unique
+`scope` name and the `items` and `directions` arrays accepted by the
+generated interface. For the Gosanja reference, index the repository at
+`be405151da629eca14a631ed33ee43f55f724906` with Gosanja 0.6.0, Rust 1.99.1,
+and base and syntax layers, then validate the resulting snapshot. Keep the
+Rust toolchain and indexer fixed for comparisons.
+
+```sh
+gosanja index --root "$reference_checkout" --out "$reference" --layers base,syntax
+gosanja validate "$reference" --root "$reference_checkout"
+```
+
+Load the validated tables using `SnapshotBuilder` and query the
+`StructureModel` physical views at `adapters/rust/src` and `crates/core/src`.
+Use the immediate children and their Child-to-Child directions. For expanded
+references, open `base` in the adapter and `diff` in core. Page each owning
+boundary `edge_reference_sites` handle, retain unresolved endpoints, and add
+the expanded directory's internal directions from its child view. Those
+scenes have 19 items and 63 directions, and 24 items and 78 directions,
+respectively. Project the
+five Rust ownership modules from the root structure policy into the
+`adapters` and `crates` containers under `root-policy`. Retain the seven
+observed directed module pairs, with production and test counts in their
+evidence. Use the path in each definition to obtain card counts under that
+physical path. The reference has 14 items and 45 directions in the
+adapter, 17 items and 56 in flat core, and five module cards across two
+containers with seven directions at the root.
+
+With the generated web bindings and the viewer's locked Playwright
+installation, run the proof from the repository root. The optional final
+directory supplies the approved `rust.svg`. If the locked Playwright
+installation is in another checkout, pass that checkout's `viewer/web`
+directory in the fourth positional argument.
+
+```sh
+node viewer/map-wasm/tests/render-compound.mjs "$bindings" "$inputs" "$captures" \
+  viewer/web "$icons"
+```
+
+The proof measures the name and counts together in Chromium for each
+reference card and applies the same measured width to both scenes.
+The 304-unit proof width limit determines when a name gets an ellipsis.
+The fixed-density control retains its supplied 156-unit card widths.
+The 800 × 900 captures include flat and expanded legacy comparisons,
+matched default, pinned and reset views,
+separate Fit, direction focus and zoomed minimap views, and a DPR 2 root
+sample. `measurements.json` records the input digest, Chromium version,
+camera, exact pin offsets, reference label obstruction checks and geometry
+counts. It lists each span of at least eight world units occupied by
+multiple parallel tracks within 24 units of their neighbours, with
+their coordinates and minimum spacing. The input can also include
+the 20-card control to capture both
+flows. The generated binding smoke exercises the same API without Chromium.

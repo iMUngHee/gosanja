@@ -121,7 +121,6 @@ impl Scene {
 
 impl Layers {
     fn new(scene: &Scene) -> Option<Self> {
-        let count = scene.cards.len();
         let endpoints: Vec<_> = scene
             .connections
             .iter()
@@ -141,7 +140,19 @@ impl Layers {
                 )
             })
             .collect();
-        let order = acyclic_order(count, &endpoints, &direction_weights);
+        let nodes: Vec<_> = scene.cards.iter().map(|card| card.node.id).collect();
+        let edges: Vec<_> = scene.connections.iter().map(|c| c.edge.id).collect();
+        Self::from_graph(&nodes, &edges, &endpoints, &direction_weights)
+    }
+
+    fn from_graph(
+        nodes: &[u32],
+        edges: &[u32],
+        endpoints: &[(usize, usize)],
+        direction_weights: &[i64],
+    ) -> Option<Self> {
+        let count = nodes.len();
+        let order = acyclic_order(count, endpoints, direction_weights);
         let mut position = vec![0; count];
         for (i, &vertex) in order.iter().enumerate() {
             position[vertex] = i;
@@ -181,7 +192,7 @@ impl Layers {
         let mut stable_ids = Vec::with_capacity(count);
         for (vertex, &y) in rank.iter().enumerate() {
             rows[y].push(vertex);
-            stable_ids.push((false, scene.cards[vertex].node.id, 0));
+            stable_ids.push((false, nodes[vertex], 0));
         }
         let mut paths = Vec::with_capacity(endpoints.len());
         for (edge, (upper, lower)) in ordered_edges.into_iter().enumerate() {
@@ -197,7 +208,7 @@ impl Layers {
                 .skip(rank[upper] + 1)
             {
                 let dummy = stable_ids.len();
-                stable_ids.push((true, scene.connections[edge].edge.id, level));
+                stable_ids.push((true, edges[edge], level));
                 row.push(dummy);
                 path.push(dummy);
             }
@@ -417,6 +428,32 @@ impl Layers {
             connection.label_at = [end[0], end[1] + stem / 2.0];
         }
     }
+}
+
+/// Uses the shared cycle, rank and port order on an admitted sibling graph.
+pub(crate) fn sibling_rows(nodes: &[u32], edges: &[(u32, usize, usize, i64)]) -> Vec<Vec<usize>> {
+    let layers = if nodes.len() <= 256 && edges.len() <= 2_048 {
+        let ids: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let endpoints: Vec<_> = edges.iter().map(|edge| (edge.1, edge.2)).collect();
+        let weights: Vec<_> = edges.iter().map(|edge| edge.3).collect();
+        Layers::from_graph(nodes, &ids, &endpoints, &weights)
+    } else {
+        None
+    };
+    let Some(mut layers) = layers else {
+        // Keep the caller's stable order if the temporary-vertex graph would be too large.
+        return (0..nodes.len())
+            .collect::<Vec<_>>()
+            .chunks(6)
+            .map(<[_]>::to_vec)
+            .collect();
+    };
+    let _ = port_order::order(&mut layers, ORDER_WORK);
+    for row in &mut layers.rows {
+        row.retain(|&index| index < nodes.len());
+    }
+    layers.rows.retain(|row| !row.is_empty());
+    layers.rows
 }
 
 fn terminal_lane(back: bool, upper: bool, edge: usize) -> usize {

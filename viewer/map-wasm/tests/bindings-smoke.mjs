@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { checkCompound } from "./compound-layout.mjs";
 
 const bindings = await import(pathToFileURL(process.argv[2]));
 const {
@@ -14,6 +15,7 @@ const {
 } = bindings;
 const { readFile } = await import("node:fs/promises");
 await init({ module_or_path: await readFile(process.argv[3]) });
+checkCompound(bindings);
 
 const nodes = [
   { id: 90, rank: 1, ordinal: 0, label: "outer" },

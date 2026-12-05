@@ -40,7 +40,7 @@ impl Camera {
         ]
     }
 
-    fn world_point(self, viewport: Point) -> Point {
+    pub(crate) fn world_point(self, viewport: Point) -> Point {
         [
             (viewport[0] - self.offset[0]) / self.zoom,
             (viewport[1] - self.offset[1]) / self.zoom,
@@ -53,14 +53,24 @@ impl Camera {
 
     /// Changes scale while keeping the world point under the anchor fixed.
     pub fn zoom_at(&mut self, anchor: Point, multiplier: f64) {
+        self.zoom_with_floor(anchor, multiplier, MIN_ZOOM);
+    }
+
+    pub(crate) fn zoom_with_floor(&mut self, anchor: Point, multiplier: f64, floor: f64) {
         if multiplier <= 0.0 || !multiplier.is_finite() {
             return;
         }
-        let zoom = (self.zoom * multiplier).clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = (self.zoom * multiplier).clamp(floor, MAX_ZOOM);
         let world = self.world_point(anchor);
         let offset = [anchor[0] - world[0] * zoom, anchor[1] - world[1] * zoom];
         if self.set_offset(offset) {
             self.zoom = zoom;
+        }
+    }
+
+    pub(crate) fn frame(&mut self, offset: Point, scale: f64) {
+        if scale.is_finite() && scale > 0.0 && self.set_offset(offset) {
+            self.zoom = scale;
         }
     }
 
