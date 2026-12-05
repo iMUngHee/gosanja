@@ -1,0 +1,482 @@
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+
+use super::support::{
+    CYCLES, DIRECTIONS, FILES, assert_status, check, check_report, explain, gosanja, key,
+    path_text, read_rows, reference, snapshot, update_manifest, write_rows,
+};
+
+#[test]
+fn coverage_states() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let files = &[FILES[0], FILES[1], FILES[3]];
+    let permitted = reference("alpha", "beta", "alpha/lib.rs", &[1]);
+    let gap = json!({"gap":"source-unavailable","file":"beta/missing.rs","src":"scip:fixture"});
+    let note = json!({"gap":"unattributed-references","file":"gamma/lib.rs","count":40,"src":"core:reference-in-body"});
+    let complete = snapshot(
+        root,
+        "complete",
+        files,
+        vec![permitted.clone()],
+        std::slice::from_ref(&note),
+    );
+    let observed = check_report(root, &complete, None, 0, Some("check-pass.json"));
+    assert_eq!(observed["status"], "no-observed-violations");
+    let reported_note = &observed["rules"][0]["coverage"]["notes"][0];
+    assert_eq!(reported_note["gap"], "unattributed-references");
+    assert_eq!(reported_note["groups"], json!(["gamma"]));
+    assert_eq!(reported_note["occurrences"], 40);
+    let partial = snapshot(
+        root,
+        "partial",
+        files,
+        vec![permitted.clone()],
+        &[gap.clone(), note.clone()],
+    );
+    let report = check_report(root, &partial, None, 4, Some("check-held-directions.json"));
+    assert_eq!(report["status"], "indeterminate");
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 3);
+    assert_eq!(held["incident"], json!(["beta"]));
+    assert_eq!(
+        held["except"],
+        json!([{"from":"alpha","to":"beta","scope":"all"}])
+    );
+    assert_eq!(
+        held["test-permitted"],
+        json!([{"from":"beta","to":"alpha","scope":"test"}])
+    );
+    let affected: Vec<_> = ["alpha", "beta", "gamma"]
+        .into_iter()
+        .flat_map(|from| {
+            ["alpha", "beta", "gamma"]
+                .into_iter()
+                .map(move |to| (from, to))
+        })
+        .filter(|(from, to)| {
+            from != to
+                && (held["incident"] == json!([from]) || held["incident"] == json!([to]))
+                && held["except"] != json!([{"from":from,"to":to,"scope":"all"}])
+        })
+        .map(|(from, to)| {
+            (
+                from,
+                to,
+                if held["test-permitted"] == json!([{"from":from,"to":to,"scope":"test"}]) {
+                    "production"
+                } else {
+                    "all"
+                },
+            )
+        })
+        .collect();
+    assert_eq!(
+        affected,
+        [
+            ("beta", "alpha", "production"),
+            ("beta", "gamma", "all"),
+            ("gamma", "beta", "all")
+        ]
+    );
+    let violation = snapshot(
+        root,
+        "violation",
+        files,
+        vec![permitted, reference("gamma", "alpha", "gamma/lib.rs", &[1])],
+        &[gap, note],
+    );
+    let report = check(root, &violation, None, 1);
+    assert_eq!(report["status"], "violation");
+    assert_eq!(report["rules"][0]["coverage"]["held"], *held);
+    let explain = explain(root, &partial, "gamma");
+    let held = &explain["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 2);
+    assert_eq!(held["touching"], json!(["gamma"]));
+    assert!(held.get("except").is_none());
+    assert!(held.get("test-permitted").is_none());
+    let production = DIRECTIONS.replace("reference-site", "exclude-tests = true\nreference-site");
+    fs::write(root.join("gosanja.toml"), production).expect("production policy");
+    let report = check(root, &partial, None, 4);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 3);
+    assert_eq!(held["only-production"], true);
+    assert!(held.get("test-permitted").is_none());
+}
+
+#[test]
+fn an_unassigned_file_does_not_hold_declared_directions() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let current = snapshot(
+        root,
+        "current",
+        FILES,
+        vec![
+            reference("delta", "alpha", "delta/lib.rs", &[1, 2]),
+            reference("alpha", "delta", "alpha/lib.rs", &[1, 2]),
+        ],
+        &[],
+    );
+    let report = check(root, &current, None, 0);
+    let coverage = &report["rules"][0]["coverage"];
+    assert_eq!(coverage["held"]["count"], 0);
+    assert!(
+        coverage["notes"]
+            .as_array()
+            .expect("notes")
+            .contains(&json!({
+                "reason":"unassigned-file", "path":"delta/lib.rs", "groups":[]
+            }))
+    );
+}
+
+#[test]
+fn missing_file_holds_are_compact() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = CYCLES
+        .replace("no-cycle-regression", "allowed-dependencies")
+        .replace(
+            "non-increasing = [\"nodes-in-cycles\", \"edges-in-cycles\"]",
+            "allowed = []",
+        );
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    let names: Vec<_> = (0..300)
+        .map(|i| (format!("m{i}"), format!("src/m{i}.rs")))
+        .collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|(name, file)| (name.as_str(), file.as_str()))
+        .collect();
+    let gaps: Vec<_> = (0..20)
+        .map(|i| {
+            json!({
+                "gap":"source-unavailable","file":format!("src/missing{i:02}.rs"),"src":"scip:fixture"
+            })
+        })
+        .collect();
+    let current = snapshot(root, "current", &files, Vec::new(), &gaps);
+    let report = check(root, &current, None, 4);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 12380);
+    assert_eq!(
+        held["incident"].as_array().expect("incident files").len(),
+        20
+    );
+    assert!(held.to_string().len() < 1000);
+    let explain = explain(root, &current, "src/m0.rs");
+    assert_eq!(explain["rules"][0]["coverage"]["held"]["count"], 40);
+    assert_eq!(
+        explain["rules"][0]["coverage"]["held"]["touching"],
+        json!(["src/m0.rs"])
+    );
+}
+
+#[test]
+fn places_rust_basic_virtual_container_from_its_child() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+    let relay = DIRECTIONS
+        .replace("alpha/", "src/lib.rs")
+        .replace("beta/", "src/views.rs")
+        .replace("[[module]]\nname = \"gamma\"\npaths = [\"gamma/\"]\n", "")
+        .replace(
+            ", { from = \"beta\", to = \"alpha\", scope = \"test\" }",
+            "",
+        );
+    fs::write(root.join("gosanja.toml"), &relay).expect("module policy");
+    let report = check(root, &golden, None, 0);
+    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 0);
+    fs::write(
+        root.join("gosanja.toml"),
+        relay
+            .replace("group-by = \"module\"", "group-by = \"file\"")
+            .replace(
+                "from = \"alpha\", to = \"beta\"",
+                "from = \"src/lib.rs\", to = \"src/views.rs\"",
+            ),
+    )
+    .expect("file policy");
+    assert_eq!(
+        check(root, &golden, None, 0)["rules"][0]["coverage"]["held"]["count"],
+        0
+    );
+}
+
+#[test]
+fn filters_sites_and_test_ancestors_with_observed_syntax() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = DIRECTIONS.replace("test-site-pattern",
+        "exclude-tests = true\ntest-attribute-pattern = '^#\\[(test|cfg\\(test\\))\\]$'\ntest-entity-and-ancestors = true\ntest-site-pattern");
+    fs::write(root.join("gosanja.toml"), &policy).expect("policy");
+    let mut child = reference("beta", "alpha", "beta/lib.rs", &[2]);
+    child["from"] = json!("cargo:beta:beta().child().");
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1], FILES[3], ("site", "beta/tests/site.rs")],
+        vec![],
+        &[],
+    );
+    let mut entities = read_rows(&current, "entities");
+    let mut nested = entities[1].clone();
+    nested["key"] = child["from"].clone();
+    nested["symbol"] = json!("fixture cargo beta 1.0.0 beta().child().");
+    nested["parent"] = json!(key("beta"));
+    nested["def"]["name"] = json!([2, 0, 2, 1]);
+    nested["def"].as_object_mut().expect("def").remove("body");
+    nested["def"]
+        .as_object_mut()
+        .expect("def")
+        .remove("body_src");
+    entities.insert(2, nested);
+    write_rows(&current, "entities", &entities);
+    write_rows(
+        &current,
+        "relations",
+        &[
+            child,
+            reference("site", "alpha", "beta/tests/site.rs", &[2]),
+        ],
+    );
+    write_rows(
+        &current,
+        "syntax",
+        &[
+            json!({"key":key("beta"),"attributes":["#[ cfg( test ) ]"],"src":"adapter:fixture/syntax"}),
+        ],
+    );
+    update_manifest(&current, |m| {
+        m["counts"]["entities"] = json!(5);
+        m["counts"]["relations"] = json!(2);
+        m["counts"]["syntax"] = json!(1);
+        m["scopes"][0]["layers"]["syntax"] = json!("present");
+    });
+    assert_eq!(
+        check(root, &current, None, 0)["rules"][0]["coverage"]["observed-pairs"],
+        0
+    );
+    fs::write(
+        root.join("gosanja.toml"),
+        policy.replace(
+            "test-entity-and-ancestors = true",
+            "test-entity-and-ancestors = false",
+        ),
+    )
+    .expect("no ancestor filter");
+    let report = check(root, &current, None, 1);
+    assert_eq!(
+        report["rules"][0]["violations"][0]["sites"],
+        json!([{"file":"beta/lib.rs","line":3}])
+    );
+}
+
+#[test]
+fn base_failure_and_position_loss_have_different_scope() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![],
+        &[
+            json!({"gap":"position-out-of-range", "layer":"base", "file":"beta/lib.rs", "count":2, "src":"adapter:fixture/base"}),
+        ],
+    );
+    let report = check(root, &current, None, 4);
+    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 2);
+    assert_eq!(
+        report["rules"][0]["coverage"]["held"]["outgoing"],
+        json!(["beta"])
+    );
+    update_manifest(&current, |m| {
+        m["scopes"][0]["layers"]["base"] = json!("failed");
+    });
+    let report = check(root, &current, None, 4);
+    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 5);
+    let term = gosanja(root, &["structure", "check", path_text(&current)]);
+    assert_status(&term, 4);
+    let term = String::from_utf8(term.stdout).expect("text");
+    assert!(term.contains("base failed"));
+    assert!(term.contains("(position-out-of-range) base"));
+}
+
+fn collision_snapshot(root: &Path) -> PathBuf {
+    let current = snapshot(
+        root,
+        "current",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![],
+        &[],
+    );
+    let mut entities = read_rows(&current, "entities");
+    entities[1]["kind"] = json!("rust:module");
+    let mut left = entities[0].clone();
+    let group_key = key("alpha");
+    left["key"] = json!(format!("{group_key}~1"));
+    left["member_of"] = json!(group_key);
+    let mut right = left.clone();
+    right["key"] = json!(format!("{group_key}~2"));
+    right["def"]["file"] = json!("beta/lib.rs");
+    right["def"]["name"] = json!([1, 0, 1, 1]);
+    right["def"].as_object_mut().expect("def").remove("body");
+    right["def"]
+        .as_object_mut()
+        .expect("def")
+        .remove("body_src");
+    entities[0].as_object_mut().expect("entity").remove("def");
+    entities[0].as_object_mut().expect("entity").remove("kind");
+    entities[0]["group"] = json!(true);
+    entities[0]["src"] = json!("core:identity");
+    entities.splice(1..1, [left, right]);
+    write_rows(&current, "entities", &entities);
+    write_rows(
+        &current,
+        "relations",
+        &[
+            reference("gamma", "alpha", "gamma/lib.rs", &[2, 3]),
+            reference("gamma", "beta", "gamma/lib.rs", &[4]),
+        ],
+    );
+    write_rows(
+        &current,
+        "gaps",
+        &[json!({"gap":"symbol-collision",
+        "keys":[group_key,format!("{group_key}~1"),format!("{group_key}~2")],"src":"core:identity"})],
+    );
+    update_manifest(&current, |m| {
+        m["counts"]["entities"] = json!(5);
+        m["counts"]["relations"] = json!(2);
+        m["counts"]["gaps"] = json!(1);
+    });
+    current
+}
+
+#[test]
+fn collision_candidates_hold_only_their_directions_and_aggregate_sites() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let current = collision_snapshot(root);
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let report = check(root, &current, None, 1);
+    let coverage = &report["rules"][0]["coverage"];
+    assert_eq!(coverage["held"]["count"], 2);
+    assert_eq!(
+        coverage["held"]["pairs"],
+        json!([
+        {"from":"gamma","to":"alpha","scope":"all"},
+        {"from":"gamma","to":"beta","scope":"all"}])
+    );
+    assert_eq!(
+        coverage["notes"],
+        json!([{
+            "reason":"reference-placement-unavailable","path":"gamma/lib.rs",
+            "groups":["alpha","beta","gamma"],"occurrences":2
+        }])
+    );
+    let focused = explain(root, &current, "alpha");
+    let held = &focused["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 1);
+    assert_eq!(
+        held["pairs"],
+        json!([{"from":"gamma","to":"alpha","scope":"all"}])
+    );
+    let production = DIRECTIONS.replace("reference-site", "exclude-tests = true\nreference-site");
+    fs::write(root.join("gosanja.toml"), production).expect("production policy");
+    let focused = explain(root, &current, "alpha");
+    assert_eq!(
+        focused["rules"][0]["coverage"]["held"]["pairs"],
+        json!([{"from":"gamma","to":"alpha","scope":"production"}])
+    );
+}
+
+#[test]
+fn compact_selection_combines_directory_gaps_and_candidate_directions() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let current = collision_snapshot(root);
+    let allowed = DIRECTIONS.replace(
+        "allowed = [",
+        "allowed = [{ from = \"gamma\", to = \"alpha\" }, { from = \"alpha\", to = \"gamma\" }, ",
+    );
+    fs::write(root.join("gosanja.toml"), allowed).expect("policy");
+    let mut gaps = read_rows(&current, "gaps");
+    gaps.insert(
+        0,
+        json!({"gap":"source-unavailable","file":"beta/missing.rs","src":"scip:fixture"}),
+    );
+    write_rows(&current, "gaps", &gaps);
+    update_manifest(&current, |m| {
+        m["counts"]["gaps"] = json!(2);
+    });
+    let report = check(root, &current, None, 1);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 3);
+    assert!(held.get("pairs").is_none());
+    assert_eq!(
+        held["except"],
+        json!([{"from":"alpha","to":"beta","scope":"all"}])
+    );
+}
+
+#[test]
+fn direct_placement_and_excluded_kinds_filter_targets() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let current = collision_snapshot(root);
+    let direct = DIRECTIONS.replace(
+        "reference-site = \"all\"",
+        "reference-site = \"all\"\ntarget-placement = \"direct-definition\"",
+    );
+    fs::write(root.join("gosanja.toml"), &direct).expect("direct definitions");
+    let report = check(root, &current, None, 1);
+    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 0);
+    assert_eq!(
+        report["rules"][0]["coverage"]["notes"][0]["reason"],
+        "no-direct-definition"
+    );
+    assert_eq!(report["rules"][0]["coverage"]["notes"][0]["occurrences"], 1);
+    fs::write(
+        root.join("gosanja.toml"),
+        direct + "\nexclude-target-kinds = [\"rust:module\"]\n",
+    )
+    .expect("excluded kind");
+    let report = check(root, &current, None, 0);
+    assert_eq!(report["rules"][0]["coverage"]["observed-pairs"], 0);
+}
+
+#[test]
+fn incomplete_group_declarations_name_the_affected_files_and_groups() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let declaration = DIRECTIONS.replace("paths = [\"beta/\"]", "paths = [\"beta/\", \"alpha/\"]")
+        + "\n[[module]]\nname = \"empty\"\npaths = [\"empty/\"]\n";
+    fs::write(root.join("gosanja.toml"), declaration).expect("policy");
+    let files = [FILES[0], FILES[1], FILES[3], ("spare", "spare/lib.rs")];
+    let current = snapshot(root, "current", &files, Vec::new(), &[]);
+    let report = check(root, &current, None, 4);
+    let notes = report["rules"][0]["coverage"]["notes"]
+        .as_array()
+        .expect("coverage notes");
+    assert!(notes.iter().any(|note| note
+        == &json!({
+            "reason":"overlapping-groups", "path":"alpha/lib.rs", "groups":["alpha","beta"]
+        })));
+    assert!(notes.iter().any(|note| note
+        == &json!({
+            "reason":"unassigned-file", "path":"spare/lib.rs", "groups":[]
+        })));
+    assert!(notes.iter().any(|note| note
+        == &json!({
+            "reason":"empty-group", "groups":["empty"]
+        })));
+}
