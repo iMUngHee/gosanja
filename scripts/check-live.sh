@@ -118,6 +118,8 @@ for tool in $tools; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH; this check needs it and installs nothing"
 done
 
+if selected ts-fixtures ts-live; then scripts/check-node.sh; fi
+
 echo "cargo: $(cargo --version)"
 echo "rustc: $(rustc --version)"
 if selected rust-repeat rust-fixtures rust-live; then

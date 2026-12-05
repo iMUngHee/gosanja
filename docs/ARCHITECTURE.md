@@ -148,6 +148,43 @@ It calls the same model APIs as native consumers. The main thread renders pages
 and owns interaction state. The worker validates inputs through the model and
 releases the active model on replacement or cancellation.
 
+## Boundaries and extension paths
+
+The CLI resolves an installed adapter and owns process exit translation. A selected
+adapter is a trusted executable. The core treats its result as untrusted data. The
+runner validates the contract and holds scratch output until the join finishes.
+Rooted source reads assume the analysed tree stays stable for the run. The
+publisher owns staging, the destination lock, rollback, and final publication.
+New compiler facts belong in the relevant adapter, and a user-facing failure goes
+through CLI error translation. See [adapter discovery](adapters.md) and the
+[adapter contract](../spec/adapter-contract.md).
+
+The viewer's model owns loaded facts. Its worker owns session handles and request
+replacement. Browser code owns rendering, state and user actions. An exported
+model operation changes the WASM exporter, worker message, caller and boundary
+test together. Use [the area conventions](CONVENTIONS.md#sources-and-area-rules)
+to find test and fixture placement.
+
+The current policies live next to their owners in
+[the engine](../gosanja.toml), [the viewer model](../viewer/gosanja.toml),
+[viewer web](../viewer/web/gosanja.toml), [Go](../adapters/go/gosanja.toml)
+and [the TypeScript adapter](../adapters/typescript/gosanja.toml).
+The full gate checks root Cargo declarations, including unused declarations,
+and the viewer-to-engine boundary. Self-check measures source references as
+a separate check. Where a target design splits a feature into more modules, put
+the new placement and dependency rule in its owning policy and show a passing
+path and a refused neighbour before changing the rule's status.
+
+### Open enforcement decisions
+
+Viewer worker and binding ownership has browser and shared-import evidence.
+Enforcement of the full viewer-internal Cargo and runtime-import directions
+belongs with the viewer's module policy. Land it with a real unused declaration
+and an import witness alongside legitimate test and worker paths. CLI and Rust
+adapter module directions can reuse the same Rust snapshot while selecting a
+separate source inventory for each area. Keep the root package rule when adding
+those checks and retire this entry when the area policies and witnesses exist.
+
 ## What is deliberately not here
 
 - No query interface in the engine and no storage engine. A snapshot is files.

@@ -364,7 +364,7 @@ Sharing the attachment discloses commit subjects and paths.
 ## Verification
 
 The root gate runs `viewer/check.sh`. It also runs on its own from any directory.
-Install Node 22.23.4 or later with npm, `cargo-deny`, and the WASM target for the
+Install a [Node release from the gate requirements and verification record](../docs/CONVENTIONS.md#the-gate) with npm, `cargo-deny`, and the WASM target for the
 pinned Rust toolchain. Put the matching `wasm-bindgen-cli` on PATH and prime the
 npm cache once before running the offline web build.
 

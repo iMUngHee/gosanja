@@ -1,7 +1,7 @@
 //! Shared helpers for the core's integration tests: synthetic SCIP indexes, in-memory and
 //! recording source readers, and access to the checked-in fixtures.
 
-#![allow(dead_code, reason = "each test file uses a different subset")]
+#![expect(dead_code, reason = "each test file uses a different subset")]
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+
+die() {
+    echo "pre-push: $*" >&2
+    exit 1
+}
+
+if [ "${1:-}" = --install ]; then
+    [ "$#" -eq 1 ] || die "usage: .githooks/pre-push --install"
+    if path=$(git config --get core.hooksPath); then
+        die "core.hooksPath is set to $path; integrate this hook there manually"
+    fi
+    git_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+    hooks=$git_dir/hooks
+    destination=$hooks/pre-push
+    mkdir -p "$hooks"
+    marker='# gosanja pre-push launcher'
+    [ ! -L "$destination" ] || die "$destination is a symlink; integrate manually"
+    if [ -e "$destination" ]; then
+        [ -f "$destination" ] && grep -Fxq "$marker" "$destination" ||
+            die "$destination already exists; integrate manually"
+        replace=true
+    else
+        replace=false
+    fi
+
+    temporary=$(mktemp "$hooks/.gosanja-pre-push.XXXXXX")
+    trap 'rm -f "$temporary"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cat >"$temporary" <<'LAUNCHER'
+#!/bin/sh
+# gosanja pre-push launcher
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+updates=$(cat)
+if [ -x .githooks/pre-push ] &&
+    git cat-file -e HEAD:.githooks/pre-push 2>/dev/null &&
+    git diff --quiet HEAD -- .githooks/pre-push; then
+    printf '%s\n' "$updates" | .githooks/pre-push "$@"
+elif printf '%s\n' "$updates" | awk 'NF && (NF != 4 || $2 !~ /^0+$/) { bad=1 } END { exit bad }'; then
+    exit 0
+else
+    echo "pre-push: integrate the repository baseline and use its unmodified .githooks/pre-push in this worktree" >&2
+    exit 1
+fi
+LAUNCHER
+    chmod +x "$temporary"
+    if "$replace"; then
+        if ! cmp -s "$temporary" "$destination"; then
+            mv -f "$temporary" "$destination"
+        fi
+    else
+        ln "$temporary" "$destination" || die "$destination appeared during installation; inspect it and retry"
+    fi
+    printf 'pre-push installed at %s\n' "$destination"
+    exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+head=''
+while read -r local_ref local_oid remote_ref remote_oid extra; do
+    [ -n "$local_ref" ] || continue
+    [ -n "$local_oid" ] && [ -n "$remote_ref" ] && [ -n "$remote_oid" ] && [ -z "$extra" ] ||
+        die "invalid ref update from Git"
+    case $local_oid in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+    [ -n "$head" ] || head=$(git rev-parse --verify HEAD)
+    commit=$(git rev-parse --verify --end-of-options "$local_oid^{commit}" 2>/dev/null) ||
+        die "$local_ref ($local_oid) has no commit to check"
+    [ "$commit" = "$head" ] ||
+        die "$local_ref resolves to $commit, but HEAD is $head; check out that commit cleanly and push it separately"
+done
+
+[ -n "$head" ] || exit 0
+changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=none)
+[ -z "$changes" ] || die "the worktree for $head has changes; use a clean checkout"
+printf 'pre-push: checking %s\n' "$head"
+exec scripts/check.sh --fast

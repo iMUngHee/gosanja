@@ -1,6 +1,13 @@
 // Build facts excluded from command-line diffs.
 
-include!("world.rs");
+#[cfg(unix)]
+#[expect(dead_code, reason = "the diff test uses a subset of the CLI build helpers")]
+mod build_helpers {
+    include!("world.rs");
+}
+
+#[cfg(unix)]
+use build_helpers::build_cli;
 
 #[cfg(unix)]
 #[test]

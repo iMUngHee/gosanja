@@ -1,0 +1,1 @@
+../../.ai/rules/viewer-web.md

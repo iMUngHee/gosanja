@@ -3,11 +3,49 @@ set -eu
 
 caller_cwd=$PWD
 cd "$(dirname "$0")/.."
+stage() {
+    printf '\n== %s\n' "$1"
+}
+
+case "$#:${1:-}" in
+    0: | 1:--full) mode=full ;;
+    1:--fast) mode=fast ;;
+    *) echo "usage: scripts/check.sh [--fast|--full]" >&2; exit 1 ;;
+esac
+
+stage node-version
+scripts/check-node.sh
+stage guidance
+scripts/check-guidance.sh
+
+if [ "$mode" = fast ]; then
+    channel=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
+    [ -n "$channel" ] || { echo "check.sh: missing pinned Rust channel" >&2; exit 1; }
+    command -v rustup >/dev/null 2>&1 ||
+        { echo "check.sh: install rustup and the pinned rustfmt toolchain" >&2; exit 1; }
+    export CARGO_NET_OFFLINE=true
+    stage rust-format
+    rustup run "$channel" cargo fmt --all -- --check
+    stage viewer-format
+    rustup run "$channel" cargo fmt --manifest-path viewer/Cargo.toml --all -- --check
+    exit 0
+fi
+
+stage cargo-declarations
+scripts/check-cargo-declarations.sh
+stage analyser-pin
 scripts/analyser-pin.sh check
+stage rust-format
 cargo fmt --all -- --check
+stage rust-authored-attributes
+cargo run --locked --offline --quiet -p gosanja-adapter-rust --example check_authored_rust
+stage rust-clippy
 cargo clippy --locked --workspace --all-targets -- -D warnings
+stage rust-tests
 cargo test --locked --workspace --all-targets
+stage rust-doctests
 cargo test --locked --workspace --doc
+stage rust-audit
 cargo deny --locked check
 viewer/check.sh
 
@@ -16,41 +54,11 @@ viewer/check.sh
 # empty environment does not protect them; every command below gets an environment of the
 # gate's own instead, with npm's cache the one thing read from the caller.
 (
-    node_floor=22.23.4
-
-    # node_version_ok VERSION: whether VERSION, major.minor.patch without its v, is the floor
-    # or later.
-    node_version_ok() {
-        case $1 in *[!0-9.]* | "" | .* | *. | *..*) return 1 ;; esac
-        set -- "$1" "$node_floor"
-        for _ in 1 2 3; do
-            a=${1%%.*} b=${2%%.*}
-            if [ "$a" -ne "$b" ]; then [ "$a" -gt "$b" ]; return; fi
-            case $1 in *.*) set -- "${1#*.}" "$2" ;; *) set -- 0 "$2" ;; esac
-            case $2 in *.*) set -- "$1" "${2#*.}" ;; *) set -- "$1" 0 ;; esac
-        done
-    }
-    for word in 22.23.4 22.24.0 26.12.0; do
-        node_version_ok "$word" || { echo "check.sh: the node version check refuses $word" >&2; exit 1; }
-    done
-    for word in 22.23.3 21.99.99 v22.23.4 22.23. ""; do
-        if node_version_ok "$word"; then
-            echo "check.sh: the node version check accepts '$word'" >&2
-            exit 1
-        fi
-    done
-    echo "node version check: accepts 22.23.4, 22.24.0 and 26.12.0, refuses 22.23.3, 21.99.99, v22.23.4, 22.23. and ''"
-
+    stage adapter-node-isolation
     if ! ts_node=$(command -v node) || ! ts_npm=$(command -v npm) || ! ts_cargo=$(command -v cargo); then
-        echo "check.sh: adapters/typescript needs node $node_floor or later, npm and cargo on PATH" >&2
+        echo "check.sh: adapters/typescript needs node, npm and cargo on PATH" >&2
         exit 1
     fi
-    word=$("$ts_node" --version)
-    if ! node_version_ok "${word#v}"; then
-        echo "check.sh: adapters/typescript needs node $node_floor or later, and node --version reports ${word:-nothing}" >&2
-        exit 1
-    fi
-    echo "node version: $word"
 
     ts_scratch=$(mktemp -d)
     trap 'rm -rf "$ts_scratch"' EXIT
@@ -77,35 +85,35 @@ viewer/check.sh
     fi
     echo "node isolation check: no NODE_ variable of the caller reaches the gate's node commands"
 
+    stage adapter-ts-install
     if ! ts_run "$ts_npm" --prefix adapters/typescript ci --offline --ignore-scripts --no-audit --no-fund; then
         echo "check.sh: npm's cache lacks part of the adapter's lock; fill it once with" \
             "'npm --prefix adapters/typescript ci', which needs the network" >&2
         exit 1
     fi
     cd adapters/typescript
+    stage adapter-ts-pin
     ts_run "$ts_node" indexer/pin.ts apply
+    stage adapter-ts-format
     ts_run node_modules/.bin/prettier --check .
+    stage adapter-ts-types
     ts_run node_modules/.bin/tsc --noEmit -p .
-    case "$word" in
-        v23.*)
-            echo "check.sh: skipping TypeScript adapter ESLint on Node 23, which ESLint 10 does not support" >&2
-            ;;
-        *)
-            ts_lint="$ts_scratch/eslint"
-            mkdir "$ts_lint"
-            cp tools/eslint/package.json tools/eslint/package-lock.json tools/eslint/eslint.config.mjs "$ts_lint/"
-            if ! ts_run "$ts_npm" --prefix "$ts_lint" ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then
-                echo "check.sh: TypeScript adapter ESLint install failed; prime the tool's lock with" >&2
-                echo "npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund" >&2
-                exit 1
-            fi
-            ts_run "$ts_node" "$ts_lint/node_modules/eslint/bin/eslint.js" --config "$ts_lint/eslint.config.mjs" src
-            ;;
-    esac
+    stage adapter-ts-lint
+    ts_lint="$ts_scratch/eslint"
+    mkdir "$ts_lint"
+    cp tools/eslint/package.json tools/eslint/package-lock.json tools/eslint/eslint.config.mjs "$ts_lint/"
+    if ! ts_run "$ts_npm" --prefix "$ts_lint" ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then
+        echo "check.sh: TypeScript adapter ESLint install failed; prime the tool's lock with" >&2
+        echo "npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund" >&2
+        exit 1
+    fi
+    ts_run "$ts_node" "$ts_lint/node_modules/eslint/bin/eslint.js" --config "$ts_lint/eslint.config.mjs" src
+    stage adapter-ts-tests
     ts_run "$ts_node" --test --test-reporter=spec 'test/**/*.test.ts'
 )
 
 # The Go adapter. Nothing here downloads: a module missing from the cache fails the gate.
+stage go-environment
 go_needed=go1.27.3
 
 # Until go_offline_env has run, a go command is an error: it would see the caller's settings.
@@ -240,6 +248,7 @@ if ! go_version_ok "$word"; then
 fi
 echo "go version: $word"
 
+stage go-format
 unformatted=$(gofmt -l adapters/go)
 if [ -n "$unformatted" ]; then
     echo "check.sh: gofmt -l adapters/go lists files that are not formatted:" >&2
@@ -248,6 +257,7 @@ if [ -n "$unformatted" ]; then
 fi
 echo "gofmt -l adapters/go: nothing to format"
 
+stage go-cache
 cd adapters/go
 if ! go mod download; then
     echo "check.sh: the module cache lacks part of the adapter's build list; fill it once with" \
@@ -261,10 +271,14 @@ if ! (cd ../../fixtures/go-flow && go list -m all >/dev/null); then
         "with 'go list -m all' in fixtures/go-flow, which needs the network" >&2
     exit 1
 fi
+stage go-pin
 ../../scripts/scip-go-pin.sh check
 embedded_go=github.com/scip-code/scip-go
+stage go-vet
 go vet ./... "$embedded_go/..."
+stage go-tests
 go test -count=1 -v ./...
+stage go-race
 if ! CGO_ENABLED=1 go test -race -count=1 -v -run '^TestConcurrentIndex$' "$embedded_go" >"$go_scratch/scip-go-race.log" 2>&1; then
     cat "$go_scratch/scip-go-race.log" >&2
     echo "check.sh: the embedded Go indexer's race test failed; the race detector needs a C compiler" >&2
@@ -273,4 +287,5 @@ fi
 cat "$go_scratch/scip-go-race.log"
 grep -q '^--- PASS: TestConcurrentIndex ' "$go_scratch/scip-go-race.log" ||
     { echo "check.sh: the embedded Go indexer's race test did not run" >&2; exit 1; }
+stage go-verify
 go mod verify

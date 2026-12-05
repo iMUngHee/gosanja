@@ -1,3 +1,4 @@
 target/
 /index.scip
 /adapters/typescript/node_modules/
+/.agents/

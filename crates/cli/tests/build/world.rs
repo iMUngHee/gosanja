@@ -2,8 +2,7 @@
 // cases of the command line.
 
 #[cfg(unix)]
-#[allow(dead_code, reason = "each test binary uses a different subset")]
-mod build_cli {
+pub(crate) mod build_cli {
     use serde_json::Value;
     use std::{
         fs,

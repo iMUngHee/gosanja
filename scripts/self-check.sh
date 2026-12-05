@@ -18,6 +18,7 @@ for tool in cargo git jq tar go node npm wasm-bindgen; do
         exit 1
     fi
 done
+scripts/check-node.sh
 bindgen=$(wasm-bindgen --version)
 if [ "$bindgen" != 'wasm-bindgen 0.2.130' ]; then
     echo "self-check: expected wasm-bindgen 0.2.130, found $bindgen" >&2
@@ -222,8 +223,7 @@ index "$here/viewer" "$work/viewer-rust.new" --adapter "$rust_adapter"
 policy viewer-rust viewer/ "$work/viewer-rust.new" "$here/viewer/gosanja.toml" "$work/cargo-viewer.json" module
 echo
 echo "== rust and viewer-rust: Cargo workspace boundary"
-jq -nr --slurpfile engine "$work/cargo-engine.json" --slurpfile viewer "$work/cargo-viewer.json" \
-    -f "$jqdir/check-local-dependencies.jq" || failed=1
+scripts/check-cargo-declarations.sh "$work/cargo-engine.json" "$work/cargo-viewer.json" || failed=1
 
 adapter_unchanged() {
     git diff --quiet "$base" -- "$1" ":(exclude)$1/gosanja.toml" || return 1

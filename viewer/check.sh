@@ -9,6 +9,12 @@ case ${1:-} in
 esac
 [ "$#" -le 1 ] || { echo "usage: viewer/check.sh [--browser]" >&2; exit 1; }
 
+stage() {
+    printf '\n== %s\n' "$1"
+}
+stage viewer-prerequisites
+../scripts/check-node.sh
+
 wasm_target=wasm32-unknown-unknown
 wasm_libdir=$(rustc --print target-libdir --target "$wasm_target")
 set -- "$wasm_libdir"/libstd-*.rlib
@@ -16,8 +22,8 @@ if [ ! -f "$1" ]; then
     echo "viewer/check.sh: install the pinned toolchain's WASM standard library with 'rustup target add $wasm_target'" >&2
     exit 1
 fi
-if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-    echo "viewer/check.sh: Node 22.23.4 or later and npm are required for the web viewer" >&2
+if ! command -v npm >/dev/null 2>&1; then
+    echo "viewer/check.sh: npm is required for the web viewer" >&2
     exit 1
 fi
 bindgen_version=0.2.130
@@ -40,12 +46,20 @@ if ! "$browser"; then
     fi
     native_target=$(rustc -vV | sed -n 's/^host: //p')
     echo "viewer: native and WASM checks"
+    stage viewer-format
     cargo fmt --all -- --check
+    stage viewer-clippy
     cargo clippy --locked --workspace --all-targets -- -D warnings
+    stage viewer-clippy-wasm
+    cargo clippy --locked --target "$wasm_target" -p gosanja-viewer-web -p gosanja-viewer-map-wasm --lib -- -D warnings
+    stage viewer-tests
     cargo test --locked --workspace --all-targets
+    stage viewer-doctests
     cargo test --locked --workspace --doc
+    stage viewer-audit
     cargo deny --locked --target "$native_target" check
     cargo deny --locked --target "$wasm_target" check
+    stage viewer-wasm-model
     if ! wasm_artifact=$(cargo build --locked -p gosanja-viewer-model --example wasm_smoke \
         --target "$wasm_target" --message-format=json-render-diagnostics); then
         printf '%s\n' "$wasm_artifact" >&2
@@ -77,6 +91,7 @@ web_run() {
         RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" "$@"
 }
 
+stage viewer-bindings
 echo "viewer: generate browser bindings"
 cargo build --offline --locked --release --target "$wasm_target" \
     -p gosanja-viewer-web -p gosanja-viewer-map-wasm \
@@ -90,8 +105,9 @@ wasm-bindgen --target web --out-dir "$web/bindings" --out-name gosanja_map "$map
 node map-wasm/tests/bindings-smoke.mjs "$web/bindings/gosanja_map.js" "$web/bindings/gosanja_map_bg.wasm"
 
 cd "$web"
+stage viewer-web-install
 if ! web_run npm ci --offline --ignore-scripts --no-audit --no-fund --engine-strict; then
-    echo "viewer/check.sh: offline web install failed; use Node 22.23.4 or later and run 'npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund' to prepare npm's cache" >&2
+    echo "viewer/check.sh: offline web install failed; run 'npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund' to prepare npm's cache" >&2
     exit 1
 fi
 if "$browser"; then
@@ -102,8 +118,11 @@ if "$browser"; then
     fi
     web_run npm run test:browser
 else
+    stage viewer-web-check
     web_run npm run check
+    stage viewer-web-lint
     echo "viewer: check TypeScript for explicit any"
     web_run node_modules/.bin/oxlint -A all -D typescript/no-explicit-any src
+    stage viewer-web-build
     web_run npm run build
 fi

@@ -1,15 +1,16 @@
 # Contributing to gosanja
 
-gosanja is at an early stage: the snapshot schema and the adapter contract are at version 0.3
-and the diff schema at 0.2, and all three may still change in breaking ways. Read [docs/CONVENTIONS.md](docs/CONVENTIONS.md) before changing code; it is short
-and holds the rules the code cannot show.
+Start with [the architecture](docs/ARCHITECTURE.md) and
+[the conventions](docs/CONVENTIONS.md). The conventions link to each area's
+rules and the [specification index](spec/README.md) lists the public contracts
+and their versions.
 
 ## Getting started
 
 You need the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on first use),
 [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny), Go 1.27.3 for the Go adapter
-in `adapters/go`, a C compiler for the embedded Go indexer's race test, and Node 22.23.4
-or later with npm for the TypeScript adapter in `adapters/typescript`. The viewer gate
+in `adapters/go`, a C compiler for the embedded Go indexer's race test, and a
+[gate-supported Node release and npm](docs/CONVENTIONS.md#the-gate). The viewer gate
 uses the pinned Rust toolchain's `wasm32-unknown-unknown` target and Node. The gate never
 downloads a Go module or an npm package: it keeps your
 module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
@@ -25,7 +26,10 @@ npm --prefix adapters/typescript ci --ignore-scripts
 scripts/check.sh
 ```
 
-This is the gate every change has to pass. The tests need no indexer; they read the indexes
+See [the full prerequisite and cache setup](docs/CONVENTIONS.md#the-gate) for the
+pinned wasm-bindgen and the viewer and ESLint package caches. The full gate is
+`scripts/check.sh`. Run `scripts/check.sh --fast` for a quick pass while editing
+or install the [local pre-push hook](docs/CONVENTIONS.md#local-pre-push-hook). The tests need no indexer; they read the indexes
 checked in under `fixtures/`. Run it as an unprivileged user: one Go test needs an output
 directory it cannot write to, which the super-user can. The only tests it skips are the
 case-alias cases, which need a case-insensitive volume, as macOS's default one is; on Linux

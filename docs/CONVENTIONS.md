@@ -3,6 +3,33 @@
 Rules that the code does not show by itself. The reasons behind the larger ones are in
 [ARCHITECTURE.md](ARCHITECTURE.md) and the records under [research/](research/README.md).
 
+## Sources and area rules
+
+Apply the public contracts in [spec](../spec/README.md) and the
+[architecture decisions](ARCHITECTURE.md) first, then the conventions
+here and the rules for the area. Follow an established project choice
+when a language guide offers several approaches. Use neighbouring code
+as an example and check it against these rules before copying it.
+
+- [Rust engine, CLI, adapter and viewer](../.ai/rules/rust.md)
+- [Go adapter](../.ai/rules/go.md)
+- [TypeScript adapter](../.ai/rules/typescript.md)
+- [Viewer web](../.ai/rules/viewer-web.md)
+- [WASM boundary](../.ai/rules/wasm.md)
+
+The area rules build on the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/dependability.html),
+[Go review guidance](https://go.dev/wiki/CodeReviewComments),
+[TypeScript narrowing](https://www.typescriptlang.org/docs/handbook/2/narrowing.html),
+[Preact hooks](https://preactjs.com/guide/v11/hooks/#side-effects),
+[WCAG focus visibility](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html)
+and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/reference/types/exported-rust-types.html).
+
+## Repository-wide rules
+
+- Edit scoped agent rules under `.ai/rules/`. Keep the Claude links and the Codex path index consistent with the source frontmatter. [check: guidance]
+- Keep the root Cargo declaration policy aligned with the observed root package rule and preserve the recorded viewer boundary. [check: cargo-declarations]
+- Review observed package and module directions using the existing policy files. [unchecked: run scripts/self-check.sh and inspect its structure report]
+
 ## What the engine may claim
 
 - **Facts come from compilers and indexers.** No language model takes part in the analysis,
@@ -71,60 +98,28 @@ Rules that the code does not show by itself. The reasons behind the larger ones 
   the goldens and nowhere else.
 - A test must be able to fail: assert the expected value, not only that two outputs agree.
 
-## Rust
-
-- Edition 2024; the toolchain is pinned in `rust-toolchain.toml`.
-- Lints come from `[workspace.lints]` and warnings are errors in the gate. An exception is an
-  item-level `#[expect(lint, reason = "...")]`, never `#[allow]`.
-- `unsafe` is not used.
-- An error that a caller can act on is a typed error; a broken invariant panics with a message
-  that says what was expected.
-- Before using a dependency's API, read the locked version (`cargo tree -i <crate>`), not
-  memory. A new dependency's licence must be in `deny.toml`; adding a licence there needs a
-  reason in a comment.
-
-## Go
-
-The Go adapter in `adapters/go` is a Go module of its own.
-
-- `gofmt` formats it, and `go vet` passes.
-- The adapter links the pinned scip-go source in `adapters/go/indexer`. Its tests
-  build the environment of each subprocess they start. Compiler facts come from the
-  installed adapter. Tests that need fabricated indexes inject a writer, with
-  `fixtures/stub-tools/scip-go` serving files for subprocess tests. A test fails
-  when it needs the engine and the engine does not build.
-- Before using a dependency's API, read the version `go.mod` requires (`go list -m <module>`),
-  not memory. A new module in the build list needs its licence recorded in
-  `docs/research/go-adapter-measurements.md`; there is no Go counterpart of `cargo deny`.
-
-## TypeScript
-
-The TypeScript adapter in `adapters/typescript` is a Node package of its own, written in
-TypeScript and run by Node's type stripping.
-
-- `prettier --check` formats it, and `tsc --noEmit` type-checks it with the settings in its
-  `tsconfig.json`, which refuse syntax Node cannot strip.
-- Its tests that run the adapter or the engine build the environment of every process they
-  start. They run the pinned scip-typescript itself, and a stub indexer only for an index
-  that has to be fabricated, malformed or missing.
-- Every dependency is an exact version in `package.json`, locked in `package-lock.json`, and
-  no install script runs. Before using a dependency's API, read the installed version's
-  declarations, not memory. A new package in the lock needs its licence recorded in
-  `docs/research/typescript-adapter-measurements.md`.
-
 ## The gate
 
 ```sh
-scripts/check.sh
+scripts/check.sh --fast     # guidance and root/viewer Rust format
+scripts/check.sh            # full gate, also available as --full
 ```
 
-It runs the format check, clippy with `-D warnings`, the tests, the doctests and `cargo deny`.
+Fast checks Node up front so a push uses the same Node prerequisite as full.
+It uses the installed pinned Rust toolchain and does no installation, compilation
+or indexing. The gate accepts Node 22.23.4 through 22.x or Node 24 and later.
+Node 23 fails preflight. Full gate verification on Linux used Node 22.23.4 and
+26.14.0. The published adapter's runtime requirements are in its package and
+adapter documentation.
+
+Full runs the format check, clippy with `-D warnings`, the tests, the doctests and `cargo deny`.
 It then runs `viewer/check.sh` in the separate viewer workspace, including the native
-and WASM dependency checks and a WASM fixture run in Node. Install the pinned toolchain's
+and WASM dependency checks and a WASM fixture run in Node. The language and source layout
+rules live in the [area rules above](#sources-and-area-rules). Install the pinned toolchain's
 WASM standard library once with `rustup target add wasm32-unknown-unknown`.
 The browser binding requires `wasm-bindgen-cli` 0.2.130 on PATH, installed with
-`cargo install --locked wasm-bindgen-cli --version 0.2.130`, and Node 22.23.4 or
-later with npm. Prime the web lock with
+`cargo install --locked wasm-bindgen-cli --version 0.2.130`, a Node version
+accepted by the gate, and npm. Prime the web lock with
 `npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund`
 on the target OS and CPU, with the target C library on Linux and optional
 dependencies enabled. This caches the matching native Oxlint binding.
@@ -133,15 +128,13 @@ types, runs pinned Oxlint with only `typescript/no-explicit-any` enabled in
 `viewer/web/src`, checks licenses, and builds the static bundle in scratch.
 Then, for `adapters/typescript`, with an environment of its own that reads npm's cache and no
 other npm or Node setting of the caller's (it keeps a `PATH` of Node's, npm's and Cargo's
-directories and the Cargo and rustup homes, for the tests that build the engine), it checks that Node is 22.23.4 or later and that no `NODE_` variable reaches it,
+directories and the Cargo and rustup homes for the tests that build the engine), it checks that no `NODE_` variable reaches it,
 installs the adapter lock offline with `npm ci --offline --ignore-scripts`, checks and applies the
 pinned scip-typescript patches, and runs `prettier --check`, `tsc --noEmit` and the tests.
-On Node 22.23.4 through the end of the Node 22 series and on Node 24 or later,
-the gate also installs the separate `adapters/typescript/tools/eslint` lock offline
+The gate also installs the separate `adapters/typescript/tools/eslint` lock offline
 in scratch and checks the adapter's `src/` for explicit `any` annotations.
 Prime this tool's cache once with
 `npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund`.
-On Node 23 the gate prints a skip for ESLint and runs the other adapter checks.
 
 Then, for `adapters/go` and with `GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local
 GOWORK=off`, it checks that `go version` is Go 1.27.3, that `gofmt -l` prints nothing, and
@@ -151,6 +144,20 @@ race detector with the adapter's build list. The only tests it may skip are the
 case-alias cases, which need a case-insensitive volume, and the tool-tag case on an
 architecture that has no architecture-level build tag.
 There is no hosted CI yet, so this script is what a change has to pass.
+
+### Local pre-push hook
+
+Install once per clone with `.githooks/pre-push --install`. The launcher is
+installed in the common Git hooks directory and applies to all linked worktrees.
+Use a clean worktree whose HEAD is the commit you are pushing. A branch and a
+release tag at that commit share one fast run. A deletion needs no run. To push
+different commits, check out each commit cleanly and push its refs separately.
+Integrate the baseline first if an older branch lacks the tracked hook.
+
+The installer preserves other hooks and refuses to overwrite a different
+pre-push hook or a custom `core.hooksPath`. For a custom hook, add an invocation
+of the tracked `.githooks/pre-push` and pass Git's arguments and ref-update input
+to it. If both hooks consume stdin, save the input once and feed it to each hook.
 
 ## The live checks
 
@@ -180,7 +187,7 @@ The sections run in order. Every skipped section is printed with its reason.
   `npm --prefix viewer/web exec -- playwright install chromium` after priming the web lock.
 
 Both Go sections need the Go version named in [fixtures/README.md](../fixtures/README.md).
-Both TypeScript sections need Node 22.23.4 or later, npm, and the packages from the adapter's
+Both TypeScript sections need a Node version accepted by the gate, npm, and the packages from the adapter's
 npm lock in the local cache. They share a temporary installation and apply the pinned indexer
 patches there. Prime the cache with `npm --prefix adapters/typescript ci` if needed.
 The fixture sections and `ts-live` share one build of the engine and the adapters they use.
@@ -245,10 +252,19 @@ keeps temporary dependencies and snapshots outside the checkout. A missing candi
 prerequisite fails the check. An unavailable base adapter or offline base dependency can
 prevent that comparison. The corresponding candidate policy still runs.
 
-`scripts/check.sh` first runs `scripts/analyser-pin.sh check`, which proves that the
+`scripts/check.sh` runs `scripts/analyser-pin.sh check`, which proves that the
 rust-analyzer libraries under `adapters/rust/analyser` are the published crates plus the
 patches checked in beside them and that Cargo builds exactly those. It needs `jq`, `patch`,
 `tar` and `sha256sum` or `shasum`.
+
+## Maintaining these rules
+
+Record a missed check in the issue or review that exposed it. Include the affected
+owner, a concrete counterexample and the nearest case that should pass. On
+recurrence, convert the note into a check or an explicit review rule and close
+the note with evidence. When a boundary changes, update its architecture text,
+policy and tests together. A scoped exception names its owner, reason and
+removal condition. Remove the rule or exception when its cause disappears.
 
 ## Commits
 
