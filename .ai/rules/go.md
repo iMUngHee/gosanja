@@ -19,7 +19,7 @@ paths:
 - Translate failures to the adapter contract's entry and diagnostic types at the process boundary. See `internal/contract/contract.go`. [unchecked: check the emitted result and status together]
 - Return 2 for invalid usage and 1 for other command failures in `cmd/gosanja-adapter-go/main.go`. [unchecked: assert the process status for both failures]
 - Send process diagnostics to stderr and preserve the contract-defined stdout. [unchecked: capture both streams and the exit status in the command test]
-- Pass cancellation to the code that owns the subprocess. See `internal/base/base.go`. [unchecked: verify the actual subprocess lifetime]
+- Pass cancellation to the code that owns the subprocess. See `internal/base/preflight.go`. [unchecked: verify the actual subprocess lifetime]
 - Start an exported declaration's comment with its name and explain its responsibility. [unchecked: inspect exported names and comments together]
 
 ## Tests and dependencies
