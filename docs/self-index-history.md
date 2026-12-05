@@ -394,3 +394,118 @@ agreed byte for byte. The schema 0.8 diff lists `calls` under
 
 The file and gap distributions agree with the 0.4.0 introduction baseline.
 The `node_modules` tree and `indexer/patches` contributed zero indexed files.
+
+## diff (0.5.0 -> 0.6.0, tool-version: 0.6.0)
+
+Measured on 2026-12-06 on Linux x86-64. The old source is `v0.5.0`,
+`f5b024c9fbc5babbeb49b2d9cdf549455aec10c5`. The new source is the
+0.6.0 preparation commit `dce56685ce5d68400e7d3983571684cdcba768cf`.
+Both source archives were measured with Gosanja 0.6.0 and the adapters
+from the preparation source. Each source in each scope was indexed twice.
+All 12 snapshots validated with schema 0.9 and included base and syntax.
+The repeats matched byte for byte for relations and gaps. The three
+diff manifests and their tables validated against diff schema 0.8.
+
+### Rust workspace (0.5.0 to 0.6.0)
+
+Both sides used Rust adapter 0.6.0 (contract 0.8), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.358+gosanja.3`. The separate viewer
+workspace and the vendored analyser contributed zero indexed files.
+The diff lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.5.0 | 0.6.0 |
+| --- | ---: | ---: |
+| Indexed files | 108 | 194 |
+| Entities | 4,285 | 4,739 |
+| Externals | 1,921 | 1,977 |
+| Relations | 61,134 | 68,460 |
+| Source module pairs | 210 | 263 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 6 | 6 |
+| Gaps | 4,682 | 5,444 |
+| Open calls | 511 | 565 |
+
+The diff added 1,340 entities, removed 886, changed 42 and rekeyed six.
+It added 69 external rows and removed 13. It added 26,507 relation rows
+and removed 19,181. The 980 rename candidates are suggestions from the
+matcher. Most added and removed definitions are in the CLI and adapter
+source splits and the separated adapter, CLI, core and schema test suites.
+The file counts rose from 53 to 88 in `adapters/rust`, 12 to 38 in
+`crates/cli`, 31 to 51 in `crates/core` and 7 to 12 in `crates/schema`.
+The structure graph remained at five files.
+
+Of the six matched entities whose keys differ, zero changed because
+the analyser qualified a function-local item and six changed collision
+ordinals. Two new gate examples, `check_authored_rust.rs` and
+`check_cargo_declarations.rs`, inserted members ahead of five
+`crate/` symbols and the command's `main()` in collision order. The
+six matches retain the same definition files and name spans. Each
+ordinal increased by two. Both sources already use the analyser with
+function-local qualification. This isolates the code changes from the
+producer upgrade.
+
+Opaque regions rose from 4,134 to 4,837. File-level increases include
+176 in the new core build-protocol tests and 136 in the new schema
+snapshot tests. The old combined schema test file lost 293 when its
+cases moved. Collision groups fell from 29 to 26. Unanchored records
+rose from three to 11. The eight additions are test attributes in the
+two gate examples.
+
+The 0.5.0 column is a fresh reading of that source by the 0.6.0 tools.
+The previous release entry used the older analyser and its own
+reporting helpers.
+
+### Go adapter (0.5.0 to 0.6.0)
+
+Both `adapters/go` snapshots used Go adapter 0.2.1 (contract 0.8), Go
+`go1.27.3-X:nodwarf5` and embedded `scip-go 0.2.10+gosanja.1`. The embedded
+indexer's source contributed zero indexed files. The diff lists `calls`
+under `not_compared`.
+
+| Measure | 0.5.0 | 0.6.0 |
+| --- | ---: | ---: |
+| Indexed files | 36 | 46 |
+| Entities | 548 | 548 |
+| Externals | 507 | 507 |
+| Relations | 6,711 | 6,711 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 149 | 159 |
+| Open calls | 101 | 101 |
+
+The 35 changed entity rows changed only their definition file. Nine
+moved into preflight, admission or destination files under
+`internal/base`, and 26 moved into command test files. The diff has no
+added or removed relations. The ten additional files are three
+`internal/base` files and seven command test files. Each has one more
+per-file `unattributed-references` record. The dropped local reference
+count stays at 7,868. All other gap kind totals agree.
+
+### TypeScript adapter (0.5.0 to 0.6.0)
+
+Both `adapters/typescript` snapshots used TypeScript adapter 0.1.1
+(contract 0.8), Node 26.14.0, npm 11.21.3, TypeScript 6.0.3 and
+`scip-typescript 0.6.2+gosanja.9`. Each input used its own lock while the
+adapter and its compiler came from the preparation source. Neither
+`node_modules` nor `indexer/patches` contributed indexed files. The diff
+lists `calls` under `not_compared`.
+
+| Measure | 0.5.0 | 0.6.0 |
+| --- | ---: | ---: |
+| Indexed files | 38 | 57 |
+| Entities | 1,754 | 1,777 |
+| Externals | 705 | 705 |
+| Relations | 5,486 | 6,267 |
+| Source module pairs | 35 | 35 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps | 141 | 141 |
+| Open calls | 141 | 141 |
+
+The diff added 764 entities, removed 741 and changed two. The two
+changed rows are the shorter `src/base.ts` and `src/project.ts` file
+containers. The removed `test/base.test.ts` and `test/syntax.test.ts`
+account for 712 removed entities. Their replacement directories account
+for 727 additions. The diff added 1,639 relations and removed 858 while
+the number of source module pairs stayed at 35. All gap rows are
+`open-call`. Their total is unchanged, and their file distribution follows
+the moved test and source owners.
