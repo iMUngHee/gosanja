@@ -1,3 +1,12 @@
+import {
+  openSnapshotUrl,
+  searchDefinition,
+  showOpenProblem,
+  showSummary,
+  chooseSetting,
+  chooseLanguage,
+  openWholeSnapshotGaps,
+} from "./shell-controls.ts";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -12,10 +21,7 @@ const fixtures =
 const capture = process.env.GOSANJA_CAPTURE_DIR;
 const fixtureOrigin = "http://127.0.0.1:" + process.env.GOSANJA_FIXTURE_PORT;
 
-async function openUrl(page: Page, url: string) {
-  await page.getByLabel("Snapshot base URL").fill(url);
-  await page.getByRole("button", { name: "Open URL" }).click();
-}
+const openUrl = openSnapshotUrl;
 
 async function openStructureDrawer(page: Page, name: string) {
   const control = page
@@ -33,92 +39,35 @@ async function localBundle(fixture: string) {
     .map((name) => resolve(folder, name));
 }
 
-test("disabled rail reasons keep the next click on its original target", async ({
+test("the narrow rail keeps Map, Summary, Compare and Settings reachable in both languages", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/viewer/?lang=ko");
-  await page
-    .getByLabel("스냅샷 기본 URL", { exact: true })
-    .fill("/snap/rust-basic/");
-  await page.getByRole("button", { name: "URL 열기", exact: true }).click();
-  const rail = page.locator(".app-rail");
-  const links = rail.getByRole("button");
-  await expect(links).toHaveCount(6);
-  const overview = links.nth(0);
-  const confidence = links.nth(4);
-  const positions = () =>
-    links.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { x, y, width, height } = button.getBoundingClientRect();
-        return { x, y, width, height };
-      }),
-    );
-  const original = await positions();
-  for (const [index, description] of [
-    [2, "이 버전에는 순환 분석 화면이 없습니다."],
-    [3, "이 버전에는 규칙 검사 화면이 없습니다."],
+  for (const [language, names] of [
+    ["en", ["Map", "Summary", "Compare", "Settings"]],
+    ["ko", ["지도", "요약", "비교", "설정"]],
   ] as const) {
-    const disabled = links.nth(index);
-    await expect(disabled).toBeDisabled();
-    await expect(disabled).toHaveAccessibleDescription(description);
-    if (index === 2) await disabled.hover();
-    else {
-      await links.nth(2).focus();
-      await page.keyboard.press("Tab");
-      await expect(disabled).toBeFocused();
+    await page.goto("/viewer/?lang=" + language);
+    await openUrl(page, "/snap/rust-basic/");
+    await expect(page.locator("canvas[data-zoom]")).toBeVisible();
+    const rail = page.locator(".shell-rail");
+    await expect(rail.getByRole("button")).toHaveCount(4);
+    for (const [index, name] of names.entries()) {
+      await expect(rail.getByRole("button").nth(index)).toHaveAccessibleName(
+        name,
+      );
     }
-    const reasonId = await disabled.getAttribute("aria-describedby");
-    const reason = page.locator("#" + reasonId);
-    await expect(reason).toBeVisible();
-    expect(await positions()).toEqual(original);
+    for (const name of [names[1], names[2], names[0]]) {
+      const entry = rail.getByRole("button", { name, exact: true });
+      await entry.click();
+      await expect(entry).toHaveAttribute("aria-current", "page");
+    }
     expect(
       await rail.evaluate(
         (element) => element.scrollWidth - element.clientWidth,
       ),
     ).toBeLessThanOrEqual(1);
-    const { x, y, width, height } = original[4];
-    await page.mouse.click(x + width / 2, y + height / 2);
-    await expect(confidence).toHaveAttribute("aria-current", "page");
-    await overview.click();
-  }
-});
-
-test("the compact rail fits and navigates the English snapshot screens", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/viewer/?lang=en");
-  await openUrl(page, "/snap/rust-basic/");
-  const rail = page.locator(".app-rail");
-  for (const name of ["Overview", "Confidence", "Structure", "Overview"]) {
-    const entry = rail.getByRole("button", { name, exact: true });
-    await entry.click();
-    await expect(entry).toHaveAttribute("aria-current", "page");
-    expect(
-      await rail.evaluate(
-        (element) => element.scrollWidth - element.clientWidth,
-      ),
-    ).toBeLessThanOrEqual(1);
-    if (name === "Structure") {
-      await expect(
-        page
-          .getByRole("region", { name: "Structure map", exact: true })
-          .getByLabel("Structure map", { exact: true }),
-      ).toBeVisible();
-      await expect(
-        rail.getByRole("button", { name: "Cycles" }),
-      ).toHaveAccessibleDescription("This version has no Cycles screen.");
-      await expect(
-        rail.getByRole("button", { name: "Rules" }),
-      ).toHaveAccessibleDescription("This version has no Rules screen.");
-    }
-    const labelLines = await entry.locator(".nav-label").evaluate((label) => {
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      return range.getClientRects().length;
-    });
-    expect(labelLines).toBe(1);
+    await expect(page.locator("canvas[data-zoom]")).toBeVisible();
   }
 });
 
@@ -128,6 +77,7 @@ test("opening the Overview drawer keeps tile labels and counts on one line", asy
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/");
   await openUrl(page, "/snap/ts-flow/");
+  await showSummary(page);
   const files = page.getByRole("list", { name: "Project files and folders" });
   await files.getByRole("button", { name: "src", exact: true }).click();
   await expect(
@@ -161,10 +111,8 @@ test("a Korean Overview drawer keeps the gap note text and path together", async
 }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/?lang=ko");
-  await page
-    .getByLabel("스냅샷 기본 URL", { exact: true })
-    .fill("/snap/ts-flow/");
-  await page.getByRole("button", { name: "URL 열기", exact: true }).click();
+  await openUrl(page, "/snap/ts-flow/");
+  await showSummary(page);
   await page
     .locator(".dashboard")
     .getByRole("button", { name: "src", exact: true })
@@ -187,8 +135,10 @@ test("Confidence shows complete open-call titles without horizontal scrolling", 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/viewer/");
   await openUrl(page, "/snap/ts-flow/");
-  await page.getByRole("button", { name: "Confidence", exact: true }).click();
-  await page.getByRole("checkbox", { name: "Include tests" }).uncheck();
+  await openWholeSnapshotGaps(page);
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await page.getByRole("button", { name: "Open recorded gaps" }).click();
   const details = page.getByRole("region", { name: "Selection details" });
   const title = details
@@ -224,7 +174,7 @@ test("Confidence gives the gaps panel most of the width or height", async ({
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/");
   await openUrl(page, "/snap/ts-flow/");
-  await page.getByRole("button", { name: "Confidence", exact: true }).click();
+  await openWholeSnapshotGaps(page);
   await page.getByRole("button", { name: "Open recorded gaps" }).click();
   const scope = page.getByRole("region", { name: "Confidence", exact: true });
   const gaps = page.getByRole("region", { name: "Selection details" });
@@ -253,9 +203,9 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
   await page
     .getByLabel("Choose snapshot files", { exact: true })
     .setInputFiles(await localBundle("rust-basic"));
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  await showSummary(page);
   const overview = await page.locator(".widget-rows").innerText();
-  await page.getByRole("button", { name: "Open another" }).click();
   const files = await Promise.all(
     (await localBundle("rust-basic")).map(async (path) => ({
       name: path.split("/").at(-1)!,
@@ -268,24 +218,22 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
       transfer.items.add(new File([new Uint8Array(file.contents)], file.name));
     return transfer;
   }, files);
-  await page.locator(".drop-zone").dispatchEvent("drop", { dataTransfer });
+  await page.locator(".shell-content").dispatchEvent("drop", { dataTransfer });
+  await expect(page.locator("canvas[data-zoom]")).toBeVisible();
+  await showSummary(page);
   await expect(page.locator(".widget-rows")).toHaveText(overview, {
     useInnerText: true,
   });
-  await page.getByRole("button", { name: "Open another" }).click();
   await openUrl(page, "/snap/rust-basic");
+  await expect(page.locator("canvas[data-zoom]")).toBeVisible();
+  await showSummary(page);
   await expect(page.locator(".widget-rows")).toHaveText(overview, {
     useInnerText: true,
   });
   for (const fixture of ["go-basic", "ts-basic"]) {
-    await page.getByRole("button", { name: "Open another" }).click();
     await openUrl(page, fixtureOrigin + "/snap/" + fixture);
-    await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-    await expect(
-      page
-        .getByRole("combobox", { name: "Switch snapshot" })
-        .locator("option:checked"),
-    ).toHaveText(fixture);
+    await expect(page.locator(".shell-project-name")).toBeVisible();
+    await expect(page.locator(".shell-project-name")).toHaveText(fixture);
   }
   expect([...network]).toEqual(["127.0.0.1"]);
 });
@@ -301,20 +249,19 @@ test("named failed loads recover and cancelled workers cannot replace a later da
       mimeType: "application/json",
       buffer: Buffer.from("{}"),
     });
+  await showOpenProblem(page);
   await expect(page.getByRole("alert")).toContainText("files.jsonl");
   await openUrl(page, fixtureOrigin + "/denied/rust-basic/");
+  await showOpenProblem(page);
   await expect(page.getByRole("alert")).toContainText("allowed origin");
   await openUrl(page, "/snap/missing/");
+  await showOpenProblem(page);
   await expect(page.getByRole("alert")).toContainText("HTTP 404");
   await openUrl(page, "/slow/rust-basic/");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await openUrl(page, "/snap/ts-basic/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(
-    page
-      .getByRole("combobox", { name: "Switch snapshot" })
-      .locator("option:checked"),
-  ).toHaveText("ts-basic");
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toHaveText("ts-basic");
 });
 
 test("cross-origin bookmarks wait for confirmation and a closed worker rejects later requests", async ({
@@ -339,18 +286,31 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
     if (request.url().startsWith(remote)) requests.push(request.url());
   });
   await page.goto("/viewer/?snapshot=" + encodeURIComponent(remote));
-  await expect(page.getByLabel("Snapshot base URL")).toHaveValue(remote);
-  await expect(page.getByRole("status")).toContainText("different site");
-  await expect(page.getByRole("button", { name: "Open URL" })).toBeEnabled();
+  await expect(page.getByRole("dialog").getByRole("textbox")).toHaveValue(
+    remote,
+  );
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "Open", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByText(/This bookmark points to a different site/),
+  ).toBeVisible();
   expect(requests).toEqual([]);
-  await page.getByRole("button", { name: "Open URL" }).click();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Open", exact: true })
+    .click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   expect(requests).toContain(remote + "manifest.json");
 
   await page.evaluate(() =>
     window.dispatchEvent(new Event("test-close-worker")),
   );
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await openStructureDrawer(page, "File tree");
+  await page
+    .getByRole("list", { name: "Directory children" })
+    .getByRole("button", { name: "src", exact: true })
+    .click();
   await expect(
     page.getByText(
       "The snapshot worker could not start or ran out of resources. Try another input.",
@@ -359,17 +319,7 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
 });
 
 async function openRenderOriginal(page: Page) {
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill("render");
-  await page.getByRole("searchbox").press("Enter");
-  await page
-    .getByRole("button", { name: "render", exact: true })
-    .first()
-    .click();
-  await page
-    .getByRole("button", { name: "Definition name", exact: true })
-    .click();
+  await searchDefinition(page, "render");
 }
 
 function bundleMember(file: Buffer, name: string) {
@@ -437,7 +387,7 @@ Blob.prototype.slice = function (start, end, type) {
   await page
     .getByLabel("Choose snapshot files", { exact: true })
     .setInputFiles(resolve(dir, "example.gj"));
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   expect(spans).not.toHaveLength(0);
   const sourceReads = () =>
     spans.filter(([start, end]) =>
@@ -471,7 +421,7 @@ test("a hosted snapshot fetches only the selected original", async ({
   });
   await page.goto("/viewer/");
   await openUrl(page, "/snap/snapshot-bundle/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   expect(bodies).toEqual([]);
   await openRenderOriginal(page);
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
@@ -522,12 +472,13 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   expect(entity).toBeTruthy();
   await page.goto("/viewer/");
   await openUrl(page, "/snap/rust-basic/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   if (capture)
     await page.screenshot({
       path: resolve(capture, "browse-wide.png"),
       fullPage: true,
     });
+  await showSummary(page);
   const tree = page.getByRole("list", { name: "Project files and folders" });
   await expect(tree).toContainText("2 files · 9 definitions · 0 gaps");
   await tree.getByRole("button", { name: "src", exact: true }).click();
@@ -535,7 +486,10 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
     page.getByRole("region", { name: "Selection details" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Close details" }).click();
-  await page.getByRole("button", { name: "Open structure" }).click();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: "Map", exact: true })
+    .click();
   await openStructureDrawer(page, "Map properties");
   const summary = page.getByRole("list", { name: "Directory summary" });
   await summary.getByRole("button", { name: "src", exact: true }).click();
@@ -550,14 +504,7 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await expect(
     page.getByRole("button", { name: entity.name, exact: true }),
   ).toBeVisible();
-  await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill(entity.name);
-  await page.getByRole("searchbox").press("Enter");
-  await expect(page.getByRole("heading", { name: "Search" })).toBeFocused();
-  await page
-    .getByRole("button", { name: entity.name, exact: true })
-    .first()
-    .press("Enter");
+  await searchDefinition(page, entity.name);
   await expect(
     page.getByRole("heading", { name: entity.name, exact: true }),
   ).toBeVisible();
@@ -677,13 +624,17 @@ test("target, test filters, external uses and gaps stay navigable", async ({
 }) => {
   await page.goto("/viewer/");
   await openUrl(page, "/snap/go-flow/");
+  await showSummary(page);
   const tiles = page.getByLabel("Snapshot summary");
   await expect(tiles).toBeVisible();
   const relations = tiles.locator(".tile").filter({ hasText: "Relationships" });
   const recordedRelations = Number(
     (await relations.locator("data").getAttribute("value")) ?? 0,
   );
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
   await openStructureDrawer(page, "File tree");
   const nav = page.getByRole("navigation", { name: "Browse snapshot" });
   await nav.getByRole("button", { name: "Files", exact: true }).click();
@@ -693,7 +644,9 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   await expect(
     summary.getByRole("button", { name: "flow_test.go", exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Include tests").uncheck();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await expect(page.getByText("excluded by browse filters")).toContainText(
     "2 excluded",
   );
@@ -701,7 +654,10 @@ test("target, test filters, external uses and gaps stay navigable", async ({
     summary.getByRole("button", { name: "flow_test.go", exact: true }),
   ).toHaveCount(0);
   await expect(page.getByText("2 files hidden", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Summary|요약)$/ })
+    .click();
   await expect(relations).toContainText("excluded");
   expect(
     Number(await relations.locator("data").getAttribute("value")),
@@ -709,7 +665,10 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   const gaps = tiles.getByRole("button", { name: /Recorded gaps/ });
   const visibleGaps = await gaps.locator("data").getAttribute("value");
   expect(visibleGaps).toBeTruthy();
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
   await openStructureDrawer(page, "File tree");
   await nav.getByRole("button", { name: "Gaps", exact: true }).click();
   await expect(page.locator(".result-count")).toContainText(
@@ -720,13 +679,13 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   );
 
   const search = page.getByRole("searchbox", { name: "Search definitions" });
-  await page.keyboard.press("Control+k");
+  await openStructureDrawer(page, "File tree");
   await search.fill("TestFlow");
   await search.press("Enter");
   await expect(page.locator(".result-count")).toContainText(
     "0 results · 1 excluded",
   );
-  await page.keyboard.press("Control+k");
+  await openStructureDrawer(page, "File tree");
   await search.fill("Flow");
   await search.press("Enter");
   const results = page.getByRole("list", { name: "Recorded results" });
@@ -738,7 +697,9 @@ test("target, test filters, external uses and gaps stay navigable", async ({
   await expect(results.getByRole("button", { name: /TestFlow/ })).toHaveCount(
     0,
   );
-  await page.getByLabel("Include tests").check();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await openStructureDrawer(page, "File tree");
   await nav.getByRole("button", { name: "Files", exact: true }).click();
   await openStructureDrawer(page, "Map properties");
@@ -775,12 +736,7 @@ test("target, test filters, external uses and gaps stay navigable", async ({
       .first(),
   ).toBeVisible();
   await page.emulateMedia({ forcedColors: "active" });
-  const confidence = page.getByRole("button", {
-    name: "Confidence",
-    exact: true,
-  });
-  await confidence.click();
-  await expect(confidence).toHaveAttribute("aria-current", "page");
+  await openWholeSnapshotGaps(page);
   await expect(
     page.getByRole("heading", { name: "Indexed scopes and layers" }),
   ).toBeVisible();
@@ -838,12 +794,12 @@ test("CRLF source keeps anchors and syntax while search and copy reach the last 
   await page
     .getByLabel("Choose snapshot files", { exact: true })
     .setInputFiles(files);
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
-  await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill("render");
-  await page.getByRole("searchbox").press("Enter");
-  await page.getByRole("button", { name: "render", exact: true }).click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
+  await searchDefinition(page, "render");
   await page
     .getByRole("button", { name: "Definition name", exact: true })
     .click();
@@ -952,8 +908,11 @@ test("verified source highlights the supported grammars offline and follows the 
       };
     }),
   );
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
   await openStructureDrawer(page, "File tree");
   const panel = page.getByRole("region", { name: "File tree" });
   for (const [name, source] of probes) {
@@ -970,7 +929,7 @@ test("verified source highlights the supported grammars offline and follows the 
     );
     const colors = new Set();
     for (const theme of ["Tokyo Night", "Catppuccin", "Dracula"]) {
-      await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+      await chooseSetting(page, theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       colors.add(await keyword.evaluate((el) => getComputedStyle(el).color));
       await expect(page.getByText("SHA-256 verified")).toBeVisible();
@@ -1019,22 +978,20 @@ test("shortcut search, file tree and reference sequence share the selected locat
   );
   await page.goto("/viewer/");
   await openUrl(page, "/snap/rust-basic/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Compare", exact: true }),
   ).toBeEnabled();
   await page.keyboard.press("Control+k");
-  const search = page.getByRole("searchbox");
+  const search = page
+    .getByRole("dialog", { name: "Find" })
+    .getByRole("textbox");
   await expect(search).toBeFocused();
   await search.fill("crate");
+  const match = page.getByRole("option", { name: /MOD crate src\/lib\.rs/ });
+  await expect(match).toBeVisible();
   await search.press("Enter");
   const results = page.getByRole("list", { name: "Recorded results" });
-  const match = results
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("button", { name: "crate", exact: true }) });
-  await expect(match.locator(".kind-badge")).toHaveText("module");
-  await expect(match).toContainText("src/lib.rs");
-  await match.getByRole("button", { name: "crate", exact: true }).click();
   await page.getByRole("button", { name: "Outgoing relationships" }).click();
   const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
   await expect(sourceEvidence).toContainText("src/lib.rs");
@@ -1171,43 +1128,41 @@ test("opening the first snapshot creates a browser entry and restores the choose
 }) => {
   await page.goto("/viewer/");
   await openUrl(page, "/snap/rust-basic/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Open snapshot" }),
+  ).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("button", { name: "Open another" }).click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await page
     .getByLabel("Choose snapshot folder")
     .setInputFiles(resolve(fixtures, "rust-basic", "expected"));
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Open snapshot" }),
+  ).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
 });
 
 test("browser history restores the correct snapshots after reloading two inputs", async ({
   page,
 }) => {
   await page.goto("/viewer/");
-  const picker = page.getByRole("combobox", { name: "Switch snapshot" });
-  const selected = picker.locator("option:checked");
+  const selected = page.locator(".shell-project-name");
   await openUrl(page, "/snap/rust-basic/");
   await expect(selected).toHaveText("rust-basic");
-  await page.getByRole("button", { name: "Open another" }).click();
   await openUrl(page, "/snap/ts-basic/");
   await expect(selected).toHaveText("ts-basic");
   await page.reload();
   await expect(selected).toHaveText("ts-basic");
   await page.goBack();
-  await expect(page.getByLabel("Snapshot base URL")).toBeVisible();
-  await page.goBack();
   await expect(selected).toHaveText("rust-basic");
   expect(new URL(page.url()).searchParams.get("snapshot")).toContain(
     "/snap/rust-basic/",
   );
-  await page.goForward();
   await page.goForward();
   await expect(selected).toHaveText("ts-basic");
 });
@@ -1254,7 +1209,7 @@ test("file definitions page in source order without pushing down entity details"
   );
   await page.goto("/viewer/");
   await openUrl(page, "/many-definitions/");
-  await page.getByRole("button", { name: "Open structure" }).click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await openStructureDrawer(page, "Map properties");
   const summary = page.getByRole("list", { name: "Directory summary" });
   await summary.getByRole("button", { name: "src", exact: true }).click();
@@ -1294,13 +1249,9 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
     await chooser.evaluate((input: HTMLInputElement) => input.webkitdirectory),
   ).toBe(true);
   await openUrl(page, "/snap/rust-basic/");
-  await expect(page.getByRole("main")).toBeFocused();
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
-  await page.keyboard.press("Control+k");
-  const find = page.getByRole("searchbox");
-  await find.fill("render");
-  await find.press("Enter");
-  await page.getByRole("button", { name: "render", exact: true }).click();
+  await expect(page.getByRole("main", { name: "Structure" })).toBeFocused();
+  await chooseSetting(page, "Dracula");
+  await searchDefinition(page, "render");
   await expect(
     page.getByRole("region", { name: "Definitions in file" }),
   ).toHaveCount(0);
@@ -1366,30 +1317,23 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   await expect(page.getByText("SHA-256 verified")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Open another" }).click();
-  await page.getByRole("button", { name: "Return to snapshot" }).click();
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Open another" }).click();
   await openUrl(page, "/snap/ts-basic/");
-  const switcher = page.getByRole("combobox", { name: "Switch snapshot" });
-  await expect(switcher.getByRole("option")).toHaveCount(2);
-  await switcher.selectOption({ label: "rust-basic" });
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.locator(".shell-project-name")).toHaveText("ts-basic");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("option", { name: /rust-basic/ }).click();
+  await expect(page.locator(".shell-project-name")).toBeVisible();
   await expect
     .poll(() => new URL(page.url()).searchParams.get("snapshot"))
     .toContain("/snap/rust-basic/");
 
-  await page.getByRole("button", { name: "Open another" }).click();
   const local = resolve(fixtures, "rust-basic", "expected");
   await chooser.setInputFiles(local);
-  await expect(page.getByRole("main")).toBeFocused();
-  await page.keyboard.press("Control+k");
-  await find.fill("render");
-  await find.press("Enter");
-  await page.getByRole("button", { name: "render", exact: true }).click();
+  await expect(page.getByRole("main", { name: "Structure" })).toBeFocused();
+  await searchDefinition(page, "render");
   await page.getByRole("button", { name: "Definition body" }).click();
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
@@ -1485,39 +1429,31 @@ for (const locale of ["en", "ko"] as const) {
     try {
       const page = await context.newPage();
       await page.goto("/viewer/");
-      const picker = page.getByRole("combobox", {
-        name: ko ? "화면 언어" : "Language",
-      });
-      await expect(picker).toHaveValue("auto");
-      await expect(picker.locator('option[value="en"]')).toHaveText("English");
-      await expect(picker.locator('option[value="ko"]')).toHaveText("한국어");
       await expect(
         page.getByRole("heading", {
-          name: ko ? "스냅샷 열기" : "Open a snapshot",
+          name: ko ? "스냅샷 열기" : "Open snapshot",
         }),
       ).toBeVisible();
       await expectLanguage(page, locale);
-      const address = page.getByLabel(
-        ko ? "스냅샷 기본 URL" : "Snapshot base URL",
-      );
-      const open = page.getByRole("button", {
-        name: ko ? "URL 열기" : "Open URL",
-        exact: true,
-      });
-      await address.fill("/snap/missing/");
-      await open.click();
-      await expect(page.getByRole("alert")).toContainText(
-        ko ? "HTTP 404 상태" : "HTTP 404",
-      );
-      await expectLanguage(page, locale);
-      await address.fill("/snap/rust-basic/");
-      await open.click();
+      await page.keyboard.press("Control+,");
+      const settings = page.locator(".shell-modal-settings");
       await expect(
-        page.getByRole("heading", {
-          name: ko ? "개요" : "Overview",
-          exact: true,
+        settings.getByRole("radio", {
+          name: ko ? "브라우저 설정 따르기" : "Use browser language",
         }),
+      ).toBeChecked();
+      await expect(
+        settings.getByRole("radio", { name: "English" }),
       ).toBeVisible();
+      await expect(
+        settings.getByRole("radio", { name: "한국어" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await openUrl(page, "/snap/missing/");
+      await expect(page.locator(".shell-open-page")).toContainText(/HTTP 404/);
+      await expectLanguage(page, locale);
+      await openUrl(page, "/snap/rust-basic/");
+      await showSummary(page);
       await expect(
         page.getByText(ko ? "기록된 근거 공백" : "Recorded gaps", {
           exact: true,
@@ -1529,18 +1465,7 @@ for (const locale of ["en", "ko"] as const) {
           path: resolve(capture, `language-${locale}-overview.png`),
         });
 
-      await page.keyboard.press("Control+k");
-      const search = page.getByRole("searchbox", {
-        name: ko ? "정의 검색" : "Search definitions",
-      });
-      await search.fill("render");
-      await search.press("Enter");
-      const results = page.getByRole("list", {
-        name: ko ? "기록된 결과" : "Recorded results",
-      });
-      await results
-        .getByRole("button", { name: "render", exact: true })
-        .click();
+      await searchDefinition(page, "render");
       await expect(
         page.getByRole("heading", { name: "render", exact: true }),
       ).toBeVisible();
@@ -1555,8 +1480,7 @@ for (const locale of ["en", "ko"] as const) {
       );
       await expect(verified).toBeVisible();
       const saved = new URL(page.url()).searchParams.get("view");
-      await picker.focus();
-      await picker.press(ko ? "ArrowDown" : "End");
+      await chooseLanguage(page, ko ? "en" : "ko");
       await expect(page.locator("html")).toHaveAttribute(
         "lang",
         ko ? "en" : "ko",
@@ -1579,14 +1503,15 @@ for (const locale of ["en", "ko"] as const) {
       await expect(
         page.getByRole("heading", { name: "render", exact: true }),
       ).toBeVisible();
-      await page
-        .getByRole("combobox", { name: ko ? "Language" : "화면 언어" })
-        .selectOption("auto");
+      await chooseLanguage(page, "auto");
       await expectLanguage(page, locale);
       expect(new URL(page.url()).searchParams.get("lang")).toBeNull();
       expect(
-        await page.evaluate(() => [localStorage.length, sessionStorage.length]),
-      ).toEqual([0, 0]);
+        await page.evaluate(() => [
+          Object.keys(localStorage).sort(),
+          sessionStorage.length,
+        ]),
+      ).toEqual([["gosanja-custom-colours", "gosanja-recent-snapshots"], 0]);
     } finally {
       await context.close();
     }
@@ -1605,10 +1530,7 @@ test("Korean gap explanations and exact technical diagnostics are available", as
   try {
     const page = await context.newPage();
     await page.goto("/viewer/?snapshot=/snap/go-flow/");
-    await expect(
-      page.getByRole("heading", { name: "개요", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "구조도", exact: true }).click();
+    await expect(page.locator(".shell-project-name")).toBeVisible();
     await page.getByRole("button", { name: "파일 트리", exact: true }).click();
     await page
       .getByRole("navigation", { name: "스냅샷 탐색" })
@@ -1629,11 +1551,10 @@ test("Korean gap explanations and exact technical diagnostics are available", as
     );
     await page.goto("/viewer/?snapshot=/snap/invalid/");
     const alert = page.getByRole("alert");
+    await showOpenProblem(page);
     await expect(alert).toContainText("스냅샷 파일에 잘못된 데이터가 있습니다");
     await expect(alert).toContainText("manifest.json");
     const diagnostic = alert.locator("pre code");
-    await expect(diagnostic).toBeHidden();
-    await alert.getByText("기술 진단", { exact: true }).click();
     await expect(diagnostic).toBeVisible();
     const original = await diagnostic.innerText();
     expect(original).toMatch(/EOF|end of file/i);
@@ -1648,8 +1569,8 @@ test("Korean gap explanations and exact technical diagnostics are available", as
       Object.defineProperty(navigator, "clipboard", { value: undefined });
     });
     await page.reload();
+    await showOpenProblem(page);
     await expect(alert).toContainText("manifest.json");
-    await alert.getByText("기술 진단", { exact: true }).click();
     await expect(diagnostic).toHaveText(original);
     await expect(
       alert.getByRole("button", { name: "기술 진단 복사" }),
@@ -1662,8 +1583,8 @@ test("Korean gap explanations and exact technical diagnostics are available", as
       await route.fulfill({ response, body: records.join("\n") });
     });
     await page.goto("/viewer/?snapshot=/snap/rust-basic/");
+    await showOpenProblem(page);
     await expect(alert).toContainText("entities.jsonl · 3행");
-    await alert.getByText("기술 진단", { exact: true }).click();
     await expect(diagnostic).toHaveText(/^entities\.jsonl:3: .+/);
   } finally {
     await context.close();
@@ -1674,26 +1595,21 @@ test("selected language survives navigation back to a bookmark without lang", as
   page,
 }) => {
   await page.goto("/viewer/?snapshot=/snap/rust-basic/");
-  const structure = page.getByRole("button", {
-    name: "Structure",
-    exact: true,
-  });
-  await structure.click();
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await showSummary(page);
+  await chooseLanguage(page, "ko");
   const entries = await page.evaluate(() => history.length);
+  const map = page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ });
   await page.goBack();
-  await expect(
-    page.getByRole("heading", { name: "개요", exact: true }),
-  ).toBeVisible();
+  await expect(map).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(/lang=ko/);
   expect(await page.evaluate(() => history.length)).toBe(entries);
 
-  await page.getByRole("combobox", { name: "화면 언어" }).selectOption("auto");
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await chooseLanguage(page, "auto");
+  await showSummary(page);
   await page.goBack();
-  await expect(
-    page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
+  await expect(map).toHaveAttribute("aria-current", "page");
   expect(new URL(page.url()).searchParams.has("lang")).toBe(false);
 });
 
@@ -1701,16 +1617,16 @@ test("browser default overrides an older explicit language on Back", async ({
   page,
 }) => {
   await page.goto("/viewer/?snapshot=/snap/rust-basic/&lang=ko");
-  await page.getByRole("button", { name: "구조도", exact: true }).click();
-  await page.getByRole("combobox", { name: "화면 언어" }).selectOption("auto");
+  await showSummary(page);
+  await chooseLanguage(page, "auto");
   const entries = await page.evaluate(() => history.length);
   await page.goBack();
   await expect(
-    page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue(
-    "auto",
-  );
+    page
+      .locator(".shell-rail")
+      .getByRole("button", { name: "Map", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
   expect(new URL(page.url()).searchParams.has("lang")).toBe(false);
   expect(await page.evaluate(() => history.length)).toBe(entries);
 });
@@ -1719,24 +1635,19 @@ test("both viewer headers fit at 740 by 480", async ({ page }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   for (const locale of ["en", "ko"] as const) {
     await page.goto(`/viewer/?snapshot=/snap/rust-basic/&lang=${locale}`);
-    await expect(
-      page.getByRole("combobox", {
-        name: locale === "en" ? "Language" : "화면 언어",
-      }),
-    ).toBeVisible();
-    const header = page.locator(".app-bar");
+    await expect(page.locator(".shell-project-name")).toBeVisible();
+    const header = page.locator(".shell-title");
     const fit = await header.evaluate((bar) => {
-      const controls = [...bar.querySelectorAll("button, select, label")];
+      const controls = [...bar.querySelectorAll("button")];
       return controls.every((control) => {
         const { left, right } = control.getBoundingClientRect();
         return left >= 0 && right <= innerWidth;
       });
     });
     expect(fit).toBe(true);
-    if (capture) {
+    if (capture)
       await page.screenshot({
         path: resolve(capture, `overview-${locale}-740.png`),
       });
-    }
   }
 });

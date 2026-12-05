@@ -96,9 +96,12 @@ export function StructureMap({
   roleStatus,
   roleControl,
   labels,
+  showCounts,
   formatNumber,
   widthLabels,
   filterIcon,
+  zoomControlLabel,
+  directionControl,
   action,
   onSelect,
   onTrunk,
@@ -113,9 +116,12 @@ export function StructureMap({
   roleStatus?: string;
   roleControl: ReactNode;
   labels: StructureMapLabels;
+  showCounts: boolean;
   formatNumber: (count: number) => string;
   widthLabels: (count: number) => string[];
   filterIcon: ReactNode;
+  zoomControlLabel: string;
+  directionControl: ReactNode;
   action: ReactNode;
   onSelect: (item: MapItem) => void;
   onTrunk: (ids: number[]) => void;
@@ -140,6 +146,8 @@ export function StructureMap({
   roles.current = { matches: roleMatches, muted: mutedRoleEdges };
   const format = useRef(formatNumber);
   format.current = formatNumber;
+  const countsVisible = useRef(showCounts);
+  countsVisible.current = showCounts;
   const formatFiles = useRef(labels.cardFiles);
   formatFiles.current = labels.cardFiles;
   const [pending, setPending] = useState(true);
@@ -158,6 +166,8 @@ export function StructureMap({
   const [hoveredDirections, setHoveredDirections] = useState<number[]>([]);
   const sharedTooltip = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
+  const [zoomLevel, setZoomLevel] = useState(100);
+  const [zoomDraft, setZoomDraft] = useState<string>();
   const pointer = useRef<[number, number] | undefined>(undefined);
   const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(
     undefined,
@@ -197,6 +207,7 @@ export function StructureMap({
     const camera = current.map.state();
     try {
       surface.dataset.zoom = String(camera.zoom);
+      setZoomLevel(Math.round(camera.zoom * 100));
       const cropped = cardsOutside(current.geometry, camera, size);
       setOutside((old) => (old === cropped ? old : cropped));
       if (current.bounds) {
@@ -309,9 +320,9 @@ export function StructureMap({
               value("--map-kind-" + kind),
             ]),
           ),
-          node_details: current.fileCounts.map((count) =>
-            formatFiles.current(count),
-          ),
+          node_details: countsVisible.current
+            ? current.fileCounts.map((count) => formatFiles.current(count))
+            : undefined,
           edge_labels: current.geometry.edge_labels.map((count, index) =>
             format.current(
               roles.current.matches?.get(current.geometry.edges[index * 5]) ??
@@ -322,7 +333,7 @@ export function StructureMap({
         camera,
         {
           background: value("--canvas"),
-          card: value("--surface"),
+          card: value("--map-card"),
           border: value("--line"),
           text: value("--text"),
           edge: value("--map-kind-other"),
@@ -368,6 +379,19 @@ export function StructureMap({
     const bounds = active.current?.bounds;
     setRevealClipped(false);
     if (bounds) fitBounds(bounds, true);
+  }
+
+  function commitZoom() {
+    const percent = Number(zoomDraft);
+    if (zoomDraft !== undefined && Number.isFinite(percent) && percent > 0) {
+      const camera = active.current?.map.state();
+      if (camera) {
+        const factor = percent / (camera.zoom * 100);
+        camera.free();
+        zoom(factor);
+      }
+    }
+    setZoomDraft(undefined);
   }
 
   function fitBounds(bounds: Bounds, fromOrigin = false) {
@@ -422,7 +446,8 @@ export function StructureMap({
     setNoticesClosed(false);
     setFailure(false);
     void loadMap()
-      .then((bindings) => {
+      .then(async (bindings) => {
+        await document.fonts.load('12px "JetBrains Mono"');
         if (!alive) return;
         const surface = canvas.current;
         const context = surface?.getContext("2d");
@@ -576,7 +601,7 @@ export function StructureMap({
     const theme = new MutationObserver(repaint);
     theme.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-theme", "data-palette"],
     });
     let resolution = matchMedia("(resolution: " + devicePixelRatio + "dppx)");
     function changeDpr() {
@@ -615,7 +640,7 @@ export function StructureMap({
     };
   }, []);
 
-  useEffect(repaint, [selection, formatNumber, roleMatches]);
+  useEffect(repaint, [selection, formatNumber, roleMatches, showCounts]);
 
   useEffect(() => {
     active.current?.map.set_hidden_edges(Uint32Array.from(hiddenEdges));
@@ -837,12 +862,18 @@ export function StructureMap({
             if (item?.kind === "card") onOpen(item);
           }}
           onKeyDown={(event) => {
+            const { key } = event;
+            if (key === "Enter" && selected.current?.kind === "card") {
+              event.preventDefault();
+              onOpen(selected.current);
+              return;
+            }
             const delta = {
               ArrowLeft: [32, 0],
               ArrowRight: [-32, 0],
               ArrowUp: [0, 32],
               ArrowDown: [0, -32],
-            }[event.key];
+            }[key];
             if (delta) {
               event.preventDefault();
               active.current?.map.pan(delta[0], delta[1]);
@@ -864,23 +895,55 @@ export function StructureMap({
         >
           <button
             className="quiet"
+            aria-label={labels.zoomOut}
+            aria-keyshortcuts="-"
+            data-map-shortcut="zoom-out"
+            title={labels.zoomOut + " (-)"}
+            onClick={() => zoom(0.8)}
+          >
+            −
+          </button>
+          <label className="shell-map-zoom">
+            <input
+              aria-label={zoomControlLabel}
+              inputMode="decimal"
+              value={zoomDraft ?? String(zoomLevel)}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setZoomDraft(event.currentTarget.value)}
+              onBlur={commitZoom}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setZoomDraft(undefined);
+                }
+              }}
+            />
+            <span aria-hidden="true">%</span>
+          </label>
+          <button
+            className="quiet"
             aria-label={labels.zoomIn}
-            title={labels.zoomIn}
+            aria-keyshortcuts="+"
+            data-map-shortcut="zoom-in"
+            title={labels.zoomIn + " (+)"}
             onClick={() => zoom(1.25)}
           >
             +
           </button>
           <button
             className="quiet"
-            aria-label={labels.zoomOut}
-            title={labels.zoomOut}
-            onClick={() => zoom(0.8)}
+            data-map-shortcut="fit"
+            aria-keyshortcuts="0"
+            title={labels.fit + " (0)"}
+            onClick={fit}
           >
-            −
-          </button>
-          <button className="quiet" onClick={fit}>
             {labels.fit}
           </button>
+          {directionControl}
           <button
             className="quiet structure-map-options-toggle"
             ref={optionsButton}

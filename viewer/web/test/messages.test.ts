@@ -120,9 +120,17 @@ test("each static Korean message and display label contains Hangul", () => {
 
 test("JSX labels use message tables except for the brand and language names", async () => {
   const permittedLiterals = new Set([
-    "app/brand.tsx:Gosanja",
+    "app/shell.tsx:Gosanja",
     "app/app.tsx:English",
     "app/app.tsx:한국어",
+    "app/shell.tsx:Ctrl K",
+    "app/shell.tsx:Ctrl B",
+    "app/shell.tsx:Ctrl J",
+    "app/shell.tsx:Ctrl ,",
+    "panels/command.tsx:Enter",
+    "panels/command.tsx:Esc",
+    "panels/settings.tsx:한국어",
+    "panels/settings.tsx:English",
   ]);
   const labelAttributes = new Set([
     "aria-label",

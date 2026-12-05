@@ -233,8 +233,15 @@ export function writeAddress(
   mode: "push" | "replace" = "replace",
   input?: number,
   documentId?: string,
+  leaveComparison = false,
 ) {
   const url = new URL(location.href);
+  if (leaveComparison) {
+    url.searchParams.delete("mode");
+    for (const name of [...url.searchParams.keys()]) {
+      if (name.startsWith("compare")) url.searchParams.delete(name);
+    }
+  }
   if (theme === themes[0]) url.searchParams.delete("theme");
   else url.searchParams.set("theme", theme);
   if (snapshot) url.searchParams.set("snapshot", snapshot);

@@ -1,3 +1,8 @@
+import {
+  openComparison,
+  chooseSetting,
+  chooseLanguage,
+} from "./shell-controls.ts";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -99,9 +104,7 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -174,6 +177,15 @@ test("compare opens a matched pair and verifies a selected source on mobile", as
     node.scrollTop = node.scrollHeight;
   });
   await expect(code.locator(".compare-gutter").last()).toHaveText("57");
+  await code.evaluate((node) => {
+    (node as HTMLElement).style.width = node.clientWidth - 6 + "px";
+    return new Promise<void>((done) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done())),
+      ),
+    );
+  });
+  await expect(code.locator(".compare-gutter").last()).toHaveText("57");
   await wrap.uncheck();
   await expect(code).not.toHaveClass(/\bwrap\b/);
   await expect(code.locator('[data-focus="definition"]')).toHaveText(
@@ -200,9 +212,7 @@ test("the changes and direction remain reachable in a short window", async ({
 }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -274,21 +284,21 @@ test("a filtered mobile bookmark shows active counts and keeps map controls in v
     /line and outline changes \d+ · held candidates \d+/,
   );
   await expect(live).toBeInViewport();
-  const rail = page.locator(".compare-application .app-rail");
+  const rail = page.locator(".shell-rail");
   async function expectRailFits() {
     await expect
       .poll(() =>
         rail.evaluate((element) => element.scrollWidth - element.clientWidth),
       )
       .toBe(0);
-    const links = rail.locator(".nav-link");
-    await expect(links).toHaveCount(6);
+    const links = rail.getByRole("button");
+    await expect(links).toHaveCount(4);
     for (const link of await links.all()) {
       await expect(link).toBeInViewport({ ratio: 1 });
     }
   }
   await expectRailFits();
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await chooseLanguage(page, "ko");
   await expect(live).toHaveText(/줄·개요 변경 \d+ · 보류 후보 \d+/);
   await expectRailFits();
   for (const label of ["원문", "요약 및 설정", "축소", "지도 맞추기", "확대"]) {
@@ -312,9 +322,7 @@ test("a rejected comparison keeps the prior comparison available", async ({
   page,
 }) => {
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -343,9 +351,7 @@ test.describe("Compare at DPR 2", () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width: 1480, height: 960 });
     await page.goto("/viewer/?lang=en");
-    await page
-      .getByRole("button", { name: "Compare releases", exact: true })
-      .click();
+    await openComparison(page);
     await chooseBundles(page);
     await page
       .getByRole("button", { name: "Open comparison", exact: true })
@@ -373,12 +379,12 @@ test.describe("Compare at DPR 2", () => {
     const language = page.locator(
       ".compare-application .language-picker select",
     );
-    await language.selectOption("ko");
+    await chooseLanguage(page, "ko");
     await expect(
       page.getByRole("heading", { name: "릴리스 비교", exact: true }),
     ).toBeVisible();
     await expect(canvas).toBeVisible();
-    await language.selectOption("en");
+    await chooseLanguage(page, "en");
     await page.getByRole("checkbox", { name: /^Hide tests/ }).check();
     await expect(canvas).toBeVisible();
     expect(errors).toEqual([]);
@@ -416,9 +422,7 @@ test("map hover and click follow the canvas after scrolling under the pointer", 
   });
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -618,7 +622,7 @@ test.describe("Compare in a Danish browser", () => {
         ["en", "Map legend"],
         ["ko", "지도 범례"],
       ] as const) {
-        await language.selectOption(lang);
+        await chooseLanguage(page, lang);
         await expect(page.getByLabel(legend, { exact: true })).toBeVisible();
         await expect.poll(fullNames).toEqual(names);
         await expect
@@ -692,7 +696,7 @@ test.describe("Compare in a Danish browser", () => {
       )
       .toBe(true);
     await root.evaluate((node) => node.style.removeProperty("font-size"));
-    await language.selectOption("en");
+    await chooseLanguage(page, "en");
     const legend = page.getByLabel("Map legend", { exact: true });
     const list = page.getByRole("list", { name: "Module groups" });
     await legend.click();
@@ -888,7 +892,7 @@ test("opening a reference and switching the language preserves the 1480px map zo
   await page.locator(".compare-reference-list button").first().click();
   await expect(page.locator(".compare-source-pane")).toBeVisible();
   await expect(zoom).toHaveText(selectedZoom);
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await chooseLanguage(page, "ko");
   await expect(
     page.getByRole("heading", { name: "릴리스 비교", exact: true }),
   ).toBeVisible();
@@ -901,9 +905,7 @@ test("direction rows and details share exact site evidence and preserve selectio
 }) => {
   await page.setViewportSize({ width: 1480, height: 960 });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -1052,9 +1054,7 @@ test("direction rows and details share exact site evidence and preserve selectio
   await expect(reference).toContainText("Counterpart unconfirmed");
 
   for (const theme of ["Tokyo Night", "Catppuccin", "Dracula"]) {
-    await page
-      .getByLabel("Theme", { exact: true })
-      .selectOption({ label: theme });
+    await chooseSetting(page, theme);
     const ink = await page
       .locator("html")
       .evaluate((node) => getComputedStyle(node).color);
@@ -1118,9 +1118,7 @@ test("1.2 shows omitted sites for the selected direction and retains evidence af
 }) => {
   await page.setViewportSize({ width: 1480, height: 960 });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -1201,7 +1199,7 @@ test("1.2 shows omitted sites for the selected direction and retains evidence af
   await expect(
     detail.getByText("Omitted sites · 1", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await chooseLanguage(page, "ko");
   await expect(
     detail.getByText("생략된 위치 · 1", { exact: true }),
   ).toBeVisible();
@@ -1252,9 +1250,7 @@ test("direction rows keep commit-specific counts and complete subjects readable"
     };
   });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -1330,9 +1326,7 @@ test("definition evidence shows distinct attachment, request, record and competi
     };
   });
   await page.goto("/viewer/?lang=en");
-  await page
-    .getByRole("button", { name: "Compare releases", exact: true })
-    .click();
+  await openComparison(page);
   await chooseBundles(page);
   await page
     .getByRole("button", { name: "Open comparison", exact: true })
@@ -1418,9 +1412,7 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   await page
     .getByLabel("Choose snapshot folder", { exact: true })
     .setInputFiles(resolve(fixture, "old", "expected"));
-  await expect(
-    page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
+  await expect(page.locator("canvas.structure-canvas")).toBeVisible();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Compare releases" }),
@@ -1428,19 +1420,9 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   await expect(
     page.getByRole("button", { name: "Compare", exact: true }),
   ).toHaveAttribute("aria-current", "page");
-  expect(
-    await page.evaluate(() => {
-      const shortcut = new KeyboardEvent("keydown", {
-        key: "k",
-        ctrlKey: true,
-        cancelable: true,
-      });
-      window.dispatchEvent(shortcut);
-      return shortcut.defaultPrevented;
-    }),
-  ).toBe(false);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog", { name: "Find" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.goBack();
-  await expect(
-    page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
+  await expect(page.locator("canvas.structure-canvas")).toBeVisible();
 });

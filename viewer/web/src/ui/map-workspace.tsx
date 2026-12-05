@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import "./map-workspace.css";
 
 export function MapWorkspace({
@@ -8,6 +8,7 @@ export function MapWorkspace({
   dismissDrawer,
   dismissSource,
   children,
+  style,
 }: {
   className: string;
   drawer?: string;
@@ -15,10 +16,12 @@ export function MapWorkspace({
   dismissDrawer: () => void;
   dismissSource: () => void;
   children: ReactNode;
+  style?: CSSProperties;
 }) {
   return (
     <div
       className={className}
+      style={style}
       onKeyDown={(event) => {
         if (
           (!drawer && !sourceOpen) ||

@@ -4,33 +4,58 @@ import type {
   CompareHistoryEntry,
 } from "../data/compare/navigation.ts";
 import { DisplayLocale, useDisplay } from "../i18n/display-text.js";
-import { localeFrom, preferredLocale } from "../i18n/locale.js";
+import { preferredLocale } from "../i18n/locale.js";
 import type { Locale } from "../i18n/locale.js";
 import { catalogs } from "../i18n/messages.ts";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import type { DisplayText, View } from "../../bindings/gosanja_web.js";
+import type { DisplayText, Row, View } from "../../bindings/gosanja_web.js";
 import {
-  baseUrl,
+  remoteSnapshotInput,
+  snapshotAddress,
   autoOpenSnapshot,
   directoryPicker,
   droppedFiles,
   localFiles,
   problemFrom,
 } from "../data/input.js";
-import type { Input, Problem } from "../data/input.js";
-import { Snapshot } from "../screens/map/snapshot.js";
-import { Brand } from "./brand.js";
+import type { Problem, SnapshotInput } from "../data/input.js";
+import { Snapshot, type WorkspaceAction } from "../screens/map/snapshot.js";
 import { Dashboard } from "../screens/summary/dashboard.js";
-import { sections, type Navigation } from "../data/navigation.js";
-import { themes } from "../theme/schemes.js";
-import { ProblemNotice } from "../panels/problem-notice.js";
-import { AtlasIcon } from "../icons/icons.js";
+import type { MapDirection, Navigation } from "../data/navigation.js";
+import { themes, type Theme } from "../theme/schemes.js";
+import {
+  applyPalette,
+  defaultPalette,
+  readPalette,
+  writePalette,
+  type Palette,
+} from "../theme/palette.ts";
+import { projectSearch } from "../data/find.ts";
+import { shellCopy } from "../i18n/shell-copy.ts";
+import { ViewerShell, type ShellScreen } from "./shell.tsx";
+import { CommandDialog, type Command } from "../panels/command.tsx";
+import { Settings } from "../panels/settings.tsx";
+import { SnapshotOpen, SnapshotUrl } from "../panels/snapshot-open.tsx";
+import { Button } from "react-aria-components";
+import {
+  ProblemNotice,
+  useProblemDescription,
+} from "../panels/problem-notice.js";
+import {
+  persistRecents,
+  readRecents,
+  recentSnapshot,
+  saveRecent,
+  type RecentSnapshot,
+} from "./recents.ts";
 import {
   readAddress,
   writeAddress,
@@ -40,9 +65,31 @@ import {
 import { BrowserWorker } from "../data/browser-worker.js";
 import type { Progress } from "../data/browser-worker.js";
 import { CompareEntry } from "../screens/compare/entry.tsx";
-import { useCompareText } from "../i18n/compare-messages.ts";
 import type { CompareProgress } from "../data/browser-worker.js";
 import type { CachedSource } from "../panels/source.js";
+import "./shell.css";
+
+const initialMap = (): Navigation => ({
+  section: "Structure",
+  directory: "",
+  route: { kind: "files", directory: "" },
+  offset: 0,
+});
+
+function restorePalette(theme: Theme): Palette {
+  const encoded = new URLSearchParams(location.search).get("colors");
+  const custom = encoded ? readPalette(encoded)?.palette : undefined;
+  if (custom) return { name: "Custom", custom };
+  let previous;
+  try {
+    previous = readPalette(
+      localStorage.getItem("gosanja-custom-colours") ?? "",
+    )?.palette;
+  } catch {
+    // A browser may disable persistent storage.
+  }
+  return { name: theme, custom: previous ?? defaultPalette.custom };
+}
 
 export function App() {
   const [language, setLanguage] = useState(() => readAddress().language);
@@ -62,20 +109,22 @@ export function App() {
   }, [locale]);
   return (
     <DisplayLocale.Provider value={locale}>
-      <Viewer language={language} setLanguage={setLanguage} />
+      <Viewer locale={locale} language={language} setLanguage={setLanguage} />
     </DisplayLocale.Provider>
   );
 }
 
 function Viewer({
+  locale,
   language,
   setLanguage,
 }: {
+  locale: Locale;
   language: Locale | undefined;
   setLanguage: (language: Locale | undefined) => void;
 }) {
-  const { messages, text } = useDisplay();
-  const { labels: comparisonLabels } = useCompareText();
+  const { messages, text, formatNumber } = useDisplay();
+  const copy = shellCopy[locale];
   const [comparing, setComparing] = useState(
     () => new URL(location.href).searchParams.get("mode") === "compare",
   );
@@ -102,11 +151,30 @@ function Viewer({
   const [documentId] = useState(() =>
     crypto.getRandomValues(new Uint32Array(4)).join("-"),
   );
-  const [theme, setTheme] = useState(bookmark.theme);
+  const [palette, setPalette] = useState(() => restorePalette(bookmark.theme));
+  const theme = palette.name === "Custom" ? palette.custom.base : palette.name;
+  const [counts, setCounts] = useState(
+    () => new URLSearchParams(location.search).get("counts") !== "0",
+  );
+  const [activeSection, setActiveSection] = useState<Navigation["section"]>(
+    bookmark.navigation?.section ?? "Structure",
+  );
+  const [statusHideTests, setStatusHideTests] = useState(
+    bookmark.navigation?.hideTests ?? false,
+  );
+  const [overlay, setOverlay] = useState<"command" | "settings" | "url">();
+  const [action, setAction] = useState<WorkspaceAction>();
+  const actionId = useRef(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const [problemDetails, setProblemDetails] = useState(false);
   const [mapDirection, setMapDirection] = useState(bookmark.mapDirection);
   const worker = useRef<BrowserWorker | undefined>(undefined);
+  const candidate = useRef<BrowserWorker | undefined>(undefined);
+  const [parked, setParked] = useState(false);
   const generation = useRef(0);
-  const input = useRef<Input | undefined>(undefined);
+  const input = useRef<SnapshotInput | undefined>(undefined);
   const inputIndex = useRef<number | undefined>(undefined);
   const originalSelection = useRef(bookmark.navigation);
   const base = useRef<string | undefined>(undefined);
@@ -115,31 +183,28 @@ function Viewer({
   const [navigationRevision, setNavigationRevision] = useState(0);
   const cachedSource = useRef<CachedSource | undefined>(undefined);
   const sourceFolder = useRef<ReadonlyMap<string, File> | undefined>(undefined);
-  const chooserReturn = useRef<
-    | {
-        input: Input;
-        navigation?: Navigation;
-        sourceFolder?: ReadonlyMap<string, File>;
-      }
-    | undefined
-  >(undefined);
   const wrapSource = useRef(false);
   const [history, setHistory] = useState<
-    { input: Input; title: DisplayText }[]
+    { input: SnapshotInput; title: DisplayText }[]
   >([]);
   const [overview, setOverview] = useState<View>();
   const [hasOriginals, setHasOriginals] = useState(false);
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
+  const problemCause = useProblemDescription(problem);
+  const [recentEntries, setRecentEntries] = useState(readRecents);
   const [progress, setProgress] = useState<Progress>();
   const errorNotice = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [url, setUrl] = useState(bookmark.snapshot ?? "");
+  useEffect(() => {
+    persistRecents(recentEntries);
+  }, [recentEntries]);
 
   const navigate = useCallback(
     (next: Navigation, replace = false) => {
-      if (comparing) return;
+      if (comparing || parked) return;
       const previous = navigation.current;
       const advance =
         previous &&
@@ -153,6 +218,8 @@ function Viewer({
           JSON.stringify(previous.focus) !== JSON.stringify(next.focus) ||
           previous.site?.offset !== next.site?.offset);
       navigation.current = next;
+      setActiveSection(next.section);
+      setStatusHideTests(next.hideTests ?? false);
       const sameSite =
         previous &&
         next.site &&
@@ -166,10 +233,16 @@ function Viewer({
         documentId,
       );
     },
-    [theme, documentId, comparing],
+    [theme, documentId, comparing, parked],
   );
 
-  useEffect(() => () => worker.current?.close(), []);
+  useEffect(
+    () => () => {
+      worker.current?.close();
+      candidate.current?.close();
+    },
+    [],
+  );
   useEffect(() => {
     if (!bookmark.snapshot) return;
     try {
@@ -178,7 +251,7 @@ function Viewer({
         document.baseURI,
         location.origin,
       );
-      if (saved) void open({ base: saved }, false);
+      if (saved) void open(remoteSnapshotInput(saved, document.baseURI), false);
       else setExternalBookmark(true);
     } catch (error) {
       setProblem(problemFrom(error, "savedUrlFailed"));
@@ -190,14 +263,14 @@ function Viewer({
   }, [overview, problem]);
 
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    applyPalette(palette, document.documentElement);
     if (comparing) {
       const url = new URL(location.href);
       if (theme === themes[0]) url.searchParams.delete("theme");
       else url.searchParams.set("theme", theme);
       if (url.href !== location.href)
         globalThis.history.replaceState(globalThis.history.state, "", url);
-    } else if (overview)
+    } else if (overview && !parked)
       writeAddress(
         theme,
         base.current,
@@ -206,7 +279,23 @@ function Viewer({
         inputIndex.current,
         documentId,
       );
-  }, [theme, overview, comparing]);
+    const address = new URL(location.href);
+    if (palette.name === "Custom")
+      address.searchParams.set("colors", writePalette(palette.custom));
+    else address.searchParams.delete("colors");
+    if (counts) address.searchParams.delete("counts");
+    else address.searchParams.set("counts", "0");
+    if (address.href !== location.href)
+      globalThis.history.replaceState(globalThis.history.state, "", address);
+    try {
+      localStorage.setItem(
+        "gosanja-custom-colours",
+        writePalette(palette.custom),
+      );
+    } catch {
+      // The current URL retains the scheme while browser storage is unavailable.
+    }
+  }, [theme, palette, counts, overview, comparing, parked]);
 
   useEffect(() => {
     function restoreAddress(event: PopStateEvent) {
@@ -216,7 +305,11 @@ function Viewer({
         typeof event.state.input === "number"
           ? event.state.input
           : undefined;
-      setTheme(saved.theme);
+      setPalette(restorePalette(saved.theme));
+      setCounts(new URLSearchParams(location.search).get("counts") !== "0");
+      setActiveSection(saved.navigation?.section ?? "Structure");
+      setStatusHideTests(saved.navigation?.hideTests ?? false);
+      setAction(undefined);
       setMapDirection(saved.mapDirection);
       const selection = explicitLanguage.current;
       const restoredLanguage =
@@ -227,6 +320,7 @@ function Viewer({
       setLanguage(restoredLanguage);
       const restoredCompare =
         new URLSearchParams(location.search).get("mode") === "compare";
+      cancelOpen();
       setComparing(restoredCompare);
       if (restoredCompare) {
         compareRestore.current?.({
@@ -243,6 +337,8 @@ function Viewer({
         saved.snapshot === base.current &&
         (saved.snapshot !== undefined || index === inputIndex.current)
       ) {
+        setParked(false);
+        setExternalBookmark(false);
         setInitialNavigation(saved.navigation);
         setNavigationRevision((revision) => revision + 1);
         return;
@@ -250,20 +346,18 @@ function Viewer({
       originalSelection.current = saved.navigation;
       const previous = index === undefined ? undefined : history[index];
       const visitedUrl = history.find(
-        (entry) => "base" in entry.input && entry.input.base === saved.snapshot,
+        (entry) => snapshotAddress(entry.input) === saved.snapshot,
       );
       const known = saved.snapshot
         ? visitedUrl
         : previous && "files" in previous.input
           ? previous
           : undefined;
-      base.current = undefined;
+      setParked(true);
       if (known) void open(known.input, false);
       else {
         input.current = undefined;
-        inputIndex.current = undefined;
         setExternalBookmark(false);
-        reset();
         if (saved.snapshot) {
           try {
             const automatic = autoOpenSnapshot(
@@ -271,7 +365,11 @@ function Viewer({
               document.baseURI,
               location.origin,
             );
-            if (automatic) void open({ base: automatic }, false);
+            if (automatic)
+              void open(
+                remoteSnapshotInput(automatic, document.baseURI),
+                false,
+              );
             else setExternalBookmark(true);
           } catch (error) {
             setProblem(problemFrom(error, "savedUrlFailed"));
@@ -283,21 +381,18 @@ function Viewer({
     return () => window.removeEventListener("popstate", restoreAddress);
   }, [overview, history, documentId, setLanguage]);
 
-  function reset() {
+  function cancelOpen() {
     generation.current++;
-    worker.current?.close();
-    worker.current = undefined;
-    cachedSource.current = undefined;
-    sourceFolder.current = undefined;
-    setOverview(undefined);
-    setHasOriginals(false);
+    candidate.current?.close();
+    candidate.current = undefined;
     setBusy(false);
     setProgress(undefined);
     setProblem(undefined);
+    setProblemDetails(false);
   }
 
-  async function open(next: Input, record = true) {
-    reset();
+  async function open(next: SnapshotInput, record = true) {
+    cancelOpen();
     setExternalBookmark(false);
     const current = generation.current;
     input.current = next;
@@ -314,15 +409,21 @@ function Viewer({
           if (current === generation.current) setProgress(reply);
         },
       );
-      worker.current = browser;
+      candidate.current = browser;
       const reply = await browser.send({ kind: "open", input: next });
       if (current === generation.current && reply.kind === "loaded") {
-        if (chooserReturn.current?.input === next)
-          sourceFolder.current = chooserReturn.current.sourceFolder;
-        chooserReturn.current = undefined;
-        base.current = "base" in next ? next.base : undefined;
-        navigation.current = originalSelection.current;
-        setInitialNavigation(originalSelection.current);
+        candidate.current = undefined;
+        worker.current?.close();
+        worker.current = browser;
+        cachedSource.current = undefined;
+        sourceFolder.current = undefined;
+        base.current = snapshotAddress(next);
+        const start = originalSelection.current ?? initialMap();
+        navigation.current = start;
+        setInitialNavigation(start);
+        setActiveSection(start.section);
+        setStatusHideTests(start.hideTests ?? false);
+        setAction(undefined);
         originalSelection.current = undefined;
         const knownIndex = history.findIndex((entry) => entry.input === next);
         inputIndex.current = knownIndex < 0 ? history.length : knownIndex;
@@ -331,7 +432,9 @@ function Viewer({
             ? previous
             : [...previous, { input: next, title: reply.view.title }],
         );
-        if (record)
+        const recent = recentSnapshot(next, text(reply.view.title));
+        setRecentEntries((previous) => saveRecent(recent, previous));
+        if (record) {
           writeAddress(
             theme,
             base.current,
@@ -339,7 +442,12 @@ function Viewer({
             "push",
             inputIndex.current,
             documentId,
+            comparing,
           );
+          if (comparing) setComparing(false);
+        }
+        setParked(false);
+        setNavigationRevision((revision) => revision + 1);
         setHasOriginals(reply.hasOriginals);
         setOverview(reply.view);
         performance.mark("gosanja:snapshot-ready", {
@@ -348,7 +456,8 @@ function Viewer({
       }
     } catch (error) {
       if (current === generation.current) {
-        worker.current?.close();
+        candidate.current?.close();
+        candidate.current = undefined;
         setProblem(problemFrom(error, "snapshotFailed"));
       }
     } finally {
@@ -377,11 +486,15 @@ function Viewer({
         const next: Navigation = {
           section,
           directory: "",
-          route: { kind: "files", directory: "" },
+          route:
+            section === "Confidence"
+              ? { kind: "gaps", file: undefined, entity: undefined }
+              : { kind: "files", directory: "" },
           offset: 0,
           hideTests: navigation.current?.hideTests ?? false,
         };
         navigation.current = next;
+        setActiveSection(next.section);
         setInitialNavigation(next);
         setNavigationRevision((revision) => revision + 1);
         url.searchParams.set("view", JSON.stringify(next));
@@ -410,332 +523,388 @@ function Viewer({
   }, [comparing, compareWorker]);
   useEffect(() => () => compareWorker?.close(), [compareWorker]);
 
-  const compareButton = (
-    <button type="button" onClick={() => selectMode(true)}>
-      {comparisonLabels.title}
-    </button>
+  const search = useMemo(
+    () =>
+      overview && !parked && worker.current
+        ? projectSearch(worker.current.send)
+        : undefined,
+    [overview, parked],
   );
-  const themePicker = (
-    <select
-      aria-label={messages.theme}
-      className="theme-picker"
-      value={theme}
-      onChange={(event) => setTheme(themes[event.currentTarget.selectedIndex])}
-    >
-      {themes.map((name) => (
-        <option key={name}>{name}</option>
-      ))}
-    </select>
-  );
+  const screen: ShellScreen = comparing
+    ? "compare"
+    : activeSection === "Overview"
+      ? "summary"
+      : "map";
+  const requestAction = (kind: Exclude<WorkspaceAction["kind"], "result">) =>
+    setAction({ id: ++actionId.current, kind });
+  const closeOverlay = () => {
+    setOverlay(undefined);
+    requestAnimationFrame(() => {
+      previousFocus.current?.focus();
+    });
+  };
+  const showOverlay = (next: "command" | "settings" | "url") => {
+    if (!overlay)
+      previousFocus.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    setOverlay(next);
+  };
+  const showFiles = () => fileInput.current?.click();
+  const showFolder = () => folderInput.current?.click();
+  const reopen = (entry: RecentSnapshot) => {
+    if (entry.kind === "url")
+      void open(remoteSnapshotInput(entry.address, document.baseURI));
+    else if (entry.kind === "folder") showFolder();
+    else showFiles();
+  };
+  const submitUrl = () => {
+    try {
+      const next = remoteSnapshotInput(url, document.baseURI);
+      closeOverlay();
+      void open(
+        next,
+        !(parked && snapshotAddress(next) === readAddress().snapshot),
+      );
+    } catch (error) {
+      closeOverlay();
+      setProblem(problemFrom(error, "readUrlFailed"));
+    }
+  };
+  const changeScreen = (next: ShellScreen) => {
+    if (screen === next) return;
+    setAction(undefined);
+    if (next === "compare") selectMode(true);
+    else if (overview || comparing)
+      selectMode(false, next === "summary" ? "Overview" : "Structure");
+  };
+  const changeLanguage = (selected?: Locale) => {
+    explicitLanguage.current = selected ?? "auto";
+    writeLanguage(selected);
+    setLanguage(selected);
+  };
+  const changeDirection = (direction: MapDirection) => {
+    writeMapDirection(direction);
+    setMapDirection(direction);
+  };
+  const toggleDirection = () =>
+    changeDirection(mapDirection === "right" ? "down" : "right");
+  const openResult = (row: Row) => {
+    if (comparing) selectMode(false, "Structure");
+    setAction({ id: ++actionId.current, kind: "result", row });
+  };
+  const workspaceCommands = [
+    ["explorer", copy.toggleExplorer, "Ctrl B", "b", true],
+    ["reader", copy.toggleReader, "Ctrl J", "j", true],
+    ["zoom-in", messages.structure.zoomIn, "+", "+", false],
+    ["zoom-out", messages.structure.zoomOut, "-", "-", false],
+    ["fit", messages.structure.fit, "0", "0", false],
+    ["up", messages.parentFolder, "Backspace", "backspace", false],
+    ["previous-site", messages.previousSite, "[", "[", false],
+    ["next-site", messages.nextSite, "]", "]", false],
+    ["find", messages.findInSource, "Ctrl F", "f", true],
+    ["line", messages.sourceLine, "Ctrl G", "g", true],
+    ["clear", copy.clearSelection, "Esc", "escape", false],
+  ] as const;
+  const commands: Command[] = [
+    { id: "open-file", title: copy.openFile, action: showFiles },
+    { id: "open-folder", title: copy.openFolder, action: showFolder },
+    { id: "open-url", title: copy.openUrl, action: () => showOverlay("url") },
+    {
+      id: "compare",
+      title: copy.compareWith,
+      action: () => changeScreen("compare"),
+    },
+    {
+      id: "settings",
+      title: copy.settings,
+      shortcut: "Ctrl ,",
+      action: () => showOverlay("settings"),
+    },
+    ...history
+      .slice(-5)
+      .reverse()
+      .map((entry, index) => ({
+        id: "recent-" + index,
+        title: text(entry.title),
+        detail: copy.recents,
+        action: () => {
+          void open(entry.input);
+        },
+      })),
+    ...(overview && !parked && screen === "map"
+      ? [
+          ...workspaceCommands.map(([id, title, shortcut]) => ({
+            id,
+            title,
+            shortcut,
+            action: () => requestAction(id),
+          })),
+          {
+            id: "direction",
+            title: copy.mapDirection,
+            shortcut: "D",
+            action: toggleDirection,
+          },
+        ]
+      : []),
+  ];
 
-  const languagePicker = (
-    <label className="language-picker">
-      <span>{messages.displayLanguage}</span>
-      <select
-        className="theme-picker"
-        value={language ?? "auto"}
-        onChange={(event) => {
-          const selected = localeFrom(event.currentTarget.value);
-          explicitLanguage.current = selected ?? "auto";
-          writeLanguage(selected);
-          setLanguage(selected);
-        }}
-      >
-        <option value="auto">{messages.browserDefaultLanguage}</option>
-        <option value="en" lang="en">
-          {"English"}
-        </option>
-        <option value="ko" lang="ko">
-          {"한국어"}
-        </option>
-      </select>
-    </label>
-  );
+  const keydown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey) return;
+    const modified = event.ctrlKey || event.metaKey;
+    const { key: pressed } = event;
+    const key = pressed.toLowerCase();
+    if (modified && (key === "k" || key === ",")) {
+      event.preventDefault();
+      showOverlay(key === "k" ? "command" : "settings");
+      return;
+    }
+    if (overlay || !overview || screen !== "map") return;
+    if (
+      !modified &&
+      event.target instanceof HTMLElement &&
+      (event.target.isContentEditable ||
+        event.target.matches("input, textarea, select"))
+    )
+      return;
+    const workspaceCommand = workspaceCommands.find(
+      ([, , , trigger, ctrl]) => trigger === key && ctrl === modified,
+    );
+    if (workspaceCommand) {
+      event.preventDefault();
+      requestAction(workspaceCommand[0]);
+    } else if (!modified && key === "d") {
+      event.preventDefault();
+      toggleDirection();
+    }
+  });
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => keydown(event);
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
+  useEffect(() => {
+    if (externalBookmark) showOverlay("url");
+  }, [externalBookmark]);
 
-  const snapshotContent = (
-    <>
-      {!overview && (
-        <header className="masthead">
-          <Brand />
-          {languagePicker}
-          {compareButton}
-        </header>
-      )}
-      {overview && worker.current ? (
-        <Snapshot
-          key={navigationRevision}
-          overview={overview}
-          brand={<Brand />}
-          Summary={Dashboard}
-          send={worker.current.send}
-          initial={initialNavigation}
-          onNavigate={navigate}
-          cachedSource={cachedSource}
-          sourceFolder={sourceFolder}
-          hasOriginals={hasOriginals}
-          wrapSource={wrapSource}
-          snapshotPicker={
-            <select
-              aria-label={messages.snapshotPicker}
-              className="theme-picker"
-              value={String(
-                history.findIndex((entry) => entry.input === input.current),
-              )}
-              onChange={(event) => {
-                const entry = history[Number(event.currentTarget.value)];
-                if (entry) void open(entry.input);
-              }}
-            >
-              {history.map((entry, index) => (
-                <option key={index} value={index}>
-                  {text(entry.title)}
-                </option>
-              ))}
-            </select>
-          }
-          openCompare={() => selectMode(true)}
-          languagePicker={languagePicker}
-          themePicker={themePicker}
-          mapDirection={mapDirection}
-          onMapDirection={(direction) => {
-            writeMapDirection(direction);
-            setMapDirection(direction);
-          }}
-          openAnother={() => {
-            if (input.current) {
-              chooserReturn.current = {
-                input: input.current,
-                navigation: navigation.current,
-                sourceFolder: sourceFolder.current,
-              };
-            }
-            input.current = undefined;
-            inputIndex.current = undefined;
-            base.current = undefined;
-            navigation.current = undefined;
-            writeAddress(theme, undefined, undefined, "push");
-            reset();
-          }}
-        />
-      ) : (
-        <main className="open-page">
-          <section className="open-card" aria-labelledby="open-title">
-            <h1 id="open-title">{messages.openSnapshot}</h1>
-            <p>{messages.openDescription}</p>
-            <div
-              className={dragging ? "drop-zone dragging" : "drop-zone"}
-              onDragOver={(event) => {
-                event.preventDefault();
-                if (!busy) setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragging(false);
-                void onDrop(event.dataTransfer);
-              }}
-            >
-              <strong>{messages.dropSnapshot}</strong>
-              <span>{messages.chooseEightFiles}</span>
-              <div className="file-actions">
-                <label className="file-button">
-                  <AtlasIcon name="open" />
-                  {messages.chooseFolder}
-                  <input
-                    aria-label={messages.chooseSnapshotFolder}
-                    type="file"
-                    ref={directoryPicker}
-                    multiple
-                    disabled={busy}
-                    onChange={(event) => {
-                      if (event.currentTarget.files?.length)
-                        void open({
-                          files: localFiles(event.currentTarget.files),
-                        });
-                    }}
-                  />
-                </label>
-                <label className="file-button secondary">
-                  {messages.chooseFiles}
-                  <input
-                    aria-label={messages.chooseSnapshotFiles}
-                    type="file"
-                    multiple
-                    disabled={busy}
-                    onChange={(event) => {
-                      if (event.currentTarget.files?.length)
-                        void open({
-                          files: localFiles(event.currentTarget.files),
-                        });
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-            <form
-              className="url-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                try {
-                  void open({ base: baseUrl(url, document.baseURI).href });
-                } catch (error) {
-                  setProblem(problemFrom(error, "readUrlFailed"));
-                }
-              }}
-            >
-              <label htmlFor="base-url">{messages.snapshotBaseUrl}</label>
-              <div className="input-action">
-                <input
-                  id="base-url"
-                  value={url}
-                  onInput={(event) => setUrl(event.currentTarget.value)}
-                  placeholder={messages.typicalSnapshotUrl}
-                  disabled={busy}
-                  autoComplete="off"
-                />
-                <button type="submit" disabled={busy || !url.trim()}>
-                  {messages.openUrl}
-                </button>
-              </div>
-            </form>
-            {busy && (
-              <div className="load-status">
-                <div role="status">
-                  {progress
-                    ? messages.readingFile(
-                        progress.file,
-                        progress.index + 1,
-                        progress.count,
-                      )
-                    : messages.startWorker}
-                </div>
-                <progress
-                  aria-label={messages.filesValidated}
-                  max={progress?.count || 8}
-                  value={progress?.index ?? 0}
-                />
-                <button type="button" onClick={reset}>
-                  {messages.cancel}
-                </button>
-              </div>
-            )}
-            {externalBookmark && (
-              <p role="status">{messages.externalBookmark}</p>
-            )}
-            {problem && (
-              <div tabIndex={-1} ref={errorNotice}>
-                <ProblemNotice problem={problem} />
-              </div>
-            )}
-            {chooserReturn.current && !busy && (
-              <button
-                className="quiet"
-                type="button"
-                onClick={() => {
-                  const previous = chooserReturn.current;
-                  if (previous) {
-                    originalSelection.current = previous.navigation;
-                    void open(previous.input);
-                  }
-                }}
-              >
-                {messages.returnToSnapshot}
-              </button>
-            )}
-            {!busy && input.current && (
-              <button
-                className="quiet"
-                type="button"
-                onClick={() => {
-                  if (input.current) void open(input.current);
-                }}
-              >
-                {messages.retryInput}
-              </button>
-            )}
-          </section>
-        </main>
-      )}
-    </>
-  );
-
+  const progressText = progress
+    ? "download" in progress
+      ? progress.file + " · " + formatNumber(progress.bytes) + " B"
+      : messages.readingFile(progress.file, progress.index + 1, progress.count)
+    : undefined;
+  const completed =
+    progress && ("download" in progress ? progress.bytes : progress.index);
+  const maximum =
+    progress && ("download" in progress ? progress.total : progress.count);
   return (
-    <>
+    <ViewerShell
+      copy={copy}
+      screen={screen}
+      select={changeScreen}
+      overview={!comparing && !parked ? overview : undefined}
+      openCommand={() => showOverlay("command")}
+      openSettings={() => showOverlay("settings")}
+      toggleExplorer={() => requestAction("explorer")}
+      toggleReader={() => requestAction("reader")}
+      openGaps={() => requestAction("gaps")}
+      scheme={palette.name === "Custom" ? copy.custom : palette.name}
+      language={locale === "ko" ? "한국어" : "English"}
+      hideTests={statusHideTests}
+      drop={(data) => {
+        void onDrop(data);
+      }}
+      navigationAvailable={Boolean(!parked && overview) || comparing}
+      progress={
+        busy
+          ? { label: progressText ?? copy.opening, value: completed, maximum }
+          : undefined
+      }
+    >
+      <input
+        aria-label={copy.openFile}
+        type="file"
+        ref={fileInput}
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = event.currentTarget.files;
+          if (files?.length) {
+            void open({ files: localFiles(files) });
+            event.currentTarget.value = "";
+          }
+        }}
+      />
+      <input
+        aria-label={copy.openFolder}
+        type="file"
+        ref={(element) => {
+          folderInput.current = element;
+          if (element) directoryPicker(element);
+        }}
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = event.currentTarget.files;
+          if (files?.length) {
+            void open({ files: localFiles(files) });
+            event.currentTarget.value = "";
+          }
+        }}
+      />
       {compareWorker && (
-        <div hidden={!comparing}>
-          <div className="application compare-application">
-            <header className="masthead app-bar">
-              <Brand />
-              <div className="app-actions">
-                {themePicker}
-                {languagePicker}
-                {!overview && (
-                  <button type="button" onClick={() => selectMode(false)}>
-                    {messages.openSnapshot}
-                  </button>
-                )}
-              </div>
-            </header>
-            <aside className="app-rail" aria-label={messages.viewerNavigation}>
-              <nav aria-label={messages.viewerSections}>
-                {sections.map((entry) => {
-                  const reason =
-                    entry === "Cycles" || entry === "Rules"
-                      ? messages.unavailableMenu[entry]
-                      : undefined;
-                  return (
-                    <div className="nav-item" key={entry}>
-                      <button
-                        type="button"
-                        className="nav-link"
-                        aria-current={entry === "Compare" ? "page" : undefined}
-                        aria-disabled={reason ? true : undefined}
-                        aria-describedby={
-                          reason ? "compare-nav-reason-" + entry : undefined
-                        }
-                        onClick={() => {
-                          if (
-                            entry === "Overview" ||
-                            entry === "Structure" ||
-                            entry === "Confidence"
-                          )
-                            selectMode(false, entry);
-                        }}
-                      >
-                        <AtlasIcon name={entry} />
-                        {messages.menu[entry]}
-                      </button>
-                      {reason && (
-                        <span
-                          className="nav-reason"
-                          id={"compare-nav-reason-" + entry}
-                        >
-                          {reason}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </nav>
-            </aside>
-            <div className="app-workspace compare-app-workspace">
-              <CompareEntry
-                send={compareWorker.compare}
-                progress={compareProgress}
-                theme={theme}
-                visible={comparing}
-                addressHistory={compareHistory}
-              />
-            </div>
+        <div
+          hidden={!comparing}
+          className="application compare-application shell-host shell-compare-host"
+        >
+          <div className="app-workspace compare-app-workspace">
+            <CompareEntry
+              send={compareWorker.compare}
+              progress={compareProgress}
+              theme={
+                theme +
+                (palette.name === "Custom" ? writePalette(palette.custom) : "")
+              }
+              visible={comparing}
+              addressHistory={compareHistory}
+            />
           </div>
         </div>
       )}
-      <div
-        hidden={comparing}
-        style={comparing ? undefined : { display: "contents" }}
-      >
-        {snapshotContent}
+      <div hidden={comparing} className="shell-host">
+        {overview && worker.current && (
+          <div
+            className="shell-host"
+            hidden={parked}
+            inert={busy || Boolean(problem)}
+          >
+            <Snapshot
+              key={navigationRevision}
+              overview={overview}
+              Summary={Dashboard}
+              send={worker.current.send}
+              initial={initialNavigation}
+              onNavigate={navigate}
+              cachedSource={cachedSource}
+              sourceFolder={sourceFolder}
+              hasOriginals={hasOriginals}
+              wrapSource={wrapSource}
+              mapDirection={mapDirection}
+              toggleDirection={toggleDirection}
+              action={action}
+              showCounts={counts}
+            />
+          </div>
+        )}
+        {(!overview || parked || busy || problem) && (
+          <div
+            className={overview && !parked ? "shell-replacement" : "shell-host"}
+          >
+            <SnapshotOpen
+              copy={copy}
+              files={showFiles}
+              folder={showFolder}
+              openUrl={() => {
+                setProblemDetails(false);
+                showOverlay("url");
+              }}
+              recents={recentEntries.map((entry) => ({
+                label: entry.label,
+                detail:
+                  entry.kind === "url"
+                    ? new URL(entry.address).hostname
+                    : copy.reopenLocal,
+                kind: entry.kind,
+                open: () => reopen(entry),
+              }))}
+              dragging={dragging}
+              onDrag={setDragging}
+              onDrop={(data) => {
+                void onDrop(data);
+              }}
+              busy={busy}
+              problem={Boolean(problem)}
+              cause={problemCause}
+              details={
+                problem && (
+                  <div tabIndex={-1} ref={errorNotice}>
+                    <Button
+                      className="shell-text-button"
+                      aria-expanded={problemDetails}
+                      onPress={() => setProblemDetails(!problemDetails)}
+                    >
+                      <span aria-hidden="true">
+                        {problemDetails ? "⌄" : "›"}
+                      </span>
+                      {copy.details}
+                    </Button>
+                    {problemDetails && (
+                      <ProblemNotice problem={problem} expanded />
+                    )}
+                  </div>
+                )
+              }
+              retry={() => {
+                if (input.current) void open(input.current, !parked);
+                else {
+                  setProblem(undefined);
+                  showOverlay("url");
+                }
+              }}
+              cancel={cancelOpen}
+              retaining={Boolean(overview && !parked)}
+              message={progressText}
+              completed={completed}
+              maximum={maximum}
+            />
+          </div>
+        )}
       </div>
-    </>
+      {overlay === "command" && (
+        <CommandDialog
+          copy={copy}
+          open
+          onClose={closeOverlay}
+          commands={commands}
+          search={search}
+          openResult={openResult}
+        />
+      )}
+      {overlay === "url" && (
+        <SnapshotUrl
+          copy={copy}
+          open
+          onClose={closeOverlay}
+          url={url}
+          setUrl={setUrl}
+          submit={submitUrl}
+          confirmation={
+            externalBookmark ? messages.externalBookmark : undefined
+          }
+        />
+      )}
+      {overlay === "settings" && (
+        <Settings
+          copy={copy}
+          open
+          onClose={closeOverlay}
+          palette={palette}
+          setPalette={setPalette}
+          language={language}
+          setLanguage={changeLanguage}
+          direction={mapDirection}
+          setDirection={changeDirection}
+          counts={counts}
+          setCounts={setCounts}
+          restore={() => {
+            setPalette(defaultPalette);
+            setCounts(true);
+            changeLanguage();
+            changeDirection("down");
+          }}
+        />
+      )}
+    </ViewerShell>
   );
 }

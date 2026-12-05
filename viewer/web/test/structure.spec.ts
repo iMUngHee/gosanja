@@ -1,3 +1,9 @@
+import {
+  openSnapshotUrl,
+  chooseSetting,
+  chooseLanguage,
+  chooseDirection,
+} from "./shell-controls.ts";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
@@ -11,9 +17,11 @@ const captures = process.env.GOSANJA_CAPTURE_DIR;
 
 async function openMap(page: Page, snapshot: string) {
   await page.goto("/viewer/?lang=en");
-  await page.getByLabel("Snapshot base URL").fill(snapshot);
-  await page.getByRole("button", { name: "Open URL" }).click();
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await openSnapshotUrl(page, snapshot);
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
   await expect(
     page.getByRole("navigation", { name: "Map scope" }),
   ).toBeVisible();
@@ -126,7 +134,8 @@ test("the compact toolbar and outside summaries keep the scope readable", async 
       )
       .map(({ top, height }) => ({ top, height })),
   );
-  expect(new Set(heights.map(({ top }) => Math.round(top))).size).toBe(1);
+  expect(heights[0].top).toBeLessThan(heights[1].top);
+  expect(heights[1].top).toBeLessThan(heights[2].top);
   expect(Math.max(...heights.map(({ height }) => height))).toBeLessThan(50);
   const summary = toolbar.getByRole("button", {
     name: /Used from outside.*external_test\.go/,
@@ -205,8 +214,7 @@ test("Structure direction follows the bookmark and keeps selected reference evid
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
-  const picker = page.getByRole("combobox", { name: "Map direction" });
-  await expect(picker).toHaveValue("down");
+  await expect(page.getByText("Dependencies flow downward")).toBeVisible();
   const sites = await openEdge(page, "lib.rs → views.rs");
   await sites.getByRole("button", { name: "src/lib.rs:3:9" }).click();
   await expect(
@@ -214,11 +222,11 @@ test("Structure direction follows the bookmark and keeps selected reference evid
   ).toHaveAttribute("aria-current", "location");
   const evidence = page.getByRole("region", { name: "Source evidence" });
   await expect(evidence).toBeVisible();
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
+  await chooseSetting(page, "Dracula");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   const historyLength = await page.evaluate(() => history.length);
   const route = new URL(page.url()).searchParams.get("view");
-  await picker.selectOption("right");
+  await chooseDirection(page, "right");
   await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
   await expect(page.locator(".structure-canvas")).toHaveAttribute(
     "data-initial-fit",
@@ -234,27 +242,26 @@ test("Structure direction follows the bookmark and keeps selected reference evid
 
   const link = page.url();
   await page.reload();
-  await expect(picker).toHaveValue("right");
+  await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
   await expect(evidence).toBeVisible();
   await page.goBack();
-  await expect(picker).toHaveValue("down");
+  await expect(page.getByText("Dependencies flow downward")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute(
     "data-theme",
     "Tokyo Night",
   );
   await page.goForward();
-  await expect(picker).toHaveValue("right");
+  await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
 
   const other = await browser.newPage();
   try {
     await other.goto(link);
-    const direction = other.getByRole("combobox", { name: "Map direction" });
-    await expect(direction).toHaveValue("right");
+    await expect(other.getByText("Dependencies flow rightward")).toBeVisible();
     const existing = new URL(link);
     existing.searchParams.delete("map-direction");
     await other.goto(existing.href);
-    await expect(direction).toHaveValue("down");
+    await expect(other.getByText("Dependencies flow downward")).toBeVisible();
   } finally {
     await other.close();
   }
@@ -272,11 +279,12 @@ test("the direction control changes the fitted axis and remains reachable in Kor
   await page.setViewportSize({ width: 1480, height: 600 });
   await openMap(page, "/snap/direction-chain/");
   const canvas = page.locator(".structure-canvas");
-  const picker = page.getByRole("combobox", { name: "Map direction" });
   await expect(
     page.getByRole("slider", { name: "Scroll map vertically" }),
   ).toBeVisible();
-  await picker.press("End");
+  await page
+    .getByRole("button", { name: "Map direction", exact: true })
+    .press("d");
   await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
   await expect(
     page.getByRole("slider", { name: "Scroll map horizontally" }),
@@ -284,7 +292,7 @@ test("the direction control changes the fitted axis and remains reachable in Kor
   await expect(
     page.getByRole("slider", { name: "Scroll map vertically" }),
   ).toBeHidden();
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("Dracula");
+  await chooseSetting(page, "Dracula");
   const properties = page.getByRole("button", { name: "Map properties" });
   await properties.click();
   await expect(
@@ -295,59 +303,19 @@ test("the direction control changes the fitted axis and remains reachable in Kor
   ).toBeVisible();
   await properties.click();
 
-  const header = page.locator(".app-bar");
-  const language = page.getByRole("combobox", { name: /Language|화면 언어/ });
-  for (const [locale, pickerName] of [
+  for (const [locale, name] of [
     ["en", "Map direction"],
     ["ko", "지도 방향"],
   ]) {
-    await language.selectOption(locale);
-    const control = page.getByRole("combobox", {
-      name: pickerName,
-      exact: true,
-    });
+    await chooseLanguage(page, locale);
     for (const [width, height] of [
       [740, 480],
       [390, 844],
     ]) {
       await page.setViewportSize({ width, height });
-      await expect(control).toBeVisible();
-      await expect
-        .poll(() =>
-          header.evaluate((element) => {
-            const outside = element.getBoundingClientRect();
-            const controls = Array.from(
-              element.querySelectorAll(
-                ":scope > select, .app-actions > :is(label, select, button, .hidden-count, .map-direction-picker)",
-              ),
-            );
-            return controls.every((control, index) => {
-              const a = control.getBoundingClientRect();
-              return (
-                a.left >= outside.left &&
-                a.right <= outside.right &&
-                controls.slice(index + 1).every((other) => {
-                  const b = other.getBoundingClientRect();
-                  return (
-                    a.right <= b.left + 0.5 ||
-                    b.right <= a.left + 0.5 ||
-                    a.bottom <= b.top + 0.5 ||
-                    b.bottom <= a.top + 0.5
-                  );
-                })
-              );
-            });
-          }),
-        )
-        .toBe(true);
-      const glyph = header.locator(".compact-map-direction");
-      await expect(glyph).toBeVisible();
-      await expect(glyph).toHaveText("→");
-      await expect(control.locator("option:checked")).toHaveText(
-        locale === "ko" ? "왼쪽에서 오른쪽으로" : "Left to right",
-      );
-      if (width === 390)
-        expect((await header.boundingBox())?.height).toBeLessThan(160);
+      const control = page.getByRole("button", { name, exact: true });
+      await expect(control).toBeInViewport();
+      await expect(control).toHaveAttribute("aria-pressed", "true");
       expect(
         await page.locator("html").evaluate((root) => root.scrollWidth),
       ).toBe(width);
@@ -361,7 +329,7 @@ test("the direction control changes the fitted axis and remains reachable in Kor
       { exact: true },
     ),
   ).toBeVisible();
-  await page.getByRole("combobox", { name: "지도 방향" }).selectOption("down");
+  await chooseDirection(page, "down");
   await expect(page.getByText("의존 방향은 위에서 아래로")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   expect(new URL(page.url()).searchParams.has("map-direction")).toBe(false);
@@ -390,8 +358,7 @@ test("a new scope reveals its selected card after a pending direction change", a
   });
   try {
     await openMap(page, "/snap/pending-direction/");
-    const picker = page.getByRole("combobox", { name: "Map direction" });
-    await picker.selectOption("right");
+    await chooseDirection(page, "right");
     await expect(page.getByText("Dependencies flow rightward")).toBeVisible();
     await drill(page, "workspace");
     const select = page.getByRole("combobox", { name: "Select card" });
@@ -454,7 +421,7 @@ test("visible cards keep their Korean file counts at 740 and 390 pixels", async 
     Array.from({ length: 13 }, (_, index) => [index, index + 1]),
   );
   await openMap(page, "/snap/korean-card-counts/");
-  await page.getByRole("combobox", { name: "Language" }).selectOption("ko");
+  await chooseLanguage(page, "ko");
   const canvas = page.locator(".structure-canvas");
   for (const [width, height] of [
     [740, 480],
@@ -476,7 +443,7 @@ test("visible cards keep their Korean file counts at 740 and 390 pixels", async 
   }
 });
 
-test("the file tree keeps the map in place on desktop and compact screens", async ({
+test("the explorer docks on desktop and overlays the map on compact screens", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1480, height: 960 });
@@ -505,23 +472,22 @@ test("the file tree keeps the map in place on desktop and compact screens", asyn
       )
       .toBe(true);
     await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-    const before = await cameraInScreen(canvas);
-    for (const expanded of ["true", "false"]) {
-      await tree.click();
-      await expect(tree).toHaveAttribute("aria-expanded", expanded);
-      await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-      await expect
-        .poll(
-          async () =>
-            Math.max(
-              ...(await cameraInScreen(canvas)).map((coordinate, index) =>
-                Math.abs(coordinate - before[index]),
-              ),
-            ),
-          { message: `tree expanded ${expanded} at ${width}×${height}` },
-        )
-        .toBeLessThan(0.005);
+    const map = page.locator(".structure-map-viewport");
+    const before = (await map.boundingBox())!;
+    await page.keyboard.press("Control+b");
+    await expect(tree).toHaveAttribute("aria-expanded", "true");
+    const explorer = (await page.locator(".tree-panel").boundingBox())!;
+    const after = (await map.boundingBox())!;
+    if (width >= 960) {
+      expect(after.x).toBeCloseTo(explorer.x + explorer.width, 0);
+      expect(after.x).toBeGreaterThan(before.x);
+    } else {
+      expect(after.x).toBe(before.x);
+      expect(after.width).toBe(before.width);
     }
+    await page.keyboard.press("Control+b");
+    await expect(tree).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => map.boundingBox()).toEqual(before);
   }
 });
 
@@ -604,9 +570,7 @@ for (const locale of ["en", "ko"]) {
       await expect(page.locator(".source-code mark.reference")).toHaveText(
         "views",
       );
-      await page
-        .getByRole("combobox", { name: "Language" })
-        .selectOption(locale);
+      await chooseLanguage(page, locale);
       const layout = page.locator(".structure-map-first");
       for (const [width, height] of [
         [1480, 960],
@@ -634,21 +598,20 @@ for (const locale of ["en", "ko"]) {
           await expect(reader).toBeHidden();
           await expect(canvas).toBeVisible();
           await expect(layout.locator(".structure-site-list")).toBeVisible();
-          const buttons = layout.locator(
-            ".map-workspace-actions button, .structure-map-tools > button",
-          );
-          await expect
-            .poll(
-              async () =>
-                new Set(
-                  await buttons.evaluateAll((all) =>
-                    all.map((button) =>
-                      Math.round(button.getBoundingClientRect().top),
-                    ),
-                  ),
-                ).size,
-            )
-            .toBe(1);
+          for (const selector of [
+            ".map-workspace-actions",
+            ".structure-map-tools",
+          ]) {
+            const group = layout.locator(selector);
+            await expect(group).toBeInViewport();
+            await expect
+              .poll(() =>
+                group.evaluate(
+                  (element) => element.scrollWidth - element.clientWidth,
+                ),
+              )
+              .toBeLessThanOrEqual(1);
+          }
           const addresses = layout.locator(".structure-site-address");
           await expect(addresses.first().locator("wbr")).toHaveCount(2);
           await expect(addresses.first()).toHaveText("src/lib.rs:3:9");
@@ -728,19 +691,13 @@ for (const locale of ["en", "ko"]) {
               collisions,
               clippedRows,
               mapUncovered: ![source, properties, actions].some(overlapsCanvas),
-              readerBelowMap: canvas.bottom <= source.top,
-              mapTakesHalf:
-                canvas.height >= slot.height / 2 &&
-                canvas.height >= source.height,
+              readerAtRight: Math.abs(source.right - slot.right) <= 1,
+              readerFullHeight: Math.abs(source.height - slot.height) <= 1,
+              mapTakesHalf: canvas.height >= slot.height / 2,
               backingReadyWithinResize:
                 !surface.dataset.testBackingSizeMismatch,
               pathLines,
               controlsVisible: actions.top >= slot.top,
-              readerFitsWorkspace:
-                Math.abs(slot.width - source.width - 16) < 1 ||
-                (source.right <= properties.left &&
-                  Math.abs(slot.width - source.width - properties.width - 32) <
-                    1),
             };
           });
         let result = await measure();
@@ -752,13 +709,13 @@ for (const locale of ["en", "ko"]) {
           .toEqual({
             collisions: 0,
             clippedRows: 0,
-            mapUncovered: true,
-            readerBelowMap: true,
+            mapUncovered: width >= 1280,
+            readerAtRight: true,
+            readerFullHeight: true,
             mapTakesHalf: true,
             backingReadyWithinResize: true,
             pathLines: 1,
             controlsVisible: true,
-            readerFitsWorkspace: true,
           });
         console.log(JSON.stringify({ locale, width, height, ...result }));
         if (captures)
@@ -943,13 +900,21 @@ test("structure and verified source share selection across a narrow pane change"
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(canvas).toHaveAttribute("data-zoom", zoom!);
   await source.click();
-  await sites.getByRole("button", { name: "Next reference site" }).click();
+  await canvas.press("]");
   await expect(evidence).toBeVisible();
   await expect(evidence.locator(".source-heading code")).toHaveText(
     "src/lib.rs:5:9",
   );
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
+  await page.keyboard.press("[");
+  await expect(evidence.locator(".source-heading code")).toHaveText(
+    "src/lib.rs:3:9",
+  );
+  await page.keyboard.press("]");
+  await expect(evidence.locator(".source-heading code")).toHaveText(
+    "src/lib.rs:5:9",
+  );
   if (captures)
     await page.screenshot({
       path: resolve(captures, "structure-reference-narrow.png"),
@@ -1410,7 +1375,9 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     .setInputFiles(resolve(fixtures, "go-flow/external_test.go"));
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
 
-  await page.getByLabel("Include tests").uncheck();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await expect(page.getByText("Counting hidden files…")).toBeVisible();
   const tree = page.locator(".file-tree");
   await expect(tree).toHaveAttribute("aria-busy", "true");
@@ -1434,16 +1401,22 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
   ).toContainText("21 shown · 3 hidden");
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel("Include tests")).toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Include tests", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Outside references" }).click();
   await expect(edge).toHaveAttribute("aria-pressed", "true");
   await page.goForward();
-  await expect(page.getByLabel("Include tests")).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Include tests", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
   const drawer = page.getByRole("button", { name: "Outside references" });
   if ((await drawer.getAttribute("aria-expanded")) !== "true")
     await drawer.click();
   await expect(edge).toHaveCount(0);
-  await page.getByLabel("Include tests").check();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await expect(edge).toBeVisible();
   await expect(edge).toHaveAttribute("aria-pressed", "false");
   const production = incoming.getByRole("button", {
@@ -1460,7 +1433,9 @@ test("hiding tests clears a vanished boundary edge and keeps its verified source
     .getByRole("region", { name: "Source evidence" })
     .locator(".source-path");
   await expect(sourcePath).toContainText(selected ?? "");
-  await page.getByLabel("Include tests").uncheck();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await expect(
     page.locator("#structure-panel-outside .structure-edge").filter({
       hasText: "flow.go → meter.go",
@@ -1534,9 +1509,7 @@ test("a role filter ignores a late site reply and restores matching evidence", a
   await holdStructureReply(page, "first-sites");
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
-  await page
-    .getByRole("combobox", { name: "Map direction" })
-    .selectOption("right");
+  await chooseDirection(page, "right");
   const evidence = await openEdge(page, "lib.rs → views.rs 3");
   const filter = page.getByRole("combobox", { name: "Reference role" });
   await expect(filter).toHaveValue("");
@@ -1581,7 +1554,7 @@ test("the Korean role filter fits and keeps focus at narrow widths", async ({
   await page.setViewportSize({ width: 1480, height: 960 });
   await openMap(page, "/snap/rust-basic/");
   await drill(page, "src");
-  await page.getByLabel("Language").selectOption("ko");
+  await chooseLanguage(page, "ko");
   const filter = page.getByRole("combobox", { name: "참조 역할" });
   for (const width of [740, 390]) {
     await page.setViewportSize({ width, height: 840 });
@@ -1672,9 +1645,11 @@ test("a late root view cannot replace a directory opened from the tree", async (
 }) => {
   await holdStructureReply(page, "root");
   await page.goto("/viewer/?lang=en");
-  await page.getByLabel("Snapshot base URL").fill("/snap/rust-basic/");
-  await page.getByRole("button", { name: "Open URL" }).click();
-  await page.getByRole("button", { name: "Structure", exact: true }).click();
+  await openSnapshotUrl(page, "/snap/rust-basic/");
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: /^(Map|지도)$/ })
+    .click();
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-structure-delay", "held");
   await page.getByRole("button", { name: "File tree", exact: true }).click();
@@ -1754,7 +1729,9 @@ test("paging and filtering an edge keeps the selected source until a new site is
   ).toHaveCount(1);
   const source = page.getByRole("region", { name: "Source evidence" });
   const before = await source.locator(".source-path").textContent();
-  await page.getByLabel("Include tests").uncheck();
+  await page
+    .getByRole("button", { name: "Include tests", exact: true })
+    .click();
   await expect(
     page.getByText(
       "The test filter changed. Select a reference site to open it.",
@@ -2018,7 +1995,7 @@ test("route kinds and selection retain distinct inks in every theme", async ({
   });
   const swatches = page.locator("#route-swatches");
   for (const theme of ["Tokyo Night", "Catppuccin", "Dracula"]) {
-    await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+    await chooseSetting(page, theme);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await swatches.evaluate((canvas: HTMLCanvasElement) => {
       const context = canvas.getContext("2d")!;
@@ -2327,7 +2304,7 @@ for (const project of projects) {
       const legend = page.getByRole("region", { name: /Legend|범례/ });
       const language = page.getByRole("combobox", { name: /Language|언어/ });
       for (const locale of ["ko", "en"]) {
-        await language.selectOption(locale);
+        await chooseLanguage(page, locale);
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
         for (const [width, height] of [
           [740, 480],

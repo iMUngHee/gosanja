@@ -27,7 +27,12 @@ const baseURL = "http://127.0.0.1:" + process.env.GOSANJA_APP_PORT;
 
 export default defineConfig({
   testDir: ".",
-  testMatch: ["browser.spec.ts", "structure.spec.ts", "compare.spec.ts"],
+  testMatch: [
+    "browser.spec.ts",
+    "structure.spec.ts",
+    "compare.spec.ts",
+    "shell.spec.ts",
+  ],
   workers: 1,
   timeout: 35_000,
   use: { baseURL, browserName: "chromium" },

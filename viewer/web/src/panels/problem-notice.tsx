@@ -2,9 +2,28 @@ import { useDisplay } from "../i18n/display-text.js";
 import type { Problem } from "../data/input.js";
 import { Notice } from "../ui/notice.js";
 
-export function ProblemNotice({ problem }: { problem: Problem }) {
-  const { messages, text, formatNumber, limitName } = useDisplay();
-  const { message, limit, diagnostic } = problem;
+export function useProblemDescription(problem?: Problem) {
+  const { messages, text } = useDisplay();
+  const message = problem?.message;
+  if (!message) return;
+  return "id" in message
+    ? text(message)
+    : message.label === "hostStatus"
+      ? messages.hostStatus(message.status)
+      : message.label === "sourceMissingFromFolder"
+        ? messages.sourceMissingFromFolder(message.count, message.path)
+        : messages[message.label];
+}
+
+export function ProblemNotice({
+  problem,
+  expanded,
+}: {
+  problem: Problem;
+  expanded?: boolean;
+}) {
+  const { messages, formatNumber, limitName } = useDisplay();
+  const { limit, diagnostic } = problem;
   const context = problem.file
     ? problem.line === undefined
       ? problem.file
@@ -12,14 +31,7 @@ export function ProblemNotice({ problem }: { problem: Problem }) {
     : undefined;
   const diagnosticText =
     diagnostic && context ? `${context}: ${diagnostic}` : diagnostic;
-  const description =
-    "id" in message
-      ? text(message)
-      : message.label === "hostStatus"
-        ? messages.hostStatus(message.status)
-        : message.label === "sourceMissingFromFolder"
-          ? messages.sourceMissingFromFolder(message.count, message.path)
-          : messages[message.label];
+  const description = useProblemDescription(problem) ?? messages.requestFailed;
 
   return (
     <Notice
@@ -41,6 +53,7 @@ export function ProblemNotice({ problem }: { problem: Problem }) {
         )
       }
       diagnosticText={diagnosticText}
+      expanded={expanded}
       labels={messages}
     />
   );

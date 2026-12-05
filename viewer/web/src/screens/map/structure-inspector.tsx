@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Location,
   StructureAction,
@@ -18,7 +18,8 @@ import type { Send } from "../../data/browser-worker.js";
 import { PathLabel } from "../../panels/details.js";
 import { AtlasIcon } from "../../icons/icons.js";
 import { catalogs } from "../../i18n/messages.js";
-import { useDisplay } from "../../i18n/display-text.js";
+import { DisplayLocale, useDisplay } from "../../i18n/display-text.js";
+import { shellCopy } from "../../i18n/shell-copy.js";
 import { problemFrom } from "../../data/input.js";
 import type { Problem } from "../../data/input.js";
 import { ProblemNotice } from "../../panels/problem-notice.js";
@@ -46,8 +47,11 @@ function nodeKey(node: StructureNode) {
 }
 
 export function StructureInspector({
+  showCounts,
   send,
   mapDirection,
+  toggleDirection,
+  clearSelectionId,
   bookmark,
   onBookmark,
   hideTests,
@@ -62,7 +66,10 @@ export function StructureInspector({
   onDefinition,
 }: {
   send: Send;
+  showCounts: boolean;
   mapDirection: MapDirection;
+  toggleDirection: () => void;
+  clearSelectionId?: number;
   bookmark: StructureBookmark;
   onBookmark: (bookmark: StructureBookmark, replace?: boolean) => boolean;
   hideTests: boolean;
@@ -80,6 +87,7 @@ export function StructureInspector({
   onDefinition: (key: string, location: Location) => void;
 }) {
   const { messages, formatNumber, text } = useDisplay();
+  const copy = shellCopy[useContext(DisplayLocale)];
   const labels = messages.structure;
   const edgeDirection =
     mapDirection === "right" ? labels.edgeDirectionRight : labels.edgeDirection;
@@ -141,6 +149,15 @@ export function StructureInspector({
   );
   const shownFor = (item: StructureEdge) =>
     roleMatches?.get(item.id) ?? item.counts.shown;
+
+  useEffect(() => {
+    if (clearSelectionId === undefined) return;
+    setSelectedCard(undefined);
+    setTrunk([]);
+    const current = selection.current;
+    if (current.edge)
+      updateBookmark.current({ ...current, edge: undefined, site: undefined });
+  }, [clearSelectionId]);
   useEffect(() => {
     if (viewReady && focusMap.current) {
       focusMap.current = false;
@@ -691,9 +708,23 @@ export function StructureInspector({
             <div className="structure-scene" ref={mapArea}>
               <StructureMap
                 labels={labels}
+                showCounts={showCounts}
                 formatNumber={formatNumber}
                 widthLabels={widthLabels}
                 filterIcon={<AtlasIcon name="filter" />}
+                zoomControlLabel={copy.mapZoom}
+                directionControl={
+                  <button
+                    className="quiet shell-map-direction"
+                    aria-label={copy.mapDirection}
+                    aria-keyshortcuts="D"
+                    aria-pressed={mapDirection === "right"}
+                    title={edgeDirection + " (D)"}
+                    onClick={toggleDirection}
+                  >
+                    <AtlasIcon name="forward" />
+                  </button>
+                }
                 view={view}
                 revision={loaded.revision}
                 mapDirection={mapDirection}
@@ -928,7 +959,9 @@ export function StructureInspector({
                     <button
                       className="quiet"
                       aria-label={labels.earlier}
-                      title={labels.earlier}
+                      aria-keyshortcuts="["
+                      data-map-shortcut="previous-site"
+                      title={labels.earlier + " ([)"}
                       disabled={
                         site === 0 || !page || bookmark.site === undefined
                       }
@@ -941,7 +974,9 @@ export function StructureInspector({
                     <button
                       className="quiet"
                       aria-label={labels.later}
-                      title={labels.later}
+                      aria-keyshortcuts="]"
+                      data-map-shortcut="next-site"
+                      title={labels.later + " (])"}
                       disabled={
                         !page ||
                         (bookmark.site !== undefined && site + 1 >= shownSites)

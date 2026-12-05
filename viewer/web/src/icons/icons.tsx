@@ -10,6 +10,7 @@ import filter from "../../../../docs/assets/icons/filter.svg?raw";
 import gap from "../../../../docs/assets/icons/gap.svg?raw";
 import incoming from "../../../../docs/assets/icons/incoming.svg?raw";
 import folder from "../../../../docs/assets/icons/module.svg?raw";
+import forward from "../../../../docs/assets/icons/forward.svg?raw";
 import open from "../../../../docs/assets/icons/open-snapshot.svg?raw";
 import source from "../../../../docs/assets/icons/open-source.svg?raw";
 import outgoing from "../../../../docs/assets/icons/outgoing.svg?raw";
@@ -17,6 +18,11 @@ import overview from "../../../../docs/assets/icons/overview.svg?raw";
 import reference from "../../../../docs/assets/icons/reference.svg?raw";
 import rules from "../../../../docs/assets/icons/rules.svg?raw";
 import structure from "../../../../docs/assets/icons/structure.svg?raw";
+import search from "../../../../docs/assets/icons/search.svg?raw";
+import settings from "../../../../docs/assets/icons/settings.svg?raw";
+import close from "../../../../docs/assets/icons/close.svg?raw";
+import upload from "../../../../docs/assets/icons/upload.svg?raw";
+import warning from "../../../../docs/assets/icons/warning.svg?raw";
 
 const atlas = {
   Overview: overview,
@@ -32,12 +38,18 @@ const atlas = {
   file,
   filter,
   folder,
+  forward,
   gap,
   incoming,
   open,
   outgoing,
   reference,
   source,
+  search,
+  settings,
+  close,
+  upload,
+  warning,
 };
 
 export function AtlasIcon({ name }: { name: keyof typeof atlas }) {

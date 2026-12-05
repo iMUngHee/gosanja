@@ -39,7 +39,10 @@ export type Problem = Omit<ModelProblem, "message"> & {
 };
 
 export type LocalFile = { path: string; file: File };
-export type Input = { files: LocalFile[] } | { base: string };
+type DirectoryAddress = { base: string };
+type BundleAddress = { bundleUrl: string };
+export type Input = { files: LocalFile[] } | DirectoryAddress;
+export type SnapshotInput = Input | BundleAddress;
 
 export function localFiles(files: Iterable<File>): LocalFile[] {
   return Array.from(files, (file) => ({
@@ -138,7 +141,7 @@ export async function droppedFiles(
   }
 }
 
-export function baseUrl(value: string, origin: string): URL {
+function checkedUrl(value: string, origin: string): URL {
   const problem: Problem = {
     kind: "url",
     message: { label: "invalidUrl" },
@@ -166,12 +169,33 @@ export function baseUrl(value: string, origin: string): URL {
       message: { label: "urlQuery" },
     } satisfies Problem;
   }
+  return url;
+}
+
+export function baseUrl(value: string, origin: string): URL {
+  const url = checkedUrl(value, origin);
   if (!url.pathname.endsWith("/")) url.pathname += "/";
   return url;
 }
 
+export function remoteSnapshotInput(
+  value: string,
+  base: string,
+): DirectoryAddress | BundleAddress {
+  const url = checkedUrl(value, base);
+  if (/\.gj$/i.test(url.pathname)) return { bundleUrl: url.href };
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
+  return { base: url.href };
+}
+
+export function snapshotAddress(input: SnapshotInput) {
+  if ("bundleUrl" in input) return input.bundleUrl;
+  if ("base" in input) return input.base;
+}
+
 export function autoOpenSnapshot(value: string, base: string, origin: string) {
-  const url = baseUrl(value, base);
+  const input = remoteSnapshotInput(value, base);
+  const url = new URL("base" in input ? input.base : input.bundleUrl);
   return url.origin === origin ? url.href : undefined;
 }
 
@@ -282,20 +306,8 @@ export async function fetchTable(
   file: string,
   enforce: (length: number, atLeast?: boolean) => void,
   optionalDescriptor = false,
-) {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      credentials: "same-origin",
-      redirect: "error",
-    });
-  } catch {
-    throw {
-      kind: "network",
-      message: { label: "unreadableResponse" },
-      file,
-    } satisfies Problem;
-  }
+): Promise<Uint8Array | undefined> {
+  const response = await fetchSnapshotResponse(url, file);
   if (
     optionalDescriptor &&
     (response.status === 404 ||
@@ -307,6 +319,38 @@ export async function fetchTable(
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
+  const { chunks, length } = await readResponse(response, file, enforce);
+  if (chunks.length === 1) return chunks[0];
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function fetchSnapshotResponse(url: URL, file: string) {
+  try {
+    return await fetch(url, {
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  } catch {
+    throw {
+      kind: "network",
+      message: { label: "unreadableResponse" },
+      file,
+    } satisfies Problem;
+  }
+}
+
+async function readResponse(
+  response: Response,
+  file: string,
+  enforce: (length: number, atLeast?: boolean) => void,
+  progress?: (length: number) => void,
+) {
   if (!response.ok) {
     throw {
       kind: "http",
@@ -315,12 +359,12 @@ export async function fetchTable(
     } satisfies Problem;
   }
   const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
   let length = 0;
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  if (!reader) return { chunks, length };
   try {
     for (;;) {
-      let chunk: ReadableStreamReadResult<Uint8Array>;
+      let chunk: ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
       try {
         chunk = await reader.read();
       } catch {
@@ -334,19 +378,51 @@ export async function fetchTable(
       length += chunk.value.byteLength;
       enforce(length, true);
       chunks.push(chunk.value);
+      progress?.(length);
     }
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  if (chunks.length === 1) return chunks[0];
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return { chunks, length };
+}
+
+export async function downloadBundle(
+  address: string,
+  maximum: number,
+  progress: (file: string, received: number, total?: number) => void,
+): Promise<{ files: LocalFile[] }> {
+  const url = checkedUrl(address, address);
+  const name = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
+  const response = await fetchSnapshotResponse(url, name);
+  const encoding = response.headers.get("content-encoding");
+  const declared = response.headers.get("content-length") ?? "";
+  const parsed = Number(declared);
+  let total =
+    (!encoding || encoding === "identity") &&
+    /^[1-9]\d*$/.test(declared) &&
+    Number.isSafeInteger(parsed) &&
+    parsed <= maximum
+      ? parsed
+      : undefined;
+  const { chunks } = await readResponse(
+    response,
+    name,
+    (length) => {
+      if (length > maximum)
+        throw {
+          kind: "bundle",
+          file: name,
+          message: { label: "fixedLimits" },
+          diagnostic: `Bundle exceeds ${maximum} bytes (received at least ${length})`,
+        } satisfies Problem;
+    },
+    (length) => {
+      if (total !== undefined && length > total) total = undefined;
+      progress(name, length, total);
+    },
+  );
+  return { files: [{ path: name, file: new File(chunks, name) }] };
 }
 
 export function problemFrom(error: unknown, fallback: NoticeLabel): Problem {

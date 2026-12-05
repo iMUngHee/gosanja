@@ -12,11 +12,18 @@ for (const [path, pkg] of Object.entries(packages)) {
     pkg.license === "MPL-2.0" &&
     pkg.dev === true &&
     /^node_modules\/lightningcss(?:-[a-z0-9-]+)?$/.test(path);
-  if (!approved.has(pkg.license) && !buildOnlyMpl) {
+  // tslib uses 0BSD, a permissive licence with no conditions.
+  const tslib0Bsd = path === "node_modules/tslib" && pkg.license === "0BSD";
+  if (!approved.has(pkg.license) && !buildOnlyMpl && !tslib0Bsd) {
     throw new Error("Unreviewed license for " + path + ": " + pkg.license);
   }
   found.set(pkg.license, (found.get(pkg.license) ?? 0) + 1);
-  if (!pkg.dev)
+  // The pinned browser marker is empty and the Vite build rejects it in output.
+  const emptyClientMarker =
+    path === "node_modules/client-only" &&
+    pkg.version === "0.0.1" &&
+    pkg.license === "MIT";
+  if (!pkg.dev && !emptyClientMarker)
     runtime.push({
       path,
       label:
@@ -97,6 +104,17 @@ if (process.argv[2] === "--notices") {
           .join("\n\n")
       );
     });
+  const assets = [
+    [
+      "Pretendard Variable 1.3.9 (OFL-1.1)",
+      "src/theme/fonts/Pretendard-OFL.txt",
+    ],
+    ["JetBrains Mono 2.304 (OFL-1.1)", "src/theme/fonts/JetBrainsMono-OFL.txt"],
+    ["Material Icon Theme 5.41.0 (MIT)", "src/icons/material/LICENSE.txt"],
+  ];
+  for (const [label, path] of assets) {
+    notices.push(label + "\n" + readFileSync(path, "utf8").trim());
+  }
   writeFileSync(
     "dist/THIRD-PARTY-NOTICES.txt",
     notices.join("\n\n" + "-".repeat(60) + "\n\n") + "\n",

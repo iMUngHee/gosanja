@@ -17,8 +17,9 @@ const policy = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
-  "style-src 'self'",
+  "style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='",
   "img-src 'self'",
+  "font-src 'self'",
   "connect-src 'self' " + fixtureOrigin,
   "base-uri 'none'",
 ].join("; ");
@@ -28,8 +29,10 @@ const mime = {
   ".js": "text/javascript",
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
   ".json": "application/json",
   ".jsonl": "application/jsonl",
+  ".gj": "application/octet-stream",
 };
 
 function serve(port, cors) {
@@ -46,6 +49,9 @@ function serve(port, cors) {
       if (path.startsWith("/viewer/") && !cors) {
         dir = resolve(here, "../dist");
         file = path.slice("/viewer/".length) || "index.html";
+      } else if (path === "/bundle/example.gj") {
+        dir = resolve(fixtures, "snapshot-bundle");
+        file = "example.gj";
       } else {
         const match =
           /^\/(snap|denied|slow)\/([a-z0-9-]+)\/([a-z.]+|source-[0-9a-f]{64})$/.exec(

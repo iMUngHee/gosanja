@@ -75,7 +75,7 @@ export function CompareSource({
   const [extent, setExtent] = useState({ width: 0, height: 0 });
   const [scroll, setScroll] = useState(0);
   const [measured, setMeasured] = useState(new Map<number, number>());
-  const preserveScroll = useRef<{ row: number; inset: number } | undefined>(
+  const preserveScroll = useRef<"end" | { row: number; inset: number }>(
     undefined,
   );
   const [context, setContext] = useState<{
@@ -198,6 +198,13 @@ export function CompareSource({
     }
     return first;
   }
+  function rememberScroll(box: HTMLElement) {
+    const maximum = box.scrollHeight - box.clientHeight;
+    if (maximum > 0 && maximum - box.scrollTop <= 1) return "end" as const;
+    const position = box.scrollTop * scale;
+    const row = rowAt(position);
+    return { row, inset: position - rowTop(row) };
+  }
   const start = Math.max(0, rowAt(logicalScroll) - overscan);
   const end = Math.min(
     total,
@@ -258,14 +265,24 @@ export function CompareSource({
     setMeasured(new Map());
     box.scrollTop = (Math.max(0, anchorIndex - 4) * lineHeight) / scale;
     setScroll(box.scrollTop);
-  }, [selection, rows, total, anchorIndex, wrap, extent.width]);
+  }, [selection, rows, total, anchorIndex, wrap]);
+
+  useLayoutEffect(() => {
+    const box = code.current;
+    if (!box || !measured.size) return;
+    preserveScroll.current = rememberScroll(box);
+    setMeasured(new Map());
+  }, [extent.width]);
 
   useLayoutEffect(() => {
     const box = code.current;
     const position = preserveScroll.current;
     if (!box || !position) return;
     preserveScroll.current = undefined;
-    box.scrollTop = (rowTop(position.row) + position.inset) / scale;
+    box.scrollTop =
+      position === "end"
+        ? box.scrollHeight
+        : (rowTop(position.row) + position.inset) / scale;
     setScroll(box.scrollTop);
   }, [wrapped]);
 
@@ -285,9 +302,7 @@ export function CompareSource({
       }
       heights.clear();
       if (!changed) return;
-      const position = (code.current?.scrollTop ?? 0) * scale;
-      const row = rowAt(position);
-      preserveScroll.current = { row, inset: position - rowTop(row) };
+      if (code.current) preserveScroll.current = rememberScroll(code.current);
       setMeasured(next);
     };
     const observer = new ResizeObserver((entries) => {

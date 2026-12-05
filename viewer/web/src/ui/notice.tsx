@@ -6,11 +6,13 @@ export function Notice({
   limit,
   diagnosticText,
   labels,
+  expanded,
 }: {
   file?: string;
   description: string;
   limit?: string;
   diagnosticText?: string;
+  expanded?: boolean;
   labels: {
     technicalDiagnostic: string;
     copyDiagnostic: string;
@@ -28,34 +30,40 @@ export function Notice({
     }
   }
 
+  const diagnostic = diagnosticText && (
+    <>
+      <pre>
+        <code>{diagnosticText}</code>
+      </pre>
+      {navigator.clipboard && (
+        <button
+          className="text-button"
+          onClick={() => void copyDiagnostic(diagnosticText)}
+        >
+          {labels.copyDiagnostic}
+        </button>
+      )}
+      {copy?.diagnostic === diagnosticText && (
+        <span role="status">
+          {copy.success ? labels.diagnosticCopied : labels.diagnosticCopyFailed}
+        </span>
+      )}
+    </>
+  );
   return (
     <div className="problem" role="alert">
       {file && <strong>{file}</strong>}
       <span>{description}</span>
       {limit && <span>{limit}</span>}
-      {diagnosticText && (
-        <details className="technical-diagnostic">
-          <summary>{labels.technicalDiagnostic}</summary>
-          <pre>
-            <code>{diagnosticText}</code>
-          </pre>
-          {navigator.clipboard && (
-            <button
-              className="text-button"
-              onClick={() => void copyDiagnostic(diagnosticText)}
-            >
-              {labels.copyDiagnostic}
-            </button>
-          )}
-          {copy?.diagnostic === diagnosticText && (
-            <span role="status">
-              {copy.success
-                ? labels.diagnosticCopied
-                : labels.diagnosticCopyFailed}
-            </span>
-          )}
-        </details>
-      )}
+      {diagnostic &&
+        (expanded ? (
+          <div className="technical-diagnostic">{diagnostic}</div>
+        ) : (
+          <details className="technical-diagnostic">
+            <summary>{labels.technicalDiagnostic}</summary>
+            {diagnostic}
+          </details>
+        ))}
     </div>
   );
 }

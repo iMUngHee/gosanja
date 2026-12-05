@@ -16,8 +16,17 @@ change may break compatibility, and an entry here says so when it does.
 - Use `index --bundle` or `pack` for a single `.gj` file, and `unpack` to
   restore a directory. `pack --without-sources` exports the graph alone.
   `validate`, `diff` and `structure` can read either form.
-- The Snapshot viewer opens a local `.gj` and automatically shows verified
-  originals from a bundle or a sourceful directory, including a static URL.
+- The Snapshot viewer opens local and hosted `.gj` bundles and automatically
+  shows verified originals from a bundle or a sourceful directory. Choose
+  **Open snapshot URL** from the command field to open either hosted format.
+
+### Snapshot viewer
+
+- Open a snapshot directly into Map. The command field (`Ctrl+K`) finds files
+  and definitions and offers commands to open or compare snapshots.
+- Open Settings (`Ctrl+,`) to change language, map direction and card counts
+  or to edit, import and export a custom colour scheme. The browser address
+  carries the current scheme, language and map preferences.
 
 ## 0.6.0
 

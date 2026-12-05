@@ -12,8 +12,13 @@ import type {
   StructureRequest,
   View,
 } from "../../bindings/gosanja_web.js";
-import { beyondLimit, problemFrom, readSnapshot } from "./input.js";
-import type { Input, Problem } from "./input.js";
+import {
+  beyondLimit,
+  downloadBundle,
+  problemFrom,
+  readSnapshot,
+} from "./input.js";
+import type { Problem, SnapshotInput } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
 import type { Tokens } from "./source-syntax.js";
 import { openBundle, originalReader } from "./source-input.ts";
@@ -28,7 +33,7 @@ import {
 export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 
 export type SnapshotCommand = { id: number } & (
-  | { kind: "open"; input: Input }
+  | { kind: "open"; input: SnapshotInput }
   | { kind: "query"; query: Request }
   | { kind: "structure"; query: StructureRequest }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
@@ -47,6 +52,13 @@ export type SnapshotReply = { id: number } & (
       index: number;
       count: number;
       bytes: number;
+    }
+  | {
+      kind: "progress";
+      file: string;
+      bytes: number;
+      download: true;
+      total?: number;
     }
   | {
       kind: "loaded";
@@ -125,9 +137,24 @@ async function dispatch(command: Command) {
       let bundle: BundleFile | undefined;
       try {
         const limits = admission();
-        bundle = await openBundle(command.input, limits, BundleDirectory);
+        const input =
+          "bundleUrl" in command.input
+            ? await downloadBundle(
+                command.input.bundleUrl,
+                limits.bundle_bytes,
+                (file, bytes, total) =>
+                  send({
+                    kind: "progress",
+                    file,
+                    bytes,
+                    download: true,
+                    total,
+                  }),
+              )
+            : command.input;
+        bundle = await openBundle(input, limits, BundleDirectory);
         const bytes = await readSnapshot(
-          command.input,
+          input,
           limits,
           (name, content) => {
             if (name === "manifest.json") candidate.begin(content);
@@ -146,12 +173,7 @@ async function dispatch(command: Command) {
         });
         let originals: OriginalReader | undefined;
         try {
-          originals = await originalReader(
-            command.input,
-            bundle,
-            candidate,
-            limits,
-          );
+          originals = await originalReader(input, bundle, candidate, limits);
         } catch (error) {
           originals = async () => {
             throw error;

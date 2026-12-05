@@ -1,6 +1,6 @@
 import type { Problem } from "../../data/input.js";
 import { useDisplay } from "../../i18n/display-text.js";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, CSSProperties } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type {
@@ -10,7 +10,6 @@ import type {
   View,
 } from "../../../bindings/gosanja_web.js";
 import type { Send } from "../../data/browser-worker.js";
-import { sections } from "../../data/navigation.js";
 import type { DashboardProps, Section } from "../../data/navigation.js";
 import { Confidence } from "../../panels/confidence.js";
 import { Details, EvidenceNav, PathLabel } from "../../panels/details.js";
@@ -18,6 +17,9 @@ import type { Screen, SitePosition } from "../../panels/details.js";
 import { problemFrom } from "../../data/input.js";
 import { ProblemNotice } from "../../panels/problem-notice.js";
 import { AtlasIcon } from "../../icons/icons.js";
+import { FileIcon } from "../../icons/file-icon.tsx";
+import { ResizeHandle } from "../../ui/resize-handle.tsx";
+import { Button } from "react-aria-components";
 import { SourcePane } from "../../panels/source.js";
 import type { CachedSource } from "../../panels/source.js";
 import type {
@@ -46,10 +48,55 @@ type Pane = "Tree" | "Map" | "Summary" | "Details";
 type StructureDrawer = "tree" | "outside" | "properties" | "details";
 type Directory = { path: string; offset: number; previous: number[] };
 const projectRoot: Directory = { path: "", offset: 0, previous: [] };
+const explorerSize = { initial: 264, minimum: 200, maximum: 480 };
+const readerSize = { initial: 500, minimum: 360, maximum: 900 };
+
+function usePanelWidth(
+  side: "explorer" | "reader",
+  limits: typeof explorerSize,
+) {
+  const storageName = "gosanja-width-" + side;
+  const [width, setWidth] = useState(() => {
+    try {
+      const stored = Number(localStorage.getItem(storageName));
+      if (stored >= limits.minimum && stored <= limits.maximum) return stored;
+    } catch {
+      // Use the default while browser storage is unavailable.
+    }
+    return limits.initial;
+  });
+  const resize = (next: number) => {
+    setWidth(next);
+    try {
+      localStorage.setItem(storageName, String(next));
+    } catch {
+      // The live resize still applies to this workspace.
+    }
+  };
+  return [width, resize] as const;
+}
+
+export type WorkspaceAction =
+  | {
+      id: number;
+      kind:
+        | "explorer"
+        | "reader"
+        | "gaps"
+        | "zoom-in"
+        | "zoom-out"
+        | "fit"
+        | "clear"
+        | "up"
+        | "next-site"
+        | "previous-site"
+        | "find"
+        | "line";
+    }
+  | { id: number; kind: "result"; row: Row };
 
 export function Snapshot({
   overview,
-  brand,
   Summary,
   send,
   initial,
@@ -58,16 +105,12 @@ export function Snapshot({
   sourceFolder,
   hasOriginals,
   wrapSource,
-  snapshotPicker,
-  themePicker,
-  languagePicker,
   mapDirection,
-  onMapDirection,
-  openAnother,
-  openCompare,
+  toggleDirection,
+  action,
+  showCounts,
 }: {
   overview: View;
-  brand: ReactNode;
   Summary: ComponentType<DashboardProps>;
   send: Send;
   initial?: Navigation;
@@ -76,19 +119,26 @@ export function Snapshot({
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   hasOriginals: boolean;
   wrapSource: RefObject<boolean>;
-  snapshotPicker: ReactNode;
-  themePicker: ReactNode;
-  languagePicker: ReactNode;
   mapDirection: MapDirection;
-  onMapDirection: (direction: MapDirection) => void;
-  openAnother: () => void;
-  openCompare: () => void;
+  toggleDirection: () => void;
+  action?: WorkspaceAction;
+  showCounts: boolean;
 }) {
   const { messages, text, formatNumber } = useDisplay();
-  const unavailable: Partial<Record<Section, string>> =
-    messages.unavailableMenu;
+  const [explorerWidth, setExplorerWidth] = usePanelWidth(
+    "explorer",
+    explorerSize,
+  );
+  const [readerWidth, setReaderWidth] = usePanelWidth("reader", readerSize);
+  const panelStyle: CSSProperties & {
+    "--shell-explorer": string;
+    "--shell-reader": string;
+  } = {
+    "--shell-explorer": explorerWidth + "px",
+    "--shell-reader": readerWidth + "px",
+  };
   const [section, setSection] = useState<Section>(
-    initial?.section ?? "Overview",
+    initial?.section ?? "Structure",
   );
   const [pane, setPane] = useState<Pane>(
     initial?.route.kind === "entity" && !initial.focus
@@ -176,10 +226,8 @@ export function Snapshot({
   const restore = useRef<string | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const workspace = useRef<HTMLElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
-  const focusSearch = useRef(false);
   const focusDetail = useRef(false);
-  const replaceNavigation = useRef(false);
+  const replaceNavigation = useRef(true);
   const owner =
     screen.owner ??
     (screen.route.kind === "relationships" ||
@@ -486,34 +534,6 @@ export function Snapshot({
     if (saved) saved.focus();
     else heading.current?.focus();
   }, [view, tree, section, pane, target, structureDrawer]);
-
-  useLayoutEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (workspace.current?.closest("[hidden]")) return;
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k")
-        return;
-      event.preventDefault();
-      if (
-        section === "Structure" &&
-        (target ? pane === "Tree" : structureDrawer === "tree")
-      )
-        searchField.current?.focus();
-      else {
-        focusSearch.current = true;
-        setSection("Structure");
-        if (target) setPane("Tree");
-        else setStructureDrawer("tree");
-      }
-    }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [section, pane, target, structureDrawer]);
-
-  useLayoutEffect(() => {
-    if (!focusSearch.current) return;
-    focusSearch.current = false;
-    searchField.current?.focus();
-  }, [section, pane, structureDrawer]);
 
   useEffect(() => {
     if (!selectedFile || section !== "Structure") return;
@@ -914,6 +934,119 @@ export function Snapshot({
     if (saved) document.getElementById(saved)?.focus();
   }
 
+  function toggleTests() {
+    resetSite();
+    const hiding = !hideTests;
+    setHiddenPending(hiding);
+    if (!hiding) setHidden(0);
+    if (structure?.edge && structure.site !== undefined) {
+      setStructure({ ...structure, site: undefined });
+      setStructureSiteCleared(true);
+    }
+    setHideTests(hiding);
+    setDirectory({ ...directory, offset: 0, previous: [] });
+    if (screen.site) {
+      setSiteFilterNotice(true);
+      setPane("Details");
+      setScreen({
+        route: screen.site.route,
+        offset: 0,
+        previous: [],
+      });
+    } else setScreen({ ...screen, offset: 0, previous: [] });
+  }
+
+  useEffect(() => {
+    if (!action || action.kind === "clear") return;
+    switch (action.kind) {
+      case "explorer":
+        if (section === "Structure") {
+          if (target)
+            setPane((previous) => (previous === "Tree" ? "Summary" : "Tree"));
+          else
+            setStructureDrawer((previous) =>
+              previous === "tree" ? undefined : "tree",
+            );
+        }
+        break;
+      case "reader":
+        if (openFile) setSourceOpen((previous) => !previous);
+        break;
+      case "gaps":
+        choose("Confidence");
+        go(allGaps);
+        break;
+      case "result": {
+        const path =
+          action.row.location?.file ??
+          (action.row.route?.kind === "file"
+            ? action.row.route.path
+            : undefined);
+        if (!path) {
+          showRow(action.row);
+          break;
+        }
+        const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+        if (action.row.route?.kind === "entity" && action.row.location) {
+          go(action.row.route, action.row.location);
+        } else {
+          openStructureSource(action.row.location ?? { file: path });
+        }
+        setDirectory({ path: parent, offset: 0, previous: [] });
+        setStructure({
+          scope: { kind: "directory", path: parent },
+          groups: structure?.groups ?? [],
+        });
+        setSourceOpen(true);
+        setPane("Map");
+        break;
+      }
+      case "up":
+        if (section === "Structure" && directory.path)
+          folder(
+            directory.path.slice(
+              0,
+              Math.max(0, directory.path.lastIndexOf("/")),
+            ),
+          );
+        break;
+      case "next-site":
+      case "previous-site":
+        if (screen.site) void stepSite(action.kind === "next-site" ? 1 : -1);
+        else
+          workspace.current
+            ?.querySelector<HTMLButtonElement>(
+              `[data-map-shortcut="${action.kind}"]`,
+            )
+            ?.click();
+        break;
+      case "find":
+      case "line":
+        if (openFile) {
+          setSourceOpen(true);
+          const selector =
+            action.kind === "find"
+              ? ".source-find input"
+              : "[data-source-line]";
+          requestAnimationFrame(() => {
+            const field =
+              workspace.current?.querySelector<HTMLInputElement>(selector);
+            const details = field?.closest("details");
+            if (details) details.open = true;
+            field?.focus();
+          });
+        }
+        break;
+      default: {
+        workspace.current
+          ?.querySelector<HTMLButtonElement>(
+            `[data-map-shortcut="${action.kind}"]`,
+          )
+          ?.click();
+      }
+    }
+  }, [action]);
+
   const details = (
     <Details
       screen={screen}
@@ -943,41 +1076,22 @@ export function Snapshot({
   );
 
   return (
-    <div className="application">
-      <header className="masthead app-bar">
-        {brand}
-        {snapshotPicker}
-        <div className="app-actions">
-          <label className="check">
+    <div className="application shell-host">
+      <main
+        className="app-workspace"
+        aria-label={messages.sections[section]}
+        ref={workspace}
+        tabIndex={-1}
+      >
+        <div className="shell-snapshot-filters">
+          <Button
+            className="shell-button"
+            aria-pressed={!hideTests}
+            onPress={toggleTests}
+          >
             <AtlasIcon name="filter" />
-            <input
-              type="checkbox"
-              aria-label={messages.includeTests}
-              checked={!hideTests}
-              onChange={(event) => {
-                resetSite();
-                const hiding = !event.currentTarget.checked;
-                setHiddenPending(hiding);
-                if (!hiding) setHidden(0);
-                if (structure?.edge && structure.site !== undefined) {
-                  setStructure({ ...structure, site: undefined });
-                  setStructureSiteCleared(true);
-                }
-                setHideTests(hiding);
-                setDirectory({ ...directory, offset: 0, previous: [] });
-                if (screen.site) {
-                  setSiteFilterNotice(true);
-                  setPane("Details");
-                  setScreen({
-                    route: screen.site.route,
-                    offset: 0,
-                    previous: [],
-                  });
-                } else setScreen({ ...screen, offset: 0, previous: [] });
-              }}
-            />{" "}
-            <span className="app-action-label">{messages.includeTests}</span>
-          </label>
+            {messages.includeTests}
+          </Button>
           <span
             className="hidden-count"
             role="status"
@@ -989,80 +1103,7 @@ export function Snapshot({
                 ? messages.hiddenCountUnavailable
                 : messages.filesHidden(hidden)}
           </span>
-          {themePicker}
-          {languagePicker}
-          {section === "Structure" && (
-            <span className="map-direction-picker">
-              <select
-                aria-label={messages.structure.mapDirection}
-                className="theme-picker"
-                title={
-                  mapDirection === "right"
-                    ? messages.structure.leftToRight
-                    : messages.structure.topToBottom
-                }
-                value={mapDirection}
-                onChange={(event) =>
-                  onMapDirection(
-                    event.currentTarget.value === "right" ? "right" : "down",
-                  )
-                }
-              >
-                <option value="down">{messages.structure.topToBottom}</option>
-                <option value="right">{messages.structure.leftToRight}</option>
-              </select>
-              <span className="compact-map-direction" aria-hidden="true">
-                {mapDirection === "right" ? "→" : "↓"}
-              </span>
-            </span>
-          )}
-          <button
-            className="quiet"
-            aria-label={messages.openAnother}
-            title={messages.openAnother}
-            onClick={openAnother}
-          >
-            <AtlasIcon name="open" />
-            <span className="app-action-label">{messages.openAnother}</span>
-          </button>
         </div>
-      </header>
-      <aside className="app-rail" aria-label={messages.viewerNavigation}>
-        <nav aria-label={messages.viewerSections}>
-          {sections.map((entry) => (
-            <div className="nav-item" key={entry}>
-              <button
-                className="nav-link"
-                aria-label={messages.menu[entry]}
-                title={messages.menu[entry]}
-                aria-current={section === entry ? "page" : undefined}
-                aria-disabled={!!unavailable[entry]}
-                aria-describedby={
-                  unavailable[entry] ? "nav-reason-" + entry : undefined
-                }
-                onClick={() => {
-                  if (entry === "Compare") openCompare();
-                  else if (!unavailable[entry]) choose(entry);
-                }}
-              >
-                <AtlasIcon name={entry} />
-                <span className="nav-label">{messages.menu[entry]}</span>
-              </button>
-              {unavailable[entry] && (
-                <span className="nav-reason" id={"nav-reason-" + entry}>
-                  {unavailable[entry]}
-                </span>
-              )}
-            </div>
-          ))}
-        </nav>
-      </aside>
-      <main
-        className="app-workspace"
-        aria-label={messages.sections[section]}
-        ref={workspace}
-        tabIndex={-1}
-      >
         {bookmarkTooLong && (
           <p className="bookmark-warning" role="status">
             {messages.structure.longBookmark}
@@ -1106,6 +1147,7 @@ export function Snapshot({
               </nav>
             )}
             <MapWorkspace
+              style={panelStyle}
               className={
                 "structure-layout show-" +
                 pane.toLowerCase() +
@@ -1119,6 +1161,26 @@ export function Snapshot({
               dismissDrawer={() => setStructureDrawer(undefined)}
               dismissSource={() => setSourceOpen(false)}
             >
+              {structureDrawer === "tree" && !target && (
+                <ResizeHandle
+                  label={messages.fileTree}
+                  side="left"
+                  size={explorerWidth}
+                  minimum={explorerSize.minimum}
+                  maximum={explorerSize.maximum}
+                  resize={setExplorerWidth}
+                />
+              )}
+              {sourceOpen && openFile && !target && (
+                <ResizeHandle
+                  label={messages.source}
+                  side="right"
+                  size={readerWidth}
+                  minimum={readerSize.minimum}
+                  maximum={readerSize.maximum}
+                  resize={setReaderWidth}
+                />
+              )}
               {!target && (
                 <nav
                   className="map-workspace-actions"
@@ -1226,7 +1288,6 @@ export function Snapshot({
                   <label htmlFor="search">{messages.searchDefinitions}</label>
                   <div className="input-action">
                     <input
-                      ref={searchField}
                       id="search"
                       type="search"
                       value={search}
@@ -1331,8 +1392,9 @@ export function Snapshot({
                         }
                         onClick={() => showRow(row)}
                       >
-                        <AtlasIcon
-                          name={row.route?.kind === "files" ? "folder" : "file"}
+                        <FileIcon
+                          path={text(row.label)}
+                          directory={row.route?.kind === "files"}
                         />
                         <span className="identifier">
                           {text(row.label).split("/").at(-1) ?? text(row.label)}
@@ -1345,8 +1407,13 @@ export function Snapshot({
               {!target && (
                 <div className="structure-map-column">
                   <StructureInspector
+                    showCounts={showCounts}
                     send={send}
                     mapDirection={mapDirection}
+                    toggleDirection={toggleDirection}
+                    clearSelectionId={
+                      action?.kind === "clear" ? action.id : undefined
+                    }
                     bookmark={
                       structure ?? {
                         scope: { kind: "directory", path: directory.path },

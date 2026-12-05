@@ -170,11 +170,19 @@ snapshot origins in the worker's `connect-src` allowlist. For a host that applie
 header to both responses, one example is
 
 ```http
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://snapshots.example; base-uri 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; img-src 'self'; font-src 'self'; connect-src 'self' https://snapshots.example; base-uri 'none'
 ```
 
-Drop a local `.gj` into Snapshot or select it with the existing file chooser.
-Directory input can still be dropped, selected or opened from its base URL.
+The two style hashes name styles emitted by the pinned `react-aria` 3.54.0
+package. The first is `usePress` button touch behavior. The second is
+`usePreventScroll` scroll containment for the modal on iOS. Blocking the
+first changes touch activation behavior. Blocking the second allows nested
+modal scrolling to reach the background on iOS.
+
+Drop a local `.gj` into the viewer, choose it from the file picker, or open
+its HTTP(S) address. Directory input can be dropped, selected or opened
+from its base URL. A direct `.gj` address downloads the bundle once and
+then opens it through the same admission and source checks as a local file.
 A sourceful export opens verified originals as soon as a file is selected.
 Thin exports support attaching a source file or folder.
 

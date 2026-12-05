@@ -470,6 +470,7 @@ export function SourcePane({
                   {messages.sourceLine}
                   <input
                     type="number"
+                    data-source-line=""
                     value={line}
                     min={1}
                     max={text.starts.length}

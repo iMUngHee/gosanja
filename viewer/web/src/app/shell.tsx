@@ -1,0 +1,216 @@
+import type { ReactNode } from "react";
+import {
+  Button,
+  ProgressBar,
+  Tooltip,
+  TooltipTrigger,
+} from "react-aria-components";
+import type { View } from "../../bindings/gosanja_web.js";
+import { useDisplay } from "../i18n/display-text.ts";
+import type { ShellCopy } from "../i18n/shell-copy.ts";
+import { AtlasIcon } from "../icons/icons.tsx";
+
+export type ShellScreen = "map" | "summary" | "compare";
+const screens = [
+  { id: "map", icon: "Structure" },
+  { id: "summary", icon: "Overview" },
+  { id: "compare", icon: "Compare" },
+] as const;
+
+export function ViewerShell({
+  children,
+  copy,
+  screen,
+  select,
+  overview,
+  openCommand,
+  openSettings,
+  toggleExplorer,
+  toggleReader,
+  openGaps,
+  scheme,
+  language,
+  hideTests,
+  drop,
+  navigationAvailable,
+  progress,
+}: {
+  children: ReactNode;
+  copy: ShellCopy;
+  screen: ShellScreen;
+  select: (screen: ShellScreen) => void;
+  overview?: View;
+  openCommand: () => void;
+  openSettings: () => void;
+  toggleExplorer: () => void;
+  toggleReader: () => void;
+  openGaps: () => void;
+  scheme: string;
+  language: string;
+  hideTests: boolean;
+  drop: (data: DataTransfer) => void;
+  navigationAvailable: boolean;
+  progress?: { label: string; value?: number; maximum?: number };
+}) {
+  const { text, messages } = useDisplay();
+  const fact = (id: string) =>
+    overview?.facts.find(({ label }) => label.id === id)?.value;
+  const gaps = fact("gaps");
+  const definitions = fact("recordedDefinitions");
+  const relationships = fact("relationships");
+  return (
+    <div className="viewer-shell">
+      <header className="shell-title">
+        <div className="shell-project">
+          <AtlasIcon name="mark" />
+          <strong>Gosanja</strong>
+          {overview && (
+            <span className="shell-project-name" title={text(overview.title)}>
+              {text(overview.title)}
+            </span>
+          )}
+        </div>
+        <Button
+          className="shell-command-button"
+          onPress={openCommand}
+          aria-keyshortcuts="Control+K"
+        >
+          <AtlasIcon name="search" />
+          <span>{copy.commandPlaceholder}</span>
+          <kbd>Ctrl K</kbd>
+        </Button>
+        <div className="shell-title-actions">
+          {screen === "map" && overview && (
+            <>
+              <TooltipTrigger delay={400}>
+                <Button
+                  className="shell-icon-button"
+                  aria-label={copy.toggleExplorer}
+                  aria-keyshortcuts="Control+B"
+                  onPress={toggleExplorer}
+                >
+                  <AtlasIcon name="folder" />
+                </Button>
+                <Tooltip className="shell-tooltip">
+                  {copy.toggleExplorer} <kbd>Ctrl B</kbd>
+                </Tooltip>
+              </TooltipTrigger>
+              <TooltipTrigger delay={400}>
+                <Button
+                  className="shell-icon-button"
+                  aria-label={copy.toggleReader}
+                  aria-keyshortcuts="Control+J"
+                  onPress={toggleReader}
+                >
+                  <AtlasIcon name="source" />
+                </Button>
+                <Tooltip className="shell-tooltip">
+                  {copy.toggleReader} <kbd>Ctrl J</kbd>
+                </Tooltip>
+              </TooltipTrigger>
+            </>
+          )}
+        </div>
+        {progress && (
+          <ProgressBar
+            className="shell-title-progress"
+            aria-label={progress.label}
+            minValue={0}
+            maxValue={progress.maximum}
+            value={progress.value}
+            isIndeterminate={progress.maximum === undefined}
+          >
+            {({ percentage }) => (
+              <span
+                style={
+                  percentage === undefined
+                    ? undefined
+                    : { width: percentage + "%" }
+                }
+              />
+            )}
+          </ProgressBar>
+        )}
+      </header>
+      <nav className="shell-rail" aria-label={messages.viewerSections}>
+        {navigationAvailable &&
+          screens.map(({ id, icon }) => (
+            <TooltipTrigger delay={400} key={id}>
+              <Button
+                className="shell-icon-button"
+                aria-label={copy[id]}
+                aria-current={screen === id ? "page" : undefined}
+                onPress={() => select(id)}
+              >
+                <AtlasIcon name={icon} />
+              </Button>
+              <Tooltip className="shell-tooltip">{copy[id]}</Tooltip>
+            </TooltipTrigger>
+          ))}
+        <TooltipTrigger delay={400}>
+          <Button
+            className="shell-icon-button shell-settings-button"
+            aria-label={copy.settings}
+            aria-keyshortcuts="Control+,"
+            onPress={openSettings}
+          >
+            <AtlasIcon name="settings" />
+          </Button>
+          <Tooltip className="shell-tooltip">
+            {copy.settings} <kbd>Ctrl ,</kbd>
+          </Tooltip>
+        </TooltipTrigger>
+      </nav>
+      <div
+        className="shell-content"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          drop(event.dataTransfer);
+        }}
+      >
+        {children}
+      </div>
+      <footer className="shell-status">
+        <div className="shell-status-facts">
+          {overview ? (
+            <>
+              <span>{copy.wholeSnapshot}</span>
+              {definitions && (
+                <span>
+                  {copy.definitions} {text(definitions)}
+                </span>
+              )}
+              {relationships && (
+                <span>
+                  {copy.relationships} {text(relationships)}
+                </span>
+              )}
+              {gaps && (
+                <Button
+                  className="shell-text-button shell-gap-total"
+                  onPress={openGaps}
+                >
+                  <AtlasIcon name="gap" /> {copy.gaps} {text(gaps)}
+                </Button>
+              )}
+            </>
+          ) : screen !== "compare" ? (
+            <span>{copy.noSnapshot}</span>
+          ) : null}
+        </div>
+        <div className="shell-status-preferences">
+          {overview && (
+            <span>{hideTests ? copy.excludesTests : copy.includesTests}</span>
+          )}
+          <Button className="shell-text-button" onPress={openSettings}>
+            {scheme}
+          </Button>
+          <Button className="shell-text-button" onPress={openSettings}>
+            {language}
+          </Button>
+        </div>
+      </footer>
+    </div>
+  );
+}
