@@ -6,7 +6,7 @@ use gosanja_schema::snapshot::GapKind;
 use serde::Serialize;
 
 use super::edges::selected_sites;
-use super::entities::{EntityIndex, package_key};
+use super::entities::{EntityIndex, definition_sites, package_key};
 use super::{Graph, Pair};
 use crate::structure::evidence::{Direction, Location};
 use crate::structure::policy::{Policy, Rule, TargetPlacement};
@@ -14,6 +14,7 @@ use crate::structure::policy::{Policy, Rule, TargetPlacement};
 #[derive(Debug)]
 pub(in crate::structure) struct Observations<'a> {
     external: BTreeMap<(Pair, bool), (usize, Location<'a>)>,
+    missing_sites: BTreeSet<Pair>,
     undeclared: Vec<UndeclaredPackage<'a>>,
 }
 
@@ -75,6 +76,7 @@ impl<'a> Observations<'a> {
             })
             .collect();
         let mut external = BTreeMap::new();
+        let mut missing_sites = BTreeSet::new();
         for (row, relation) in &snapshot.relations {
             if !rule.relations.contains(&relation.rel) {
                 continue;
@@ -83,16 +85,18 @@ impl<'a> Observations<'a> {
                 continue;
             };
             let key = relation.to.as_str();
-            let target = targets.get(key);
             let endpoint_test =
                 index.tests.contains(relation.from.as_str()) || index.tests.contains(key);
             if rule.exclude_tests && endpoint_test {
                 continue;
             }
             if relation.sites.as_deref().unwrap_or_default().is_empty() {
-                if let Some(&to) = target.or_else(|| index.packages_by_entity.get(key))
+                if let Some(&to) = targets
+                    .get(key)
+                    .or_else(|| index.packages_by_entity.get(key))
                     && from != to
                 {
+                    missing_sites.insert((from, to));
                     graph.notice(
                         "reference-site-unavailable",
                         None,
@@ -102,7 +106,7 @@ impl<'a> Observations<'a> {
                 }
                 continue;
             }
-            let Some(&to) = target.filter(|&&to| from != to) else {
+            let Some(&to) = targets.get(key).filter(|&&to| from != to) else {
                 continue;
             };
             for site in
@@ -132,14 +136,7 @@ impl<'a> Observations<'a> {
             else {
                 continue;
             };
-            let sites = entity.def.iter().map(|def| (&def.file, def.name)).chain(
-                entity
-                    .decls
-                    .iter()
-                    .flatten()
-                    .map(|decl| (&decl.file, decl.name)),
-            );
-            let location = sites
+            let location = definition_sites(entity)
                 .filter(|(file, _)| policy.scope.contains(file))
                 .map(|(file, name)| Location::source(file, name.start().0))
                 .min();
@@ -152,6 +149,7 @@ impl<'a> Observations<'a> {
         }
         Self {
             external,
+            missing_sites,
             undeclared: packages
                 .into_iter()
                 .map(|((manager, name), site)| UndeclaredPackage {
@@ -161,6 +159,24 @@ impl<'a> Observations<'a> {
                 })
                 .collect(),
         }
+    }
+
+    pub(super) fn has_missing_site(&self, pair: Pair) -> bool {
+        self.missing_sites.contains(&pair)
+    }
+
+    pub(in crate::structure) fn external_count(&self, pair: Pair, test: bool) -> usize {
+        self.external
+            .get(&(pair, test))
+            .map_or(0, |&(count, _)| count)
+    }
+
+    pub(in crate::structure) fn external_counts(
+        &self,
+    ) -> impl Iterator<Item = (Pair, bool, usize)> {
+        self.external
+            .iter()
+            .map(|(&(pair, test), &(count, _))| (pair, test, count))
     }
 
     pub(in crate::structure) fn report(

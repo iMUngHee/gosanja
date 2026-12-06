@@ -11,14 +11,35 @@ change may break compatibility, and an entry here says so when it does.
 - Introduce source-set 1.0 and bundle 1.0. The eight graph files stay at
   snapshot schema 0.9. Existing directory graphs still open.
 - `index` now includes original source by default. Sharing that output
-  shares the indexed files' contents. Pass `--without-sources` to keep the
-  previous eight-file directory and to skip source capture and its limits.
+  shares the indexed files' contents. Pass `--without-sources` to skip
+  source capture and its limits.
 - Use `index --bundle` or `pack` for a single `.gj` file, and `unpack` to
-  restore a directory. `pack --without-sources` exports the graph alone.
+  restore a directory. `pack --without-sources` omits original source files.
   `validate`, `diff` and `structure` can read either form.
+- Bundle 1.0 and snapshot directories can carry `structure.json`,
+  `structure-report.json`, and the exact `gosanja.toml` used for the check.
+  Index attaches them by default when the indexed root has a policy.
+  Pack validates and preserves the attachment, or evaluates a bare input
+  policy or explicit `--config FILE`. Sharing an attachment shares the
+  policy text. Use `--without-structure-report` for a graph-only export
+  together with `--without-sources`, or to export for development
+  readers that predate the expanded bundle 1.0 allowlist.
+- Core callers can use `bundle::write_archive_with_options` to preserve,
+  omit, or supply a checked attachment. The existing `write_archive`
+  signature preserves any complete valid attachment.
 - The Snapshot viewer opens local and hosted `.gj` bundles and automatically
   shows verified originals from a bundle or a sourceful directory. Choose
   **Open snapshot URL** from the command field to open either hosted format.
+
+### Structure reports
+
+- `structure check --format json` moves from structure report schema 0.1
+  (wire 1) to 0.2 (wire 2). Update check readers to accept the new revision
+  and its required snapshot and policy IDs, rule filters, membership and
+  direction counts. Current and previous inputs carry graph IDs. Each
+  rule enumerates declared permissions, observed directions and violations.
+  Archived wire-1 checks still validate. Both explain forms and the
+  timing stream retain wire 1, and command exit codes are unchanged.
 
 ### Snapshot viewer
 

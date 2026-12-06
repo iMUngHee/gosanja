@@ -241,3 +241,6 @@ fn round_trip_preserves_crc_and_sha_checks_separately() {
     assert!(String::from_utf8_lossy(&unpack.stderr).contains("SHA-256 mismatch"));
     assert!(!unpacked.exists());
 }
+
+#[path = "bundle_cli/structure.rs"]
+mod structure_bundle_tests;

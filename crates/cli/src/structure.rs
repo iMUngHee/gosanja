@@ -4,11 +4,12 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::Instant;
 
-use gosanja_core::graph::is_valid_path;
+use gosanja_core::{bundle, graph::is_valid_path};
 use serde::Serialize;
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
 
+mod attachment;
 mod evaluate;
 mod evidence;
 mod input;
@@ -16,6 +17,7 @@ mod policy;
 mod projection;
 mod report;
 
+pub(super) use attachment::AttachmentPolicy;
 use evaluate::evaluate;
 use input::{Checked, checked};
 use policy::Policy;
@@ -82,9 +84,9 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         .get("--config")
         .unwrap_or_else(|| Path::new("gosanja.toml"));
     let phase = Instant::now();
-    let policy = fs::read_to_string(config)
+    let policy_bytes = fs::read_to_string(config)
         .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", config.display())))?;
-    let policy = Policy::parse(&policy)
+    let policy = Policy::parse(&policy_bytes)
         .map_err(|error| fail(REFUSED, format!("{}: {error}", config.display())))?;
     let policy_us = phase.elapsed().as_micros();
     match request {
@@ -114,23 +116,23 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         }
         Request::Snapshot(path, subject) => {
             let timed = options.has("--timings");
-            let include_identity = subject.is_some() || timed;
-            let current = checked(path, include_identity)?;
-            let previous = options
-                .get("--previous")
-                .map(|path| checked(path, include_identity))
-                .transpose()?;
+            let current = checked(path)?;
+            let previous = options.get("--previous").map(checked).transpose()?;
             let phase = Instant::now();
             let inputs = Inputs {
-                current: current.input(subject.is_some()),
-                previous: previous.as_ref().map(|item| item.input(subject.is_some())),
+                current: current.input(),
+                previous: previous.as_ref().map(Checked::input),
             };
+            let policy_id = subject
+                .is_none()
+                .then(|| bundle::policy_id(policy_bytes.as_bytes()));
             let report = evaluate(
                 &policy,
                 &current.snapshot,
                 previous.as_ref().map(|item| &item.snapshot),
                 subject,
                 inputs,
+                policy_id.as_deref(),
             )?;
             let evaluate_us = phase.elapsed().as_micros();
             let phase = Instant::now();
@@ -208,17 +210,13 @@ impl Checked {
             .expect("checked snapshot has a manifest")
     }
 
-    fn input(&self, identified: bool) -> Input<'_> {
-        let mut input = Input::from(self.manifest());
-        if identified {
-            input.snapshot_id = self.snapshot_id.as_deref();
-        }
-        input
+    fn input(&self) -> Input<'_> {
+        Input::identified(self.manifest(), &self.snapshot_id)
     }
 
     fn timing(&self) -> SnapshotTiming<'_> {
         SnapshotTiming {
-            input: self.input(true),
+            input: self.input(),
             read_us: self.read_us,
             validate_us: self.validate_us,
             hash_us: self.hash_us,

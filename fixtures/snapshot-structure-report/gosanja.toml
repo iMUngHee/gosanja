@@ -1,0 +1,22 @@
+# Policy for the sources and SCIP input from ../snapshot-bundle.
+format-version = 1
+
+[scope]
+include = ["src/"]
+
+[[module]]
+name = "entry"
+paths = ["src/lib.rs"]
+description = "Calls the renderer."
+
+[[module]]
+name = "views"
+paths = ["src/views.rs"]
+
+[[rule]]
+name = "rendering"
+kind = "allowed-dependencies"
+group-by = "module"
+reference-site = "all"
+test-site-pattern = '(^|/)tests/'
+allowed = [{ from = "entry", to = "views" }, { from = "views", to = "entry", scope = "test" }]

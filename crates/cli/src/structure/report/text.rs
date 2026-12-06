@@ -2,8 +2,10 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
+use super::check::RuleCheck;
 use super::{Comparison, ConfigReport, Evidence, Held, Input, Report, SiteEvidence, Status};
 use crate::structure::evidence::{Direction, Notice};
+use crate::structure::policy::Kind;
 
 impl Status {
     fn label(self) -> &'static str {
@@ -43,7 +45,7 @@ impl ConfigReport<'_> {
                     )?;
                 }
             }
-            write_allowed(&mut out, &rule.allowed)?;
+            write_allowed(&mut out, &rule.allowed, None)?;
         }
         Ok(())
     }
@@ -84,7 +86,10 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
             .iter()
             .map(|previous| ("previous", previous)),
     ) {
-        input.write_text(label, &mut out)?;
+        input.write_text(label, report.module.is_some(), &mut out)?;
+    }
+    if let Some(check) = &report.check {
+        writeln!(out, "  policy {}", check.policy_id)?;
     }
     for rule in &report.rules {
         let c = &rule.coverage;
@@ -111,7 +116,7 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
             c.held.count,
             c.gap_rows.values().sum::<usize>()
         )?;
-        write_allowed(&mut out, &rule.allowed)?;
+        write_allowed(&mut out, &rule.allowed, rule.check.as_ref())?;
         if let Some(guidance) = &rule.guidance {
             writeln!(
                 out,
@@ -162,15 +167,13 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
 }
 
 impl Input<'_> {
-    fn write_text(&self, label: &str, out: &mut impl Write) -> io::Result<()> {
+    fn write_text(&self, label: &str, detailed: bool, out: &mut impl Write) -> io::Result<()> {
         writeln!(
             out,
             "{label}: snapshot {} · {} {}",
             self.schema, self.tool.name, self.tool.version
         )?;
-        if let Some(snapshot_id) = self.snapshot_id {
-            writeln!(out, "  snapshot id: {snapshot_id}")?;
-        }
+        writeln!(out, "  snapshot id: {}", self.snapshot_id)?;
         for scope in self.scopes {
             writeln!(
                 out,
@@ -179,7 +182,7 @@ impl Input<'_> {
                 enum_name(scope.layers.base),
                 enum_name(scope.layers.syntax)
             )?;
-            if self.snapshot_id.is_some() {
+            if detailed {
                 if let Some(adapter) = &scope.adapter {
                     writeln!(out, "    adapter: {} {}", adapter.name, adapter.version)?;
                 }
@@ -197,7 +200,50 @@ impl Input<'_> {
     }
 }
 
-fn write_allowed(out: &mut impl Write, directions: &[Direction<'_>]) -> io::Result<()> {
+fn write_allowed(
+    out: &mut impl Write,
+    directions: &[Direction<'_>],
+    check: Option<&RuleCheck<'_>>,
+) -> io::Result<()> {
+    if let Some(check) = check {
+        for row in &check.directions.declared {
+            let direction = row.direction;
+            let hold = if row.evidence_held {
+                " · evidence held"
+            } else {
+                ""
+            };
+            writeln!(
+                out,
+                "  allowed {} -> {} ({}) · {} references, {} unresolved{}",
+                direction.from,
+                direction.to,
+                direction.scope,
+                row.count,
+                row.unresolved_count,
+                hold
+            )?;
+        }
+        for row in check.directions.observed.iter().filter(|row| !row.declared) {
+            let direction = row.direction;
+            let hold = if row.evidence_held {
+                " · evidence held"
+            } else {
+                ""
+            };
+            let label = if check.kind == Kind::NoCycleRegression {
+                "observed"
+            } else {
+                "uncovered"
+            };
+            writeln!(
+                out,
+                "  {label} {} -> {} ({} {}) · {} references{}",
+                direction.from, direction.to, direction.scope, row.kind, row.count, hold
+            )?;
+        }
+        return Ok(());
+    }
     for direction in directions {
         writeln!(
             out,

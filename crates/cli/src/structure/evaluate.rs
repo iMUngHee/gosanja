@@ -7,7 +7,7 @@ use crate::command::{Failure, INPUT_FAILED, fail};
 use super::evidence::Notice;
 use super::policy::{self, GroupBy, Kind, Policy};
 use super::projection;
-use super::report::{self, Coverage, Inputs, ModuleView, Report, RuleReport};
+use super::report::{self, Check, Coverage, Inputs, ModuleView, Report, RuleReport};
 
 pub(super) fn evaluate<'a>(
     policy: &'a Policy,
@@ -15,20 +15,21 @@ pub(super) fn evaluate<'a>(
     previous: Option<&'a ReadSnapshot>,
     subject: Option<&'a str>,
     inputs: Inputs<'a>,
+    policy_id: Option<&'a str>,
 ) -> Result<Report<'a>, Failure> {
-    let manifest = current
-        .manifest
-        .as_ref()
-        .expect("checked snapshot has a manifest");
-    let previous_manifest = previous.and_then(|item| item.manifest.as_ref());
-    let tool_matches = previous_manifest.is_some_and(|previous| {
-        previous.tool == manifest.tool && previous.schema == manifest.schema
+    let tool_matches = inputs.previous.as_ref().is_some_and(|previous| {
+        previous.tool == inputs.current.tool && previous.schema == inputs.current.schema
     });
+    let snapshot_paths: BTreeSet<_> = current
+        .files
+        .iter()
+        .map(|(_, file)| file.path.as_str())
+        .collect();
     let named_module =
         subject.is_some_and(|subject| policy.modules.iter().any(|module| module.name == subject));
     if let Some(subject) = subject
         && !named_module
-        && !current.files.iter().any(|(_, file)| file.path == subject)
+        && !snapshot_paths.contains(subject)
         && !current
             .gaps
             .iter()
@@ -42,21 +43,17 @@ pub(super) fn evaluate<'a>(
     let mut modules: Vec<_> = policy
         .modules
         .iter()
-        .filter(|module| {
-            subject.is_some_and(|subject| {
-                if named_module {
-                    module.name == subject
-                } else {
-                    module.contains(subject)
-                }
-            })
+        .filter(|module| match subject {
+            Some(subject) if named_module => module.name == subject,
+            Some(subject) => module.contains(subject),
+            None => true,
         })
         .collect();
     modules.sort_unstable_by_key(|module| module.name.as_str());
     let mut rules = Vec::new();
     let mut status = report::Status::default();
     for rule in &policy.rules {
-        let graph = projection::build(current, policy, rule, true);
+        let graph = projection::build(current, policy, rule, true, policy_id.is_some());
         let chosen: Option<BTreeSet<_>> = subject.map(|subject| {
             if rule.group_by == GroupBy::File {
                 graph
@@ -75,7 +72,15 @@ pub(super) fn evaluate<'a>(
         if chosen.as_ref().is_some_and(BTreeSet::is_empty) {
             continue;
         }
-        let result = evaluate_rule(policy, rule, graph, previous, tool_matches, chosen.as_ref());
+        let result = evaluate_rule(
+            policy,
+            rule,
+            graph,
+            previous,
+            tool_matches,
+            chosen.as_ref(),
+            policy_id.map(|_| &snapshot_paths),
+        );
         status = status.max(result.status);
         rules.push(result);
     }
@@ -86,8 +91,12 @@ pub(super) fn evaluate<'a>(
         ));
     }
     rules.sort_unstable_by_key(|rule| rule.name);
+    let check = policy_id.map(|policy_id| Check {
+        policy_id,
+        modules: std::mem::take(&mut modules),
+    });
     Ok(Report {
-        format_version: 1,
+        format_version: if check.is_some() { 2 } else { 1 },
         status,
         inputs,
         module: subject,
@@ -97,14 +106,14 @@ pub(super) fn evaluate<'a>(
                 name: &module.name,
                 paths: &module.paths,
                 description: module.description.as_deref(),
-                files: current
-                    .files
+                files: snapshot_paths
                     .iter()
-                    .map(|(_, file)| file.path.as_str())
+                    .copied()
                     .filter(|file| policy.scope.contains(file) && module.contains(file))
                     .collect(),
             })
             .collect(),
+        check,
         rules,
     })
 }
@@ -116,9 +125,10 @@ fn evaluate_rule<'a>(
     previous: Option<&'a ReadSnapshot>,
     tool_matches: bool,
     chosen: Option<&BTreeSet<&str>>,
+    snapshot_paths: Option<&BTreeSet<&'a str>>,
 ) -> RuleReport<'a> {
     let previous_graph = if rule.kind == Kind::NoCycleRegression {
-        previous.map(|snapshot| projection::build(snapshot, policy, rule, false))
+        previous.map(|snapshot| projection::build(snapshot, policy, rule, false, false))
     } else {
         None
     };
@@ -165,6 +175,8 @@ fn evaluate_rule<'a>(
         .count();
     let gap_rows = graph.gap_counts(chosen.zip(files.as_ref()), policy, rule.group_by);
     let guidance = chosen.map(|names| report::directions::incoming(&graph, rule, names));
+    let check = snapshot_paths
+        .map(|paths| report::check::RuleCheck::new(rule, &mut graph, &allowed, paths));
     let workspace = graph.workspace.take().map(|workspace| {
         workspace.report(
             &graph,
@@ -207,5 +219,6 @@ fn evaluate_rule<'a>(
         comparison,
         workspace,
         guidance,
+        check,
     }
 }

@@ -9,6 +9,7 @@ use gosanja_schema::contract::LayerRequest;
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
 use crate::discover;
 use crate::discover::command::{automatic, named};
+use crate::structure::AttachmentPolicy;
 
 /// The root of an adapter run must be a directory whose entries can be looked up.
 fn check_root(root: &Path) -> Result<(), Failure> {
@@ -39,6 +40,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         destination: out,
         bundle: options.has("--bundle"),
         include_sources: !options.has("--without-sources"),
+        omit_structure: options.has("--without-structure-report"),
     };
     let adapter_argument = options.get("--adapter");
     let layers = options.get("--layers");
@@ -78,6 +80,8 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         if let Some(chosen) = named_cache {
             outside(chosen, root, out).map_err(&mut decide)?;
         }
+        let policy =
+            AttachmentPolicy::from_root(root, output.omit_structure).map_err(&mut decide)?;
         let described = match adapter_argument {
             Some(which) => named(which.as_os_str()),
             None => automatic(root),
@@ -108,7 +112,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             .map_err(io::Error::other)?;
         let snapshot = sidecar::build(adapter_output, &sources, &project_name(root))
             .map_err(io::Error::other)?;
-        output.save(stage, &snapshot, &sources)
+        output.save(stage, &snapshot, &sources, policy)
     });
     published.map_err(|e| {
         if let Some(failure) = decided {
@@ -133,12 +137,13 @@ fn index_scip(scip: &Path, output: &Output<'_>) -> Result<(), Failure> {
             format!("cannot read the root {}: {e}", root.display()),
         )
     })?;
+    let policy = AttachmentPolicy::from_root(root, output.omit_structure)?;
     let mut file = File::open(scip)
         .map_err(|e| fail(INPUT_FAILED, format!("cannot open {}: {e}", scip.display())))?;
     let snapshot = graph::build(&mut file, &sources, &project_name(root))
         .map_err(|e| fail(INPUT_FAILED, format!("{}: {e}", scip.display())))?;
     output
-        .publish(|dir| output.save(dir, &snapshot, &sources))
+        .publish(|dir| output.save(dir, &snapshot, &sources, policy))
         .map_err(|e| fail(e.exit_code(), e.to_string()))
 }
 
@@ -147,6 +152,7 @@ struct Output<'a> {
     destination: &'a Path,
     bundle: bool,
     include_sources: bool,
+    omit_structure: bool,
 }
 
 impl Output<'_> {
@@ -164,10 +170,19 @@ impl Output<'_> {
         }
     }
 
-    fn save(&self, stage: &Path, snapshot: &graph::Snapshot, sources: &FsSource) -> io::Result<()> {
+    fn save(
+        &self,
+        stage: &Path,
+        snapshot: &graph::Snapshot,
+        sources: &FsSource,
+        policy: Option<AttachmentPolicy>,
+    ) -> io::Result<()> {
         write::write_snapshot(stage, snapshot)?;
         if self.include_sources {
             bundle::capture_sources(stage, sources, &snapshot.files)?;
+        }
+        if let Some(policy) = policy {
+            policy.capture(stage)?;
         }
         Ok(())
     }

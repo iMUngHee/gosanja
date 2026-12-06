@@ -16,12 +16,33 @@ pub const GRAPH_NAMES: [&str; 8] = [
     "targets.jsonl",
     "gaps.jsonl",
 ];
+/// Feeds one member of the graph identity into a digest. Call in [`GRAPH_NAMES`] order.
+/// An absent member and an empty member have distinct framing.
+pub fn feed_graph_member(name: &str, bytes: Option<&[u8]>, mut feed: impl FnMut(&[u8])) {
+    feed(name.as_bytes());
+    feed(&[0, u8::from(bytes.is_some())]);
+    if let Some(bytes) = bytes {
+        feed(&(bytes.len() as u64).to_be_bytes());
+        feed(bytes);
+    }
+}
+
 pub const BUNDLE_NAME: &str = "bundle.json";
 pub const SOURCES_NAME: &str = "sources.json";
+pub const STRUCTURE_NAME: &str = "structure.json";
+pub const STRUCTURE_REPORT_NAME: &str = "structure-report.json";
+pub const STRUCTURE_POLICY_NAME: &str = "gosanja.toml";
+pub const STRUCTURE_NAMES: [&str; 3] =
+    [STRUCTURE_NAME, STRUCTURE_REPORT_NAME, STRUCTURE_POLICY_NAME];
 pub const BUNDLE_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-bundle\",\"schema\":\"1.0\"}\n";
 pub const SOURCES_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-sources\",\"schema\":\"1.0\"}\n";
+
+pub const STRUCTURE_DESCRIPTOR: &[u8] =
+    b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":2}\n";
+pub const MAX_STRUCTURE_POLICY: u32 = 1024 * 1024;
+pub const MAX_STRUCTURE_REPORT: u32 = 32 * 1024 * 1024;
 
 pub const MAX_BUNDLE: u32 = 1024 * 1024 * 1024;
 pub const MAX_DIRECTORY: u32 = 8 * 1024 * 1024;
@@ -137,6 +158,18 @@ pub fn check_sources_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
     Ok(())
 }
 
+/// Checks the exact descriptor bytes before consuming a structure report.
+///
+/// # Errors
+///
+/// Rejects unsupported revisions or noncanonical descriptor bytes.
+pub fn check_structure_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
+    if bytes != STRUCTURE_DESCRIPTOR {
+        return Err(Invalid::new("unsupported or noncanonical structure.json"));
+    }
+    Ok(())
+}
+
 /// The verified location of a canonical ZIP central directory.
 #[derive(Debug, Clone, Copy)]
 pub struct Directory {
@@ -244,8 +277,12 @@ impl Entry {
     pub fn new(name: &str, offset: u32, size: u32, crc: u32) -> Result<Self, Invalid> {
         let limit = if GRAPH_NAMES.contains(&name) {
             MAX_TABLE
-        } else if matches!(name, BUNDLE_NAME | SOURCES_NAME) {
+        } else if matches!(name, BUNDLE_NAME | SOURCES_NAME | STRUCTURE_NAME) {
             MAX_DESCRIPTOR
+        } else if name == STRUCTURE_POLICY_NAME {
+            MAX_STRUCTURE_POLICY
+        } else if name == STRUCTURE_REPORT_NAME {
+            MAX_STRUCTURE_REPORT
         } else if is_source_name(name) {
             MAX_SOURCE
         } else {
@@ -354,6 +391,9 @@ impl Entry {
         if self.name == BUNDLE_NAME && bytes != BUNDLE_DESCRIPTOR {
             return Err(Invalid::new("unsupported or noncanonical bundle.json"));
         }
+        if self.name == STRUCTURE_NAME {
+            check_structure_descriptor(bytes)?;
+        }
         Ok(())
     }
 }
@@ -405,6 +445,15 @@ impl Archive {
             && archive.0.iter().any(|entry| is_source_name(entry.name()))
         {
             return Err(Invalid::new("ZIP source members require sources.json"));
+        }
+        let structure_members = STRUCTURE_NAMES
+            .iter()
+            .filter(|name| archive.get(name).is_some())
+            .count();
+        if structure_members != 0 && structure_members != STRUCTURE_NAMES.len() {
+            return Err(Invalid::new(
+                "ZIP structure attachment requires structure.json, structure-report.json and gosanja.toml",
+            ));
         }
         let directory = archive.directory();
         if directory.size > MAX_DIRECTORY

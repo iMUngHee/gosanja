@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "structure-attachment.schema.json",
+  "title": "Gosanja snapshot structure attachment declaration",
+  "type": "object",
+  "properties": {
+    "format": {"const": "gosanja-snapshot-structure"},
+    "report-version": {"type": "integer", "const": 2}
+  },
+  "required": ["format", "report-version"],
+  "additionalProperties": false
+}

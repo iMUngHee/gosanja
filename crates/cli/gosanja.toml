@@ -27,6 +27,7 @@ paths = ["crates/cli/src/snapshot.rs"]
 name = "structure"
 paths = [
   "crates/cli/src/structure.rs",
+  "crates/cli/src/structure/attachment.rs",
   "crates/cli/src/structure/input.rs",
   "crates/cli/src/structure/evaluate.rs",
 ]
@@ -43,6 +44,7 @@ paths = ["crates/cli/src/structure/projection.rs", "crates/cli/src/structure/pro
 name = "report"
 paths = [
   "crates/cli/src/structure/report.rs",
+  "crates/cli/src/structure/report/check.rs",
   "crates/cli/src/structure/report/directions.rs",
   "crates/cli/src/structure/report/comparison.rs",
 ]
@@ -76,7 +78,9 @@ allowed = [
   { from = "discovery", to = "command" },
   { from = "index", to = "command" },
   { from = "index", to = "discovery" },
+  { from = "index", to = "structure" },
   { from = "snapshot-commands", to = "command" },
+  { from = "snapshot-commands", to = "structure" },
   { from = "structure", to = "command" },
   { from = "structure", to = "policy" },
   { from = "structure", to = "projection" },

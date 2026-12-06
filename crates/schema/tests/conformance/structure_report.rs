@@ -33,6 +33,38 @@ fn structure_report_goldens_pass_their_schema() {
 }
 
 #[test]
+fn current_check_reports_and_attachment_descriptor_conform() {
+    let schemas = Schemas::load();
+    let fixture = repository().join("fixtures/snapshot-structure-report/expected");
+    for entry in fs::read_dir(fixture).unwrap() {
+        let path = entry.unwrap().path();
+        let schema = if path.file_name().unwrap() == "structure.json" {
+            "structure-attachment"
+        } else {
+            "structure-report"
+        };
+        schemas.assert_valid(schema, &read_structure_golden(&path));
+    }
+    let example =
+        repository().join("fixtures/snapshot-structure-report/expected/example-report.json");
+    let mut report = read_structure_golden(&example);
+    report["rules"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("test-file-paths");
+    schemas.assert_invalid("structure-report", &report);
+    let mut report = read_structure_golden(&example);
+    report["rules"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("test-site-pattern");
+    schemas.assert_invalid("structure-report", &report);
+    let mut report = read_structure_golden(&example);
+    report["rules"][0]["directions"]["observed"][0]["count"] = json!(0);
+    schemas.assert_invalid("structure-report", &report);
+}
+
+#[test]
 fn structure_reports_allow_extensions_and_optional_evidence() {
     let schemas = Schemas::load();
     let mut explanation = structure_golden("explain-snapshot.json");

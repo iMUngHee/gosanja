@@ -209,8 +209,15 @@ pub(super) fn report_json(output: &Output, status: i32, golden: Option<&str>) ->
                 .write_all(&output.stdout)
                 .expect("capture report stdout");
         } else {
+            let fixture = if golden.starts_with("check-") {
+                "snapshot-structure-report"
+            } else {
+                "structure-report"
+            };
             let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/structure-report/expected")
+                .join("../../fixtures")
+                .join(fixture)
+                .join("expected")
                 .join(golden);
             let expected = fs::read_to_string(fixture).expect("read report golden");
             assert_eq!(

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use gosanja_schema::bundle::{
     self, Archive, BUNDLE_DESCRIPTOR, BUNDLE_NAME, END_LEN, Entry, GRAPH_NAMES, MAX_BUNDLE,
-    MAX_DESCRIPTOR, MAX_GRAPH, MAX_TABLE, SOURCES_DESCRIPTOR, SOURCES_NAME,
+    MAX_DESCRIPTOR, MAX_GRAPH, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, MAX_TABLE,
+    SOURCES_DESCRIPTOR, SOURCES_NAME, STRUCTURE_NAME, STRUCTURE_NAMES, STRUCTURE_POLICY_NAME,
+    STRUCTURE_REPORT_NAME,
 };
 use gosanja_schema::snapshot::{FORMAT, FileRow};
 use sha2::{Digest, Sha256};
@@ -15,6 +17,10 @@ use crate::graph::{hex, is_valid_path};
 use crate::publish::{self, PublishError};
 use crate::validate::{self, ReadSnapshot};
 use crate::write::{FsSource, SnapshotFiles};
+
+mod structure;
+
+pub use structure::{StructureAttachment, StructureLayout, policy_id};
 
 /// A snapshot directory or an open bundle. Graph readers do not load original source.
 #[derive(Debug)]
@@ -97,7 +103,10 @@ impl Input {
                     let entry = entry?;
                     let name = entry.file_name().to_string_lossy().into_owned();
                     let is_graph = GRAPH_NAMES.contains(&name.as_str());
-                    let known = is_graph || name == SOURCES_NAME || bundle::is_source_name(&name);
+                    let known = is_graph
+                        || name == SOURCES_NAME
+                        || STRUCTURE_NAMES.contains(&name.as_str())
+                        || bundle::is_source_name(&name);
                     if strict && (!known || !entry.file_type()?.is_file()) {
                         return Err(invalid(format!(
                             "{}: unexpected nonmember or nonregular file",
@@ -118,6 +127,60 @@ impl Input {
                 Ok(names)
             }
         }
+    }
+
+    /// Whether any of the three names reserved for the structure attachment are present.
+    ///
+    /// # Errors
+    ///
+    /// Reports failures to read directory entries.
+    pub fn has_structure_members(&self) -> io::Result<bool> {
+        let names = self.names(false)?;
+        Ok(STRUCTURE_NAMES.iter().any(|name| names.contains(*name)))
+    }
+
+    /// Reports which reserved structure members are present.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a partial attachment other than a bare policy in a directory.
+    pub fn structure_layout(&self) -> io::Result<StructureLayout> {
+        StructureLayout::from_names(&self.names(false)?)
+    }
+
+    fn read_structure(&mut self, files: &SnapshotFiles) -> io::Result<StructureAttachment> {
+        let descriptor = self.read_member(STRUCTURE_NAME, u64::from(MAX_DESCRIPTOR))?;
+        bundle::check_structure_descriptor(&descriptor).map_err(invalid)?;
+        let policy = self.read_structure_payload(STRUCTURE_POLICY_NAME, MAX_STRUCTURE_POLICY)?;
+        let report = self.read_structure_payload(STRUCTURE_REPORT_NAME, MAX_STRUCTURE_REPORT)?;
+        StructureAttachment::new(files, policy, report)
+    }
+
+    fn read_structure_payload(&mut self, name: &str, limit: u32) -> io::Result<Vec<u8>> {
+        self.read_member(name, u64::from(limit)).map_err(|error| {
+            invalid(format!("{name}: {error}; use --without-structure-report to omit structure members when exporting"))
+        })
+    }
+
+    /// Checks the attachment, if present, against the supplied graph bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for incomplete or invalid attachments and unreadable members.
+    pub fn verify_structure(&mut self, files: &SnapshotFiles) -> io::Result<()> {
+        if self.structure_layout()? == StructureLayout::Attached {
+            self.read_structure(files)?;
+        }
+        Ok(())
+    }
+
+    /// Loads and validates a graph within the archive writer's byte limits.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unsupported graphs and returns malformed input and I/O errors.
+    pub fn read_export_graph(&mut self) -> Result<(SnapshotFiles, ReadSnapshot), PublishError> {
+        checked(self, true)
     }
 
     fn sources(
@@ -285,8 +348,32 @@ fn checked(
     Ok((files, snapshot))
 }
 
-/// Validates and writes a canonical archive from a complete directory.
-/// The caller owns the private destination file and its publication.
+/// How a canonical archive obtains its optional structure attachment.
+#[derive(Debug)]
+pub enum StructureExport<'a> {
+    /// Use the existing attachment if the input carries one.
+    Preserve,
+    /// Skip all reserved structure members.
+    Omit,
+    /// Use an attachment evaluated by the caller from the given layout.
+    Attach {
+        /// The report and policy to carry.
+        attachment: &'a StructureAttachment,
+        /// The original layout, absent or a bare policy.
+        expected: StructureLayout,
+    },
+}
+
+/// Selects the optional members of a canonical archive.
+#[derive(Debug)]
+pub struct ArchiveOptions<'a> {
+    /// Omit the source set independently of the report.
+    pub without_sources: bool,
+    /// Preserve, generate or omit the structure attachment.
+    pub structure: StructureExport<'a>,
+}
+
+/// Validates and writes a canonical archive, preserving any complete attachment.
 ///
 /// # Errors
 ///
@@ -296,13 +383,69 @@ pub fn write_archive(
     output: &mut File,
     without_sources: bool,
 ) -> Result<(), PublishError> {
+    write_archive_with_options(
+        dir,
+        output,
+        &ArchiveOptions {
+            without_sources,
+            structure: StructureExport::Preserve,
+        },
+    )
+}
+
+/// Validates and writes a canonical archive using a private destination file.
+///
+/// # Errors
+///
+/// Refuses unsupported graphs and returns malformed input and I/O errors.
+pub fn write_archive_with_options(
+    dir: &Path,
+    output: &mut File,
+    options: &ArchiveOptions<'_>,
+) -> Result<(), PublishError> {
     let mut input = Input(Storage::Directory(dir.to_owned()));
     let names = input.names(true)?;
-    let (files, snapshot) = checked(&mut input, true)?;
+    let (files, snapshot) = input.read_export_graph()?;
     let sources = input.sources(&names, &snapshot.files)?;
+    let stored;
+    let attachment = match options.structure {
+        StructureExport::Omit => None,
+        StructureExport::Preserve => match StructureLayout::from_names(&names)? {
+            StructureLayout::Absent => None,
+            StructureLayout::BarePolicy => {
+                return Err(
+                    invalid("bare gosanja.toml requires an evaluated report when packing").into(),
+                );
+            }
+            StructureLayout::Attached => {
+                stored = input.read_structure(&files)?;
+                Some(&stored)
+            }
+        },
+        StructureExport::Attach {
+            attachment,
+            expected,
+        } => {
+            let actual = StructureLayout::from_names(&names)?;
+            if actual != expected || actual == StructureLayout::Attached {
+                return Err(
+                    invalid("structure attachment input members changed before export").into(),
+                );
+            }
+            attachment.check_graph(&files)?;
+            Some(attachment)
+        }
+    };
     let mut entries = Vec::new();
     let graph: BTreeMap<_, _> = files.named().into_iter().collect();
     let mut names = names;
+    for name in STRUCTURE_NAMES {
+        if attachment.is_some() {
+            names.insert(name.to_owned());
+        } else {
+            names.remove(name);
+        }
+    }
     names.insert(BUNDLE_NAME.to_owned());
     for name in names {
         let owned;
@@ -310,7 +453,9 @@ pub fn write_archive(
             BUNDLE_DESCRIPTOR
         } else if let Some(bytes) = graph.get(name.as_str()) {
             bytes.ok_or_else(|| invalid(format!("{name}: missing graph member")))?
-        } else if without_sources {
+        } else if let Some(bytes) = attachment.and_then(|attachment| attachment.member(&name)) {
+            bytes
+        } else if options.without_sources {
             continue;
         } else {
             let sources = sources
@@ -341,7 +486,7 @@ pub fn write_archive(
     Ok(())
 }
 
-/// Restores every snapshot graph and source file byte for byte.
+/// Restores each snapshot graph, source and structure member byte for byte.
 ///
 /// # Errors
 ///
@@ -354,12 +499,18 @@ pub fn unpack(source: &Path, out: &Path) -> Result<(), PublishError> {
     let (files, snapshot) = checked(&mut input, false)?;
     let names = input.names(false)?;
     let sources = input.sources(&names, &snapshot.files)?;
+    let attachment = (StructureLayout::from_names(&names)? == StructureLayout::Attached)
+        .then(|| input.read_structure(&files))
+        .transpose()?;
     publish::publish_guarded(&[source], FORMAT, out, |stage| {
         for (name, body) in files.named() {
             fs::write(
                 stage.join(name),
                 body.ok_or_else(|| invalid(format!("{name}: missing graph member")))?,
             )?;
+        }
+        if let Some(attachment) = attachment {
+            attachment.write(stage)?;
         }
         if let Some(sources) = sources {
             for (name, size) in sources.members {
@@ -376,6 +527,46 @@ pub fn unpack(source: &Path, out: &Path) -> Result<(), PublishError> {
 mod tests {
     use super::*;
     use crate::graph::file_row;
+
+    #[test]
+    fn archive_rechecks_the_graph_after_a_report_is_evaluated() {
+        let scratch = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/snapshot-structure-report/example.gj");
+        let dir = scratch.path().join("snapshot");
+        unpack(&fixture, &dir).unwrap();
+        let files = SnapshotFiles::read(&dir);
+        let attachment = StructureAttachment::new(
+            &files,
+            fs::read(dir.join(STRUCTURE_POLICY_NAME)).unwrap(),
+            fs::read(dir.join(STRUCTURE_REPORT_NAME)).unwrap(),
+        )
+        .unwrap();
+        for name in STRUCTURE_NAMES {
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        let mut manifest = files.manifest.unwrap();
+        manifest.push(b' ');
+        fs::write(dir.join("manifest.json"), manifest).unwrap();
+
+        let destination = scratch.path().join("stale.gj");
+        let error = publish::publish_bundle(&[&dir], &destination, |_, output| {
+            write_archive_with_options(
+                &dir,
+                output,
+                &ArchiveOptions {
+                    without_sources: false,
+                    structure: StructureExport::Attach {
+                        attachment: &attachment,
+                        expected: StructureLayout::Absent,
+                    },
+                },
+            )
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("snapshot-id does not match"));
+        assert!(!destination.exists());
+    }
 
     #[test]
     fn a_changed_path_with_identical_size_cannot_hide_behind_a_duplicate_digest() {

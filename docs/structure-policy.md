@@ -22,6 +22,24 @@ Both commands accept `--format text` (default) and `--format json`. The
 reports and exit codes. The policy's TOML `format-version` is independent of
 the report version.
 
+Check reports identify the snapshot and the exact policy, count each
+declared permission, and show observed directions and violation sites.
+Counts follow the rule's filters and carry any evidence holds. See the
+[direction fields](../spec/structure.md#rules-and-directions) for their
+scope and meaning.
+
+`gosanja index` automatically evaluates a `gosanja.toml` in the indexed
+root and includes the report and original policy in the snapshot or
+`.gj`. `pack` preserves a validated attachment or evaluates a bare
+directory policy. Use `pack --config FILE` where there are no reserved
+attachment files. Sharing an attached export shares the policy text,
+including comments. Use `--without-structure-report` on index or pack
+to omit it and its report. Source capture is controlled separately by
+`--without-sources`. A reported violation or indeterminate rule still
+produces an export. An attached cycle check has a single snapshot, so its
+comparison is indeterminate until a separate check supplies a baseline.
+See [snapshot bundles and attachments](../spec/snapshot-bundle.md).
+
 ## Scope and groups
 
 Set `format-version = 1` and `[scope].include`. Use `.` for the whole indexed

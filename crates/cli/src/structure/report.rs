@@ -9,6 +9,7 @@ use super::evidence::{Direction, Location, Notice};
 use super::policy::{GroupBy, Module, PathScope, Policy, Sites};
 use super::projection::{Graph, Pair};
 
+pub(super) mod check;
 pub(super) mod comparison;
 pub(super) mod directions;
 pub(super) mod text;
@@ -34,20 +35,20 @@ impl Status {
 
 #[derive(Debug, Serialize)]
 pub(super) struct Input<'a> {
-    schema: &'a str,
-    tool: &'a Tool,
+    pub schema: &'a str,
+    pub tool: &'a Tool,
     scopes: &'a [Scope],
-    #[serde(rename = "snapshot-id", skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<&'a str>,
+    #[serde(rename = "snapshot-id")]
+    snapshot_id: &'a str,
 }
 
-impl<'a> From<&'a Manifest> for Input<'a> {
-    fn from(manifest: &'a Manifest) -> Self {
+impl<'a> Input<'a> {
+    pub fn identified(manifest: &'a Manifest, snapshot_id: &'a str) -> Self {
         Self {
             schema: &manifest.schema,
             tool: &manifest.tool,
             scopes: &manifest.scopes,
-            snapshot_id: None,
+            snapshot_id,
         }
     }
 }
@@ -69,7 +70,16 @@ pub(super) struct Report<'a> {
     pub module: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<ModuleView<'a>>,
+    #[serde(flatten)]
+    pub check: Option<Check<'a>>,
     pub rules: Vec<RuleReport<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Check<'a> {
+    pub policy_id: &'a str,
+    pub modules: Vec<&'a Module>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +106,8 @@ pub(super) struct RuleReport<'a> {
     pub workspace: Option<super::projection::workspace::Report<'a>>,
     #[serde(flatten)]
     pub guidance: Option<RuleGuidance<'a>>,
+    #[serde(flatten)]
+    pub check: Option<check::RuleCheck<'a>>,
 }
 
 #[derive(Debug, Serialize)]

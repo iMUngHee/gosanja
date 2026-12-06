@@ -38,9 +38,16 @@ fn evidence_and_guidance() {
     let root = tmp.path();
     let snapshot = evidence_fixture(root);
     let report = check_report(root, &snapshot, None, 1, Some("check-violation.json"));
-    assert!(report["inputs"]["current"].get("snapshot-id").is_none());
+    assert_eq!(report["format-version"], 2);
+    assert_eq!(
+        report["inputs"]["current"]["snapshot-id"]
+            .as_str()
+            .unwrap()
+            .len(),
+        "sha256:".len() + 64
+    );
     assert!(report["rules"][0].get("incoming").is_none());
-    assert!(report["rules"][0].get("group-by").is_none());
+    assert_eq!(report["rules"][0]["group-by"], "module");
     let violation = &report["rules"][0]["violations"][0];
     assert_eq!(violation["remaining-sites"], 1);
     assert_eq!(
@@ -183,4 +190,65 @@ fn check_keeps_production_and_test_violation_sites_separate() {
     assert!(text.contains("gamma -> alpha (production)"));
     assert!(text.contains("1 more sites"));
     assert!(!text.contains("0 more sites"));
+}
+
+#[test]
+fn declared_counts_overlap_and_test_paths_cover_the_full_snapshot() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let declaration = DIRECTIONS
+        .replace(
+            r#"include = ["."]"#,
+            r#"include = ["alpha/", "beta/", "gamma/"]"#,
+        )
+        .replace(
+            r#"to = "beta" },"#,
+            r#"to = "beta" }, { from = "alpha", to = "beta", scope = "test" },"#,
+        );
+    let files = [
+        FILES[0],
+        FILES[1],
+        FILES[3],
+        ("alpha_test", "alpha/tests/a.rs"),
+        ("outside_test", "elsewhere/tests/b.rs"),
+    ];
+    let current = snapshot(
+        root,
+        "current",
+        &files,
+        vec![
+            reference("alpha", "beta", "alpha/lib.rs", &[1, 2]),
+            reference("alpha_test", "beta", "alpha/tests/a.rs", &[1, 2]),
+            reference("beta", "alpha", "beta/lib.rs", &[2]),
+        ],
+        &[],
+    );
+    for (sites, expected) in [("all", 2), ("first", 1)] {
+        fs::write(
+            root.join("gosanja.toml"),
+            declaration.replace(
+                r#"reference-site = "all""#,
+                &format!(r#"reference-site = "{sites}""#),
+            ),
+        )
+        .expect("policy");
+        let report = check(root, &current, None, 1);
+        let rule = &report["rules"][0];
+        assert_eq!(
+            rule["test-file-paths"],
+            json!(["alpha/tests/a.rs", "elsewhere/tests/b.rs"])
+        );
+        assert_eq!(
+            rule["directions"]["declared"],
+            json!([
+                {"from":"alpha","to":"beta","scope":"all","count":2 * expected,"unresolved-count":0,"evidence-held":false},
+                {"from":"alpha","to":"beta","scope":"test","count":expected,"unresolved-count":0,"evidence-held":false},
+                {"from":"beta","to":"alpha","scope":"test","count":0,"unresolved-count":0,"evidence-held":false},
+            ])
+        );
+        assert_eq!(
+            rule["directions"]["observed"][2],
+            json!({"from":"beta","to":"alpha","scope":"production","kind":"placed","count":1,"declared":false,"evidence-held":false}),
+        );
+    }
 }

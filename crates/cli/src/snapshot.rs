@@ -1,7 +1,10 @@
+use gosanja_core::bundle::{ArchiveOptions, StructureExport, StructureLayout};
 use gosanja_core::write::{self, FsSource, SourceReader};
 use gosanja_core::{bundle, publish, validate};
+use gosanja_schema::bundle::STRUCTURE_POLICY_NAME;
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, VALIDATION_FAILED, fail, usage};
+use crate::structure::AttachmentPolicy;
 
 pub(super) fn validate(options: &Options) -> Result<(), Failure> {
     let [snapshot] = options.positional.as_slice() else {
@@ -28,12 +31,15 @@ pub(super) fn validate(options: &Options) -> Result<(), Failure> {
         .map_err(|refusal| fail(REFUSED, format!("{}: {refusal}", snapshot.display())))?;
     let diagnostics = checked.diagnostics;
     if diagnostics.is_empty() {
-        return input.verify_sources(&checked.files).map_err(|error| {
-            fail(
-                VALIDATION_FAILED,
-                format!("{}: {error}", snapshot.display()),
-            )
-        });
+        return input
+            .verify_sources(&checked.files)
+            .and_then(|()| input.verify_structure(&files))
+            .map_err(|error| {
+                fail(
+                    VALIDATION_FAILED,
+                    format!("{}: {error}", snapshot.display()),
+                )
+            });
     }
     for diagnostic in &diagnostics {
         eprintln!("{}: {diagnostic}", snapshot.display());
@@ -49,10 +55,49 @@ pub(super) fn pack(options: &Options) -> Result<(), Failure> {
         return Err(usage("pack takes one snapshot directory"));
     };
     let out = options.require("--out")?;
+    let config = options.get("--config");
+    let omit = options.has("--without-structure-report");
+    if omit && config.is_some() {
+        return Err(usage(
+            "--config and --without-structure-report cannot be combined",
+        ));
+    }
+    let mut decided = None;
     publish::publish_bundle(&[directory], out, |_, file| {
-        bundle::write_archive(directory, file, options.has("--without-sources"))
+        let mut export = ArchiveOptions {
+            without_sources: options.has("--without-sources"),
+            structure: StructureExport::Preserve,
+        };
+        let attachment;
+        if omit {
+            export.structure = StructureExport::Omit;
+        } else {
+            let mut input = bundle::Input::open(directory)?;
+            if config.is_some() && input.has_structure_members()? {
+                return Err(publish::PublishError::Refused(
+                    "--config requires a directory without reserved structure members".into(),
+                ));
+            }
+            let layout = input.structure_layout()?;
+            let bare = directory.join(STRUCTURE_POLICY_NAME);
+            let config = config
+                .or_else(|| (layout == StructureLayout::BarePolicy).then_some(bare.as_path()));
+            if let Some(config) = config {
+                let policy = AttachmentPolicy::required(config).map_err(|failure| {
+                    decided = Some(failure);
+                    std::io::Error::other("policy selection failed")
+                })?;
+                let (graph, snapshot) = input.read_export_graph()?;
+                attachment = policy.evaluate(&graph, &snapshot)?;
+                export.structure = StructureExport::Attach {
+                    attachment: &attachment,
+                    expected: layout,
+                };
+            }
+        }
+        bundle::write_archive_with_options(directory, file, &export)
     })
-    .map_err(|error| fail(error.exit_code(), error.to_string()))
+    .map_err(|error| decided.unwrap_or_else(|| fail(error.exit_code(), error.to_string())))
 }
 
 pub(super) fn unpack(options: &Options) -> Result<(), Failure> {

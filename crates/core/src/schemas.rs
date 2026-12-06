@@ -21,6 +21,8 @@ pub enum Schema {
     CallEvidence,
     /// `snapshot-manifest.schema.json`
     SnapshotManifest,
+    /// `structure-report.schema.json`
+    StructureReport,
     /// `diff-manifest.schema.json`
     DiffManifest,
     /// `diff-entity.schema.json`
@@ -67,6 +69,7 @@ bundled! {
     SyntaxFact => "syntax-fact",
     CallEvidence => "call-evidence",
     SnapshotManifest => "snapshot-manifest",
+    StructureReport => "structure-report",
     DiffManifest => "diff-manifest",
     DiffEntity => "diff-entity",
     DiffExternal => "diff-external",

@@ -67,7 +67,7 @@ and record the diff's `not_compared` layers.
 
 ```sh
 measure() {
-    "$gosanja" index --without-sources --adapter "$1" --root "$2" --out "$3" \
+    "$gosanja" index --without-sources --without-structure-report --adapter "$1" --root "$2" --out "$3" \
         --cache "$scratch/cache" --layers base,syntax &&
         "$gosanja" validate "$3" --root "$2" &&
         jq -e '.scopes | length > 0 and all(.[];

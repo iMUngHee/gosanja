@@ -1,14 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "structure-report.schema.json",
-  "title": "Gosanja structure report schema 0.1",
+  "title": "Gosanja structure report schemas 0.1 and 0.2",
   "type": "object",
   "properties": {
-    "format-version": {"type": "integer", "const": 1}
+    "format-version": {"type": "integer"}
   },
   "required": ["format-version"],
   "oneOf": [
     {"$ref": "#/$defs/check"},
+    {"$ref": "#/$defs/identifiedCheck"},
     {"$ref": "#/$defs/explain"},
     {"$ref": "#/$defs/configOnly"}
   ],
@@ -16,6 +17,7 @@
     "check": {
       "allOf": [{"$ref": "#/$defs/snapshotReport"}],
       "properties": {
+        "format-version": {"const": 1},
         "module": false,
         "modules": false,
         "inputs": {"$ref": "#/$defs/checkInputs"},
@@ -26,16 +28,33 @@
         }
       }
     },
+    "identifiedCheck": {
+      "allOf": [{"$ref": "#/$defs/snapshotReport"}],
+      "properties": {
+        "format-version": {"const": 2},
+        "module": false,
+        "modules": {"type": "array", "items": {"$ref": "#/$defs/declaredModule"}},
+        "policy-id": {"$ref": "#/$defs/sha256"},
+        "inputs": {"$ref": "#/$defs/identifiedInputs"},
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/identifiedCheckRule"}
+        }
+      },
+      "required": ["modules", "policy-id"]
+    },
     "explain": {
       "allOf": [{"$ref": "#/$defs/snapshotReport"}],
       "properties": {
+        "format-version": {"const": 1},
         "module": {"$ref": "#/$defs/name"},
         "modules": {
           "type": "array",
           "minItems": 1,
           "items": {"$ref": "#/$defs/resolvedModule"}
         },
-        "inputs": {"$ref": "#/$defs/explainInputs"},
+        "inputs": {"$ref": "#/$defs/identifiedInputs"},
         "rules": {
           "type": "array",
           "minItems": 1,
@@ -46,6 +65,7 @@
     },
     "configOnly": {
       "properties": {
+        "format-version": {"const": 1},
         "mode": {"const": "config-only"},
         "subject": {"$ref": "#/$defs/filePath"},
         "policy-scope": {"enum": ["included", "excluded", "not-included"]},
@@ -74,7 +94,7 @@
       },
       "required": ["current"]
     },
-    "explainInputs": {
+    "identifiedInputs": {
       "type": "object",
       "properties": {
         "current": {"$ref": "#/$defs/identifiedInput"},
@@ -82,6 +102,7 @@
       },
       "required": ["current"]
     },
+    "sha256": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
     "input": {
       "type": "object",
       "properties": {
@@ -97,7 +118,7 @@
     },
     "identifiedInput": {
       "allOf": [{"$ref": "#/$defs/input"}],
-      "properties": {"snapshot-id": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}},
+      "properties": {"snapshot-id": {"$ref": "#/$defs/sha256"}},
       "required": ["snapshot-id"]
     },
     "tool": {
@@ -169,6 +190,7 @@
     "checkRule": {
       "allOf": [{"$ref": "#/$defs/rule"}],
       "properties": {
+        "membership": false,
         "coverage": {"required": ["excluded-files"]},
         "group-by": false,
         "reference-site": false,
@@ -176,9 +198,96 @@
         "remaining-incoming": false
       }
     },
+    "identifiedCheckRule": {
+      "allOf": [{"$ref": "#/$defs/rule"}],
+      "properties": {
+        "coverage": {"required": ["excluded-files"]},
+        "incoming": false,
+        "remaining-incoming": false,
+        "kind": {"enum": ["allowed-dependencies", "no-cycle-regression"]},
+        "group-by": {"$ref": "#/$defs/grouping"},
+        "relations": {
+          "type": "array", "minItems": 1, "items": {"enum": ["ref", "implements"]}
+        },
+        "reference-site": {"enum": ["first", "all"]},
+        "target-placement": {"enum": ["unique-group", "direct-definition"]},
+        "exclude-target-kinds": {"type": "array", "items": {"type": "string"}},
+        "exclude-tests": {"type": "boolean"},
+        "test-entity-and-ancestors": {"type": "boolean"},
+        "test-attribute-pattern": {"type": "string"},
+        "test-site-pattern": {"type": "string"},
+        "test-file-paths": {"$ref": "#/$defs/memberFiles"},
+        "non-increasing": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["nodes-in-cycles", "edges-in-cycles"]}
+        },
+        "membership": {"$ref": "#/$defs/membership"},
+        "directions": {"$ref": "#/$defs/directions"}
+      },
+      "required": [
+        "kind", "group-by", "relations", "reference-site", "target-placement", "exclude-target-kinds",
+        "exclude-tests", "test-entity-and-ancestors", "membership", "directions"
+      ],
+      "dependentRequired": {
+        "test-site-pattern": ["test-file-paths"],
+        "test-file-paths": ["test-site-pattern"]
+      },
+      "if": {"properties": {"kind": {"const": "no-cycle-regression"}}},
+      "then": {
+        "required": ["comparison", "non-increasing"],
+        "properties": {"directions": {"properties": {"declared": {"maxItems": 0}}}}
+      },
+      "else": {"properties": {"comparison": false, "non-increasing": false}}
+    },
+    "memberFiles": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/filePath"}},
+    "membership": {
+      "type": "object",
+      "properties": {
+        "basis": {"enum": ["file", "path-selector", "compiler-package-witnesses"]},
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"$ref": "#/$defs/name"}, "files": {"$ref": "#/$defs/memberFiles"}},
+            "required": ["name", "files"]
+          }
+        }
+      },
+      "required": ["basis", "groups"]
+    },
+    "directions": {
+      "type": "object",
+      "properties": {
+        "declared": {"type": "array", "items": {"$ref": "#/$defs/declaredDirection"}},
+        "observed": {"type": "array", "items": {"$ref": "#/$defs/observedDirection"}}
+      },
+      "required": ["declared", "observed"]
+    },
+    "declaredDirection": {
+      "allOf": [{"$ref": "#/$defs/direction"}],
+      "properties": {
+        "scope": {"enum": ["all", "test"]},
+        "count": {"$ref": "#/$defs/count"},
+        "unresolved-count": {"$ref": "#/$defs/count"},
+        "evidence-held": {"type": "boolean"}
+      },
+      "required": ["count", "unresolved-count", "evidence-held"]
+    },
+    "observedDirection": {
+      "allOf": [{"$ref": "#/$defs/direction"}],
+      "properties": {
+        "scope": {"enum": ["production", "test"]},
+        "kind": {"enum": ["placed", "unresolved-external"]},
+        "count": {"type": "integer", "minimum": 1},
+        "declared": {"type": "boolean"},
+        "evidence-held": {"type": "boolean"}
+      },
+      "required": ["kind", "count", "declared", "evidence-held"]
+    },
     "explainRule": {
       "allOf": [{"$ref": "#/$defs/rule"}],
       "properties": {
+        "membership": false,
         "coverage": {"properties": {"excluded-files": false}},
         "group-by": {"$ref": "#/$defs/grouping"},
         "reference-site": {"enum": ["first", "all"]},
@@ -217,8 +326,7 @@
         "allowed": {"$ref": "#/$defs/permissions", "minItems": 1},
         "violations": {"type": "array", "items": {"$ref": "#/$defs/violation"}},
         "comparison": {"$ref": "#/$defs/comparison"},
-        "workspace": {"$ref": "#/$defs/workspace"},
-        "membership": false
+        "workspace": {"$ref": "#/$defs/workspace"}
       },
       "required": ["name", "status", "coverage", "violations"],
       "if": {"required": ["comparison"]},

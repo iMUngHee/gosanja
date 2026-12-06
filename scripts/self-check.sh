@@ -48,7 +48,7 @@ failed=0
 index() {
     root=$1 out=$2
     shift 2
-    if ! "$gosanja" index --root "$root" --out "$out" --layers base,syntax "$@" >"$out.log" 2>&1; then
+    if ! "$gosanja" index --root "$root" --out "$out" --layers base,syntax --without-structure-report "$@" >"$out.log" 2>&1; then
         tail -n 20 "$out.log" >&2
         echo "self-check: indexing $root failed" >&2
         exit 1

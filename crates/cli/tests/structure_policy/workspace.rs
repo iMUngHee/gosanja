@@ -141,6 +141,11 @@ fn workspace_report_preserves_relations_without_sites_as_holds() {
         &[],
     );
     let report = check(root, &current, None, 0);
+    assert_eq!(report["rules"][0]["directions"]["declared"][0]["count"], 0);
+    assert_eq!(
+        report["rules"][0]["directions"]["declared"][0]["evidence-held"],
+        true
+    );
     assert_eq!(
         report["rules"][0]["workspace"]["holds"],
         json!([{

@@ -2,17 +2,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::identity::{Parsed, escape_component, parse};
 use gosanja_core::validate::ReadSnapshot;
+use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::EntityRow;
 
 use super::Graph;
+use super::edges::selected_sites;
 use crate::structure::policy::{GroupBy, Policy, Rule, TargetPlacement};
 
 fn definition_paths(entity: &EntityRow) -> impl Iterator<Item = &str> {
+    definition_sites(entity).map(|(path, _)| path)
+}
+
+pub(super) fn definition_sites(entity: &EntityRow) -> impl Iterator<Item = (&str, Range)> {
     entity
         .def
         .iter()
-        .map(|def| def.file.as_str())
-        .chain(entity.decls.iter().flatten().map(|decl| decl.file.as_str()))
+        .map(|def| (def.file.as_str(), def.name))
+        .chain(
+            entity
+                .decls
+                .iter()
+                .flatten()
+                .map(|decl| (decl.file.as_str(), decl.name)),
+        )
 }
 
 pub(super) fn package_key(manager: &str, name: &str) -> String {
@@ -145,6 +157,40 @@ pub(super) fn index_entities<'a>(
         members,
         virtual_paths,
     }
+}
+
+pub(super) fn workspace_membership<'a>(
+    graph: &Graph<'a>,
+    snapshot: &'a ReadSnapshot,
+    rule: &Rule,
+    index: &EntityIndex<'a>,
+) -> Vec<BTreeSet<&'a str>> {
+    let mut groups = vec![BTreeSet::new(); graph.nodes.len()];
+    for (&key, &group) in &index.packages_by_entity {
+        groups[group].extend(
+            definition_paths(index.entities[key]).filter(|path| graph.files.contains_key(path)),
+        );
+    }
+    for (_, relation) in &snapshot.relations {
+        if !rule.relations.contains(&relation.rel)
+            || rule.exclude_tests
+                && (index.tests.contains(relation.from.as_str())
+                    || index.tests.contains(relation.to.as_str()))
+        {
+            continue;
+        }
+        if let Some(&group) = index.packages_by_entity.get(relation.from.as_str()) {
+            groups[group].extend(
+                selected_sites(rule, relation)
+                    .map(Site::file)
+                    .filter(|path| {
+                        graph.files.contains_key(path)
+                            && !(rule.exclude_tests && rule.test_site(path))
+                    }),
+            );
+        }
+    }
+    groups
 }
 
 pub(super) fn target_groups(

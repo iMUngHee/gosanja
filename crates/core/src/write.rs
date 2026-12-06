@@ -11,14 +11,16 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use gosanja_schema::bundle::{GRAPH_NAMES, feed_graph_member};
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{
     Counts, FORMAT, GapRow, Manifest, RelationRow, SCHEMA_VERSION, Tool,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::diff::Comparison;
-use crate::graph::Snapshot;
+use crate::graph::{Snapshot, hex};
 use gosanja_schema::diff::{
     EntityRow as DiffEntityRow, ExternalRow as DiffExternalRow, RelationKind,
     RelationRow as DiffRelationRow,
@@ -153,16 +155,27 @@ impl SnapshotFiles {
     /// File names in the order the specification lists them, with their contents.
     #[must_use]
     pub fn named(&self) -> [(&'static str, Option<&[u8]>); 8] {
-        [
-            ("manifest.json", self.manifest.as_deref()),
-            ("files.jsonl", self.files.as_deref()),
-            ("entities.jsonl", self.entities.as_deref()),
-            ("externals.jsonl", self.externals.as_deref()),
-            ("relations.jsonl", self.relations.as_deref()),
-            ("syntax.jsonl", self.syntax.as_deref()),
-            ("targets.jsonl", self.targets.as_deref()),
-            ("gaps.jsonl", self.gaps.as_deref()),
-        ]
+        let contents = [
+            self.manifest.as_deref(),
+            self.files.as_deref(),
+            self.entities.as_deref(),
+            self.externals.as_deref(),
+            self.relations.as_deref(),
+            self.syntax.as_deref(),
+            self.targets.as_deref(),
+            self.gaps.as_deref(),
+        ];
+        std::array::from_fn(|index| (GRAPH_NAMES[index], contents[index]))
+    }
+
+    /// The SHA-256 identity of the eight graph members in specification order.
+    #[must_use]
+    pub fn snapshot_id(&self) -> String {
+        let mut digest = Sha256::new();
+        for (name, bytes) in self.named() {
+            feed_graph_member(name, bytes, |part| digest.update(part));
+        }
+        format!("sha256:{}", hex(&digest.finalize()))
     }
 
     /// Reads the eight files of the snapshot at `dir`: [`Self::read_manifest`], then

@@ -14,7 +14,7 @@ pub(super) mod workspace;
 
 use coverage::{add_coverage, document_missing, scope_for, scope_overlaps};
 use edges::add_edges;
-use entities::index_entities;
+use entities::{index_entities, workspace_membership};
 use workspace::Observations;
 
 pub(super) type Pair = (usize, usize);
@@ -52,6 +52,7 @@ pub(super) struct Graph<'a> {
     gap_rows: BTreeMap<(Option<&'a str>, Option<&'a str>, GapKind), usize>,
     pub excluded_files: usize,
     pub workspace: Option<Observations<'a>>,
+    pub package_files: Option<Vec<BTreeSet<&'a str>>>,
 }
 
 impl<'a> Graph<'a> {
@@ -116,6 +117,15 @@ impl<'a> Graph<'a> {
         }
     }
 
+    pub fn evidence_held(&self, pair: Pair) -> bool {
+        self.impact.contains(pair)
+            || self.test_classification.contains(pair)
+            || self
+                .workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.has_missing_site(pair))
+    }
+
     pub fn test_classification_missing(&self, pair: Pair, rule: &Rule, test: bool) -> bool {
         pair.0 != pair.1
             && !test
@@ -162,6 +172,7 @@ pub(super) fn build<'a>(
     policy: &'a Policy,
     rule: &Rule,
     current: bool,
+    record_membership: bool,
 ) -> Graph<'a> {
     let graph_files: Vec<_> = snapshot
         .files
@@ -223,10 +234,14 @@ pub(super) fn build<'a>(
         gap_rows: BTreeMap::new(),
         excluded_files,
         workspace: None,
+        package_files: None,
     };
     add_coverage(&mut graph, snapshot, policy, rule, current);
     let index = index_entities(&graph, snapshot, policy, rule);
     add_edges(&mut graph, snapshot, policy, rule, &index);
+    if record_membership && rule.group_by == GroupBy::WorkspacePackage {
+        graph.package_files = Some(workspace_membership(&graph, snapshot, rule, &index));
+    }
     if rule.group_by == GroupBy::WorkspacePackage && rule.kind == Kind::AllowedDependencies {
         graph.workspace = Some(Observations::collect(
             &mut graph, snapshot, policy, rule, &index,
