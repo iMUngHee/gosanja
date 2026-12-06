@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::Point;
 
-use super::{Rect, add, routing::RoutedDirection, sub};
+use super::{LabelSize, Rect, add, routing::RoutedDirection, sub};
 
 /// A line or quadratic arc, with the real directed IDs using that paint.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +69,7 @@ type ArrivalKey = (u32, [u64; 2], [u64; 2], u32, bool);
 pub(super) fn build(
     routes: &mut [RoutedDirection],
     obstacle_boxes: &[Rect],
+    labels: &BTreeMap<u32, LabelSize>,
 ) -> (Vec<Stroke>, Vec<Arrival>) {
     let raw: Vec<_> = routes.iter().map(|route| rounded(&route.points)).collect();
     let cuts = straight_cuts(&raw);
@@ -161,7 +162,7 @@ pub(super) fn build(
         arrivals[index].members.push(direction.id);
         route.arrival = index;
     }
-    place_labels(routes, &strokes, obstacle_boxes);
+    place_labels(routes, &strokes, obstacle_boxes, labels);
     (strokes, arrivals)
 }
 
@@ -183,7 +184,12 @@ fn straight_cuts(raw: &[Vec<Piece>]) -> BTreeMap<(usize, u64), Vec<f64>> {
     cuts
 }
 
-fn place_labels(routes: &mut [RoutedDirection], strokes: &[Stroke], obstacle_boxes: &[Rect]) {
+fn place_labels(
+    routes: &mut [RoutedDirection],
+    strokes: &[Stroke],
+    obstacle_boxes: &[Rect],
+    labels: &BTreeMap<u32, LabelSize>,
+) {
     // The small overview draws all counts. Larger scenes ask for counts in
     // the focus view; their full geometry need not carry thousands of labels.
     if routes.len() > 128 {
@@ -192,7 +198,9 @@ fn place_labels(routes: &mut [RoutedDirection], strokes: &[Stroke], obstacle_box
     let mut reserved = Vec::new();
     for i in 0..routes.len() {
         let route = &routes[i];
-        let size = label_size(route.direction.count);
+        let Some(size) = label_size(&route.direction, labels) else {
+            continue;
+        };
         let mut segments: Vec<_> = route.points.array_windows::<2>().copied().collect();
         segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
         let mut result = None;
@@ -243,15 +251,22 @@ fn place_labels(routes: &mut [RoutedDirection], strokes: &[Stroke], obstacle_box
         }
     }
     if routes.len() <= 12 {
-        place_margin_labels(routes, strokes, obstacle_boxes, &mut reserved);
+        place_margin_labels(routes, strokes, obstacle_boxes, &mut reserved, labels);
     }
 }
 
-fn label_size(count: u32) -> Point {
-    [
-        12.0 + 7.0 * f64::from(count.checked_ilog10().unwrap_or(0) + 1),
-        16.0,
-    ]
+fn label_size(
+    direction: &super::CompoundDirection,
+    labels: &BTreeMap<u32, LabelSize>,
+) -> Option<Point> {
+    match labels.get(&direction.id) {
+        Some(LabelSize::Omit) => None,
+        Some(LabelSize::Measured(size)) => Some(*size),
+        None => Some([
+            12.0 + 7.0 * f64::from(direction.count.checked_ilog10().unwrap_or(0) + 1),
+            16.0,
+        ]),
+    }
 }
 
 fn place_margin_labels(
@@ -259,6 +274,7 @@ fn place_margin_labels(
     strokes: &[Stroke],
     obstacle_boxes: &[Rect],
     reserved: &mut Vec<Rect>,
+    labels: &BTreeMap<u32, LabelSize>,
 ) {
     let left = obstacle_boxes
         .iter()
@@ -272,6 +288,9 @@ fn place_margin_labels(
         .fold(f64::NEG_INFINITY, f64::max)
         + 12.0;
     for route in routes.iter_mut().filter(|route| route.label.is_none()) {
+        let Some(size) = label_size(&route.direction, labels) else {
+            continue;
+        };
         let attach = route
             .strokes
             .iter()
@@ -289,7 +308,6 @@ fn place_margin_labels(
                 members_a.cmp(members_b).then_with(|| b[0].total_cmp(&a[0]))
             })
             .map_or(route.points[0], |(point, _)| point);
-        let size = label_size(route.direction.count);
         let top = reserved
             .iter()
             .filter(|rect| rect.min[0] >= left)
@@ -404,7 +422,7 @@ mod tests {
             Rect::at([-200.0, -200.0], [400.0, 192.0]),
             Rect::at([-200.0, 8.0], [400.0, 192.0]),
         ];
-        build(&mut routes, &boxes);
+        build(&mut routes, &boxes, &BTreeMap::new());
         let anchor = routes[0].label.unwrap();
         assert!(anchor.bounds.min[0] > 200.0);
         assert_eq!(anchor.attach.map(bits), [50.0, 0.0].map(bits));

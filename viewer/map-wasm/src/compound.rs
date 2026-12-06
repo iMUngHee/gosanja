@@ -1,8 +1,8 @@
 //! Additive browser bindings for nested map geometry.
 
 use gosanja_viewer_map_scene::{
-    CompoundDirection, CompoundInput, CompoundItem, CompoundScene, CompoundView, DirectionEmphasis,
-    ItemEmphasis, LayerDirection, Pin, Point, SceneHit, Selection,
+    CompoundDirection, CompoundInput, CompoundItem, CompoundOptions, CompoundScene, CompoundView,
+    DirectionEmphasis, ItemEmphasis, LabelSize, LayerDirection, Pin, Point, SceneHit, Selection,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
 use serde::Deserialize;
@@ -20,6 +20,8 @@ pub struct CompoundMapInput {
     pins: Vec<PinInput>,
     #[serde(default)]
     flow: LayerDirectionInput,
+    #[serde(default)]
+    ordered_root: bool,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -53,6 +55,15 @@ struct DirectionInput {
     count: u32,
     #[serde(default)]
     style_group: u32,
+    #[serde(default)]
+    label: Option<LabelInput>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum LabelInput {
+    Measured { size: [f64; 2] },
+    Omit,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -122,6 +133,9 @@ pub struct CompoundHit {
     pub id: u32,
     #[wasm_bindgen(readonly)]
     pub candidates: Uint32Array,
+    /// Hidden directions on the same geometry as the visible candidates.
+    #[wasm_bindgen(readonly)]
+    pub hidden_count: u32,
 }
 
 #[derive(Debug)]
@@ -182,15 +196,30 @@ impl CompoundMapScene {
                 definitions: item.definitions,
             })
             .collect();
+        let mut options = CompoundOptions {
+            ordered_root: input.ordered_root,
+            ..CompoundOptions::default()
+        };
         let directions = input
             .directions
             .into_iter()
-            .map(|edge| CompoundDirection {
-                id: edge.id,
-                from: edge.from,
-                to: edge.to,
-                count: edge.count,
-                style_group: edge.style_group,
+            .map(|edge| {
+                if let Some(label) = edge.label {
+                    options.labels.insert(
+                        edge.id,
+                        match label {
+                            LabelInput::Measured { size } => LabelSize::Measured(size),
+                            LabelInput::Omit => LabelSize::Omit,
+                        },
+                    );
+                }
+                CompoundDirection {
+                    id: edge.id,
+                    from: edge.from,
+                    to: edge.to,
+                    count: edge.count,
+                    style_group: edge.style_group,
+                }
             })
             .collect();
         let pins = input
@@ -205,12 +234,15 @@ impl CompoundMapScene {
             LayerDirectionInput::Down => LayerDirection::Down,
             LayerDirectionInput::Right => LayerDirection::Right,
         };
-        let scene = CompoundScene::layout(CompoundInput {
-            items,
-            directions,
-            pins,
-            flow,
-        })
+        let scene = CompoundScene::layout_with(
+            CompoundInput {
+                items,
+                directions,
+                pins,
+                flow,
+            },
+            options,
+        )
         .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self {
             scene,
@@ -354,15 +386,16 @@ impl CompoundMapScene {
 }
 
 fn hit(hit: Option<SceneHit>) -> CompoundHit {
-    let (kind, id, candidates) = match hit {
-        Some(SceneHit::Item(id)) => (MapSelection::Card, id, Vec::new()),
-        Some(SceneHit::Directions(ids)) => (MapSelection::Edge, 0, ids),
-        None => (MapSelection::None, 0, Vec::new()),
+    let (kind, id, candidates, hidden) = match hit {
+        Some(SceneHit::Item(id)) => (MapSelection::Card, id, Vec::new(), 0),
+        Some(SceneHit::Directions { ids, hidden }) => (MapSelection::Edge, 0, ids, hidden),
+        None => (MapSelection::None, 0, Vec::new(), 0),
     };
     CompoundHit {
         kind,
         id,
         candidates: Uint32Array::from(candidates.as_slice()),
+        hidden_count: u32::try_from(hidden).expect("limited direction count"),
     }
 }
 

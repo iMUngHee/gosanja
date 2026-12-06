@@ -11,6 +11,7 @@ const PADDING: f64 = 24.0;
 pub(super) fn place(
     graph: &Graph,
     routing_space: f64,
+    ordered_root: bool,
 ) -> Result<(Vec<Rect>, Vec<[usize; 2]>), CompoundError> {
     let root = graph.root();
     let mut sizes = vec![[0.0; 2]; root + 1];
@@ -50,18 +51,20 @@ pub(super) fn place(
         }
         // The small root policy containers sit alongside one another. Their
         // child layers still show the actual dependency order within each group.
-        let rows =
-            if children.len() <= 4 && children.iter().all(|&child| graph.items[child].container) {
-                vec![(0..children.len()).collect()]
-            } else if edges[parent].is_empty() {
-                (0..children.len())
-                    .collect::<Vec<_>>()
-                    .chunks(4)
-                    .map(<[_]>::to_vec)
-                    .collect()
-            } else {
-                sibling_rows(&ids, &edges[parent])
-            };
+        let rows = if parent == root && ordered_root {
+            (0..children.len()).map(|index| vec![index]).collect()
+        } else if children.len() <= 4 && children.iter().all(|&child| graph.items[child].container)
+        {
+            vec![(0..children.len()).collect()]
+        } else if edges[parent].is_empty() {
+            (0..children.len())
+                .collect::<Vec<_>>()
+                .chunks(4)
+                .map(<[_]>::to_vec)
+                .collect()
+        } else {
+            sibling_rows(&ids, &edges[parent])
+        };
         let width = if parent == root {
             0.0
         } else {

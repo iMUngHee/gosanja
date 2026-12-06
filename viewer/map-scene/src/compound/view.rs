@@ -6,7 +6,6 @@ use super::{CompoundScene, Rect, Stroke, add, sub};
 
 const MIN_ZOOM: f64 = 0.16;
 const HIT_RADIUS: f64 = 6.0;
-const HIT_TIE: f64 = 0.25;
 const FIT_TOLERANCE: f64 = 1.0e-8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +37,11 @@ pub struct Focus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneHit {
     Item(u32),
-    Directions(Vec<u32>),
+    /// Visible directions and the number of hidden members on the winning geometry.
+    Directions {
+        ids: Vec<u32>,
+        hidden: usize,
+    },
 }
 
 /// Maps scene coordinates to an aspect-preserving minimap and shows the clipped camera viewport.
@@ -174,6 +177,7 @@ impl CompoundView {
             .zip(&directions)
             .filter_map(|(route, &emphasis)| {
                 (route.label.is_none()
+                    && scene.displays_label(route.direction.id)
                     && emphasis != DirectionEmphasis::Hidden
                     && (always_show || emphasis != DirectionEmphasis::Other))
                     .then_some(route.direction.id)
@@ -198,34 +202,27 @@ impl CompoundView {
         {
             return Some(SceneHit::Item(item.item.id));
         }
-        let heads = scene
+        let head = scene
             .arrivals()
             .iter()
             .filter(|head| triangle_contains(head.triangle(), world))
-            .flat_map(|head| self.visible(&head.members))
-            .collect::<BTreeSet<_>>();
-        if !heads.is_empty() {
-            return Some(SceneHit::Directions(heads.into_iter().collect()));
+            .find_map(|head| self.direction_hit(&head.members));
+        if head.is_some() {
+            return head;
         }
 
         let limit = HIT_RADIUS / self.camera.zoom();
-        let tie = HIT_TIE / self.camera.zoom();
-        let candidates: Vec<_> = scene
+        let closest = scene
             .strokes()
             .iter()
-            .filter(|stroke| self.visible(&stroke.members).next().is_some())
+            .filter(|stroke| stroke.members.iter().any(|id| !self.hidden.contains(id)))
             .filter_map(|stroke| {
                 let distance = distance(stroke, world);
                 (distance <= limit).then_some((distance, stroke))
             })
-            .collect();
-        if let Some(closest) = candidates.iter().map(|(d, _)| *d).min_by(f64::total_cmp) {
-            let members: BTreeSet<_> = candidates
-                .into_iter()
-                .filter(|(dist, _)| *dist <= closest + tie)
-                .flat_map(|(_, stroke)| self.visible(&stroke.members))
-                .collect();
-            return Some(SceneHit::Directions(members.into_iter().collect()));
+            .min_by(|(left, _), (right, _)| left.total_cmp(right));
+        if let Some((_, stroke)) = closest {
+            return self.direction_hit(&stroke.members);
         }
         scene
             .items()
@@ -240,7 +237,7 @@ impl CompoundView {
         let hit = self.hit(scene, viewport);
         match &hit {
             Some(SceneHit::Item(id)) => self.selection = Some(Selection::Card(*id)),
-            Some(SceneHit::Directions(ids)) if ids.len() == 1 => {
+            Some(SceneHit::Directions { ids, .. }) if ids.len() == 1 => {
                 self.selection = Some(Selection::Edge(ids[0]));
             }
             None => self.selection = None,
@@ -284,11 +281,16 @@ impl CompoundView {
         })
     }
 
-    fn visible<'a>(&'a self, members: &'a [u32]) -> impl Iterator<Item = u32> + 'a {
-        members
+    fn direction_hit(&self, members: &[u32]) -> Option<SceneHit> {
+        let ids: Vec<_> = members
             .iter()
             .copied()
             .filter(|id| !self.hidden.contains(id))
+            .collect();
+        (!ids.is_empty()).then(|| SceneHit::Directions {
+            hidden: members.len() - ids.len(),
+            ids,
+        })
     }
 }
 
@@ -381,4 +383,55 @@ fn segment_distance(start: Point, end: Point, point: Point) -> f64 {
     };
     let [x, y] = sub(from, delta.map(|v| v * t));
     x.hypot(y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tied_or_hidden_only_strokes_do_not_add_members_to_the_chosen_path() {
+        let stroke = |from, to, members| Stroke {
+            from,
+            to,
+            control: None,
+            style_group: 0,
+            feedback: false,
+            members,
+        };
+        let scene = CompoundScene {
+            items: vec![],
+            directions: vec![],
+            routes: vec![],
+            strokes: vec![
+                stroke([0.0, 0.0], [20.0, 0.0], vec![1, 2, 3]),
+                stroke([10.0, -20.0], [10.0, 20.0], vec![4, 5]),
+                stroke([0.0, 0.5], [20.0, 0.5], vec![6]),
+            ],
+            arrivals: vec![],
+            labels: std::collections::BTreeMap::new(),
+            bounds: Rect::at([0.0, -20.0], [20.0, 40.0]),
+        };
+        let mut view = CompoundView::default();
+        view.set_hidden_edges([3, 5, 6]);
+        let shared = Some(SceneHit::Directions {
+            ids: vec![1, 2],
+            hidden: 1,
+        });
+        assert_eq!(view.pick(&scene, [10.0, 0.0]), shared);
+        assert_eq!(view.selection(), None);
+        assert_eq!(view.hit(&scene, [5.0, 0.5]), shared);
+        assert_eq!(
+            view.pick(&scene, [10.0, 4.0]),
+            Some(SceneHit::Directions {
+                ids: vec![4],
+                hidden: 1,
+            })
+        );
+        assert_eq!(view.selection(), Some(Selection::Edge(4)));
+        assert_eq!(view.hit(&scene, [0.0, 12.0]), None);
+        view.zoom_at([0.0, 0.0], 2.0);
+        assert_eq!(view.hit(&scene, [10.0, 5.0]), shared);
+        assert_eq!(view.hit(&scene, [10.0, 7.0]), None);
+    }
 }

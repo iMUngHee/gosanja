@@ -6,24 +6,30 @@ import {
   useRef,
   useState,
 } from "react";
-import type { MapScene } from "../../bindings/gosanja_map.js";
+import type {
+  CompoundMapInput,
+  CompoundMapScene,
+} from "../../bindings/gosanja_map.js";
 import type { CompareEdge, CompareModule } from "../../bindings/gosanja_web.js";
 import {
-  backingSize,
-  geometryBounds,
-  measureCardWidths,
-  paintMap,
-  returningEdges,
-} from "./map-painter.ts";
-import type { MapGeometry, MapItem } from "./map-painter.ts";
+  measureDirectionLabel,
+  paintCompound,
+  readCompoundFrame,
+} from "./compound-painter.ts";
+import type { CompoundFrame } from "./compound-painter.ts";
+import { backingSize, measureCardWidths } from "./map-painter.ts";
+import type { MapItem } from "./map-painter.ts";
 import { compareCodePoints, directionLabel } from "../data/compare/labels.ts";
 
 type Bindings = typeof import("../../bindings/gosanja_map.js");
 type MapSize = { width: number; height: number };
+const noScrollPadding = { left: 0, top: 0, width: 0, height: 0 };
 type Scene = {
-  map: MapScene;
-  geometry: MapGeometry;
-  edges: readonly CompareEdge[];
+  map: CompoundMapScene;
+  geometry: CompoundFrame;
+  groupNames: ReadonlyMap<number, string>;
+  labelText: readonly string[];
+  muted: ReadonlySet<number>;
   minimum: number;
   kinds: Bindings["MapSelection"];
 };
@@ -103,12 +109,13 @@ export function CompareMap({
   onEdge: (edge: CompareEdge) => void;
 }) {
   const [scene, setScene] = useState<Scene>();
-  const activeMap = useRef<MapScene | undefined>(undefined);
+  const activeMap = useRef<CompoundMapScene | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [viewport, setViewport] = useState<MapSize>({ width: 1, height: 1 });
   const [overviewViewport, setOverviewViewport] = useState<MapSize>();
   const [dpr, setDpr] = useState(() => devicePixelRatio);
   const [zoom, setZoom] = useState<number>();
+  const [scrollPadding, setScrollPadding] = useState(noScrollPadding);
   const [omittedLabels, setOmittedLabels] = useState(0);
   const [minimumReferences, setMinimumReferences] = useState(1);
   const [hovered, setHovered] = useState(noDirections);
@@ -150,14 +157,17 @@ export function CompareMap({
     [edges, hidden],
   );
   useEffect(() => {
-    let alive = true;
-    let map: MapScene | undefined;
-    setFailed(false);
     setScene(undefined);
     setZoom(undefined);
+    setScrollPadding(noScrollPadding);
     setOmittedLabels(0);
     setHovered(noDirections);
     setPicked(noDirections);
+  }, [modules, edges]);
+  useEffect(() => {
+    let alive = true;
+    let map: CompoundMapScene | undefined;
+    setFailed(false);
     if (modules.length === 0) return;
     loading ??= import("../../bindings/gosanja_map.js")
       .then(async (bindings) => {
@@ -169,17 +179,32 @@ export function CompareMap({
         throw error;
       });
     void loading
-      .then((bindings) => {
+      .then(async (bindings) => {
+        await document.fonts.ready;
         if (!alive) return;
         const minimum = bindings.label_minimum_zoom();
+        const grouped = moduleGroups(modules);
+        const orderedRoot =
+          new Set(modules.map(({ cluster }) => cluster)).size > 1;
+        const groupNames = new Map<number, string>();
+        const ids = new Set(modules.map((module) => module.id));
+        let nextGroupId = 0;
         let nextRank = 0;
-        const rows = moduleGroups(modules).flatMap((group) => {
+        const rows = grouped.flatMap((group) => {
           const rank = nextRank;
           const count = Math.ceil(group.length / cardsPerRow);
           const cards = Math.ceil(group.length / count);
           nextRank += count;
+          let parent: number | undefined;
+          if (orderedRoot) {
+            while (ids.has(nextGroupId)) nextGroupId++;
+            parent = nextGroupId++;
+            groupNames.set(parent, group[0].cluster);
+          }
           return group.map(({ id, path, cluster }, i) => ({
             id,
+            parent,
+            kind: "module",
             rank: rank + Math.floor(i / cards),
             ordinal: i % cards,
             label: (path.startsWith(cluster + "/")
@@ -189,59 +214,73 @@ export function CompareMap({
           }));
         });
         const measure = document.createElement("canvas").getContext("2d");
+        if (!measure) throw new Error("Unable to measure comparison labels");
         const font = getComputedStyle(document.documentElement)
           .getPropertyValue("--mono")
           .trim();
-        const widths = measure
-          ? measureCardWidths(
-              measure,
-              rows.map(({ label }) => label),
-              minimum,
-              font,
-            )
-          : [];
-        map = new bindings.MapScene({
-          revision: 1,
-          readable: true,
-          bundled: true,
-          top_down: true,
-          nodes: rows.map((node, index) => ({
-            ...node,
-            width: widths[index],
-          })),
-          edges: edges.map(({ from, to }, id) => ({
+        await document.fonts.load(`12px ${font}`);
+        if (!alive) return;
+        const widths = measureCardWidths(
+          measure,
+          rows.map(({ label }) => label),
+          minimum,
+          font,
+        );
+        const groups: CompoundMapInput["items"] = [...groupNames].map(
+          ([id, label], rank) => ({
             id,
-            source: from,
-            target: to,
-            label: "",
+            label,
+            rank,
+            kind: "directory",
+            container: true,
+          }),
+        );
+        const labelText = edges.map(({ counts: [old, next] }) =>
+          old === next ? "" : `${number.format(old)} → ${number.format(next)}`,
+        );
+        map = new bindings.CompoundMapScene({
+          revision: 1,
+          ordered_root: orderedRoot,
+          flow: "down",
+          items: [
+            ...groups,
+            ...rows.map((node, index) => ({
+              ...node,
+              width: widths[index] + 14,
+            })),
+          ],
+          directions: edges.map(({ from, to, counts }, id) => ({
+            id,
+            from,
+            to,
+            count: Math.max(...counts),
+            label: labelText[id]
+              ? {
+                  kind: "measured",
+                  size: measureDirectionLabel(
+                    measure,
+                    labelText[id],
+                    minimum,
+                    font,
+                  ),
+                }
+              : { kind: "omit" },
           })),
         });
         const packed = map.take_packed();
         if (!packed) throw new Error("Missing module map geometry");
         try {
-          const { edges: routes, points } = packed;
           activeMap.current = map;
           setScene({
             map,
             minimum,
             kinds: bindings.MapSelection,
-            edges,
-            geometry: {
-              nodes: packed.nodes,
-              cards: packed.cards,
-              edges: routes,
-              points,
-              edge_label_positions: packed.edge_label_positions,
-              node_labels: packed.node_labels,
-              edge_labels: packed.edge_labels,
-              shared_corridors: packed.shared_corridors,
-              dashed_edges: returningEdges(routes, points),
-              muted_edges: new Set(
-                edges.flatMap(({ counts }, id) =>
-                  counts[0] === counts[1] ? [id] : [],
-                ),
-              ),
-            },
+            geometry: readCompoundFrame(packed),
+            groupNames,
+            labelText,
+            muted: new Set(
+              labelText.flatMap((label, id) => (label ? [] : [id])),
+            ),
           });
         } finally {
           packed.free();
@@ -255,7 +294,7 @@ export function CompareMap({
       if (activeMap.current === map) activeMap.current = undefined;
       map?.free();
     };
-  }, [modules, edges]);
+  }, [modules, edges, number]);
   useEffect(() => {
     if (scene && scene.map === activeMap.current)
       scene.map.set_hidden_edges(Uint32Array.from(hidden));
@@ -304,42 +343,25 @@ export function CompareMap({
     return () => resolution.removeEventListener("change", update);
   }, [dpr]);
 
-  const geometry = useMemo(() => {
+  const bounds = useMemo(() => {
     if (!scene) return;
-    const packed = scene.geometry.edges;
-    const labels: string[] = [];
-    for (let i = 0; i < packed.length; i += 5) {
-      const [old, next] = scene.edges[packed[i]!]!.counts;
-      labels.push(
-        old === next ? "" : number.format(old) + " → " + number.format(next),
-      );
-    }
-    return { ...scene.geometry, edge_labels: labels };
-  }, [scene, number]);
-
-  const bounds = useMemo(
-    () => scene && geometryBounds(scene.geometry),
-    [scene],
-  );
+    const [left, top, width, height] = scene.geometry.bounds;
+    return { left, top, right: left + width, bottom: top + height };
+  }, [scene]);
   const groups = useMemo(() => {
     if (!scene) return [];
-    const bands = new Map<string, { y: number; name: string }>();
-    const { nodes, cards } = scene.geometry;
-    for (let i = 0; i < nodes.length; i += 3) {
-      const module = moduleById.get(nodes[i]!);
-      if (!module) continue;
-      const group = JSON.stringify([module.layer, module.cluster]);
-      const y = cards[(i / 3) * 4 + 1]!;
-      const band = bands.get(group);
-      if (!band || y < band.y) bands.set(group, { y, name: module.cluster });
+    const bands = [];
+    const { items, boxes } = scene.geometry;
+    for (let i = 0; i < items.length; i += 8) {
+      const group = items[i];
+      const name = scene.groupNames.get(group);
+      if (name === undefined) continue;
+      const offset = (i / 8) * 4;
+      const y = boxes[offset + 1];
+      bands.push({ group, name, y });
     }
-    const ordered = Array.from(bands, ([group, layout]) => ({
-      group,
-      ...layout,
-    }));
-    ordered.sort((a, b) => a.y - b.y);
-    return ordered.some(({ name }) => name !== ordered[0]?.name) ? ordered : [];
-  }, [scene, moduleById]);
+    return bands.sort((a, b) => a.y - b.y);
+  }, [scene]);
   const marginX = 14;
   const marginY = 42;
   const groupWidth = 110;
@@ -379,17 +401,28 @@ export function CompareMap({
   const width = bounds
     ? Math.max(
         Math.floor(viewport.width - gutter),
-        Math.ceil((bounds.right - bounds.left) * scale + marginX * 2),
+        Math.ceil(
+          (bounds.right - bounds.left) * scale +
+            marginX * 2 +
+            scrollPadding.left,
+        ),
+        scrollPadding.width,
       )
     : 1;
   const height = bounds
     ? Math.max(
         Math.floor(viewport.height),
-        Math.ceil((bounds.bottom - bounds.top) * scale + marginY + marginX),
+        Math.ceil(
+          (bounds.bottom - bounds.top) * scale +
+            marginY +
+            marginX +
+            scrollPadding.top,
+        ),
+        scrollPadding.height,
       )
     : 1;
-  const left = bounds ? marginX - bounds.left * scale : 0;
-  const top = bounds ? marginY - bounds.top * scale : 0;
+  const left = bounds ? marginX - bounds.left * scale + scrollPadding.left : 0;
+  const top = bounds ? marginY - bounds.top * scale + scrollPadding.top : 0;
   const captions = useMemo(() => {
     if (!gutter) return [];
     const measure = document.createElement("canvas").getContext("2d");
@@ -436,7 +469,8 @@ export function CompareMap({
       lines.push(line);
       return { ...caption, text: lines.join("\n") };
     });
-  }, [gutter, groups, top, height, scale]);
+    // Responsive font metrics can change while the scene's scale stays fixed.
+  }, [gutter, groups, top, scale, height, viewport]);
   useLayoutEffect(() => {
     const anchor = wheelAnchor.current;
     const area = host.current;
@@ -447,7 +481,7 @@ export function CompareMap({
   }, [gutter, left, top, scale]);
   useEffect(() => {
     const area = host.current;
-    if (!area || !scene) return;
+    if (!area || !scene || !bounds) return;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       if (event.ctrlKey || event.metaKey) {
@@ -458,11 +492,28 @@ export function CompareMap({
         const rect = area.getBoundingClientRect();
         const x = event.clientX - rect.left;
         const y = event.clientY - rect.top;
+        const worldX = (x + area.scrollLeft - gutter - left) / scale;
+        const worldY = (y + area.scrollTop - top) / scale;
+        const nextX =
+          gutter +
+          marginX +
+          scrollPadding.left +
+          (worldX - bounds.left) * next -
+          x;
+        const nextY =
+          marginY + scrollPadding.top + (worldY - bounds.top) * next - y;
+        // Give scroll enough room to keep the anchor even when a scene fits on one axis.
+        setScrollPadding({
+          left: scrollPadding.left + Math.max(0, -nextX),
+          top: scrollPadding.top + Math.max(0, -nextY),
+          width: Math.ceil(Math.max(nextX, 0) + area.clientWidth - gutter),
+          height: Math.ceil(Math.max(nextY, 0) + area.clientHeight),
+        });
         wheelAnchor.current = {
           x,
           y,
-          worldX: (x + area.scrollLeft - gutter - left) / scale,
-          worldY: (y + area.scrollTop - top) / scale,
+          worldX,
+          worldY,
         };
         setZoom(next);
         return;
@@ -474,22 +525,16 @@ export function CompareMap({
     };
     area.addEventListener("wheel", wheel, { passive: false });
     return () => area.removeEventListener("wheel", wheel);
-  }, [gutter, left, top, scale, scene]);
+  }, [bounds, gutter, left, top, scale, scene, scrollPadding]);
   const pixels = width * height;
   const drawable = pixels <= 16_000_000;
 
   useEffect(() => {
     const surface = canvas.current;
-    if (!surface || !scene || !geometry || !drawable) return;
+    if (!surface || !scene || !drawable) return;
     function paint() {
       const context = surface?.getContext("2d");
-      if (
-        !surface ||
-        !context ||
-        !scene ||
-        !geometry ||
-        scene.map !== activeMap.current
-      )
+      if (!surface || !context || !scene || scene.map !== activeMap.current)
         return;
       const size = { width, height };
       const backing = backingSize(
@@ -506,17 +551,17 @@ export function CompareMap({
           : activeModule === undefined
             ? undefined
             : { kind: "card", id: activeModule };
-      const state = scene.map.state();
+      const state = scene.map.view_state();
       scene.map.zoom_at(0, 0, scale / state.zoom);
-      const scaled = scene.map.state();
+      const scaled = scene.map.view_state();
       scene.map.pan(left - scaled.x, top - scaled.y);
       state.free();
       scaled.free();
-      const labelCounts = paintMap(
+      const omitted = paintCompound(
         context,
         size,
         backing,
-        { ...geometry, hidden_edges: hidden },
+        scene.geometry,
         { x: left, y: top, zoom: scale },
         {
           background: css("--canvas"),
@@ -527,12 +572,16 @@ export function CompareMap({
           active: css("--indigo"),
           mono: css("--mono"),
         },
-        selected,
-        hovered.ids.length !== 1 || edgeId >= 0
-          ? undefined
-          : { kind: "edge", id: hovered.ids[0]! },
+        {
+          selected,
+          hidden,
+          muted: scene.muted,
+          hovered:
+            hovered.ids.length === 1 && edgeId < 0 ? hovered.ids[0] : undefined,
+          labelText: scene.labelText,
+        },
       );
-      setOmittedLabels(labelCounts.omitted);
+      setOmittedLabels(omitted);
     }
     paint();
   }, [
@@ -540,7 +589,6 @@ export function CompareMap({
     edgeId,
     activeModule,
     bounds,
-    geometry,
     drawable,
     scale,
     left,
@@ -559,29 +607,19 @@ export function CompareMap({
       if (!scene || scene.map !== activeMap.current || !canvas.current) return;
       const rect = canvas.current.getBoundingClientRect();
       const { map, kinds } = scene;
-      const target: [number, number] = [x - rect.left, y - rect.top];
-      map.pick(...target);
-      const state = map.state();
-      const card = state.selection === kinds.Card ? state.id : undefined;
-      state.free();
-      if (card !== undefined) return { card };
-      const ids = [...map.picked_edges()];
-      if (!ids.length || !hidden.size)
-        return { directions: { ids, hidden: 0 } };
-      map.set_hidden_edges(new Uint32Array());
+      const hit = map.hit(x - rect.left, y - rect.top);
       try {
-        map.pick(...target);
-        const unfiltered = map.picked_edges();
-        // A closer hidden-only stroke can cover a different connection.
-        const hiddenCount = unfiltered.some((id) => ids.includes(id))
-          ? unfiltered.filter((id) => hidden.has(id)).length
-          : 0;
-        return { directions: { ids, hidden: hiddenCount } };
+        if (hit.kind === kinds.Card && !scene.groupNames.has(hit.id))
+          return { card: hit.id };
+        if (hit.kind === kinds.Edge)
+          return {
+            directions: { ids: [...hit.candidates], hidden: hit.hidden_count },
+          };
       } finally {
-        map.set_hidden_edges(Uint32Array.from(hidden));
+        hit.free();
       }
     },
-    [scene, hidden],
+    [scene],
   );
 
   const updateHover = useCallback(() => {
@@ -603,7 +641,7 @@ export function CompareMap({
     updateHover();
     document.addEventListener("scroll", updateHover, true);
     return () => document.removeEventListener("scroll", updateHover, true);
-  }, [updateHover, left, scale]);
+  }, [updateHover, hidden, left, scale]);
   const hoveredDirections = hovered.ids.flatMap((id) =>
     edges[id] && !hidden.has(id) ? [edges[id]!] : [],
   );
@@ -684,7 +722,10 @@ export function CompareMap({
           className="quiet"
           type="button"
           aria-label={labels.fitMap}
-          onClick={() => setZoom(fitted)}
+          onClick={() => {
+            setScrollPadding(noScrollPadding);
+            setZoom(fitted);
+          }}
         >
           {labels.shortFitMap}
         </button>

@@ -1,6 +1,6 @@
 use gosanja_viewer_map_scene::{
-    CompoundDirection, CompoundError, CompoundInput, CompoundItem, CompoundScene, LayerDirection,
-    Pin, PlacedItem,
+    CompoundDirection, CompoundError, CompoundInput, CompoundItem, CompoundOptions, CompoundScene,
+    CompoundView, LabelSize, LayerDirection, Pin, PlacedItem,
 };
 
 fn item(id: u32, parent: Option<u32>, container: bool) -> CompoundItem {
@@ -31,6 +31,80 @@ fn direction(id: u32, from: u32, to: u32) -> CompoundDirection {
 
 fn pin(id: u32, origin: [f64; 2]) -> Pin {
     Pin { id, origin }
+}
+
+#[test]
+fn ordered_root_reserves_nine_disjoint_bands_without_directions() {
+    let mut items = Vec::new();
+    for rank in 0..9 {
+        let id = 90 - rank;
+        items.push(CompoundItem {
+            rank,
+            ..item(id, None, true)
+        });
+        items.push(item(rank, Some(id), false));
+    }
+    let scene = CompoundScene::layout_with(
+        CompoundInput {
+            items,
+            ..CompoundInput::default()
+        },
+        CompoundOptions {
+            ordered_root: true,
+            ..CompoundOptions::default()
+        },
+    )
+    .unwrap();
+    let mut bands: Vec<_> = scene
+        .items()
+        .iter()
+        .filter(|item| item.depth == 0)
+        .collect();
+    bands.sort_by_key(|item| item.rank);
+    assert_eq!(bands.len(), 9);
+    assert_eq!(
+        bands.iter().map(|item| item.item.id).collect::<Vec<_>>(),
+        (82..=90).rev().collect::<Vec<_>>()
+    );
+    for [above, below] in bands.array_windows() {
+        assert!(above.bounds.max[1] < below.bounds.min[1]);
+    }
+}
+
+#[test]
+fn measured_labels_reserve_their_extent_and_omitted_labels_are_not_missing() {
+    let input = CompoundInput {
+        items: vec![item(1, None, false), item(2, None, false)],
+        directions: vec![
+            direction(10, 1, 2),
+            direction(11, 1, 2),
+            CompoundDirection {
+                count: 10_000,
+                ..direction(12, 1, 2)
+            },
+        ],
+        ..CompoundInput::default()
+    };
+    let options = |size| CompoundOptions {
+        labels: [(10, LabelSize::Measured(size)), (11, LabelSize::Omit)].into(),
+        ..CompoundOptions::default()
+    };
+    let scene = CompoundScene::layout_with(input.clone(), options([114.0, 24.0])).unwrap();
+    let label = scene.routes()[0].label.unwrap();
+    assert_eq!(label.bounds.size(), [114.0, 24.0]);
+    assert!(scene.bounds().contains(label.bounds.max));
+    assert!(scene.routes()[1].label.is_none());
+    assert_eq!(scene.routes()[2].label.unwrap().bounds.size(), [47.0, 16.0]);
+    assert_eq!(
+        CompoundView::default().focus(&scene).unplaced_labels,
+        Vec::<u32>::new()
+    );
+    for size in [[f64::NAN, 10.0], [0.0, 10.0], [10.0, 65_537.0]] {
+        assert_eq!(
+            CompoundScene::layout_with(input.clone(), options(size)),
+            Err(CompoundError::InvalidGraph(10))
+        );
+    }
 }
 
 #[test]

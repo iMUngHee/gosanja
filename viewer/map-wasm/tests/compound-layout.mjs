@@ -100,6 +100,7 @@ export function checkCompound({ CompoundMapScene, MapSelection }) {
   scene.set_hidden_edges(Uint32Array.of(10));
   const visible = scene.hit(...head);
   assert.deepEqual([...visible.candidates], [11]);
+  assert.equal(visible.hidden_count, 1);
   const filtered = scene.focus();
   assert.deepEqual([...filtered.directions], [5, 1, 2]);
   const fitted = scene.minimap(800, 900, 160, 112);

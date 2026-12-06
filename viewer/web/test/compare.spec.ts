@@ -407,12 +407,15 @@ test("map hover and click follow the canvas after scrolling under the pointer", 
       if (
         from &&
         this.canvas.closest(".compare-map-sheet") &&
-        from[1] === y &&
-        Math.abs(x - from[0]) > 20
+        this.strokeStyle ===
+          getComputedStyle(this.canvas)
+            .getPropertyValue("--source-function")
+            .trim() &&
+        Math.hypot(x - from[0], y - from[1]) > 12
       ) {
         const point = this.getTransform().transformPoint({
           x: (x + from[0]) / 2,
-          y,
+          y: (y + from[1]) / 2,
         });
         this.canvas.dataset.directionPoint = JSON.stringify([point.x, point.y]);
       }
@@ -655,7 +658,9 @@ test.describe("Compare in a Danish browser", () => {
             }))
             .filter(({ full, text }) => text !== full),
         );
-        expect(shortened.length).toBeGreaterThan(1);
+        expect(shortened.map(({ full }) => full)).toContain(
+          "uninterruptedwordbeyondthewidthofanycaption",
+        );
         for (const { full, text, visible } of shortened) {
           expect(visible).toBe(true);
           expect(text).toMatch(/…$/);
@@ -709,7 +714,7 @@ test.describe("Compare in a Danish browser", () => {
   });
 });
 
-test("shared direction counts exclude a closer hidden-only stroke at a crossing", async ({
+test("a filtered shared arrival reports only its own hidden directions", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1120, height: 700 });
@@ -725,8 +730,9 @@ test("shared direction counts exclude a closer hidden-only stroke at a crossing"
       }
       const items = [
         { from: 0, to: 1, counts: [8, 9] },
-        { from: 1, to: 0, counts: [6, 8] },
+        { from: 0, to: 1, counts: [6, 8] },
         { from: 0, to: 1, counts: [1, 1] },
+        { from: 1, to: 0, counts: [2, 2] },
       ];
       queueMicrotask(() =>
         this.dispatchEvent(
@@ -750,29 +756,46 @@ test("shared direction counts exclude a closer hidden-only stroke at a crossing"
     const asset = performance
       .getEntriesByType("resource")
       .find(({ name }) => /\/gosanja_map-[\w-]+\.js$/.test(name))!;
-    const { MapScene } = (await import(
+    const { CompoundMapScene } = (await import(
       asset.name
     )) as typeof import("../bindings/gosanja_map.js");
-    const proto = MapScene.prototype;
-    const { pick, set_hidden_edges } = proto;
-    const point = new WeakMap<typeof proto, number>();
-    const filtered = new WeakMap<typeof proto, boolean>();
-    // Give the view solver a shared stroke and a crossing at known positions.
-    proto.pick = function (x, y) {
-      point.set(this, x);
-      pick.call(this, x, y);
+    const proto = CompoundMapScene.prototype;
+    const { take_packed, pan } = proto;
+    const points = new WeakMap<typeof proto, [number, number]>();
+    proto.take_packed = function () {
+      const packed = take_packed.call(this);
+      if (!packed) return packed;
+      const { arrivals, members, triangles } = packed;
+      for (let i = 0; i < arrivals.length; i += 5) {
+        const [start, count] = arrivals.subarray(i, i + 2);
+        if (members.slice(start, start + count).join() !== "0,1,2") continue;
+        const index = (i / 5) * 6;
+        points.set(this, [
+          (triangles[index + 2] + triangles[index + 4]) / 2,
+          (triangles[index + 3] + triangles[index + 5]) / 2,
+        ]);
+        break;
+      }
+      return packed;
     };
-    proto.set_hidden_edges = function (ids) {
-      filtered.set(this, ids.includes(2));
-      set_hidden_edges.call(this, ids);
-    };
-    proto.picked_edges = function () {
-      if (filtered.get(this)) return Uint32Array.of(0, 1);
-      return point.get(this)! < 150
-        ? Uint32Array.of(0, 1, 2)
-        : Uint32Array.of(2);
+    proto.pan = function (x, y) {
+      pan.call(this, x, y);
+      const point = points.get(this);
+      if (!point) return;
+      const state = this.view_state();
+      document.documentElement.dataset.sharedArrival = JSON.stringify([
+        state.x + point[0] * state.zoom,
+        state.y + point[1] * state.zoom,
+      ]);
+      state.free();
     };
   });
+  await chooseLanguage(page, "ko");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-shared-arrival",
+    /\[/,
+  );
+  await chooseLanguage(page, "en");
   await page
     .getByRole("slider", { name: /^Minimum references/ })
     .evaluate((slider: HTMLInputElement) => {
@@ -780,32 +803,21 @@ test("shared direction counts exclude a closer hidden-only stroke at a crossing"
       slider.dispatchEvent(new Event("input", { bubbles: true }));
     });
   await expect(page.locator(".compare-map-status")).toContainText(
-    "Hidden directions · 1",
+    "Hidden directions · 2",
   );
   const tooltip = page.getByRole("tooltip");
   const picker = page.getByRole("region", {
     name: "Directions on this connection",
   });
-  for (const [x, shared] of [
-    [100, true],
-    [200, false],
-  ] as const) {
-    await canvas.evaluate((node) => {
-      node.closest(".compare-app-workspace")!.scrollTop = 0;
-    });
-    const box = (await canvas.boundingBox())!;
-    await page.mouse.move(box.x + x, box.y + 12);
-    await expect(tooltip).toContainText("2 directions");
-    if (shared) await expect(tooltip).toContainText("Hidden directions 1");
-    else await expect(tooltip).not.toContainText("Hidden directions");
-    await page.mouse.click(box.x + x, box.y + 12);
-    await expect(picker.getByRole("listitem")).toHaveCount(2);
-    if (shared) await expect(picker).toContainText("Hidden directions 1");
-    else await expect(picker).not.toContainText("Hidden directions");
-    await picker
-      .getByRole("button", { name: "Close directions" })
-      .dispatchEvent("click");
-  }
+  const [x, y] = JSON.parse(
+    (await page.locator("html").getAttribute("data-shared-arrival"))!,
+  ) as [number, number];
+  await canvas.hover({ position: { x, y } });
+  await expect(tooltip).toContainText("2 directions");
+  await expect(tooltip).toContainText("Hidden directions 1");
+  await canvas.click({ position: { x, y } });
+  await expect(picker.getByRole("listitem")).toHaveCount(2);
+  await expect(picker).toContainText("Hidden directions 1");
 });
 
 test("desktop drawers preserve the comparison map camera", async ({ page }) => {

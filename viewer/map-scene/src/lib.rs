@@ -16,8 +16,8 @@ pub use bundle::Branch;
 pub use camera::{Camera, MapView, Selection};
 pub use compound::{
     Arrival, BorderPort, CompoundDirection, CompoundError, CompoundInput, CompoundItem,
-    CompoundScene, CompoundView, DirectionEmphasis, Focus, ItemEmphasis, LabelAnchor, Overview,
-    Pin, PlacedItem, Rect, RoutedDirection, SceneHit, Stroke,
+    CompoundOptions, CompoundScene, CompoundView, DirectionEmphasis, Focus, ItemEmphasis,
+    LabelAnchor, LabelSize, Overview, Pin, PlacedItem, Rect, RoutedDirection, SceneHit, Stroke,
 };
 pub use layered::LayerDirection;
 pub use layout::{Card, Connection, EdgeInput, LayoutError, NodeInput, Scene};

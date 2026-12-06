@@ -45,6 +45,15 @@ and directions by their respective IDs. All indices and offsets are in
 records or elements of the named table. World boxes use left, top, width,
 height. CSS pixels belong to the view API.
 
+Compare sets `ordered_root` for captioned groups. Each root item gets
+a separate band along the flow, ordered by rank, ordinal and ID.
+Use the packed container box for the caption and the legend's scroll
+destination. Inside a band the scene places cards and routes normally.
+Each direction can supply `label: { kind: "measured", size: [width, height] }`
+for localized text, or `label: { kind: "omit" }` when it draws no label.
+The size includes padding in world units. A missing override uses the
+scene's numeric count size.
+
 | Field | Element type | Stride and fields |
 | --- | --- | --- |
 | `revision` | number | Caller-supplied unsigned ID |
@@ -80,7 +89,10 @@ hover and the counts setting.
 CSS-pixel camera. Convert pointer coordinates through that camera to
 propose a pin. `hit(x, y)` reports an item ID or visible real direction IDs.
 `pick(x, y)` additionally selects a unique hit. An ambiguous hit is a
-candidate list for the caller. `select(kind, id)` supports explicit choices
+candidate list for the caller. `hidden_count` counts hidden members of
+the selected stroke or arrival. Fully hidden geometry cannot win a hit.
+When two visible strokes have the same distance, the packed order
+chooses the winner. `select(kind, id)` supports explicit choices
 including groups and directions. `set_hidden_edges(ids)` updates focus and
 picking without replacing geometry.
 
@@ -121,6 +133,16 @@ uses it. Remove the legacy native layout, paint adapters, and their
 comparisons only after the Iced proof and any retained benchmarks use the
 compound API. The rank and order pass and shared camera transform serve
 both interfaces.
+
+The standalone Iced proof draws only compound primitives. In a
+graphical Linux session, run:
+
+```sh
+cargo run --locked --offline --manifest-path viewer/map-scene/proof/iced/Cargo.toml
+```
+
+The first-frame log reports the containers, cards, shared strokes and
+arrival heads drawn by the native canvas.
 
 ## Render a reference
 

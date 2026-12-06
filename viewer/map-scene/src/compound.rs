@@ -110,6 +110,22 @@ pub struct CompoundInput {
     pub flow: LayerDirection,
 }
 
+/// Optional presentation constraints for compound layout.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompoundOptions {
+    /// Put each root item in its own row in rank, ordinal and ID order.
+    pub ordered_root: bool,
+    /// Overrides by direction ID. Other directions use the numeric count size.
+    pub labels: BTreeMap<u32, LabelSize>,
+}
+
+/// A direction's label extent in world units, or its deliberate omission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LabelSize {
+    Measured(Point),
+    Omit,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompoundError {
     InvalidGraph(u32),
@@ -167,6 +183,7 @@ pub struct CompoundScene {
     routes: Vec<RoutedDirection>,
     strokes: Vec<Stroke>,
     arrivals: Vec<Arrival>,
+    labels: BTreeMap<u32, LabelSize>,
     bounds: Rect,
 }
 
@@ -177,11 +194,33 @@ impl CompoundScene {
     ///
     /// Rejects an invalid graph, out-of-range pins or conflicting fixed positions.
     pub fn layout(input: CompoundInput) -> Result<Self, CompoundError> {
+        Self::layout_with(input, CompoundOptions::default())
+    }
+
+    /// Computes a scene with optional root ordering and label extents.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects label overrides for unknown directions and malformed extents.
+    pub fn layout_with(
+        input: CompoundInput,
+        options: CompoundOptions,
+    ) -> Result<Self, CompoundError> {
         let graph = Graph::new(input)?;
+        for (&id, &label) in &options.labels {
+            if graph
+                .directions
+                .binary_search_by_key(&id, |edge| edge.id)
+                .is_err()
+                || matches!(label, LabelSize::Measured(size) if !size.into_iter().all(|v| v > 0.0 && v <= 65_536.0))
+            {
+                return Err(CompoundError::InvalidGraph(id));
+            }
+        }
         let mut spacing = 0.0;
         let mut expansions = [8.0, 16.0, 32.0, 64.0].into_iter();
         let (rects, slots, bounds, mut routes) = loop {
-            let (rects, slots) = placement::place(&graph, spacing)?;
+            let (rects, slots) = placement::place(&graph, spacing, options.ordered_root)?;
             let bounds = rects
                 .iter()
                 .copied()
@@ -207,7 +246,7 @@ impl CompoundScene {
                 }
             })
             .collect();
-        let (strokes, arrivals) = strokes::build(&mut routes, &obstacles);
+        let (strokes, arrivals) = strokes::build(&mut routes, &obstacles, &options.labels);
         let bounds = if routes.len() <= 12 {
             routes
                 .iter()
@@ -244,8 +283,13 @@ impl CompoundScene {
             routes,
             strokes,
             arrivals,
+            labels: options.labels,
             bounds,
         })
+    }
+
+    fn displays_label(&self, id: u32) -> bool {
+        self.labels.get(&id) != Some(&LabelSize::Omit)
     }
 
     #[must_use]
