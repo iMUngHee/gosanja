@@ -22,6 +22,7 @@ import {
 import { ProblemNotice } from "./problem-notice.js";
 import { SourceCode, type SourceReferenceTarget } from "./source-code.js";
 import { positionLabel, SourceText } from "../data/source-text.js";
+import { shortcut } from "../ui/shortcut.ts";
 
 export type CachedSource = {
   path: string;
@@ -264,9 +265,9 @@ export function SourcePane({
       if (navigator.clipboard) {
         void navigator.clipboard.writeText(text.text.slice(...range)).then(
           () => setCopyMessage(messages.sourceCopied),
-          () => setCopyMessage(messages.sourceCopyPrompt),
+          () => setCopyMessage(messages.sourceCopyPrompt(shortcut("C").label)),
         );
-      } else setCopyMessage(messages.sourceCopyPrompt);
+      } else setCopyMessage(messages.sourceCopyPrompt(shortcut("C").label));
     } else {
       setCopyMessage(undefined);
     }
@@ -360,7 +361,8 @@ export function SourcePane({
             <button
               type="button"
               aria-label={copy.openFind}
-              title={copy.openFind + " (Ctrl+F)"}
+              aria-keyshortcuts={shortcut("F").aria}
+              title={`${copy.openFind} (${shortcut("F").label})`}
               disabled={!text}
               aria-expanded={findOpen}
               onClick={() => {

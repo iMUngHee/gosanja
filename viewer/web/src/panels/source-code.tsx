@@ -60,7 +60,7 @@ export function SourceCode({
   const terminal = source.starts[last] === source.text.length;
   const anchorAtEnd = anchor?.line === last || anchor?.end?.[0] === last;
   const count = source.starts.length - Number(terminal && !anchorAtEnd);
-  const markersByLine = useMemo(() => {
+  const { markersByLine, markerWidth } = useMemo(() => {
     const index = new Map<number, Row[]>();
     for (const marker of markers) {
       const line = marker.location?.line;
@@ -69,7 +69,19 @@ export function SourceCode({
       if (rows) rows.push(marker);
       else index.set(line, [marker]);
     }
-    return index;
+    let slots = 0;
+    for (const rows of index.values()) {
+      const definitions = rows.filter(
+        (row) => row.location?.kind === "definition",
+      ).length;
+      const references = rows.some((row) => row.location?.kind === "reference");
+      const gaps = rows.some((row) => row.location?.kind === "gap");
+      slots = Math.max(slots, definitions + Number(references) + Number(gaps));
+    }
+    return {
+      markersByLine: index,
+      markerWidth: slots ? Math.min(slots * 12 + 4, 40) : 0,
+    };
   }, [markers]);
 
   useLayoutEffect(() => {
@@ -143,7 +155,7 @@ export function SourceCode({
     if (!mark) return;
     const frame = box.getBoundingClientRect();
     const target = mark.getBoundingClientRect();
-    const left = frame.left + 85;
+    const left = frame.left + (mark.closest("code")?.offsetLeft ?? 0);
     const right = frame.right - 12;
     if (target.left < left || target.right > right)
       box.scrollLeft += target.left - left;
@@ -183,6 +195,12 @@ export function SourceCode({
   return (
     <div
       className={wrap ? "source-code wrap" : "source-code"}
+      style={
+        {
+          "--source-marker-width": markerWidth + "px",
+          "--source-line-digits": String(count).length,
+        } as CSSProperties
+      }
       tabIndex={0}
       ref={viewport}
       aria-label={messages.verifiedSource}
@@ -217,9 +235,6 @@ export function SourceCode({
                 data-anchor={anchor?.line === number || undefined}
                 key={number}
               >
-                <span className="line-number" aria-hidden="true">
-                  {number + 1}
-                </span>
                 <span className="line-markers">
                   {evidence
                     ?.filter((row) => row.location?.kind === "definition")
@@ -253,6 +268,9 @@ export function SourceCode({
                       </span>
                     ) : null;
                   })}
+                </span>
+                <span className="line-number" aria-hidden="true">
+                  {number + 1}
                 </span>
                 <code style={lineStyle}>
                   {highlight(

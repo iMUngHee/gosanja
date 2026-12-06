@@ -68,7 +68,192 @@ function address(page: Page) {
   return JSON.parse(new URL(page.url()).searchParams.get("view") ?? "{}");
 }
 
+async function openLargeFolderFixture(
+  page: Page,
+  fromAddress = false,
+  hideTests = false,
+) {
+  const direct = Array.from({ length: 92 }, (_, index) => {
+    const suffix = "x".repeat(index % 33);
+    const testSuffix = index % 8 === 0 ? ".test" : "";
+    return `wide/card_${String(index).padStart(2, "0")}${suffix}${testSuffix}.rs`;
+  });
+  const nested = Array.from({ length: 93 }, (_, index) => {
+    const directory = index % 4;
+    return `wide/group_${directory}/child_${String(index).padStart(2, "0")}.rs`;
+  });
+  const paths = [...direct, ...nested].sort();
+  const key = (path: string) => `fixture:${path}`;
+  const sha256 = createHash("sha256").update("x\n").digest("hex");
+  const rows = (values: object[]) =>
+    values.map((value) => JSON.stringify(value)).join("\n") + "\n";
+  const files = rows(
+    paths.map((path) => ({
+      path,
+      language: "rust",
+      bytes: 2,
+      lines: 1,
+      sha256,
+      test: path.endsWith(".test.rs") ? "file" : undefined,
+    })),
+  );
+  const entities = rows(
+    paths.map((path) => ({
+      key: key(path),
+      kind: "rust:function",
+      role: "callable",
+      name: "x",
+      def: { file: path, name: [0, 0, 0, 1] },
+      src: "fixture",
+    })),
+  );
+  const edges = direct.flatMap((path, index) =>
+    [
+      direct[index + 1],
+      index % 7 === 0 ? direct[index + 11] : undefined,
+      index % 9 === 0 ? nested[index] : undefined,
+    ].flatMap((target) =>
+      target
+        ? [
+            {
+              from: key(path),
+              to: key(target),
+              rel: "ref",
+              roles: ["read"],
+              sites: [[path, 0, 0, 0, 1]],
+              src: "fixture",
+            },
+          ]
+        : [],
+    ),
+  );
+  const manifest = JSON.parse(
+    await readFile(
+      resolve(fixtures, "rust-basic/expected/manifest.json"),
+      "utf8",
+    ),
+  );
+  manifest.project.name = "wide-directory-fixture";
+  manifest.scopes[0].layers.build = "present";
+  manifest.counts = {
+    files: paths.length,
+    entities: paths.length,
+    externals: 0,
+    relations: edges.length,
+    syntax: 0,
+    gaps: 0,
+    targets: 0,
+    dropped_local_references: 0,
+  };
+  const tables = new Map([
+    ["manifest.json", JSON.stringify(manifest)],
+    ["files.jsonl", files],
+    ["entities.jsonl", entities],
+    ["relations.jsonl", rows(edges)],
+  ]);
+  await page.route(/\/snap\/large-folder\/[^/]+$/, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: tables.get(name ?? "") ?? "",
+    });
+  });
+  const directory = fromAddress ? "wide" : "";
+  const query = new URLSearchParams({
+    lang: "en",
+    snapshot: "/snap/large-folder/",
+    view: JSON.stringify({
+      section: "Structure",
+      directory,
+      route: { kind: "files", directory },
+      offset: 0,
+      hideTests,
+      map: {
+        scope: fromAddress
+          ? { kind: "directory", path: directory }
+          : { kind: "snapshot" },
+      },
+    }),
+  });
+  await page.goto("/viewer/?" + query.toString());
+  if (!fromAddress) {
+    await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+    await pick(page, "wide");
+    await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
+  }
+}
+
 test.use({ viewport: { width: 1600, height: 1000 } });
+
+for (const fromAddress of [false, true]) {
+  for (const hideTests of [false, true]) {
+    const entry = fromAddress ? "address" : "parent";
+    const tests = hideTests ? "hidden" : "included";
+    test(`a folder with many direct files opens from its ${entry} with tests ${tests}`, async ({
+      page,
+    }) => {
+      await openLargeFolderFixture(page, fromAddress, hideTests);
+      await expect(
+        mapRows(page).locator("ul").first().getByRole("button"),
+      ).toHaveCount(hideTests ? 84 : 96);
+      await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+      await expect(canvas(page)).toHaveAttribute("aria-busy", "false");
+      await expect
+        .poll(() => address(page).map.scope)
+        .toEqual({ kind: "directory", path: "wide" });
+      await expect(
+        mapRows(page).locator("ul").last().getByRole("button").first(),
+      ).toContainText("→");
+    });
+  }
+}
+
+test("a failed map gives recovery advice and the worker's reason", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    let failed = false;
+    window.Worker = class extends NativeWorker {
+      override postMessage(
+        message: { input?: { items?: unknown[] } },
+        options?: StructuredSerializeOptions,
+      ) {
+        if (!failed && message.input?.items?.length === 96) {
+          failed = true;
+          queueMicrotask(() =>
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: { error: "compound map exceeds its routing grid limit" },
+              }),
+            ),
+          );
+        } else super.postMessage(message, options);
+      }
+    };
+  });
+  await openLargeFolderFixture(page);
+  const alert = page
+    .getByRole("alert")
+    .filter({ hasText: /open a subfolder/i });
+  await expect(alert).toContainText(/filter/i);
+  await expect(alert).toContainText(/wide/);
+  await expect(alert).toContainText(/showing the previous scope/i);
+  await expect
+    .poll(() => address(page).map.scope)
+    .toEqual({ kind: "snapshot" });
+  await expect(scopeBar(page)).not.toContainText("wide");
+  await alert.getByText("Technical diagnostic", { exact: true }).click();
+  await expect(alert).toContainText(
+    "compound map exceeds its routing grid limit",
+  );
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect
+    .poll(() => address(page).map.scope)
+    .toEqual({ kind: "directory", path: "wide" });
+  await expect(canvas(page)).toHaveAttribute("aria-busy", "false");
+});
 
 test("a physical root keeps directories collapsed and restores explicit expansion", async ({
   page,

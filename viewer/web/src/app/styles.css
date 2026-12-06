@@ -655,7 +655,8 @@ progress {
   text-indent: calc(0px - var(--hanging-indent));
 }
 .line-number {
-  min-width: 48px;
+  flex: none;
+  inline-size: max(48px, calc(var(--source-line-digits) * 1ch + 17px));
   text-align: right;
   padding-inline: 8px;
   color: var(--muted);
@@ -663,12 +664,17 @@ progress {
   user-select: none;
 }
 .line-markers {
-  min-width: 38px;
-  padding-inline: 4px;
+  flex: 0 0 var(--source-marker-width);
+  min-inline-size: 0;
   display: flex;
   gap: 2px;
   align-items: start;
   color: var(--muted);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.line-markers > * {
+  flex: none;
 }
 .line-markers .atlas-icon {
   width: 10px;

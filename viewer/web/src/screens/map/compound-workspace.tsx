@@ -70,6 +70,7 @@ import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapPolicyEvidence } from "../../panels/map-policy-evidence.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
+import { Notice } from "../../ui/notice.js";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
 import {
@@ -367,6 +368,12 @@ export function CompoundWorkspace({
     "--shell-reader": readerWidth + "px",
   } as CSSProperties;
   const [problem, setProblem] = useState<Problem>();
+  const [layoutFailure, setLayoutFailure] = useState<{
+    basis: string;
+    scope: MapScope;
+    diagnostic?: string;
+    recovered: boolean;
+  }>();
   const [retry, setRetry] = useState<{ target: MapLocation; basis: string }>();
   const [retryRevision, setRetryRevision] = useState(0);
   const latestNavigation = useRef<MapLocation | undefined>(undefined);
@@ -568,6 +575,9 @@ export function CompoundWorkspace({
     hideTests,
     mapDirection,
   ]);
+  const failedLayout =
+    layoutFailure?.basis === retryBasis ? layoutFailure : undefined;
+  const retryTarget = retry?.basis === retryBasis ? retry.target : undefined;
 
   useEffect(() => {
     if (retry && retry.basis !== retryBasis) setRetry(undefined);
@@ -2086,16 +2096,30 @@ export function CompoundWorkspace({
             onOpenChange={setFilterOpen}
           />
         </header>
-        {problem && (
-          <div className="map-projection-error">
-            <ProblemNotice problem={problem} />
-            {retry?.basis === retryBasis && (
+        {(failedLayout || problem) && (
+          <div
+            className="map-projection-error"
+            data-layout-failure={failedLayout ? "" : undefined}
+          >
+            {failedLayout ? (
+              <Notice
+                description={copy.layoutFailed(
+                  scopeTitle(failedLayout.scope, copy.home),
+                  failedLayout.recovered,
+                )}
+                diagnosticText={failedLayout.diagnostic}
+                labels={messages}
+              />
+            ) : (
+              problem && <ProblemNotice problem={problem} />
+            )}
+            {retryTarget && (
               <button
                 type="button"
                 onClick={() => {
-                  const target = retry.target;
                   setRetry(undefined);
-                  restoreNavigation(target, false);
+                  setLayoutFailure(undefined);
+                  restoreNavigation(retryTarget, false);
                   setRetryRevision((previous) => previous + 1);
                 }}
               >
@@ -2104,7 +2128,7 @@ export function CompoundWorkspace({
             )}
           </div>
         )}
-        {!problem && !scene && (
+        {!failedLayout && !problem && !scene && (
           <p className="map-scope-loading" role="status">
             {copy.loadingScope}
           </p>
@@ -2150,8 +2174,9 @@ export function CompoundWorkspace({
             label={{
               map: copy.map,
               sites: copy.siteCount,
-              retry: copy.retry,
               ...copy.canvas,
+              unavailable: undefined,
+              retry: retryTarget ? undefined : copy.retry,
             }}
             onPins={savePins}
             onUnplacedLabels={setUnplacedLabels}
@@ -2223,19 +2248,25 @@ export function CompoundWorkspace({
             definitionCards={fileScope ? definitionCards : undefined}
             definitionFocus={definitionFocus}
             projectionPending={projectionPending}
-            onLayout={(ready) => {
+            onLayout={(ready, error) => {
               if (ready) {
+                setLayoutFailure((failure) =>
+                  failure?.recovered && failure.basis === retryBasis
+                    ? failure
+                    : undefined,
+                );
                 renderedProjection.current = projection;
                 setPaintedProjection(projection);
                 acceptedNavigation.current = latestNavigation.current;
-              } else if (renderedProjection.current) {
-                setProblem(
-                  problemFrom(
-                    new Error(copy.canvas.unavailable),
-                    "snapshotFailed",
-                  ),
-                );
-                recoverNavigation();
+              } else {
+                const previous = acceptedNavigation.current;
+                setLayoutFailure({
+                  basis: previous?.basis ?? retryBasis,
+                  scope,
+                  diagnostic: problemFrom(error, "requestFailed").diagnostic,
+                  recovered: !!previous,
+                });
+                if (previous) recoverNavigation();
               }
             }}
             definitionCamera={definitionCamera}

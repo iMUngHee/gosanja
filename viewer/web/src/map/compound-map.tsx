@@ -143,7 +143,7 @@ type CanvasAction =
 type Labels = {
   map: string;
   loading: string;
-  unavailable: string;
+  unavailable?: string;
   retry?: string;
   fit: string;
   zoomIn: string;
@@ -236,7 +236,7 @@ export function CompoundMap({
   definitionFocus?: DefinitionFocus;
   definitionCamera?: RefObject<DefinitionCameraControl | undefined>;
   projectionPending?: boolean;
-  onLayout?: (ready: boolean) => void;
+  onLayout?: (ready: boolean, error?: unknown) => void;
 }) {
   const selectionKind = selection?.kind;
   const selectionId = selection?.id;
@@ -688,12 +688,12 @@ export function CompoundMap({
         throw error;
       }
     };
-    void rebuild().catch(() => {
+    void rebuild().catch((error: unknown) => {
       if (!live || requested.current !== layoutRequest) return;
       if (currentDrop) {
         setDrop(undefined);
         hidePreview();
-      } else layoutHandler.current?.(false);
+      } else layoutHandler.current?.(false, error);
       setFailed(true);
       setLayoutPending(false);
     });
@@ -1708,11 +1708,13 @@ export function CompoundMap({
           peerCues.some(({ position }) => !position) || undefined
         }
       >
-        {(pending || failed) && (
+        {(pending || (failed && (label.unavailable || label.retry))) && (
           <div className="compound-map-notice">
-            <span role="status">
-              {pending ? label.loading : label.unavailable}
-            </span>
+            {(pending || label.unavailable) && (
+              <span role="status">
+                {pending ? label.loading : label.unavailable}
+              </span>
+            )}
             {failed && !pending && label.retry && (
               <button
                 type="button"

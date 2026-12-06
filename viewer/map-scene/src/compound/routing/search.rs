@@ -1,6 +1,6 @@
 use std::{
     cmp::{Ordering, Reverse},
-    collections::{BTreeMap, BinaryHeap},
+    collections::{BTreeMap, BinaryHeap, HashMap},
 };
 
 use crate::Point;
@@ -84,6 +84,41 @@ impl Compartment {
         if same(from, to) {
             return Ok(());
         }
+        let axes = self.axes(from, to, true);
+        let oversized = axes[0].len().saturating_mul(axes[1].len()) > GRID_LIMIT;
+        let quick = self.simple_path(edge, from, to, &axes);
+        let route = if let Some(points) = quick.as_ref().filter(|points| {
+            oversized
+                || points
+                    .array_windows()
+                    .map(|&[a, b]| distance(a, b))
+                    .sum::<f64>()
+                    <= distance(from, to) + 2.0 * TURN_COST
+        }) {
+            points.clone()
+        } else {
+            let compact =
+                oversized.then(|| self.search(edge, from, to, &self.axes(from, to, false)));
+            let searched = match compact {
+                Some(Ok(Some(points))) => Ok(Some(points)),
+                _ => self.search(edge, from, to, &axes),
+            };
+            match searched {
+                Ok(Some(points)) => points,
+                Ok(None) => quick.ok_or(CompoundError::Unroutable {
+                    edge: edge.direction.id,
+                })?,
+                Err(error) => quick.ok_or(error)?,
+            }
+        };
+        for &[a, b] in route.array_windows() {
+            self.claim(a, b, Some(edge));
+        }
+        path.extend(route.into_iter().skip(1));
+        Ok(())
+    }
+
+    fn axes(&self, from: Point, to: Point, refined: bool) -> [Vec<f64>; 2] {
         let mut axes = [
             vec![self.frame.min[0], from[0], to[0], self.frame.max[0]],
             vec![self.frame.min[1], from[1], to[1], self.frame.max[1]],
@@ -101,9 +136,11 @@ impl Compartment {
                     .filter_map(|&[a, b]| (b - a > 6.0).then_some(f64::midpoint(a, b))),
             );
             values.extend(faces);
-            let base = values.clone();
-            for c in base {
-                values.extend([c - LANE_PITCH, c + LANE_PITCH]);
+            if refined {
+                let base = values.clone();
+                for c in base {
+                    values.extend([c - LANE_PITCH, c + LANE_PITCH]);
+                }
             }
             values.extend(self.lanes[1 - i].keys().flat_map(|&key| {
                 let at = ordinate(key);
@@ -113,29 +150,7 @@ impl Compartment {
             values.sort_unstable_by(f64::total_cmp);
             values.dedup_by(|a, b| a.total_cmp(b).is_eq());
         }
-        let quick = self.simple_path(edge, from, to, &axes);
-        let route = if let Some(points) = quick.as_ref().filter(|points| {
-            points
-                .array_windows()
-                .map(|&[a, b]| distance(a, b))
-                .sum::<f64>()
-                <= distance(from, to) + 2.0 * TURN_COST
-        }) {
-            points.clone()
-        } else {
-            match self.search(edge, from, to, &axes) {
-                Ok(Some(points)) => points,
-                Ok(None) => quick.ok_or(CompoundError::Unroutable {
-                    edge: edge.direction.id,
-                })?,
-                Err(error) => quick.ok_or(error)?,
-            }
-        };
-        for &[a, b] in route.array_windows() {
-            self.claim(a, b, Some(edge));
-        }
-        path.extend(route.into_iter().skip(1));
-        Ok(())
+        axes
     }
 
     fn simple_path(
@@ -244,9 +259,9 @@ impl Compartment {
         let [xs, ys] = axes;
         let width = xs.len();
         let height = ys.len();
-        let size = width
+        let slots = width
             .checked_mul(height)
-            .filter(|&n| n <= GRID_LIMIT)
+            .and_then(|vertices| vertices.checked_mul(2))
             .ok_or(CompoundError::Capacity("routing grid"))?;
         let point = |vertex: usize| [xs[vertex % width], ys[vertex / width]];
         let vertex = |p: Point| -> Option<usize> {
@@ -262,7 +277,11 @@ impl Compartment {
             length: cost.length + (1.0 - SHARED_DISCOUNT) * distance(point(vertex), to),
             ..cost
         };
-        let mut states = vec![None; size * 2];
+        let mut states = if slots <= GRID_LIMIT * 2 {
+            SearchStates::Dense(vec![None; slots])
+        } else {
+            SearchStates::Sparse(HashMap::new())
+        };
         let mut queue = BinaryHeap::new();
         let initial = Cost {
             turns: 0,
@@ -270,18 +289,21 @@ impl Compartment {
         };
         for arrival in 0..2 {
             let state = start * 2 + arrival;
-            states[state] = Some((initial, state));
+            states.record(state, (initial, state))?;
             queue.push(Reverse((estimate(start, initial), initial, state)));
         }
         while let Some(Reverse((_, cost, state))) = queue.pop() {
-            if states[state].is_some_and(|(existing, _)| existing != cost) {
+            if states
+                .get(state)
+                .is_some_and(|(existing, _)| existing != cost)
+            {
                 continue;
             }
             let v = state / 2;
             if v == end {
                 let mut result = vec![point(v)];
                 let mut cursor = state;
-                while let Some((_, previous)) = states[cursor] {
+                while let Some((_, previous)) = states.get(cursor) {
                     if previous == cursor {
                         result.reverse();
                         return Ok(Some(result));
@@ -310,13 +332,44 @@ impl Compartment {
                     turns: cost.turns + u32::from(state % 2 != run),
                     length: cost.length + self.run_cost(edge, a, b),
                 };
-                if states[to_state].is_none_or(|(old, _)| next_cost < old) {
-                    states[to_state] = Some((next_cost, state));
+                if states.get(to_state).is_none_or(|(old, _)| next_cost < old) {
+                    states.record(to_state, (next_cost, state))?;
                     queue.push(Reverse((estimate(next, next_cost), next_cost, to_state)));
                 }
             }
         }
         Ok(None)
+    }
+}
+
+type SearchState = (Cost, usize);
+
+// A large room can have many possible positions far away from the route.
+// Only allocate the states it visits, without removing any obstacle or lane coordinates.
+enum SearchStates {
+    Dense(Vec<Option<SearchState>>),
+    Sparse(HashMap<usize, SearchState>),
+}
+
+impl SearchStates {
+    fn get(&self, id: usize) -> Option<SearchState> {
+        match self {
+            Self::Dense(states) => states[id],
+            Self::Sparse(states) => states.get(&id).copied(),
+        }
+    }
+
+    fn record(&mut self, id: usize, state: SearchState) -> Result<(), CompoundError> {
+        match self {
+            Self::Dense(states) => states[id] = Some(state),
+            Self::Sparse(states) => {
+                if states.len() >= GRID_LIMIT && !states.contains_key(&id) {
+                    return Err(CompoundError::Capacity("routing search states"));
+                }
+                states.insert(id, state);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -412,6 +465,38 @@ mod tests {
         assert_eq!(path.last(), Some(&to));
         assert!(path.iter().any(|p| p[1] >= 75.0));
         assert!(path.iter().any(|p| p[1] <= 25.0));
+    }
+
+    #[test]
+    fn a_large_room_routes_between_walls_without_allocating_the_whole_grid() {
+        let frame = Rect::at([0.0, 0.0], [1000.0, 1000.0]);
+        let mut obstacles = vec![
+            Rect::at([20.0, -5.0], [20.0, 80.0]),
+            Rect::at([60.0, 25.0], [20.0, 980.0]),
+        ];
+        obstacles.extend((0..100).map(|index| {
+            let offset = 150.0 + 7.1 * f64::from(index);
+            Rect::at([offset, offset], [2.0, 3.0])
+        }));
+        let from = [10.0, 50.0];
+        let to = [90.0, 50.0];
+        let room = Compartment::new(frame, obstacles);
+        let refined = room.axes(from, to, true);
+        assert!(refined[0].len() * refined[1].len() > GRID_LIMIT);
+        let precise = room.search(EDGE, from, to, &refined).unwrap().unwrap();
+        assert_eq!(precise.last(), Some(&to));
+        assert!(precise.array_windows().all(|&[a, b]| room.clear(EDGE, a, b)));
+        let mut search = room.clone();
+        let mut route = vec![from];
+        search.connect(EDGE, from, to, &mut route).unwrap();
+        assert_eq!(route.last(), Some(&to));
+        assert!(route.array_windows().all(|&[a, b]| room.clear(EDGE, a, b)));
+        assert!(route.iter().any(|p| p[1] >= 75.0));
+        assert!(route.iter().any(|p| p[1] <= 25.0));
+
+        let mut repeat = vec![from];
+        room.clone().connect(EDGE, from, to, &mut repeat).unwrap();
+        assert_eq!(route, repeat);
     }
 
     #[test]

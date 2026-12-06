@@ -59,6 +59,8 @@ const en = {
   readerWidth: "Reader width",
   browseEvidence: "Browse evidence",
   loadingScope: "Opening map.",
+  layoutFailed: (scope: string, recovered: boolean) =>
+    `Could not draw ${scope}.${recovered ? " Showing the previous scope." : ""} Open a subfolder or narrow the filters.`,
   retry: "Try again",
   expiredCycle: "The saved cycle is unavailable in this scope.",
   expiredSite: "The previous reference location could not be restored.",
@@ -208,6 +210,8 @@ const ko: typeof en = {
   readerWidth: "원문 패널 너비",
   browseEvidence: "탐색 메뉴",
   loadingScope: "지도를 여는 중",
+  layoutFailed: (scope, recovered) =>
+    `${scope} 지도를 그리지 못했습니다.${recovered ? " 이전 범위의 지도를 보여 줍니다." : ""} 하위 폴더를 열거나 필터로 표시할 항목을 줄이세요.`,
   retry: "다시 시도",
   expiredCycle: "이 범위에서 저장한 순환을 찾을 수 없습니다.",
   expiredSite: "이전에 선택한 참조 위치를 복원할 수 없습니다.",

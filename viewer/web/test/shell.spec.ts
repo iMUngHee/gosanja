@@ -15,6 +15,99 @@ const fixtures =
   env.GOSANJA_FIXTURES ??
   fileURLToPath(new URL("../../../fixtures", import.meta.url));
 
+for (const [platform, label, modifier] of [
+  ["MacIntel", "⌘", "Meta"],
+  ["Linux x86_64", "Ctrl", "Control"],
+]) {
+  test(`shortcut labels and accessible keys match ${platform}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((platform) => {
+      Object.defineProperty(navigator, "platform", { value: platform });
+    }, platform);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.goto("/viewer/?lang=en");
+    const command = page.locator(".shell-command-button");
+    await expect(command.locator("kbd")).toHaveText(`${label} K`);
+    await expect(command).toHaveAttribute("aria-keyshortcuts", `${modifier}+K`);
+    await openSnapshotUrl(page, "/snap/rust-basic/");
+    const explorer = page
+      .locator(".shell-title-actions button[aria-keyshortcuts]")
+      .first();
+    await expect(explorer).toHaveAttribute(
+      "aria-keyshortcuts",
+      `${modifier}+B`,
+    );
+    await explorer.hover();
+    await expect(page.getByRole("tooltip").locator("kbd")).toHaveText(
+      `${label} B`,
+    );
+    const settings = page.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    });
+    await expect(settings).toHaveAttribute(
+      "aria-keyshortcuts",
+      `${modifier}+,`,
+    );
+    await settings.hover();
+    await expect(page.getByRole("tooltip").locator("kbd")).toHaveText(
+      `${label} ,`,
+    );
+    await page.keyboard.press(`${modifier}+k`);
+    await expect(
+      page.getByRole("option", { name: /Toggle Explorer/i }).locator("kbd"),
+    ).toHaveText(`${label} B`);
+    await page.keyboard.press("Escape");
+    await searchDefinition(page, "render");
+    const reader = page.getByRole("region", { name: "Source evidence" });
+    await reader
+      .getByLabel("Choose source folder", { exact: true })
+      .setInputFiles(resolve(fixtures, "rust-basic"));
+    const find = reader.getByRole("button", { name: "Find in file" });
+    await expect(find).toBeEnabled();
+    await expect(find).toHaveAttribute("title", `Find in file (${label} F)`);
+    await page.keyboard.press(`${modifier}+f`);
+    await expect(reader.getByLabel("Find in source")).toBeFocused();
+  });
+}
+
+test("source text starts beside the line number with or without markers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/snap/rust-basic/");
+  await searchDefinition(page, "render");
+  await page
+    .getByLabel("Choose source folder", { exact: true })
+    .setInputFiles(resolve(fixtures, "rust-basic"));
+  const reader = page.getByRole("region", { name: "Source evidence" });
+  const marker = reader.locator(".line-markers button").first();
+  await expect(marker).toBeVisible();
+  const offsets = await reader.locator(".code-line").evaluateAll((lines) => {
+    return [true, false].map((marked) => {
+      const line = lines.find(
+        (line) => !!line.querySelector(".line-markers > *") === marked,
+      );
+      const number = line
+        ?.querySelector(".line-number")
+        ?.getBoundingClientRect();
+      const code = line?.querySelector("code")?.getBoundingClientRect();
+      return number && code
+        ? { left: code.left, gap: code.left - number.right }
+        : undefined;
+    });
+  });
+  const [marked, plain] = offsets;
+  expect(marked).toBeDefined();
+  expect(plain).toBeDefined();
+  expect(marked?.left).toBe(plain?.left);
+  expect(plain?.gap).toBeLessThanOrEqual(2);
+  await marker.focus();
+  await expect(marker).toBeFocused();
+});
+
 test("opening a snapshot retries after the prepared worker fails", async ({
   page,
 }) => {

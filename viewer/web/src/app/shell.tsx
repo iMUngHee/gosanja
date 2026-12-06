@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   Button,
   ProgressBar,
@@ -12,6 +12,22 @@ import { useCompareText } from "../i18n/compare-messages.ts";
 import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
+import { shortcut } from "../ui/shortcut.ts";
+
+function ShortcutButton({
+  shortcutKey,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "ref"> & { shortcutKey: string }) {
+  return (
+    <Button
+      {...props}
+      ref={(button) => {
+        // React Aria filters aria-keyshortcuts out of its button props.
+        button?.setAttribute("aria-keyshortcuts", shortcut(shortcutKey).aria);
+      }}
+    />
+  );
+}
 
 export type ShellScreen = "map" | "summary" | "compare";
 const screens = [
@@ -85,23 +101,23 @@ export function ViewerShell({
             </span>
           )}
         </div>
-        <Button
+        <ShortcutButton
           className="shell-command-button"
           onPress={openCommand}
-          aria-keyshortcuts="Control+K"
+          shortcutKey="K"
         >
           <AtlasIcon name="search" />
           <span>{copy.commandPlaceholder}</span>
-          <kbd>Ctrl K</kbd>
-        </Button>
+          <kbd>{shortcut("K").label}</kbd>
+        </ShortcutButton>
         <div className="shell-title-actions">
           {screen === "map" && overview && (
             <>
               <TooltipTrigger delay={400}>
-                <Button
+                <ShortcutButton
                   className="shell-icon-button"
                   aria-label={copy.toggleExplorer}
-                  aria-keyshortcuts="Control+B"
+                  shortcutKey="B"
                   onPress={toggleExplorer}
                 >
                   <span
@@ -109,16 +125,16 @@ export function ViewerShell({
                     data-panel-side="left"
                     aria-hidden="true"
                   />
-                </Button>
+                </ShortcutButton>
                 <Tooltip className="shell-tooltip">
-                  {copy.toggleExplorer} <kbd>Ctrl B</kbd>
+                  {copy.toggleExplorer} <kbd>{shortcut("B").label}</kbd>
                 </Tooltip>
               </TooltipTrigger>
               <TooltipTrigger delay={400}>
-                <Button
+                <ShortcutButton
                   className="shell-icon-button"
                   aria-label={copy.toggleReader}
-                  aria-keyshortcuts="Control+J"
+                  shortcutKey="J"
                   onPress={toggleReader}
                 >
                   <span
@@ -126,9 +142,9 @@ export function ViewerShell({
                     data-panel-side="right"
                     aria-hidden="true"
                   />
-                </Button>
+                </ShortcutButton>
                 <Tooltip className="shell-tooltip">
-                  {copy.toggleReader} <kbd>Ctrl J</kbd>
+                  {copy.toggleReader} <kbd>{shortcut("J").label}</kbd>
                 </Tooltip>
               </TooltipTrigger>
             </>
@@ -171,16 +187,16 @@ export function ViewerShell({
             </TooltipTrigger>
           ))}
         <TooltipTrigger delay={400}>
-          <Button
+          <ShortcutButton
             className="shell-icon-button shell-settings-button"
             aria-label={copy.settings}
-            aria-keyshortcuts="Control+,"
+            shortcutKey=","
             onPress={openSettings}
           >
             <AtlasIcon name="settings" />
-          </Button>
+          </ShortcutButton>
           <Tooltip className="shell-tooltip">
-            {copy.settings} <kbd>Ctrl ,</kbd>
+            {copy.settings} <kbd>{shortcut(",").label}</kbd>
           </Tooltip>
         </TooltipTrigger>
       </nav>

@@ -367,7 +367,7 @@ const messages = {
   showHighlightedSource: "Show highlighted source",
   selectAndCopy: "Select and copy source",
   sourceCopied: "Source copied.",
-  sourceCopyPrompt: "Source selected. Press Ctrl+C or Command+C to copy.",
+  sourceCopyPrompt: (key: string) => `Source selected. Press ${key} to copy.`,
   sourceDetails: "Source positions and coverage",
   fullSource: "Full verified source",
   verifiedSource: "Verified source text",

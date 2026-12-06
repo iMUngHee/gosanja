@@ -28,6 +28,12 @@ when the initial placement cannot supply this clearance. A shared
 stroke or arrival names only its real members. An individual direction
 keeps its own ordered stroke indices.
 
+For larger routing grids, a valid short-bend route can avoid searching the
+grid. When a search is necessary, start with card boundaries, clearance
+lanes, and ports. Try the finer coordinates if those choices cannot route
+the direction. Large grids store visited states on demand and use a fixed
+search-state budget.
+
 In horizontal flow, connected root containers use dependency ranks so a
 forward direction can cross between the facing group boundaries. Where
 rank spacing reserves room for counts, it uses the label extent along the
@@ -59,7 +65,9 @@ of the same viewer build. Keep the camera, hit testing, and focus with the
 displayed scene. Publish new geometry and a successful pin change together.
 While a replacement is pending, the displayed scene remains available for
 panning and zooming. A cancelled or rejected replacement cannot alter the
-displayed geometry or persisted pins.
+displayed geometry or persisted pins. When Structure returns to an earlier
+scope after a rejected layout, its breadcrumb identifies the displayed scope
+and its notice names the scope that failed and retains the layout diagnostic.
 
 Compare sets `ordered_root` for captioned groups. Each root item gets
 a separate band along the flow, ordered by rank, ordinal and ID.

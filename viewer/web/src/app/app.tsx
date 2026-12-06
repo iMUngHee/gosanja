@@ -89,6 +89,7 @@ import {
 } from "../screens/compare/entry.tsx";
 import type { CachedSource } from "../panels/source.js";
 import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
+import { shortcut } from "../ui/shortcut.ts";
 import "./shell.css";
 
 const initialMap = (): Navigation => ({
@@ -897,16 +898,16 @@ function Viewer({
       ) : null,
   };
   const workspaceCommands = [
-    ["explorer", copy.toggleExplorer, "Ctrl B", "b", true],
-    ["reader", copy.toggleReader, "Ctrl J", "j", true],
+    ["explorer", copy.toggleExplorer, shortcut("B").label, "b", true],
+    ["reader", copy.toggleReader, shortcut("J").label, "j", true],
     ["zoom-in", messages.structure.zoomIn, "+", "+", false],
     ["zoom-out", messages.structure.zoomOut, "-", "-", false],
     ["fit", messages.structure.fit, "0", "0", false],
     ["up", messages.parentFolder, "Backspace", "backspace", false],
     ["previous-site", messages.previousSite, "[", "[", false],
     ["next-site", messages.nextSite, "]", "]", false],
-    ["find", messages.findInSource, "Ctrl F", "f", true],
-    ["line", messages.sourceLine, "Ctrl G", "g", true],
+    ["find", messages.findInSource, shortcut("F").label, "f", true],
+    ["line", messages.sourceLine, shortcut("G").label, "g", true],
     ["clear", copy.clearSelection, "Esc", "escape", false],
   ] as const;
   const commands: Command[] = [
@@ -922,7 +923,7 @@ function Viewer({
     {
       id: "settings",
       title: copy.settings,
-      shortcut: "Ctrl ,",
+      shortcut: shortcut(",").label,
       action: () => showOverlay("settings"),
     },
     ...history

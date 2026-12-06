@@ -331,8 +331,8 @@ export function korean(): Catalog {
       showHighlightedSource: "구문 강조된 원문 표시",
       selectAndCopy: "원문 선택 및 복사",
       sourceCopied: "원문을 복사했습니다.",
-      sourceCopyPrompt:
-        "원문을 선택했습니다. Ctrl+C 또는 Command+C로 복사하세요.",
+      sourceCopyPrompt: (key: string) =>
+        `원문을 선택했습니다. ${key}로 복사하세요.`,
       sourceDetails: "원문 위치와 근거 범위",
       fullSource: "검증된 전체 원문",
       verifiedSource: "검증된 원문",
