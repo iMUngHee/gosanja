@@ -8,8 +8,9 @@ mod theme;
 pub use camera::{Camera, Selection};
 pub use compound::{
     Arrival, BorderPort, CompoundDirection, CompoundError, CompoundInput, CompoundItem,
-    CompoundOptions, CompoundScene, CompoundView, DirectionEmphasis, Focus, ItemEmphasis,
-    LabelAnchor, LabelSize, Overview, Pin, PlacedItem, Rect, RoutedDirection, SceneHit, Stroke,
+    CompoundOptions, CompoundScene, CompoundView, DirectionEmphasis, Focus, HistoricalArea,
+    HistoricalInput, ItemEmphasis, LabelAnchor, LabelSize, Overview, Pin, PlacedItem, Rect,
+    RoutedDirection, SceneHit, Stroke,
 };
 pub use layered::LayerDirection;
 pub use theme::{Palette, Theme};

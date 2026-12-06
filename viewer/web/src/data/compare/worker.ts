@@ -17,8 +17,19 @@ import type {
   SourceEvidence,
   SourceRequest,
 } from "../../../bindings/gosanja_web.js";
-import { beyondLimit, problemFrom, type Problem } from "../input.ts";
+import {
+  beyondLimit,
+  problemFrom,
+  type Problem,
+  type SnapshotInput,
+} from "../input.ts";
+import {
+  readSnapshotPair,
+  type SnapshotPair,
+  type SnapshotReceipt,
+} from "./snapshot-pair.ts";
 import { SourceSyntax, type Tokens } from "../source-syntax.ts";
+import { snapshotIdentity } from "../snapshot-identity.ts";
 import type { BundleFile, OriginalReader } from "../source-input.ts";
 import { readComparisonArchive } from "./archive.ts";
 import {
@@ -44,6 +55,25 @@ import {
   type ComparisonProgress,
 } from "./input.ts";
 
+import type { Send } from "../browser-worker.ts";
+import type { Payload } from "../worker.ts";
+
+type SideRequest = Extract<
+  Parameters<Send>[0],
+  {
+    kind:
+      | "query"
+      | "map"
+      | "attach"
+      | "open-source"
+      | "source"
+      | "markers"
+      | "source-lines"
+      | "syntax"
+      | "detach";
+  }
+>;
+
 type SourcePath = { side: Side; path: string };
 type Direction = { from: number; to: number; hideTests: boolean };
 type EvidenceTarget = { side: Side; entity: string; anchors: CompareAnchor[] };
@@ -56,10 +86,16 @@ type SourceAttachment = SourcePath & {
 export type CompareCommand =
   | {
       kind: "compareOpen";
-      input: ComparisonInput | ComparisonFile;
+      input: ComparisonInput | ComparisonFile | SnapshotPair;
       profile?: CompareProfile;
       revisions?: RevisionIds;
     }
+  | { kind: "compareSnapshot"; side: Side; request: SideRequest }
+  | {
+      kind: "compareTree";
+      request: Extract<SideRequest, { kind: "query" }>["query"];
+    }
+  | { kind: "compareSideInput"; side: Side }
   | { kind: "comparePairedMap"; request: PairedMapRequest }
   | { kind: "comparePairedDirection"; request: PairedDirectionEvidenceRequest }
   | { kind: "compareQuery"; query: CompareRequest }
@@ -108,12 +144,16 @@ export type CompareReply =
   | (ComparisonProgress & { kind: "compareProgress" })
   | {
       kind: "compareLoaded";
-      view: CompareView;
+      view?: CompareView;
+      receipts?: Record<Side, SnapshotReceipt>;
+      archiveInput?: ComparisonFile;
       bytes: number;
       bundle: string;
       fromArchive: boolean;
       metrics: CompareOpenMetrics;
     }
+  | { kind: "compareSnapshotResult"; reply: Awaited<ReturnType<Send>> }
+  | { kind: "compareSideInputResult"; input: SnapshotInput; identity?: string }
   | { kind: "comparePairedMapResult"; map: PairedMapReply }
   | { kind: "comparePairedDirectionResult"; direction: PairedDirectionEvidence }
   | { kind: "compareResult"; view: CompareView }
@@ -146,13 +186,27 @@ export type CompareReply =
 type ActiveComparison = {
   session: CompareSession;
   digests: BundleDigests;
-  archive?: BundleFile;
+  archives: BundleFile[];
+  sideInput: (side: Side) => SnapshotInput;
+  sideIdentity: Partial<Record<Side, string>>;
+  carriesDiff: boolean;
   originals?: Partial<Record<Side, OriginalReader>>;
   revisions?: RevisionIds;
   evidence?: CommitEvidence;
   outside?: ReturnType<typeof unindexedHistory>;
   directions: Map<string, Evidence>;
 };
+
+function identityFromDigests(digests: BundleDigests[Side]) {
+  return snapshotIdentity(
+    digests.map(([name, digest]) => {
+      const bytes = [];
+      for (let i = 0; i < digest.length; i += 2)
+        bytes.push(Number.parseInt(digest.slice(i, i + 2), 16));
+      return [name, bytes];
+    }),
+  );
+}
 
 function directionEvidence(
   { evidence, session, directions }: ActiveComparison,
@@ -242,7 +296,7 @@ export class CompareWorker {
         const start = performance.now();
         const instance = await init();
         const session = new CompareSession();
-        let archive: BundleFile | undefined;
+        const archives: BundleFile[] = [];
         const milestones: Record<string, number> = {};
         let peakWasmBytes = instance.memory.buffer.byteLength;
         const measure = (phase: string) => {
@@ -259,7 +313,30 @@ export class CompareWorker {
           const limits = admission();
           let parsed: { digests: BundleDigests; bytes: number };
           let originals: Partial<Record<Side, OriginalReader>> | undefined;
-          if ("old" in command.input) {
+          let receipts: Record<Side, SnapshotReceipt> | undefined;
+          let archiveInput: ComparisonFile | undefined;
+          let sideInput: (side: Side) => SnapshotInput;
+          let fromArchive = false;
+          if ("snapshots" in command.input) {
+            const result = await readSnapshotPair(
+              command.input,
+              limits,
+              BundleDirectory,
+              session,
+              progress,
+            );
+            archives.push(...result.bundles);
+            originals = result.originals;
+            receipts = result.receipts;
+            parsed = {
+              bytes: result.bytes,
+              digests: { old: [], new: [], diff: [] },
+            };
+            sideInput = (side) => result.receipts[side].input;
+            measure("pair ready");
+          } else if ("old" in command.input) {
+            const inputs = command.input;
+            sideInput = (side) => inputs[side];
             parsed = await readComparison(
               command.input,
               limits,
@@ -280,28 +357,47 @@ export class CompareWorker {
               progress,
               measure,
             );
-            archive = opened.archive;
+            archives.push(opened.archive);
+            sideInput = opened.snapshot;
+            archiveInput = opened.input;
+            fromArchive = true;
             originals = opened.originals;
             parsed = opened;
           }
           const { digests, bytes } = parsed;
-          const view = session.query({
-            route: { kind: "overview" },
-            limit: undefined,
-          });
+          const view = receipts
+            ? undefined
+            : session.query({
+                route: { kind: "overview" },
+                limit: undefined,
+              });
           const bundle = await comparisonHash(
             new TextEncoder().encode(
-              JSON.stringify([digests, command.profile]),
+              JSON.stringify([
+                receipts
+                  ? [receipts.old.identity, receipts.new.identity]
+                  : digests,
+                command.profile,
+              ]),
             ),
           );
+          const sideIdentity = receipts
+            ? { old: receipts.old.identity, new: receipts.new.identity }
+            : {
+                old: await identityFromDigests(digests.old),
+                new: await identityFromDigests(digests.new),
+              };
           this.active?.session.free();
-          this.active?.archive?.close();
+          for (const file of this.active?.archives ?? []) file.close();
           this.detachSource("old");
           this.detachSource("new");
           this.active = {
             session,
             digests,
-            archive,
+            archives,
+            sideInput,
+            sideIdentity,
+            carriesDiff: !receipts,
             originals,
             revisions: command.revisions,
             directions: new Map(),
@@ -312,7 +408,9 @@ export class CompareWorker {
             view,
             bytes,
             bundle,
-            fromArchive: archive !== undefined,
+            fromArchive,
+            receipts,
+            archiveInput,
             metrics: {
               elapsedMs: performance.now() - start,
               peakWasmBytes,
@@ -320,7 +418,7 @@ export class CompareWorker {
             },
           });
         } catch (error) {
-          archive?.close();
+          for (const file of archives) file.close();
           session.free();
           throw error;
         }
@@ -333,6 +431,37 @@ export class CompareWorker {
           message: { label: "snapshotRequired" },
         } satisfies Problem;
       switch (command.kind) {
+        case "compareTree":
+          send({
+            kind: "compareSnapshotResult",
+            reply: {
+              id,
+              kind: "result",
+              view: active.session.snapshot_tree(command.request),
+            },
+          });
+          break;
+        case "compareSnapshot":
+          send({
+            kind: "compareSnapshotResult",
+            reply: {
+              id,
+              ...(await this.snapshot(
+                active,
+                command.side,
+                command.request,
+                id,
+              )),
+            },
+          });
+          break;
+        case "compareSideInput":
+          send({
+            kind: "compareSideInputResult",
+            input: active.sideInput(command.side),
+            identity: active.sideIdentity[command.side],
+          });
+          break;
         case "comparePairedMap":
           send({
             kind: "comparePairedMapResult",
@@ -354,6 +483,13 @@ export class CompareWorker {
           });
           break;
         case "compareAttachEvidence": {
+          if (!active.carriesDiff) {
+            throw {
+              kind: "comparison",
+              message: { label: "requestFailed" },
+              diagnostic: "Commit evidence needs the included diff.",
+            } satisfies Problem;
+          }
           if (command.file.size > evidenceByteLimit)
             throw new EvidenceError("attachmentTooLarge");
           const evidence = readCommitEvidence(
@@ -468,36 +604,17 @@ export class CompareWorker {
           break;
         }
         case "compareSource": {
-          const { source, side, path, file } = command;
-          const maximum = admission().source_bytes;
-          if (file && file.size > maximum)
-            throw beyondLimit(path, "sourceBytes", maximum, file.size);
-          const bytes = file
-            ? new Uint8Array(await file.arrayBuffer())
-            : await active.originals?.[side]?.(path);
-          if (!bytes) {
-            send({ kind: "compareSourceUnavailable" });
-            break;
-          }
-          const evidence = active.session.verify_source(
-            side,
-            path,
-            bytes,
-            source,
+          const { side, path, file, source } = command;
+          const attachment = await this.attach(
+            active,
+            { side, path, file, source },
+            id,
           );
-          const text = new TextDecoder("utf-8", {
-            fatal: true,
-            ignoreBOM: true,
-          }).decode(bytes);
-          this.detachSource(side);
-          this.sources[side] = {
-            revision: id,
-            syntax: new SourceSyntax(path, text),
-          };
-          send({
-            kind: "compareSourceResult",
-            attachment: { side, path, revision: id, text, evidence },
-          });
+          send(
+            attachment
+              ? { kind: "compareSourceResult", attachment }
+              : { kind: "compareSourceUnavailable" },
+          );
           break;
         }
         case "compareSyntax": {
@@ -529,6 +646,119 @@ export class CompareWorker {
           kind: "compareError",
           problem: problemFrom(error, "requestFailed"),
         });
+    }
+  }
+
+  private async bytes(
+    active: ActiveComparison,
+    { side, path, file }: SourcePath & { file?: File },
+  ) {
+    const maximum = admission().source_bytes;
+    if (file && file.size > maximum)
+      throw beyondLimit(path, "sourceBytes", maximum, file.size);
+    return file
+      ? new Uint8Array(await file.arrayBuffer())
+      : active.originals?.[side]?.(path);
+  }
+
+  private async attach(
+    active: ActiveComparison,
+    {
+      side,
+      path,
+      file,
+      source,
+    }: SourcePath & { file?: File; source: SourceRequest },
+    revision: number,
+  ): Promise<SourceAttachment | undefined> {
+    this.detachSource(side);
+    active.session.detach_side_source(side);
+    const bytes = await this.bytes(active, { side, path, file });
+    if (!bytes) return undefined;
+    const evidence = active.session.attach_side_source(
+      side,
+      path,
+      bytes,
+      source,
+    );
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    this.sources[side] = { revision, syntax: new SourceSyntax(path, text) };
+    return { side, path, revision, text, evidence };
+  }
+
+  private async snapshot(
+    active: ActiveComparison,
+    side: Side,
+    request: SideRequest,
+    revision: number,
+  ): Promise<Payload<Awaited<ReturnType<Send>>>> {
+    const { session } = active;
+    switch (request.kind) {
+      case "query":
+        return {
+          kind: "result",
+          view: session.snapshot_query(side, request.query),
+        };
+      case "map":
+        return {
+          kind: "map",
+          result: session.snapshot_map(side, request.query),
+        };
+      case "attach":
+      case "open-source": {
+        const attached = await this.attach(
+          active,
+          {
+            side,
+            path: request.path,
+            source: request.source,
+            file: request.kind === "attach" ? request.file : undefined,
+          },
+          revision,
+        );
+        if (!attached) return { kind: "source-unavailable" };
+        const { evidence, text } = attached;
+        return { kind: "source", evidence, attachment: { revision, text } };
+      }
+      case "source":
+        return {
+          kind: "source",
+          evidence: session.side_source(side, request.source),
+        };
+      case "markers":
+        return {
+          kind: "markers",
+          rows: session.side_source_markers(side, request.hideTests).rows,
+        };
+      case "source-lines": {
+        const bytes = await this.bytes(active, { ...request, side });
+        return bytes
+          ? {
+              kind: "source-lines",
+              snippets: session.side_source_lines(
+                side,
+                request.path,
+                bytes,
+                Uint32Array.from(request.lines),
+              ),
+            }
+          : { kind: "source-unavailable" };
+      }
+      case "syntax": {
+        const attached = this.sources[side];
+        const tokens =
+          attached?.revision === request.revision
+            ? await attached.syntax.window(request.start, request.lines)
+            : [];
+        return { kind: "syntax", tokens };
+      }
+      case "detach":
+        this.detachSource(side);
+        session.detach_side_source(side);
+        return { kind: "detached" };
     }
   }
 

@@ -2,7 +2,7 @@ use gosanja_schema::snapshot::RefRole;
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, DependencyGrouping, MapChange, MapFilter, MapGrouping, MapItem,
     MapObservation, MapQuery, PairedMap, PairedMapCounts, PolicyAvailability, ReferenceFilter,
-    Summary, SummaryError, SummaryOptions,
+    Summary, SummaryError, SummaryOptions, SummaryView,
 };
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
@@ -56,6 +56,7 @@ pub struct PairedMapReply {
     directions: Vec<PairDirection>,
     item_counts: PairedCounts,
     direction_counts: PairedCounts,
+    cycle_files: [Option<usize>; 2],
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
     test_files: [bool; 2],
@@ -65,6 +66,9 @@ pub struct PairedMapReply {
     hidden_minimum_directions: usize,
     hidden_change_items: usize,
     hidden_change_directions: usize,
+    hidden_directions: usize,
+    eligible_directions: usize,
+    maximum_references: usize,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -237,7 +241,7 @@ fn summary<'a>(
 fn with_map<T>(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedMapRequest,
-    visit: impl FnOnce(PairedMap<'_>) -> Result<T, SummaryError>,
+    visit: impl FnOnce(PairedMap<'_>, [&SummaryView<'_, '_>; 2]) -> Result<T, SummaryError>,
 ) -> Result<T, SummaryError> {
     let previous = summary(&snapshots[0], request)?;
     let current = summary(&snapshots[1], request)?;
@@ -271,14 +275,14 @@ fn with_map<T>(
         },
         &changes,
     );
-    visit(pair)
+    visit(pair, [&previous, &current])
 }
 
 pub(crate) fn direction_evidence(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedDirectionEvidenceRequest,
 ) -> Result<PairedDirectionEvidence, SummaryError> {
-    with_map(snapshots, &request.map, |pair| {
+    with_map(snapshots, &request.map, |pair, _| {
         let from = request.direction.from.native();
         let to = request.direction.to.native();
         let row = pair
@@ -306,7 +310,12 @@ pub(crate) fn project(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedMapRequest,
 ) -> Result<PairedMapReply, SummaryError> {
-    with_map(snapshots, request, |pair| {
+    with_map(snapshots, request, |pair, views| {
+        let hidden_directions = pair.hidden.tests.dependencies
+            + pair.hidden.roles.dependencies
+            + pair.hidden.minimum_references.dependencies
+            + pair.hidden_change_directions;
+        let eligible_directions = pair.directions.len() + hidden_directions;
         Ok(PairedMapReply {
             items: pair
                 .items
@@ -333,6 +342,10 @@ pub(crate) fn project(
                 .collect(),
             item_counts: pair.item_counts.into(),
             direction_counts: pair.direction_counts.into(),
+            cycle_files: std::array::from_fn(|side| {
+                (!request.hide_tests || pair.test_files[side])
+                    .then(|| views[side].cycle_counts().files_in_cycles)
+            }),
             item_issues: pair.item_issues.into_iter().map(Into::into).collect(),
             direction_issues: pair.direction_issues.into_iter().map(Into::into).collect(),
             test_files: pair.test_files,
@@ -342,6 +355,9 @@ pub(crate) fn project(
             hidden_minimum_directions: pair.hidden.minimum_references.dependencies,
             hidden_change_items: pair.hidden_change_items,
             hidden_change_directions: pair.hidden_change_directions,
+            hidden_directions,
+            eligible_directions,
+            maximum_references: pair.maximum_references,
         })
     })
 }

@@ -1,12 +1,14 @@
 use crate::dto::DisplayMessage as M;
 use gosanja_schema::position::Range;
 use gosanja_viewer_model::{
-    Column, SnapshotModel, SourceLayer, SourceView, VerifiedSource, diff::TestView,
+    Column, Limits, SnapshotModel, SourceLayer, SourceView, VerifiedSource, diff::TestView,
 };
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{CoverageInfo, DisplayText, Location, LocationKind, Problem, Route, Row};
+use crate::dto::{
+    CoverageInfo, DisplayText, LimitName, Location, LocationKind, Problem, Route, Row,
+};
 
 #[derive(Debug)]
 pub(crate) struct Attachment(pub VerifiedSource);
@@ -46,6 +48,47 @@ pub struct VisualAnchor {
 #[derive(Debug, Serialize, Tsify)]
 pub struct SourceMarkers {
     pub rows: Vec<Row>,
+}
+
+pub(crate) fn verify(
+    model: &SnapshotModel,
+    path: String,
+    bytes: Vec<u8>,
+) -> Result<VerifiedSource, Problem> {
+    let limit = Limits::default().source_bytes;
+    if bytes.len() > limit {
+        return Err(Problem::limit(
+            &path,
+            LimitName::SourceBytes,
+            limit as u64,
+            bytes.len() as u64,
+        ));
+    }
+    model.verify_source(path.clone(), bytes).map_err(|error| {
+        let mut problem = Problem::from(error);
+        problem.file = Some(path);
+        problem
+    })
+}
+
+pub(crate) fn lines(
+    model: &SnapshotModel,
+    verified: &VerifiedSource,
+    lines: &[u32],
+) -> Result<Vec<String>, Problem> {
+    let source = model.verified_source(verified).map_err(Problem::from)?;
+    Ok(lines
+        .iter()
+        .map(|&line| {
+            let Ok(position) = source.position(line, Column::Utf8(0)) else {
+                return String::new();
+            };
+            let rest = &source.text()[position.offset..];
+            rest.split_once('\n')
+                .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line))
+                .to_owned()
+        })
+        .collect())
 }
 
 impl Attachment {
@@ -191,7 +234,7 @@ fn resolve_anchor(source: &SourceView<'_>, focus: &Location) -> Result<VisualAnc
 mod tests {
     use super::*;
     use crate::dto::Request;
-    use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
+    use gosanja_viewer_model::{SnapshotBuilder, Table};
 
     #[test]
     fn source_evidence_keeps_crlf_astral_points_and_eof_in_native_bindings() {

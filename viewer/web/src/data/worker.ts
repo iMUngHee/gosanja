@@ -25,8 +25,14 @@ import {
 } from "./input.js";
 import type { Problem, SnapshotInput } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
+import {
+  snapshotIdentity,
+  snapshotMemberDigest,
+  type MemberDigest,
+} from "./snapshot-identity.ts";
 import type { Tokens } from "./source-syntax.js";
 import {
+  comparisonFile,
   openBundle,
   originalReader,
   policyAttachment,
@@ -42,7 +48,7 @@ import {
 export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 
 export type SnapshotCommand = { id: number } & (
-  | { kind: "open"; input: SnapshotInput }
+  | { kind: "open"; input: SnapshotInput; inspectComparison?: boolean }
   | { kind: "query"; query: Request }
   | { kind: "structure"; query: StructureRequest }
   | { kind: "map"; query: MapRequest }
@@ -60,6 +66,7 @@ export type SnapshotCommand = { id: number } & (
 );
 
 export type SnapshotReply = { id: number } & (
+  | { kind: "comparison-file"; file: File }
   | {
       kind: "progress";
       slot?: "previous";
@@ -89,7 +96,12 @@ export type SnapshotReply = { id: number } & (
   | { kind: "structure"; result: StructureReply }
   | { kind: "map"; result: MapReply }
   | { kind: "summary"; result: SummaryReply }
-  | { kind: "summary-previous-ready"; revision: number; policy: PolicyState }
+  | {
+      kind: "summary-previous-ready";
+      revision: number;
+      policy: PolicyState;
+      identity?: string;
+    }
   | { kind: "summary-previous-cleared" }
   | {
       kind: "source";
@@ -176,6 +188,7 @@ async function drainPrevious() {
         kind: "summary-previous-ready",
         revision: request.id,
         policy: loaded.policy,
+        identity: loaded.identity,
       });
     } catch (error) {
       post(request.id, {
@@ -256,22 +269,7 @@ async function loadSnapshot(
   let bundle: BundleFile | undefined;
   try {
     const limits = admission();
-    const input =
-      "bundleUrl" in source
-        ? await downloadBundle(
-            source.bundleUrl,
-            limits.bundle_bytes,
-            (file, bytes, total) =>
-              progress({
-                kind: "progress",
-                file,
-                bytes,
-                download: true,
-                total,
-              }),
-            signal,
-          )
-        : source;
+    const input = await localSnapshotInput(source, progress, signal);
     bundle = await openBundle(input, limits, BundleDirectory, signal);
     let policyProblem: PolicyState | undefined;
     const report = await policyAttachment(input, bundle, limits, signal).catch(
@@ -285,7 +283,7 @@ async function loadSnapshot(
         return undefined;
       },
     );
-    const memberDigests: [string, number[]][] = [];
+    const memberDigests: MemberDigest[] = [];
     const bytes = await readSnapshot(
       input,
       report ? { ...limits, files: limits.report_graph_files } : limits,
@@ -293,17 +291,8 @@ async function loadSnapshot(
         if (name !== "manifest.json") session.read_table(name, content);
         else if (report) session.begin_reported(content);
         else session.begin(content);
-        if (!signal && globalThis.crypto?.subtle) {
-          const bytes =
-            content.buffer instanceof ArrayBuffer
-              ? new Uint8Array(
-                  content.buffer,
-                  content.byteOffset,
-                  content.byteLength,
-                )
-              : Uint8Array.from(content);
-          const hash = await crypto.subtle.digest("SHA-256", bytes);
-          memberDigests.push([name, [...new Uint8Array(hash)]]);
+        if (globalThis.crypto?.subtle) {
+          memberDigests.push(await snapshotMemberDigest(name, content));
         }
       },
       (file, index, count, loaded) =>
@@ -323,17 +312,7 @@ async function loadSnapshot(
       target: undefined,
       hide_tests: false,
     });
-    const identity = memberDigests.length
-      ? Array.from(
-          new Uint8Array(
-            await crypto.subtle.digest(
-              "SHA-256",
-              new TextEncoder().encode(JSON.stringify(memberDigests.sort())),
-            ),
-          ),
-          (byte) => byte.toString(16).padStart(2, "0"),
-        ).join("")
-      : undefined;
+    const identity = await snapshotIdentity(memberDigests);
     let originals: OriginalReader | undefined;
     // The previous slot answers model queries. A link that opens that input
     // as the active snapshot obtains its source reader through the same loader.
@@ -363,6 +342,21 @@ async function loadSnapshot(
   }
 }
 
+async function localSnapshotInput(
+  source: SnapshotInput,
+  progress: (reply: Progress) => void,
+  signal?: AbortSignal,
+) {
+  if (!("bundleUrl" in source)) return source;
+  return downloadBundle(
+    source.bundleUrl,
+    admission().bundle_bytes,
+    (file, bytes, total) =>
+      progress({ kind: "progress", file, bytes, download: true, total }),
+    signal,
+  );
+}
+
 async function dispatch(
   command: Exclude<
     Command,
@@ -387,11 +381,25 @@ async function dispatch(
         try {
           stopPreviousCandidate();
           await previousWork;
-          return await loadSnapshot(command.input, send);
+          if (!command.inspectComparison)
+            return await loadSnapshot(command.input, send);
+          await init();
+          const source = await localSnapshotInput(command.input, send);
+          const file = await comparisonFile(
+            source,
+            admission(),
+            BundleDirectory,
+          );
+          if (file) {
+            send({ kind: "comparison-file", file });
+            return;
+          }
+          return await loadSnapshot(source, send);
         } finally {
           openingCurrent = false;
         }
       })();
+      if (!accepted) return;
       cancelSyntax();
       clearPrevious();
       active?.session.free();

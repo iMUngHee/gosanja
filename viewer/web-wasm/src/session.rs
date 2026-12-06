@@ -6,7 +6,7 @@ use gosanja_viewer_model::structure::summary::{
     PolicyAttachment, PolicyAvailability, ReportedSnapshot, ReportedSnapshotBuilder,
 };
 use gosanja_viewer_model::{
-    Column, Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table, VerifiedSource,
+    Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table, VerifiedSource,
 };
 use serde::Serialize;
 use tsify::{Ts, Tsify};
@@ -315,23 +315,9 @@ impl Session {
         bytes: Vec<u8>,
         lines: &[u32],
     ) -> Result<Vec<String>, JsValue> {
-        let verified = self.verify(path, bytes)?;
-        let source = self
-            .model()?
-            .verified_source(&verified)
-            .map_err(Problem::from)?;
-        Ok(lines
-            .iter()
-            .map(|&line| {
-                let Ok(position) = source.position(line, Column::Utf8(0)) else {
-                    return String::new();
-                };
-                let rest = &source.text()[position.offset..];
-                rest.split_once('\n')
-                    .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line))
-                    .to_owned()
-            })
-            .collect())
+        let model = self.model()?;
+        let verified = crate::source::verify(model, path, bytes)?;
+        crate::source::lines(model, &verified, lines).map_err(Into::into)
     }
 
     #[expect(
@@ -398,21 +384,7 @@ impl Session {
 
 impl Session {
     fn verify(&self, path: String, bytes: Vec<u8>) -> Result<VerifiedSource, Problem> {
-        if bytes.len() > Limits::default().source_bytes {
-            return Err(Problem::limit(
-                &path,
-                LimitName::SourceBytes,
-                Limits::default().source_bytes as u64,
-                bytes.len() as u64,
-            ));
-        }
-        self.model()?
-            .verify_source(path.clone(), bytes)
-            .map_err(|error| {
-                let mut problem = Problem::from(error);
-                problem.file = Some(path);
-                problem
-            })
+        crate::source::verify(self.model()?, path, bytes)
     }
 
     fn summary_reply(

@@ -4,7 +4,7 @@ import type {
   CompareProfile,
   CompareSession,
 } from "../../../bindings/gosanja_web.js";
-import { downloadBundle, type Problem } from "../input.ts";
+import { downloadBundle, type Problem, type SnapshotInput } from "../input.ts";
 import {
   openLocalArchive,
   type BundleFile,
@@ -42,6 +42,8 @@ export async function readComparisonArchive(
   bytes: number;
   digests: BundleDigests;
   originals: Partial<Record<Side, OriginalReader>>;
+  snapshot: (side: Side) => SnapshotInput;
+  input: ComparisonFile;
 }> {
   const file =
     "file" in input
@@ -106,11 +108,15 @@ export async function readComparisonArchive(
     measure("diff ready");
 
     const unused = new Set(archive.sourceNames());
+    const sourceNames: Record<Side, Set<string>> = {
+      old: new Set(),
+      new: new Set(),
+    };
     const originals: Partial<Record<Side, OriginalReader>> = {};
     for (const side of sides) {
       const member = archive.member(`${side}-sources.json`);
       if (!member) continue;
-      const names = new Set<string>();
+      const names = sourceNames[side];
       for (const source of session.bundled_sources(side, await member.read())
         .files) {
         if (archive.member(source.name)?.size !== source.size) {
@@ -131,7 +137,29 @@ export async function readComparisonArchive(
     const extra = unused.values().next().value;
     if (extra) throw problem(extra, "Undeclared comparison original");
     measure("source sets");
-    return { archive, bytes, digests, originals };
+    const snapshot = (side: Side): SnapshotInput => {
+      const files = [
+        ...graphs,
+        ...limits.structure_files,
+        "sources.json",
+      ].flatMap((path) => {
+        const file = archive.localFile(`${side}-${path}`, path);
+        return file ? [{ path, file }] : [];
+      });
+      for (const path of sourceNames[side]) {
+        const file = archive.localFile(path);
+        if (file) files.push({ path, file });
+      }
+      return { files };
+    };
+    return {
+      archive,
+      bytes,
+      digests,
+      originals,
+      snapshot,
+      input: { file, address: "url" in input ? input.url : input.address },
+    };
   } catch (error) {
     archive.close();
     throw error;

@@ -60,6 +60,7 @@ pub struct PairedMap<'a> {
     pub hidden_change_directions: usize,
     pub item_counts: PairedMapCounts,
     pub direction_counts: PairedMapCounts,
+    pub maximum_references: usize,
     pub test_files: [bool; 2],
 }
 
@@ -129,7 +130,7 @@ impl SummaryView<'_, '_> {
             item_issues.is_empty(),
             &mut hidden,
         );
-        let mut directions = compare_directions(
+        let (mut directions, maximum_references) = compare_directions(
             before.directions,
             after.directions,
             available,
@@ -180,6 +181,7 @@ impl SummaryView<'_, '_> {
             hidden,
             item_counts,
             direction_counts,
+            maximum_references,
             test_files,
         }
     }
@@ -324,9 +326,11 @@ fn compare_directions<'a>(
     minimum: usize,
     comparable: bool,
     hidden: &mut FilterTally,
-) -> Vec<PairedMapDirection<'a>> {
+) -> (Vec<PairedMapDirection<'a>>, usize) {
     let keys: BTreeSet<_> = before.keys().chain(after.keys()).copied().collect();
-    keys.into_iter()
+    let mut maximum = 0;
+    let directions = keys
+        .into_iter()
         .filter_map(|(from, to)| {
             let mut sides = [before.remove(&(from, to)), after.remove(&(from, to))];
             let observed = |matches: fn(&DirectionSites<'a>) -> bool| {
@@ -349,12 +353,15 @@ fn compare_directions<'a>(
                 hidden.roles.dependencies += 1;
                 return None;
             }
-            if !sides.iter().zip(available).any(|(side, available)| {
-                available
-                    && side
-                        .as_ref()
-                        .is_some_and(|side| side.sites.len() >= minimum)
-            }) {
+            let references = sides
+                .iter()
+                .zip(available)
+                .filter_map(|(side, available)| available.then_some(side.as_ref()).flatten())
+                .map(|side| side.sites.len())
+                .max()
+                .unwrap_or(0);
+            maximum = maximum.max(references);
+            if references < minimum {
                 hidden.minimum_references.dependencies += 1;
                 return None;
             }
@@ -390,7 +397,8 @@ fn compare_directions<'a>(
                 change,
             })
         })
-        .collect()
+        .collect();
+    (directions, maximum)
 }
 
 fn observation<T>(

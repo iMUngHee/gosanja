@@ -4,6 +4,7 @@
 mod bundle;
 mod compare_map_view;
 mod compare_session;
+mod compare_tree;
 mod compare_view;
 mod dto;
 mod map_view;

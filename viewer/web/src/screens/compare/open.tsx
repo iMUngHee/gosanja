@@ -32,6 +32,8 @@ type Props = {
   problem?: Problem;
   onCancel: () => void;
   canReturn: boolean;
+  choosePrevious?: () => void;
+  needsInput?: boolean;
 };
 
 const roles = ["old", "new", "diff"] as const;
@@ -43,6 +45,8 @@ export function CompareOpen({
   problem,
   onCancel,
   canReturn,
+  choosePrevious,
+  needsInput,
 }: Props) {
   const { labels, number } = useCompareText();
   const { messages } = useDisplay();
@@ -153,6 +157,12 @@ export function CompareOpen({
         }}
       >
         <h1>{labels.title}</h1>
+        {needsInput && <p role="status">{labels.paired.reselect}</p>}
+        {choosePrevious && (
+          <button type="button" onClick={choosePrevious}>
+            {labels.paired.choosePrevious}
+          </button>
+        )}
         <p>{labels.comparisonDrop}</p>
         <label className="file-button">
           {labels.comparisonBundleFile}

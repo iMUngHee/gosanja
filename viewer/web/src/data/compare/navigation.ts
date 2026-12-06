@@ -3,6 +3,12 @@ import type {
   ComparePage,
   CompareReference,
   CompareRow,
+  Location,
+  MapDirectionKey,
+  MapKey,
+  MapParentScope,
+  PairedChange,
+  PairedMapRequest,
 } from "../../../bindings/gosanja_web.js";
 import {
   referenceSiteKey,
@@ -15,6 +21,43 @@ import {
   type CompareFilter,
   type CompareSend,
 } from "./request.ts";
+import type { ComparisonFile } from "./input.ts";
+import type { SnapshotPair } from "./snapshot-pair.ts";
+
+export type PairedSelection =
+  { kind: "card"; card: MapKey } | { kind: "edge"; direction: MapDirectionKey };
+
+export type PairedBookmark = {
+  scope: MapParentScope;
+  selection?: PairedSelection;
+  expanded?: MapKey[];
+  hideTests?: boolean;
+  roles?: PairedMapRequest["roles"];
+  minimum?: number;
+  changes?: PairedChange[];
+  sources?: Partial<Record<Side, { path: string; focus?: Location }>>;
+  cycle?: { side: Side; id: string };
+};
+
+export type PairedHistoryReceipt = {
+  id: number;
+  input?: ComparisonFile | SnapshotPair;
+  bundle: string;
+};
+
+export type PairedRestore = Partial<PairedHistoryReceipt> & {
+  bookmark?: PairedBookmark;
+  needsInput?: boolean;
+};
+
+export type PairedHistoryAccess = {
+  read: () => PairedRestore;
+  write: (
+    bookmark: PairedBookmark,
+    receipt: PairedHistoryReceipt,
+    push: boolean,
+  ) => void;
+};
 
 export type ComparePane = "map" | "changes" | "source" | "both";
 export type CompareNavigation = {

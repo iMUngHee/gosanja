@@ -128,6 +128,8 @@ export function paintCompound(
     paintCard,
     directionInk,
     inlineLabels,
+    paintBackground,
+    paintForeground,
     onLabel,
   }: {
     hidden: ReadonlySet<number>;
@@ -138,6 +140,8 @@ export function paintCompound(
     paintCard?: CardPainter;
     directionInk?: ReadonlyMap<number, { color: string; priority: number }>;
     inlineLabels?: boolean;
+    paintBackground?: (context: CanvasRenderingContext2D) => void;
+    paintForeground?: (context: CanvasRenderingContext2D) => void;
     onLabel?: (id: number, box: PaintBox) => void;
   },
 ): number {
@@ -167,6 +171,7 @@ export function paintCompound(
   );
   context.lineCap = "round";
   context.lineJoin = "round";
+  paintBackground?.(context);
 
   const focus = new Set<number>();
   const activeCards = new Set<number>();
@@ -347,6 +352,7 @@ export function paintCompound(
     ]);
     shown++;
   }
+  paintForeground?.(context);
   return (
     labelText.reduce(
       (count, label, id) => count + Number(Boolean(label) && !hidden.has(id)),

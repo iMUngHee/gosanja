@@ -1,12 +1,184 @@
-import type { CompareImpact } from "../../bindings/gosanja_web.js";
+import type {
+  CompareImpact,
+  PairedChange,
+} from "../../bindings/gosanja_web.js";
 import type { ByteRange, Side } from "../data/compare/commit-evidence.ts";
 import type {
   CompareAddress,
   CompareBookmark,
   CompareNavigation,
   ComparePane,
+  PairedBookmark,
+  PairedHistoryReceipt,
+  PairedRestore,
   SelectionLocator,
 } from "../data/compare/navigation.ts";
+import type { ComparisonFile } from "../data/compare/input.ts";
+import type { SnapshotPair } from "../data/compare/snapshot-pair.ts";
+import {
+  autoOpenSnapshot,
+  remoteSnapshotInput,
+  snapshotAddress,
+} from "../data/input.ts";
+import { navigationLimit } from "../data/navigation.ts";
+import { readAddress } from "./address.ts";
+
+const pairedChanges: PairedChange[] = [
+  "added",
+  "changed",
+  "removed",
+  "retained",
+];
+
+function pairedInputAddress(input: ComparisonFile | SnapshotPair | undefined) {
+  if (!input) return;
+  if ("url" in input) return { archive: input.url };
+  if ("file" in input)
+    return input.address ? { archive: input.address } : undefined;
+  const old = snapshotAddress(input.snapshots.old.input);
+  const current = snapshotAddress(input.snapshots.new.input);
+  return old && current
+    ? {
+        old,
+        current,
+        oldIdentity: input.snapshots.old.identity,
+        currentIdentity: input.snapshots.new.identity,
+      }
+    : undefined;
+}
+
+export function restorePairedAddress(query = location.search): PairedRestore {
+  const params = new URLSearchParams(query);
+  const encoded = params.get("comparePair");
+  const id = record(history.state).gosanjaPair;
+  const restored: PairedRestore = { id: natural(id) ? id : undefined };
+  if (!encoded || encoded.length > navigationLimit) return restored;
+  try {
+    const data = record(JSON.parse(encoded));
+    if (typeof data.bundle === "string" && /^[a-f0-9]{64}$/.test(data.bundle))
+      restored.bundle = data.bundle;
+    const saved = record(data.bookmark);
+    const selection = record(saved.selection);
+    const card = selection.kind === "card";
+    const map = {
+      ...saved,
+      expanded: card
+        ? [
+            selection.card,
+            ...(Array.isArray(saved.expanded) ? saved.expanded : []),
+          ]
+        : saved.expanded,
+      selection:
+        selection.kind === "edge"
+          ? { kind: "direction", direction: selection.direction }
+          : undefined,
+    };
+    const mapAddress = (focus?: unknown) =>
+      readAddress(
+        new URLSearchParams({
+          view: JSON.stringify({
+            section: "Structure",
+            route: { kind: "files", directory: "" },
+            map,
+            focus,
+            hideTests: saved.hideTests,
+          }),
+        }).toString(),
+      ).navigation;
+    const state = mapAddress();
+    const parsed = state?.map;
+    if (parsed && parsed.scope.kind !== "cycle") {
+      const currentCard = card ? parsed.expanded?.[0] : undefined;
+      const edge =
+        parsed.selection?.kind === "direction"
+          ? parsed.selection.direction
+          : undefined;
+      const changes: unknown[] = Array.isArray(saved.changes)
+        ? saved.changes
+        : [];
+      const sources: PairedBookmark["sources"] = {};
+      const cycle = record(saved.cycle);
+      for (const side of ["old", "new"] as const) {
+        const source = record(record(saved.sources)[side]);
+        if (typeof source.path === "string" && source.path.length > 0)
+          sources[side] = {
+            path: source.path,
+            focus: mapAddress(source.focus)?.focus,
+          };
+      }
+      restored.bookmark = {
+        scope: parsed.scope,
+        selection: currentCard
+          ? { kind: "card", card: currentCard }
+          : edge
+            ? { kind: "edge", direction: edge }
+            : undefined,
+        expanded: card ? parsed.expanded?.slice(1) : parsed.expanded,
+        hideTests: state?.hideTests,
+        roles: parsed.roles,
+        minimum: parsed.minimum,
+        changes: pairedChanges.filter((change) => changes.includes(change)),
+        sources: sources.old || sources.new ? sources : undefined,
+        cycle:
+          sideOf(cycle.side) && typeof cycle.id === "string"
+            ? { side: cycle.side, id: cycle.id }
+            : undefined,
+      };
+    }
+    const source = record(data.source);
+    const automatic = (value: unknown) =>
+      typeof value === "string"
+        ? autoOpenSnapshot(value, document.baseURI, location.origin)
+        : undefined;
+    const archive = automatic(source.archive);
+    const old = automatic(source.old);
+    const current = automatic(source.current);
+    const identity = (value: unknown) =>
+      typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
+        ? value
+        : undefined;
+    if (archive) restored.input = { url: archive };
+    else if (old && current && identity(source.currentIdentity)) {
+      restored.input = {
+        snapshots: {
+          old: {
+            input: remoteSnapshotInput(old, document.baseURI),
+            label: old,
+            identity: identity(source.oldIdentity),
+          },
+          new: {
+            input: remoteSnapshotInput(current, document.baseURI),
+            label: current,
+            identity: identity(source.currentIdentity),
+          },
+        },
+      };
+    } else restored.needsInput = true;
+  } catch {
+    restored.needsInput = true;
+  }
+  return restored;
+}
+
+export function writePairedAddress(
+  bookmark: PairedBookmark,
+  { id, input, bundle }: PairedHistoryReceipt,
+  push: boolean,
+) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("mode") !== "compare") return;
+  const value = JSON.stringify({
+    bookmark,
+    source: pairedInputAddress(input),
+    bundle,
+  });
+  if (value.length > navigationLimit) return;
+  url.searchParams.set("comparePair", value);
+  const state = { ...history.state, gosanjaPair: id };
+  if (push && (url.href !== location.href || history.state?.gosanjaPair !== id))
+    history.pushState(state, "", url);
+  else history.replaceState(state, "", url);
+}
 
 const groups: readonly CompareImpact[] = [
   "publicSurface",

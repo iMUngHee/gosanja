@@ -876,3 +876,139 @@ fn crowded_compartments_keep_every_direction_and_arrival() {
         1_200
     );
 }
+
+#[test]
+fn historical_geometry_keeps_current_boxes_and_routes_in_both_flows() {
+    use gosanja_viewer_map_scene::{HistoricalInput, SceneHit, Selection};
+
+    for flow in [LayerDirection::Down, LayerDirection::Right] {
+        let input = CompoundInput {
+            items: vec![
+                item(1, None, true),
+                item(2, Some(1), false),
+                item(3, Some(1), false),
+            ],
+            directions: vec![direction(4, 2, 3)],
+            flow,
+            ..CompoundInput::default()
+        };
+        let options = CompoundOptions {
+            inline_labels: true,
+            ..CompoundOptions::default()
+        };
+        let current = CompoundScene::layout_with(input.clone(), options.clone()).unwrap();
+        assert_eq!(
+            current,
+            CompoundScene::layout_with_history(
+                input.clone(),
+                options.clone(),
+                HistoricalInput::default()
+            )
+            .unwrap(),
+        );
+        let pair = CompoundScene::layout_with_history(
+            input,
+            options,
+            HistoricalInput {
+                items: vec![item(6, Some(1), false), item(7, None, false)],
+                directions: vec![direction(5, 2, 6), direction(6, 6, 7)],
+                labels: [(5, LabelSize::Measured([41.0, 21.0]))].into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(&pair.items()[1..3], &current.items()[1..3]);
+        assert_eq!(
+            pair.routes().iter().find(|route| route.direction.id == 4),
+            Some(&current.routes()[0])
+        );
+        assert_eq!(pair.requested_labels(&[4]), current.requested_labels(&[4]));
+        assert_eq!(
+            &pair.strokes()[..current.strokes().len()],
+            current.strokes()
+        );
+        assert_eq!(
+            &pair.arrivals()[..current.arrivals().len()],
+            current.arrivals()
+        );
+        assert_eq!(pair.items()[0].bounds.min, current.items()[0].bounds.min);
+        assert_ne!(pair.items()[0].bounds.max, current.items()[0].bounds.max);
+        assert!(pair.items()[0].bounds.contains(pair.items()[3].bounds.max));
+        assert!(pair.bounds().contains(pair.items()[4].bounds.max));
+
+        let mut view = CompoundView::default();
+        let viewport = [900.0, 840.0];
+        assert!(view.fit(&pair, viewport));
+        let [x, y] = pair.items()[3].bounds.min;
+        let [tx, ty] = view.camera().offset();
+        let scale = view.camera().zoom();
+        assert_eq!(
+            view.pick(&pair, [tx + (x + 10.0) * scale, ty + (y + 10.0) * scale]),
+            Some(SceneHit::Item(6))
+        );
+        assert_eq!(view.selection(), Some(Selection::Card(6)));
+        let minimap = view.overview(&pair, viewport, [160.0, 112.0]).unwrap();
+        assert!(minimap.viewport.is_some());
+        println!(
+            "{flow:?}: group {:?} → {:?}; current path {:?}",
+            current.items()[0].bounds,
+            pair.items()[0].bounds,
+            current.routes()[0].points
+        );
+    }
+}
+
+#[test]
+fn blocked_container_extension_keeps_its_logical_child_in_a_visible_attached_area() {
+    use gosanja_viewer_map_scene::HistoricalInput;
+
+    for flow in [LayerDirection::Down, LayerDirection::Right] {
+        let mut input = CompoundInput {
+            items: vec![
+                item(1, None, true),
+                item(2, Some(1), false),
+                item(3, Some(1), false),
+            ],
+            directions: vec![direction(1, 2, 3)],
+            flow,
+            ..CompoundInput::default()
+        };
+        let frame = CompoundScene::layout(input.clone()).unwrap().items()[0].bounds;
+        input
+            .items
+            .extend([item(4, None, false), item(5, None, false)]);
+        input.pins = vec![
+            pin(1, frame.min),
+            pin(4, [frame.max[0] + 40.0, frame.min[1]]),
+            pin(5, [frame.min[0], frame.max[1] + 40.0]),
+        ];
+        let current = CompoundScene::layout(input.clone()).unwrap();
+        let compare = CompoundScene::layout_with_history(
+            input,
+            CompoundOptions::default(),
+            HistoricalInput {
+                items: vec![item(6, Some(1), false)],
+                directions: vec![direction(2, 2, 6)],
+                ..HistoricalInput::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(compare.items().get(..5).unwrap(), current.items());
+        assert_eq!(compare.routes()[0], current.routes()[0]);
+        let [area] = compare.historical_areas() else {
+            panic!("one attached area")
+        };
+        assert_eq!(area.group, 1);
+        assert_eq!(area.items, [6]);
+        let removed = &compare.items()[5];
+        assert_eq!(removed.item.parent, Some(1));
+        assert!(area.bounds.contains(removed.bounds.min));
+        assert!(area.bounds.contains(removed.bounds.max));
+        assert!(compare.bounds().contains(area.bounds.min));
+        assert_eq!(compare.routes()[1].direction.to, 6);
+        assert!(
+            removed
+                .bounds
+                .contains(*compare.routes()[1].points.last().unwrap())
+        );
+    }
+}

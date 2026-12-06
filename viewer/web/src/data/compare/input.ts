@@ -3,7 +3,7 @@ import { readSnapshot, type Input } from "../input.ts";
 import type { BundleDigests, BundleRole } from "./commit-evidence.ts";
 
 export type ComparisonInput = Record<BundleRole, Input>;
-export type ComparisonFile = { file: File } | { url: string };
+export type ComparisonFile = { file: File; address?: string } | { url: string };
 
 export type ComparisonProgress = {
   role: BundleRole;

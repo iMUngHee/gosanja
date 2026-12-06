@@ -5,8 +5,9 @@ use crate::compare_map_view::{
     self, PairedDirectionEvidence, PairedDirectionEvidenceRequest, PairedMapReply, PairedMapRequest,
 };
 use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, CompareView};
-use crate::dto::{DisplayMessage as M, LimitName, Problem};
-use crate::source::{Attachment, SourceEvidence, SourceRequest};
+use crate::dto::{DisplayMessage as M, Problem, Request, View};
+use crate::map_view::{self, MapReply, MapRequest};
+use crate::source::{self, Attachment, SourceEvidence, SourceMarkers, SourceRequest};
 use gosanja_schema::bundle::{ComparisonDescriptor, ComparisonSide as BundleSide};
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{EntityRow, FileRow, RefRole};
@@ -266,6 +267,7 @@ pub struct CompareSession {
     diff: Option<DiffBuilder>,
     bundle: Option<BundleIntake>,
     comparison: Option<Comparison>,
+    attachments: [Option<Attachment>; 2],
 }
 
 #[wasm_bindgen]
@@ -561,21 +563,7 @@ impl CompareSession {
     ) -> Result<Ts<SourceEvidence>, JsValue> {
         let model = self.snapshot(side.to_rust().map_err(invalid_request)?)?;
         let request = request.to_rust().map_err(invalid_request)?;
-        let limit = Limits::default().source_bytes;
-        if bytes.len() > limit {
-            return Err(Problem::limit(
-                &path,
-                LimitName::SourceBytes,
-                limit as u64,
-                bytes.len() as u64,
-            )
-            .into());
-        }
-        let verified = model.verify_source(path.clone(), bytes).map_err(|error| {
-            let mut problem = Problem::from(error);
-            problem.file = Some(path);
-            problem
-        })?;
+        let verified = source::verify(model, path, bytes)?;
         Attachment(verified)
             .evidence(model, &request)?
             .into_ts()
@@ -584,6 +572,140 @@ impl CompareSession {
                     .with_diagnostic(error.to_string())
                     .into()
             })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn snapshot_query(
+        &self,
+        side: Ts<CompareSide>,
+        request: Ts<Request>,
+    ) -> Result<Ts<View>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        let request = request.to_rust().map_err(invalid_request)?;
+        crate::query::view(self.snapshot(side)?, &request)?
+            .into_ts()
+            .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn snapshot_tree(&self, request: Ts<Request>) -> Result<Ts<View>, JsValue> {
+        let request = request.to_rust().map_err(invalid_request)?;
+        let snapshots = &self.comparison()?.snapshots;
+        crate::compare_tree::query([snapshots[0].model(), snapshots[1].model()], request)?
+            .into_ts()
+            .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn snapshot_map(
+        &self,
+        side: Ts<CompareSide>,
+        request: Ts<MapRequest>,
+    ) -> Result<Ts<MapReply>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        let request = request.to_rust().map_err(invalid_request)?;
+        let snapshot = &self.comparison()?.snapshots[side.index()];
+        let report = match snapshot {
+            ComparisonSnapshot::Reported(report) => Some(report.as_ref()),
+            ComparisonSnapshot::Plain(_) => None,
+        };
+        map_view::project(snapshot.model(), report, &request)
+            .map_err(invalid_request)?
+            .into_ts()
+            .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn attach_side_source(
+        &mut self,
+        side: Ts<CompareSide>,
+        path: String,
+        bytes: Vec<u8>,
+        request: Ts<SourceRequest>,
+    ) -> Result<Ts<SourceEvidence>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        self.attachments[side.index()] = None;
+        let model = self.snapshot(side)?;
+        let request = request.to_rust().map_err(invalid_request)?;
+        let attached = Attachment(source::verify(model, path, bytes)?);
+        let evidence = attached
+            .evidence(model, &request)?
+            .into_ts()
+            .map_err(binding_error)?;
+        self.attachments[side.index()] = Some(attached);
+        Ok(evidence)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn side_source(
+        &self,
+        side: Ts<CompareSide>,
+        request: Ts<SourceRequest>,
+    ) -> Result<Ts<SourceEvidence>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        let request = request.to_rust().map_err(invalid_request)?;
+        self.attachment(side)?
+            .evidence(self.snapshot(side)?, &request)?
+            .into_ts()
+            .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn side_source_markers(
+        &self,
+        side: Ts<CompareSide>,
+        hide_tests: bool,
+    ) -> Result<Ts<SourceMarkers>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        self.attachment(side)?
+            .markers(self.snapshot(side)?, hide_tests)?
+            .into_ts()
+            .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn side_source_lines(
+        &self,
+        side: Ts<CompareSide>,
+        path: String,
+        bytes: Vec<u8>,
+        lines: &[u32],
+    ) -> Result<Vec<String>, JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        let model = self.snapshot(side)?;
+        let source = source::verify(model, path, bytes)?;
+        source::lines(model, &source, lines).map_err(Into::into)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn detach_side_source(&mut self, side: Ts<CompareSide>) -> Result<(), JsValue> {
+        let side = side.to_rust().map_err(invalid_request)?;
+        self.attachments[side.index()] = None;
+        Ok(())
     }
 
     #[expect(
@@ -746,6 +868,12 @@ impl CompareSession {
             .ok_or_else(|| invalid_request("the snapshot pair does not carry a diff"))
     }
 
+    fn attachment(&self, side: CompareSide) -> Result<&Attachment, Problem> {
+        self.attachments[side.index()]
+            .as_ref()
+            .ok_or_else(|| Problem::new("source", M::AttachSource))
+    }
+
     fn snapshot(&self, side: CompareSide) -> Result<&SnapshotModel, Problem> {
         Ok(self.comparison()?.snapshots[side.index()].model())
     }
@@ -765,4 +893,10 @@ fn unknown_table() -> Problem {
 }
 fn invalid_request(error: impl std::fmt::Display) -> Problem {
     Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+}
+
+fn binding_error(error: impl std::fmt::Display) -> JsValue {
+    Problem::new("binding", M::BindingFailed)
+        .with_diagnostic(error.to_string())
+        .into()
 }

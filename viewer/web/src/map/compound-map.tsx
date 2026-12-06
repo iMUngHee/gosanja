@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -9,6 +10,8 @@ import {
 import type {
   CompoundMapInput,
   CompoundMapScene,
+  HistoricalAreas,
+  HistoricalMapInput,
 } from "../../bindings/gosanja_map.js";
 import type { MapItem } from "./compound-painter.ts";
 import { backingSize } from "./compound-painter.ts";
@@ -39,6 +42,7 @@ type Scene = {
   kinds: Awaited<ReturnType<typeof loadMap>>["MapSelection"];
   input: CompoundMapInput;
   constructor: Awaited<ReturnType<typeof loadMap>>["CompoundMapScene"];
+  areas?: HistoricalAreas["areas"];
   counts?: { request: string; labels: Uint32Array; label_boxes: Float64Array };
 };
 
@@ -60,6 +64,14 @@ type Labels = {
   sites: (count: string) => string;
 };
 
+export type HistoricalPresentation = {
+  geometry: HistoricalMapInput;
+  directionCounts: ReadonlyMap<number, string>;
+  hiddenDirections: ReadonlySet<number>;
+  itemChange: ReadonlyMap<number, "added" | "changed" | "removed">;
+  areaLabel: (group: string, count: string) => string;
+};
+
 type Gesture = {
   start: Position;
   last: Position;
@@ -69,8 +81,9 @@ type Gesture = {
 };
 
 export function CompoundMap({
-  items,
-  directions,
+  directions: currentDirections,
+  items: currentItems,
+  history,
   flow,
   toggleDirection,
   pins,
@@ -95,6 +108,7 @@ export function CompoundMap({
 }: {
   items: InputCard[];
   directions: InputDirection[];
+  history?: HistoricalPresentation;
   flow: CompoundMapInput["flow"];
   toggleDirection: () => void;
   pins: Pins;
@@ -117,6 +131,19 @@ export function CompoundMap({
   describe: (item: MapItem) => string[];
   theme: string;
 }) {
+  const items = useMemo(
+    () =>
+      history ? [...currentItems, ...history.geometry.items] : currentItems,
+    [currentItems, history],
+  );
+  const paired = Boolean(history);
+  const directions = useMemo(
+    () =>
+      history
+        ? [...currentDirections, ...history.geometry.directions]
+        : currentDirections,
+    [currentDirections, history],
+  );
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const minimap = useRef<HTMLCanvasElement>(null);
@@ -154,6 +181,8 @@ export function CompoundMap({
         if (fitAll) active.current.map.fit(next.width, next.height);
         else if (!previous.width || !previous.height)
           active.current.map.fit_initial(next.width, next.height);
+        else if (paired && Math.abs(next.height - previous.height) >= 90)
+          active.current.map.fit(next.width, next.height);
         else
           active.current.map.pan(
             (next.width - previous.width) / 2,
@@ -164,7 +193,7 @@ export function CompoundMap({
     });
     observer.observe(area);
     return () => observer.disconnect();
-  }, [fitAll]);
+  }, [fitAll, paired]);
 
   useEffect(() => {
     let live = true;
@@ -180,35 +209,53 @@ export function CompoundMap({
       await document.fonts.load(`12px ${mono}`).catch(() => {});
       if (!live) return;
       context.font = `12px ${mono}`;
-      const input: CompoundMapInput = {
-        revision: 1,
-        items: items.map((item) => {
+      const measureItems = (cards: InputCard[]) =>
+        cards.map((item) => {
           const quantity = item.kind === "file" ? item.definitions : item.files;
           const width =
             context.measureText(item.label).width +
             context.measureText(formatNumber(quantity ?? 0)).width +
             37;
           return { ...item, width: Math.min(304, Math.max(156, width)) };
-        }),
-        directions: directions.map((direction) => ({
+        });
+      const measureDirections = (
+        values: InputDirection[],
+        historical: boolean,
+      ) =>
+        values.map((direction) => ({
           ...direction,
           label: {
-            kind: "measured",
+            kind: "measured" as const,
             size: measureDirectionLabel(
               context,
-              (verdicts.get(direction.id) ?? "") +
-                formatNumber(direction.count),
+              (historical
+                ? history?.directionCounts.get(direction.id)
+                : undefined) ??
+                (verdicts.get(direction.id) ?? "") +
+                  formatNumber(direction.count),
               0.68,
               mono,
             ),
           },
-        })),
+        }));
+      const input: CompoundMapInput = {
+        revision: 1,
+        items: measureItems(currentItems),
+        directions: measureDirections(currentDirections, false),
+        historical: history
+          ? {
+              items: measureItems(history.geometry.items),
+              directions: measureDirections(history.geometry.directions, true),
+            }
+          : undefined,
         flow,
         pins,
         inline_labels: true,
       };
       const map = new bindings.CompoundMapScene(input);
       try {
+        if (history)
+          map.set_hidden_edges(Uint32Array.from(history.hiddenDirections));
         const packed = map.take_packed();
         if (!packed) throw new Error("Missing map geometry");
         let frame: CompoundFrame;
@@ -240,6 +287,7 @@ export function CompoundMap({
         active.current = {
           map,
           frame,
+          areas: history ? map.historical_areas().areas : undefined,
           kinds: bindings.MapSelection,
           input,
           constructor: bindings.CompoundMapScene,
@@ -265,7 +313,17 @@ export function CompoundMap({
     return () => {
       live = false;
     };
-  }, [directions, fitAll, flow, formatNumber, items, pins, scope, verdicts]);
+  }, [
+    currentDirections,
+    currentItems,
+    fitAll,
+    history,
+    flow,
+    formatNumber,
+    pins,
+    scope,
+    verdicts,
+  ]);
 
   useEffect(
     () => () => {
@@ -311,21 +369,44 @@ export function CompoundMap({
     const focus = count ? map.focus() : labelFocus;
     const focused = focus.directions;
     const labelled = labelFocus.directions;
+    const focusedDirection =
+      history && selected?.kind === "edge" ? selected.id : undefined;
+    const sparseLabels = Boolean(
+      history && state.zoom < 0.5 && focusedDirection === undefined,
+    );
     const labels = directions.map(({ id, count }, index) =>
-      alwaysLabels ||
-      directions.length <= 12 ||
-      labelled[index] !== 0 ||
-      activeCount === id ||
-      (hover?.kind === "edge" && hover.id === id)
-        ? (verdicts.get(id) ?? "") + formatNumber(count)
+      !history?.hiddenDirections.has(id) &&
+      ((alwaysLabels && !sparseLabels) ||
+        (directions.length <= 12 && !sparseLabels) ||
+        labelled[index] !== 0 ||
+        activeCount === id ||
+        (hover?.kind === "edge" && hover.id === id)) &&
+      (focusedDirection === undefined || focusedDirection === id)
+        ? (history?.directionCounts.get(id) ??
+          (verdicts.get(id) ?? "") + formatNumber(count))
         : "",
     );
     const requested = labels.flatMap((text, id) => (text ? [id] : []));
     let displayFrame = frame;
-    if (directions.length > 12 && requested.length) {
+    if ((history || directions.length > 12) && requested.length) {
       const request = requested.join();
       if (current.counts?.request !== request) {
-        const counts = map.requested_labels(Uint32Array.from(requested));
+        const ids = Uint32Array.from(requested);
+        const counts = history
+          ? map.measured_labels(
+              ids,
+              Float64Array.from(
+                requested.flatMap((id) =>
+                  measureDirectionLabel(
+                    context,
+                    labels[id],
+                    0.68,
+                    css("--mono"),
+                  ),
+                ),
+              ),
+            )
+          : map.requested_labels(ids);
         current.counts = {
           request,
           labels: counts.labels,
@@ -349,8 +430,10 @@ export function CompoundMap({
     const directionInk = new Map<number, { color: string; priority: number }>();
     for (const [index, direction] of directions.entries()) {
       const weight = focused[index];
-      const color =
-        weight === 1
+      const changeColor = history && ink.get(direction.id);
+      const color = changeColor
+        ? css(changeColor)
+        : weight === 1
           ? css("--map-incoming")
           : weight >= 2
             ? css("--map-outgoing")
@@ -382,13 +465,82 @@ export function CompoundMap({
     const mini = map.minimap(size.width, size.height, 144, 96);
     const visibleCounts: CountBox[] = [];
     paintCompound(context, size, backing, displayFrame, state, colors, {
-      hidden: new Set(),
+      hidden: history?.hiddenDirections ?? new Set(),
       muted: new Set(),
       selected: count ? undefined : selected,
       hovered: count?.id ?? (hover?.kind === "edge" ? hover.id : undefined),
       labelText: labels,
       directionInk,
       inlineLabels: true,
+      paintBackground:
+        history && current.areas?.length
+          ? (ctx) => {
+              ctx.save();
+              ctx.strokeStyle = css("--red");
+              ctx.lineWidth = 1.2 / state.zoom;
+              ctx.setLineDash([4 / state.zoom, 3 / state.zoom]);
+              for (const area of current.areas ?? []) {
+                const [x, y, width, height] = area.bounds;
+                ctx.beginPath();
+                ctx.roundRect(x, y, width, height, 6);
+                ctx.stroke();
+                const original = frame.items.findIndex(
+                  (value, index) => index % 8 === 0 && value === area.group,
+                );
+                if (original >= 0) {
+                  const [left, top, groupWidth, groupHeight] =
+                    frame.boxes.slice(
+                      (original / 8) * 4,
+                      (original / 8) * 4 + 4,
+                    );
+                  const clamp = (value: number, min: number, max: number) =>
+                    Math.max(min, Math.min(max, value));
+                  const middleX = x + width / 2,
+                    middleY = y + height / 2;
+                  const sourceX = clamp(middleX, left, left + groupWidth);
+                  const sourceY = clamp(middleY, top, top + groupHeight);
+                  ctx.beginPath();
+                  ctx.moveTo(sourceX, sourceY);
+                  ctx.lineTo(
+                    clamp(sourceX, x, x + width),
+                    clamp(sourceY, y, y + height),
+                  );
+                  ctx.stroke();
+                }
+              }
+              ctx.restore();
+            }
+          : undefined,
+      paintForeground:
+        history && current.areas?.length
+          ? (ctx) => {
+              ctx.save();
+              const font = Math.max(12, 8 / state.zoom);
+              ctx.font = `${font}px ${mono}`;
+              ctx.textBaseline = "top";
+              ctx.textAlign = "left";
+              for (const {
+                bounds: [x, y, width],
+                group,
+                items: removed,
+              } of current.areas ?? []) {
+                const gap = Math.min(width / 5, Math.max(8, 4 / state.zoom));
+                ctx.fillStyle = colors.background;
+                ctx.fillRect(x + gap / 2, y + 4, width - gap, font + 5);
+                ctx.fillStyle = colorText;
+                ctx.fillText(
+                  history.areaLabel(
+                    items[group].label,
+                    formatNumber(removed.length),
+                  ),
+                  x + gap,
+                  y + 6,
+                  width - gap * 2,
+                );
+              }
+              ctx.restore();
+            }
+          : undefined,
       onLabel(id, [left, top, width, height]) {
         if (
           left + width > 0 &&
@@ -407,15 +559,23 @@ export function CompoundMap({
         if (!item) return;
         const selectedCard =
           !count && selected?.kind === "card" && selected.id === id;
+        const change = history?.itemChange.get(id);
         const tint =
-          item.kind === "file"
-            ? css("--map-kind-file")
-            : css("--map-kind-directory");
+          change === "removed"
+            ? css("--red")
+            : change === "added"
+              ? css("--green")
+              : change === "changed"
+                ? css("--amber")
+                : item.kind === "file"
+                  ? css("--map-kind-file")
+                  : css("--map-kind-directory");
         ctx.globalAlpha = 1;
         ctx.lineWidth = (selectedCard ? 2.5 : 1) / state.zoom;
         ctx.strokeStyle = selectedCard ? accent : tint;
         ctx.fillStyle = container ? colors.background : colors.card;
-        if (container && !selectedCard) ctx.setLineDash([4, 4]);
+        if ((container && !selectedCard) || change === "removed")
+          ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.roundRect(x, y, width, height, 6);
         ctx.fill();
@@ -445,7 +605,15 @@ export function CompoundMap({
         const nameSize = Math.min(17, Math.max(12, 10 / state.zoom));
         ctx.font = `${kindSize}px ${mono}`;
         ctx.fillStyle = tint;
-        const kind = item.kind.toUpperCase();
+        const mark =
+          change === "added"
+            ? "+ "
+            : change === "removed"
+              ? "− "
+              : change === "changed"
+                ? "∼ "
+                : "";
+        const kind = mark + item.kind.toUpperCase();
         const kindX = glyph ? 30 : 11;
         const kindWidth = Math.min(ctx.measureText(kind).width, width * 0.4);
         ctx.fillText(kind, x + kindX, y + 14, kindWidth);
@@ -505,6 +673,20 @@ export function CompoundMap({
       miniContext.clearRect(0, 0, 144, 96);
       miniContext.fillStyle = colors.card;
       miniContext.fillRect(0, 0, 144, 96);
+      if (current.areas?.length) {
+        miniContext.strokeStyle = css("--red");
+        miniContext.setLineDash([2, 2]);
+        for (const area of current.areas) {
+          const [x, y, width, height] = area.bounds;
+          miniContext.strokeRect(
+            mini.x + x * mini.scale,
+            mini.y + y * mini.scale,
+            width * mini.scale,
+            height * mini.scale,
+          );
+        }
+        miniContext.setLineDash([]);
+      }
       miniContext.fillStyle = accent;
       for (let index = 0; index < frame.boxes.length; index += 4) {
         if (frame.items[(index / 4) * 8 + 2] & 1) continue;
@@ -533,6 +715,7 @@ export function CompoundMap({
     formatNumber,
     hover,
     hoveredCount,
+    history,
     focusedCount,
     icon,
     ink,
@@ -570,7 +753,12 @@ export function CompoundMap({
     const from = items[direction.from].label;
     const to = items[direction.to].label;
     return (
-      from + " → " + to + " · " + label.sites(formatNumber(direction.count))
+      from +
+      " → " +
+      to +
+      " · " +
+      (history?.directionCounts.get(id) ??
+        label.sites(formatNumber(direction.count)))
     );
   }
 

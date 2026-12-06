@@ -13,7 +13,12 @@ import type { Send } from "../../data/browser-worker.js";
 import type { Problem, SnapshotInput } from "../../data/input.js";
 import { problemFrom } from "../../data/input.js";
 
-type Previous = { input: SnapshotInput; revision: number; policy: PolicyState };
+type Previous = {
+  input: SnapshotInput;
+  revision: number;
+  policy: PolicyState;
+  identity?: string;
+};
 const firstPage = { offset: 0, limit: 8 };
 
 export function useSummary(send: Send | undefined, visible: boolean) {
@@ -55,7 +60,12 @@ export function useSummary(send: Send | undefined, visible: boolean) {
           reply.kind !== "summary-previous-ready"
         )
           return false;
-        setPrevious({ input, revision: reply.revision, policy: reply.policy });
+        setPrevious({
+          input,
+          revision: reply.revision,
+          policy: reply.policy,
+          identity: reply.identity,
+        });
         setPage(firstPage);
         return true;
       } catch (error) {

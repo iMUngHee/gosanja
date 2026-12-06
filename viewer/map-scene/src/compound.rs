@@ -1,5 +1,6 @@
 //! Layout for explicit nested items and stable, directed dependency IDs.
 
+mod historical;
 mod placement;
 mod routing;
 mod strokes;
@@ -114,6 +115,22 @@ pub struct CompoundInput {
     pub flow: LayerDirection,
 }
 
+/// Removed items and directions overlaid after current geometry is fixed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoricalInput {
+    pub items: Vec<CompoundItem>,
+    pub directions: Vec<CompoundDirection>,
+    pub labels: BTreeMap<u32, LabelSize>,
+}
+
+/// An outlined area holding removed items which could not fit inside their group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoricalArea {
+    pub group: u32,
+    pub items: Vec<u32>,
+    pub bounds: Rect,
+}
+
 /// Optional presentation constraints for compound layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompoundOptions {
@@ -139,6 +156,7 @@ pub enum CompoundError {
     PinConflict { first: u32, second: u32 },
     Capacity(&'static str),
     Unroutable { edge: u32 },
+    HistoricalPlacement { item: u32 },
 }
 
 impl fmt::Display for CompoundError {
@@ -154,6 +172,10 @@ impl fmt::Display for CompoundError {
             }
             Self::Capacity(resource) => write!(f, "compound map exceeds its {resource} limit"),
             Self::Unroutable { edge } => write!(f, "no clearance path for direction {edge}"),
+            Self::HistoricalPlacement { item } => write!(
+                f,
+                "no room for historical item {item} without moving current geometry"
+            ),
         }
     }
 }
@@ -183,6 +205,13 @@ impl PlacedItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct HistoricalLabels {
+    directions: BTreeSet<u32>,
+    current_obstacles: Vec<Rect>,
+    current_strokes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CompoundScene {
     items: Vec<PlacedItem>,
     directions: Vec<CompoundDirection>,
@@ -191,6 +220,8 @@ pub struct CompoundScene {
     arrivals: Vec<Arrival>,
     labels: BTreeMap<u32, LabelSize>,
     inline_labels: bool,
+    historical_areas: Vec<HistoricalArea>,
+    historical_labels: Option<HistoricalLabels>,
     flow: LayerDirection,
     bounds: Rect,
 }
@@ -309,9 +340,30 @@ impl CompoundScene {
             arrivals,
             labels: options.labels,
             inline_labels: options.inline_labels,
+            historical_areas: Vec::new(),
+            historical_labels: None,
             flow: graph.flow,
             bounds,
         })
+    }
+
+    /// Lays out current records first, then adds the removed records at fixed current coordinates.
+    ///
+    /// # Errors
+    ///
+    /// Also rejects invalid historical records or an overlay that would cover current geometry.
+    pub fn layout_with_history(
+        input: CompoundInput,
+        options: CompoundOptions,
+        historical: HistoricalInput,
+    ) -> Result<Self, CompoundError> {
+        historical::include(Self::layout_with(input, options)?, historical)
+    }
+
+    /// Areas attached to groups without changing their current geometry.
+    #[must_use]
+    pub fn historical_areas(&self) -> &[HistoricalArea] {
+        &self.historical_areas
     }
 
     fn displays_label(&self, id: u32) -> bool {
@@ -321,30 +373,102 @@ impl CompoundScene {
     /// Places counts only for the requested directions on the existing geometry.
     #[must_use]
     pub fn requested_labels(&self, ids: &[u32]) -> Vec<(u32, LabelAnchor)> {
+        self.requested_labels_with_sizes(ids, &BTreeMap::new())
+    }
+
+    /// Places alternate counts without editing any card or route.
+    #[must_use]
+    pub fn requested_labels_with_sizes(
+        &self,
+        ids: &[u32],
+        sizes: &BTreeMap<u32, LabelSize>,
+    ) -> Vec<(u32, LabelAnchor)> {
         let wanted: BTreeSet<_> = ids.iter().copied().collect();
-        let mut routes: Vec<_> = self
-            .routes
-            .iter()
-            .filter(|route| wanted.contains(&route.direction.id))
-            .cloned()
-            .collect();
-        for route in &mut routes {
+        let mut current = Vec::new();
+        let mut historical = Vec::new();
+        for route in &self.routes {
+            let id = route.direction.id;
+            if !wanted.contains(&id) {
+                continue;
+            }
+            let mut route = route.clone();
             route.label = None;
+            if self
+                .historical_labels
+                .as_ref()
+                .is_some_and(|layout| layout.directions.contains(&id))
+            {
+                historical.push(route);
+            } else {
+                current.push(route);
+            }
         }
-        let obstacles = label_obstacles(
+        let mut obstacles = label_obstacles(
             self.items
                 .iter()
                 .map(|placed| (placed.item.container, placed.bounds)),
         );
+        obstacles.extend(
+            self.historical_areas
+                .iter()
+                .map(|area| Rect::at(area.bounds.min, [area.bounds.size()[0], HEADER])),
+        );
+        let frozen_obstacles = self
+            .historical_labels
+            .as_ref()
+            .map_or(obstacles.as_slice(), |layout| &layout.current_obstacles);
+        let current_strokes = self
+            .historical_labels
+            .as_ref()
+            .map_or(self.strokes.len(), |layout| layout.current_strokes);
+        let history_count = self
+            .historical_labels
+            .as_ref()
+            .map_or(0, |layout| layout.directions.len());
+        let adjusted = if sizes.is_empty() {
+            None
+        } else {
+            let mut labels = self.labels.clone();
+            labels.extend(sizes);
+            Some(labels)
+        };
+        let labels = adjusted.as_ref().unwrap_or(&self.labels);
         strokes::place_labels(
-            &mut routes,
-            &self.strokes,
-            &obstacles,
-            &self.labels,
-            self.routes.len() <= 12,
+            &mut current,
+            if sizes.is_empty() {
+                &self.strokes[..current_strokes]
+            } else {
+                &self.strokes
+            },
+            if sizes.is_empty() {
+                frozen_obstacles
+            } else {
+                &obstacles
+            },
+            labels,
+            self.routes.len() - history_count <= 12,
             self.inline_labels,
         );
-        routes
+        if !historical.is_empty() {
+            if !sizes.is_empty() {
+                obstacles.extend(
+                    current
+                        .iter()
+                        .filter_map(|route| route.label.map(|label| label.bounds)),
+                );
+            }
+            strokes::place_labels(
+                &mut historical,
+                &self.strokes,
+                &obstacles,
+                labels,
+                history_count <= 12,
+                true,
+            );
+        }
+        current.extend(historical);
+        current.sort_unstable_by_key(|route| route.direction.id);
+        current
             .into_iter()
             .filter_map(|route| route.label.map(|label| (route.direction.id, label)))
             .collect()

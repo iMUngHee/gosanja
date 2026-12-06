@@ -1,11 +1,14 @@
 //! Additive browser bindings for nested map geometry.
 
+use std::collections::BTreeMap;
+
 use gosanja_viewer_map_scene::{
     CompoundDirection, CompoundInput, CompoundItem, CompoundOptions, CompoundScene, CompoundView,
-    DirectionEmphasis, ItemEmphasis, LabelSize, LayerDirection, Pin, Point, SceneHit, Selection,
+    DirectionEmphasis, HistoricalInput, ItemEmphasis, LabelSize, LayerDirection, Pin, Point,
+    SceneHit, Selection,
 };
 use js_sys::{Array, Float64Array, JsString, Uint32Array};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
@@ -24,6 +27,14 @@ pub struct CompoundMapInput {
     ordered_root: bool,
     #[serde(default)]
     inline_labels: bool,
+    #[serde(default)]
+    historical: Option<HistoricalMapInput>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+struct HistoricalMapInput {
+    items: Vec<ItemInput>,
+    directions: Vec<DirectionInput>,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -72,6 +83,52 @@ enum LabelInput {
 struct PinInput {
     id: u32,
     origin: [f64; 2],
+}
+
+impl From<ItemInput> for CompoundItem {
+    fn from(item: ItemInput) -> Self {
+        Self {
+            id: item.id,
+            parent: item.parent,
+            container: item.container,
+            rank: item.rank,
+            ordinal: item.ordinal,
+            label: item.label,
+            kind: item.kind,
+            language: item.language.unwrap_or_default(),
+            width: item.width,
+            files: item.files,
+            definitions: item.definitions,
+        }
+    }
+}
+
+fn unpack_directions(
+    input: Vec<DirectionInput>,
+) -> (Vec<CompoundDirection>, BTreeMap<u32, LabelSize>) {
+    let mut labels = BTreeMap::new();
+    let directions = input
+        .into_iter()
+        .map(|edge| {
+            if let Some(label) = edge.label {
+                labels.insert(
+                    edge.id,
+                    match label {
+                        LabelInput::Measured { size } => LabelSize::Measured(size),
+                        LabelInput::Omit => LabelSize::Omit,
+                    },
+                );
+            }
+            CompoundDirection {
+                id: edge.id,
+                from: edge.from,
+                to: edge.to,
+                count: edge.count,
+                style_group: edge.style_group,
+            }
+        })
+        .collect();
+    (directions, labels)
 }
 
 /// Immutable geometry, returned once per revision. Record strides are documented
@@ -165,6 +222,18 @@ pub struct CompoundOverview {
     pub viewport: Float64Array,
 }
 
+#[derive(Debug, Serialize, Tsify)]
+pub struct HistoricalAreas {
+    areas: Vec<HistoricalArea>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+struct HistoricalArea {
+    group: u32,
+    items: Vec<u32>,
+    bounds: [f64; 4],
+}
+
 #[derive(Debug)]
 #[wasm_bindgen]
 pub struct CompoundMapScene {
@@ -175,6 +244,30 @@ pub struct CompoundMapScene {
 
 #[wasm_bindgen]
 impl CompoundMapScene {
+    /// Historical group annotations share the scene's world coordinates.
+    ///
+    /// # Errors
+    /// Returns an error if the coordinates cannot be passed to JavaScript.
+    pub fn historical_areas(&self) -> Result<Ts<HistoricalAreas>, JsError> {
+        HistoricalAreas {
+            areas: self
+                .scene
+                .historical_areas()
+                .iter()
+                .map(|area| {
+                    let [width, height] = area.bounds.size();
+                    HistoricalArea {
+                        group: area.group,
+                        items: area.items.clone(),
+                        bounds: [area.bounds.min[0], area.bounds.min[1], width, height],
+                    }
+                })
+                .collect(),
+        }
+        .into_ts()
+        .map_err(|error| JsError::new(&error.to_string()))
+    }
+
     /// Builds immutable geometry. Recreate the scene to apply a pin revision.
     ///
     /// # Errors
@@ -190,50 +283,12 @@ impl CompoundMapScene {
         let input = input
             .to_rust()
             .map_err(|error| JsError::new(&error.to_string()))?;
-        let items = input
-            .items
-            .into_iter()
-            .map(|item| CompoundItem {
-                id: item.id,
-                parent: item.parent,
-                container: item.container,
-                rank: item.rank,
-                ordinal: item.ordinal,
-                label: item.label,
-                kind: item.kind,
-                language: item.language.unwrap_or_default(),
-                width: item.width,
-                files: item.files,
-                definitions: item.definitions,
-            })
-            .collect();
-        let mut options = CompoundOptions {
+        let (directions, labels) = unpack_directions(input.directions);
+        let options = CompoundOptions {
             ordered_root: input.ordered_root,
             inline_labels: input.inline_labels,
-            ..CompoundOptions::default()
+            labels,
         };
-        let directions = input
-            .directions
-            .into_iter()
-            .map(|edge| {
-                if let Some(label) = edge.label {
-                    options.labels.insert(
-                        edge.id,
-                        match label {
-                            LabelInput::Measured { size } => LabelSize::Measured(size),
-                            LabelInput::Omit => LabelSize::Omit,
-                        },
-                    );
-                }
-                CompoundDirection {
-                    id: edge.id,
-                    from: edge.from,
-                    to: edge.to,
-                    count: edge.count,
-                    style_group: edge.style_group,
-                }
-            })
-            .collect();
         let pins = input
             .pins
             .into_iter()
@@ -246,15 +301,30 @@ impl CompoundMapScene {
             LayerDirectionInput::Down => LayerDirection::Down,
             LayerDirectionInput::Right => LayerDirection::Right,
         };
-        let scene = CompoundScene::layout_with(
-            CompoundInput {
-                items,
-                directions,
-                pins,
-                flow,
-            },
-            options,
-        )
+        let current = CompoundInput {
+            items: input.items.into_iter().map(CompoundItem::from).collect(),
+            directions,
+            pins,
+            flow,
+        };
+        let scene = if let Some(historical) = input.historical {
+            let (directions, labels) = unpack_directions(historical.directions);
+            CompoundScene::layout_with_history(
+                current,
+                options,
+                HistoricalInput {
+                    items: historical
+                        .items
+                        .into_iter()
+                        .map(CompoundItem::from)
+                        .collect(),
+                    directions,
+                    labels,
+                },
+            )
+        } else {
+            CompoundScene::layout_with(current, options)
+        }
         .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self {
             scene,
@@ -379,9 +449,25 @@ impl CompoundMapScene {
 
     #[must_use]
     pub fn requested_labels(&self, ids: &[u32]) -> CompoundLabels {
+        Self::label_arrays(self.scene.requested_labels(ids))
+    }
+
+    #[must_use]
+    pub fn measured_labels(&self, ids: &[u32], sizes: &[f64]) -> CompoundLabels {
+        let measurements = ids
+            .iter()
+            .copied()
+            .zip(sizes.as_chunks::<2>().0)
+            .filter(|(_, size)| size.iter().all(|&value| value > 0.0 && value <= 65_536.0))
+            .map(|(id, size)| (id, LabelSize::Measured(*size)))
+            .collect();
+        Self::label_arrays(self.scene.requested_labels_with_sizes(ids, &measurements))
+    }
+
+    fn label_arrays(anchors: Vec<(u32, gosanja_viewer_map_scene::LabelAnchor)>) -> CompoundLabels {
         let mut labels = Vec::new();
         let mut boxes = Vec::new();
-        for (id, anchor) in self.scene.requested_labels(ids) {
+        for (id, anchor) in anchors {
             labels.push(id);
             boxes.extend(anchor.bounds.min);
             boxes.extend(anchor.bounds.size());

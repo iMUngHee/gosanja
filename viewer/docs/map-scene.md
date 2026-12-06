@@ -213,3 +213,26 @@ multiple parallel tracks within 24 units of their neighbours, with
 their coordinates and minimum spacing. The input can also include
 the 20-card control to capture both
 flows. The generated binding smoke exercises the same API without Chromium.
+
+### Removed items and directions
+
+Compare supplies the same current items, measured labels, directions, and pins
+as Map. The optional `historical` input supplies removed items and directions.
+`CompoundScene::layout_with_history` finishes the current scene first, then
+places removed items. Current cards, direction routes, and border ports keep
+their coordinates in both flows.
+
+A removed child uses an empty position inside its current group when one is
+available. Otherwise the scene tries a rectangular extension that preserves
+current paths and boxes. If the extension is blocked, the scene puts the child
+in the closest available attached area. The browser names the area after the
+group, shows its removed-item count, and draws a dashed connector when the
+borders are separated. The new area participates in Fit and minimap bounds.
+Selection uses the same item coordinates as the canvas.
+
+`historical_areas()` provides attached area bounds and child IDs to the
+browser. `measured_labels(ids, sizes)` places the wider previous/current
+count labels against the existing geometry, preferring an exclusive part of the
+direction where available. It returns the anchors for painting and leaves the
+packed scene intact. The native tests compare current boxes and directed routes
+in both flows and cover both outward extension and attached placement.

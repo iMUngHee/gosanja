@@ -1,7 +1,13 @@
-import { readCompareAddress, writeCompareAddress } from "./compare-address.ts";
+import {
+  readCompareAddress,
+  writeCompareAddress,
+  restorePairedAddress,
+  writePairedAddress,
+} from "./compare-address.ts";
 import type {
   CompareHistoryAccess,
   CompareHistoryEntry,
+  PairedBookmark,
 } from "../data/compare/navigation.ts";
 import { DisplayLocale, useDisplay } from "../i18n/display-text.js";
 import { preferredLocale } from "../i18n/locale.js";
@@ -40,7 +46,13 @@ import {
 import { SummaryPicker } from "../screens/summary/picker.js";
 import { SummaryPreview } from "../screens/summary/preview.js";
 import { useSummary } from "../screens/summary/state.js";
-import type { MapDirection, Navigation, OpenMap } from "../data/navigation.js";
+import type {
+  MapDirection,
+  MapOpenOptions,
+  Navigation,
+  OpenMap,
+} from "../data/navigation.js";
+import type { Location, MapScope } from "../../bindings/gosanja_web.js";
 import { themes, type Theme } from "../theme/schemes.js";
 import {
   applyPalette,
@@ -76,7 +88,10 @@ import {
 } from "./address.js";
 import { BrowserWorker } from "../data/browser-worker.js";
 import type { Progress } from "../data/browser-worker.js";
-import { CompareEntry } from "../screens/compare/entry.tsx";
+import {
+  CompareEntry,
+  type CompareEntryHandle,
+} from "../screens/compare/entry.tsx";
 import type { CachedSource } from "../panels/source.js";
 import "./shell.css";
 
@@ -86,6 +101,7 @@ const initialMap = (): Navigation => ({
   route: { kind: "files", directory: "" },
   offset: 0,
 });
+const pairedHistory = { read: restorePairedAddress, write: writePairedAddress };
 
 function restorePalette(theme: Theme): Palette {
   const encoded = new URLSearchParams(location.search).get("colors");
@@ -141,6 +157,7 @@ function Viewer({
   );
   const compareRestore =
     useRef<(entry: CompareHistoryEntry) => void>(undefined);
+  const compareEntry = useRef<CompareEntryHandle>(null);
   const [compareHistory] = useState<CompareHistoryAccess>(() => ({
     read: () => ({
       address: readCompareAddress(),
@@ -214,6 +231,7 @@ function Viewer({
   const [dragging, setDragging] = useState(false);
   const [url, setUrl] = useState(bookmark.snapshot ?? "");
   const [summaryPicker, setSummaryPicker] = useState(false);
+  const [comparisonPicker, setComparisonPicker] = useState(false);
   const [summaryNeedsInput, setSummaryNeedsInput] = useState(false);
   const summaryFiles = useRef(new Map<number, SnapshotInput>());
   const summaryRecents = useRef(new Map<SnapshotInput, SnapshotInput>());
@@ -293,6 +311,48 @@ function Viewer({
       const id = summaryFiles.current.size + 1;
       summaryFiles.current.set(id, next);
       writeSummaryChoice(id, snapshotAddress(next));
+    }
+  }
+
+  async function openComparisonPair(
+    previous: SnapshotInput,
+    bookmark?: PairedBookmark,
+    expectedPrevious?: string,
+  ) {
+    const current = activeSnapshot.current;
+    if (!current || !overview) return;
+    cancelOpen();
+    const generationAtOpen = generation.current;
+    setBusy(true);
+    try {
+      const opened = await compareEntry.current?.launch(
+        {
+          snapshots: {
+            old: {
+              input: previous,
+              label: recentSnapshot(previous, "").label,
+              identity: expectedPrevious,
+            },
+            new: {
+              input: current,
+              label: text(overview.title),
+              identity: snapshotIdentity,
+            },
+          },
+        },
+        bookmark,
+      );
+      if (
+        opened &&
+        current === activeSnapshot.current &&
+        generationAtOpen === generation.current
+      )
+        selectMode(true);
+    } catch (error) {
+      if (generationAtOpen === generation.current)
+        setProblem(problemFrom(error, "snapshotFailed"));
+    } finally {
+      if (generationAtOpen === generation.current) setBusy(false);
     }
   }
 
@@ -433,6 +493,7 @@ function Viewer({
       cancelOpen();
       setComparing(restoredCompare);
       if (restoredCompare) {
+        compareEntry.current?.restore();
         compareRestore.current?.({
           address: readCompareAddress(),
           receipt: event.state,
@@ -505,6 +566,7 @@ function Viewer({
 
   function cancelOpen() {
     generation.current++;
+    compareEntry.current?.cancelPending();
     candidate.current?.close();
     candidate.current = undefined;
     setBusy(false);
@@ -513,7 +575,11 @@ function Viewer({
     setProblemDetails(false);
   }
 
-  async function open(next: SnapshotInput, record = true) {
+  async function open(
+    next: SnapshotInput,
+    record = true,
+    expectedIdentity?: string,
+  ) {
     cancelOpen();
     setExternalBookmark(false);
     const current = generation.current;
@@ -533,8 +599,29 @@ function Viewer({
         },
       );
       candidate.current = browser;
-      const reply = await browser.send({ kind: "open", input: next });
+      const reply = await browser.send({
+        kind: "open",
+        input: next,
+        inspectComparison: !expectedIdentity,
+      });
+      if (current === generation.current && reply.kind === "comparison-file") {
+        candidate.current = undefined;
+        browser.close();
+        const address = snapshotAddress(next);
+        if (
+          (await compareEntry.current?.launch({ file: reply.file, address })) &&
+          current === generation.current
+        )
+          selectMode(true);
+        return;
+      }
       if (current === generation.current && reply.kind === "loaded") {
+        if (expectedIdentity && reply.identity !== expectedIdentity)
+          throw {
+            kind: "comparison-snapshot",
+            message: { label: "requestFailed" },
+            diagnostic: "The selected side no longer matches the comparison.",
+          } satisfies Problem;
         candidate.current = undefined;
         worker.current?.close();
         worker.current = browser;
@@ -594,14 +681,16 @@ function Viewer({
     }
   }
 
-  const openMap: OpenMap = async (
-    scope,
+  async function openMapSelection(
+    scope: MapScope,
     {
       snapshot,
       hideTests = navigation.current?.hideTests ?? false,
       ...map
-    } = {},
-  ) => {
+    }: MapOpenOptions = {},
+    expectedIdentity?: string,
+    focus?: Location,
+  ) {
     const directory = scope.kind === "directory" ? scope.path : "";
     const next: Navigation = {
       section: "Structure",
@@ -611,12 +700,13 @@ function Viewer({
           ? { kind: "file", path: map.selection.path }
           : { kind: "files", directory },
       offset: 0,
+      focus,
       hideTests,
       map: { scope, ...map },
     };
     if (snapshot) {
       originalSelection.current = next;
-      await open(snapshot);
+      await open(snapshot, true, expectedIdentity);
       if (originalSelection.current === next)
         originalSelection.current = undefined;
       return navigation.current === next;
@@ -625,7 +715,8 @@ function Viewer({
     setInitialNavigation(next);
     setNavigationRevision((revision) => revision + 1);
     return true;
-  };
+  }
+  const openMap: OpenMap = openMapSelection;
 
   async function onDrop(transfer: DataTransfer | null) {
     if (!transfer || busy) return;
@@ -774,6 +865,15 @@ function Viewer({
           : "Choose the previous snapshot again."
         : undefined,
     choosePrevious: () => setSummaryPicker(true),
+    openComparison: chosenSummaryInput
+      ? (bookmark?: PairedBookmark) => {
+          void openComparisonPair(
+            chosenSummaryInput,
+            bookmark,
+            summary.previous?.identity,
+          );
+        }
+      : undefined,
     clearPrevious: closeSummaryComparison,
     chooseRule: summary.chooseRule,
     showMore: summary.showMore,
@@ -973,18 +1073,56 @@ function Viewer({
           void compareSummaryWith(input);
         }}
       />
+      <SummaryPicker
+        open={comparisonPicker}
+        korean={summaryLanguage}
+        recent={
+          priorSummaryInput
+            ? {
+                name: recentSnapshot(priorSummaryInput, "").label,
+                input: priorSummaryInput,
+              }
+            : undefined
+        }
+        onClose={() => setComparisonPicker(false)}
+        onChoose={(input) => void openComparisonPair(input)}
+      />
       <div
         hidden={!comparing}
         className="application compare-application shell-host shell-compare-host"
       >
         <div className="app-workspace compare-app-workspace">
           <CompareEntry
+            launchRef={compareEntry}
+            choosePrevious={
+              activeSnapshot.current
+                ? () => setComparisonPicker(true)
+                : undefined
+            }
+            openSide={(input, identity, target, hideTests) => {
+              const parent = target.path.lastIndexOf("/");
+              void openMapSelection(
+                {
+                  kind: "directory",
+                  path: parent < 0 ? "." : target.path.slice(0, parent),
+                },
+                {
+                  snapshot: input,
+                  selection: { kind: "file", path: target.path },
+                  panel: "source",
+                  hideTests,
+                },
+                identity,
+                target.focus,
+              );
+            }}
             theme={
               theme +
               (palette.name === "Custom" ? writePalette(palette.custom) : "")
             }
             visible={comparing}
             addressHistory={compareHistory}
+            pairedHistory={pairedHistory}
           />
         </div>
       </div>

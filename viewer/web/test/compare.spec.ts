@@ -110,6 +110,9 @@ test("a comparison file opens both verified original sources", async ({
     .getByLabel("Choose comparison file (.gj)")
     .setInputFiles(archiveFixture);
   await expect(page.getByText(archiveVerified)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Commit evidence", exact: true })
+    .click();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: /^Internal changes/ }).click();
   await page
@@ -146,6 +149,46 @@ test("Compare opens a dropped bundle", async ({ page }) => {
   await dataTransfer.dispose();
 });
 
+test("the shared snapshot file dialog opens a comparison bundle", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await page.locator(".shell-command-button").click();
+  const file = page.waitForEvent("filechooser");
+  await page.getByRole("option", { name: "Choose snapshot files" }).click();
+  await (await file).setFiles(archiveFixture);
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await expect(
+    page.locator(".paired-workspace canvas[data-ready=true]"),
+  ).toBeVisible();
+});
+
+test("the previous snapshot picker opens the matching pair from Map", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await page.locator(".shell-command-button").click();
+  const folder = page.waitForEvent("filechooser");
+  await page.getByRole("option", { name: "Choose snapshot folder" }).click();
+  await (await folder).setFiles(resolve(fixture, "new", "expected"));
+  await expect(
+    page.locator(".compound-map-surface canvas[data-ready=true]"),
+  ).toBeVisible();
+  await openComparison(page);
+  await page
+    .getByRole("button", { name: "Choose the previous snapshot" })
+    .click();
+  await page
+    .getByLabel("Previous snapshot folder")
+    .setInputFiles(resolve(fixture, "old", "expected"));
+  await expect(
+    page.locator(".paired-workspace canvas[data-ready=true]"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("gosanja diff OLD NEW --bundle --out comparison.gj"),
+  ).toBeVisible();
+});
+
 test("Compare reads a .gj address on the explicit open action", async ({
   page,
 }) => {
@@ -174,12 +217,8 @@ test("a malformed comparison bundle leaves the current comparison available", as
   const comparisonFile = page.getByLabel("Choose comparison file (.gj)");
   await comparisonFile.setInputFiles(archiveFixture);
   await expect(page.getByText(archiveVerified)).toBeVisible();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
-  await page.getByRole("button", { name: /^Internal changes/ }).click();
-  const selectedGroup = page.getByRole("searchbox", {
-    name: "Find changes in this group",
-  });
-  await selectedGroup.fill("old_name");
+  const filter = page.getByRole("searchbox", { name: "Filter file tree" });
+  await filter.fill("lib.rs");
 
   await page.getByRole("button", { name: "Open another comparison" }).click();
   const bytes = await readFile(archiveFixture);
@@ -190,7 +229,7 @@ test("a malformed comparison bundle leaves the current comparison available", as
   });
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(selectedGroup).toHaveValue("old_name");
+  await expect(filter).toHaveValue("lib.rs");
 });
 
 test("canceling a comparison download restores the open comparison", async ({
@@ -209,7 +248,6 @@ test("canceling a comparison download restores the open comparison", async ({
     .getByLabel("Choose comparison file (.gj)")
     .setInputFiles(archiveFixture);
   await expect(page.getByText(archiveVerified)).toBeVisible();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: "Open another comparison" }).click();
   await page
     .getByLabel("Comparison file address")
@@ -225,7 +263,7 @@ test("canceling a comparison download restores the open comparison", async ({
   }
   await expect(page.getByText(archiveVerified)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Changes", exact: true }),
+    page.getByRole("heading", { name: "Changes in scope", exact: true }),
   ).toBeVisible();
 });
 
@@ -1607,11 +1645,22 @@ test("a comparison bundle shows model counts for the selected scope", async ({
     .getByLabel("Choose comparison file (.gj)")
     .setInputFiles(archiveFixture);
   const directions = page
-    .getByText("Dependencies in scope", { exact: true })
+    .getByText("Dependencies", { exact: true })
     .locator("..")
     .locator("dd");
-  await expect(directions).toHaveText("0 → 0 · +0 / −0");
-  await page.getByRole("button", { name: "Treemap", exact: true }).click();
-  await page.getByRole("button", { name: /^src · / }).click();
-  await expect(directions).toHaveText("3 → 3 · +0 / −0");
+  await expect(directions).toHaveText("0 → 0");
+  await page.getByRole("row", { name: "src", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Enter scope", exact: true })
+    .press("Enter");
+  await expect(directions).toHaveText("3 → 3");
+  const changes = page.getByRole("complementary", { name: "Changes in scope" });
+  await changes.getByRole("button", { name: /lib\.rs Changed/ }).click();
+  const readers = page.locator(
+    ".paired-source-dock .source[data-source-revision]",
+  );
+  await expect(readers).toHaveCount(2);
+  await page.goBack();
+  await expect(readers).toHaveCount(0);
+  await expect(directions).toHaveText("3 → 3");
 });

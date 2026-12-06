@@ -20,7 +20,10 @@ type LocalMembers = {
   sourceNames: () => string[];
 };
 
-export type BundleFile = LocalMembers & { close: () => void };
+export type BundleFile = LocalMembers & {
+  localFile: (name: string, as?: string) => File | undefined;
+  close: () => void;
+};
 export type OriginalReader = (path: string) => Promise<Uint8Array | undefined>;
 type PolicyAttachment = {
   descriptor?: Uint8Array;
@@ -52,6 +55,30 @@ export async function openBundle(
   } catch (error) {
     bundle.close();
     throw error;
+  }
+}
+
+export async function comparisonFile(
+  input: Input,
+  limits: Admission,
+  Directory: typeof BundleDirectory,
+) {
+  if (!("files" in input) || input.files.length !== 1) return;
+  const { file } = input.files[0];
+  if (!/\.gj$/i.test(file.name)) return;
+  let comparison: BundleFile | undefined;
+  try {
+    comparison = await openLocalArchive(
+      file,
+      limits,
+      Directory,
+      (directory, bytes) => directory.read_comparison(bytes),
+    );
+    return file;
+  } catch {
+    return undefined;
+  } finally {
+    comparison?.close();
   }
 }
 
@@ -105,6 +132,12 @@ export async function openLocalArchive(
   return {
     member,
     sourceNames: () => archive.source_names(),
+    localFile(name, as = name) {
+      const row = archive.member(name);
+      if (!row) return undefined;
+      const start = row.offset + row.header_size;
+      return new File([file.slice(start, start + row.size)], as);
+    },
     close: () => archive.free(),
   };
 }
@@ -172,7 +205,7 @@ export async function policyAttachment(
 export async function originalReader(
   input: Input,
   bundle: BundleFile | undefined,
-  session: Session,
+  session: Pick<Session, "bundled_source" | "bundled_sources">,
   limits: Admission,
 ): Promise<OriginalReader | undefined> {
   const enforce = (
