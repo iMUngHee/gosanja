@@ -504,6 +504,23 @@ mod tests {
     }
 
     #[test]
+    fn sparse_search_can_update_an_existing_state_at_its_limit() {
+        let cost = Cost {
+            turns: 0,
+            length: 0.0,
+        };
+        let full = (0..GRID_LIMIT).map(|id| (id, (cost, id))).collect();
+        let mut states = SearchStates::Sparse(full);
+        states.record(1, (cost, 0)).unwrap();
+        assert!(matches!(states.get(1), Some((_, 0))));
+        assert!(matches!(
+            states.record(GRID_LIMIT, (cost, 0)),
+            Err(CompoundError::Capacity("routing search states"))
+        ));
+        assert!(states.get(GRID_LIMIT).is_none());
+    }
+
+    #[test]
     fn bends_between_layers_beat_a_long_perimeter_route() {
         let mut room = Compartment::new(
             Rect::at([-8.0, 0.0], [116.0, 100.0]),
