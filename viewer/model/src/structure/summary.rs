@@ -5,9 +5,12 @@ mod dependencies;
 mod map;
 mod policy;
 mod references;
+mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::fmt::{self, Write};
+
+use sha2::{Digest, Sha256};
 
 use gosanja_schema::snapshot::{GapKind, GapRow};
 
@@ -34,6 +37,10 @@ pub use policy::{
     PolicyStatus, PolicyView, PolicyViolation, ViolationDirection, ViolationKind,
 };
 pub use references::{Cycle, CycleCounts, FanIn, FileDependency};
+pub use report::{
+    PolicyAttachment, PolicyAvailability, PolicyReportError, ReportedSnapshot,
+    ReportedSnapshotBuilder,
+};
 
 /// The effective file members of a declared policy module.
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +91,7 @@ pub enum ReferenceBasis<'a> {
 pub enum SummaryError {
     InvalidPolicyFiles,
     UnknownScope,
+    UnknownPolicyRule,
     Query(QueryError),
     Projection(StructureError),
 }
@@ -95,6 +103,7 @@ impl fmt::Display for SummaryError {
                 out.write_str("policy membership contains invalid or duplicate entries")
             }
             Self::UnknownScope => out.write_str("summary scope is not recorded in this snapshot"),
+            Self::UnknownPolicyRule => out.write_str("structure report has no such rule"),
             Self::Query(error) => error.fmt(out),
             Self::Projection(error) => error.fmt(out),
         }
@@ -461,4 +470,12 @@ impl<'a> SummaryView<'a, '_> {
             .map_or(&self.summary.snapshot_tests, |test| &test.files);
         !tests.contains(&node)
     }
+}
+
+fn digest_label(prefix: &str, digest: Sha256) -> String {
+    let mut label = String::from(prefix);
+    for byte in digest.finalize() {
+        write!(label, "{byte:02x}").expect("writing to a string succeeds");
+    }
+    label
 }

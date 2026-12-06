@@ -104,6 +104,26 @@ reference basis. Include that information in a binding handle for a cycle
 or dependency group and validate it on the next request. Do not put a
 snapshot-local numeric index on the wire as an identity across loads.
 
+## Loading attached policy evidence
+
+Use `ReportedSnapshotBuilder::begin(manifest_bytes, Limits)` to open a
+snapshot with report verification. Feed the other graph members in
+`gosanja_schema::bundle::GRAPH_NAMES` order using
+`read_table(Table, Option<&[u8]>)`. Preserve the difference between an
+absent member and present empty bytes. In a bundle, check each entry's
+header and CRC before supplying its body. Pass the three optional bytes
+together in `PolicyAttachment` to `finish`. The existing plain snapshot
+builder continues to take its existing table order.
+
+The returned `ReportedSnapshot` exposes the graph through `snapshot()`,
+`policy_availability()` and the verified `policy_rule_names()`. Call
+`summary(rule)` for module memberships and the selected rule's test paths.
+Use `with_policy_rule(rule, visitor)` to query typed direction evidence and
+serialize the requested page within the visitor. A missing or rejected
+attachment leaves the graph available and uses the snapshot's own test
+evidence. A scope without matching complete report membership has
+unavailable policy counts.
+
 ## Release figures
 
 To check the Rust 0.5.0 and 0.6.0 workspaces, generate and validate both

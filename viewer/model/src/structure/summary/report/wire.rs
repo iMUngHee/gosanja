@@ -1,0 +1,335 @@
+use std::collections::BTreeSet;
+
+use gosanja_schema::snapshot::{Scope, Tool};
+use serde::Deserialize;
+
+use crate::SnapshotModel;
+
+use super::super::{
+    DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
+    PermissionScope, PolicyRule, PolicyRuleKind, PolicySite, PolicyStatus, PolicyViolation,
+    ViolationDirection, ViolationKind,
+};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Report {
+    pub format_version: u32,
+    pub policy_id: String,
+    pub inputs: Inputs,
+    pub modules: Vec<Module>,
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Inputs {
+    pub current: Input,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Input {
+    pub snapshot_id: String,
+    pub schema: String,
+    pub tool: Tool,
+    pub scopes: Vec<Scope>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Module {
+    pub name: String,
+    paths: Vec<String>,
+}
+
+impl Module {
+    pub(super) fn includes(&self, path: &str) -> bool {
+        self.paths.iter().any(|selector| matches(path, selector))
+    }
+
+    pub(super) fn declaration(&self, coverage: &Coverage) -> String {
+        format!("{:?}", (&self.paths, &coverage.include, &coverage.exclude))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) struct Rule {
+    pub name: String,
+    pub coverage: Coverage,
+    pub test_site_pattern: Option<String>,
+    pub test_file_paths: Option<Vec<String>>,
+    kind: PolicyRuleKind,
+    status: PolicyStatus,
+    membership: Membership,
+    directions: Directions,
+    violations: Vec<Violation>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Coverage {
+    include: Vec<String>,
+    exclude: Vec<String>,
+    held: Held,
+}
+
+impl Coverage {
+    pub(super) fn includes(&self, path: &str) -> bool {
+        self.include.iter().any(|selector| matches(path, selector))
+            && !self.exclude.iter().any(|selector| matches(path, selector))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Held {
+    count: usize,
+    scope: bool,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum MembershipBasis {
+    File,
+    PathSelector,
+    CompilerPackageWitnesses,
+}
+
+#[derive(Debug, Deserialize)]
+struct Membership {
+    basis: MembershipBasis,
+    groups: Vec<Group>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Group {
+    name: String,
+    files: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Directions {
+    declared: Vec<Declaration>,
+    observed: Vec<Observation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Declaration {
+    from: String,
+    to: String,
+    scope: PermissionScope,
+    count: u64,
+    unresolved_count: u64,
+    evidence_held: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Observation {
+    from: String,
+    to: String,
+    scope: EvidenceScope,
+    kind: ObservationKind,
+    count: u64,
+    declared: bool,
+    evidence_held: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Violation {
+    kind: ViolationKind,
+    remaining_cycle_edges: usize,
+    #[serde(flatten)]
+    direction: Location,
+    #[serde(default)]
+    cycle: Vec<Location>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Location {
+    from: String,
+    to: String,
+    scope: EvidenceScope,
+    sites: Vec<Site>,
+    remaining_sites: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct Site {
+    file: String,
+    line: u32,
+}
+
+impl Location {
+    fn sites(&self) -> Vec<PolicySite<'_>> {
+        self.sites
+            .iter()
+            .map(|site| PolicySite {
+                file: &site.file,
+                line: site.line,
+            })
+            .collect()
+    }
+
+    fn direction<'a>(&'a self, sites: &'a [PolicySite<'a>]) -> ViolationDirection<'a> {
+        ViolationDirection {
+            from: &self.from,
+            to: &self.to,
+            scope: self.scope,
+            sites,
+            remaining_sites: self.remaining_sites,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        !self.from.is_empty()
+            && !self.to.is_empty()
+            && self
+                .sites
+                .iter()
+                .all(|site| crate::load::valid_path(&site.file) && site.line != 0)
+    }
+}
+
+impl Report {
+    pub(super) fn rule(&self, name: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.name == name)
+    }
+}
+
+impl Rule {
+    pub(super) fn valid_membership(&self, snapshot: &SnapshotModel) -> bool {
+        let valid_paths = |paths: &[String]| {
+            paths.windows(2).all(|pair| pair[0] < pair[1])
+                && paths.iter().all(|path| snapshot.file_index(path).is_some())
+        };
+        let test_paths = match (&self.test_site_pattern, &self.test_file_paths) {
+            (Some(_), Some(paths)) => valid_paths(paths),
+            (None, None) => true,
+            _ => false,
+        };
+        let mut names = BTreeSet::new();
+        test_paths
+            && self.membership.groups.iter().all(|group| {
+                !group.name.is_empty()
+                    && names.insert(group.name.as_str())
+                    && valid_paths(&group.files)
+            })
+    }
+
+    pub(super) fn valid_directions(&self) -> bool {
+        self.directions
+            .declared
+            .iter()
+            .all(|row| !row.from.is_empty() && !row.to.is_empty())
+            && self.directions.observed.iter().all(|row| {
+                row.count != 0
+                    && row.scope != EvidenceScope::All
+                    && !row.from.is_empty()
+                    && !row.to.is_empty()
+            })
+            && self
+                .violations
+                .iter()
+                .all(|row| row.direction.valid() && row.cycle.iter().all(Location::valid))
+    }
+
+    pub(super) fn visit<T>(&self, policy_id: &str, visit: impl FnOnce(PolicyRule<'_>) -> T) -> T {
+        let files: Vec<Vec<_>> = self
+            .membership
+            .groups
+            .iter()
+            .map(|group| group.files.iter().map(String::as_str).collect())
+            .collect();
+        let groups: Vec<_> = self
+            .membership
+            .groups
+            .iter()
+            .zip(&files)
+            .map(|(group, files)| GroupMembership {
+                name: &group.name,
+                files,
+                complete: self.membership.basis != MembershipBasis::CompilerPackageWitnesses,
+            })
+            .collect();
+        let declarations: Vec<_> = self
+            .directions
+            .declared
+            .iter()
+            .map(|row| DeclaredDirection {
+                from: &row.from,
+                to: &row.to,
+                permission: row.scope,
+                references: row.count,
+                unresolved_references: row.unresolved_count,
+                evidence_held: row.evidence_held,
+            })
+            .collect();
+        let observations: Vec<_> = self
+            .directions
+            .observed
+            .iter()
+            .map(|row| ObservedDirection {
+                from: &row.from,
+                to: &row.to,
+                scope: row.scope,
+                kind: row.kind,
+                references: row.count,
+                declared: row.declared,
+                evidence_held: row.evidence_held,
+            })
+            .collect();
+        let violation_sites: Vec<_> = self
+            .violations
+            .iter()
+            .map(|row| row.direction.sites())
+            .collect();
+        let cycle_sites: Vec<Vec<_>> = self
+            .violations
+            .iter()
+            .map(|row| row.cycle.iter().map(Location::sites).collect())
+            .collect();
+        let cycles: Vec<Vec<_>> = self
+            .violations
+            .iter()
+            .zip(&cycle_sites)
+            .map(|(row, sites)| {
+                row.cycle
+                    .iter()
+                    .zip(sites)
+                    .map(|(edge, sites)| edge.direction(sites))
+                    .collect()
+            })
+            .collect();
+        let violations: Vec<_> = self
+            .violations
+            .iter()
+            .zip(&violation_sites)
+            .zip(&cycles)
+            .map(|((row, sites), cycle)| PolicyViolation {
+                kind: row.kind,
+                direction: row.direction.direction(sites),
+                cycle,
+                remaining_cycle_edges: row.remaining_cycle_edges,
+            })
+            .collect();
+
+        visit(PolicyRule {
+            policy_id,
+            name: &self.name,
+            kind: self.kind,
+            status: self.status,
+            held: self.coverage.held.count != 0 || self.coverage.held.scope,
+            groups: &groups,
+            declarations: &declarations,
+            observations: &observations,
+            violations: &violations,
+        })
+    }
+}
+
+fn matches(path: &str, selector: &str) -> bool {
+    selector == "." || path == selector || selector.ends_with('/') && path.starts_with(selector)
+}

@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 
 use sha2::{Digest, Sha256};
 
@@ -9,7 +8,9 @@ use crate::{PageRequest, query::page_window};
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId, StructureError, StructureModel};
-use super::{ReferenceFilter, Selection, Summary, SummaryError, SummaryPage, SummaryView};
+use super::{
+    ReferenceFilter, Selection, Summary, SummaryError, SummaryPage, SummaryView, digest_label,
+};
 
 #[derive(Debug)]
 pub(super) struct ReferencePair {
@@ -105,11 +106,7 @@ impl<'a, 'snapshot> Cycle<'a, 'snapshot> {
             hash.update((path.len() as u64).to_be_bytes());
             hash.update(path);
         }
-        let mut id = String::from("cycle-");
-        for byte in hash.finalize() {
-            write!(id, "{byte:02x}").expect("writing to a string succeeds");
-        }
-        id
+        digest_label("cycle-", hash)
     }
 
     /// Returns member paths in canonical order.

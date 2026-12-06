@@ -154,6 +154,7 @@ pub struct SnapshotBuilder {
     bytes: usize,
     rows: u32,
     next_table: usize,
+    table_order: [Table; 7],
     failure: Option<LoadError>,
 }
 
@@ -217,8 +218,14 @@ impl SnapshotBuilder {
             bytes: manifest_bytes.len(),
             rows: 0,
             next_table: 0,
+            table_order: Table::ALL,
             failure: None,
         })
+    }
+
+    pub(crate) fn in_table_order(mut self, order: [Table; 7]) -> Self {
+        self.table_order = order;
+        self
     }
 
     /// Takes one table's bytes. The caller may release them after the call returns.
@@ -239,7 +246,7 @@ impl SnapshotBuilder {
 
     fn ingest(&mut self, table: Table, bytes: &[u8]) -> Result<(), LoadError> {
         let error = |kind, detail| LoadError::new(kind, table.file_name(), None, detail);
-        let Some(expected_table) = Table::ALL.get(self.next_table) else {
+        let Some(expected_table) = self.table_order.get(self.next_table) else {
             return Err(error(
                 LoadErrorKind::TableOrder,
                 "all tables have already been read",
@@ -293,7 +300,7 @@ impl SnapshotBuilder {
         if let Some(error) = self.failure {
             return Err(error);
         }
-        if let Some(table) = Table::ALL.get(self.next_table) {
+        if let Some(table) = self.table_order.get(self.next_table) {
             return Err(LoadError::new(
                 LoadErrorKind::MissingTable,
                 table.file_name(),
