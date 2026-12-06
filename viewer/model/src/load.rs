@@ -2,8 +2,9 @@ use std::fmt;
 
 use gosanja_schema::compat::{self, Acceptance, Version};
 use gosanja_schema::snapshot::{
-    Counts, EntityRow, ExternalRow, FORMAT, FileRow, GapRow, LayerState, Manifest, RelationRow,
-    SCHEMA_VERSION, SyntaxRow, TargetRow,
+    COMPOSITE_SCHEMA_VERSION, CompositeRows, Counts, EntityRow, ExternalRow, FORMAT, FileRow,
+    GapRow, LayerState, Manifest, RelationRow, SnapshotTable, SyntaxRow, TargetRow, accept_version,
+    check_composite,
 };
 
 use crate::index::{SnapshotModel, Tables};
@@ -171,7 +172,9 @@ impl SnapshotBuilder {
             return Err(error(LoadErrorKind::Limit, "manifest exceeds byte limit"));
         }
 
-        check_version(manifest_bytes, SCHEMA_VERSION)?;
+        check_version_with(manifest_bytes, |version| {
+            accept_version(COMPOSITE_SCHEMA_VERSION, version)
+        })?;
 
         let manifest: Manifest = decode_object(manifest_bytes)
             .map_err(|detail| error(LoadErrorKind::Malformed, &detail))?;
@@ -194,8 +197,13 @@ impl SnapshotBuilder {
                     "invalid scope or layer state",
                 ));
             }
-            if !scopes.insert(&scope.path) {
-                return Err(error(LoadErrorKind::Duplicate, "duplicate scope path"));
+            let identity = if manifest.is_composite() {
+                scope.identity()
+            } else {
+                &scope.path
+            };
+            if !scopes.insert(identity) {
+                return Err(error(LoadErrorKind::Duplicate, "duplicate scope identity"));
             }
             let mut builds = std::collections::BTreeSet::new();
             if scope.builds.iter().any(|build| !builds.insert(&build.id)) {
@@ -308,6 +316,26 @@ impl SnapshotBuilder {
                 "missing table",
             ));
         }
+        if self.manifest.is_composite() {
+            let rows = CompositeRows {
+                manifest: &self.manifest,
+                files: SnapshotTable::Sequential(&self.tables.files),
+                entities: SnapshotTable::Sequential(&self.tables.entities),
+                externals: SnapshotTable::Sequential(&self.tables.externals),
+                relations: SnapshotTable::Sequential(&self.tables.relations),
+                syntax: SnapshotTable::Sequential(&self.tables.syntax),
+                targets: SnapshotTable::Sequential(&self.tables.targets),
+                gaps: SnapshotTable::Sequential(&self.tables.gaps),
+            };
+            if let Some(issue) = check_composite(&rows).into_iter().next() {
+                return Err(LoadError::new(
+                    LoadErrorKind::Malformed,
+                    issue.file,
+                    issue.line,
+                    format!("{}: {}", issue.code, issue.detail),
+                ));
+            }
+        }
         SnapshotModel::new(self.manifest, self.tables, self.limits.source_bytes)
     }
 }
@@ -387,6 +415,13 @@ impl Rows {
 }
 
 pub(crate) fn check_version(manifest_bytes: &[u8], reader: Version) -> Result<(), LoadError> {
+    check_version_with(manifest_bytes, |version| compat::accept(reader, version))
+}
+
+fn check_version_with(
+    manifest_bytes: &[u8],
+    accept: impl FnOnce(Version) -> Result<Acceptance, compat::Refusal>,
+) -> Result<(), LoadError> {
     let error = |kind, detail: &str| LoadError::new(kind, MANIFEST, None, detail);
     let header: VersionHeader =
         decode_object(manifest_bytes).map_err(|detail| error(LoadErrorKind::Malformed, &detail))?;
@@ -394,7 +429,7 @@ pub(crate) fn check_version(manifest_bytes: &[u8], reader: Version) -> Result<()
         .schema
         .parse::<Version>()
         .map_err(|invalid| error(LoadErrorKind::Version, &invalid.to_string()))?;
-    match compat::accept(reader, version) {
+    match accept(version) {
         Ok(Acceptance::Full) => {}
         Ok(Acceptance::SkipUnknown) => {
             return Err(error(

@@ -4,11 +4,11 @@ These documents define the normative interfaces of gosanja.
 
 | Document | Interface | Version |
 | --- | --- | --- |
-| [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.9 |
-| [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle 1.0 |
+| [snapshot.md](snapshot.md) | the snapshot the engine writes | schemas 0.9 and 0.10 |
+| [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle profiles 1.0 and 1.1 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
-| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.8 |
-| [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1 and 0.2 |
+| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.8 and 0.9 |
+| [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1, 0.2 and 0.3 |
 
 The JSON Schemas under [schema/](schema/) define the shapes of files and command reports.
 Where a document and a schema disagree, report the defect. Until it is fixed the schema
@@ -31,7 +31,7 @@ same commit as the specification, schemas, goldens and changelog.
   specified in their interface documents. Structure reports use a deterministic
   serialization order without requiring an order for readers.
 
-## Seven independent versions
+## Interface and release versions
 
 | Version | Where it is recorded | Governs |
 | --- | --- | --- |
@@ -41,11 +41,12 @@ same commit as the specification, schemas, goldens and changelog.
 | bundle schema | `schema` in `bundle.json` or `comparison.json` | the archive profile, member names and envelope |
 | adapter contract | `contract` in an adapter's manifest and `result.json` | `describe`, `index` and every file an adapter writes |
 | diff schema | `schema` in a diff's `manifest.json` | every file of a diff |
-| structure report schema | `format-version` in a JSON report, 2 for current check and 1 for explain and archived checks | `structure` JSON and command exit codes |
+| structure report schema | `format-version` in a JSON report, 3 for composite inputs, 2 for ordinary checks and 1 for ordinary explanations and archived checks | `structure` JSON and command exit codes |
 | structure timings | `format-version` in the timing record, 1 | `--timings` diagnostics on stderr |
 
 A release may change without any interface changing, and the reverse. A diff records the
-schema of the two snapshots it compares; reading a snapshot of another schema is refused.
+schema of the two snapshots it compares. The implemented profiles determine which schemas
+can be read together.
 
 ## Change classes
 
@@ -60,7 +61,21 @@ schema of the two snapshots it compares; reading a snapshot of another schema is
 While the major version is 0, a minor change may also break compatibility. The changelog says so
 for each such change.
 
-The current versions were classified this way:
+The composite profiles were classified this way:
+
+- **Snapshot schema 0.10.** Scope identifiers and explicit file ownership
+  are required, and keys carry a scope frame. The new profile uses a minor
+  version under major 0 and keeps the 0.9 reader profile.
+- **Diff schema 0.9.** Comparisons that include composite input require
+  coverage by scope and use scoped keys. The 0.8 profile remains for two
+  legacy inputs.
+- **Bundle profile 1.1.** This minor identifies a bundle with composite
+  graph payloads. The source-set format stays at 1.0.
+- **Structure report schema 0.3.** Wire revision 3 identifies composite
+  inputs and records their manifest scope and coverage. Existing wire
+  revisions retain their layouts and exit semantics.
+
+Other current profiles were classified this way:
 
 - **Adapter contract 0.8 and snapshot schema 0.9.** The closed outline kind enumeration
   gains `jsx`, a JSX element with a `tag` token and a `target` naming a local closure in
@@ -174,6 +189,12 @@ reads a snapshot or a diff.
    for adapter output means discarding the layer.
 
 The engine implements rules 2 to 5 in one function, `gosanja_schema::compat`.
+
+**Explicit backward reader profiles.** The composite snapshot 0.10 reader also implements
+snapshot 0.9. The scoped diff 0.9 reader also implements diff 0.8. Each reader selects the
+declared profile before applying its checks. The ordinary indexing and comparison routes
+still write their original profile. These are named exceptions to rule 2. They introduce
+no other 0.x compatibility, and no exception for adapter contracts.
 
 Source-set and bundle readers use the closed profiles in [snapshot-bundle.md](snapshot-bundle.md).
 They admit only implemented revisions and the fields and member names those revisions define.

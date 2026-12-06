@@ -4,16 +4,16 @@
   "type": "object",
   "properties": {
     "change": {"enum": ["added", "removed", "changed", "rekeyed"]},
-    "old": {"$ref": "entity.schema.json#/$defs/key"},
-    "new": {"$ref": "entity.schema.json#/$defs/key"},
+    "old": {"$ref": "entity.schema.json#/$defs/graph-key"},
+    "new": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "kind": {"$ref": "entity.schema.json#/properties/kind"},
     "role": {"$ref": "entity.schema.json#/properties/role"},
     "name": {"type": "string"},
     "key_stability": {"$ref": "entity.schema.json#/properties/key_stability"},
-    "parent": {"$ref": "entity.schema.json#/$defs/key"},
+    "parent": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "virtual": {"const": true},
     "group": {"const": true},
-    "member_of": {"$ref": "entity.schema.json#/$defs/key"},
+    "member_of": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "file": {"$ref": "file.schema.json#/$defs/path"},
     "properties": {
       "type": "object",
@@ -89,7 +89,7 @@
   "dependentRequired": {"key_stability": ["file"]},
   "$defs": {
     "sides": {
-      "key": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "entity.schema.json#/$defs/key"}, "new": {"$ref": "entity.schema.json#/$defs/key"}}},
+      "key": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "entity.schema.json#/$defs/graph-key"}, "new": {"$ref": "entity.schema.json#/$defs/graph-key"}}},
       "kind": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "entity.schema.json#/properties/kind"}, "new": {"$ref": "entity.schema.json#/properties/kind"}}},
       "role": {"$ref": "diff-entity.schema.json#/$defs/pair", "properties": {"old": {"$ref": "entity.schema.json#/properties/role"}, "new": {"$ref": "entity.schema.json#/properties/role"}}},
       "file": {"$ref": "diff-entity.schema.json#/$defs/pair", "required": ["old", "new"], "properties": {"old": {"$ref": "file.schema.json#/$defs/path"}, "new": {"$ref": "file.schema.json#/$defs/path"}}},

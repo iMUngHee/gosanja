@@ -4,13 +4,49 @@
 
 use serde::{Deserialize, Serialize};
 
+mod body;
+pub use body::{innermost_body, overlapping_bodies};
+mod composite;
+pub use composite::{
+    CompositeIssue, CompositeRows, SnapshotTable, check_composite, declaration_candidates,
+};
+
 use crate::position::{Range, Site};
+
+mod scope;
+pub use scope::{scope_contains_file, scope_id, scoped_key, split_scoped_key};
 
 /// Value of `format` in `manifest.json`; marks a directory as an engine-written snapshot.
 pub const FORMAT: &str = "gosanja-snapshot";
 
-/// Snapshot schema version this crate reads and writes.
+/// Snapshot schema version for an ordinary single-adapter or direct SCIP graph.
 pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
+
+/// Snapshot schema version for a graph composed from several adapter scopes.
+pub const COMPOSITE_SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 10);
+
+/// The current reader admits both implemented snapshot profiles.
+///
+/// # Errors
+/// Returns the ordinary version refusal for any other unsupported profile.
+pub fn accept_version(
+    reader: crate::compat::Version,
+    writer: crate::compat::Version,
+) -> Result<crate::compat::Acceptance, crate::compat::Refusal> {
+    use crate::compat::{self, Acceptance};
+    match (reader, writer) {
+        (COMPOSITE_SCHEMA_VERSION, SCHEMA_VERSION) => Ok(Acceptance::Full),
+        _ => compat::accept(reader, writer),
+    }
+}
+
+impl Manifest {
+    /// Whether the manifest uses the ownership rules of the composite profile.
+    #[must_use]
+    pub fn is_composite(&self) -> bool {
+        self.schema.parse() == Ok(COMPOSITE_SCHEMA_VERSION)
+    }
+}
 
 /// `manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +83,12 @@ pub struct Project {
 /// One indexed scope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scope {
+    /// Stable ID of the declared adapter and path, required in a composite graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Adapter selected for this scope, including one that could not be run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_adapter: Option<String>,
     /// Scope root relative to the project root, or `.`.
     pub path: String,
     /// The adapter that produced the inputs; absent when an index was given directly.
@@ -58,6 +100,14 @@ pub struct Scope {
     pub layers: Layers,
     /// Build contexts the adapter reported, sorted by id.
     pub builds: Vec<BuildContext>,
+}
+
+impl Scope {
+    /// Identity used by this scope's rows: its composite ID or its legacy root path.
+    #[must_use]
+    pub fn identity(&self) -> &str {
+        self.id.as_deref().unwrap_or(&self.path)
+    }
 }
 
 /// The adapter a scope was produced with.
@@ -144,6 +194,9 @@ pub struct Counts {
 pub struct FileRow {
     /// Path relative to the project root.
     pub path: String,
+    /// Scope ID of the adapter that supplied this file in a composite graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     /// Language as the index names it, lower case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -503,6 +556,9 @@ pub struct RelationRow {
     /// One entry per observation; `call` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<Vec<Evidence>>,
+    /// Exact symbol observed in the producer's external table before cross-scope resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_symbol: Option<String>,
     /// Provenance.
     pub src: String,
 }
@@ -672,6 +728,10 @@ pub enum GapKind {
     LayerDiagnostic,
     /// The base layer could not resolve a written module specifier.
     UnresolvedModule,
+    /// A declared scope could not supply its base index.
+    ScopeUnavailable,
+    /// A reference names a symbol declared by more than one scope or definition.
+    AmbiguousScopeReference,
     /// A value from a newer minor.
     #[serde(other)]
     Unrecognised,
@@ -689,6 +749,8 @@ pub enum FailedDetail {
     FileMissing,
     /// A row of the layer failed its schema.
     RowInvalid,
+    /// The optional layer could not be used because its scope had no admitted base.
+    BaseUnavailable,
     /// A value from a newer minor.
     #[serde(other)]
     Unknown,

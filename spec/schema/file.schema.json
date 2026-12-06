@@ -4,11 +4,22 @@
   "type": "object",
   "properties": {
     "path": {"$ref": "file.schema.json#/$defs/path"},
+    "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"},
     "language": {"type": "string", "pattern": "^[^A-Z]+$"},
     "bytes": {"type": "integer", "minimum": 0},
     "lines": {"type": "integer", "minimum": 0},
     "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
-    "targets": {"$ref": "build.schema.json#/$defs/targets"},
+    "targets": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {"$ref": "build.schema.json#/$defs/key"},
+          {"$ref": "entity.schema.json#/$defs/framed-key"}
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
     "test": {"$ref": "build.schema.json#/$defs/file-test"},
     "constraint": {"type": "string"}
   },

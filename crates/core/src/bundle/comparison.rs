@@ -7,7 +7,7 @@ use gosanja_schema::bundle::{
     self, ComparisonArchive, ComparisonDescriptor, ComparisonSide, DIFF_NAMES, MAX_DESCRIPTOR,
     MAX_GRAPH, MAX_TABLE, SOURCES_NAME, STRUCTURE_NAME, feed_graph_member,
 };
-use gosanja_schema::diff::{Manifest, SCHEMA_VERSION};
+use gosanja_schema::diff::{Manifest, SCHEMA_VERSION, SCOPED_DIFF_VERSION};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -116,6 +116,13 @@ impl ComparisonFile {
         if diff_id(&files) != self.descriptor.diff_id() {
             return Err(invalid("diff-id does not match the comparison declaration").into());
         }
+        let diff: Manifest = serde_json::from_slice(&files[0].1).map_err(invalid)?;
+        self.descriptor
+            .check_graphs(
+                old.snapshot.is_composite() || new.snapshot.is_composite(),
+                &diff.schema,
+            )
+            .map_err(invalid)?;
         check_derivation(&old, &new, &files)?;
 
         let sources = source_union(old.parts.sources.as_ref(), new.parts.sources.as_ref())?;
@@ -155,12 +162,19 @@ impl ComparisonFile {
     }
 
     fn checked_side(&mut self, side: ComparisonSide) -> Result<CheckedSide, PublishError> {
+        let legacy = !self.descriptor.is_composite();
         let mut read = |name: &str, limit| {
             let entry = self
                 .archive
                 .snapshot(side, name)
                 .ok_or(io::ErrorKind::NotFound)?;
-            read_entry(&mut self.file, entry, limit)
+            let bytes = read_entry(&mut self.file, entry, limit)?;
+            if legacy && name == "manifest.json" {
+                bundle::SnapshotBundleProfile::Legacy
+                    .check_manifest(&bytes)
+                    .map_err(invalid)?;
+            }
+            Ok(bytes)
         };
         let (files, snapshot, symbols) = checked_graph(true, &mut read)?;
         let sources = self
@@ -356,7 +370,12 @@ fn check_derivation(
         return Err(invalid("diff-manifest.json does not match its schema").into());
     }
     let manifest: Manifest = serde_json::from_value(raw_manifest).map_err(invalid)?;
-    if manifest.schema != SCHEMA_VERSION.to_string() {
+    let expected = if old.snapshot.is_composite() || new.snapshot.is_composite() {
+        SCOPED_DIFF_VERSION
+    } else {
+        SCHEMA_VERSION
+    };
+    if manifest.schema != expected.to_string() {
         return Err(PublishError::Refused(format!(
             "unsupported comparison diff schema {}",
             manifest.schema

@@ -1,0 +1,3 @@
+{"gap":"missing-layer","layer":"calls","scope":"go@nested","src":"adapter:go/calls"}
+{"gap":"missing-layer","layer":"calls","scope":"typescript@nested","src":"adapter:typescript/calls"}
+{"gap":"opaque-region","file":"src/views.rs","range":[30,8,30,46],"keys":["scope:6:rust@.:cargo:demo:views/impl#[`Joined<'_>`][Display]fmt()."],"scope":"rust@.","src":"adapter:rust/syntax"}

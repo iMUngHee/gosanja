@@ -1,4 +1,4 @@
-# Structure report schemas 0.1 and 0.2
+# Structure report schemas 0.1, 0.2 and 0.3
 
 The report gives the result of applying a structure policy to recorded facts
 or explains what the policy declares for a path. This specification governs
@@ -9,9 +9,13 @@ human-readable output, and optional `--timings` diagnostics on standard error.
 ## Version and encoding
 
 The [report schema](schema/structure-report.schema.json) defines the three
-forms. Each report has an integer `format-version`. Revision **2** is
-schema **0.2** and is the current check form. Revision **1** is schema
-**0.1** and defines both explanation forms and the archived check form. Every
+forms. Each report has an integer `format-version`. Revision **3** is
+schema **0.3** and covers checks and snapshot explanations when any input is
+composite. It records `schema: "0.3"`, the exact manifest scopes with their
+IDs and requested producers, and `scope-id` on notices tied to a composite
+owner. Paths remain project-relative locations. Revision **2** is schema
+**0.2** and is the ordinary check form. Revision **1** is schema **0.1** and
+defines ordinary explanations, config-only explanations and archived checks. Every
 published schema version, including a minor, has a distinct wire integer.
 Readers select a supported integer before interpreting fields and ignore
 unknown members of a supported report. A missing required field, unknown

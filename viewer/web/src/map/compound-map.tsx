@@ -90,6 +90,7 @@ type Scene = {
   request: object;
   pins: string;
   presentation: PaintData;
+  cameraAdjusted: boolean;
   selected?: MapItem;
   alternate?: {
     map: CompoundMapScene;
@@ -174,6 +175,7 @@ export function CompoundMap({
   fitAll = false,
   showCardCounts,
   gapCards,
+  unavailableCards,
   alwaysLabels,
   formatNumber,
   label,
@@ -205,6 +207,7 @@ export function CompoundMap({
   fitAll?: boolean;
   showCardCounts: boolean;
   gapCards?: ReadonlySet<number>;
+  unavailableCards?: ReadonlySet<number>;
   alwaysLabels: boolean;
   formatNumber: (value: number) => string;
   label: Labels;
@@ -416,7 +419,11 @@ export function CompoundMap({
         const { map } = active.current;
         const focus = focusRequest.current;
         if (fitAll) fitPreview(active.current, next);
-        else if (!previous.width || !previous.height) {
+        else if (
+          !active.current.cameraAdjusted ||
+          !previous.width ||
+          !previous.height
+        ) {
           openCamera(map, next.width, next.height, focus);
         } else if (paired && Math.abs(next.height - previous.height) >= 90) {
           map.fit(next.width, next.height);
@@ -575,6 +582,7 @@ export function CompoundMap({
           request: layoutRequest,
           pins: pinKey,
           presentation: presentation.current,
+          cameraAdjusted: !!saved && !!previous?.cameraAdjusted,
         };
         if (fitAll && width && height) fitPreview(next, { width, height });
         active.current = next;
@@ -941,8 +949,10 @@ export function CompoundMap({
           return;
         }
         const change = history?.itemChange.get(id);
-        const tint =
-          change === "removed"
+        const unavailable = unavailableCards?.has(id);
+        const tint = unavailable
+          ? css("--muted")
+          : change === "removed"
             ? css("--red")
             : change === "added"
               ? css("--green")
@@ -955,7 +965,7 @@ export function CompoundMap({
         ctx.lineWidth = (selectedCard ? 2.5 : 1) / state.zoom;
         ctx.strokeStyle = selectedCard ? accent : tint;
         ctx.fillStyle = container ? colors.background : colors.card;
-        if ((container && !selectedCard) || change === "removed")
+        if (unavailable || (container && !selectedCard) || change === "removed")
           ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.roundRect(x, y, width, height, 6);
@@ -996,7 +1006,7 @@ export function CompoundMap({
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         const kindSize = Math.min(14, Math.max(10, 8 / state.zoom));
-        const hasGaps = gapCards?.has(id);
+        const hasGaps = unavailable || gapCards?.has(id);
         ctx.font = `${kindSize}px ${mono}`;
         ctx.fillStyle = tint;
         const mark =
@@ -1171,6 +1181,7 @@ export function CompoundMap({
     formatNumber,
     gapCards,
     hoverEmphasis,
+    unavailableCards,
     hoveredCount,
     history,
     focusedCount,
@@ -1198,11 +1209,13 @@ export function CompoundMap({
     if (!current) return;
     const { width, height } = viewport.current;
     if (action.kind === "zoom") {
+      current.cameraAdjusted = true;
       if (current.request !== layoutRequest)
         pendingZoom.current = layoutRequest;
       current.map.zoom_at(width / 2, height / 2, action.multiplier);
     }
     if (action.kind === "fit") {
+      current.cameraAdjusted = true;
       pendingZoom.current = undefined;
       current.map.fit(width, height);
     }
@@ -1268,6 +1281,7 @@ export function CompoundMap({
       const current = active.current;
       if (!current) return;
       event.preventDefault();
+      current.cameraAdjusted = true;
       const rect = surface.getBoundingClientRect();
       if (event.ctrlKey || event.metaKey) {
         if (current.request !== requested.current)
@@ -1463,6 +1477,7 @@ export function CompoundMap({
                     image.hidden = false;
                   });
               } else {
+                if (active.current) active.current.cameraAdjusted = true;
                 active.current?.map.pan(
                   position[0] - drag.last[0],
                   position[1] - drag.last[1],
@@ -1567,6 +1582,7 @@ export function CompoundMap({
           if (!mini) return;
           const [x, y] = point(event);
           const state = current.map.view_state();
+          current.cameraAdjusted = true;
           current.map.pan(
             width / 2 - state.x - ((x - mini.x) / mini.scale) * state.zoom,
             height / 2 - state.y - ((y - mini.y) / mini.scale) * state.zoom,

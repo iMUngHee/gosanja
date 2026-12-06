@@ -5,8 +5,8 @@ mod wire;
 use std::collections::BTreeSet;
 
 use gosanja_schema::bundle::{
-    GRAPH_NAMES, MAX_DESCRIPTOR, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT,
-    check_structure_descriptor, feed_graph_member,
+    GRAPH_NAMES, MAX_DESCRIPTOR, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, SnapshotBundleProfile,
+    feed_graph_member,
 };
 use sha2::{Digest, Sha256};
 
@@ -283,14 +283,23 @@ fn verify_policy(
     {
         return Err(PolicyReportError::ByteLimit);
     }
-    check_structure_descriptor(descriptor).map_err(|_| PolicyReportError::UnsupportedDescriptor)?;
+    let manifest = snapshot.manifest();
+    let profile = if manifest.is_composite() {
+        SnapshotBundleProfile::Composite
+    } else {
+        SnapshotBundleProfile::Legacy
+    };
+    if descriptor != profile.structure_descriptor() {
+        return Err(PolicyReportError::UnsupportedDescriptor);
+    }
     let report: wire::Report =
         serde_json::from_slice(report).map_err(|_| PolicyReportError::InvalidReport)?;
-    if report.format_version != 2 {
+    if report.format_version != profile.report_version()
+        || manifest.is_composite() && report.schema.as_deref() != Some("0.3")
+    {
         return Err(PolicyReportError::UnsupportedVersion);
     }
     let input = &report.inputs.current;
-    let manifest = snapshot.manifest();
     if input.snapshot_id != snapshot_id
         || input.schema != manifest.schema
         || input.tool != manifest.tool

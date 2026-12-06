@@ -7,6 +7,7 @@ import type {
 } from "../../../bindings/gosanja_web.js";
 import { useDisplay } from "../../i18n/display-text.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
+import { useScopeCopy } from "../../i18n/scope-copy.ts";
 
 export function GapReader({
   kinds,
@@ -33,6 +34,7 @@ export function GapReader({
 }) {
   const id = useId();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
   const { formatNumber, gapDescription, messages } = useDisplay();
   if (!kinds.length) return <p>{copy.noGaps}</p>;
   return (
@@ -100,7 +102,17 @@ export function GapReader({
                             {location.file}:{formatNumber(location.line + 1)}
                           </button>
                         )}
-                        <small>{row.provenance}</small>
+                        {row.scope_gap ? (
+                          <>
+                            <code>{row.scope_gap.path}</code>
+                            <small>
+                              {scopeCopy.status(row.scope_gap)} ·{" "}
+                              <code>{row.scope_gap.reason}</code>
+                            </small>
+                          </>
+                        ) : (
+                          <small>{row.provenance}</small>
+                        )}
                       </li>
                     );
                   })}

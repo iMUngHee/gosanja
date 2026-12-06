@@ -1,7 +1,7 @@
 # Fixtures
 
-Small projects written for this repository. Each has a checked-in `index.scip` and one
-known source-level fact that a test asserts. Edge cases such as other position encodings,
+Small projects written for this repository. The compiler fixtures with a checked-in
+`index.scip` have a known source-level fact that a test asserts. Edge cases such as other position encodings,
 colliding symbols and corrupt input are built in the tests from `scip` types and are not
 stored here. What each indexer writes for these fixtures is recorded in
 [`docs/research/scip-indexer-differences.md`](../docs/research/scip-indexer-differences.md).
@@ -32,6 +32,9 @@ and canonical `example.gj` check that the graph and its exact originals travel
 together. Generate the directory outside the fixture root with `gosanja index
 --scip fixtures/snapshot-bundle/index.scip --root fixtures/snapshot-bundle
 --out <scratch>/expected`, then pack it as `example.gj`.
+
+The [multi-language fixture](multi-language/README.md) uses three adapter scopes
+and checks the complete and partial snapshots and their coverage-aware diff.
 
 The `comparison-bundle` fixture reuses the two `diff-basic` source
 trees and SCIP indexes. In a scratch directory, copy each `src/` into

@@ -3,7 +3,7 @@
   "$id": "syntax.schema.json",
   "type": "object",
   "properties": {
-    "key": {"$ref": "entity.schema.json#/$defs/key"},
+    "key": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "visibility": {"type": "string"},
     "qualifiers": {"type": "array", "items": {"type": "string"}},
     "attributes": {"type": "array", "items": {"type": "string"}},

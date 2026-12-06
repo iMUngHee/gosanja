@@ -1,4 +1,22 @@
-# Snapshot bundles and attachments, 1.0
+# Snapshot bundles and attachments, 1.0 and 1.1
+
+The ordinary snapshot envelope is 1.0 and carries snapshot 0.9. The composite
+snapshot envelope is 1.1 and carries snapshot 0.10. Both retain the same
+member names, ZIP layout, limits, digests and source-set 1.0 declaration.
+The canonical `bundle.json` changes only its `schema` value.
+
+A 0.9 side declares optional structure evidence as `report-version: 2`
+and carries a wire 2 report. A 0.10 side declares `report-version: 3`
+and carries a wire 3 report. Readers check the descriptor and exact report
+revision against that side's snapshot schema before trusting the graph and
+policy bindings.
+
+Comparison envelope 1.0 requires two 0.9 snapshots and diff 0.8. Comparison
+envelope 1.1 requires at least one 0.10 snapshot and diff 0.9. The canonical
+comparison descriptor changes only its `schema` value. Each attachment
+follows its own side's graph profile. Verification rederives the diff with
+the declared profile and compares the exact bytes. An invalid combination
+is rejected even when the member digests match.
 
 The [snapshot graph](snapshot.md) is the same eight files in a directory or in
 a `.gj` bundle. The graph's `schema` continues to version those files.

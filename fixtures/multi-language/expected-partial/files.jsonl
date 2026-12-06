@@ -1,0 +1,3 @@
+{"path":"nested/main.go","scope":"go@nested","language":"go","bytes":84,"lines":9,"sha256":"de46d8990e95a6061a3d05b7b0a9f57e0fe70d89963a87c6e7422f7bd3cee8ac","targets":["scope:9:go@nested:gomod:example.com/go-basic:example.com/go-basic:command"]}
+{"path":"src/lib.rs","scope":"rust@.","language":"rust","bytes":83,"lines":5,"sha256":"3ca4ef30f18b8ba0ce94befe4270ff81b7d14bba3d1ff44f29c5c8d338077021","targets":["scope:6:rust@.:cargo:demo:lib:demo"]}
+{"path":"src/views.rs","scope":"rust@.","language":"rust","bytes":630,"lines":33,"sha256":"d6a8125b599ff2ac0dfbfaa4297a9e23195b3b82f933186f3a87e4a703f62182","targets":["scope:6:rust@.:cargo:demo:lib:demo"]}

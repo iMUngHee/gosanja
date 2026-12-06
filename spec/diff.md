@@ -1,4 +1,4 @@
-# Diff, schema 0.8
+# Diff, schemas 0.8 and 0.9
 
 A row of a diff says that one snapshot holds a statement and the other does not. It never says
 that the code changed. A snapshot that observed less, because a file was skipped, an anchor did
@@ -7,7 +7,7 @@ say so; the diff shows the same absence a reader of the two snapshots would see.
 gives each side's gap counts per kind and its layer states, so that a reader can weigh a row.
 
 A diff is what `gosanja diff <old> <new>` writes: the differences between two snapshots of one
-project, schema 0.9 (see [snapshot.md](snapshot.md)). It is a directory of five files. The same
+project (see [snapshot.md](snapshot.md)). It is a directory of five files. The same
 two inputs always produce the same bytes.
 
 | File | Holds | Schema |
@@ -20,6 +20,42 @@ two inputs always produce the same bytes.
 
 Every file is always present. The conventions for paths, ranges and versions are in
 [README.md](README.md).
+
+## Scoped comparison
+
+Two 0.9 graphs use diff 0.8. Any comparison including a 0.10 graph uses diff
+0.9. In 0.9 the sides carry their exact ordered `scopes` arrays in place of
+the single `adapter`, `layers` and `builds` fields. Actual graph counts and
+gap counts remain comparable to the two inputs. The manifest's `coverage`
+records ordered scope pairs and their exclusion counts by layer and reason.
+
+Pairs are formed within the same project-relative root and requested producer.
+An ordinary adapter snapshot contributes its recorded producer and path.
+Direct SCIP is a separate producer. Framing is removed only for matching
+local identities, never from the old and new keys in a diff row. Candidate
+alternatives stay in the pair of their own scope.
+
+Both sides must have admitted base evidence. Base loss in a file, including
+an out-of-range occurrence, holds definitions and relations depending on it.
+A pathless loss applies to its owner. Union losses on the two sides, and
+propagate the hold across a verified identity, a dependent key and all
+members of a partly masked collision group. Match syntax and calls per
+scope and compare call build contexts. A syntax loss can hold syntax
+properties and derived references. A calls-only loss holds the affected
+call evidence. Reference attribution losses hold outgoing comparisons and
+carry to verified counterpart definitions, even when those definitions move.
+
+Relation eligibility is checked before sites are reduced to relation identities.
+If a reference's resolved target is held, the exact originally observed
+external symbol is also held in the paired source scope. The same mask applies
+to packages reached through affected observations. Scoped package additions
+and removals use the key frame with the paired scope ID around the existing
+`manager:package` name. A direct SCIP scope uses `$scip` in that ID.
+
+An omitted row means unchanged only within the eligible comparison. Readers
+derive pairs, eligible property values, unpaired descriptions, relation
+deltas, package changes and exclusion counts from the input graphs. A diff
+row cannot establish its own pair or make held evidence comparable.
 
 ## Guarantees
 

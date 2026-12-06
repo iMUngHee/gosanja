@@ -105,8 +105,7 @@ export function pairedScene(
           : key.kind === "policy-module"
             ? "module"
             : "folder",
-      files: card.counts.files,
-      definitions: card.counts.definitions,
+      ...card.counts,
     });
   }
   for (const row of pair.directions) {

@@ -165,6 +165,7 @@ impl Tokens {
                 continue;
             };
             relations.push(RelationRow {
+                observed_symbol: None,
                 from: from.into(),
                 to: (*to).into(),
                 rel,

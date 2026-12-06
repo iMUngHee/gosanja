@@ -85,6 +85,7 @@ fn comparison_member_limit(name: &str) -> Option<u32> {
 pub struct ComparisonDescriptor {
     snapshots: [String; 2],
     diff_id: String,
+    composite: bool,
 }
 
 impl ComparisonDescriptor {
@@ -114,6 +115,7 @@ impl ComparisonDescriptor {
         Ok(Self {
             snapshots: [old_snapshot_id, new_snapshot_id],
             diff_id,
+            composite: false,
         })
     }
 
@@ -137,13 +139,16 @@ impl ComparisonDescriptor {
         }
         let wire: Wire = serde_json::from_slice(bytes)
             .map_err(|error| Invalid::new(format!("comparison.json: {error}")))?;
-        if wire.format != "gosanja-comparison-bundle" || wire.schema != "1.0" {
+        if wire.format != "gosanja-comparison-bundle"
+            || !matches!(wire.schema.as_str(), "1.0" | "1.1")
+        {
             return Err(Invalid {
                 reason: "unsupported comparison bundle format or schema".into(),
                 unsupported_comparison: true,
             });
         }
-        let descriptor = Self::new(wire.old_snapshot_id, wire.new_snapshot_id, wire.diff_id)?;
+        let descriptor = Self::new(wire.old_snapshot_id, wire.new_snapshot_id, wire.diff_id)?
+            .with_composite(wire.schema == "1.1");
         if bytes != descriptor.bytes() {
             return Err(Invalid::new("noncanonical comparison.json"));
         }
@@ -154,12 +159,45 @@ impl ComparisonDescriptor {
     pub fn bytes(&self) -> Vec<u8> {
         format!(
             concat!(
-                "{{\"format\":\"gosanja-comparison-bundle\",\"schema\":\"1.0\",",
+                "{{\"format\":\"gosanja-comparison-bundle\",\"schema\":\"{}\",",
                 "\"old-snapshot-id\":\"{}\",\"new-snapshot-id\":\"{}\",\"diff-id\":\"{}\"}}\n"
             ),
-            self.snapshots[0], self.snapshots[1], self.diff_id
+            if self.composite { "1.1" } else { "1.0" },
+            self.snapshots[0],
+            self.snapshots[1],
+            self.diff_id
         )
         .into_bytes()
+    }
+
+    /// Selects the profile with at least one composite snapshot and a scoped diff.
+    #[must_use]
+    pub const fn with_composite(mut self, composite: bool) -> Self {
+        self.composite = composite;
+        self
+    }
+
+    #[must_use]
+    pub const fn is_composite(&self) -> bool {
+        self.composite
+    }
+
+    /// Checks the graph pair and diff schema against the outer declaration.
+    ///
+    /// # Errors
+    /// Refuses a profile mismatch even if all member digests match.
+    pub fn check_graphs(&self, composite_graph: bool, diff_schema: &str) -> Result<(), Invalid> {
+        let expected = if self.composite {
+            crate::diff::SCOPED_DIFF_VERSION
+        } else {
+            crate::diff::SCHEMA_VERSION
+        };
+        if self.composite != composite_graph || diff_schema.parse() != Ok(expected) {
+            return Err(Invalid::new(
+                "comparison graph and diff revisions do not match the bundle profile",
+            ));
+        }
+        Ok(())
     }
 
     #[must_use]

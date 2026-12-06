@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use gosanja_schema::compat::{self, Acceptance, Refusal, RowVerdict, Version};
-use gosanja_schema::snapshot::{FORMAT, Manifest};
+use gosanja_schema::snapshot::{FORMAT, Manifest, accept_version, split_scoped_key};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use super::{Checks, Diagnostic, ReadSnapshot};
 use crate::schemas::{self, Fit, Schema, validator};
@@ -28,7 +29,7 @@ pub(crate) fn read_manifest(
             Err(e) => out.diag("manifest.json", None, "malformed-row", e.to_string()),
             Ok(value) => {
                 match value["schema"].as_str().map(str::parse::<Version>) {
-                    Some(Ok(writer)) => acceptance = compat::accept(reader, writer)?,
+                    Some(Ok(writer)) => acceptance = accept_version(reader, writer)?,
                     _ => out.diag("manifest.json", None, "malformed-row", "no valid `schema`"),
                 }
                 if acceptance == Acceptance::Full
@@ -147,6 +148,7 @@ impl ReadSnapshot {
             self.diag(name, None, "not-json-lines", "the last line has no newline");
         }
         let mut rows = Vec::new();
+        let composite = self.is_composite();
         for (i, line) in text.lines().enumerate() {
             let at = Some(i + 1);
             if line.is_empty() {
@@ -160,7 +162,13 @@ impl ReadSnapshot {
                 .and_then(|v| T::deserialize(v).map_err(|e| e.to_string()));
             // The schema alone decides whether a row fails only because of values from a newer
             // minor (spec/README.md, rule 5); every closed field counts.
-            let fit = value.as_ref().ok().map(|v| schemas::fit(schema, v));
+            let fit = value.as_ref().ok().map(|row| {
+                if composite {
+                    schemas::fit(schema, row)
+                } else {
+                    fit_legacy(schema, row)
+                }
+            });
             let unknown = fit == Some(Fit::UnknownValueOnly);
             let schema_error = match fit {
                 Some(Fit::Invalid(error)) => Some(error),
@@ -229,6 +237,56 @@ impl ReadSnapshot {
             .retain(|(_, g)| !g.keys.iter().flatten().any(|k| skipped.contains(k)));
         let after = self.relations.len() + self.syntax.len() + self.gaps.len();
         self.skipped += (before - after) as u64;
+    }
+}
+
+/// Fields and variants introduced by composition belong to the new profile only.
+fn fit_legacy(schema: Schema, row: &Value) -> Fit {
+    let framed = |value: &Value| {
+        value
+            .as_str()
+            .and_then(split_scoped_key)
+            .is_some_and(|(id, _)| id.contains('@'))
+    };
+    let (keys, multiple) = match schema {
+        Schema::File => (&[][..], "targets"),
+        Schema::Entity => (&["key", "parent", "member_of"][..], ""),
+        Schema::Relation => (&["from", "to"][..], ""),
+        Schema::Target => (&["key", "entity"][..], ""),
+        Schema::Gap => (&["target"][..], "keys"),
+        _ => (&["key"][..], ""),
+    };
+    let has_frame = keys.iter().filter_map(|name| row.get(*name)).any(framed)
+        || row
+            .get(multiple)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(framed);
+    let composite_fields = match schema {
+        Schema::File => row.get("scope").is_some(),
+        Schema::Relation => row.get("observed_symbol").is_some(),
+        Schema::Gap => {
+            let gap = row["gap"].as_str();
+            matches!(gap, Some("scope-unavailable" | "ambiguous-scope-reference"))
+                || row["detail"].as_str() == Some("base-unavailable")
+                || row.get("scope").is_some()
+                    && matches!(
+                        gap,
+                        Some(
+                            "unresolved-root"
+                                | "unknown-file"
+                                | "ambiguous-impl"
+                                | "unresolved-module"
+                        )
+                    )
+        }
+        _ => false,
+    };
+    if has_frame || composite_fields {
+        Fit::Invalid("composite fields require snapshot schema 0.10".into())
+    } else {
+        schemas::fit(schema, row)
     }
 }
 
@@ -332,7 +390,7 @@ impl Checks {
             "targets.jsonl",
             &snap.targets,
             &text,
-            |r| vec![Some(r.key.clone())],
+            |r| (snap.is_composite().then(|| r.scope.clone()), r.key.clone()),
             Order::UniqueKey,
         );
         let text = lines(files.gaps.as_ref());
@@ -340,7 +398,12 @@ impl Checks {
             "gaps.jsonl",
             &snap.gaps,
             &text,
-            write::gap_order,
+            |r| {
+                (
+                    write::gap_order(r),
+                    snap.is_composite().then(|| r.scope.clone()).flatten(),
+                )
+            },
             Order::Repeatable,
         );
         let entities: BTreeSet<&str> = snap.entities.iter().map(|(_, e)| e.key.as_str()).collect();

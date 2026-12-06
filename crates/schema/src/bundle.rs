@@ -4,7 +4,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use crate::snapshot::FileRow;
+use crate::compat::Version as GraphVersion;
+use crate::snapshot::{COMPOSITE_SCHEMA_VERSION, FileRow, SCHEMA_VERSION};
 
 mod comparison;
 
@@ -49,11 +50,106 @@ pub const STRUCTURE_NAMES: [&str; 3] =
     [STRUCTURE_NAME, STRUCTURE_REPORT_NAME, STRUCTURE_POLICY_NAME];
 pub const BUNDLE_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-bundle\",\"schema\":\"1.0\"}\n";
+pub const COMPOSITE_BUNDLE_DESCRIPTOR: &[u8] =
+    b"{\"format\":\"gosanja-snapshot-bundle\",\"schema\":\"1.1\"}\n";
 pub const SOURCES_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-sources\",\"schema\":\"1.0\"}\n";
 
 pub const STRUCTURE_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":2}\n";
+pub const COMPOSITE_STRUCTURE_DESCRIPTOR: &[u8] =
+    b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":3}\n";
+
+/// Declared snapshot archive profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotBundleProfile {
+    Legacy,
+    Composite,
+}
+
+impl SnapshotBundleProfile {
+    /// Identifies the profile from its exact bytes before graph admission.
+    ///
+    /// # Errors
+    /// Rejects any unsupported or noncanonical declaration.
+    pub fn read(bytes: &[u8]) -> Result<Self, Invalid> {
+        match bytes {
+            BUNDLE_DESCRIPTOR => Ok(Self::Legacy),
+            COMPOSITE_BUNDLE_DESCRIPTOR => Ok(Self::Composite),
+            _ => Err(Invalid::new("unsupported or noncanonical bundle.json")),
+        }
+    }
+
+    #[must_use]
+    pub const fn descriptor(self) -> &'static [u8] {
+        match self {
+            Self::Legacy => BUNDLE_DESCRIPTOR,
+            Self::Composite => COMPOSITE_BUNDLE_DESCRIPTOR,
+        }
+    }
+
+    #[must_use]
+    pub const fn structure_descriptor(self) -> &'static [u8] {
+        match self {
+            Self::Legacy => STRUCTURE_DESCRIPTOR,
+            Self::Composite => COMPOSITE_STRUCTURE_DESCRIPTOR,
+        }
+    }
+
+    #[must_use]
+    pub const fn report_version(self) -> u32 {
+        match self {
+            Self::Legacy => 2,
+            Self::Composite => 3,
+        }
+    }
+
+    /// Enforces the relationship between the outer and graph declarations.
+    ///
+    /// # Errors
+    /// Rejects an invalid or incompatible graph version.
+    pub fn check_graph(self, schema: &str) -> Result<(), Invalid> {
+        let expected = match self {
+            Self::Legacy => SCHEMA_VERSION,
+            Self::Composite => COMPOSITE_SCHEMA_VERSION,
+        };
+        if schema.parse::<GraphVersion>() == Ok(expected) {
+            Ok(())
+        } else {
+            Err(Invalid::new(format!(
+                "bundle requires snapshot schema {expected}, got {schema:?}"
+            )))
+        }
+    }
+
+    /// Reads the graph declaration and checks it against this archive profile.
+    ///
+    /// # Errors
+    /// Rejects missing or incompatible graph declarations.
+    pub fn check_manifest(self, bytes: &[u8]) -> Result<(), Invalid> {
+        #[derive(Deserialize)]
+        struct Header {
+            schema: String,
+        }
+        let header: Header = serde_json::from_slice(bytes)
+            .map_err(|error| Invalid::new(format!("manifest.json: {error}")))?;
+        self.check_graph(&header.schema)
+    }
+
+    /// Checks the declared report revision against this archive profile.
+    ///
+    /// # Errors
+    /// Rejects unsupported declarations and declarations for another graph profile.
+    pub fn check_structure(self, bytes: &[u8]) -> Result<(), Invalid> {
+        check_structure_descriptor(bytes)?;
+        if bytes != self.structure_descriptor() {
+            return Err(Invalid::new(
+                "structure descriptor does not match the graph profile",
+            ));
+        }
+        Ok(())
+    }
+}
 pub const MAX_STRUCTURE_POLICY: u32 = 1024 * 1024;
 pub const MAX_STRUCTURE_REPORT: u32 = 32 * 1024 * 1024;
 
@@ -189,7 +285,7 @@ pub fn check_sources_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
 ///
 /// Rejects unsupported revisions or noncanonical descriptor bytes.
 pub fn check_structure_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
-    if bytes != STRUCTURE_DESCRIPTOR {
+    if bytes != STRUCTURE_DESCRIPTOR && bytes != COMPOSITE_STRUCTURE_DESCRIPTOR {
         return Err(Invalid::new("unsupported or noncanonical structure.json"));
     }
     Ok(())
@@ -455,8 +551,8 @@ impl Entry {
                 self.name
             )));
         }
-        if self.name == BUNDLE_NAME && bytes != BUNDLE_DESCRIPTOR {
-            return Err(Invalid::new("unsupported or noncanonical bundle.json"));
+        if self.name == BUNDLE_NAME {
+            SnapshotBundleProfile::read(bytes)?;
         }
         if self.name == STRUCTURE_NAME || comparison::side_structure_descriptor(&self.name) {
             check_structure_descriptor(bytes)?;

@@ -55,7 +55,7 @@ impl SnapshotModel {
         .then(|| {
             self.file_scope(path)
                 .map_or(FileScope::OutsideScopes, |index| {
-                    FileScope::Recorded(&self.manifest.scopes[index].path)
+                    FileScope::Recorded(self.manifest.scopes[index].identity())
                 })
         })
     }
@@ -210,8 +210,25 @@ impl SnapshotModel {
                 }
             }
         }
-        let coverage =
-            self.file_coverage(selection, &scopes, Some(directory), !children.is_empty());
+        let observed = !children.is_empty();
+        if selection.target.is_none() {
+            for scope in self.unavailable_scopes() {
+                if scope.path != "."
+                    && scope.path != directory
+                    && self
+                        .scope_index(scope.scope)
+                        .is_some_and(|id| scopes.contains(&id))
+                    && let Some(tail) = relative_to(scope.path, directory)
+                {
+                    let segment = tail.split('/').next().unwrap_or_default();
+                    let end = scope.path.len() - tail.len() + segment.len();
+                    children
+                        .entry(segment)
+                        .or_insert(FileNode::Directory(&scope.path[..end]));
+                }
+            }
+        }
+        let coverage = self.file_coverage(selection, &scopes, Some(directory), observed);
         page(children.into_values().collect(), request, coverage)
     }
 

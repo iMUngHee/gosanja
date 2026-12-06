@@ -17,6 +17,8 @@
         "type": "object",
         "properties": {
           "path": {"anyOf": [{"$ref": "file.schema.json#/$defs/path"}, {"const": "."}]},
+          "id": {"$ref": "#/$defs/scope-id"},
+          "requested_adapter": {"$ref": "adapter-manifest.schema.json#/$defs/name"},
           "adapter": {
             "type": "object",
             "properties": {
@@ -66,5 +68,11 @@
       ]
     }
   },
-  "required": ["format", "schema", "tool", "project", "scopes", "counts"]
+  "required": ["format", "schema", "tool", "project", "scopes", "counts"],
+  "if": {"properties": {"schema": {"const": "0.10"}}},
+  "then": {
+    "properties": {"scopes": {"minItems": 2, "items": {"required": ["id", "requested_adapter"]}}}
+  },
+  "else": {"properties": {"scopes": {"items": {"properties": {"id": false, "requested_adapter": false}}}}},
+  "$defs": {"scope-id": {"type": "string", "pattern": "^[a-z0-9-]+@[\\s\\S]+$"}}
 }

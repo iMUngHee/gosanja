@@ -35,6 +35,7 @@ fn entity(key: &str) -> EntityRow {
 
 fn relation(rel: Rel) -> RelationRow {
     RelationRow {
+        observed_symbol: None,
         from: "cargo:demo:views/render().".into(),
         to: "cargo:demo:views/empty().".into(),
         rel,
@@ -63,6 +64,8 @@ fn manifest_file_and_entity_rows_pass_their_schemas() {
             name: "demo".into(),
         },
         scopes: vec![Scope {
+            id: None,
+            requested_adapter: None,
             path: ".".into(),
             adapter: Some(AdapterInfo {
                 name: "fake".into(),
@@ -95,6 +98,7 @@ fn manifest_file_and_entity_rows_pass_their_schemas() {
     schemas.assert_valid("snapshot-manifest", &to_value(&manifest));
 
     let file = FileRow {
+        scope: None,
         path: "src/views.rs".into(),
         language: Some("rust".into()),
         bytes: 612,

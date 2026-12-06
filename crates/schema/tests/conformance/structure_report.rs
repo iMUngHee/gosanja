@@ -65,6 +65,26 @@ fn current_check_reports_and_attachment_descriptor_conform() {
 }
 
 #[test]
+fn scoped_transport_goldens_record_structure_coverage() {
+    let schemas = Schemas::load();
+    let root = repository().join("fixtures/multi-language/expected-transport");
+    for (name, schema) in [
+        ("bundle.json", "snapshot-bundle"),
+        ("structure.json", "structure-attachment"),
+        ("structure-report.json", "structure-report"),
+    ] {
+        schemas.assert_valid(schema, &read_structure_golden(&root.join(name)));
+    }
+    let mut report = read_structure_golden(&root.join("structure-report.json"));
+    assert_eq!(report["status"], "indeterminate");
+    let coverage = &mut report["rules"][0]["coverage"]["notes"][1];
+    assert_eq!(coverage["scope-id"], "typescript@nested");
+    assert_eq!(coverage["code"], "adapter-index-failed");
+    report["format-version"] = json!(2);
+    schemas.assert_invalid("structure-report", &report);
+}
+
+#[test]
 fn structure_reports_allow_extensions_and_optional_evidence() {
     let schemas = Schemas::load();
     let mut explanation = structure_golden("explain-snapshot.json");

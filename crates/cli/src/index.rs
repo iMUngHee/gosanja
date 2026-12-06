@@ -11,6 +11,8 @@ use crate::discover;
 use crate::discover::command::{automatic, named};
 use crate::structure::AttachmentPolicy;
 
+mod multi;
+
 /// The root of an adapter run must be a directory whose entries can be looked up.
 fn check_root(root: &Path) -> Result<(), Failure> {
     let shown = discover::path_line(root);
@@ -29,6 +31,10 @@ fn check_root(root: &Path) -> Result<(), Failure> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the CLI selects one input before creating its atomic output"
+)]
 pub(super) fn index(options: &Options) -> Result<(), Failure> {
     if !options.positional.is_empty() {
         return Err(usage("index takes no positional argument"));
@@ -43,8 +49,12 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         omit_structure: options.has("--without-structure-report"),
     };
     let adapter_argument = options.get("--adapter");
+    let scopes = options.get("--scope").is_some();
     let layers = options.get("--layers");
     let named_cache = options.get("--cache");
+    if scopes && (adapter_argument.is_some() || options.get("--scip").is_some()) {
+        return Err(usage("--scope cannot be combined with --adapter or --scip"));
+    }
     if let Some(scip) = options.get("--scip") {
         if layers.is_some() {
             return Err(usage("--scip and --layers cannot be combined"));
@@ -66,6 +76,9 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             .map_err(|error| usage(&error))?,
     };
     check_root(root)?;
+    if scopes {
+        return multi::index(&output, options, request, named_cache);
+    }
     // The output is judged first, as for every source; then nothing is described before the
     // cache is known to lie outside the root and the output.
     // A refusal decided inside the publication step keeps its own code and message.

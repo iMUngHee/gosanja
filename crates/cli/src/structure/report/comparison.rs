@@ -88,19 +88,25 @@ fn upper(graph: &Graph<'_>, observed: Totals) -> Totals {
 }
 
 fn comparable(current: &Graph<'_>, previous: &Graph<'_>, rule: &Rule, tool_matches: bool) -> bool {
+    let matched_scopes = |a: &Graph<'_>, b: &Graph<'_>| {
+        a.scopes.iter().all(|left| {
+            b.scopes.iter().any(|right| {
+                left.path == right.path
+                    && left.adapter == right.adapter
+                    && left.indexers == right.indexers
+                    && left.layers.base == LayerState::Present
+                    && right.layers.base == LayerState::Present
+                    && (rule.test_attribute_pattern.is_none()
+                        || left.layers.syntax == LayerState::Present
+                            && right.layers.syntax == LayerState::Present)
+            })
+        })
+    };
     tool_matches
         && !current.scopes.is_empty()
         && current.scopes.len() == previous.scopes.len()
-        && current.scopes.iter().zip(&previous.scopes).all(|(a, b)| {
-            a.path == b.path
-                && a.adapter == b.adapter
-                && a.indexers == b.indexers
-                && a.layers.base == LayerState::Present
-                && b.layers.base == LayerState::Present
-                && (rule.test_attribute_pattern.is_none()
-                    || a.layers.syntax == LayerState::Present
-                        && b.layers.syntax == LayerState::Present)
-        })
+        && matched_scopes(current, previous)
+        && matched_scopes(previous, current)
 }
 
 pub(in crate::structure) fn compare<'a>(

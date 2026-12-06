@@ -33,7 +33,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         .split_first()
         .ok_or_else(|| usage("no command given"))?;
     match command.to_str() {
-        Some("index") => index::index(&Options::parse_with_switches(
+        Some("index") => index::index(&Options::parse_with_repeated(
             rest,
             &[
                 "--scip",
@@ -48,6 +48,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
                 "--without-sources",
                 "--without-structure-report",
             ],
+            &["--scope"],
         )?),
         Some("adapter") => discover::command::run(rest),
         Some("pack") => snapshot::pack(&Options::parse_with_switches(

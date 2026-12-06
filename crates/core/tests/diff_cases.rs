@@ -464,6 +464,8 @@ fn package_snapshot(name: &str, sites: usize) -> gosanja_core::graph::Snapshot {
             name: "sample".into(),
         },
         scope: Scope {
+            id: None,
+            requested_adapter: None,
             path: ".".into(),
             adapter: None,
             indexers: vec![],

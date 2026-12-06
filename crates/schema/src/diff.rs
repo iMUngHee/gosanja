@@ -6,8 +6,14 @@ use crate::snapshot::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod coverage;
+pub mod observations;
+pub mod pairing;
+pub mod properties;
+
 pub const FORMAT: &str = "gosanja-diff";
 pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 8);
+pub const SCOPED_DIFF_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -21,6 +27,8 @@ pub struct Manifest {
     pub packages_added: Vec<String>,
     pub packages_removed: Vec<String>,
     pub not_compared: Vec<Excluded>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Vec<coverage::ScopeDecision>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Copy)]
@@ -62,10 +70,14 @@ pub struct Side {
     pub project: Project,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adapter: Option<AdapterInfo>,
-    pub layers: Layers,
-    pub builds: Vec<BuildContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Layers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<Vec<BuildContext>>,
     pub counts: snapshot::Counts,
     pub gaps: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<snapshot::Scope>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

@@ -1090,6 +1090,7 @@ fn pair_does_not_compare_directions_from_different_syntax_layers() {
         [ComparisonIssue::Layer {
             path: ".",
             layer: Layer::Syntax,
+            adapter: None,
             previous: LayerState::NotRequested,
             current: LayerState::Present,
         }]
@@ -1130,6 +1131,7 @@ fn pair_checks_build_for_site_flags_even_when_tests_are_included() {
         [ComparisonIssue::Layer {
             path: ".",
             layer: Layer::Build,
+            adapter: None,
             previous: LayerState::Absent,
             current: LayerState::NotRequested,
         }]

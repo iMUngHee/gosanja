@@ -16,6 +16,7 @@ use super::super::{
 #[serde(rename_all = "kebab-case")]
 pub(super) struct Report {
     pub format_version: u32,
+    pub schema: Option<String>,
     pub policy_id: String,
     pub inputs: Inputs,
     pub modules: Vec<Module>,

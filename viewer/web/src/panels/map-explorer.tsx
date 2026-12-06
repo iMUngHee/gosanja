@@ -11,7 +11,9 @@ import type { MapDefinition, Route, Row } from "../../bindings/gosanja_web.js";
 import type { Send } from "../data/browser-worker.ts";
 import { useDisplay } from "../i18n/display-text.ts";
 import { useMapCopy } from "../i18n/map-copy.ts";
+import { useScopeCopy } from "../i18n/scope-copy.ts";
 import { FileIcon } from "../icons/file-icon.tsx";
+import { AtlasIcon } from "../icons/icons.tsx";
 
 type TreeRow = {
   id: string;
@@ -83,6 +85,7 @@ export function MapExplorer({
 }) {
   const { text, formatNumber } = useDisplay();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<Key>>(new Set());
   const [filterExpansion, setFilterExpansion] = useState<Set<Key>>(new Set());
@@ -326,8 +329,12 @@ export function MapExplorer({
         data-path={definition ? undefined : path}
         data-folder={folder ? "" : undefined}
         data-enter-scope={folder || file ? entry.id : undefined}
+        data-unavailable={entry.row?.scope_gaps?.length ? "" : undefined}
         textValue={entry.title}
         aria-label={entry.title}
+        aria-description={entry.row?.scope_gaps
+          ?.map((scope) => scopeCopy.status(scope))
+          .join(", ")}
         hasChildItems={expandable}
       >
         <TreeItemContent>
@@ -352,12 +359,23 @@ export function MapExplorer({
                   path={path}
                   directory={folder}
                   expanded={isExpanded}
+                  language={entry.row?.recorded_language}
                 />
               )}
               <span className="map-tree-name" title={path}>
                 {entry.title}
               </span>
               {entry.row && rowStatus?.(entry.row)}
+              {entry.row?.scope_gaps?.map((scope) => (
+                <span
+                  key={`${scope.adapter}=${scope.path}`}
+                  className="map-tree-scope-status muted"
+                  title={scope.reason}
+                >
+                  <AtlasIcon name="gap" />
+                  {scopeCopy.status(scope)}
+                </span>
+              ))}
               {entry.definition && entry.definition.hidden_members > 0 ? (
                 <span
                   className="map-tree-count"

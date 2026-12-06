@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format": {"const": "gosanja-comparison-bundle"},
-    "schema": {"const": "1.0"},
+    "schema": {"enum": ["1.0", "1.1"]},
     "old-snapshot-id": {"$ref": "#/$defs/sha256"},
     "new-snapshot-id": {"$ref": "#/$defs/sha256"},
     "diff-id": {"$ref": "#/$defs/sha256"}

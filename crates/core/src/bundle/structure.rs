@@ -4,8 +4,8 @@ use std::io;
 use std::path::Path;
 
 use gosanja_schema::bundle::{
-    MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, STRUCTURE_DESCRIPTOR, STRUCTURE_NAME,
-    STRUCTURE_NAMES, STRUCTURE_POLICY_NAME, STRUCTURE_REPORT_NAME,
+    MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, STRUCTURE_NAME, STRUCTURE_NAMES,
+    STRUCTURE_POLICY_NAME, STRUCTURE_REPORT_NAME, SnapshotBundleProfile,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,6 +14,22 @@ use super::invalid;
 use crate::graph::hex;
 use crate::schemas::{Schema, validator};
 use crate::write::SnapshotFiles;
+
+pub(super) fn graph_profile(files: &SnapshotFiles) -> io::Result<SnapshotBundleProfile> {
+    let manifest = files
+        .manifest
+        .as_deref()
+        .ok_or_else(|| invalid("missing manifest.json"))?;
+    let header: Value = serde_json::from_slice(manifest).map_err(invalid)?;
+    let schema = header["schema"].as_str().unwrap_or_default();
+    [
+        SnapshotBundleProfile::Legacy,
+        SnapshotBundleProfile::Composite,
+    ]
+    .into_iter()
+    .find(|profile| profile.check_graph(schema).is_ok())
+    .ok_or_else(|| invalid(format!("unsupported snapshot schema {schema:?}")))
+}
 
 /// Presence of the reserved structure members in a snapshot directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +71,7 @@ pub struct StructureAttachment {
     policy: Vec<u8>,
     report: Vec<u8>,
     snapshot_id: String,
+    profile: SnapshotBundleProfile,
 }
 
 impl StructureAttachment {
@@ -78,8 +95,12 @@ impl StructureAttachment {
         }
         let document: Value = serde_json::from_slice(&report)
             .map_err(|error| invalid(format!("{STRUCTURE_REPORT_NAME}: {error}")))?;
-        if document["format-version"] != 2 {
-            return Err(invalid("structure-report.json requires format-version 2"));
+        let profile = graph_profile(files)?;
+        if document["format-version"] != profile.report_version() {
+            return Err(invalid(format!(
+                "structure-report.json requires format-version {}",
+                profile.report_version()
+            )));
         }
         if document["inputs"].get("previous").is_some() {
             return Err(invalid(
@@ -103,6 +124,7 @@ impl StructureAttachment {
             policy,
             report,
             snapshot_id: snapshot_id.to_owned(),
+            profile,
         };
         attachment.check_graph(files)?;
         Ok(attachment)
@@ -137,7 +159,7 @@ impl StructureAttachment {
 
     fn members(&self) -> [(&'static str, &[u8]); 3] {
         [
-            (STRUCTURE_NAME, STRUCTURE_DESCRIPTOR),
+            (STRUCTURE_NAME, self.profile.structure_descriptor()),
             (STRUCTURE_POLICY_NAME, &self.policy),
             (STRUCTURE_REPORT_NAME, &self.report),
         ]

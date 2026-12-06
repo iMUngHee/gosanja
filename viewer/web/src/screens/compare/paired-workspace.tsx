@@ -35,6 +35,7 @@ import { problemFrom, type Problem } from "../../data/input.ts";
 import { useCompareText } from "../../i18n/compare-messages.ts";
 import { useDisplay } from "../../i18n/display-text.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
+import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
 import type { MapItem } from "../../map/compound-painter.ts";
@@ -162,6 +163,11 @@ export function PairedWorkspace({
   const { labels } = useCompareText();
   const { formatNumber } = useDisplay();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
+  const omittedScope = (paths: string[] | undefined) =>
+    paths?.length ? (
+      <small className="paired-omitted-scope">{scopeCopy.omitted(paths)}</small>
+    ) : null;
   const text = labels.paired;
   const [scope, setScope] = useState<MapParentScope>(bookmark?.scope ?? root);
   const [policyRule, setPolicyRule] = useState(bookmark?.policyRule);
@@ -451,6 +457,24 @@ export function PairedWorkspace({
     [positions, graph, displayedScope],
   );
   const pair = active?.pair;
+  const unavailableCards = useMemo(
+    () =>
+      new Set(
+        graph?.cards.flatMap((card, id) => {
+          const row = graph.pairCards.get(JSON.stringify(card));
+          return row &&
+            [row.previous, row.current].some(
+              (side) =>
+                side.kind === "value" &&
+                side.value.scope_gap &&
+                !side.value.counts,
+            )
+            ? [id]
+            : [];
+        }),
+      ),
+    [graph],
+  );
   const filterScene = active && {
     ...active.scene,
     hidden_directions: active.pair.hidden_directions,
@@ -802,7 +826,7 @@ export function PairedWorkspace({
   function fileDefinitionCounts(row: PairedMapReply["items"][number]) {
     function value(side: typeof row.previous) {
       return side.kind === "value"
-        ? side.value.counts.definitions
+        ? side.value.counts?.definitions
         : side.kind === "absent"
           ? 0
           : undefined;
@@ -918,6 +942,7 @@ export function PairedWorkspace({
       }}
       selected={selected}
       showCardCounts
+      unavailableCards={unavailableCards}
       alwaysLabels
       formatNumber={formatNumber}
       label={{ map: copy.map, sites: copy.siteCount, ...copy.canvas }}
@@ -939,9 +964,23 @@ export function PairedWorkspace({
         if (item.kind === "card") {
           const card = graph.cards[item.id];
           const change = graph.history.itemChange.get(item.id);
-          return change
-            ? [mapItemTitle(card), text[change]]
-            : [mapItemTitle(card)];
+          const row = graph.pairCards.get(JSON.stringify(card));
+          const missing = row
+            ? [row.previous, row.current].flatMap((side, index) =>
+                side.kind === "value" && side.value.scope_gap
+                  ? [
+                      title[sides[index]] +
+                        " · " +
+                        scopeCopy.status(side.value.scope_gap),
+                    ]
+                  : [],
+              )
+            : [];
+          return [
+            mapItemTitle(card),
+            ...(change ? [text[change]] : []),
+            ...missing,
+          ];
         }
         return [
           directionTitle(graph.directionKeys[item.id]),
@@ -1179,6 +1218,19 @@ export function PairedWorkspace({
           </header>
           {pair && (
             <div className="paired-panel-summary">
+              {pair.scope_gaps?.flatMap((gaps, index) =>
+                gaps.map((gap) => (
+                  <p
+                    key={`${sides[index]}:${gap.adapter}=${gap.path}`}
+                    className="paired-comparison-issue"
+                  >
+                    <span>
+                      <AtlasIcon name="gap" /> {labels[sides[index]]} ·{" "}
+                      <code>{gap.path}</code> · {scopeCopy.status(gap)}
+                    </span>
+                  </p>
+                )),
+              )}
               {!collection && !selection && (
                 <dl className="paired-figures">
                   <div>
@@ -1190,6 +1242,7 @@ export function PairedWorkspace({
                         pair.item_issues.length === 0,
                       )}
                     </dd>
+                    {omittedScope(pair.omitted_paths)}
                     {comparisonIssue(pair.item_issues)}
                   </div>
                   <div>
@@ -1201,6 +1254,7 @@ export function PairedWorkspace({
                         pair.direction_issues.length === 0,
                       )}
                     </dd>
+                    {omittedScope(pair.omitted_paths)}
                     {comparisonIssue(pair.direction_issues)}
                     {pair.direction_counts.added !== undefined && (
                       <small>
@@ -1232,6 +1286,7 @@ export function PairedWorkspace({
                         pair.cycle_issues.length === 0,
                       )}
                     </dd>
+                    {omittedScope(pair.omitted_paths)}
                     <small className="paired-cycle-basis">
                       {pair.cycle_test_basis[0] === pair.cycle_test_basis[1]
                         ? text.cycleTestBasis[pair.cycle_test_basis[0]]
@@ -1400,43 +1455,40 @@ export function PairedWorkspace({
                       )}
                     </section>
                   )}
-                  {pair.direction_issues.length > 0 ? (
+                  {pair.direction_issues.length > 0 && (
                     <section>
                       <h3>{text.changedDirections}</h3>
                       {comparisonIssue(pair.direction_issues)}
                     </section>
-                  ) : (
-                    directionGroups.map(([kind, heading]) => {
-                      const rows = edgeRows(kind);
-                      const expanded = openGroups.includes(kind);
-                      return rows?.length ? (
-                        <section
-                          key={kind}
-                          data-change={
-                            kind === "sites-moved" ? undefined : kind
-                          }
-                        >
-                          <h3>{text[heading]}</h3>
-                          <ul>{expanded ? rows : rows.slice(0, 4)}</ul>
-                          {rows.length > 4 && (
-                            <button
-                              type="button"
-                              aria-expanded={expanded}
-                              onClick={() =>
-                                setOpenGroups((open) =>
-                                  open.includes(kind)
-                                    ? open.filter((value) => value !== kind)
-                                    : [...open, kind],
-                                )
-                              }
-                            >
-                              {expanded ? text.showLess : labels.displayMore}
-                            </button>
-                          )}
-                        </section>
-                      ) : null;
-                    })
                   )}
+                  {directionGroups.map(([kind, heading]) => {
+                    const rows = edgeRows(kind);
+                    const expanded = openGroups.includes(kind);
+                    return rows?.length ? (
+                      <section
+                        key={kind}
+                        data-change={kind === "sites-moved" ? undefined : kind}
+                      >
+                        <h3>{text[heading]}</h3>
+                        <ul>{expanded ? rows : rows.slice(0, 4)}</ul>
+                        {rows.length > 4 && (
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setOpenGroups((open) =>
+                                open.includes(kind)
+                                  ? open.filter((value) => value !== kind)
+                                  : [...open, kind],
+                              )
+                            }
+                          >
+                            {expanded ? text.showLess : labels.displayMore}
+                          </button>
+                        )}
+                      </section>
+                    ) : null;
+                  })}
                   {pair.item_issues.length > 0 ? (
                     <section>
                       <h3>{text.changedItems}</h3>

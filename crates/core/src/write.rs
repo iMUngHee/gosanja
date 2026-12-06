@@ -14,13 +14,14 @@ use std::path::{Path, PathBuf};
 use gosanja_schema::bundle::{GRAPH_NAMES, feed_graph_member};
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{
-    Counts, FORMAT, GapRow, Manifest, RelationRow, SCHEMA_VERSION, Tool,
+    COMPOSITE_SCHEMA_VERSION, Counts, EntityRow, ExternalRow, FORMAT, FileRow, GapRow, Manifest,
+    Project, RelationRow, SCHEMA_VERSION, Scope, SyntaxRow, TargetRow, Tool,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::diff::Comparison;
-use crate::graph::{Snapshot, hex};
+use crate::graph::{CompositeSnapshot, Snapshot, hex};
 use gosanja_schema::diff::{
     EntityRow as DiffEntityRow, ExternalRow as DiffExternalRow, RelationKind,
     RelationRow as DiffRelationRow,
@@ -249,7 +250,19 @@ fn read_file(
 ///
 /// Returns the first I/O error.
 pub fn write_snapshot(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
-    for (name, bytes) in serialise(snapshot).named() {
+    write_graph(dir, &serialise(snapshot))
+}
+
+/// Writes the eight files of a composite snapshot into an existing directory.
+///
+/// # Errors
+/// Returns the first I/O error.
+pub fn write_composite(dir: &Path, snapshot: &CompositeSnapshot) -> io::Result<()> {
+    write_graph(dir, &serialise_composite(snapshot))
+}
+
+fn write_graph(dir: &Path, graph: &SnapshotFiles) -> io::Result<()> {
+    for (name, bytes) in graph.named() {
         fs::write(dir.join(name), bytes.unwrap_or_default())?;
     }
     Ok(())
@@ -342,26 +355,90 @@ fn diff_relation_order(row: &DiffRelationRow) -> [(bool, String); 5] {
 /// The bytes of every file of `snapshot`, sorted and counted.
 #[must_use]
 pub fn serialise(snapshot: &Snapshot) -> SnapshotFiles {
-    let files = table(&snapshot.files, |r| vec![Some(r.path.clone())]);
-    let entities = table(&snapshot.entities, |r| vec![Some(r.key.clone())]);
-    let externals = table(&snapshot.externals, |r| vec![Some(r.key.clone())]);
-    let relations = table(&snapshot.relations, relation_order);
-    let syntax = table(&snapshot.syntax, |r| vec![Some(r.key.clone())]);
-    let targets = table(&snapshot.targets, |r| vec![Some(r.key.clone())]);
-    let gaps = table(&snapshot.gaps, gap_order);
-    let mut scope = snapshot.scope.clone();
-    scope.indexers.sort();
-    scope.indexers.dedup();
-    scope.builds.sort_by(|a, b| a.id.cmp(&b.id));
+    serialise_graph(
+        &snapshot.project,
+        vec![snapshot.scope.clone()],
+        &GraphRows {
+            files: &snapshot.files,
+            entities: &snapshot.entities,
+            externals: &snapshot.externals,
+            relations: &snapshot.relations,
+            syntax: &snapshot.syntax,
+            targets: &snapshot.targets,
+            gaps: &snapshot.gaps,
+            dropped_local_references: snapshot.dropped_local_references,
+        },
+        false,
+    )
+}
+
+/// The eight canonical files of a composite snapshot.
+#[must_use]
+pub fn serialise_composite(snapshot: &CompositeSnapshot) -> SnapshotFiles {
+    serialise_graph(
+        &snapshot.project,
+        snapshot.scopes.clone(),
+        &GraphRows {
+            files: &snapshot.files,
+            entities: &snapshot.entities,
+            externals: &snapshot.externals,
+            relations: &snapshot.relations,
+            syntax: &snapshot.syntax,
+            targets: &snapshot.targets,
+            gaps: &snapshot.gaps,
+            dropped_local_references: snapshot.dropped_local_references,
+        },
+        true,
+    )
+}
+
+struct GraphRows<'a> {
+    files: &'a [FileRow],
+    entities: &'a [EntityRow],
+    externals: &'a [ExternalRow],
+    relations: &'a [RelationRow],
+    syntax: &'a [SyntaxRow],
+    targets: &'a [TargetRow],
+    gaps: &'a [GapRow],
+    dropped_local_references: u64,
+}
+
+fn serialise_graph(
+    project: &Project,
+    mut scopes: Vec<Scope>,
+    rows: &GraphRows<'_>,
+    composite: bool,
+) -> SnapshotFiles {
+    let files = table(rows.files, |r| vec![Some(r.path.clone())]);
+    let entities = table(rows.entities, |r| vec![Some(r.key.clone())]);
+    let externals = table(rows.externals, |r| vec![Some(r.key.clone())]);
+    let relations = table(rows.relations, relation_order);
+    let syntax = table(rows.syntax, |r| vec![Some(r.key.clone())]);
+    let targets = table(rows.targets, |r| {
+        (composite.then(|| r.scope.clone()), r.key.clone())
+    });
+    let gaps = table(rows.gaps, |r| {
+        (gap_order(r), composite.then(|| r.scope.clone()).flatten())
+    });
+    for scope in &mut scopes {
+        scope.indexers.sort();
+        scope.indexers.dedup();
+        scope.builds.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    let version = if composite {
+        COMPOSITE_SCHEMA_VERSION
+    } else {
+        SCHEMA_VERSION
+    };
     let manifest = Manifest {
         format: FORMAT.to_owned(),
-        schema: SCHEMA_VERSION.to_string(),
+        schema: version.to_string(),
         tool: Tool {
             name: "gosanja".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         },
-        project: snapshot.project.clone(),
-        scopes: vec![scope],
+        project: project.clone(),
+        scopes,
         counts: Counts {
             files: files.1,
             entities: entities.1,
@@ -370,7 +447,7 @@ pub fn serialise(snapshot: &Snapshot) -> SnapshotFiles {
             syntax: syntax.1,
             gaps: gaps.1,
             targets: targets.1,
-            dropped_local_references: snapshot.dropped_local_references,
+            dropped_local_references: rows.dropped_local_references,
         },
     };
     let mut manifest_bytes = to_line(&manifest);

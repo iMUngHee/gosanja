@@ -354,6 +354,22 @@
   padding-inline-end: 4px;
   border: 0;
 }
+.summary-definition-row > .summary-link:has(> meter) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30%) auto;
+}
+.summary-definition-row .summary-file-label {
+  min-width: 0;
+  overflow: hidden;
+}
+.summary-definition-row .summary-file-label code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-definition-row > .summary-link > meter {
+  width: 100%;
+}
 .summary-definition-row > .summary-definition-action {
   display: grid;
   place-items: center;

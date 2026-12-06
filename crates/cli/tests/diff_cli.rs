@@ -228,7 +228,7 @@ fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
     let output = gosanja(&[&"validate", &input]);
     assert_refused(&output, "the previous schema");
     assert!(
-        stderr(&output).contains("written with version 0.8, this reader implements 0.9"),
+        stderr(&output).contains("written with version 0.8, this reader implements 0.10"),
         "{}",
         stderr(&output)
     );
@@ -575,7 +575,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_refused(&result, side);
         let message = stderr(&result);
         assert!(
-            message.contains("written with version 0.2, this reader implements 0.9"),
+            message.contains("written with version 0.2, this reader implements 0.10"),
             "{side}: {message}"
         );
     }

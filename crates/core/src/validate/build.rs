@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{
-    EntityRow, EntityTest, GapKind, GapRow, Layer, LayerState, TargetRow,
+    EntityRow, EntityTest, GapKind, GapRow, Layer, LayerState, TargetRow, split_scoped_key,
 };
 
 use super::{Checks, Diagnostic, FileLines, ReadSnapshot};
@@ -16,10 +16,18 @@ impl Checks {
             return;
         };
         let view = BuildView {
+            composite: manifest.is_composite(),
             scopes: manifest
                 .scopes
                 .iter()
-                .map(|s| (s.path.as_str(), (s.layers.build, s.adapter.is_some())))
+                .filter_map(|s| {
+                    let id = if manifest.is_composite() {
+                        s.id.as_deref()?
+                    } else {
+                        &s.path
+                    };
+                    Some((id, (s.layers.build, s.adapter.is_some())))
+                })
                 .collect(),
             targets: snap
                 .targets
@@ -36,9 +44,20 @@ impl Checks {
 
     /// Targets: scope, key grammar, layer state, entity and root link.
     fn build_targets(&mut self, snap: &ReadSnapshot, view: &BuildView<'_>, lines: &FileLines) {
-        let entities: Vec<EntityRow> = snap.entities.iter().map(|(_, e)| e.clone()).collect();
-        let by_key: BTreeMap<&str, &EntityRow> =
-            entities.iter().map(|e| (e.key.as_str(), e)).collect();
+        let mut by_scope: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (_, entity) in &snap.entities {
+            let scope = if view.composite {
+                split_scoped_key(&entity.key).map(|(id, _)| id)
+            } else {
+                None
+            };
+            by_scope.entry(scope).or_default().push(entity.clone());
+        }
+        let by_key: BTreeMap<&str, &EntityRow> = snap
+            .entities
+            .iter()
+            .map(|(_, e)| (e.key.as_str(), e))
+            .collect();
         let mut root_gaps: BTreeMap<&str, Vec<(usize, &GapRow)>> = BTreeMap::new();
         for (line, g) in &snap.gaps {
             if g.gap == GapKind::UnresolvedRoot {
@@ -58,7 +77,12 @@ impl Checks {
         }
         for (line, t) in &snap.targets {
             let line = *line;
-            if !crate::build::is_target_key(&t.key) {
+            let local_key = if view.composite {
+                split_scoped_key(&t.key).map_or("", |(_, key)| key)
+            } else {
+                &t.key
+            };
+            if !crate::build::is_target_key(local_key) {
                 self.diag(
                     "view.targets.jsonl",
                     line,
@@ -95,7 +119,9 @@ impl Checks {
                 );
             }
             let gaps = root_gaps.get(t.key.as_str()).map_or(&[][..], Vec::as_slice);
-            self.root_link(line, t, gaps, &entities, &by_key);
+            let owner = view.composite.then_some(t.scope.as_str());
+            let entities = by_scope.get(&owner).map_or(&[][..], Vec::as_slice);
+            self.root_link(line, t, gaps, entities, &by_key);
         }
     }
 
@@ -114,7 +140,12 @@ impl Checks {
         for (line, f) in &snap.files {
             let line = *line;
             let has_facts = f.targets.is_some() || f.test.is_some() || f.constraint.is_some();
-            if has_facts && view.state(view.scope_of(&f.path)) != Some(LayerState::Present) {
+            let scope = if view.composite {
+                f.scope.as_deref()
+            } else {
+                view.scope_of(&f.path)
+            };
+            if has_facts && view.state(scope) != Some(LayerState::Present) {
                 self.diag(
                     "files.jsonl",
                     line,
@@ -187,14 +218,18 @@ impl Checks {
             if g.layer != Some(Layer::Build) || g.gap == GapKind::LayerDiagnostic {
                 continue;
             }
-            let scope = match g.gap {
-                GapKind::MissingLayer | GapKind::FailedLayer => g.scope.as_deref(),
-                GapKind::UnresolvedRoot => g
-                    .target
-                    .as_deref()
-                    .and_then(|k| view.targets.get(k))
-                    .map(|(_, t)| t.scope.as_str()),
-                _ => g.file.as_deref().and_then(|f| view.scope_of(f)),
+            let scope = if view.composite {
+                g.scope.as_deref()
+            } else {
+                match g.gap {
+                    GapKind::MissingLayer | GapKind::FailedLayer => g.scope.as_deref(),
+                    GapKind::UnresolvedRoot => g
+                        .target
+                        .as_deref()
+                        .and_then(|k| view.targets.get(k))
+                        .map(|(_, t)| t.scope.as_str()),
+                    _ => g.file.as_deref().and_then(|f| view.scope_of(f)),
+                }
             };
             let Some(scope) = scope.filter(|s| view.scopes.contains_key(*s)) else {
                 self.diag(
@@ -394,6 +429,7 @@ impl Checks {
 
 /// The scopes and targets of a snapshot, for the checks of its build facts.
 struct BuildView<'a> {
+    composite: bool,
     /// Per scope `path`: the build layer's state and whether an adapter made the scope.
     scopes: BTreeMap<&'a str, (LayerState, bool)>,
     /// Per target key: its line and row.

@@ -14,7 +14,10 @@
       ]
     },
     "key": {
-      "$ref": "build.schema.json#/$defs/key"
+      "anyOf": [
+        {"$ref": "build.schema.json#/$defs/key"},
+        {"$ref": "entity.schema.json#/$defs/framed-key"}
+      ]
     },
     "kind": {
       "type": "string",
@@ -28,7 +31,7 @@
       "$ref": "build.schema.json#/$defs/root"
     },
     "entity": {
-      "$ref": "entity.schema.json#/$defs/key"
+      "$ref": "entity.schema.json#/$defs/graph-key"
     },
     "required_features": {
       "type": "array",

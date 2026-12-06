@@ -526,6 +526,10 @@ pub struct Row {
     pub badge: Option<DisplayText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope_gaps: Option<Vec<ScopeGap>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_language: Option<String>,
     pub provenance: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<usize>,
@@ -553,6 +557,8 @@ impl Row {
             label: label.into(),
             badge: None,
             gap_kind: None,
+            scope_gaps: None,
+            recorded_language: None,
             provenance: Vec::new(),
             offset: None,
             count: None,
@@ -590,6 +596,23 @@ impl Row {
     pub(crate) fn with_badge(mut self, badge: impl Into<DisplayText>) -> Self {
         self.badge = Some(badge.into());
         self
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Tsify)]
+pub struct ScopeGap {
+    path: String,
+    adapter: String,
+    reason: String,
+}
+
+impl From<gosanja_viewer_model::UnavailableScope<'_>> for ScopeGap {
+    fn from(row: gosanja_viewer_model::UnavailableScope<'_>) -> Self {
+        Self {
+            path: row.path.to_owned(),
+            adapter: row.adapter.to_owned(),
+            reason: row.reason.to_owned(),
+        }
     }
 }
 

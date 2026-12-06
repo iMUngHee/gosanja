@@ -1,0 +1,10 @@
+format-version = 1
+
+[scope]
+include = ["nested/"]
+
+[[rule]]
+name = "nested-file-dependencies"
+kind = "allowed-dependencies"
+group-by = "file"
+allowed = []

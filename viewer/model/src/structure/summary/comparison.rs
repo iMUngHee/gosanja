@@ -3,7 +3,10 @@ mod inventory;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::{Layer, LayerState, Scope as CaptureScope};
+use gosanja_schema::{
+    diff::coverage::ScopeIdentity,
+    snapshot::{Layer, LayerState, Scope as CaptureScope, scope_contains_file},
+};
 
 use crate::coverage::layer_state;
 
@@ -24,15 +27,19 @@ pub enum ComparisonIssue<'a> {
     Selection,
     CaptureScope {
         path: &'a str,
+        adapter: Option<&'a str>,
     },
     Adapter {
         path: &'a str,
+        adapter: Option<&'a str>,
     },
     Indexer {
         path: &'a str,
+        adapter: Option<&'a str>,
     },
     Layer {
         path: &'a str,
+        adapter: Option<&'a str>,
         layer: Layer,
         previous: LayerState,
         current: LayerState,
@@ -108,6 +115,70 @@ pub struct Comparison<'a> {
 }
 
 impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
+    /// Views restricted to scopes whose base facts are recorded on both sides,
+    /// with the omitted owners. An empty intersection has no comparison basis.
+    #[must_use]
+    pub fn shared_capture<'a>(
+        &'a self,
+        current: &'a Self,
+    ) -> Option<([Self; 2], BTreeSet<ScopeIdentity<'a>>)> {
+        let sides = [self, current];
+        if !sides
+            .iter()
+            .any(|view| view.summary.graph.snapshot.manifest().is_composite())
+        {
+            return None;
+        }
+        let declared = sides.map(|view| view.capture_scopes(false, true));
+        let common: BTreeSet<_> = declared[0]
+            .iter()
+            .filter_map(|(identity, scope)| {
+                (scope.layers.base == LayerState::Present
+                    && declared[1]
+                        .get(identity)
+                        .is_some_and(|other| other.layers.base == LayerState::Present))
+                .then_some(*identity)
+            })
+            .collect();
+        let omitted: BTreeSet<_> = declared
+            .iter()
+            .flat_map(|scopes| scopes.keys().copied())
+            .filter(|scope| !common.contains(scope))
+            .collect();
+        if common.is_empty() || omitted.is_empty() {
+            return None;
+        }
+        let restricted = sides.map(|view| {
+            let snapshot = view.summary.graph.snapshot;
+            let kept: BTreeSet<_> = snapshot
+                .manifest()
+                .scopes
+                .iter()
+                .enumerate()
+                .filter_map(|(id, scope)| {
+                    common.contains(&ScopeIdentity::from(scope)).then_some(id)
+                })
+                .collect();
+            Self {
+                summary: view.summary,
+                members: view
+                    .members
+                    .iter()
+                    .copied()
+                    .filter(|&node| {
+                        snapshot
+                            .file_scope(view.summary.path(node))
+                            .is_some_and(|owner| kept.contains(&owner))
+                    })
+                    .collect(),
+                selection: view.selection.clone(),
+                filter: view.filter,
+                capture_filter: Some(kept),
+            }
+        });
+        Some((restricted, omitted))
+    }
+
     /// Compares separately loaded snapshots or scopes without a diff artifact.
     #[must_use]
     pub fn compare<'a>(&'a self, current: &'a SummaryView<'_, '_>) -> Comparison<'a> {
@@ -262,16 +333,47 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
             }
     }
 
-    fn capture_scopes(&self, all: bool) -> BTreeMap<&str, &CaptureScope> {
+    fn capture_scopes(
+        &self,
+        all: bool,
+        composite: bool,
+    ) -> BTreeMap<ScopeIdentity<'_>, &CaptureScope> {
         let snapshot = self.summary.graph.snapshot;
         let scopes = &snapshot.manifest.scopes;
+        let key = |scope| {
+            let mut key = ScopeIdentity::from(scope);
+            if !composite {
+                key.adapter = None;
+            }
+            (key, scope)
+        };
+        if let Some(kept) = &self.capture_filter {
+            return kept.iter().map(|&index| key(&scopes[index])).collect();
+        }
         if all
             || self.selection == Selection::Snapshot
             || matches!(&self.selection, Selection::Directory(path) if path == ".")
         {
-            return scopes
+            return scopes.iter().map(key).collect();
+        }
+        if composite {
+            let mut picked: BTreeSet<_> = self
+                .members
                 .iter()
-                .map(|scope| (scope.path.as_str(), scope))
+                .filter_map(|&node| snapshot.file_scope(self.summary.path(node)))
+                .collect();
+            if let Selection::Directory(directory) = &self.selection {
+                picked.extend(scopes.iter().enumerate().filter_map(|(index, scope)| {
+                    (scope.path == *directory
+                        || scope.layers.base != LayerState::Present
+                            && (scope_contains_file(&scope.path, directory)
+                                || scope_contains_file(directory, &scope.path)))
+                    .then_some(index)
+                }));
+            }
+            return picked
+                .into_iter()
+                .map(|index| key(&scopes[index]))
                 .collect();
         }
         if let Selection::Directory(directory) = &self.selection
@@ -281,13 +383,13 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
                 .scope_index(directory)
                 .or_else(|| snapshot.file_scope(directory))
                 .into_iter()
-                .map(|id| (scopes[id].path.as_str(), &scopes[id]))
+                .map(|id| key(&scopes[id]))
                 .collect();
         }
         self.members
             .iter()
             .filter_map(|&node| snapshot.file_scope(self.summary.path(node)))
-            .map(|id| (scopes[id].path.as_str(), &scopes[id]))
+            .map(|id| key(&scopes[id]))
             .collect()
     }
 
@@ -323,7 +425,8 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
         let previous_manifest = self.summary.graph.snapshot.manifest();
         let current_manifest = current.summary.graph.snapshot.manifest();
         let mut issues = Vec::new();
-        if previous_manifest.schema != current_manifest.schema {
+        let scoped = previous_manifest.is_composite() || current_manifest.is_composite();
+        if !scoped && previous_manifest.schema != current_manifest.schema {
             issues.push(ComparisonIssue::SnapshotSchema);
         }
         if previous_manifest.tool != current_manifest.tool {
@@ -332,19 +435,21 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
         if !self.same_selection(current) {
             issues.push(ComparisonIssue::Selection);
         }
-        let previous = self.capture_scopes(all);
-        let current = current.capture_scopes(all);
+        let previous = self.capture_scopes(all, scoped);
+        let current = current.capture_scopes(all, scoped);
         let paths: BTreeSet<_> = previous.keys().chain(current.keys()).copied().collect();
-        for path in paths {
-            let (Some(previous), Some(current)) = (previous.get(path), current.get(path)) else {
-                issues.push(ComparisonIssue::CaptureScope { path });
+        for key in paths {
+            let path = key.path;
+            let adapter = key.adapter;
+            let (Some(previous), Some(current)) = (previous.get(&key), current.get(&key)) else {
+                issues.push(ComparisonIssue::CaptureScope { path, adapter });
                 continue;
             };
             if previous.adapter != current.adapter {
-                issues.push(ComparisonIssue::Adapter { path });
+                issues.push(ComparisonIssue::Adapter { path, adapter });
             }
             if previous.indexers != current.indexers {
-                issues.push(ComparisonIssue::Indexer { path });
+                issues.push(ComparisonIssue::Indexer { path, adapter });
             }
             for &layer in layers {
                 let before = layer_state(previous.layers, layer);
@@ -352,6 +457,7 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
                 if before != after || layer == Layer::Base && before != LayerState::Present {
                     issues.push(ComparisonIssue::Layer {
                         path,
+                        adapter,
                         layer,
                         previous: before,
                         current: after,

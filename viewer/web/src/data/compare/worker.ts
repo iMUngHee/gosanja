@@ -140,6 +140,7 @@ export type CompareReply =
       view?: CompareView;
       receipts?: Record<Side, SnapshotReceipt>;
       archiveInput?: ComparisonFile;
+      sideIdentity: Partial<Record<Side, string>>;
       bytes: number;
       bundle: string;
       fromArchive: boolean;
@@ -406,6 +407,7 @@ export class CompareWorker {
             },
             receipts,
             archiveInput,
+            sideIdentity,
             metrics: {
               elapsedMs: performance.now() - start,
               peakWasmBytes,

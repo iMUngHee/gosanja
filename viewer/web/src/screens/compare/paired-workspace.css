@@ -167,6 +167,7 @@
 }
 .paired-cycle-basis,
 .paired-cycle-basis > span,
+.paired-omitted-scope,
 .paired-moved-total {
   display: block;
 }

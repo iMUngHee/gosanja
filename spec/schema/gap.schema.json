@@ -24,7 +24,9 @@
         "unknown-file",
         "ambiguous-impl",
         "layer-diagnostic",
-        "unresolved-module"
+        "unresolved-module",
+        "scope-unavailable",
+        "ambiguous-scope-reference"
       ]
     },
     "file": {
@@ -40,7 +42,7 @@
     "keys": {
       "type": "array",
       "items": {
-        "$ref": "entity.schema.json#/$defs/key"
+        "$ref": "entity.schema.json#/$defs/graph-key"
       }
     },
     "layer": {
@@ -57,7 +59,8 @@
         "reported-failed",
         "no-status",
         "file-missing",
-        "row-invalid"
+        "row-invalid",
+        "base-unavailable"
       ]
     },
     "src": {
@@ -72,11 +75,15 @@
         {
           "type": "string",
           "pattern": "^adapter:[a-z0-9-]+/build$"
-        }
+        },
+        {"const": "core:scope"}
       ]
     },
     "target": {
-      "$ref": "build.schema.json#/$defs/key"
+      "anyOf": [
+        {"$ref": "build.schema.json#/$defs/key"},
+        {"$ref": "entity.schema.json#/$defs/framed-key"}
+      ]
     },
     "scope": {
       "anyOf": [
@@ -94,6 +101,38 @@
     "src"
   ],
   "allOf": [
+    {
+      "if": {"properties": {"src": {"const": "core:scope"}}},
+      "then": {"properties": {"gap": {"enum": ["scope-unavailable", "ambiguous-scope-reference"]}}}
+    },
+    {
+      "if": {"properties": {"gap": {"const": "scope-unavailable"}}},
+      "then": {
+        "required": ["scope", "layer", "code"],
+        "properties": {
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"},
+          "layer": {"const": "base"},
+          "src": {"const": "core:scope"},
+          "code": {"enum": ["scope-root-missing", "adapter-not-installed", "adapter-describe-failed",
+                            "adapter-index-failed", "adapter-base-invalid"]},
+          "file": false, "range": false, "count": false, "keys": false, "target": false,
+          "anchor": false, "detail": false
+        }
+      }
+    },
+    {
+      "if": {"properties": {"gap": {"const": "ambiguous-scope-reference"}}},
+      "then": {
+        "required": ["scope", "layer", "file", "range"],
+        "properties": {
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"},
+          "layer": {"const": "base"},
+          "src": {"const": "core:scope"},
+          "count": false, "keys": false, "target": false, "anchor": false, "code": false,
+          "detail": false
+        }
+      }
+    },
     {
       "if": {
         "properties": {
@@ -575,7 +614,7 @@
           "keys": false,
           "code": false,
           "detail": false,
-          "scope": false,
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"},
           "src": {
             "pattern": "^adapter:[a-z0-9-]+/build$"
           }
@@ -609,7 +648,7 @@
           "code": false,
           "detail": false,
           "target": false,
-          "scope": false,
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"},
           "src": {
             "pattern": "^adapter:[a-z0-9-]+/(?:build|syntax)$"
           }
@@ -629,7 +668,7 @@
           "code": false,
           "detail": false,
           "target": false,
-          "scope": false
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"}
         }
       }
     },
@@ -646,7 +685,7 @@
           "code": false,
           "detail": false,
           "target": false,
-          "scope": false
+          "scope": {"$ref": "snapshot-manifest.schema.json#/$defs/scope-id"}
         }
       }
     },

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use gosanja_core::validate::ReadSnapshot;
+use gosanja_schema::snapshot::Manifest;
 
 use crate::command::{Failure, INPUT_FAILED, fail};
 
@@ -9,6 +10,10 @@ use super::policy::{self, GroupBy, Kind, Policy};
 use super::projection;
 use super::report::{self, Check, Coverage, Inputs, ModuleView, Report, RuleReport};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "check and explain assemble one report from the same rule results"
+)]
 pub(super) fn evaluate<'a>(
     policy: &'a Policy,
     current: &'a ReadSnapshot,
@@ -17,8 +22,16 @@ pub(super) fn evaluate<'a>(
     inputs: Inputs<'a>,
     policy_id: Option<&'a str>,
 ) -> Result<Report<'a>, Failure> {
+    let composite = current
+        .manifest
+        .as_ref()
+        .is_some_and(Manifest::is_composite)
+        || previous
+            .and_then(|snapshot| snapshot.manifest.as_ref())
+            .is_some_and(Manifest::is_composite);
     let tool_matches = inputs.previous.as_ref().is_some_and(|previous| {
-        previous.tool == inputs.current.tool && previous.schema == inputs.current.schema
+        previous.tool == inputs.current.tool
+            && (composite || previous.schema == inputs.current.schema)
     });
     let snapshot_paths: BTreeSet<_> = current
         .files
@@ -96,7 +109,14 @@ pub(super) fn evaluate<'a>(
         modules: std::mem::take(&mut modules),
     });
     Ok(Report {
-        format_version: if check.is_some() { 2 } else { 1 },
+        format_version: if composite {
+            3
+        } else if check.is_some() {
+            2
+        } else {
+            1
+        },
+        schema: composite.then_some("0.3"),
         status,
         inputs,
         module: subject,

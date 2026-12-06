@@ -4,11 +4,11 @@
   "type": "object",
   "properties": {
     "old": {
-      "$ref": "entity.schema.json#/$defs/key",
+      "$ref": "entity.schema.json#/$defs/graph-key",
       "description": "Key of the removed standalone definition or collision group."
     },
     "new": {
-      "$ref": "entity.schema.json#/$defs/key",
+      "$ref": "entity.schema.json#/$defs/graph-key",
       "description": "Key of the added standalone definition or collision group."
     },
     "rank": {

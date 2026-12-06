@@ -53,6 +53,7 @@ import {
 } from "../../data/navigation.ts";
 import { useDisplay } from "../../i18n/display-text.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
+import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { FileIcon, fileIconSource } from "../../icons/file-icon.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
@@ -226,6 +227,7 @@ export function CompoundWorkspace({
 }) {
   const { messages, text, formatNumber, gapDescription } = useDisplay();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
   const initialFile =
     initial?.route.kind === "file" ? initial.route.path : undefined;
   const policyRule = initial?.map?.policyRule;
@@ -457,6 +459,15 @@ export function CompoundWorkspace({
       new Set(
         scene?.card_details.flatMap((card, id) =>
           card.recorded_gaps ? [id] : [],
+        ),
+      ),
+    [scene],
+  );
+  const unavailableCards = useMemo(
+    () =>
+      new Set(
+        scene?.cards.flatMap((card, id) =>
+          card.scope_gap && !card.counts ? [id] : [],
         ),
       ),
     [scene],
@@ -2123,6 +2134,7 @@ export function CompoundWorkspace({
             selected={selected}
             showCardCounts={showCounts}
             gapCards={gapCards}
+            unavailableCards={unavailableCards}
             alwaysLabels={alwaysMapLabels}
             formatNumber={formatNumber}
             label={{
@@ -2163,12 +2175,18 @@ export function CompoundWorkspace({
                     : card.key.kind === "definition"
                       ? card.key.token
                       : card.key.path,
-                  card.key.kind === "file"
-                    ? copy.cardDefinitionCount(
-                        formatNumber(card.counts.definitions),
-                      )
-                    : copy.cardFileCount(formatNumber(card.counts.files)),
                 ];
+                if (card.counts) {
+                  lines.push(
+                    card.key.kind === "file"
+                      ? copy.cardDefinitionCount(
+                          formatNumber(card.counts.definitions),
+                        )
+                      : copy.cardFileCount(formatNumber(card.counts.files)),
+                  );
+                }
+                if (card.scope_gap)
+                  lines.push(scopeCopy.status(card.scope_gap));
                 if (detail?.recorded_gaps)
                   lines.push(
                     countGaps(detail.recorded_gaps, detail.hidden_test_files),
@@ -2459,13 +2477,23 @@ export function CompoundWorkspace({
                     ) : (
                       <>
                         {selection && <span>{copy.scope}</span>}
-                        <span className="map-scope-counts">
-                          {formatNumber(scene.counts.files)} {copy.files}
-                        </span>
-                        <span>
-                          {formatNumber(scene.counts.definitions)}{" "}
-                          {copy.definitions}
-                        </span>
+                        {scene.scope_gap && (
+                          <span>
+                            <AtlasIcon name="gap" />{" "}
+                            {scopeCopy.status(scene.scope_gap)}
+                          </span>
+                        )}
+                        {(!scene.scope_gap || scene.counts.files > 0) && (
+                          <>
+                            <span className="map-scope-counts">
+                              {formatNumber(scene.counts.files)} {copy.files}
+                            </span>
+                            <span>
+                              {formatNumber(scene.counts.definitions)}{" "}
+                              {copy.definitions}
+                            </span>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

@@ -1,12 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::{Layer, RefRole};
+use gosanja_schema::{
+    diff::coverage::{ScopeIdentity, ScopedSide},
+    position::Range,
+    snapshot::{Layer, RefRole, scope_contains_file},
+};
 
 use super::map::{DirectionSites, MapProjection};
 use super::{
     ComparisonIssue, FilterTally, FilteredDependency, ItemCounts, MapGrouping, MapItem, MapItemId,
     MapQuery, ReferenceFilter, SummaryView,
 };
+use crate::index::SnapshotModel;
 use crate::structure::EdgeReferenceSite;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +87,10 @@ impl SummaryView<'_, '_> {
 
     /// Applies the requested change kinds after projection and reference filters.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "item, direction and cycle coverage share one map request"
+    )]
     pub fn compare_map_changes<'a>(
         &'a self,
         current: &'a SummaryView<'_, '_>,
@@ -139,12 +148,20 @@ impl SummaryView<'_, '_> {
             item_issues.is_empty(),
             &mut hidden,
         );
+        let snapshots = [self.summary.graph.snapshot, current.summary.graph.snapshot];
+        let scoped = snapshots
+            .iter()
+            .any(|snapshot| snapshot.manifest().is_composite())
+            .then_some(snapshots);
         let (mut directions, maximum_references) = compare_directions(
             before.directions,
             after.directions,
             available,
             query.filter.minimum_references,
-            direction_issues.is_empty(),
+            &DirectionBasis {
+                issues: &direction_issues,
+                scoped,
+            },
             &mut hidden,
         );
         let before_change_filter = [items.len(), directions.len()];
@@ -154,9 +171,7 @@ impl SummaryView<'_, '_> {
             if item_issues.is_empty() {
                 items.retain(|item| wanted(item.change));
             }
-            if direction_issues.is_empty() {
-                directions.retain(|direction| wanted(direction.change));
-            }
+            directions.retain(|direction| direction.change.is_none() || wanted(direction.change));
         }
         let item_counts = counts(
             items
@@ -279,6 +294,8 @@ fn compare_items<'a>(
     let keys: BTreeSet<_> = old_contents
         .keys()
         .chain(new_contents.keys())
+        .chain(before.items.keys())
+        .chain(after.items.keys())
         .copied()
         .collect();
     keys.into_iter()
@@ -301,17 +318,24 @@ fn compare_items<'a>(
                     parent: None,
                     expanded: false,
                     counts: ItemCounts::default(),
+                    scope_gap: None,
                 })
             };
             let [previous, current] = std::array::from_fn(|index| {
                 observation(
                     available[index],
                     comparable,
-                    recorded[index].is_some(),
+                    recorded[index].is_some()
+                        || selected[index].is_some_and(|item| item.scope_gap.is_some()),
                     || zero(selected[index]),
                 )
             });
-            let change = comparable.then(|| {
+            let change = (comparable
+                && !selected
+                    .iter()
+                    .flatten()
+                    .any(|item| item.scope_gap.is_some()))
+            .then(|| {
                 compare_presence(
                     recorded[0].is_some(),
                     recorded[1].is_some(),
@@ -332,15 +356,56 @@ fn compare_items<'a>(
 
 type Directions<'a> = BTreeMap<(MapItemId<'a>, MapItemId<'a>), DirectionSites<'a>>;
 
+struct DirectionBasis<'a, 'issues> {
+    issues: &'issues [ComparisonIssue<'a>],
+    scoped: Option<[&'a SnapshotModel; 2]>,
+}
+
+impl DirectionBasis<'_, '_> {
+    fn comparable(&self, endpoints: [MapItemId<'_>; 2]) -> bool {
+        let Some(snapshots) = self.scoped else {
+            return self.issues.is_empty();
+        };
+        self.issues.iter().all(|issue| {
+            let (ComparisonIssue::CaptureScope { path, adapter }
+            | ComparisonIssue::Adapter { path, adapter }
+            | ComparisonIssue::Indexer { path, adapter }
+            | ComparisonIssue::Layer { path, adapter, .. }) = issue
+            else {
+                return false;
+            };
+            let path = *path;
+            let adapter = *adapter;
+            endpoints.iter().all(|endpoint| match endpoint {
+                MapItemId::File(file) => snapshots.iter().all(|snapshot| {
+                    snapshot.file_scope(file).is_none_or(|owner| {
+                        ScopeIdentity::from(&snapshot.manifest().scopes[owner])
+                            != ScopeIdentity { path, adapter }
+                    })
+                }),
+                MapItemId::Directory(directory) => {
+                    !scope_contains_file(path, directory)
+                        && !scope_contains_file(directory, path)
+                        && path != *directory
+                }
+                MapItemId::PolicyModule(_) | MapItemId::ModuleDirectory { .. } => false,
+            })
+        })
+    }
+}
+
 fn compare_directions<'a>(
     mut before: Directions<'a>,
     mut after: Directions<'a>,
     available: [bool; 2],
     minimum: usize,
-    comparable: bool,
+    basis: &DirectionBasis<'a, '_>,
     hidden: &mut FilterTally,
 ) -> (Vec<PairedMapDirection<'a>>, usize) {
     let keys: BTreeSet<_> = before.keys().chain(after.keys()).copied().collect();
+    let scoped = basis
+        .scoped
+        .map(|snapshots| snapshots.map(|snapshot| ScopedSide::new(snapshot.manifest())));
     let mut maximum = 0;
     let directions = keys
         .into_iter()
@@ -382,9 +447,23 @@ fn compare_directions<'a>(
                 side.sites.sort();
             }
             let [old, new] = sides;
+            let comparable = basis.comparable([from, to]);
             let change = comparable.then(|| match (&old, &new) {
                 (Some(old), Some(new)) if old.sites != new.sites => {
-                    if same_reference_facts(&old.sites, &new.sites) {
+                    if let Some([before, after]) = &scoped {
+                        let same_facts = |positions| {
+                            scoped_reference_facts(&old.sites, before, positions)
+                                .zip(scoped_reference_facts(&new.sites, after, positions))
+                                .is_some_and(|(before, after)| before == after)
+                        };
+                        if same_facts(true) {
+                            MapChange::Retained
+                        } else if same_facts(false) {
+                            MapChange::SitesMoved
+                        } else {
+                            MapChange::Changed
+                        }
+                    } else if same_reference_facts(&old.sites, &new.sites) {
                         MapChange::SitesMoved
                     } else {
                         MapChange::Changed
@@ -413,6 +492,48 @@ fn compare_directions<'a>(
         })
         .collect();
     (directions, maximum)
+}
+
+type EndpointIdentity<'a> = (ScopeIdentity<'a>, &'a str);
+type ScopedReferenceFacts<'a> = (
+    EndpointIdentity<'a>,
+    EndpointIdentity<'a>,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a [RefRole]>,
+    &'a str,
+    bool,
+    Option<(Range, Option<Range>)>,
+);
+
+fn scoped_reference_facts<'a>(
+    sites: &[EdgeReferenceSite<'a>],
+    side: &ScopedSide<'a>,
+    positions: bool,
+) -> Option<Vec<ScopedReferenceFacts<'a>>> {
+    let endpoint = |key| Some((side.key_owner(key)?, side.local_key(key)?));
+    let mut rows: Vec<_> = sites
+        .iter()
+        .map(|row| {
+            Some((
+                endpoint(row.from)?,
+                endpoint(row.to)?,
+                row.site.site.file(),
+                row.site.target.map(|target| target.file),
+                row.roles,
+                row.provenance,
+                row.site.test,
+                positions.then(|| {
+                    (
+                        row.site.site.range(),
+                        row.site.target.map(|target| target.range),
+                    )
+                }),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    rows.sort_unstable();
+    Some(rows)
 }
 
 type ReferenceFacts<'a> = (
@@ -478,7 +599,7 @@ fn compare_presence(previous: bool, current: bool, different: bool) -> MapChange
 mod tests {
     use super::*;
     use crate::structure::{DefinitionLocation, ReferenceSite};
-    use gosanja_schema::position::{Range, Site};
+    use gosanja_schema::position::Site;
 
     #[test]
     fn moving_reference_ranges_does_not_change_a_direction() {
@@ -520,7 +641,10 @@ mod tests {
                 projection(current),
                 [true; 2],
                 0,
-                true,
+                &DirectionBasis {
+                    issues: &[],
+                    scoped: None,
+                },
                 &mut FilterTally::default(),
             )
             .0[0]

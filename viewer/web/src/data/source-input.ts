@@ -51,6 +51,7 @@ export async function openBundle(
     const marker = bundle.member("bundle.json");
     if (!marker) throw unreadable(file.name, "Missing bundle descriptor");
     await marker.read();
+    await bundle.member("structure.json")?.read();
     return bundle;
   } catch (error) {
     bundle.close();

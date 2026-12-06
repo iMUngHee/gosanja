@@ -13,9 +13,9 @@ use crate::write::SnapshotFiles;
 use gosanja_schema::{
     diff::{
         self, CandidateRow, Change, Counts, EntityRow, Excluded, ExternalRow, Manifest,
-        RelationRow, Side,
+        RelationRow, Side, coverage::ScopedSide, observations::scoped_facts,
     },
-    snapshot::{LayerState, Scope, Tool},
+    snapshot::{COMPOSITE_SCHEMA_VERSION, LayerState, Scope, Tool},
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -73,6 +73,10 @@ fn single_scope(snapshot: &ReadSnapshot) -> Result<&Scope, CompareError> {
 
 fn side(snapshot: &ReadSnapshot) -> Result<(Side, &Scope), CompareError> {
     let scope = single_scope(snapshot)?;
+    Ok((describe_side(snapshot, Some(scope)), scope))
+}
+
+fn describe_side(snapshot: &ReadSnapshot, legacy: Option<&Scope>) -> Side {
     let manifest = snapshot
         .manifest
         .as_ref()
@@ -88,18 +92,16 @@ fn side(snapshot: &ReadSnapshot) -> Result<(Side, &Scope), CompareError> {
             )
             .or_default() += 1;
     }
-    Ok((
-        Side {
-            schema: manifest.schema.clone(),
-            project: manifest.project.clone(),
-            adapter: scope.adapter.clone(),
-            layers: scope.layers,
-            builds: scope.builds.clone(),
-            counts: manifest.counts,
-            gaps,
-        },
-        scope,
-    ))
+    Side {
+        schema: manifest.schema.clone(),
+        project: manifest.project.clone(),
+        adapter: legacy.and_then(|scope| scope.adapter.clone()),
+        layers: legacy.map(|scope| scope.layers),
+        builds: legacy.map(|scope| scope.builds.clone()),
+        counts: manifest.counts,
+        gaps,
+        scopes: legacy.is_none().then(|| manifest.scopes.clone()),
+    }
 }
 
 /// Validate and compare two snapshots without reading source files.
@@ -131,14 +133,11 @@ fn compare_inputs(
             })
         })?;
         let files = input.read_manifest();
-        let (rows, acceptance) = validate::read_manifest(
-            &files,
-            gosanja_schema::snapshot::SCHEMA_VERSION,
-        )
-        .map_err(|err| {
-            let (Refusal::Major { writer, .. } | Refusal::UnstableMinor { writer, .. }) = err;
-            CompareError::SchemaVersion(writer.to_string())
-        })?;
+        let (rows, acceptance) = validate::read_manifest(&files, COMPOSITE_SCHEMA_VERSION)
+            .map_err(|err| {
+                let (Refusal::Major { writer, .. } | Refusal::UnstableMinor { writer, .. }) = err;
+                CompareError::SchemaVersion(writer.to_string())
+            })?;
         Ok((input, files, rows, acceptance))
     };
     let (old_input, old_files, old_rows, old_mode) = prepare(old)?;
@@ -147,7 +146,9 @@ fn compare_inputs(
         if let Some(diagnostic) = rows.diagnostics.first() {
             return Err(CompareError::Invalid(diagnostic.clone()));
         }
-        single_scope(rows)?;
+        if !rows.is_composite() {
+            single_scope(rows)?;
+        }
     }
     let load = |mut input, mut files: SnapshotFiles, rows, acceptance| {
         load_tables(&mut files, &mut input);
@@ -215,10 +216,13 @@ pub(crate) fn compare_rows(
     old_symbols: &crate::validate::SymbolIndex,
     new_symbols: &crate::validate::SymbolIndex,
 ) -> Result<Comparison, CompareError> {
+    if old_snapshot.is_composite() || new_snapshot.is_composite() {
+        return Ok(compare_scoped(old_snapshot, new_snapshot));
+    }
     let (old, old_scope) = side(old_snapshot)?;
     let (new, new_scope) = side(new_snapshot)?;
     let excluded = not_compared(old_snapshot, old_scope, new_snapshot, new_scope);
-    let pairs = pair::pairs(old_snapshot, new_snapshot, old_symbols, new_symbols);
+    let pairs = pair::pairs(old_snapshot, new_snapshot);
     let reverse = pairs.iter().map(|(&old, &new)| (new, old)).collect();
     let entities = entities::changes(
         old_snapshot,
@@ -276,6 +280,7 @@ pub(crate) fn compare_rows(
             .cloned()
             .collect(),
         not_compared: excluded,
+        coverage: None,
     };
     Ok(Comparison {
         manifest,
@@ -288,4 +293,61 @@ pub(crate) fn compare_rows(
             .map(|(old_key, new_key)| (old_key.into(), new_key.into()))
             .collect(),
     })
+}
+
+fn compare_scoped(old: &ReadSnapshot, new: &ReadSnapshot) -> Comparison {
+    let old_rows = old.rows().expect("validated old snapshot");
+    let new_rows = new.rows().expect("validated new snapshot");
+    let mut result = scoped_facts(&old_rows, &new_rows);
+    let reverse = result.pairs.iter().map(|(&a, &b)| (b, a)).collect();
+    let weights = diff::WEIGHTS;
+    let candidates = candidates::rank_in_scopes(
+        old,
+        new,
+        &result.pairs,
+        &reverse,
+        (&result.effective[0], &result.effective[1]),
+        weights,
+        Some(&candidates::CandidateScope {
+            sides: [
+                ScopedSide::new(old_rows.manifest),
+                ScopedSide::new(new_rows.manifest),
+            ],
+            eligible: &result.eligible,
+        }),
+    );
+    relations::order(&mut result.relations);
+    let manifest = Manifest {
+        format: diff::FORMAT.to_owned(),
+        schema: diff::SCOPED_DIFF_VERSION.to_string(),
+        tool: Tool {
+            name: "gosanja".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        },
+        weights,
+        old: describe_side(old, None),
+        new: describe_side(new, None),
+        counts: Counts {
+            entities: entities::counts(&result.entities),
+            externals: externals::counts(&result.externals),
+            relations: relations::counts(&result.relations),
+            candidates: candidates.len(),
+        },
+        packages_added: result.packages_added,
+        packages_removed: result.packages_removed,
+        not_compared: result.not_compared,
+        coverage: Some(result.coverage),
+    };
+    Comparison {
+        manifest,
+        entities: result.entities,
+        externals: result.externals,
+        relations: result.relations,
+        candidates,
+        pairs: result
+            .pairs
+            .into_iter()
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect(),
+    }
 }

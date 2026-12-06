@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Layers};
 
@@ -20,6 +20,15 @@ pub struct LayerEvidence<'a> {
     pub scope: &'a str,
     pub layer: Layer,
     pub state: LayerState,
+}
+
+/// A declared producer that supplied no base rows for its scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnavailableScope<'a> {
+    pub scope: &'a str,
+    pub path: &'a str,
+    pub adapter: &'a str,
+    pub reason: &'a str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +66,41 @@ pub(crate) struct CoverageSlice<'a> {
 }
 
 impl SnapshotModel {
+    /// The explicit unavailable scopes, in manifest order.
+    #[must_use]
+    pub fn unavailable_scopes(&self) -> Vec<UnavailableScope<'_>> {
+        if !self.manifest.is_composite() {
+            return Vec::new();
+        }
+        let reasons: BTreeMap<_, _> = self
+            .tables
+            .gaps
+            .iter()
+            .filter(|gap| gap.gap == GapKind::ScopeUnavailable)
+            .filter_map(|gap| Some((gap.scope.as_deref()?, gap.code.as_deref()?)))
+            .collect();
+        self.manifest
+            .scopes
+            .iter()
+            .filter_map(|scope| {
+                let id = scope.id.as_deref()?;
+                Some(UnavailableScope {
+                    scope: id,
+                    path: &scope.path,
+                    adapter: scope.requested_adapter.as_deref()?,
+                    reason: reasons.get(id).copied()?,
+                })
+            })
+            .collect()
+    }
+
+    /// The producer recorded for a file in the composite profile.
+    #[must_use]
+    pub fn file_adapter(&self, path: &str) -> Option<&str> {
+        self.manifest.is_composite().then_some(())?;
+        let scope = self.scope_index(self.file_row(path)?.scope.as_deref()?)?;
+        self.manifest.scopes[scope].requested_adapter.as_deref()
+    }
     pub(crate) fn all_scopes(&self) -> BTreeSet<usize> {
         (0..self.manifest.scopes.len()).collect()
     }
@@ -76,7 +120,7 @@ impl SnapshotModel {
             }
             let scope = &self.manifest.scopes[index];
             evidence.extend(layers.iter().map(|&layer| LayerEvidence {
-                scope: &scope.path,
+                scope: scope.identity(),
                 layer,
                 state: layer_state(scope.layers, layer),
             }));
@@ -84,7 +128,7 @@ impl SnapshotModel {
                 let state = layer_state(scope.layers, layer);
                 if state != LayerState::Present {
                     issues.push(CoverageIssue::TestEvidenceUnavailable {
-                        scope: &scope.path,
+                        scope: scope.identity(),
                         layer,
                         state,
                     });
@@ -113,7 +157,7 @@ impl SnapshotModel {
                     for scope in gap_scopes.intersection(scopes) {
                         issues.push(CoverageIssue::Gap {
                             row: gap,
-                            scope: Some(&self.manifest.scopes[*scope].path),
+                            scope: Some(self.manifest.scopes[*scope].identity()),
                         });
                     }
                 }

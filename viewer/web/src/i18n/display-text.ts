@@ -335,6 +335,14 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
     "A module specifier could not be resolved",
     "모듈 지정자가 가리키는 대상을 찾지 못함",
   ],
+  "scope-unavailable": [
+    "The adapter did not index this scope",
+    "어댑터가 이 범위를 색인하지 못함",
+  ],
+  "ambiguous-scope-reference": [
+    "More than one recorded definition matches this reference",
+    "이 참조와 일치하는 정의가 여러 개 기록됨",
+  ],
   unrecognised: [
     "This viewer does not recognize the recorded gap kind",
     "이 뷰어에서 인식할 수 없는 근거 공백 종류",

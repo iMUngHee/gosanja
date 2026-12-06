@@ -238,11 +238,30 @@ impl DiffModel {
         let coverage = [TestView::Include, TestView::HideTests].map(|test_view| {
             let side = |i: usize| {
                 let recorded = [&manifest.old, &manifest.new][i];
+                let layers = recorded.layers.unwrap_or_else(|| {
+                    let scopes = &snapshots[i].manifest.scopes;
+                    let common = |state: fn(Layers) -> LayerState| {
+                        let Some(first) = scopes.first().map(|scope| state(scope.layers)) else {
+                            return LayerState::Unknown;
+                        };
+                        if scopes.iter().all(|scope| state(scope.layers) == first) {
+                            first
+                        } else {
+                            LayerState::Unknown
+                        }
+                    };
+                    Layers {
+                        base: common(|layers| layers.base),
+                        syntax: common(|layers| layers.syntax),
+                        calls: common(|layers| layers.calls),
+                        build: common(|layers| layers.build),
+                    }
+                });
                 SideCoverage {
-                    layers: recorded.layers,
+                    layers,
                     gaps: recorded.gaps.clone(),
                     selected_gap_rows: sides[i].gap_count(test_view),
-                    missing_test_build_evidence: recorded.layers.build != LayerState::Present,
+                    missing_test_build_evidence: layers.build != LayerState::Present,
                 }
             };
             DiffCoverage {

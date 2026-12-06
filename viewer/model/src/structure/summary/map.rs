@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gosanja_schema::snapshot::RefRole;
 
 use crate::coverage::relative_to;
-use crate::{PageRequest, SnapshotModel};
+use crate::{PageRequest, SnapshotModel, UnavailableScope};
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId};
@@ -53,6 +53,7 @@ pub struct MapItem<'a> {
     pub parent: Option<MapItemId<'a>>,
     pub expanded: bool,
     pub counts: ItemCounts,
+    pub scope_gap: Option<UnavailableScope<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -135,6 +136,19 @@ pub(super) struct MapProjection<'a> {
 }
 
 impl SummaryView<'_, '_> {
+    /// The unavailable scope named by a directory selection, if recorded.
+    #[must_use]
+    pub fn selected_scope_gap(&self) -> Option<UnavailableScope<'_>> {
+        let Selection::Directory(path) = &self.selection else {
+            return None;
+        };
+        self.summary
+            .graph
+            .snapshot
+            .unavailable_scopes()
+            .into_iter()
+            .find(|scope| scope.path == path)
+    }
     /// Projects visible items and their internal dependencies using one ordered filter sequence.
     ///
     /// Test-file exclusion precedes any selected role and minimum direction size. The threshold
@@ -247,10 +261,47 @@ impl SummaryView<'_, '_> {
                     parent,
                     expanded: index + 1 < path.len(),
                     counts: ItemCounts::default(),
+                    scope_gap: None,
                 });
                 entry.counts.files += 1;
                 entry.counts.definitions += definitions;
                 parent = Some(id);
+            }
+        }
+        let base = match &self.selection {
+            Selection::Snapshot => Some("."),
+            Selection::Directory(path) => Some(path.as_str()),
+            Selection::PolicyModule(_) | Selection::Cycle => None,
+        };
+        if let Some(base) = base.filter(|_| self.capture_filter.is_none()) {
+            for scope in snapshot.unavailable_scopes() {
+                if scope.path == "."
+                    || scope.path == base
+                    || relative_to(scope.path, base).is_none()
+                {
+                    continue;
+                }
+                let mut directory = base;
+                let mut parent = None;
+                while let MapItemId::File(path) | MapItemId::Directory(path) =
+                    child(scope.path, directory, None)
+                {
+                    let id = MapItemId::Directory(path);
+                    let expanded = path != scope.path && query.expanded.contains(&id);
+                    let card = items.entry(id).or_insert(MapItem {
+                        id,
+                        parent,
+                        expanded,
+                        counts: ItemCounts::default(),
+                        scope_gap: None,
+                    });
+                    card.scope_gap.get_or_insert(scope);
+                    if !expanded {
+                        break;
+                    }
+                    directory = path;
+                    parent = Some(id);
+                }
             }
         }
 
@@ -320,6 +371,17 @@ impl SummaryView<'_, '_> {
                 }
             }
         }
+        let policy_frames: BTreeSet<_> = if self.selection == Selection::Snapshot
+            && self.summary.graph.snapshot.manifest().is_composite()
+        {
+            module_dirs
+                .values()
+                .filter(|&&path| path != ".")
+                .map(|path| MapItemId::Directory(path.split('/').next().unwrap_or(path)))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         self.members
             .iter()
             .map(|&node| {
@@ -333,7 +395,7 @@ impl SummaryView<'_, '_> {
                     child(path, base, None)
                 };
                 let mut cards = vec![id];
-                while expanded.contains(&id) {
+                while expanded.contains(&id) || cards.len() == 1 && policy_frames.contains(&id) {
                     id = match id {
                         MapItemId::File(_) => break,
                         MapItemId::Directory(directory) => child(path, directory, None),

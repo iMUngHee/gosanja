@@ -3,7 +3,7 @@
   "$id": "external.schema.json",
   "type": "object",
   "properties": {
-    "key": {"$ref": "entity.schema.json#/$defs/key"},
+    "key": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "symbol": {"type": "string"},
     "package": {
       "type": "object",

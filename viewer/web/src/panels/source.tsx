@@ -1,6 +1,7 @@
 import type { Problem } from "../data/input.js";
 import { useDisplay } from "../i18n/display-text.js";
 import { useMapCopy } from "../i18n/map-copy.ts";
+import { useScopeCopy } from "../i18n/scope-copy.ts";
 import type { RefObject } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -68,6 +69,7 @@ export function SourcePane({
 }: Props) {
   const { messages, text: display } = useDisplay();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
   const [observation, setObservation] = useState<{
     focus?: Location;
     evidence: SourceEvidence;
@@ -288,7 +290,7 @@ export function SourcePane({
           </h2>
         )}
         <p className="muted">
-          <FileIcon path={path} />{" "}
+          <FileIcon path={path} language={evidence?.recorded_language} />{" "}
           {focus?.kind && <AtlasIcon name={focus.kind} />}{" "}
           <code
             title={
@@ -317,6 +319,11 @@ export function SourcePane({
             )}
           </code>
         </p>
+        {evidence?.indexed_by && (
+          <span className="muted">
+            {scopeCopy.indexedBy(evidence.indexed_by)}
+          </span>
+        )}
         {attachment && (
           <span
             className={mapReader ? "shell-visually-hidden" : "verified"}

@@ -92,8 +92,8 @@
     "end": {
       "type": "object",
       "properties": {
-        "old": {"$ref": "entity.schema.json#/$defs/key"},
-        "new": {"$ref": "entity.schema.json#/$defs/key"}
+        "old": {"$ref": "entity.schema.json#/$defs/graph-key"},
+        "new": {"$ref": "entity.schema.json#/$defs/graph-key"}
       },
       "minProperties": 1
     }

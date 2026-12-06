@@ -64,6 +64,8 @@ pub(super) struct Inputs<'a> {
 #[serde(rename_all = "kebab-case")]
 pub(super) struct Report<'a> {
     pub format_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
     pub status: Status,
     pub inputs: Inputs<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]

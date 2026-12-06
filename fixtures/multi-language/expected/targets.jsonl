@@ -1,0 +1,3 @@
+{"scope":"go@nested","key":"scope:9:go@nested:gomod:example.com/go-basic:example.com/go-basic:command","kind":"command","name":"example.com/go-basic","root":{"symbol":"scip-go gomod example.com/go-basic v0.0.0 `example.com/go-basic`/"},"entity":"scope:9:go@nested:gomod:example.com/go-basic:`example.com/go-basic`/","src":"adapter:go/build"}
+{"scope":"rust@.","key":"scope:6:rust@.:cargo:demo:lib:demo","kind":"lib","name":"demo","root":{"symbol":"rust-analyzer cargo demo 0.1.0 crate/","anchor":{"file":"src/lib.rs","line":0,"col":0}},"entity":"scope:6:rust@.:cargo:demo:crate/","src":"adapter:rust/build"}
+{"scope":"typescript@nested","key":"scope:17:typescript@nested:tsconfig:tsconfig.json","kind":"project","name":"tsconfig.json","src":"adapter:typescript/build"}

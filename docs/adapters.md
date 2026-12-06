@@ -66,6 +66,32 @@ parse it; `gosanja adapter describe <name>` prints an adapter's manifest as JSON
 
 ## Indexing a project
 
+### Several adapter scopes
+
+Declare the producer and project-relative directory for each run. Use `.`
+for the project root. For this repository, the four runs are:
+
+```sh
+gosanja index --root . --out /tmp/gosanja-project.gj --bundle \
+  --scope rust=. --scope go=adapters/go \
+  --scope typescript=adapters/typescript --scope typescript=viewer/web
+```
+
+Give at least two `--scope` options. Each names an installed adapter by the
+same name shown by `gosanja adapter list`. The engine does not discover
+additional directories under a scope. The named adapter chooses its own
+documents inside its root. Several producers can use the same directory,
+but the command refuses the whole result if two of them index the same file.
+`--scope` cannot be combined with `--adapter` or `--scip`.
+
+The layer request applies to every run. A named cache stores each run under a
+separate adapter and scope path. Missing or failed runs remain in the
+manifest and gaps, with their reason. If all base runs are unavailable, or
+the final snapshot fails validation, the command leaves the destination intact.
+Report and source options apply to the result as a whole.
+
+### One adapter
+
 ```sh
 gosanja index --root <project> --out <dir>
 ```

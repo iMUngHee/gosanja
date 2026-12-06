@@ -33,10 +33,18 @@ const extensions: Readonly<Record<string, string>> = {
   yml: yaml,
 };
 
+const languages = new Map([
+  ["rust", rust],
+  ["typescript", typescript],
+  ["javascript", javascript],
+  ["go", go],
+]);
+
 export function fileIconSource(
   path: string,
   directory?: boolean,
   expanded?: boolean,
+  language?: string,
 ) {
   const extension = path
     .split("/")
@@ -47,18 +55,22 @@ export function fileIconSource(
     ? expanded
       ? openFolder
       : folder
-    : (extension && extensions[extension]) || file;
+    : (language && languages.get(language)) ||
+        (extension && extensions[extension]) ||
+        file;
 }
 
 export function FileIcon({
   path,
   directory,
   expanded,
+  language,
 }: {
   path: string;
   directory?: boolean;
   expanded?: boolean;
+  language?: string;
 }) {
-  const source = fileIconSource(path, directory, expanded);
+  const source = fileIconSource(path, directory, expanded, language);
   return <img className="shell-file-icon" alt="" src={source} />;
 }

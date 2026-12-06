@@ -31,6 +31,10 @@ pub struct SourceEvidence {
     pub recorded_lines: u64,
     pub matches: Vec<Row>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexed_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<VisualAnchor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_error: Option<crate::dto::DisplayMessage>,
@@ -196,10 +200,16 @@ impl Attachment {
                 })
                 .map_err(Problem::from)
         })?;
+        let indexed_by = model.file_adapter(source.path()).map(str::to_owned);
+        let recorded_language = indexed_by
+            .as_ref()
+            .and_then(|_| model.file_row(source.path())?.language.clone());
         Ok(SourceEvidence {
             coverage: source.coverage().into(),
             recorded_lines: model.file_row(source.path()).map_or(0, |row| row.lines),
             matches,
+            indexed_by,
+            recorded_language,
             anchor,
             anchor_error,
         })

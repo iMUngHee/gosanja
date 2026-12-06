@@ -54,6 +54,29 @@ pub struct Snapshot {
     pub dropped_local_references: u64,
 }
 
+/// The combined facts and coverage for one project.
+#[derive(Debug)]
+pub struct CompositeSnapshot {
+    pub(crate) project: Project,
+    pub(crate) scopes: Vec<Scope>,
+    pub(crate) files: Vec<FileRow>,
+    pub(crate) entities: Vec<EntityRow>,
+    pub(crate) externals: Vec<ExternalRow>,
+    pub(crate) relations: Vec<RelationRow>,
+    pub(crate) syntax: Vec<SyntaxRow>,
+    pub(crate) targets: Vec<TargetRow>,
+    pub(crate) gaps: Vec<GapRow>,
+    pub(crate) dropped_local_references: u64,
+}
+
+impl CompositeSnapshot {
+    /// Files admitted to the project, used when capturing their verified originals.
+    #[must_use]
+    pub fn files(&self) -> &[FileRow] {
+        &self.files
+    }
+}
+
 /// Why no snapshot could be built from an index.
 #[derive(Debug)]
 pub enum BuildError {
@@ -341,6 +364,8 @@ impl Input {
                 name: project_name.to_owned(),
             },
             scope: Scope {
+                id: None,
+                requested_adapter: None,
                 path: SCOPE.to_owned(),
                 adapter: None,
                 indexers: self.tools.iter().cloned().collect(),
@@ -405,6 +430,7 @@ impl Input {
 #[must_use]
 pub fn file_row(path: &str, language: Option<String>, text: &[u8]) -> FileRow {
     FileRow {
+        scope: None,
         path: path.to_owned(),
         language,
         bytes: text.len() as u64,
@@ -829,6 +855,7 @@ impl<'a> Graph<'a> {
         }
         for ((from, to, src), sites) in rows {
             out.relations.push(RelationRow {
+                observed_symbol: None,
                 from,
                 to,
                 rel: Rel::Implements,
@@ -886,7 +913,7 @@ impl<'a> Graph<'a> {
         token_refs: &TokenReferences<'_>,
         out: &mut Snapshot,
     ) {
-        let mut bodies: BTreeMap<String, Vec<(Range, String)>> = BTreeMap::new();
+        let mut bodies: BTreeMap<&str, Vec<(Range, &str)>> = BTreeMap::new();
         for entity in &out.entities {
             if let Some(Def {
                 file,
@@ -894,18 +921,12 @@ impl<'a> Graph<'a> {
                 ..
             }) = &entity.def
             {
-                bodies
-                    .entry(file.clone())
-                    .or_default()
-                    .push((*body, entity.key.clone()));
+                bodies.entry(file).or_default().push((*body, &entity.key));
             }
         }
-        let owners: BTreeMap<String, Vec<(Range, String)>> = bodies
+        let owners: BTreeMap<_, _> = bodies
             .into_iter()
-            .map(|(file, list)| {
-                let remaining = remaining_bodies(&file, &list, &mut out.gaps);
-                (file, remaining)
-            })
+            .map(|(file, list)| (file, remaining_bodies(file, &list, &mut out.gaps)))
             .collect();
         let mut refs: BTreeMap<(String, String, Vec<RefRole>), RefSites> = BTreeMap::new();
         let mut unattributed: BTreeMap<&str, u64> = BTreeMap::new();
@@ -916,14 +937,10 @@ impl<'a> Graph<'a> {
                 }
                 continue;
             };
-            // The remaining containing bodies nest strictly, so the innermost starts last
-            // and, among equal starts, ends first.
-            let owner = owners.get(&occ.file).and_then(|list| {
-                list.iter()
-                    .filter(|(body, _)| body.contains(occ.range))
-                    .max_by_key(|(body, _)| (body.start(), std::cmp::Reverse(body.end())))
-            });
-            let Some((_, from)) = owner else {
+            let owner = owners
+                .get(occ.file.as_str())
+                .and_then(|list| gosanja_schema::snapshot::innermost_body(list, occ.range));
+            let Some(from) = owner else {
                 *unattributed.entry(occ.file.as_str()).or_default() += 1;
                 continue;
             };
@@ -950,7 +967,7 @@ impl<'a> Graph<'a> {
                 roles.sort_by_cached_key(crate::write::enum_name);
             }
             let bucket = refs
-                .entry((from.clone(), target.clone(), roles))
+                .entry((from.to_owned(), target.clone(), roles))
                 .or_default();
             if mark {
                 bucket.syntax_imports.insert(site.clone());
@@ -959,6 +976,7 @@ impl<'a> Graph<'a> {
         }
         for ((from, to, roles), sites) in refs {
             out.relations.push(RelationRow {
+                observed_symbol: None,
                 from,
                 to,
                 rel: Rel::Ref,
@@ -1007,32 +1025,14 @@ impl<'a> Graph<'a> {
 /// overlap without one strictly containing the other, identical extents included, are left
 /// out. They are reported as `overlapping-bodies`, one row for each distinct set of keys:
 /// the keys that share an extent, and the two keys of a pair whose extents differ.
-fn remaining_bodies(
+fn remaining_bodies<'a>(
     file: &str,
-    bodies: &[(Range, String)],
+    bodies: &[(Range, &'a str)],
     gaps: &mut Vec<GapRow>,
-) -> Vec<(Range, String)> {
-    let mut excluded = BTreeSet::new();
-    let mut sharing: BTreeMap<Range, BTreeSet<&str>> = BTreeMap::new();
-    let mut sets: BTreeSet<BTreeSet<&str>> = BTreeSet::new();
-    for (i, (a, ka)) in bodies.iter().enumerate() {
-        for (b, kb) in &bodies[i + 1..] {
-            if ka == kb {
-                continue;
-            }
-            let pair = [ka.as_str(), kb.as_str()];
-            if a == b {
-                sharing.entry(*a).or_default().extend(pair);
-            } else if a.overlaps_without_nesting(*b) {
-                sets.insert(BTreeSet::from(pair));
-            } else {
-                continue;
-            }
-            excluded.extend(pair);
-        }
-    }
-    sets.extend(sharing.into_values());
-    gaps.extend(sets.into_iter().map(|keys| {
+) -> Vec<(Range, &'a str)> {
+    let groups = gosanja_schema::snapshot::overlapping_bodies(bodies);
+    let excluded: BTreeSet<_> = groups.iter().flatten().copied().collect();
+    gaps.extend(groups.into_iter().map(|keys| {
         let mut gap = GapRow::new(GapKind::OverlappingBodies, REFERENCE_IN_BODY);
         gap.file = Some(file.to_owned());
         gap.keys = Some(keys.into_iter().map(str::to_owned).collect());
@@ -1040,8 +1040,8 @@ fn remaining_bodies(
     }));
     bodies
         .iter()
-        .filter(|(_, key)| !excluded.contains(key.as_str()))
-        .cloned()
+        .filter(|(_, key)| !excluded.contains(key))
+        .copied()
         .collect()
 }
 
@@ -1052,7 +1052,7 @@ mod tests {
     #[test]
     fn a_key_set_is_reported_once_and_every_body_of_a_left_out_key_is_filtered() {
         let (first, second) = (Range::new(2, 0, 4, 0), Range::new(3, 0, 6, 0));
-        let entry = |range, key: &str| (range, key.to_owned());
+        let entry = |range, key: &'static str| (range, key);
         let bodies = [
             entry(first, "a"),
             entry(first, "b"),

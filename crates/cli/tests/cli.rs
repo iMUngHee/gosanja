@@ -327,7 +327,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_eq!(code(&output), 2, "{}", stderr(&output));
         let message = stderr(&output);
         assert!(
-            message.contains("0.2") && message.contains("0.9"),
+            message.contains("0.2") && message.contains("0.10"),
             "{message}"
         );
     }

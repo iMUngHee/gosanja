@@ -5,9 +5,13 @@ use crate::load::{Rows, check_version, decode_object};
 use crate::{Limits, LoadError, LoadErrorKind, SnapshotModel};
 use gosanja_schema::diff::{
     CandidateRow, Change, Counts, Endpoint, EntityCounts, EntityRow, ExternalCounts, ExternalRow,
-    Manifest, RelationCounts, RelationKind, RelationRow, Side,
+    Manifest, RelationCounts, RelationKind, RelationRow, Side, coverage::ScopedSide,
+    observations::scoped_facts,
 };
-use gosanja_schema::snapshot::{EntityRow as SnapshotEntity, Mechanism, RefRole, Resolution};
+use gosanja_schema::snapshot::{
+    CompositeRows, EntityRow as SnapshotEntity, Mechanism, RefRole, RelationRow as GraphRelation,
+    Resolution, SnapshotTable,
+};
 
 const MANIFEST: &str = "manifest.json";
 
@@ -89,23 +93,42 @@ fn row_error(table: DiffTable, i: usize, kind: LoadErrorKind, detail: &str) -> L
     LoadError::new(kind, table.file_name(), Some(i + 1), detail)
 }
 
+fn same_relations(actual: &[RelationRow], expected: &[RelationRow]) -> bool {
+    let sorted = |rows: &[RelationRow]| {
+        let mut keys: Vec<_> = rows
+            .iter()
+            .map(|row| serde_json::to_vec(row).unwrap_or_default())
+            .collect();
+        keys.sort_unstable();
+        keys
+    };
+    actual.len() == expected.len() && sorted(actual) == sorted(expected)
+}
+
 impl DiffBuilder {
+    /// Schema selected at manifest admission.
+    #[must_use]
+    pub fn schema(&self) -> &str {
+        &self.manifest.schema
+    }
     /// Reads the diff manifest before accepting tables.
     ///
     /// # Errors
     ///
     /// Returns an error for an unsupported, malformed or oversized manifest.
     pub fn begin(bytes: &[u8], limits: Limits) -> Result<Self, LoadError> {
-        use gosanja_schema::diff::{FORMAT, SCHEMA_VERSION};
+        use gosanja_schema::diff::{FORMAT, SCHEMA_VERSION, SCOPED_DIFF_VERSION};
         if bytes.len() > limits.snapshot_bytes || bytes.len() > limits.table_bytes {
             return Err(manifest_error(
                 LoadErrorKind::Limit,
                 "manifest exceeds byte limit",
             ));
         }
-        check_version(bytes, SCHEMA_VERSION)?;
         let manifest: Manifest = decode_object(bytes)
             .map_err(|detail| manifest_error(LoadErrorKind::Malformed, &detail))?;
+        if manifest.schema.parse() != Ok(SCOPED_DIFF_VERSION) {
+            check_version(bytes, SCHEMA_VERSION)?;
+        }
         if manifest.format != FORMAT {
             return Err(manifest_error(
                 LoadErrorKind::Malformed,
@@ -209,20 +232,48 @@ impl DiffBuilder {
                 "missing table",
             ));
         }
-        check_side(&self.manifest.old, old, "old")?;
-        check_side(&self.manifest.new, new, "new")?;
-        let pairs = self.tables.validate(&self.manifest.counts, [old, new])?;
+        let scoped = self.manifest.schema.parse() == Ok(gosanja_schema::diff::SCOPED_DIFF_VERSION);
+        if scoped != (old.manifest.is_composite() || new.manifest.is_composite()) {
+            return Err(manifest_error(
+                LoadErrorKind::Version,
+                "diff schema does not match its snapshot profiles",
+            ));
+        }
+        check_side(&self.manifest.old, old, "old", scoped)?;
+        check_side(&self.manifest.new, new, "new", scoped)?;
+        let pairs = if scoped {
+            self.tables.validate_scoped(&self.manifest, [old, new])?
+        } else {
+            self.tables.validate(&self.manifest.counts, [old, new])?
+        };
         DiffModel::build(self.manifest, self.tables, &pairs, [old, new], options)
     }
 }
 
-fn check_side(side: &Side, snapshot: &SnapshotModel, name: &str) -> Result<(), LoadError> {
+fn check_side(
+    side: &Side,
+    snapshot: &SnapshotModel,
+    name: &str,
+    scoped: bool,
+) -> Result<(), LoadError> {
     let manifest = &snapshot.manifest;
-    let [scope] = manifest.scopes.as_slice() else {
-        return Err(manifest_error(
-            LoadErrorKind::Malformed,
-            "diff sides require one snapshot scope",
-        ));
+    let matching = if scoped {
+        (manifest.is_composite() || manifest.scopes.len() == 1)
+            && side.scopes.as_ref() == Some(&manifest.scopes)
+            && side.adapter.is_none()
+            && side.layers.is_none()
+            && side.builds.is_none()
+    } else {
+        let [scope] = manifest.scopes.as_slice() else {
+            return Err(manifest_error(
+                LoadErrorKind::Malformed,
+                "diff sides require one snapshot scope",
+            ));
+        };
+        side.scopes.is_none()
+            && side.adapter == scope.adapter
+            && side.layers == Some(scope.layers)
+            && side.builds.as_ref() == Some(&scope.builds)
     };
     let mut gaps = BTreeMap::new();
     for gap in &snapshot.tables.gaps {
@@ -234,9 +285,7 @@ fn check_side(side: &Side, snapshot: &SnapshotModel, name: &str) -> Result<(), L
     }
     if side.schema == manifest.schema
         && side.project == manifest.project
-        && side.adapter == scope.adapter
-        && side.layers == scope.layers
-        && side.builds == scope.builds
+        && matching
         && side.counts == manifest.counts
         && side.gaps == gaps
     {
@@ -256,6 +305,140 @@ pub(super) struct Pair {
 }
 
 impl Tables {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass validates scoped rows and builds the admitted index"
+    )]
+    fn validate_scoped(
+        &self,
+        manifest: &Manifest,
+        snapshots: [&SnapshotModel; 2],
+    ) -> Result<Vec<Pair>, LoadError> {
+        let relations = snapshots.map(|snapshot| {
+            snapshot
+                .relations
+                .iter()
+                .map(|relation| GraphRelation {
+                    from: snapshot.node_key(relation.from).to_owned(),
+                    to: snapshot.node_key(relation.to).to_owned(),
+                    rel: relation.rel,
+                    roles: relation.roles.clone(),
+                    mechanism: relation.mechanism,
+                    resolution: relation.resolution,
+                    sites: relation.sites.clone(),
+                    syntax_import_sites: relation.syntax_import_sites.clone(),
+                    evidence: relation.evidence.clone(),
+                    observed_symbol: relation.observed_symbol.clone(),
+                    src: relation.src.clone(),
+                })
+                .collect::<Vec<_>>()
+        });
+        let rows = [0, 1].map(|i| {
+            let snapshot = snapshots[i];
+            CompositeRows {
+                manifest: snapshot.manifest(),
+                files: SnapshotTable::Sequential(&snapshot.tables.files),
+                entities: SnapshotTable::Sequential(&snapshot.tables.entities),
+                externals: SnapshotTable::Sequential(&snapshot.tables.externals),
+                relations: SnapshotTable::Sequential(&relations[i]),
+                syntax: SnapshotTable::Sequential(&snapshot.tables.syntax),
+                targets: SnapshotTable::Sequential(&snapshot.tables.targets),
+                gaps: SnapshotTable::Sequential(&snapshot.tables.gaps),
+            }
+        });
+        let expected = scoped_facts(&rows[0], &rows[1]);
+        if manifest.coverage.as_ref() != Some(&expected.coverage)
+            || manifest.not_compared != expected.not_compared
+            || manifest.packages_added != expected.packages_added
+            || manifest.packages_removed != expected.packages_removed
+            || self.entities != expected.entities
+            || self.externals != expected.externals
+            || !same_relations(&self.relations, &expected.relations)
+        {
+            return Err(manifest_error(
+                LoadErrorKind::Malformed,
+                "scoped diff does not match its recorded snapshots",
+            ));
+        }
+        let mut counts = Counts::default();
+        let mut unpaired = [BTreeSet::new(), BTreeSet::new()];
+        let mut seen = BTreeSet::new();
+        let mut pairs = Vec::new();
+        for (i, row) in self.entities.iter().enumerate() {
+            let (old, new) = match row {
+                EntityRow::Added { new, .. } => {
+                    counts.entities.added += 1;
+                    unpaired[1].insert(new.as_str());
+                    (None, Some(new.as_str()))
+                }
+                EntityRow::Removed { old, .. } => {
+                    counts.entities.removed += 1;
+                    unpaired[0].insert(old.as_str());
+                    (Some(old.as_str()), None)
+                }
+                EntityRow::Changed { old, new, .. } => {
+                    counts.entities.changed += 1;
+                    (Some(old.as_str()), Some(new.as_str()))
+                }
+                EntityRow::Rekeyed { old, new } => {
+                    counts.entities.rekeyed += 1;
+                    (Some(old.as_str()), Some(new.as_str()))
+                }
+            };
+            seen.extend(old);
+            pairs.push(Pair {
+                indexes: [
+                    old.and_then(|key| snapshots[0].entity_index(key)),
+                    new.and_then(|key| snapshots[1].entity_index(key)),
+                ],
+                change: Some(i),
+            });
+        }
+        for (old, new) in expected.pairs {
+            if !seen.contains(old)
+                && let Some(old) = snapshots[0].entity_index(old)
+            {
+                pairs.push(Pair {
+                    indexes: [Some(old), snapshots[1].entity_index(new)],
+                    change: None,
+                });
+            }
+        }
+        for row in &self.externals {
+            match row {
+                ExternalRow::Added { .. } => counts.externals.added += 1,
+                ExternalRow::Removed { .. } => counts.externals.removed += 1,
+                ExternalRow::Rekeyed { .. } => counts.externals.rekeyed += 1,
+            }
+        }
+        for row in &self.relations {
+            match row.change {
+                Change::Added => counts.relations.added += 1,
+                Change::Removed => counts.relations.removed += 1,
+            }
+        }
+        counts.candidates = self.candidates.len();
+        if counts != manifest.counts {
+            return Err(manifest_error(
+                LoadErrorKind::Count,
+                "scoped diff change counts do not match manifest",
+            ));
+        }
+        self.validate_candidates(&unpaired)?;
+        let sides = snapshots.map(|snapshot| ScopedSide::new(snapshot.manifest()));
+        for (i, candidate) in self.candidates.iter().enumerate() {
+            if sides[0].key_owner(&candidate.old) != sides[1].key_owner(&candidate.new) {
+                return Err(row_error(
+                    DiffTable::Candidates,
+                    i,
+                    LoadErrorKind::Malformed,
+                    "candidate crosses an adapter scope",
+                ));
+            }
+        }
+        Ok(pairs)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "verify explicit and implicit pairings with the same side bookkeeping"

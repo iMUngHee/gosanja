@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "format": {"const": "gosanja-snapshot-structure"},
-    "report-version": {"type": "integer", "const": 2}
+    "report-version": {"type": "integer", "enum": [2, 3]}
   },
   "required": ["format", "report-version"],
   "additionalProperties": false

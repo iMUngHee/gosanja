@@ -6,6 +6,8 @@ const USAGE: &str = "usage:
   gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
                 [--cache <dir>]
   gosanja index --scip <file> --root <dir> --out <dir>
+  gosanja index --root <dir> --out <dir> --scope <adapter>=<relative-directory>
+                --scope <adapter>=<relative-directory> ... [--layers <names>] [--cache <dir>]
   gosanja pack <snapshot-dir> --out <file.gj> [--without-sources]
                 [--config <path> | --without-structure-report]
   gosanja pack --comparison <comparison-dir> --out <file.gj>
@@ -69,6 +71,15 @@ impl Options {
         known: &[&'static str],
         switches: &[&'static str],
     ) -> Result<Self, Failure> {
+        Self::parse_with_repeated(args, known, switches, &[])
+    }
+
+    pub(super) fn parse_with_repeated(
+        args: &[OsString],
+        known: &[&'static str],
+        switches: &[&'static str],
+        repeated: &[&'static str],
+    ) -> Result<Self, Failure> {
         let mut out = Self::default();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -86,9 +97,10 @@ impl Options {
             }
             let name = known
                 .iter()
+                .chain(repeated)
                 .find(|k| **k == text)
                 .ok_or_else(|| usage(&format!("unknown option {text}")))?;
-            if out.get(name).is_some() {
+            if !repeated.contains(name) && out.get(name).is_some() {
                 return Err(usage(&format!("{name} given twice")));
             }
             let value = args
@@ -97,6 +109,13 @@ impl Options {
             out.named.push((name, PathBuf::from(value)));
         }
         Ok(out)
+    }
+
+    pub(super) fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Path> {
+        self.named
+            .iter()
+            .filter(move |(option, _)| *option == name)
+            .map(|(_, value)| value.as_path())
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&Path> {

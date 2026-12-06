@@ -17,7 +17,7 @@ paths = ["crates/cli/src/discover.rs", "crates/cli/src/discover/"]
 
 [[module]]
 name = "index"
-paths = ["crates/cli/src/index.rs"]
+paths = ["crates/cli/src/index.rs", "crates/cli/src/index/"]
 
 [[module]]
 name = "snapshot-commands"

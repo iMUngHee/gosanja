@@ -38,7 +38,7 @@ fn scope_groups(graph: &Graph<'_>, scope: &str) -> Vec<usize> {
     graph
         .files
         .iter()
-        .filter(|(file, _)| scope_for(&graph.scopes, file).is_some_and(|owner| owner.path == scope))
+        .filter(|(file, _)| graph.file_owner(file) == Some(scope))
         .flat_map(|(_, ids)| ids.iter().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -112,7 +112,23 @@ pub(super) fn add_coverage<'a>(
         {
             continue;
         }
-        let groups = scope_groups(graph, &scope.path);
+        let groups = scope_groups(graph, scope.identity());
+        let groups = if groups.is_empty() && scope.id.is_some() && rule.group_by != GroupBy::File {
+            policy
+                .modules
+                .iter()
+                .filter(|module| {
+                    module
+                        .paths
+                        .iter()
+                        .any(|path| scope_overlaps(path, &scope.path))
+                        || module.package.is_some() && module.paths.is_empty()
+                })
+                .filter_map(|module| graph.nodes.binary_search(&module.name.as_str()).ok())
+                .collect()
+        } else {
+            groups
+        };
         graph.uncertain_file(&groups, false);
         if syntax_required && scope.layers.syntax != LayerState::Present {
             graph.test_classification.incident.extend(&groups);
@@ -124,6 +140,9 @@ pub(super) fn add_coverage<'a>(
             &groups,
             Some(("manifest.json", 1)),
         );
+        if let Some(notice) = graph.notices.last_mut() {
+            notice.scope_id = scope.id.as_deref();
+        }
     }
     if snapshot.skipped > 0 {
         graph.impact.scope_unavailable = true;
@@ -137,6 +156,10 @@ pub(super) fn add_coverage<'a>(
     add_gap_coverage(graph, snapshot, policy, rule);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "coverage notices and held directions use the same scoped gap"
+)]
 fn add_gap_coverage<'a>(
     graph: &mut Graph<'a>,
     snapshot: &'a ReadSnapshot,
@@ -154,7 +177,7 @@ fn add_gap_coverage<'a>(
             || gap
                 .scope
                 .as_ref()
-                .is_some_and(|path| !graph.scopes.iter().any(|scope| &scope.path == path))
+                .is_some_and(|path| !graph.scopes.iter().any(|scope| scope.identity() == path))
         {
             continue;
         }
@@ -171,6 +194,13 @@ fn add_gap_coverage<'a>(
         let skipped = gap.gap == GapKind::UnknownValue
             && (matches!(gap.layer, None | Some(Layer::Base | Layer::Unknown))
                 || syntax_required && gap.layer == Some(Layer::Syntax));
+        let producing_scope = gap.scope.as_deref().and_then(|id| {
+            graph
+                .scopes
+                .iter()
+                .copied()
+                .find(|scope| scope.identity() == id)
+        });
         let groups = if let Some(file) = file {
             group_ids(&graph.nodes, policy, rule.group_by, file)
         } else {
@@ -194,7 +224,8 @@ fn add_gap_coverage<'a>(
             } else {
                 "observation-note"
             },
-            path: file.or(gap.scope.as_deref()),
+            scope_id: producing_scope.and_then(|scope| scope.id.as_deref()),
+            path: file.or_else(|| producing_scope.map(|scope| scope.path.as_str())),
             line: gap
                 .range
                 .map(|range| u64::from(range.start().0) + 1)
@@ -216,7 +247,9 @@ fn add_gap_coverage<'a>(
             graph.notices.push(note);
         } else if matches!(
             gap.gap,
-            GapKind::UnresolvedModule
+            GapKind::ScopeUnavailable
+                | GapKind::AmbiguousScopeReference
+                | GapKind::UnresolvedModule
                 | GapKind::LayerDiagnostic
                 | GapKind::UnattributedReferences
                 | GapKind::OverlappingBodies
@@ -226,7 +259,13 @@ fn add_gap_coverage<'a>(
                 | GapKind::SkippedFile
         ) {
             let count = advisories
-                .entry((gap.gap, gap.layer, gap.code.as_deref(), groups))
+                .entry((
+                    gap.gap,
+                    gap.layer,
+                    gap.code.as_deref(),
+                    note.scope_id,
+                    groups,
+                ))
                 .or_insert(note)
                 .occurrences
                 .get_or_insert(0);

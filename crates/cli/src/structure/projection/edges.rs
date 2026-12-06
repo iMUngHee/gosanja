@@ -160,6 +160,7 @@ fn project_edges<'a>(
     for ((reason, path, groups), (line, occurrences)) in notices {
         graph.notices.push(Notice {
             reason,
+            scope_id: graph.file_owners.get(path).copied(),
             path: Some(path),
             line: (rule.group_by == GroupBy::WorkspacePackage).then_some(line),
             gap: None,

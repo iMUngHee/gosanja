@@ -1,12 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "structure-report.schema.json",
-  "title": "Gosanja structure report schemas 0.1 and 0.2",
+  "title": "Gosanja structure report schemas 0.1, 0.2 and 0.3",
   "type": "object",
   "properties": {
     "format-version": {"type": "integer"}
   },
   "required": ["format-version"],
+  "if": {"properties": {"format-version": {"const": 3}}},
+  "then": {
+    "required": ["schema"],
+    "properties": {
+      "schema": {"const": "0.3"},
+      "inputs": {
+        "anyOf": [
+          {"required": ["current"], "properties": {"current": {"properties": {"schema": {"const": "0.10"}}}}},
+          {"required": ["previous"], "properties": {"previous": {"properties": {"schema": {"const": "0.10"}}}}}
+        ]
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "schema": {"not": {"const": "0.3"}},
+      "inputs": {
+        "properties": {
+          "current": {"properties": {"schema": {"not": {"const": "0.10"}}}},
+          "previous": {"properties": {"schema": {"not": {"const": "0.10"}}}}
+        }
+      }
+    }
+  },
   "oneOf": [
     {"$ref": "#/$defs/check"},
     {"$ref": "#/$defs/identifiedCheck"},
@@ -31,7 +55,7 @@
     "identifiedCheck": {
       "allOf": [{"$ref": "#/$defs/snapshotReport"}],
       "properties": {
-        "format-version": {"const": 2},
+        "format-version": {"enum": [2, 3]},
         "module": false,
         "modules": {"type": "array", "items": {"$ref": "#/$defs/declaredModule"}},
         "policy-id": {"$ref": "#/$defs/sha256"},
@@ -47,7 +71,7 @@
     "explain": {
       "allOf": [{"$ref": "#/$defs/snapshotReport"}],
       "properties": {
-        "format-version": {"const": 1},
+        "format-version": {"enum": [1, 3]},
         "module": {"$ref": "#/$defs/name"},
         "modules": {
           "type": "array",
@@ -110,7 +134,11 @@
         "tool": {"$ref": "#/$defs/tool"},
         "scopes": {"type": "array", "items": {"$ref": "#/$defs/indexedScope"}}
       },
-      "required": ["schema", "tool", "scopes"]
+      "required": ["schema", "tool", "scopes"],
+      "if": {"properties": {"schema": {"const": "0.10"}}},
+      "then": {
+        "properties": {"scopes": {"items": {"required": ["id", "requested_adapter"]}}}
+      }
     },
     "unidentifiedInput": {
       "allOf": [{"$ref": "#/$defs/input"}],
@@ -130,6 +158,8 @@
       "type": "object",
       "properties": {
         "path": {"$ref": "#/$defs/scopePath"},
+        "id": {"type": "string", "minLength": 3},
+        "requested_adapter": {"$ref": "adapter-manifest.schema.json#/$defs/name"},
         "adapter": {
           "allOf": [{"$ref": "#/$defs/tool"}],
           "properties": {"contract": {"$ref": "#/$defs/version"}},
@@ -399,6 +429,7 @@
       "type": "object",
       "properties": {
         "reason": {"$ref": "#/$defs/name"},
+        "scope-id": {"type": "string", "minLength": 3},
         "path": {"$ref": "#/$defs/scopePath"},
         "line": {"$ref": "#/$defs/line"},
         "gap": {"$ref": "#/$defs/name"},

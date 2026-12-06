@@ -199,7 +199,7 @@ struct ModuleFiles {
     files: BTreeSet<NodeId>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Selection {
     Snapshot,
     Directory(String),
@@ -238,6 +238,7 @@ pub struct SummaryView<'a, 'snapshot> {
     members: BTreeSet<NodeId>,
     selection: Selection,
     filter: ReferenceFilter,
+    capture_filter: Option<BTreeSet<usize>>,
 }
 
 impl SnapshotModel {
@@ -384,7 +385,17 @@ impl<'snapshot> Summary<'snapshot> {
                     .filter(|(file, _)| relative_to(&file.path, directory).is_some())
                     .map(|(_, &node)| node)
                     .collect();
-                if members.is_empty() && !allow_empty_directory {
+                if members.is_empty()
+                    && !allow_empty_directory
+                    && !self
+                        .graph
+                        .snapshot
+                        .unavailable_scopes()
+                        .iter()
+                        .any(|scope| {
+                            scope.path == directory || relative_to(scope.path, directory).is_some()
+                        })
+                {
                     return Err(SummaryError::UnknownScope);
                 }
                 (members, Selection::Directory(directory.to_owned()))
@@ -403,6 +414,7 @@ impl<'snapshot> Summary<'snapshot> {
             members,
             selection,
             filter,
+            capture_filter: None,
         })
     }
 

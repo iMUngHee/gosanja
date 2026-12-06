@@ -172,6 +172,7 @@ fn write_members(
         diff_id(&diff),
     )
     .map_err(invalid)?
+    .with_composite(old.snapshot.is_composite() || new.snapshot.is_composite())
     .bytes();
     let originals = source_union(old.parts.sources.as_ref(), new.parts.sources.as_ref())?;
     let mut members = BTreeMap::new();

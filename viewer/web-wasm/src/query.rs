@@ -653,17 +653,30 @@ fn file_node(
     match node {
         FileNode::Directory(path) => {
             let counts = counts.unwrap_or_default();
-            Row::link(
+            let mut row = Row::link(
                 DisplayText::recorded(path),
                 Route::Files {
                     directory: path.into(),
                 },
-            )
-            .with_detail(M::DirectorySummary {
-                files: counts.files,
-                definitions: counts.definitions,
-                gaps: counts.gaps,
-            })
+            );
+            let scope_gaps: Vec<_> = model
+                .unavailable_scopes()
+                .into_iter()
+                .filter(|scope| {
+                    scope.path == path
+                        || gosanja_schema::snapshot::scope_contains_file(path, scope.path)
+                })
+                .map(crate::dto::ScopeGap::from)
+                .collect();
+            if scope_gaps.is_empty() || counts.files > 0 {
+                row = row.with_detail(M::DirectorySummary {
+                    files: counts.files,
+                    definitions: counts.definitions,
+                    gaps: counts.gaps,
+                });
+            }
+            row.scope_gaps = (!scope_gaps.is_empty()).then_some(scope_gaps);
+            row
         }
         FileNode::GapOnly(path) => {
             let counts = model.visible_file_structure(path, visibility);
@@ -675,7 +688,7 @@ fn file_node(
         }
         FileNode::File(row) => {
             let counts = model.visible_file_structure(&row.path, visibility);
-            Row::link(
+            let mut file = Row::link(
                 DisplayText::recorded(&row.path),
                 Route::File {
                     path: row.path.clone(),
@@ -685,7 +698,11 @@ fn file_node(
                 language: row.language.clone(),
                 definitions: counts.definitions,
                 gaps: counts.gaps,
-            })
+            });
+            if model.file_adapter(&row.path).is_some() {
+                file.recorded_language.clone_from(&row.language);
+            }
+            file
         }
     }
 }

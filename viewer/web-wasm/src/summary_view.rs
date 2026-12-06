@@ -12,7 +12,7 @@ use gosanja_viewer_model::{PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::ReportCountBasis;
+use crate::dto::{ReportCountBasis, ScopeGap};
 use crate::map_view::MapParentScope;
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -254,6 +254,8 @@ pub struct SummarySnapshot {
     indexers: Vec<String>,
     layers: Vec<&'static str>,
     reference_basis: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope_gaps: Option<ScopeGaps>,
     files: usize,
     definitions: usize,
     cycle_files: usize,
@@ -267,6 +269,12 @@ pub struct SummarySnapshot {
     fan_in: SummaryRows<SummaryRank>,
     rules: Vec<String>,
     policy: Option<SummaryPolicy>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct ScopeGaps {
+    count: usize,
+    scopes: Vec<ScopeGap>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -297,15 +305,15 @@ fn issue(issue: &ComparisonIssue<'_>) -> SummaryIssue {
         ComparisonIssue::SnapshotSchema => "snapshot-schema",
         ComparisonIssue::Tool => "tool",
         ComparisonIssue::Selection => "selection",
-        ComparisonIssue::CaptureScope { path } => {
+        ComparisonIssue::CaptureScope { path, .. } => {
             result.path = Some((*path).into());
             "capture-scope"
         }
-        ComparisonIssue::Adapter { path } => {
+        ComparisonIssue::Adapter { path, .. } => {
             result.path = Some((*path).into());
             "adapter"
         }
-        ComparisonIssue::Indexer { path } => {
+        ComparisonIssue::Indexer { path, .. } => {
             result.path = Some((*path).into());
             "indexer"
         }
@@ -314,6 +322,7 @@ fn issue(issue: &ComparisonIssue<'_>) -> SummaryIssue {
             layer,
             previous,
             current,
+            ..
         } => {
             result.path = Some((*path).into());
             result.layer = Some(format!("{layer:?}").to_ascii_lowercase());
@@ -634,7 +643,13 @@ fn snapshot(
             .transpose()?
             .flatten();
     }
+    let missing = model.unavailable_scopes();
+    let scope_gaps = (!missing.is_empty()).then(|| ScopeGaps {
+        count: missing.len(),
+        scopes: missing.into_iter().map(ScopeGap::from).collect(),
+    });
     Ok(SummarySnapshot {
+        scope_gaps,
         project: manifest.project.name.clone(),
         schema: manifest.schema.clone(),
         tool: format!("{} {}", manifest.tool.name, manifest.tool.version),

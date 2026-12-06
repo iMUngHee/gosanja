@@ -286,8 +286,24 @@ pub struct MapCard {
     pub key: MapKey,
     pub parent: Option<MapKey>,
     pub expanded: bool,
-    pub counts: MapCounts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<MapCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope_gap: Option<crate::dto::ScopeGap>,
     pub(crate) definition: Option<definitions::MapDefinition>,
+}
+
+impl From<gosanja_viewer_model::structure::summary::MapItem<'_>> for MapCard {
+    fn from(row: gosanja_viewer_model::structure::summary::MapItem<'_>) -> Self {
+        Self {
+            key: row.id.into(),
+            parent: row.parent.map(Into::into),
+            expanded: row.expanded,
+            counts: (row.scope_gap.is_none() || row.counts.files > 0).then(|| row.counts.into()),
+            scope_gap: row.scope_gap.map(Into::into),
+            definition: None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Tsify)]
@@ -395,6 +411,8 @@ pub struct MapGapEvidence {
     file: Option<String>,
     location: Option<Location>,
     provenance: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope_gap: Option<crate::dto::ScopeGap>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -459,6 +477,8 @@ pub enum MapReply {
         card_details: Vec<MapSceneCardDetails>,
         directions: Vec<MapDirectionRow>,
         counts: MapCounts,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scope_gap: Option<crate::dto::ScopeGap>,
         gaps: usize,
         gap_kinds: Vec<MapGapPlace>,
         test_files_available: bool,
@@ -538,6 +558,10 @@ pub struct MapNeighborhood {
     outside_references: Option<usize>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches the map actions for one selected view"
+)]
 pub(crate) fn project(
     snapshot: &SnapshotModel,
     reported: Option<&ReportedSnapshot>,
@@ -617,7 +641,9 @@ pub(crate) fn project(
                 })
             }
             MapAction::Gaps { offset, gap_kind } => gap_page(view, *gap_kind, *offset),
-            MapAction::GapEvidence { offset, group } => gap_evidence(view, group, *offset),
+            MapAction::GapEvidence { offset, group } => {
+                gap_evidence(snapshot, view, group, *offset)
+            }
             MapAction::Outline { keys } => outline(snapshot, view, keys, &request.roles),
             MapAction::Neighborhood { item, incoming } => {
                 neighborhood(view, query, item, Some(*incoming), report)
@@ -798,11 +824,13 @@ fn gap_page(
 }
 
 fn gap_evidence(
+    snapshot: &SnapshotModel,
     view: &SummaryView<'_, '_>,
     group: &MapGapKey,
     offset: usize,
 ) -> Result<MapReply, SummaryError> {
     let evidence = view.gap_file_rows(group.kind, group.file.as_deref(), page(offset))?;
+    let missing = snapshot.unavailable_scopes();
     Ok(MapReply::GapEvidence {
         rows: evidence
             .items
@@ -814,6 +842,14 @@ fn gap_evidence(
                     .zip(row.row.range)
                     .map(|(file, range)| Location::range(file, range).with_kind(LocationKind::Gap)),
                 provenance: row.row.src.clone(),
+                scope_gap: row
+                    .row
+                    .scope
+                    .as_deref()
+                    .and_then(|id| missing.iter().find(|scope| scope.scope == id))
+                    .filter(|_| row.row.gap == GapKind::ScopeUnavailable)
+                    .copied()
+                    .map(Into::into),
             })
             .collect(),
         next: evidence.next_offset,
@@ -863,23 +899,14 @@ fn scene(
         .collect();
     let mut result = MapReply::Scene {
         card_details,
-        cards: filtered
-            .items
-            .into_iter()
-            .map(|row| MapCard {
-                key: row.id.into(),
-                parent: row.parent.map(Into::into),
-                expanded: row.expanded,
-                counts: row.counts.into(),
-                definition: None,
-            })
-            .collect(),
+        cards: filtered.items.into_iter().map(MapCard::from).collect(),
         directions: filtered
             .dependencies
             .iter()
             .map(MapDirectionRow::from)
             .collect(),
         counts: view.counts().into(),
+        scope_gap: view.selected_scope_gap().map(Into::into),
         test_files_available: summary.test_files_available(),
         gaps: gap_kinds.iter().map(|row| row.rows).sum(),
         gap_kinds: gap_kinds
@@ -1129,13 +1156,14 @@ fn apply_policy(
                 MapPolicyFrame::Collapsed
             });
             card.expanded = true;
-            card.counts = counts;
+            card.counts = Some(counts);
         } else {
             cards.push(MapCard {
                 key: MapKey::Directory { path: path.into() },
                 parent: None,
                 expanded: true,
-                counts,
+                counts: Some(counts),
+                scope_gap: None,
                 definition: None,
             });
             card_details.push(MapSceneCardDetails {

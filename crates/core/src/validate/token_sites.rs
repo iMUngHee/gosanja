@@ -11,6 +11,8 @@ use crate::{graph::is_valid_path, token_sites::is_token, write::enum_name};
 
 struct View<'a> {
     scopes: &'a [Scope],
+    composite: bool,
+    file_owners: BTreeMap<&'a str, &'a str>,
     files: BTreeSet<&'a str>,
     entities: BTreeMap<&'a str, &'a EntityRow>,
 }
@@ -19,6 +21,9 @@ impl View<'_> {
     fn scope(&self, file: &str) -> Option<&Scope> {
         if !is_valid_path(file) {
             return None;
+        }
+        if self.composite {
+            return self.scope_id(self.file_owners.get(file).copied()?);
         }
         let mut deepest = None;
         let mut depth = 0;
@@ -45,6 +50,20 @@ impl View<'_> {
             }
         }
         deepest.filter(|_| !tied)
+    }
+
+    fn scope_id(&self, id: &str) -> Option<&Scope> {
+        self.scopes
+            .iter()
+            .find(|scope| scope.id.as_deref() == Some(id))
+    }
+
+    fn gap_scope(&self, gap: &GapRow) -> Option<&Scope> {
+        if self.composite {
+            self.scope_id(gap.scope.as_deref()?)
+        } else {
+            self.scope(gap.file.as_deref()?)
+        }
     }
 
     fn site_scope(&self, sites: &[Site]) -> Option<&Scope> {
@@ -92,6 +111,12 @@ pub(super) fn check(checks: &mut Checks, snap: &ReadSnapshot) {
     };
     let view = View {
         scopes: snap.manifest.as_ref().map_or(&[], |m| m.scopes.as_slice()),
+        composite: snap.is_composite(),
+        file_owners: snap
+            .files
+            .iter()
+            .filter_map(|(_, f)| Some((f.path.as_str(), f.scope.as_deref()?)))
+            .collect(),
         files: snap.files.iter().map(|(_, f)| f.path.as_str()).collect(),
         entities: snap
             .entities
@@ -99,8 +124,7 @@ pub(super) fn check(checks: &mut Checks, snap: &ReadSnapshot) {
             .map(|(_, e)| (e.key.as_str(), e))
             .collect(),
     };
-    let mut refs = BTreeSet::new();
-    let mut links = BTreeSet::new();
+    let (mut refs, mut links) = (BTreeSet::new(), BTreeSet::new());
     for (line, row) in &snap.relations {
         if row.rel == Rel::Ref
             && let Some(roles) = &row.roles
@@ -147,22 +171,20 @@ pub(super) fn check(checks: &mut Checks, snap: &ReadSnapshot) {
         match gap.gap {
             GapKind::AmbiguousImpl => {
                 syntax_gap(checks, &view, *line, gap, true);
-                if !ambiguous.insert((gap.file.as_deref(), gap.range)) {
+                if !ambiguous.insert((gap.file.as_deref(), gap.range, gap.scope.as_deref())) {
                     duplicate(checks, "gaps.jsonl", *line, "ambiguous impl block");
                 }
             }
             GapKind::UnknownFile if gap.layer == Some(Layer::Syntax) => {
                 syntax_gap(checks, &view, *line, gap, false);
-                if !unknown.insert(gap.file.as_deref()) {
+                if !unknown.insert((gap.file.as_deref(), gap.scope.as_deref())) {
                     duplicate(checks, "gaps.jsonl", *line, "syntax unknown file");
                 }
             }
             GapKind::PositionOutOfRange
                 if gap.layer == Some(Layer::Syntax)
-                    && gap
-                        .file
-                        .as_deref()
-                        .and_then(|file| view.scope(file))
+                    && view
+                        .gap_scope(gap)
                         .is_none_or(|scope| !provenance(scope, &gap.src)) =>
             {
                 checks.diag(
@@ -270,7 +292,7 @@ fn syntax_gap(checks: &mut Checks, view: &View<'_>, line: usize, gap: &GapRow, a
         && gap.code.is_none()
         && gap.detail.is_none()
         && gap.target.is_none()
-        && gap.scope.is_none();
+        && (view.composite || gap.scope.is_none());
     let extent = if ambiguous {
         gap.file
             .as_deref()
@@ -287,10 +309,8 @@ fn syntax_gap(checks: &mut Checks, view: &View<'_>, line: usize, gap: &GapRow, a
             "invalid fields or block extent on a syntax token gap".into(),
         );
     }
-    if gap
-        .file
-        .as_deref()
-        .and_then(|file| view.scope(file))
+    if view
+        .gap_scope(gap)
         .is_none_or(|scope| !provenance(scope, &gap.src))
     {
         checks.diag(

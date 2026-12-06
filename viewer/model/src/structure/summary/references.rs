@@ -139,6 +139,7 @@ impl<'a, 'snapshot> Cycle<'a, 'snapshot> {
             members: self.members.clone(),
             selection: Selection::Cycle,
             filter: self.filter,
+            capture_filter: None,
         }
     }
 }

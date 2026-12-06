@@ -454,6 +454,7 @@ fn derive_with_sources(
         |((from, to, mechanism, resolution, src), mut evidence)| {
             evidence.sort();
             RelationRow {
+                observed_symbol: None,
                 from,
                 to,
                 rel: Rel::Call,

@@ -5,7 +5,8 @@ use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
     EntityRow, EntityTest, Evidence, ExternalRow, FailedDetail, FileRow, FileTest, GapKind, GapRow,
     KeyStability, Layer, LayerState, Manifest, Mechanism, OutlineKind, OutlineNode, RefRole, Rel,
-    RelationRow, Resolution, Role, SyntaxRow, TargetRow,
+    RelationRow, Resolution, Role, Scope, SyntaxRow, TargetRow, scope_contains_file,
+    split_scoped_key,
 };
 
 use crate::load::{LoadError, LoadErrorKind, Table, valid_path};
@@ -75,6 +76,7 @@ pub(crate) struct Relation {
     pub sites: Option<Vec<Site>>,
     pub syntax_import_sites: Option<Vec<Site>>,
     pub evidence: Option<Vec<Evidence>>,
+    pub observed_symbol: Option<String>,
     pub src: String,
 }
 
@@ -122,7 +124,11 @@ impl SnapshotModel {
             entities: unique(Table::Entities, &tables.entities, |row| &row.key)?,
             externals: unique(Table::Externals, &tables.externals, |row| &row.key)?,
             targets: unique(Table::Targets, &tables.targets, |row| &row.key)?,
-            scopes: sorted_ids(&manifest.scopes, |row| &row.path),
+            scopes: if manifest.is_composite() {
+                sorted_ids(&manifest.scopes, Scope::identity)
+            } else {
+                sorted_ids(&manifest.scopes, |row| &row.path)
+            },
         };
         let mut model = Self {
             files: (0..tables.files.len())
@@ -180,16 +186,33 @@ impl SnapshotModel {
         )
     }
 
-    pub(crate) fn scope_index(&self, path: &str) -> Option<usize> {
-        find(
-            &self.order.scopes,
-            &self.manifest.scopes,
-            |scope| &scope.path,
-            path,
-        )
+    pub(crate) fn scope_index(&self, identity: &str) -> Option<usize> {
+        let name: fn(&Scope) -> &str = if self.manifest.is_composite() {
+            Scope::identity
+        } else {
+            |scope| &scope.path
+        };
+        find(&self.order.scopes, &self.manifest.scopes, name, identity)
     }
 
     pub(crate) fn file_scope(&self, mut path: &str) -> Option<usize> {
+        if self.manifest.is_composite() {
+            if let Some(file) = self.file_index(path) {
+                return self.scope_index(self.tables.files[file].scope.as_deref()?);
+            }
+            let mut candidates = self
+                .manifest
+                .scopes
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, scope)| scope_contains_file(&scope.path, path));
+            let (index, first) = candidates.next()?;
+            return candidates
+                .next()
+                .is_none_or(|(_, second)| second.path != first.path)
+                .then_some(index);
+        }
         while let Some((parent, _)) = path.rsplit_once('/') {
             if let Some(scope) = self.scope_index(parent) {
                 return Some(scope);
@@ -419,6 +442,7 @@ impl SnapshotModel {
                 sites,
                 mut syntax_import_sites,
                 evidence,
+                observed_symbol,
                 src,
             } = row;
             let error = |kind, message| LoadError::row(Table::Relations, index, kind, message);
@@ -503,6 +527,7 @@ impl SnapshotModel {
                 sites,
                 syntax_import_sites,
                 evidence,
+                observed_symbol,
                 src,
             });
         }
@@ -623,6 +648,12 @@ impl SnapshotModel {
     }
 
     pub(crate) fn entity_scopes(&self, entity: usize) -> BTreeSet<usize> {
+        if self.manifest.is_composite() {
+            return split_scoped_key(&self.tables.entities[entity].key)
+                .and_then(|(scope, _)| self.scope_index(scope))
+                .into_iter()
+                .collect();
+        }
         let mut scopes = BTreeSet::new();
         let mut pending = vec![entity];
         while let Some(index) = pending.pop() {

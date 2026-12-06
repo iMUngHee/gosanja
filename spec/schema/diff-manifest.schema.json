@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "format": {"const": "gosanja-diff"},
-    "schema": {"description": "Diff schema version, 0.8 for this format.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
+    "schema": {"description": "Diff schema version. A scoped comparison uses 0.9.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
     "tool": {"$ref": "adapter-result.schema.json#/$defs/tool"},
     "weights": {
       "type": "object",
@@ -55,8 +55,31 @@
       },
       "required": ["entities", "externals", "relations", "candidates"]
     },
-    "packages_added": {"$ref": "diff-manifest.schema.json#/$defs/packages"},
-    "packages_removed": {"$ref": "diff-manifest.schema.json#/$defs/packages"},
+    "coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/path"},
+          "adapter": {"$ref": "adapter-manifest.schema.json#/$defs/name"},
+          "exclusions": {
+            "type": "object",
+            "propertyNames": {"enum": ["base", "syntax", "calls", "build"]},
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "enum": ["scope-missing", "base-unavailable", "layer-unavailable",
+                         "build-contexts-differ", "base-evidence-lost", "syntax-evidence-lost",
+                         "call-evidence-lost", "outgoing-evidence-lost", "unresolved-module"]
+              },
+              "additionalProperties": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "required": ["path", "exclusions"],
+        "additionalProperties": false
+      }
+    },
     "not_compared": {
       "type": "array",
       "items": {"enum": ["build", "calls", "syntax", "test"]},
@@ -75,6 +98,25 @@
     "packages_removed",
     "not_compared"
   ],
+  "if": {"properties": {"schema": {"const": "0.9"}}},
+  "then": {
+    "properties": {
+      "old": {"required": ["scopes"], "properties": {"adapter": false, "layers": false, "builds": false}},
+      "new": {"required": ["scopes"], "properties": {"adapter": false, "layers": false, "builds": false}},
+      "packages_added": {"$ref": "#/$defs/scopedPackages"},
+      "packages_removed": {"$ref": "#/$defs/scopedPackages"}
+    },
+    "required": ["coverage"]
+  },
+  "else": {
+    "properties": {
+      "old": {"required": ["layers", "builds"], "properties": {"scopes": false}},
+      "new": {"required": ["layers", "builds"], "properties": {"scopes": false}},
+      "coverage": false,
+      "packages_added": {"$ref": "#/$defs/packages"},
+      "packages_removed": {"$ref": "#/$defs/packages"}
+    }
+  },
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
     "weight": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -87,6 +129,11 @@
       "items": {"$ref": "diff-manifest.schema.json#/$defs/package"},
       "uniqueItems": true
     },
+    "scopedPackages": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^scope:[1-9][0-9]*:[\\s\\S]+:[\\s\\S]+$"},
+      "uniqueItems": true
+    },
     "side": {
       "type": "object",
       "properties": {
@@ -95,6 +142,7 @@
         "adapter": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/adapter"},
         "layers": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/layers"},
         "builds": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/builds"},
+        "scopes": {"$ref": "snapshot-manifest.schema.json#/properties/scopes"},
         "counts": {"$ref": "snapshot-manifest.schema.json#/properties/counts"},
         "gaps": {
           "type": "object",
@@ -102,7 +150,7 @@
           "additionalProperties": {"type": "integer", "minimum": 1}
         }
       },
-      "required": ["schema", "project", "layers", "builds", "counts", "gaps"]
+      "required": ["schema", "project", "counts", "gaps"]
     }
   }
 }

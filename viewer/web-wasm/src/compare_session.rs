@@ -439,6 +439,13 @@ impl CompareSession {
                 return Err(archive_problem("diff-id does not match comparison.json").into());
             }
             let [old, new] = bundle.checked;
+            let composite = [&old, &new]
+                .into_iter()
+                .flatten()
+                .any(|side| side.snapshot().manifest().is_composite());
+            descriptor
+                .check_graphs(composite, diff.schema())
+                .map_err(|error| archive_problem(error.to_string()))?;
             [
                 ComparisonSnapshot::Reported(old.ok_or_else(not_begun)?),
                 ComparisonSnapshot::Reported(new.ok_or_else(not_begun)?),

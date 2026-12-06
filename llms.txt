@@ -36,6 +36,9 @@ repository-relative file and works before that file is indexed.
 Use `src` on snapshot rows to identify the origin of a fact. A `scip:`
 prefix names an indexer, `adapter:` names an adapter and layer, and `core:`
 names an engine pass. Distinguish references and calls by the relation kind.
+For a project with several installed adapters, run `gosanja index --root . --out map.gj --bundle --scope rust=. --scope go=adapters/go`, declaring one `--scope adapter=directory` for each intended run.
+Composite graphs use schema 0.10, with explicit file owners and records for unavailable scopes. An unavailable scope does not establish that a file or dependency is absent.
+
 Read the manifest's scopes, layer states, and indexers alongside
 `gaps.jsonl`. A missing edge can reflect missing evidence.
 In a structure report, `inputs.current.tool` and `inputs.current.scopes`

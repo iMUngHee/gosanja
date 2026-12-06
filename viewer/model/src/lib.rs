@@ -12,7 +12,7 @@ mod snapshot_evidence;
 mod source;
 pub mod structure;
 
-pub use coverage::{Coverage, CoverageIssue, CoverageStatus, LayerEvidence};
+pub use coverage::{Coverage, CoverageIssue, CoverageStatus, LayerEvidence, UnavailableScope};
 pub use files::{StructureCounts, TestVisibility};
 pub use index::SnapshotModel;
 pub use load::{Limits, LoadError, LoadErrorKind, SnapshotBuilder, Table};

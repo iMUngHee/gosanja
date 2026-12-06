@@ -65,8 +65,7 @@ export function compoundGraph(
             : key.kind === "policy-module"
               ? "module"
               : "folder",
-      files: card.counts.files,
-      definitions: card.counts.definitions,
+      ...card.counts,
     });
   }
   for (const [id, direction] of scene.directions.entries()) {

@@ -215,10 +215,11 @@ impl<'a> FileGraph<'a> {
                 key: MapKey::File { path: path.into() },
                 parent: None,
                 expanded,
-                counts: MapCounts {
+                counts: Some(MapCounts {
                     files: 1,
                     definitions: count,
-                },
+                }),
+                scope_gap: None,
                 definition: None,
             });
         }
@@ -253,10 +254,11 @@ impl<'a> FileGraph<'a> {
                     })
                     .or(group),
                 expanded: parents.contains(item.definition.key.as_str()),
-                counts: MapCounts {
+                counts: Some(MapCounts {
                     files: 0,
                     definitions: row.hidden_members,
-                },
+                }),
+                scope_gap: None,
                 definition: Some(row),
             });
         }
@@ -316,6 +318,7 @@ impl<'a> FileGraph<'a> {
                 files: 1,
                 definitions: map.definition_count,
             },
+            scope_gap: None,
             gaps: map.gap_count,
             gap_kinds: vec![],
             test_files_available: tests_available,

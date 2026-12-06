@@ -8,5 +8,6 @@ pub mod bundle;
 pub mod compat;
 pub mod contract;
 pub mod diff;
+pub mod identity;
 pub mod position;
 pub mod snapshot;

@@ -16,10 +16,17 @@ mod support;
 
 #[test]
 fn source_attachment_descriptors_match_their_closed_schemas() {
-    use gosanja_schema::bundle::{BUNDLE_DESCRIPTOR, SOURCES_DESCRIPTOR, check_sources_descriptor};
+    use gosanja_schema::bundle::{
+        BUNDLE_DESCRIPTOR, COMPOSITE_BUNDLE_DESCRIPTOR, SOURCES_DESCRIPTOR,
+        check_sources_descriptor,
+    };
     for (bytes, schema) in [
         (
             BUNDLE_DESCRIPTOR,
+            include_str!("../../../spec/schema/snapshot-bundle.schema.json"),
+        ),
+        (
+            COMPOSITE_BUNDLE_DESCRIPTOR,
             include_str!("../../../spec/schema/snapshot-bundle.schema.json"),
         ),
         (
@@ -31,23 +38,30 @@ fn source_attachment_descriptors_match_their_closed_schemas() {
         let mut descriptor: serde_json::Value = serde_json::from_slice(bytes).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
         assert!(validator.is_valid(&descriptor));
-        descriptor["schema"] = serde_json::json!("1.1");
+        descriptor["schema"] = serde_json::json!("1.2");
         assert!(!validator.is_valid(&descriptor));
     }
     check_sources_descriptor(SOURCES_DESCRIPTOR).unwrap();
+    check_sources_descriptor(br#"{"format":"gosanja-snapshot-sources","schema":"1.1"}"#)
+        .unwrap_err();
     check_sources_descriptor(br#"{"format":"gosanja-snapshot-sources","schema":"1.0","extra":1}"#)
         .unwrap_err();
 }
 
 #[test]
 fn comparison_declaration_matches_the_schema_and_fixed_wire_format() {
-    let path = support::repository().join("fixtures/comparison-bundle/expected/comparison.json");
-    let bytes = std::fs::read(path).unwrap();
-    let descriptor = gosanja_schema::bundle::ComparisonDescriptor::read(&bytes).unwrap();
-    assert_eq!(descriptor.bytes(), bytes);
     let schema = support::Schemas::load();
-    let mut document = serde_json::from_slice(&bytes).unwrap();
-    schema.assert_valid("comparison-bundle", &document);
-    document["new-snapshot-id"] = serde_json::json!("sha256:000");
-    schema.assert_invalid("comparison-bundle", &document);
+    for root in [
+        "fixtures/comparison-bundle/expected",
+        "fixtures/multi-language/expected-transport",
+    ] {
+        let bytes =
+            std::fs::read(support::repository().join(root).join("comparison.json")).unwrap();
+        let descriptor = gosanja_schema::bundle::ComparisonDescriptor::read(&bytes).unwrap();
+        assert_eq!(descriptor.bytes(), bytes);
+        let mut document = serde_json::from_slice(&bytes).unwrap();
+        schema.assert_valid("comparison-bundle", &document);
+        document["new-snapshot-id"] = serde_json::json!("sha256:000");
+        schema.assert_invalid("comparison-bundle", &document);
+    }
 }

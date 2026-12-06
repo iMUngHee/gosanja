@@ -6,10 +6,13 @@ use super::{
 };
 use crate::validate::ReadSnapshot;
 use gosanja_schema::{
-    diff::{CandidateRow, RelationKind, Weights},
+    diff::{CandidateRow, RelationKind, Weights, coverage::ScopedSide},
     snapshot::{EntityRow, Rel},
 };
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 type Neighbors<'a> = BTreeMap<(Rel, &'a str), u64>;
 
@@ -140,13 +143,48 @@ pub(super) fn rank<'a>(
     effective: (&EffectiveRelations<'a>, &EffectiveRelations<'a>),
     weights: Weights,
 ) -> Vec<CandidateRow> {
+    rank_in_scopes(old, new, pairs, reverse, effective, weights, None)
+}
+
+pub(super) struct CandidateScope<'scope, 'a> {
+    pub sides: [ScopedSide<'a>; 2],
+    pub eligible: &'scope [BTreeSet<&'a str>; 2],
+}
+
+pub(super) fn rank_in_scopes<'a>(
+    old: &'a ReadSnapshot,
+    new: &'a ReadSnapshot,
+    pairs: &BTreeMap<&'a str, &'a str>,
+    reverse: &BTreeMap<&'a str, &'a str>,
+    effective: (&EffectiveRelations<'a>, &EffectiveRelations<'a>),
+    weights: Weights,
+    scopes: Option<&CandidateScope<'_, 'a>>,
+) -> Vec<CandidateRow> {
+    let eligible = |i: usize, key: &str| {
+        scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.eligible[i].contains(key))
+    };
+    let owner = |i: usize, key| {
+        scopes
+            .as_ref()
+            .and_then(|scopes| scopes.sides[i].key_owner(key))
+    };
     let mut by_kind = BTreeMap::<_, Vec<_>>::new();
     for row in collect_candidates(new, reverse, false, effective.1) {
-        by_kind.entry((row.kind, row.group)).or_default().push(row);
+        if eligible(1, row.key) {
+            by_kind
+                .entry((row.kind, row.group, owner(1, row.key)))
+                .or_default()
+                .push(row);
+        }
     }
     let mut output = Vec::new();
     for left in collect_candidates(old, pairs, true, effective.0) {
-        let Some(added) = by_kind.get(&(left.kind, left.group)) else {
+        if !eligible(0, left.key) {
+            continue;
+        }
+        let Some(added) = by_kind.get(&(left.kind, left.group, owner(0, left.key))) else {
             continue;
         };
         let mut best = Vec::with_capacity(3);

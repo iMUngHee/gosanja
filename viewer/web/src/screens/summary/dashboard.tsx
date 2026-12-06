@@ -25,6 +25,7 @@ import { useDisplay } from "../../i18n/display-text.js";
 import { DisplayLocale } from "../../i18n/display-text.js";
 import { reportCountingCopy } from "../../i18n/report-copy.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
+import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import "./style.css";
 
@@ -118,6 +119,7 @@ export function Dashboard({ openMap }: DashboardProps) {
   const korean = locale === "ko";
   const { messages } = useDisplay();
   const copy = useMapCopy();
+  const scopeCopy = useScopeCopy();
   const t = (ko: string, en: string) => (korean ? ko : en);
   const format = new Intl.NumberFormat(korean ? "ko" : "en");
   const number = (value: number | string) =>
@@ -138,6 +140,12 @@ export function Dashboard({ openMap }: DashboardProps) {
   }
   const active = access;
   const { current, previous, comparison } = result;
+  const scopeGaps = current.scope_gaps;
+  const scopeGapNotice = scopeGaps
+    ? scopeCopy.unavailable(number(scopeGaps.count)) +
+      " · " +
+      scopeGaps.scopes.map(scopeCopy.scope).join(", ")
+    : undefined;
   const rule = current.policy;
   const ruleRows = rule
     ? [
@@ -466,13 +474,14 @@ export function Dashboard({ openMap }: DashboardProps) {
       name: t("색인하지 못한 곳", "Unresolved places"),
       value: current.gaps,
       note:
-        opaqueRows === undefined
+        scopeGapNotice ??
+        (opaqueRows === undefined
           ? t("스냅샷 전체 · 규칙 없음", "Whole snapshot · No rule")
           : t("읽지 못한 구간", "Unindexed regions") +
             " " +
             number(opaqueRows) +
             " · " +
-            noRule,
+            noRule),
       className: "",
       action: () => showMap(root, { panel: "gaps" }),
       change: delta(comparison?.gaps, previous?.gaps),
@@ -632,6 +641,7 @@ export function Dashboard({ openMap }: DashboardProps) {
           )}
       </header>
       <p id="summary-test-basis" className="summary-test-basis">
+        {scopeGapNotice && <span>{scopeGapNotice} · </span>}
         {referenceBasis}{" "}
         {current.reference_basis !== "all" &&
           t(

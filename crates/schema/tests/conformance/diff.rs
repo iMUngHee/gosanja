@@ -226,6 +226,9 @@ fn outputs_in_the_repository_pass_the_schemas() {
         ("fixtures/diff-basic/new/expected", Output::Snapshot),
         ("fixtures/diff-public/v0.20.0", Output::Snapshot),
         ("fixtures/diff-public/v0.21.0", Output::Snapshot),
+        ("fixtures/multi-language/expected", Output::Snapshot),
+        ("fixtures/multi-language/expected-partial", Output::Snapshot),
+        ("fixtures/multi-language/expected-diff", Output::Diff),
     ] {
         assert!(
             directories
@@ -264,9 +267,25 @@ fn outputs_in_the_repository_pass_the_schemas() {
                     );
                 } else {
                     schemas.assert_valid(schema, &manifest);
+                    let current = match kind {
+                        Output::Snapshot
+                            if manifest["scopes"].as_array().is_some_and(|scopes| {
+                                scopes.iter().any(|scope| scope.get("id").is_some())
+                            }) =>
+                        {
+                            gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION.to_string()
+                        }
+                        Output::Diff
+                            if manifest["old"]["schema"] == "0.10"
+                                || manifest["new"]["schema"] == "0.10" =>
+                        {
+                            gosanja_schema::diff::SCOPED_DIFF_VERSION.to_string()
+                        }
+                        _ => kind.schema().clone(),
+                    };
                     assert_eq!(
                         manifest["schema"],
-                        json!(kind.schema()),
+                        json!(current),
                         "{} is stamped with the current schema",
                         path.display()
                     );

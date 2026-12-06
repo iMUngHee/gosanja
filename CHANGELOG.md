@@ -6,6 +6,25 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Multi-language snapshots
+
+- Repeat `gosanja index --scope ADAPTER=RELATIVE_ROOT` to index several
+  adapter scopes into one directory or `.gj`. Snapshot schema 0.10 records
+  each requested producer, the owner of each file, and the reason for any
+  unavailable scope. Graph keys are scoped. References between scopes use
+  only exact, unambiguous compiler identities. Existing single-adapter and
+  direct-index commands continue to write 0.9 and their snapshots still open.
+- Diff schema 0.9 records coverage by scope and reports changes where both
+  sides supply the required evidence. Update diff readers to accept the
+  coverage map and scoped keys. Two legacy snapshots still produce a 0.8 diff.
+- Snapshot and comparison bundles use profile 1.1 when they carry a 0.10
+  graph. Source sets remain at 1.0. Structure reports for scoped snapshots
+  use schema 0.3 (wire revision 3); their coverage records unavailable
+  scopes. Existing bundle and report profiles still open.
+- Map, Summary, and Compare identify the recorded adapters and show why a
+  requested scope could not be indexed. Compare calculates partial totals
+  over scopes with base evidence on both sides and names the scopes it omitted.
+
 ### Snapshot bundles and sources
 
 - Introduce source-set 1.0 and bundle 1.0. The eight graph files stay at

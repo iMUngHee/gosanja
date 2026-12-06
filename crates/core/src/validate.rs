@@ -7,11 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use gosanja_schema::compat::{self, Refusal, Version};
+use gosanja_schema::compat::{Refusal, Version};
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
-    Decl, EntityRow, ExternalRow, FileRow, GapKind, GapRow, Layer, LayerState, Manifest,
-    OutlineKind, RelationRow, SCHEMA_VERSION, SyntaxRow, TargetRow,
+    COMPOSITE_SCHEMA_VERSION, CompositeRows, Decl, EntityRow, ExternalRow, FileRow, GapKind,
+    GapRow, Layer, LayerState, Manifest, OutlineKind, RelationRow, SnapshotTable, SyntaxRow,
+    TargetRow, accept_version, check_composite,
 };
 
 use crate::write::{self, SnapshotFiles, SourceReader};
@@ -73,6 +74,25 @@ pub struct ReadSnapshot {
     skipped_keys: BTreeSet<String>,
 }
 
+impl ReadSnapshot {
+    pub(crate) fn is_composite(&self) -> bool {
+        self.manifest.as_ref().is_some_and(Manifest::is_composite)
+    }
+
+    pub(crate) fn rows(&self) -> Option<CompositeRows<'_>> {
+        Some(CompositeRows {
+            manifest: self.manifest.as_ref()?,
+            files: SnapshotTable::Numbered(&self.files),
+            entities: SnapshotTable::Numbered(&self.entities),
+            externals: SnapshotTable::Numbered(&self.externals),
+            relations: SnapshotTable::Numbered(&self.relations),
+            syntax: SnapshotTable::Numbered(&self.syntax),
+            targets: SnapshotTable::Numbered(&self.targets),
+            gaps: SnapshotTable::Numbered(&self.gaps),
+        })
+    }
+}
+
 /// Refuses a snapshot whose schema version this crate may not read, from its manifest alone.
 /// A manifest without a readable version passes here and is diagnosed by [`validate`].
 ///
@@ -86,7 +106,7 @@ pub fn check_version(files: &SnapshotFiles) -> Result<(), Refusal> {
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
         .and_then(|value| value["schema"].as_str()?.parse::<Version>().ok());
     match writer {
-        Some(writer) => compat::accept(SCHEMA_VERSION, writer).map(|_| ()),
+        Some(writer) => accept_version(COMPOSITE_SCHEMA_VERSION, writer).map(|_| ()),
         None => Ok(()),
     }
 }
@@ -104,10 +124,8 @@ pub fn read(files: &SnapshotFiles, reader: Version) -> Result<ReadSnapshot, Refu
 
 #[derive(Debug)]
 pub(crate) struct SymbolParts {
-    pub scheme: String,
     pub package: (String, String),
     pub version: String,
-    pub base_key: String,
 }
 
 pub(crate) type SymbolIndex = BTreeMap<String, SymbolParts>;
@@ -129,12 +147,9 @@ pub(crate) fn symbol_parts(snap: &ReadSnapshot, diagnostics: &mut Vec<Diagnostic
             continue;
         }
         if let Ok(Parsed::Global(parsed)) = parse(symbol) {
-            let base_key = parsed.base_key();
             index.insert(
                 symbol.to_owned(),
                 SymbolParts {
-                    base_key,
-                    scheme: parsed.scheme,
                     package: (parsed.manager, parsed.package),
                     version: parsed.version,
                 },
@@ -193,7 +208,7 @@ pub fn read_checked(
     files: &SnapshotFiles,
     sources: Option<&dyn SourceReader>,
 ) -> Result<ReadSnapshot, Refusal> {
-    let snapshot = read(files, SCHEMA_VERSION)?;
+    let snapshot = read(files, COMPOSITE_SCHEMA_VERSION)?;
     Ok(checked(snapshot, files, sources).0)
 }
 
@@ -216,6 +231,15 @@ pub(crate) fn checked(
     v.layer_diagnostics(&snap);
     token_sites::check(&mut v, &snap);
     v.build(&snap, files, &lines);
+    if let Some(rows) = snap.rows().filter(|rows| rows.manifest.is_composite()) {
+        v.diagnostics
+            .extend(check_composite(&rows).into_iter().map(|issue| Diagnostic {
+                file: issue.file,
+                line: issue.line,
+                code: issue.code,
+                detail: issue.detail,
+            }));
+    }
     let entities: BTreeMap<_, _> = snap
         .entities
         .iter()
@@ -464,7 +488,14 @@ impl Checks {
         let mut unresolved_modules = BTreeSet::new();
         for (line, g) in &snap.gaps {
             if g.gap == GapKind::SkippedFile {
-                let first = *skipped.entry((g.layer, &g.file, &g.code)).or_insert(*line);
+                let owner = if snap.is_composite() {
+                    g.scope.as_deref()
+                } else {
+                    None
+                };
+                let first = *skipped
+                    .entry((g.layer, &g.file, &g.code, owner))
+                    .or_insert(*line);
                 if first != *line {
                     self.diag(
                         "gaps.jsonl",
@@ -495,7 +526,12 @@ impl Checks {
                             "an unresolved module site has an empty range".into(),
                         );
                     }
-                    if !unresolved_modules.insert((file, range)) {
+                    let owner = if snap.is_composite() {
+                        g.scope.as_deref()
+                    } else {
+                        None
+                    };
+                    if !unresolved_modules.insert((file, range, owner)) {
                         self.diag(
                             "gaps.jsonl",
                             *line,
@@ -529,7 +565,13 @@ impl Checks {
                     format!("the layer diagnostic of line {first} again"),
                 );
             }
-            let mut named = manifest.scopes.iter().filter(|s| s.path == *path);
+            let mut named = manifest.scopes.iter().filter(|s| {
+                if manifest.is_composite() {
+                    s.id.as_ref() == Some(path)
+                } else {
+                    s.path == *path
+                }
+            });
             let scope = match (named.next(), named.next()) {
                 (Some(scope), None) => scope,
                 (found, _) => {

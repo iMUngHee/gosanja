@@ -5,10 +5,10 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use gosanja_schema::bundle::{
-    self, Archive, ArchiveProfile, BUNDLE_DESCRIPTOR, BUNDLE_NAME, END_LEN, Entry, GRAPH_NAMES,
-    MAX_BUNDLE, MAX_DESCRIPTOR, MAX_GRAPH, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, MAX_TABLE,
+    self, Archive, ArchiveProfile, BUNDLE_NAME, END_LEN, Entry, GRAPH_NAMES, MAX_BUNDLE,
+    MAX_DESCRIPTOR, MAX_GRAPH, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, MAX_TABLE,
     SOURCES_DESCRIPTOR, SOURCES_NAME, STRUCTURE_NAME, STRUCTURE_NAMES, STRUCTURE_POLICY_NAME,
-    STRUCTURE_REPORT_NAME,
+    STRUCTURE_REPORT_NAME, SnapshotBundleProfile,
 };
 use gosanja_schema::snapshot::{FORMAT, FileRow};
 use sha2::{Digest, Sha256};
@@ -88,7 +88,15 @@ pub fn admit(path: &Path) -> Result<Opened, PublishError> {
     match directory.read_any(&central).map_err(invalid)? {
         ArchiveProfile::Snapshot(archive) => {
             let mut input = Input(Storage::Bundle { file, archive });
-            input.read_member(BUNDLE_NAME, u64::from(MAX_DESCRIPTOR))?;
+            let descriptor = input.read_member(BUNDLE_NAME, u64::from(MAX_DESCRIPTOR))?;
+            let profile = SnapshotBundleProfile::read(&descriptor).map_err(invalid)?;
+            let manifest = input.read_member("manifest.json", u64::from(MAX_TABLE))?;
+            profile.check_manifest(&manifest).map_err(invalid)?;
+            match input.read_member(STRUCTURE_NAME, u64::from(MAX_DESCRIPTOR)) {
+                Ok(bytes) => profile.check_structure(&bytes).map_err(invalid)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
             Ok(Opened::Snapshot(input))
         }
         ArchiveProfile::Comparison(archive) => {
@@ -315,7 +323,9 @@ fn read_structure(
     mut read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
 ) -> io::Result<StructureAttachment> {
     let descriptor = read(STRUCTURE_NAME, u64::from(MAX_DESCRIPTOR))?;
-    bundle::check_structure_descriptor(&descriptor).map_err(invalid)?;
+    structure::graph_profile(files)?
+        .check_structure(&descriptor)
+        .map_err(invalid)?;
     let mut payload = |name, limit| {
         read(name, u64::from(limit)).map_err(|error| {
             invalid(format!("{name}: {error}; use --without-structure-report to omit structure members when exporting"))
@@ -436,7 +446,7 @@ fn checked_graph(
     let mut files = SnapshotFiles::from_manifest(&mut read);
     validate::check_version(&files).map_err(|error| PublishError::Refused(error.to_string()))?;
     files.read_tables_from(read);
-    let snapshot = validate::read(&files, gosanja_schema::snapshot::SCHEMA_VERSION)
+    let snapshot = validate::read(&files, gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION)
         .map_err(|error| PublishError::Refused(error.to_string()))?;
     let (snapshot, symbols) = validate::checked(snapshot, &files, None);
     if let Some(diagnostic) = snapshot.diagnostics.first() {
@@ -503,6 +513,7 @@ pub fn write_archive_with_options(
     let mut input = Input(Storage::Directory(dir.to_owned()));
     let names = input.names(true)?;
     let (files, snapshot) = input.read_export_graph()?;
+    let profile = structure::graph_profile(&files)?;
     let sources = input.sources(&names, &snapshot.files)?;
     let stored;
     let attachment = match options.structure {
@@ -547,7 +558,7 @@ pub fn write_archive_with_options(
     for name in names {
         let owned;
         let bytes = if name == BUNDLE_NAME {
-            BUNDLE_DESCRIPTOR
+            profile.descriptor()
         } else if let Some(bytes) = graph.get(name.as_str()) {
             bytes.ok_or_else(|| invalid(format!("{name}: missing graph member")))?
         } else if let Some(bytes) = attachment.and_then(|attachment| attachment.member(&name)) {

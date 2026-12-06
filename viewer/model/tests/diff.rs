@@ -6,6 +6,10 @@ use gosanja_viewer_model::diff::{
     EdgePolicy, ImpactKind, ImpactRow, ModuleId, ModuleRule, Observation, RawDiffRow,
     SurfaceClassification, TestEvidence, TestView, VisibilityRule,
 };
+use gosanja_viewer_model::structure::summary::{
+    MapChange, MapGrouping, MapItemId, MapQuery, PolicyModule, ReferenceFilter, Scope,
+    SummaryOptions,
+};
 use gosanja_viewer_model::{Limits, LoadErrorKind, PageRequest, SnapshotBuilder, Table};
 use serde_json::json;
 use std::fs;
@@ -34,6 +38,112 @@ fn encoded_rows<T: serde::Serialize>(rows: &[T]) -> Vec<u8> {
             .map(|row| serde_json::to_value(row).unwrap())
             .collect::<Vec<_>>(),
     )
+}
+
+#[test]
+fn scoped_diff_rederives_a_failed_producer_hold() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language");
+    let old = snapshot_directory(&root.join("expected"));
+    let new = snapshot_directory(&root.join("expected-partial"));
+    assert_eq!(old.file_adapter("nested/src/index.ts"), Some("typescript"));
+    assert_eq!(new.file_adapter("nested/main.go"), Some("go"));
+    assert_eq!(new.unavailable_scopes()[0].path, "nested");
+    let dir = root.join("expected-diff");
+    let bytes = fs::read(dir.join("manifest.json")).unwrap();
+    let load = |bytes: &[u8]| {
+        let mut diff = DiffBuilder::begin(bytes, Limits::default()).unwrap();
+        for table in DiffTable::ALL {
+            diff.read_table(table, &fs::read(dir.join(table.file_name())).unwrap())
+                .unwrap();
+        }
+        diff.finish(&old, &new, &DiffOptions::default())
+    };
+    let model = load(&bytes).unwrap();
+    assert_eq!(
+        model
+            .overview(TestView::Include)
+            .raw_counts
+            .entities
+            .removed,
+        0
+    );
+    let mut forged: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    forged["coverage"] = json!([]);
+    let error = load(&serde_json::to_vec(&forged).unwrap()).unwrap_err();
+    assert_eq!(error.kind, LoadErrorKind::Malformed);
+    assert!(error.detail.contains("scoped diff"), "{error}");
+}
+
+#[test]
+fn paired_map_keeps_observed_rust_directions_when_typescript_is_unavailable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language");
+    let snapshots =
+        ["expected", "expected-partial"].map(|name| snapshot_directory(&root.join(name)));
+    let summaries = snapshots
+        .each_ref()
+        .map(|snapshot| snapshot.summary(SummaryOptions::default()).unwrap());
+    let [before, after] = summaries
+        .each_ref()
+        .map(|summary| summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap());
+    let map = before.compare_map(
+        &after,
+        MapQuery {
+            grouping: MapGrouping::Files,
+            ..MapQuery::default()
+        },
+    );
+    assert_ne!(map.direction_issues, []);
+    assert_eq!(map.direction_counts.removed, None);
+    assert!(
+        map.directions.iter().any(|row| {
+            row.from == MapItemId::File("src/lib.rs")
+                && row.to == MapItemId::File("src/views.rs")
+                && row.change == Some(MapChange::Retained)
+        }),
+        "{:#?}",
+        map.directions
+    );
+    let ([old, new], omitted) = before.shared_capture(&after).unwrap();
+    assert_eq!(omitted.len(), 1);
+    let unavailable = omitted.first().unwrap();
+    assert_eq!(
+        (unavailable.path, unavailable.adapter),
+        ("nested", Some("typescript"))
+    );
+    assert_eq!(old.counts().files, 3);
+    assert_eq!(new.counts().files, 3);
+    let shared = old.compare_map(&new, MapQuery::default());
+    assert_eq!(shared.item_issues, []);
+    assert_eq!(shared.direction_issues, []);
+    assert_eq!(shared.cycle_issues, []);
+    assert_eq!(shared.direction_counts.removed, Some(0));
+}
+
+#[test]
+fn a_scoped_policy_frame_keeps_folders_outside_the_policy_module() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language");
+    let snapshot = snapshot_directory(&root.join("expected"));
+    let modules = [PolicyModule {
+        name: "go-code",
+        declaration: "nested/main.go",
+        files: &["nested/main.go"],
+    }];
+    let summary = snapshot
+        .summary(SummaryOptions {
+            modules: &modules,
+            ..SummaryOptions::default()
+        })
+        .unwrap();
+    let view = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let map = view.filtered_map(MapQuery {
+        grouping: MapGrouping::PolicyModules,
+        ..MapQuery::default()
+    });
+    assert!(map.items.iter().any(|item| {
+        item.id == MapItemId::Directory("nested/src")
+            && item.parent == Some(MapItemId::Directory("nested"))
+            && item.counts.files == 1
+    }));
 }
 
 #[test]

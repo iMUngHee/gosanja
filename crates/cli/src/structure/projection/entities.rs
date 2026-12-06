@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gosanja_core::identity::{Parsed, escape_component, parse};
 use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::position::{Range, Site};
-use gosanja_schema::snapshot::EntityRow;
+use gosanja_schema::snapshot::{EntityRow, Manifest, split_scoped_key};
 
 use super::Graph;
 use super::edges::selected_sites;
@@ -31,7 +31,11 @@ pub(super) fn package_key(manager: &str, name: &str) -> String {
     format!("{}:{}", escape_component(manager), escape_component(name))
 }
 
-fn package_id(entity: &EntityRow, packages: &BTreeMap<String, usize>) -> Option<usize> {
+fn package_id(
+    entity: &EntityRow,
+    packages: &BTreeMap<String, usize>,
+    composite: bool,
+) -> Option<usize> {
     if let Some(raw) = entity.symbol.as_deref() {
         let Ok(Parsed::Global(symbol)) = parse(raw) else {
             return None;
@@ -39,7 +43,12 @@ fn package_id(entity: &EntityRow, packages: &BTreeMap<String, usize>) -> Option<
         let prefix = package_key(&symbol.manager, &symbol.package);
         return packages.get(&prefix).copied();
     }
-    let (manager, rest) = entity.key.split_once(':')?;
+    let key = if composite {
+        split_scoped_key(&entity.key)?.1
+    } else {
+        &entity.key
+    };
+    let (manager, rest) = key.split_once(':')?;
     let (package, _) = rest.split_once(':')?;
     packages.get(&format!("{manager}:{package}")).copied()
 }
@@ -117,9 +126,15 @@ pub(super) fn index_entities<'a>(
         })
         .collect();
     let packages_by_entity: BTreeMap<_, _> = if rule.group_by == GroupBy::WorkspacePackage {
+        let composite = snapshot
+            .manifest
+            .as_ref()
+            .is_some_and(Manifest::is_composite);
         entities
             .iter()
-            .filter_map(|(&key, entity)| package_id(entity, &packages).map(|id| (key, id)))
+            .filter_map(|(&key, entity)| {
+                package_id(entity, &packages, composite).map(|id| (key, id))
+            })
             .collect()
     } else {
         BTreeMap::new()

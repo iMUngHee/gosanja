@@ -67,6 +67,10 @@ pub struct PairedMapReply {
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
     cycle_issues: Vec<PairedIssue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope_gaps: Option<[Vec<crate::dto::ScopeGap>; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted_paths: Option<Vec<String>>,
     cycle_test_basis: [CycleTestBasis; 2],
     test_files: [bool; 2],
     tools_match: bool,
@@ -146,14 +150,15 @@ impl From<ComparisonIssue<'_>> for PairedIssue {
             ComparisonIssue::SnapshotSchema => Self::SnapshotSchema,
             ComparisonIssue::Tool => Self::Tool,
             ComparisonIssue::Selection => Self::Scope,
-            ComparisonIssue::CaptureScope { path } => Self::CaptureScope { path: path.into() },
-            ComparisonIssue::Adapter { path } => Self::Adapter { path: path.into() },
-            ComparisonIssue::Indexer { path } => Self::Indexer { path: path.into() },
+            ComparisonIssue::CaptureScope { path, .. } => Self::CaptureScope { path: path.into() },
+            ComparisonIssue::Adapter { path, .. } => Self::Adapter { path: path.into() },
+            ComparisonIssue::Indexer { path, .. } => Self::Indexer { path: path.into() },
             ComparisonIssue::Layer {
                 path,
                 layer,
                 previous,
                 current,
+                ..
             } => Self::Layer {
                 path: path.into(),
                 layer: format!("{layer:?}"),
@@ -250,13 +255,7 @@ fn named_directories(key: &MapDirectionKey) -> Option<(&str, &str)> {
 }
 
 fn card(item: MapItem<'_>) -> MapCard {
-    MapCard {
-        definition: None,
-        key: item.id.into(),
-        parent: item.parent.map(Into::into),
-        expanded: item.expanded,
-        counts: item.counts.into(),
-    }
+    item.into()
 }
 
 fn summary<'a>(
@@ -283,7 +282,12 @@ fn summary<'a>(
 fn with_map<T>(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedMapRequest,
-    visit: impl FnOnce(PairedMap<'_>, [&SummaryView<'_, '_>; 2]) -> Result<T, SummaryError>,
+    visit: impl FnOnce(
+        PairedMap<'_>,
+        [&SummaryView<'_, '_>; 2],
+        MapQuery<'_>,
+        &[MapChange],
+    ) -> Result<T, SummaryError>,
 ) -> Result<T, SummaryError> {
     let previous = summary(&snapshots[0], request)?;
     let current = summary(&snapshots[1], request)?;
@@ -303,30 +307,27 @@ fn with_map<T>(
         .copied()
         .map(MapChange::from)
         .collect();
-    let pair = previous.compare_map_changes(
-        &current,
-        MapQuery {
-            grouping: if matches!(request.scope, MapParentScope::Snapshot) {
-                MapGrouping::PolicyModules
-            } else {
-                MapGrouping::Children
-            },
-            expanded: &expanded,
-            filter: MapFilter {
-                roles: &request.roles,
-                minimum_references: request.minimum_references,
-            },
+    let query = MapQuery {
+        grouping: if matches!(request.scope, MapParentScope::Snapshot) {
+            MapGrouping::PolicyModules
+        } else {
+            MapGrouping::Children
         },
-        &changes,
-    );
-    visit(pair, [&previous, &current])
+        expanded: &expanded,
+        filter: MapFilter {
+            roles: &request.roles,
+            minimum_references: request.minimum_references,
+        },
+    };
+    let pair = previous.compare_map_changes(&current, query, &changes);
+    visit(pair, [&previous, &current], query, &changes)
 }
 
 pub(crate) fn direction_evidence(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedDirectionEvidenceRequest,
 ) -> Result<PairedDirectionEvidence, SummaryError> {
-    with_map(snapshots, &request.map, |pair, views| {
+    with_map(snapshots, &request.map, |pair, views, _, _| {
         let side = request.side.index();
         let grouping = DependencyGrouping::from(request.grouping);
         if request.summary_directory {
@@ -383,6 +384,10 @@ pub(crate) fn direction_evidence(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "projects paired observations and their comparison basis together"
+)]
 pub(crate) fn project(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedMapRequest,
@@ -408,7 +413,39 @@ pub(crate) fn project(
             .iter()
             .zip(&current.scopes)
             .all(|(old, new)| old.layers == new.layers);
-    with_map(snapshots, request, |pair, views| {
+    with_map(snapshots, request, |pair, views, query, changes| {
+        let restricted = views[0].shared_capture(views[1]);
+        let omitted_paths = restricted.as_ref().map(|(_, omitted)| {
+            omitted
+                .iter()
+                .map(|scope| scope.path)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
+        let figure_views = match &restricted {
+            Some((restricted, _)) => restricted.each_ref(),
+            None => views,
+        };
+        let directions_comparable = pair.direction_issues.is_empty();
+        let format = |figures: &PairedMap<'_>| {
+            let counts = [figures.item_counts.into(), figures.direction_counts.into()];
+            let issues = [
+                &figures.item_issues,
+                &figures.direction_issues,
+                &figures.cycle_issues,
+            ]
+            .map(|row| row.iter().cloned().map(PairedIssue::from).collect());
+            (counts, issues)
+        };
+        let ([item_counts, direction_counts], [item_issues, direction_issues, cycle_issues]) =
+            if restricted.is_some() {
+                let [old, new] = figure_views;
+                format(&old.compare_map_changes(new, query, changes))
+            } else {
+                format(&pair)
+            };
         let hidden_directions = pair.hidden.tests.dependencies
             + pair.hidden.roles.dependencies
             + pair.hidden.minimum_references.dependencies
@@ -431,14 +468,35 @@ pub(crate) fn project(
             request,
             views,
             pair.test_files,
-            pair.direction_issues.is_empty(),
+            directions_comparable,
             &directions,
         );
         let cycle_files = std::array::from_fn(|side| {
             (!request.hide_tests || request.summary_test_basis || pair.test_files[side])
-                .then(|| views[side].cycle_counts().files_in_cycles)
+                .then(|| figure_views[side].cycle_counts().files_in_cycles)
+        });
+        let scope_gaps: [Vec<_>; 2] = std::array::from_fn(|side| {
+            snapshots[side]
+                .model()
+                .unavailable_scopes()
+                .into_iter()
+                .filter(|gap| match &request.scope {
+                    MapParentScope::Directory { path } => {
+                        gap.path == path
+                            || gosanja_schema::snapshot::scope_contains_file(gap.path, path)
+                            || gosanja_schema::snapshot::scope_contains_file(path, gap.path)
+                    }
+                    _ => true,
+                })
+                .map(crate::dto::ScopeGap::from)
+                .collect()
         });
         Ok(PairedMapReply {
+            omitted_paths,
+            scope_gaps: scope_gaps
+                .iter()
+                .any(|side| !side.is_empty())
+                .then_some(scope_gaps),
             items: pair
                 .items
                 .into_iter()
@@ -451,12 +509,12 @@ pub(crate) fn project(
                 .collect(),
             directions,
             summary_directions,
-            item_counts: pair.item_counts.into(),
-            direction_counts: pair.direction_counts.into(),
+            item_counts,
+            direction_counts,
             cycle_files,
-            item_issues: pair.item_issues.into_iter().map(Into::into).collect(),
-            direction_issues: pair.direction_issues.into_iter().map(Into::into).collect(),
-            cycle_issues: pair.cycle_issues.into_iter().map(Into::into).collect(),
+            item_issues,
+            direction_issues,
+            cycle_issues,
             cycle_test_basis: std::array::from_fn(|side| {
                 if cycle_files[side].is_none() {
                     CycleTestBasis::Unavailable

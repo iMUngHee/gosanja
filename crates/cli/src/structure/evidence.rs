@@ -41,6 +41,8 @@ impl<'a> Location<'a> {
 #[derive(Debug, Serialize)]
 pub(super) struct Notice<'a> {
     pub reason: &'a str,
+    #[serde(rename = "scope-id", skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -513,6 +513,28 @@
   padding-inline-end: 5px;
   color: var(--muted);
 }
+
+.map-explorer .react-aria-TreeItem[data-unavailable] {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block-end: 5px;
+}
+
+.map-tree-scope-status {
+  display: inline-flex;
+  align-items: baseline;
+  order: 1;
+  flex: 0 0 calc(100% - 24px);
+  gap: 4px;
+  margin-inline-start: 24px;
+  overflow-wrap: anywhere;
+}
+
+.map-tree-scope-status .atlas-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
 .compound-map {
   position: relative;
   display: flex;

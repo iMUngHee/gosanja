@@ -44,6 +44,7 @@ impl Impact {
 pub(super) struct Graph<'a> {
     pub nodes: Vec<&'a str>,
     pub files: BTreeMap<&'a str, Vec<usize>>,
+    file_owners: BTreeMap<&'a str, &'a str>,
     pub scopes: Vec<&'a Scope>,
     pub edges: BTreeMap<Pair, Edge<'a>>,
     pub impact: Impact,
@@ -56,6 +57,13 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
+    fn file_owner(&self, path: &str) -> Option<&'a str> {
+        self.file_owners
+            .get(path)
+            .copied()
+            .or_else(|| scope_for(&self.scopes, path).map(Scope::identity))
+    }
+
     pub fn notice(
         &mut self,
         reason: &'a str,
@@ -65,6 +73,7 @@ impl<'a> Graph<'a> {
     ) {
         self.notices.push(Notice {
             reason,
+            scope_id: path.and_then(|file| self.file_owners.get(file).copied()),
             path,
             line: None,
             gap: None,
@@ -87,7 +96,7 @@ impl<'a> Graph<'a> {
             .map(|(_, files)| files)
             .into_iter()
             .flatten()
-            .filter_map(|file| scope_for(&self.scopes, file).map(|scope| scope.path.as_str()))
+            .filter_map(|file| self.file_owner(file))
             .collect();
         let mut counts = BTreeMap::new();
         for (&(file, scope, gap), count) in &self.gap_rows {
@@ -139,6 +148,7 @@ impl<'a> Graph<'a> {
         if self.impact.pairs.insert(pair) {
             self.notices.push(Notice {
                 reason: "test-classification-unavailable",
+                scope_id: self.file_owners.get(site.file).copied(),
                 path: Some(site.file),
                 line: Some(site.line),
                 gap: None,
@@ -227,6 +237,15 @@ pub(super) fn build<'a>(
             .collect(),
         nodes,
         scopes,
+        file_owners: if manifest.is_composite() {
+            snapshot
+                .files
+                .iter()
+                .filter_map(|(_, file)| Some((file.path.as_str(), file.scope.as_deref()?)))
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
         edges: BTreeMap::new(),
         impact: Impact::default(),
         test_classification: Impact::default(),

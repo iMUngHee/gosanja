@@ -3,17 +3,17 @@
   "$id": "entity.schema.json",
   "type": "object",
   "properties": {
-    "key": {"$ref": "entity.schema.json#/$defs/key"},
+    "key": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "symbol": {"type": "string"},
     "kind": {"type": "string", "pattern": "^[^A-Z:]+:[^A-Z:]+$"},
     "role": {"enum": ["container", "type", "callable", "value", "member"]},
     "name": {"type": "string"},
     "name_src": {"type": "string", "pattern": "^adapter:[a-z0-9-]+/syntax$"},
     "key_stability": {"enum": ["positional"]},
-    "parent": {"$ref": "entity.schema.json#/$defs/key"},
+    "parent": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "virtual": {"const": true},
     "group": {"const": true},
-    "member_of": {"$ref": "entity.schema.json#/$defs/key"},
+    "member_of": {"$ref": "entity.schema.json#/$defs/graph-key"},
     "def": {
       "type": "object",
       "properties": {
@@ -74,6 +74,13 @@
     "key": {
       "type": "string",
       "pattern": "^(?:[^%:@~]|%(?:25|3A|40|7E))+:(?:[^%:@~]|%(?:25|3A|40|7E))+:(?:[^%@~]|%(?:25|40|7E))+(?:@(?:[^%:@~]|%(?:25|3A|40|7E))+){0,2}(?:~[1-9][0-9]*)?$"
+    },
+    "framed-key": {
+      "type": "string",
+      "pattern": "^scope:[1-9][0-9]*:[\\s\\S]+:[\\s\\S]+$"
+    },
+    "graph-key": {
+      "anyOf": [{"$ref": "#/$defs/key"}, {"$ref": "#/$defs/framed-key"}]
     },
     "provenance": {
       "type": "string",

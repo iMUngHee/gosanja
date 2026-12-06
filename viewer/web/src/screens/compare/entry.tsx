@@ -104,6 +104,7 @@ export function CompareEntry({
       fromArchive: boolean;
       hasOriginals: Record<Side, boolean>;
       receipts?: Record<Side, SnapshotReceipt>;
+      sideIdentity: Partial<Record<Side, string>>;
       bookmark?: PairedBookmark;
       evidence?: EvidenceSummary;
     }
@@ -192,6 +193,7 @@ export function CompareEntry({
         fromArchive: reply.fromArchive,
         hasOriginals: reply.hasOriginals,
         receipts: reply.receipts,
+        sideIdentity: reply.sideIdentity,
         bookmark,
       });
       performance.mark("gosanja.compare.admitted", { detail: reply.metrics });
@@ -271,6 +273,25 @@ export function CompareEntry({
     restore,
   }));
 
+  const oldTitle =
+    comparison?.receipts?.old.label ?? comparison?.view?.sides[0].project;
+  const newTitle =
+    comparison?.receipts?.new.label ?? comparison?.view?.sides[1].project;
+  const names = {
+    old: oldTitle ?? labels.oldSnapshot,
+    new: newTitle ?? labels.newSnapshot,
+  };
+  if (oldTitle && oldTitle === newTitle) {
+    for (const side of ["old", "new"] as const) {
+      const identity = comparison?.sideIdentity[side];
+      const shortId = identity?.replace(/^sha256:/, "").slice(0, 8);
+      names[side] =
+        shortId && comparison?.sideIdentity.old !== comparison?.sideIdentity.new
+          ? `${oldTitle} · ${shortId}`
+          : `${oldTitle} · ${labels[side]}`;
+    }
+  }
+
   return (
     <>
       {choosing && (
@@ -295,16 +316,7 @@ export function CompareEntry({
         <div hidden={choosing} className="compare-entry-screen">
           <PairedWorkspace
             key={comparison.revision}
-            title={{
-              old:
-                comparison.view?.sides[0].project ??
-                comparison.receipts?.old.label ??
-                labels.oldSnapshot,
-              new:
-                comparison.view?.sides[1].project ??
-                comparison.receipts?.new.label ??
-                labels.newSnapshot,
-            }}
+            title={names}
             send={comparison.worker.compare}
             theme={theme}
             bookmark={comparison.bookmark}

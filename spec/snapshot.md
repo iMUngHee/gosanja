@@ -1,4 +1,4 @@
-# Snapshot, schema 0.9
+# Snapshot, schemas 0.9 and 0.10
 
 A snapshot records facts established about one source tree at one moment. Its graph
 consists of eight files. The same input produces the same graph bytes. A snapshot
@@ -18,6 +18,71 @@ A [bundle](snapshot-bundle.md) transports the same files in one archive.
 
 Every file is always present. The conventions for paths, ranges and versions are in
 [README.md](README.md). The graph files hold positions and digests. The optional source set holds the original bytes.
+
+Schema 0.9 is the ordinary single-adapter or direct SCIP profile. Schema 0.10
+composes several declared adapter scopes in one project. Except where the
+[composition profile](#composition-profile) specifies a change, both use the
+same row types, positions and relation identities.
+
+## Composition profile
+
+A composite has at least two scopes. The manifest lists them in order of
+project-relative `path` and `requested_adapter`. The path is `.` for the project
+root. The scope's `id` is the requested adapter name, `@`, and that path. Split
+at the first `@` to recover the pair. Adapter names contain lowercase ASCII
+letters, digits and hyphens. The same directory can name several different
+adapters. `adapter` describes the actual producer after a successful describe.
+
+Each file, target and gap row has a `scope` field containing an ID. An indexed
+file belongs to exactly one admitted scope whose path contains that file. Two
+admitted scopes claiming the same project-relative file make the input invalid,
+even if both saw the same bytes. All positions and anchors use project
+coordinates. Build contexts are local to their scope, including contexts
+referred to by call evidence. Paths in diagnostic gaps can identify files the
+producer could not record. This does not transfer their provenance to another
+producer that did record those paths.
+
+Every entity, external and target identity is framed as
+`scope:<byte-length>:<scope-id>:<local-key>`. The decimal byte length has no
+leading zero and measures the UTF-8 bytes of the scope ID. The local key
+retains all its original qualifiers and collision suffixes. Parent and group
+links, definition and declaration files, syntax and build memberships, and
+relation evidence are checked against their owners. Targets sort by scope ID
+and key. For otherwise equal gap sort keys, compare scope IDs before comparing
+the serialised bytes.
+
+An observed external reference can resolve to a declaration in another
+admitted scope only when exactly one real identity has the same complete
+global SCIP symbol, including scheme and package version. A collision group
+is ambiguous. An unresolved or ambiguous reference retains its external
+target. Ambiguity also records an `ambiguous-scope-reference` gap at the
+observed source site, with layer `base` and provenance `core:scope`.
+A cross-scope `ref` carries the original raw symbol in `observed_symbol`. Its
+sites are nonempty and belong to the reference's innermost eligible body.
+Overlapping bodies that do not nest strictly do not own references. An
+exact local target, including a virtual container or group, rules out this
+resolution. For an unnamed virtual, readers recover the exact symbol from
+validated parent links and named descendants by removing one descriptor per
+hop. All witnesses agree. Local key assignment includes the raw symbols of
+externals resolved across scope boundaries. Other relations have no
+`observed_symbol`, and composition creates no inferred call.
+
+An unavailable base has one `scope-unavailable` gap with layer `base`,
+provenance `core:scope` and one of the following codes.
+
+| Code | Base state | Actual adapter recorded |
+| --- | --- | --- |
+| `scope-root-missing` | absent | no |
+| `adapter-not-installed` | absent | no |
+| `adapter-describe-failed` | failed | no |
+| `adapter-index-failed` | failed | yes |
+| `adapter-base-invalid` | failed | yes |
+
+An unavailable scope has no graph facts. Its optional layers keep
+`not-requested` for omitted layers. Requested layers with no producer or
+unsupported by the described producer are absent. An offered optional layer
+blocked by a failed base is failed, with `failed-layer` detail and code
+`base-unavailable`. At least one base must be admitted before publication.
 
 ## Guarantees
 

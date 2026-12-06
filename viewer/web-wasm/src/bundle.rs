@@ -1,4 +1,8 @@
-use gosanja_schema::bundle::{ComparisonArchive, Entry, is_source_name};
+use std::cell::Cell;
+
+use gosanja_schema::bundle::{
+    BUNDLE_NAME, ComparisonArchive, Entry, STRUCTURE_NAME, SnapshotBundleProfile, is_source_name,
+};
 use gosanja_viewer_model::bundle::{Archive, Directory, read_end};
 use serde::Serialize;
 use tsify::{Ts, Tsify};
@@ -61,14 +65,14 @@ impl BundleDirectory {
     pub fn read(&self, bytes: &[u8]) -> Result<BundleArchive, JsValue> {
         self.0
             .read(bytes)
-            .map(BundleArchive)
+            .map(|archive| BundleArchive(archive, Cell::new(None)))
             .map_err(|error| archive_problem(error.to_string()).into())
     }
 }
 
 #[wasm_bindgen]
 #[derive(Debug)]
-pub struct BundleArchive(Archive);
+pub struct BundleArchive(Archive, Cell<Option<SnapshotBundleProfile>>);
 
 #[wasm_bindgen]
 impl BundleArchive {
@@ -102,7 +106,21 @@ impl BundleArchive {
             .ok_or_else(|| archive_problem("missing bundle member"))?;
         entry
             .check_body(bytes)
-            .map_err(|error| archive_problem(error.to_string()).into())
+            .map_err(|error| JsValue::from(archive_problem(error.to_string())))?;
+        let problem = |error: gosanja_schema::bundle::Invalid| {
+            JsValue::from(archive_problem(error.to_string()))
+        };
+        if name == BUNDLE_NAME {
+            self.1
+                .set(Some(SnapshotBundleProfile::read(bytes).map_err(problem)?));
+        } else if let Some(profile) = self.1.get() {
+            if name == "manifest.json" {
+                profile.check_manifest(bytes).map_err(problem)?;
+            } else if name == STRUCTURE_NAME {
+                profile.check_structure(bytes).map_err(problem)?;
+            }
+        }
+        Ok(())
     }
 }
 
