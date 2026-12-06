@@ -1,5 +1,6 @@
 //! Observed reference and coverage figures for the Summary and selected scopes.
 
+mod compare_map;
 mod comparison;
 mod dependencies;
 mod map;
@@ -21,6 +22,9 @@ use crate::{PageRequest, QueryError, SnapshotModel};
 
 use super::{NodeId, SiteBasis, StructureError, StructureModel, StructureOptions};
 
+pub use compare_map::{
+    MapChange, MapObservation, PairedMap, PairedMapCounts, PairedMapDirection, PairedMapItem,
+};
 pub use comparison::{
     ChangeRows, Comparison, ComparisonIssue, CycleGroupChange, CycleSide, DirectionChange,
     DirectionName, FanInGrowth, Figure, InventoryChanges, InventoryGroup, InventoryItem,
@@ -308,6 +312,27 @@ impl<'snapshot> Summary<'snapshot> {
         scope: Scope<'_>,
         filter: ReferenceFilter,
     ) -> Result<SummaryView<'_, 'snapshot>, SummaryError> {
+        self.select(scope, filter, false)
+    }
+
+    /// Selects a directory for a paired query even if its recorded file set is empty.
+    /// Capture compatibility still determines whether an absence can be compared.
+    /// # Errors
+    /// Returns an error for a malformed directory or an unknown policy module.
+    pub fn comparison_view(
+        &self,
+        scope: Scope<'_>,
+        filter: ReferenceFilter,
+    ) -> Result<SummaryView<'_, 'snapshot>, SummaryError> {
+        self.select(scope, filter, true)
+    }
+
+    fn select(
+        &self,
+        scope: Scope<'_>,
+        filter: ReferenceFilter,
+        allow_empty_directory: bool,
+    ) -> Result<SummaryView<'_, 'snapshot>, SummaryError> {
         let files = &self.graph.data.tree.files;
         let (members, selection) = match scope {
             Scope::Snapshot => (files.iter().copied().collect(), Selection::Snapshot),
@@ -329,7 +354,7 @@ impl<'snapshot> Summary<'snapshot> {
                     .filter(|(file, _)| relative_to(&file.path, directory).is_some())
                     .map(|(_, &node)| node)
                     .collect();
-                if members.is_empty() {
+                if members.is_empty() && !allow_empty_directory {
                     return Err(SummaryError::UnknownScope);
                 }
                 (members, Selection::Directory(directory.to_owned()))

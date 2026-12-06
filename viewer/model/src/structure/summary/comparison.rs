@@ -284,6 +284,16 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
                 .map(|scope| (scope.path.as_str(), scope))
                 .collect();
         }
+        if let Selection::Directory(directory) = &self.selection
+            && self.members.is_empty()
+        {
+            return snapshot
+                .scope_index(directory)
+                .or_else(|| snapshot.file_scope(directory))
+                .into_iter()
+                .map(|id| (scopes[id].path.as_str(), &scopes[id]))
+                .collect();
+        }
         self.members
             .iter()
             .filter_map(|&node| snapshot.file_scope(self.summary.path(node)))

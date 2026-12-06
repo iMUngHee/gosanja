@@ -1,6 +1,9 @@
 //! Owns the two source models and the admitted comparison.
 
 use crate::bundle::{Original, Originals, archive_problem};
+use crate::compare_map_view::{
+    self, PairedDirectionEvidence, PairedDirectionEvidenceRequest, PairedMapReply, PairedMapRequest,
+};
 use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, CompareView};
 use crate::dto::{DisplayMessage as M, LimitName, Problem};
 use crate::source::{Attachment, SourceEvidence, SourceRequest};
@@ -200,17 +203,17 @@ pub struct CompareEvidenceSite {
 #[derive(Debug)]
 struct Comparison {
     snapshots: [ComparisonSnapshot; 2],
-    diff: DiffModel,
+    diff: Option<DiffModel>,
 }
 
 #[derive(Debug)]
-enum ComparisonSnapshot {
+pub(crate) enum ComparisonSnapshot {
     Plain(Box<SnapshotModel>),
     Reported(Box<ReportedSnapshot>),
 }
 
 impl ComparisonSnapshot {
-    fn model(&self) -> &SnapshotModel {
+    pub(crate) fn model(&self) -> &SnapshotModel {
         match self {
             Self::Plain(snapshot) => snapshot,
             Self::Reported(snapshot) => snapshot.snapshot(),
@@ -220,13 +223,21 @@ impl ComparisonSnapshot {
 
 #[derive(Debug)]
 struct BundleIntake {
-    descriptor: ComparisonDescriptor,
+    descriptor: Option<ComparisonDescriptor>,
     diff_identity: ComparisonDiffIdentity,
     builders: [Option<ReportedSnapshotBuilder>; 2],
     checked: [Option<Box<ReportedSnapshot>>; 2],
 }
 
 impl BundleIntake {
+    fn checked_snapshots(self) -> Result<[ComparisonSnapshot; 2], Problem> {
+        let [old, new] = self.checked;
+        Ok([
+            ComparisonSnapshot::Reported(old.ok_or_else(not_begun)?),
+            ComparisonSnapshot::Reported(new.ok_or_else(not_begun)?),
+        ])
+    }
+
     fn read(&mut self, side: usize, file: &str, bytes: &[u8]) -> Result<(), Problem> {
         let builder = &mut self.builders[side];
         if file == "manifest.json" && builder.is_none() && self.checked[side].is_none() {
@@ -272,19 +283,24 @@ impl CompareSession {
     }
 
     pub fn begin_bundle(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
-        if self.bundle.is_some()
-            || self.diff.is_some()
-            || self.comparison.is_some()
-            || self.snapshots.iter().any(Option::is_some)
-        {
-            return Err(invalid_request("comparison intake has already begun").into());
+        let descriptor = ComparisonDescriptor::read(bytes)
+            .map_err(|error| archive_problem(error.to_string()))?;
+        self.begin_reported(Some(descriptor)).map_err(Into::into)
+    }
+
+    pub fn begin_pair(&mut self) -> Result<(), JsValue> {
+        self.begin_reported(None).map_err(Into::into)
+    }
+
+    pub fn finish_pair(&mut self) -> Result<(), JsValue> {
+        let pair = self.bundle.take().ok_or_else(not_begun)?;
+        if pair.descriptor.is_some() {
+            return Err(invalid_request("a comparison bundle requires its included diff").into());
         }
-        self.bundle = Some(BundleIntake {
-            descriptor: ComparisonDescriptor::read(bytes)
-                .map_err(|error| archive_problem(error.to_string()))?,
-            diff_identity: ComparisonDiffIdentity::default(),
-            builders: [None, None],
-            checked: [None, None],
+        let snapshots = pair.checked_snapshots()?;
+        self.comparison = Some(Comparison {
+            snapshots,
+            diff: None,
         });
         Ok(())
     }
@@ -311,14 +327,18 @@ impl CompareSession {
                 policy: policy.as_deref(),
             })
             .map_err(|error| Problem::load(&error))?;
-        if identity != bundle.descriptor.snapshot_id(BundleSide::ALL[index]) {
+        if let Some(descriptor) = &bundle.descriptor
+            && identity != descriptor.snapshot_id(BundleSide::ALL[index])
+        {
             return Err(archive_problem(format!(
                 "{} snapshot-id does not match comparison.json",
                 BundleSide::ALL[index].name(),
             ))
             .into());
         }
-        if let PolicyAvailability::Unavailable(reason) = snapshot.policy_availability() {
+        if bundle.descriptor.is_some()
+            && let PolicyAvailability::Unavailable(reason) = snapshot.policy_availability()
+        {
             return Err(archive_problem(format!(
                 "{} structure attachment: {reason:?}",
                 BundleSide::ALL[index].name()
@@ -347,6 +367,9 @@ impl CompareSession {
         let manifest = file == "manifest.json";
         if let CompareBundle::Diff = role {
             if let Some(bundle) = &mut self.bundle {
+                if bundle.descriptor.is_none() {
+                    return Err(invalid_request("the snapshot pair does not carry a diff").into());
+                }
                 bundle.diff_identity.read(file, bytes).map_err(|expected| {
                     archive_problem(format!("expected comparison diff member {expected}"))
                 })?;
@@ -398,7 +421,11 @@ impl CompareSession {
             .into();
         let diff = self.diff.take().ok_or_else(not_begun)?;
         let snapshots = if let Some(bundle) = self.bundle.take() {
-            if !bundle.diff_identity.matches(bundle.descriptor.diff_id()) {
+            let descriptor = bundle
+                .descriptor
+                .as_ref()
+                .ok_or_else(|| invalid_request("the snapshot pair does not carry a diff"))?;
+            if !bundle.diff_identity.matches(descriptor.diff_id()) {
                 return Err(archive_problem("diff-id does not match comparison.json").into());
             }
             let [old, new] = bundle.checked;
@@ -420,7 +447,10 @@ impl CompareSession {
         let diff = diff
             .finish(snapshots[0].model(), snapshots[1].model(), &options)
             .map_err(|error| Problem::load(&error))?;
-        self.comparison = Some(Comparison { snapshots, diff });
+        self.comparison = Some(Comparison {
+            snapshots,
+            diff: Some(diff),
+        });
         Ok(())
     }
 
@@ -430,7 +460,43 @@ impl CompareSession {
     )]
     pub fn query(&self, request: Ts<CompareRequest>) -> Result<Ts<CompareView>, JsValue> {
         let request = request.to_rust().map_err(invalid_request)?;
-        compare_view::view(&self.comparison()?.diff, request)
+        compare_view::view(self.diff_model()?, request)
+            .map_err(invalid_request)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript value"
+    )]
+    pub fn paired_map(&self, request: Ts<PairedMapRequest>) -> Result<Ts<PairedMapReply>, JsValue> {
+        let request = request.to_rust().map_err(invalid_request)?;
+        let comparison = self.comparison()?;
+        compare_map_view::project(&comparison.snapshots, &request)
+            .map_err(invalid_request)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript value"
+    )]
+    pub fn paired_direction_evidence(
+        &self,
+        request: Ts<PairedDirectionEvidenceRequest>,
+    ) -> Result<Ts<PairedDirectionEvidence>, JsValue> {
+        let request = request.to_rust().map_err(invalid_request)?;
+        compare_map_view::direction_evidence(&self.comparison()?.snapshots, &request)
             .map_err(invalid_request)?
             .into_ts()
             .map_err(|error| {
@@ -631,7 +697,7 @@ impl CompareSession {
     )]
     pub fn reference_site_count(&self, side: Ts<CompareSide>) -> Result<usize, JsValue> {
         let side = side.to_rust().map_err(invalid_request)?;
-        Ok(self.comparison()?.diff.reference_site_count(side.into()))
+        Ok(self.diff_model()?.reference_site_count(side.into()))
     }
 
     #[expect(
@@ -644,7 +710,7 @@ impl CompareSession {
     ) -> Result<Option<usize>, JsValue> {
         let site = value.to_rust().map_err(invalid_request)?;
         let comparison = self.comparison()?;
-        Ok(comparison.diff.reference_site_ordinal(
+        Ok(self.diff_model()?.reference_site_ordinal(
             site.side.into(),
             comparison.snapshots[site.side.index()].model(),
             (&site.from, &site.to),
@@ -656,6 +722,30 @@ impl CompareSession {
 }
 
 impl CompareSession {
+    fn begin_reported(&mut self, descriptor: Option<ComparisonDescriptor>) -> Result<(), Problem> {
+        if self.bundle.is_some()
+            || self.diff.is_some()
+            || self.comparison.is_some()
+            || self.snapshots.iter().any(Option::is_some)
+        {
+            return Err(invalid_request("comparison intake has already begun"));
+        }
+        self.bundle = Some(BundleIntake {
+            descriptor,
+            diff_identity: ComparisonDiffIdentity::default(),
+            builders: [None, None],
+            checked: [None, None],
+        });
+        Ok(())
+    }
+
+    fn diff_model(&self) -> Result<&DiffModel, Problem> {
+        self.comparison()?
+            .diff
+            .as_ref()
+            .ok_or_else(|| invalid_request("the snapshot pair does not carry a diff"))
+    }
+
     fn snapshot(&self, side: CompareSide) -> Result<&SnapshotModel, Problem> {
         Ok(self.comparison()?.snapshots[side.index()].model())
     }

@@ -458,3 +458,46 @@ fn historical_detailed_summary_uses_observed_changes() {
         inventory.definitions_added, inventory.definitions_removed
     );
 }
+
+#[test]
+#[ignore = "requires the two captured release snapshot paths"]
+fn paired_map_matches_cli_release_scope() {
+    use gosanja_viewer_model::structure::summary::MapQuery;
+    let paths = [
+        "GOSANJA_SUMMARY_BASELINE_OLD",
+        "GOSANJA_SUMMARY_BASELINE_NEW",
+    ]
+    .map(|key| std::env::var_os(key).expect("captured release snapshot"));
+    let [previous, current] = paths
+        .each_ref()
+        .map(|path| release_snapshot(Path::new(path)));
+    let previous_summary = release_summary(&previous, Path::new(&paths[0]));
+    let current_summary = release_summary(&current, Path::new(&paths[1]));
+    let [old, new] = [&previous_summary, &current_summary].map(|side| {
+        side.view(
+            SummaryScope::Directory("crates/cli/src"),
+            ReferenceFilter::ExcludeTests,
+        )
+        .unwrap()
+    });
+    let pair = old.compare_map(&new, MapQuery::default());
+    let items = [
+        pair.item_counts.previous.unwrap(),
+        pair.item_counts.current.unwrap(),
+    ];
+    let directions = [
+        pair.direction_counts.previous.unwrap(),
+        pair.direction_counts.current.unwrap(),
+        pair.direction_counts.added.unwrap(),
+        pair.direction_counts.removed.unwrap(),
+    ];
+    assert!(pair.item_issues.is_empty(), "{:?}", pair.item_issues);
+    assert!(
+        pair.direction_issues.is_empty(),
+        "{:?}",
+        pair.direction_issues
+    );
+    println!("items: {items:?}; directions (old, new, added, gone): {directions:?}");
+    assert_eq!(items, [4, 8]);
+    assert_eq!(directions, [5, 17, 13, 1]);
+}

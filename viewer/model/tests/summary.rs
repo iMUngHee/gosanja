@@ -977,3 +977,109 @@ fn expanded_map_keeps_unplaced_targets_on_the_original_aggregate() {
         (1, 1)
     );
 }
+
+#[test]
+fn pair_keeps_a_recorded_direction_filtered_to_zero_and_uses_either_side_for_minimum() {
+    use gosanja_schema::snapshot::RefRole;
+    use gosanja_viewer_model::structure::summary::{
+        MapChange, MapFilter, MapGrouping, MapItemId, MapObservation, MapQuery,
+    };
+
+    let snapshot = fixture(false, "fixture", "present");
+    let previous = summary(&snapshot, Some(&[B]));
+    let current = summary(&snapshot, Some(&[]));
+    let [old, new] = [&previous, &current].map(|summary| {
+        summary
+            .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+            .unwrap()
+    });
+    let mut query = MapQuery {
+        grouping: MapGrouping::Files,
+        filter: MapFilter {
+            roles: &[RefRole::Write],
+            minimum_references: 2,
+        },
+        ..MapQuery::default()
+    };
+    let key = (MapItemId::File(A), MapItemId::File(B));
+    let pair = old.compare_map(&new, query);
+    let direction = pair
+        .directions
+        .iter()
+        .find(|edge| (edge.from, edge.to) == key)
+        .unwrap();
+    assert_eq!(direction.change, Some(MapChange::Changed));
+    assert!(matches!(&direction.previous, MapObservation::Value(edge) if edge.references() == 0));
+    let MapObservation::Value(current) = &direction.current else {
+        panic!("current direction is recorded")
+    };
+    assert_eq!(current.references(), 2);
+    assert_eq!(
+        current
+            .evidence(PageRequest {
+                offset: 1,
+                limit: 1
+            })
+            .unwrap()
+            .total,
+        2
+    );
+
+    let removed = old.compare_map_changes(&new, query, &[MapChange::Removed]);
+    assert!(
+        removed
+            .directions
+            .iter()
+            .all(|edge| (edge.from, edge.to) != key)
+    );
+    assert_eq!(removed.hidden, pair.hidden);
+    assert!(removed.hidden_change_directions > 0);
+
+    query.filter.minimum_references = 3;
+    let pair = old.compare_map(&new, query);
+    assert!(
+        pair.directions
+            .iter()
+            .all(|edge| (edge.from, edge.to) != key)
+    );
+    assert_eq!(pair.hidden.minimum_references.dependencies, 3);
+}
+
+#[test]
+fn pair_distinguishes_unavailable_test_files_from_a_declared_empty_list() {
+    use gosanja_viewer_model::structure::summary::{MapObservation, MapQuery};
+
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+    let read = |name| std::fs::read(root.join(name)).unwrap();
+    let mut builder = SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+    for table in Table::ALL {
+        builder.read_table(table, &read(table.file_name())).unwrap();
+    }
+    let snapshot = builder.finish().unwrap();
+    let prior = snapshot.summary(SummaryOptions::default()).unwrap();
+    let current = snapshot
+        .summary(SummaryOptions {
+            test_files: Some(PolicyTestFiles {
+                rule: "layers",
+                pattern: PATTERN,
+                files: &[],
+            }),
+            ..SummaryOptions::default()
+        })
+        .unwrap();
+    let [old, new] = [&prior, &current].map(|summary| {
+        summary
+            .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+            .unwrap()
+    });
+    let pair = old.compare_map(&new, MapQuery::default());
+    assert_eq!(pair.test_files, [false, true]);
+    assert!(!pair.items.is_empty());
+    for item in &pair.items {
+        assert!(matches!(item.previous, MapObservation::Unavailable));
+        assert!(matches!(item.current, MapObservation::Value(_)));
+        assert_eq!(item.change, None);
+    }
+    assert_eq!(pair.hidden.tests.files, 0);
+}

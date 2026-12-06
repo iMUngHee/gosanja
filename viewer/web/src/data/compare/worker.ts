@@ -10,6 +10,10 @@ import type {
   CompareReference,
   CompareRequest,
   CompareView,
+  PairedDirectionEvidence,
+  PairedDirectionEvidenceRequest,
+  PairedMapReply,
+  PairedMapRequest,
   SourceEvidence,
   SourceRequest,
 } from "../../../bindings/gosanja_web.js";
@@ -56,6 +60,8 @@ export type CompareCommand =
       profile?: CompareProfile;
       revisions?: RevisionIds;
     }
+  | { kind: "comparePairedMap"; request: PairedMapRequest }
+  | { kind: "comparePairedDirection"; request: PairedDirectionEvidenceRequest }
   | { kind: "compareQuery"; query: CompareRequest }
   | { kind: "compareAttachEvidence"; file: File }
   | { kind: "compareDetachEvidence" }
@@ -108,6 +114,8 @@ export type CompareReply =
       fromArchive: boolean;
       metrics: CompareOpenMetrics;
     }
+  | { kind: "comparePairedMapResult"; map: PairedMapReply }
+  | { kind: "comparePairedDirectionResult"; direction: PairedDirectionEvidence }
   | { kind: "compareResult"; view: CompareView }
   | { kind: "compareEvidenceAttached"; summary: EvidenceSummary }
   | { kind: "compareEvidenceDetached" }
@@ -325,6 +333,20 @@ export class CompareWorker {
           message: { label: "snapshotRequired" },
         } satisfies Problem;
       switch (command.kind) {
+        case "comparePairedMap":
+          send({
+            kind: "comparePairedMapResult",
+            map: active.session.paired_map(command.request),
+          });
+          break;
+        case "comparePairedDirection":
+          send({
+            kind: "comparePairedDirectionResult",
+            direction: active.session.paired_direction_evidence(
+              command.request,
+            ),
+          });
+          break;
         case "compareQuery":
           send({
             kind: "compareResult",

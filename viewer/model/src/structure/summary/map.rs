@@ -72,7 +72,7 @@ pub struct FilterTally {
 pub struct FilteredDependency<'a> {
     pub from: MapItemId<'a>,
     pub to: MapItemId<'a>,
-    sites: Vec<EdgeReferenceSite<'a>>,
+    pub(super) sites: Vec<EdgeReferenceSite<'a>>,
 }
 
 impl<'a> FilteredDependency<'a> {
@@ -114,9 +114,17 @@ pub struct FilteredMap<'a> {
 }
 
 #[derive(Debug, Default)]
-struct DirectionSites<'a> {
-    after_tests: usize,
-    sites: Vec<EdgeReferenceSite<'a>>,
+pub(super) struct DirectionSites<'a> {
+    pub(super) after_tests: usize,
+    pub(super) sites: Vec<EdgeReferenceSite<'a>>,
+}
+
+#[derive(Debug)]
+pub(super) struct MapProjection<'a> {
+    pub(super) paths: BTreeMap<NodeId, Vec<MapItemId<'a>>>,
+    pub(super) items: BTreeMap<MapItemId<'a>, MapItem<'a>>,
+    pub(super) directions: BTreeMap<(MapItemId<'a>, MapItemId<'a>), DirectionSites<'a>>,
+    pub(super) hidden_test_files: usize,
 }
 
 impl SummaryView<'_, '_> {
@@ -127,13 +135,51 @@ impl SummaryView<'_, '_> {
     /// A target without a recorded definition remains on its original aggregate endpoint.
     #[must_use]
     pub fn filtered_map(&self, query: MapQuery<'_>) -> FilteredMap<'_> {
+        let MapProjection {
+            items,
+            directions,
+            hidden_test_files,
+            ..
+        } = self.map_projection(query);
+        let mut hidden = FilterTally::default();
+        hidden.tests.files = hidden_test_files;
+        let dependencies = directions
+            .into_iter()
+            .filter_map(|((from, to), mut direction)| {
+                if direction.after_tests == 0 {
+                    hidden.tests.dependencies += 1;
+                } else if direction.sites.is_empty() {
+                    hidden.roles.dependencies += 1;
+                } else if direction.sites.len() < query.filter.minimum_references {
+                    hidden.minimum_references.dependencies += 1;
+                } else {
+                    direction.sites.sort();
+                    return Some(FilteredDependency {
+                        from,
+                        to,
+                        sites: direction.sites,
+                    });
+                }
+                None
+            })
+            .collect();
+
+        FilteredMap {
+            basis: self.basis(),
+            items: items.into_values().collect(),
+            dependencies,
+            hidden,
+        }
+    }
+
+    pub(super) fn map_projection(&self, query: MapQuery<'_>) -> MapProjection<'_> {
         let paths = self.map_cards(query.grouping, query.expanded);
         let snapshot = self.summary.graph.snapshot;
         let mut items = BTreeMap::<_, MapItem<'_>>::new();
-        let mut hidden = FilterTally::default();
+        let mut hidden_test_files = 0;
         for (&node, path) in &paths {
             if !self.includes(node) {
-                hidden.tests.files += 1;
+                hidden_test_files += 1;
                 continue;
             }
             let definitions = snapshot
@@ -184,32 +230,11 @@ impl SummaryView<'_, '_> {
             }
         }
 
-        let dependencies = directions
-            .into_iter()
-            .filter_map(|((from, to), mut direction)| {
-                if direction.after_tests == 0 {
-                    hidden.tests.dependencies += 1;
-                } else if direction.sites.is_empty() {
-                    hidden.roles.dependencies += 1;
-                } else if direction.sites.len() < query.filter.minimum_references {
-                    hidden.minimum_references.dependencies += 1;
-                } else {
-                    direction.sites.sort();
-                    return Some(FilteredDependency {
-                        from,
-                        to,
-                        sites: direction.sites,
-                    });
-                }
-                None
-            })
-            .collect();
-
-        FilteredMap {
-            basis: self.basis(),
-            items: items.into_values().collect(),
-            dependencies,
-            hidden,
+        MapProjection {
+            paths,
+            items,
+            directions,
+            hidden_test_files,
         }
     }
 

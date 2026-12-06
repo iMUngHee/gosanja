@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod bundle;
+mod compare_map_view;
 mod compare_session;
 mod compare_view;
 mod dto;

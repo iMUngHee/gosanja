@@ -49,9 +49,9 @@ file-level evidence, scoped policy counts are unavailable.
 Two native views can be compared directly from their snapshots. For each
 figure family the model returns the values on both sides and the reasons
 a change is unavailable. It supplies cycle files and observed directions
-that enter or leave when their scope and evidence are comparable. A later
-browser caller can wrap these queries in Session bindings and keep both
-loaded sessions in one worker and one WASM instance for comparison.
+that enter or leave when their scope and evidence are comparable. The
+Compare binding keeps both graphs in its worker and reuses those native
+queries for scoped comparisons.
 An opened bundle can provide its policy and report with the snapshot, with
 source byte identity checked before the report becomes query evidence.
 
@@ -73,6 +73,7 @@ the originating query.
 | `SummaryView::item_counts`, `dependencies` | A `DependencySelection` and, for dependencies, `Direction` and `DependencyGrouping` → `ItemCounts` or `Dependencies<'_>` on success. Open its `groups` and each group's `evidence` with `PageRequest`. |
 | `SummaryView::file_dependencies`, `file_dependency_sites` | Page the file pairs inside the view, then page a pair's `EdgeReferenceSite` rows by source and target path. |
 | `SummaryView::compare` | The other `SummaryView<'_, '_>` → `Comparison<'_>` with figure values and compatibility reasons. |
+| `SummaryView::compare_map`, `compare_map_changes` | The other view and a shared `MapQuery` → paired cards, directions, counts, and filter totals. |
 | `SummaryView::policy`, `compare_policy` | Typed `PolicyRule<'_>` evidence → `PolicyView<'_>` or `PolicyComparison<'_>`. Policy pages are optional when the selected scope cannot be attributed from the report. |
 
 For the map, call `view.filtered_map(query: MapQuery<'_>)` and use its `FilteredMap<'_>` as the source for cards, directions and filter
@@ -93,6 +94,14 @@ the exact sites used in its `references()` count. Use the direction's
 referenced definition. For standalone file, definition or scope panels, use
 `SummaryView::filtered_dependencies` with the chosen roles. These panels
 use the view's test basis and the selected roles, with no minimum arrow size.
+
+Compare uses the same projection on each side. It pairs cards by their
+typed paths or policy names and dependencies by their ordered endpoints.
+Tests and reference roles apply independently. Either side can satisfy
+the minimum count, and a selected change kind applies last. A recorded
+direction filtered to zero keeps its identity. An absent or unavailable
+observation has its own state. The binding opens the retained sites of
+the selected side using the same grouping and paging as the Map panel.
 
 Use the parent scope route, reference filter and `Cycle::id() -> String` in
 an address. Resolve the ID with `SummaryView::cycle_by_id(&str)` after opening

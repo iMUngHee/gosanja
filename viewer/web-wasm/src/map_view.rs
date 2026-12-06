@@ -24,7 +24,7 @@ pub enum MapParentScope {
 }
 
 impl MapParentScope {
-    fn native(&self) -> Scope<'_> {
+    pub(crate) fn native(&self) -> Scope<'_> {
         match self {
             Self::Snapshot => Scope::Snapshot,
             Self::Directory { path } => Scope::Directory(path),
@@ -56,7 +56,7 @@ pub enum MapKey {
 }
 
 impl MapKey {
-    fn native(&self) -> MapItemId<'_> {
+    pub(crate) fn native(&self) -> MapItemId<'_> {
         match self {
             Self::File { path } => MapItemId::File(path),
             Self::Directory { path } => MapItemId::Directory(path),
@@ -1038,7 +1038,7 @@ fn role_counts(
         .collect()
 }
 
-fn paged_dependencies(
+pub(crate) fn paged_dependencies(
     snapshot: &SnapshotModel,
     dependencies: &Dependencies<'_>,
     group: Option<&MapDependencyGroupKey>,

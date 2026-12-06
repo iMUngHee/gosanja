@@ -1597,3 +1597,21 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
     page.locator(".compound-map-surface canvas[data-ready=true]"),
   ).toBeVisible();
 });
+
+test("a comparison bundle shows model counts for the selected scope", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  await page
+    .getByLabel("Choose comparison file (.gj)")
+    .setInputFiles(archiveFixture);
+  const directions = page
+    .getByText("Dependencies in scope", { exact: true })
+    .locator("..")
+    .locator("dd");
+  await expect(directions).toHaveText("0 → 0 · +0 / −0");
+  await page.getByRole("button", { name: "Treemap", exact: true }).click();
+  await page.getByRole("button", { name: /^src · / }).click();
+  await expect(directions).toHaveText("3 → 3 · +0 / −0");
+});

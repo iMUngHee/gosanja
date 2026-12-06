@@ -164,6 +164,20 @@ try {
     checked.query({ route: { kind: "overview" } }).overview.selected,
     { added: 12, removed: 7, changed: 2, rekeyed: 2 },
   );
+  const scope = { kind: "directory", path: "src" };
+  const map = checked.paired_map({ scope });
+  assert.deepEqual(map.item_counts, { previous: 4, current: 4, added: 0, removed: 0 });
+  assert.deepEqual(map.direction_counts, { previous: 3, current: 3, added: 0, removed: 0 });
+  const [{ key: direction, current }] = map.directions;
+  const evidence = checked.paired_direction_evidence({
+    map: { scope },
+    side: "new",
+    direction,
+    grouping: "depending-file",
+  }).evidence;
+  assert.equal(evidence.kind, "value");
+  assert.equal(evidence.value.kind, "dependencies");
+  assert.equal(evidence.value.references, current.value);
   const old = checked.bundled_sources("old", read("old-sources.json")).files;
   const newer = checked.bundled_sources("new", read("new-sources.json")).files;
   assert.equal(archive.source_names().length, 8);
@@ -180,3 +194,34 @@ try {
   archive.free();
 }
 console.log("viewer: CLI comparison bundle checks graph and diff IDs and verifies a shared original on both sides");
+
+const single = join(fixture, "..", "rust-basic", "expected");
+const graph = await Promise.all(limits.report_graph_files.map((name) => readFile(join(single, name))));
+for (const incompatible of [false, true]) {
+  const paired = new CompareSession();
+  try {
+    paired.begin_pair();
+    for (const side of ["old", "new"]) {
+      for (const [index, name] of limits.report_graph_files.entries()) {
+        let bytes = graph[index];
+        if (incompatible && side === "old" && name === "manifest.json") {
+          const manifest = JSON.parse(bytes);
+          manifest.tool.version += "-incompatible";
+          bytes = Buffer.from(JSON.stringify(manifest));
+        }
+        paired.read(side, name, bytes);
+      }
+      paired.finish_bundle_side(side);
+    }
+    paired.finish_pair();
+    const map = paired.paired_map({ scope: { kind: "snapshot" } });
+    assert.ok(map.item_counts.previous > 0);
+    assert.equal(map.item_counts.previous, map.item_counts.current);
+    assert.equal(map.item_issues.some(({ kind }) => kind === "tool"), incompatible);
+    assert.ok(map.items.every(({ change }) => change === (incompatible ? undefined : "retained")));
+    assert.throws(() => paired.query({ route: { kind: "overview" } }), { kind: "request" });
+  } finally {
+    paired.free();
+  }
+}
+console.log("viewer: paired map groups the counted sites and preserves observations for incompatible producers");

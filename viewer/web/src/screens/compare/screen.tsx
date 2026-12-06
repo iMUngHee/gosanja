@@ -10,6 +10,7 @@ import type {
   CompareReference,
   CompareRow,
   CompareTile,
+  PairedMapReply,
 } from "../../../bindings/gosanja_web.js";
 import { problemFrom, type Problem } from "../../data/input.ts";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
@@ -491,6 +492,34 @@ export function CompareScreen({
 
   const activeModule =
     state.module === undefined ? undefined : index.get(state.module);
+  const activePath = activeModule?.path;
+  const pairedRef = useRef<number>(0);
+  const [paired, setPaired] = useState<PairedMapReply>();
+  useEffect(() => {
+    if (!visible) return;
+    const revision = ++pairedRef.current;
+    setPaired(undefined);
+    void send({
+      kind: "comparePairedMap",
+      request: {
+        scope: activePath
+          ? { kind: "directory", path: activePath }
+          : { kind: "snapshot" },
+        hide_tests: state.hideTests,
+      },
+    })
+      .then((reply) => {
+        if (
+          revision === pairedRef.current &&
+          reply.kind === "comparePairedMapResult"
+        )
+          setPaired(reply.map);
+      })
+      .catch(() => {});
+    return () => {
+      pairedRef.current++;
+    };
+  }, [activePath, send, state.hideTests, visible]);
   const added = number.format(report.selected.added);
   const removed = number.format(report.selected.removed);
   const changed = number.format(report.selected.changed);
@@ -825,6 +854,28 @@ export function CompareScreen({
             </>
           )}
         </p>
+        {paired && (
+          <dl>
+            {(
+              [
+                [labels.scopeItems, paired.item_counts],
+                [labels.scopeDirections, paired.direction_counts],
+              ] as const
+            ).map(([label, counts]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  {counts.previous === undefined || counts.current === undefined
+                    ? labels.scopeEvidenceUnavailable
+                    : `${number.format(counts.previous)} → ${number.format(counts.current)}`}
+                  {counts.added !== undefined &&
+                    counts.removed !== undefined &&
+                    ` · +${number.format(counts.added)} / −${number.format(counts.removed)}`}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <div className="compare-context">
           <div className="compare-options">
             <label>
