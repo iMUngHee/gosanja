@@ -86,6 +86,25 @@
 .shell-status-preferences {
   justify-content: flex-end;
 }
+.shell-panel-icon {
+  position: relative;
+  inline-size: 16px;
+  block-size: 13px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.shell-panel-icon::after {
+  position: absolute;
+  inset-block: 0;
+  border-inline-start: 1px solid currentColor;
+  content: "";
+}
+.shell-panel-icon[data-panel-side="left"]::after {
+  inset-inline-start: 4px;
+}
+.shell-panel-icon[data-panel-side="right"]::after {
+  inset-inline-end: 4px;
+}
 .viewer-shell .shell-icon-button,
 .viewer-shell .shell-command-button,
 .shell-overlay .shell-icon-button,
@@ -476,6 +495,7 @@
 }
 .shell-swatches button,
 .shell-segment button {
+  position: relative;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
@@ -484,6 +504,7 @@
 }
 .shell-swatches button {
   padding: 8px;
+  padding-inline-end: 18px;
   text-align: start;
   min-width: 0;
 }
@@ -508,10 +529,28 @@
 .shell-segment button {
   min-height: 24px;
   padding: 3px 8px;
+  padding-inline-start: 21px;
 }
 .shell-segment button[data-selected] {
   color: var(--text);
   background: var(--pale);
+}
+:is(.shell-swatches, .shell-segment) button[data-selected]::before {
+  position: absolute;
+  inline-size: 5px;
+  block-size: 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  content: "";
+}
+.shell-swatches button[data-selected]::before {
+  inset-inline-end: 8px;
+  inset-block-end: 10px;
+}
+.shell-segment button[data-selected]::before {
+  inset-inline-start: 8px;
+  inset-block-start: calc(50% - 6px);
 }
 .shell-colour-rows {
   border: 1px solid var(--line);

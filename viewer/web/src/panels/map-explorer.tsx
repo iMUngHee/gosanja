@@ -231,10 +231,10 @@ export function MapExplorer({
       <TreeItem
         id={entry.id}
         data-path={definition ? undefined : path}
+        data-folder={folder ? "" : undefined}
         textValue={entry.title}
         aria-label={entry.title}
         hasChildItems={folder || file}
-        onAction={() => (folder ? onEnter(entry.row) : onPick(entry.row))}
       >
         <TreeItemContent>
           {({ isExpanded }) => (
@@ -288,7 +288,18 @@ export function MapExplorer({
     }
   }
   return (
-    <aside className="map-explorer" aria-label={label}>
+    <aside
+      className="map-explorer"
+      aria-label={label}
+      onDoubleClick={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest("button")) return;
+        const path = target.closest<HTMLElement>("[data-folder]")?.dataset.path;
+        if (path === undefined) return;
+        const entry = find(treeRows, "folder:" + path);
+        if (entry) onEnter(entry.row);
+      }}
+    >
       <div className="map-panel-title">{label}</div>
       <input
         type="search"
@@ -302,7 +313,8 @@ export function MapExplorer({
         aria-busy={filtering}
         items={treeRows}
         selectionMode="single"
-        selectionBehavior="replace"
+        selectionBehavior="toggle"
+        disallowEmptySelection
         selectedKeys={selected ? [routeId(selected)] : []}
         expandedKeys={
           match ? new Set([...expanded, ...filterExpansion]) : expanded

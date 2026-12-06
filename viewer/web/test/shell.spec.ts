@@ -1,5 +1,16 @@
-import { expect, test } from "@playwright/test";
-import { openSnapshotUrl, searchDefinition } from "./shell-controls.ts";
+import { expect, test, type Locator } from "@playwright/test";
+import { resolve } from "node:path";
+import { env } from "node:process";
+import { fileURLToPath } from "node:url";
+import {
+  openSnapshotUrl,
+  searchDefinition,
+  showSummary,
+} from "./shell-controls.ts";
+
+const fixtures =
+  env.GOSANJA_FIXTURES ??
+  fileURLToPath(new URL("../../../fixtures", import.meta.url));
 
 test("Summary opens a second snapshot without a diff and restores its pair after visiting Map", async ({
   page,
@@ -242,4 +253,225 @@ test("a failed or cancelled replacement retains verified source and its address"
   await expect(page.locator(".shell-project-name")).toHaveText(
     "snapshot-bundle",
   );
+});
+
+test("moving through the explorer preserves source and gap selections", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await searchDefinition(page, "render");
+  const reader = page.getByRole("region", { name: "Source evidence" });
+  await expect(reader).toContainText("SHA-256 verified");
+  const tree = page.getByRole("treegrid", { name: "Explorer" });
+  const folder = tree.getByRole("row", { name: "src", exact: true });
+  await folder.press("ArrowDown");
+  await expect(reader).toContainText("SHA-256 verified");
+  await expect(reader).toContainText("src/views.rs:");
+  await expect(folder).not.toHaveAttribute("aria-selected", "true");
+
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/snap/ts-flow/");
+  await page.getByRole("button", { name: /Unindexed places/ }).click();
+  const gaps = page.getByRole("tabpanel", { name: "Indexing gaps" });
+  const filter = page.getByRole("searchbox", { name: "Filter file tree" });
+  await expect(gaps).toBeVisible();
+  await filter.press("Tab");
+  await expect
+    .poll(() =>
+      tree.evaluate((element) => element.contains(document.activeElement)),
+    )
+    .toBe(true);
+  await expect(gaps).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(gaps).toBeVisible();
+
+  const packages = tree.getByRole("row", { name: "packages", exact: true });
+  await packages.getByRole("button", { name: /^Expand packages/ }).click();
+  await expect(packages).toHaveAttribute("aria-expanded", "true");
+  await expect(gaps).toBeVisible();
+  await folder.press("Space");
+  await expect(folder).toHaveAttribute("aria-selected", "true");
+  await expect(gaps).toBeHidden();
+  await packages.click();
+  await expect(packages).toHaveAttribute("aria-selected", "true");
+  await folder.press("Enter");
+  await expect(folder).toHaveAttribute("aria-selected", "true");
+  const scope = page.locator(".map-navigation");
+  await expect(
+    scope.getByRole("button", { name: "Enter scope" }),
+  ).toBeVisible();
+  await folder.dblclick();
+  await expect(
+    scope.getByRole("button", { name: "Parent scope" }),
+  ).toBeVisible();
+});
+
+test("the Find highlight, active descendant and Enter use the same result", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const find = page.getByRole("dialog", { name: "Find" });
+  const query = find.getByRole("textbox");
+  const options = find.getByRole("option");
+  const active = find.locator('[role="option"][data-active="true"]');
+
+  async function expectActive(index: number) {
+    const id = await options.nth(index).getAttribute("id");
+    expect(id).toBeTruthy();
+    await expect(active).toHaveAttribute("id", id!);
+    await expect(query).toHaveAttribute("aria-activedescendant", id!);
+  }
+
+  await query.fill(".rs");
+  await expect(options.nth(1)).toBeVisible();
+  await expectActive(0);
+  await query.press("ArrowDown");
+  await expectActive(1);
+  await query.press("ArrowUp");
+  await expectActive(0);
+  await query.fill("no-matching-result-50709");
+  await expect(options).toHaveCount(0);
+  await expect(query).not.toHaveAttribute("aria-activedescendant", /.+/);
+  await query.fill("render");
+  await expect(options.first()).toContainText("render");
+  await expectActive(0);
+  await query.press("Enter");
+  await expect(find).toBeHidden();
+  await expect(
+    page.getByRole("region", { name: "Source evidence" }),
+  ).toContainText("src/views.rs:");
+});
+
+test("the Summary map uses its allotted area at both audit sizes", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await showSummary(page);
+  const preview = page.locator(".summary-preview-canvas");
+  const canvas = preview.locator("canvas[data-ready=true]");
+  for (const [width, height] of [
+    [1600, 1000],
+    [1280, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(canvas).toBeVisible();
+    await expect
+      .poll(() =>
+        preview.evaluate((frame) => {
+          const area = frame.getBoundingClientRect();
+          const drawn = frame
+            .querySelector("canvas[data-ready=true]")!
+            .getBoundingClientRect();
+          return [
+            Math.round(area.width - drawn.width),
+            Math.round(area.height - drawn.height),
+          ];
+        }),
+      )
+      .toEqual([0, 0]);
+  }
+});
+
+test("the Summary rule header and module names stay whole", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(resolve(fixtures, "snapshot-structure-report/example.gj"));
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: "Summary" })
+    .click();
+  const table = page.locator(".summary-rules");
+  const header = table.getByRole("columnheader", { name: "Permission" });
+  await expect(header).toBeVisible();
+  await expect
+    .poll(() =>
+      header.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        return new Set(Array.from(text.getClientRects(), (rect) => rect.y))
+          .size;
+      }),
+    )
+    .toBe(1);
+  const rule = table.getByRole("link", { name: "entry → views", exact: true });
+  await expect(rule.locator(".summary-rule-module")).toHaveText([
+    "entry",
+    "views",
+  ]);
+});
+
+test("the header buttons mark and toggle the corresponding panel", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  const header = page.locator(".shell-title");
+  for (const [side, label, panel] of [
+    ["left", "Toggle explorer", ".map-explorer"],
+    ["right", "Toggle reader", ".map-selection"],
+  ]) {
+    const button = header.getByRole("button", { name: label, exact: true });
+    await expect(button.locator(`[data-panel-side="${side}"]`)).toBeVisible();
+    await expect(page.locator(panel)).toBeVisible();
+    await button.press("Enter");
+    await expect(page.locator(panel)).toBeHidden();
+    await button.click();
+    await expect(page.locator(panel)).toBeVisible();
+  }
+});
+
+test("a check visibly follows each setting's selection", async ({ page }) => {
+  await page.goto("/viewer/?lang=en");
+  await page
+    .locator(".shell-rail")
+    .getByRole("button", { name: "Settings" })
+    .click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const appearance = settings.getByRole("radio", { name: "Catppuccin" });
+  await appearance.press("Space");
+  await expect(appearance).toHaveAttribute("aria-checked", "true");
+  const selected = settings.getByRole("radio", { checked: true });
+  const unselected = settings.getByRole("radio", { checked: false });
+  await expect(selected).toHaveCount(5);
+  const checkCount = (controls: Locator) =>
+    controls.evaluateAll(
+      (buttons) =>
+        buttons.filter((button) => {
+          const check = getComputedStyle(button, "::before");
+          return check.content !== "none" && parseFloat(check.width) > 0;
+        }).length,
+    );
+  expect(await checkCount(selected)).toBe(5);
+  expect(await checkCount(unselected)).toBe(0);
+});
+
+test("a narrow file ranking row preserves its full filename", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await showSummary(page);
+  const heading = page.getByRole("heading", { name: "Most depended-on files" });
+  const ranking = page.locator(".summary-widget").filter({ has: heading });
+  const row = ranking.locator(".summary-link").first();
+  await expect(row).toBeVisible();
+  await row.evaluate((element) => {
+    (element as HTMLElement).style.inlineSize = "145px";
+  });
+  const name = row.locator(".summary-file-label code");
+  await expect
+    .poll(() =>
+      name.evaluate((element) => element.scrollWidth - element.clientWidth),
+    )
+    .toBeLessThanOrEqual(1);
 });

@@ -991,59 +991,71 @@ export function Dashboard({ openMap }: DashboardProps) {
         >
           {rule ? (
             <>
-              <table className="summary-rules">
-                <caption>
-                  {caption ??
-                    t(
-                      "보고서에 세는 기준이 없습니다.",
-                      "The report has no counting basis.",
-                    )}
-                </caption>
-                <thead>
-                  <tr>
-                    <th>{t("허용", "Permission")}</th>
-                    <th>{t("의존", "Dependency")}</th>
-                    <th>{t("보고서 참조", "Report references")}</th>
-                    <th>{t("지도 참조", "Map references")}</th>
-                    <th>
-                      {t(
-                        "대상 정의를 찾지 못함",
-                        "Target definition unresolved",
+              <div className="summary-rules-scroll">
+                <table className="summary-rules">
+                  <caption>
+                    {caption ??
+                      t(
+                        "보고서에 세는 기준이 없습니다.",
+                        "The report has no counting basis.",
                       )}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rule.declarations.items.map((row) => (
-                    <tr key={row.from + "\n" + row.to + row.scope}>
-                      <td>
-                        {row.held
-                          ? t("보류", "Held")
-                          : row.scope === "test"
-                            ? t("테스트만", "Tests only")
-                            : t("허용", "Allowed")}
-                      </td>
-                      <td>
-                        <Link onPress={() => policyDirection(row.from, row.to)}>
-                          <code>
-                            {row.from} → {row.to}
-                          </code>
-                        </Link>
-                      </td>
-                      <td>{number(row.references)}</td>
-                      <td className="summary-count-basis">
-                        {row.map_references === undefined
-                          ? t("선 없음", "No line")
-                          : BigInt(row.references) ===
-                              BigInt(row.map_references)
-                            ? t("같음", "Same")
-                            : number(row.map_references)}
-                      </td>
-                      <td>{number(row.unresolved ?? "0")}</td>
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th>{t("허용", "Permission")}</th>
+                      <th>{t("의존", "Dependency")}</th>
+                      <th>{t("보고서 참조", "Report references")}</th>
+                      <th>{t("지도 참조", "Map references")}</th>
+                      <th>
+                        {t(
+                          "대상 정의를 찾지 못함",
+                          "Target definition unresolved",
+                        )}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {rule.declarations.items.map((row) => (
+                      <tr key={row.from + "\n" + row.to + row.scope}>
+                        <td>
+                          {row.held
+                            ? t("보류", "Held")
+                            : row.scope === "test"
+                              ? t("테스트만", "Tests only")
+                              : t("허용", "Allowed")}
+                        </td>
+                        <td>
+                          <Link
+                            onPress={() => policyDirection(row.from, row.to)}
+                          >
+                            <code className="summary-rule-pair">
+                              <span className="summary-rule-module">
+                                {row.from}
+                              </span>{" "}
+                              <span className="summary-rule-target">
+                                →{" "}
+                                <span className="summary-rule-module">
+                                  {row.to}
+                                </span>
+                              </span>
+                            </code>
+                          </Link>
+                        </td>
+                        <td>{number(row.references)}</td>
+                        <td className="summary-count-basis">
+                          {row.map_references === undefined
+                            ? t("선 없음", "No line")
+                            : BigInt(row.references) ===
+                                BigInt(row.map_references)
+                              ? t("같음", "Same")
+                              : number(row.map_references)}
+                        </td>
+                        <td>{number(row.unresolved ?? "0")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               {more(rule.declarations.total, rule.declarations.items.length)}
               {rule.observations.total > 0 && (
                 <Button

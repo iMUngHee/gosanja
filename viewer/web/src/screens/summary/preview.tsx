@@ -91,6 +91,7 @@ export function SummaryPreview({
           toggleDirection={noop}
           canReset={false}
           scope="summary-preview"
+          fitAll
           showCardCounts
           alwaysLabels={false}
           formatNumber={number}

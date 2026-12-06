@@ -1,12 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import {
-  Button,
-  Input,
-  Label,
-  ListBox,
-  ListBoxItem,
-  TextField,
-} from "react-aria-components";
+import { useEffect, useId, useState } from "react";
+import { Button, Input, Label, TextField } from "react-aria-components";
 import type { Row } from "../../bindings/gosanja_web.js";
 import type { SearchMatches } from "../data/find.ts";
 import { useDisplay } from "../i18n/display-text.ts";
@@ -52,8 +45,6 @@ export function CommandDialog({
   openResult: (row: Row) => void;
 }) {
   const listId = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const { text, formatNumber, messages } = useDisplay();
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -99,15 +90,12 @@ export function CommandDialog({
       : [];
   const total = found.length + visibleCommands.length;
   const active = Math.min(index, Math.max(0, total - 1));
+  const optionId = (item: number) => `${listId}-option-${item}`;
+  const activeId = total ? optionId(active) : undefined;
   useEffect(() => {
-    const option = list.current?.querySelector<HTMLElement>(
-      '[data-active="true"]',
-    );
-    if (option) {
-      input.current?.setAttribute("aria-activedescendant", option.id);
-      option.scrollIntoView({ block: "nearest" });
-    } else input.current?.removeAttribute("aria-activedescendant");
-  }, [active, total, value]);
+    if (open && activeId)
+      document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [open, activeId, total, value]);
   const activate = (item: number) => {
     const result = found[item];
     const command = visibleCommands[item - found.length];
@@ -136,10 +124,10 @@ export function CommandDialog({
           {copy.commandPlaceholder}
         </Label>
         <Input
-          ref={input}
           autoFocus
           placeholder={copy.commandPlaceholder}
-          aria-controls={listId}
+          aria-controls={total ? listId : undefined}
+          aria-activedescendant={activeId}
           autoComplete="off"
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || !total) return;
@@ -164,9 +152,9 @@ export function CommandDialog({
           <div className="shell-settings-label">
             {found.length ? copy.commandResults : copy.commands}
           </div>
-          <ListBox
+          <div
+            role="listbox"
             id={listId}
-            ref={list}
             aria-label={found.length ? copy.commandResults : copy.commands}
           >
             {found.map((row, item) => {
@@ -188,13 +176,14 @@ export function CommandDialog({
                 : (badges[rawKind.toLowerCase()] ??
                   (rawKind || copy.definitionKind));
               return (
-                <ListBoxItem
-                  id={`result-${item}`}
+                <div
+                  role="option"
+                  id={optionId(item)}
                   key={`result-${item}`}
-                  textValue={name}
                   className="shell-command-result"
+                  aria-selected={active === item}
                   data-active={active === item}
-                  onAction={() => activate(item)}
+                  onClick={() => activate(item)}
                 >
                   <span className="shell-result-kind" data-kind={badge}>
                     {badge}
@@ -206,25 +195,26 @@ export function CommandDialog({
                       {row.location && `:${row.location.line + 1}`}
                     </small>
                   )}
-                </ListBoxItem>
+                </div>
               );
             })}
             {visibleCommands.map((item, offset) => (
-              <ListBoxItem
-                id={item.id}
+              <div
+                role="option"
+                id={optionId(found.length + offset)}
                 key={item.id}
-                textValue={item.title}
                 className="shell-command-result"
+                aria-selected={active === found.length + offset}
                 data-active={active === found.length + offset}
-                onAction={() => activate(found.length + offset)}
+                onClick={() => activate(found.length + offset)}
               >
                 <AtlasIcon name="open" />
                 <span>{item.title}</span>
                 {item.detail && <small>{item.detail}</small>}
                 {item.shortcut && <kbd>{item.shortcut}</kbd>}
-              </ListBoxItem>
+              </div>
             ))}
-          </ListBox>
+          </div>
         </div>
       ) : value ? (
         <p className="shell-command-empty" role="status">

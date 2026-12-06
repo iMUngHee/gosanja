@@ -95,7 +95,11 @@ export function ViewerShell({
                   aria-keyshortcuts="Control+B"
                   onPress={toggleExplorer}
                 >
-                  <AtlasIcon name="folder" />
+                  <span
+                    className="shell-panel-icon"
+                    data-panel-side="left"
+                    aria-hidden="true"
+                  />
                 </Button>
                 <Tooltip className="shell-tooltip">
                   {copy.toggleExplorer} <kbd>Ctrl B</kbd>
@@ -108,7 +112,11 @@ export function ViewerShell({
                   aria-keyshortcuts="Control+J"
                   onPress={toggleReader}
                 >
-                  <AtlasIcon name="source" />
+                  <span
+                    className="shell-panel-icon"
+                    data-panel-side="right"
+                    aria-hidden="true"
+                  />
                 </Button>
                 <Tooltip className="shell-tooltip">
                   {copy.toggleReader} <kbd>Ctrl J</kbd>

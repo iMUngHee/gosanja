@@ -6,7 +6,7 @@
 
 .summary-preview-canvas {
   height: 234px;
-  width: min(100%, 440px);
+  width: 100%;
   margin-inline: auto;
 }
 
@@ -15,6 +15,9 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+.summary-preview > .summary-preview-canvas > .compound-map {
+  padding-block-end: 0;
 }
 
 .summary-preview {
@@ -431,27 +434,30 @@
 
 .summary-file-label {
   display: flex;
+  flex: 1 1 0;
   align-items: baseline;
   gap: 6px;
-  min-width: 0;
-}
-
-.summary-file-label code,
-.summary-file-label small {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: min-content;
   white-space: nowrap;
 }
 
 .summary-file-label code {
-  flex: 0 1 auto;
-  max-width: 65%;
+  flex: none;
 }
 
 .summary-link .summary-file-label > small {
+  flex: 1 1 0;
+  min-width: 0;
   margin-inline-start: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   direction: rtl;
   text-align: left;
+}
+
+.summary-file-label ~ meter {
+  flex: 0 1 30%;
+  min-width: 0;
 }
 
 .summary-file-label + span {
@@ -516,6 +522,17 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+}
+.summary-rules-scroll {
+  overflow-x: auto;
+}
+.summary-rules th,
+.summary-rule-pair {
+  overflow-wrap: normal;
+}
+.summary-rule-module,
+.summary-rule-target {
+  white-space: nowrap;
 }
 
 .summary-rules caption {

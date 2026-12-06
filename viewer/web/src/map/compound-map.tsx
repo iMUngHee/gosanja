@@ -77,6 +77,7 @@ export function CompoundMap({
   canReset,
   scope,
   selected,
+  fitAll = false,
   showCardCounts,
   alwaysLabels,
   formatNumber,
@@ -100,6 +101,7 @@ export function CompoundMap({
   canReset: boolean;
   scope: string;
   selected?: MapItem;
+  fitAll?: boolean;
   showCardCounts: boolean;
   alwaysLabels: boolean;
   formatNumber: (value: number) => string;
@@ -149,7 +151,8 @@ export function CompoundMap({
       const previous = viewport.current;
       viewport.current = next;
       if (active.current && next.width && next.height) {
-        if (!previous.width || !previous.height)
+        if (fitAll) active.current.map.fit(next.width, next.height);
+        else if (!previous.width || !previous.height)
           active.current.map.fit_initial(next.width, next.height);
         else
           active.current.map.pan(
@@ -161,7 +164,7 @@ export function CompoundMap({
     });
     observer.observe(area);
     return () => observer.disconnect();
-  }, []);
+  }, [fitAll]);
 
   useEffect(() => {
     let live = true;
@@ -216,9 +219,13 @@ export function CompoundMap({
         }
         const { width, height } = viewport.current;
         const previous = active.current;
-        map.fit_initial(width, height);
+        if (fitAll) map.fit(width, height);
+        else map.fit_initial(width, height);
         const saved =
-          previous && !resetCamera.current && lastScope.current === scope
+          !fitAll &&
+          previous &&
+          !resetCamera.current &&
+          lastScope.current === scope
             ? previous.map.view_state()
             : undefined;
         if (saved) {
@@ -258,7 +265,7 @@ export function CompoundMap({
     return () => {
       live = false;
     };
-  }, [directions, flow, formatNumber, items, pins, scope, verdicts]);
+  }, [directions, fitAll, flow, formatNumber, items, pins, scope, verdicts]);
 
   useEffect(
     () => () => {
