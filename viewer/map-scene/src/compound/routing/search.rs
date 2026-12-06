@@ -485,7 +485,11 @@ mod tests {
         assert!(refined[0].len() * refined[1].len() > GRID_LIMIT);
         let precise = room.search(EDGE, from, to, &refined).unwrap().unwrap();
         assert_eq!(precise.last(), Some(&to));
-        assert!(precise.array_windows().all(|&[a, b]| room.clear(EDGE, a, b)));
+        assert!(
+            precise
+                .array_windows()
+                .all(|&[a, b]| room.clear(EDGE, a, b))
+        );
         let mut search = room.clone();
         let mut route = vec![from];
         search.connect(EDGE, from, to, &mut route).unwrap();

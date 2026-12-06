@@ -82,6 +82,13 @@ test("a file opens its definition scope and Esc retains the chosen definition", 
   await expect(whole).toHaveAttribute("aria-pressed", "true");
   expect(navigation(page).map.selection).toEqual({ kind: "definition", key });
   expect(navigation(page).focus).toEqual(location);
+  await page.keyboard.press("Escape");
+  await expect(whole).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => navigation(page).map.selection).toBeUndefined();
+  await expect(page.locator(".compound-map-surface canvas")).toHaveAttribute(
+    "data-painted-selection",
+    "",
+  );
 });
 
 test("file tree selection and explicit scope entry have separate keyboard and pointer actions", async ({

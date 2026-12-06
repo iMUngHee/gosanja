@@ -5,6 +5,7 @@ export function MapWorkspace({
   className,
   drawer,
   sourceOpen,
+  dismissSelection,
   dismissDrawer,
   dismissSource,
   children,
@@ -13,6 +14,7 @@ export function MapWorkspace({
   className: string;
   drawer?: string;
   sourceOpen?: boolean;
+  dismissSelection?: () => boolean;
   dismissDrawer: () => void;
   dismissSource: () => void;
   children: ReactNode;
@@ -23,15 +25,18 @@ export function MapWorkspace({
       className={className}
       style={style}
       onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        const target = event.target as HTMLElement;
         if (
-          (!drawer && !sourceOpen) ||
-          event.key !== "Escape" ||
-          event.defaultPrevented
-        )
+          !target.closest("input, textarea, select, [contenteditable=true]") &&
+          dismissSelection?.()
+        ) {
+          event.preventDefault();
           return;
-        const panel = (event.target as HTMLElement).closest<HTMLElement>(
-          "[data-map-drawer]",
-        )?.dataset.mapDrawer;
+        }
+        if (!drawer && !sourceOpen) return;
+        const panel =
+          target.closest<HTMLElement>("[data-map-drawer]")?.dataset.mapDrawer;
         const closing = panel ?? (sourceOpen ? "source" : drawer);
         if (!closing) return;
         event.preventDefault();

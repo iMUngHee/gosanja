@@ -391,6 +391,7 @@ export function CompoundWorkspace({
   const mapArea = useRef<HTMLElement>(null);
   const toolbar = useRef<HTMLElement>(null);
   const selectedCard = useRef<MapKey | undefined>(undefined);
+  const clearedDefinitionScope = useRef<string | undefined>(undefined);
   const scopeId = JSON.stringify(scope);
   const scene = projection?.model;
   const fileScope = scope.kind === "file" ? scope : undefined;
@@ -422,7 +423,9 @@ export function CompoundWorkspace({
       ? (fileMap?.outline.find((row) => row.key === selection.key) ??
         scene?.cards.find((card) => card.definition?.key === selection.key)
           ?.definition)
-      : focused;
+      : clearedDefinitionScope.current === scopeId
+        ? undefined
+        : focused;
   const titles = useMemo(
     () =>
       new Map(
@@ -617,10 +620,13 @@ export function CompoundWorkspace({
   }, [queryKey, retryRevision, send, scopeId]);
 
   useEffect(() => {
-    if (!focused || selection) return;
+    if (clearedDefinitionScope.current !== scopeId)
+      clearedDefinitionScope.current = undefined;
+    if (!focused || selection || clearedDefinitionScope.current === scopeId)
+      return;
     setSelection({ kind: "definition", key: focused.key });
     if (!addressFocus) openSource(focused.location.file, focused.location);
-  }, [focused, selection, addressFocus]);
+  }, [focused, selection, addressFocus, scopeId]);
 
   useEffect(() => {
     if (!fileScope || !fileMap?.expired_anchor) return;
@@ -1294,6 +1300,20 @@ export function CompoundWorkspace({
     }
   }
 
+  function clearSelection() {
+    if (scopeSummary && !activeDefinition) return;
+    clearedDefinitionScope.current =
+      fileScope?.view.kind === "focused" ? scopeId : undefined;
+    selectedCard.current = undefined;
+    setRoute(undefined);
+    setSelection(undefined);
+    changeGroup();
+    setShared([]);
+    setAddressFocus(undefined);
+    setSource((history) => ({ ...history, index: -1 }));
+    setPanel("source");
+  }
+
   useEffect(() => {
     if (!action || lastAction.current === action.id) return;
     lastAction.current = action.id;
@@ -1324,14 +1344,7 @@ export function CompoundWorkspace({
         showWholeFile();
         return;
       }
-      selectedCard.current = undefined;
-      setRoute(undefined);
-      setSelection(undefined);
-      changeGroup();
-      setShared([]);
-      setAddressFocus(undefined);
-      setSource((history) => ({ ...history, index: -1 }));
-      setPanel("source");
+      clearSelection();
     }
     if (action.kind === "result")
       openRow(action.row, action.row.route?.kind === "entity");
@@ -2181,6 +2194,7 @@ export function CompoundWorkspace({
             onPins={savePins}
             onUnplacedLabels={setUnplacedLabels}
             onSelect={choose}
+            onClear={clearSelection}
             onShared={showShared}
             enter={enter}
             ink={ink}

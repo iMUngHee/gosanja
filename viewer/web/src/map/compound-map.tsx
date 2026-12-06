@@ -193,6 +193,7 @@ export function CompoundMap({
   onPins,
   onUnplacedLabels,
   onSelect,
+  onClear,
   onShared,
   enter,
   ink,
@@ -225,6 +226,7 @@ export function CompoundMap({
   onPins: (pins: Pins, reset?: boolean) => void;
   onUnplacedLabels: (ids: number[]) => void;
   onSelect: (item: MapItem) => void;
+  onClear?: () => void;
   onShared: (ids: number[]) => void;
   enter: (id: number) => void;
   ink: ReadonlyMap<number, string>;
@@ -369,7 +371,7 @@ export function CompoundMap({
     | {
         request: object;
         before?: MapItem;
-        item: MapItem;
+        item?: MapItem;
       }
     | undefined
   >(undefined);
@@ -1410,11 +1412,20 @@ export function CompoundMap({
     return () => surface.removeEventListener("wheel", wheel);
   }, []);
 
-  function selectCanvas(item: MapItem) {
-    if (!interactive) return;
-    localSelection.current = { request: layoutRequest, before: selected, item };
-    setPaint((value) => value + 1);
-    startTransition(() => onSelect(item));
+  function selectCanvas(item?: MapItem) {
+    if (!interactive || (!item && !onClear)) return;
+    if (item || currentSelection) {
+      localSelection.current = {
+        request: layoutRequest,
+        before: selected,
+        item,
+      };
+      setPaint((value) => value + 1);
+    }
+    startTransition(() => {
+      if (item) onSelect(item);
+      else onClear?.();
+    });
   }
 
   function finish(event: PointerEvent<HTMLCanvasElement>) {
@@ -1457,6 +1468,7 @@ export function CompoundMap({
     else if (picked?.kind === "directions" && picked.ids.length === 1)
       selectCanvas({ kind: "edge", id: picked.ids[0] });
     else if (picked?.kind === "directions") onShared(picked.ids);
+    else selectCanvas();
   }
 
   function renderPeerCue({ side, id, count, caption, position }: PeerCue) {

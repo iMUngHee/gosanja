@@ -686,6 +686,17 @@ export function PairedWorkspace({
     setShared([]);
   }
 
+  function clearSelection() {
+    if (!selection && !sources && !shared.length && !directoryEvidence)
+      return false;
+    sourceRequest.current++;
+    select(undefined);
+    setSources(undefined);
+    setShared([]);
+    setDirectoryEvidence(false);
+    return true;
+  }
+
   async function openSource(
     side: Side,
     location: Location,
@@ -941,6 +952,7 @@ export function PairedWorkspace({
         }
       }}
       selected={selected}
+      onClear={clearSelection}
       showCardCounts
       unavailableCards={unavailableCards}
       alwaysLabels
@@ -995,6 +1007,7 @@ export function PairedWorkspace({
     <MapWorkspace
       className="compound-workspace paired-workspace"
       sourceOpen={!!sources}
+      dismissSelection={clearSelection}
       dismissDrawer={() => setReaderOpen(false)}
       dismissSource={() => setSources(undefined)}
     >
@@ -1205,13 +1218,7 @@ export function PairedWorkspace({
                   : text.changes}
             </h2>
             {selection && (
-              <button
-                type="button"
-                onClick={() => {
-                  select(undefined);
-                  setSources(undefined);
-                }}
-              >
+              <button type="button" onClick={clearSelection}>
                 {text.backToScope}
               </button>
             )}

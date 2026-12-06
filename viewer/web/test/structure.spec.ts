@@ -186,6 +186,31 @@ async function openLargeFolderFixture(
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 
+test("Structure clears selection on empty click and Escape but keeps it after panning", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  const surface = canvas(page);
+  await pick(page, /lib\.rs → views\.rs/);
+  await expect(surface).toHaveAttribute("data-painted-selection", /^edge:/);
+  const bounds = (await surface.boundingBox())!;
+  const empty = { x: bounds.x + 8, y: bounds.y + 8 };
+  await page.mouse.move(empty.x, empty.y);
+  await page.mouse.down();
+  await page.mouse.move(empty.x + 30, empty.y + 24, { steps: 3 });
+  await page.mouse.up();
+  await expect(surface).toHaveAttribute("data-painted-selection", /^edge:/);
+  await page.mouse.click(empty.x, empty.y);
+  await expect(surface).toHaveAttribute("data-painted-selection", "");
+  await expect(panel(page).locator(".map-scope-summary")).toBeVisible();
+  await expect.poll(() => address(page).map.selection).toBeUndefined();
+  await page.goBack();
+  await expect(surface).toHaveAttribute("data-painted-selection", /^edge:/);
+  await surface.press("Escape");
+  await expect(surface).toHaveAttribute("data-painted-selection", "");
+  await expect(panel(page).locator(".map-scope-summary")).toBeVisible();
+});
+
 for (const fromAddress of [false, true]) {
   for (const hideTests of [false, true]) {
     const entry = fromAddress ? "address" : "parent";

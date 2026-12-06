@@ -287,6 +287,47 @@ test("Compare keeps the legend inside the map and the filter on its title row", 
   await expect(page.getByRole("dialog", { name: "Filter" })).toBeVisible();
 });
 
+test("Compare clears selection on empty click and Escape but keeps it after panning", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(archiveFixture);
+  const compare = page.locator(".paired-workspace");
+  const surface = compare.locator(
+    ".compound-map-surface canvas[data-ready=true]",
+  );
+  await expect(surface).toBeVisible();
+  await observeCard(page, "src");
+  const card = await cardPoint(page);
+  await page.mouse.click(card.x, card.y);
+  await expect(surface).toHaveAttribute("data-painted-selection", /^card:/);
+  const bounds = (await surface.boundingBox())!;
+  const empty = { x: bounds.x + 8, y: bounds.y + 8 };
+  await page.mouse.move(empty.x, empty.y);
+  await page.mouse.down();
+  await page.mouse.move(empty.x + 30, empty.y + 24, { steps: 3 });
+  await page.mouse.up();
+  await expect(surface).toHaveAttribute("data-painted-selection", /^card:/);
+  await page.mouse.click(empty.x, empty.y);
+  await expect(surface).toHaveAttribute("data-painted-selection", "");
+  await expect(compare.locator(".paired-selection h2")).toHaveText(
+    "Changes in scope",
+  );
+  await expect
+    .poll(() => pairedAddress(page.url()).bookmark.selection)
+    .toBeUndefined();
+  await page.goBack();
+  await expect(surface).toHaveAttribute("data-painted-selection", /^card:/);
+  await surface.press("Escape");
+  await expect(surface).toHaveAttribute("data-painted-selection", "");
+  await expect(compare.locator(".paired-selection h2")).toHaveText(
+    "Changes in scope",
+  );
+});
+
 test("a failed paired scope restores the admitted graph and can be retried", async ({
   page,
 }) => {
