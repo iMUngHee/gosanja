@@ -98,6 +98,32 @@ export function readCompoundFrame(packed: PackedCompoundScene): CompoundFrame {
 
 const labelFontSize = (zoom: number) => Math.max(11 / zoom, 12);
 
+export type PaintedRoutes = {
+  directions: ReadonlySet<number>;
+  single: boolean;
+  shared: boolean;
+  feedback: boolean;
+};
+
+export function readPaintedRoutes({
+  strokes,
+  members,
+}: Pick<CompoundFrame, "strokes" | "members">): PaintedRoutes {
+  const directions = new Set<number>();
+  let single = false;
+  let shared = false;
+  let feedback = false;
+  for (let i = 0; i < strokes.length; i += 4) {
+    const first = strokes[i];
+    const count = strokes[i + 1];
+    for (let j = first; j < first + count; j++) directions.add(members[j]);
+    single ||= count === 1;
+    shared ||= count > 1;
+    feedback ||= count > 0 && Boolean(strokes[i + 2] & 2);
+  }
+  return { directions, single, shared, feedback };
+}
+
 export function measureDirectionLabel(
   context: CanvasRenderingContext2D,
   label: string,
@@ -131,6 +157,7 @@ export function paintCompound(
     paintBackground,
     paintForeground,
     onLabel,
+    emphasis,
   }: {
     hidden: ReadonlySet<number>;
     muted: ReadonlySet<number>;
@@ -143,6 +170,7 @@ export function paintCompound(
     paintBackground?: (context: CanvasRenderingContext2D) => void;
     paintForeground?: (context: CanvasRenderingContext2D) => void;
     onLabel?: (id: number, box: PaintBox) => void;
+    emphasis?: ReadonlySet<number>;
   },
 ): number {
   const { x, y, zoom } = camera;
@@ -209,10 +237,12 @@ export function paintCompound(
     const from = frame.directions[i + 1];
     const to = frame.directions[i + 2];
     if (
-      id === hovered ||
-      (selected?.kind === "edge" && selected.id === id) ||
-      (selected?.kind === "card" &&
-        (selected.id === from || selected.id === to))
+      emphasis
+        ? emphasis.has(id)
+        : id === hovered ||
+          (selected?.kind === "edge" && selected.id === id) ||
+          (selected?.kind === "card" &&
+            (selected.id === from || selected.id === to))
     ) {
       focus.add(id);
       activeCards.add(from);

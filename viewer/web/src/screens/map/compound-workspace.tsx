@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -57,7 +58,7 @@ import { useMapCopy } from "../../i18n/map-copy.ts";
 import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { FileIcon, fileIconSource } from "../../icons/file-icon.tsx";
-import { CompoundMap } from "../../map/compound-map.tsx";
+import { CompoundMap, type MapLegend } from "../../map/compound-map.tsx";
 import type {
   DefinitionCardAnchor,
   DefinitionCameraControl,
@@ -70,7 +71,7 @@ import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapPolicyEvidence } from "../../panels/map-policy-evidence.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
-import { Notice } from "../../ui/notice.js";
+import { Notice, StatePanel } from "../../ui/notice.js";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
 import {
@@ -117,6 +118,52 @@ const noPins: StoredPin[] = [];
 const concurrentProjectionRows = 256;
 const explorerLimits = { initial: 262, minimum: 200, maximum: 460 };
 const readerLimits = { initial: 500, minimum: 340, maximum: 880 };
+
+function EvidenceTabPanel({
+  id,
+  active,
+  children,
+  hint,
+}: {
+  id: Panel;
+  active: boolean;
+  children: ReactNode;
+  hint: string;
+}) {
+  const pane = useRef<HTMLDivElement>(null);
+  const contents = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  useLayoutEffect(() => {
+    const scroller = pane.current;
+    const body = contents.current;
+    if (!active || !scroller || !body) return;
+    const update = () =>
+      setMoreBelow(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1,
+      );
+    const size = new ResizeObserver(update);
+    size.observe(scroller);
+    size.observe(body);
+    scroller.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      size.disconnect();
+      scroller.removeEventListener("scroll", update);
+    };
+  }, [active]);
+  return (
+    <>
+      <TabPanel id={id} ref={pane}>
+        <div ref={contents}>{children}</div>
+      </TabPanel>
+      {active && moreBelow && (
+        <p className="map-evidence-scroll-hint" aria-hidden="true">
+          ↓ {hint}
+        </p>
+      )}
+    </>
+  );
+}
 
 function usePanelWidth(panel: string, limits: typeof readerLimits) {
   const name = "gosanja-width-" + panel;
@@ -353,6 +400,21 @@ export function CompoundWorkspace({
     undefined,
   );
   const [filterOpen, setFilterOpen] = useState(false);
+  const [legend, setLegend] = useState<MapLegend>();
+  const [legendFocus, setLegendFocus] = useState<{
+    scope: MapScope;
+    mark: string;
+  }>();
+  const updateLegend = useCallback((next: MapLegend) => {
+    setLegend(next);
+    setLegendFocus((current) =>
+      current && !next.verdicts.includes(current.mark) ? undefined : current,
+    );
+  }, []);
+  const legendVerdict =
+    legendFocus?.scope === scope && legend?.verdicts.includes(legendFocus.mark)
+      ? legendFocus.mark
+      : undefined;
   const [explorer, setExplorer] = useState(() => innerWidth >= 960);
   const [reader, setReader] = useState(
     () => innerWidth >= 1280 || Boolean(initialFile || initial?.map?.panel),
@@ -1974,6 +2036,7 @@ export function CompoundWorkspace({
                 {({ close }) => (
                   <>
                     <Button
+                      autoFocus
                       onPress={() => {
                         close();
                         openRow({
@@ -2003,10 +2066,10 @@ export function CompoundWorkspace({
             </Popover>
           </DialogTrigger>
           {scope.kind !== "snapshot" && scope.kind !== "cycle" && (
-            <span>{scopeTitle(scope, copy.home)}</span>
+            <code>{scopeTitle(scope, copy.home)}</code>
           )}
           {scope.kind === "cycle" && (
-            <span className="map-scope-cycle">{cycleTitle}</span>
+            <code className="map-scope-cycle">{cycleTitle}</code>
           )}
           {scope.kind !== "snapshot" && (
             <button
@@ -2113,38 +2176,43 @@ export function CompoundWorkspace({
           <div
             className="map-projection-error"
             data-layout-failure={failedLayout ? "" : undefined}
+            data-retaining={Boolean(failedLayout?.recovered ?? scene)}
           >
-            {failedLayout ? (
-              <Notice
-                description={copy.layoutFailed(
-                  scopeTitle(failedLayout.scope, copy.home),
-                  failedLayout.recovered,
-                )}
-                diagnosticText={failedLayout.diagnostic}
-                labels={messages}
-              />
-            ) : (
-              problem && <ProblemNotice problem={problem} />
-            )}
-            {retryTarget && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRetry(undefined);
-                  setLayoutFailure(undefined);
-                  restoreNavigation(retryTarget, false);
-                  setRetryRevision((previous) => previous + 1);
-                }}
-              >
-                {copy.retry}
-              </button>
-            )}
+            <StatePanel title={copy.canvas.unavailable}>
+              {failedLayout ? (
+                <Notice
+                  description={copy.layoutFailed(
+                    scopeTitle(failedLayout.scope, copy.home),
+                    failedLayout.recovered,
+                  )}
+                  diagnosticText={failedLayout.diagnostic}
+                  labels={messages}
+                />
+              ) : (
+                problem && <ProblemNotice problem={problem} contextInDetails />
+              )}
+              {retryTarget && (
+                <button
+                  type="button"
+                  className="shell-button shell-primary"
+                  onClick={() => {
+                    toolbar.current?.querySelector("button")?.focus();
+                    setRetry(undefined);
+                    setLayoutFailure(undefined);
+                    restoreNavigation(retryTarget, false);
+                    setRetryRevision((previous) => previous + 1);
+                  }}
+                >
+                  {copy.retry}
+                </button>
+              )}
+            </StatePanel>
           </div>
         )}
         {!failedLayout && !problem && !scene && (
-          <p className="map-scope-loading" role="status">
-            {copy.loadingScope}
-          </p>
+          <div className="map-projection-error" role="status">
+            <StatePanel title={copy.loadingScope} />
+          </div>
         )}
         {scene?.expired_cycle && (
           <p role="status">
@@ -2193,6 +2261,8 @@ export function CompoundWorkspace({
             }}
             onPins={savePins}
             onUnplacedLabels={setUnplacedLabels}
+            onLegendChange={updateLegend}
+            legendVerdict={legendVerdict}
             onSelect={choose}
             onClear={clearSelection}
             onShared={showShared}
@@ -2343,45 +2413,68 @@ export function CompoundWorkspace({
             </ul>
           </div>
         </section>
-        {scene && graph.directions.length > 0 && (
-          <ul className="map-legend" aria-label={copy.legend}>
-            <li>
-              <i aria-hidden="true" className="map-legend-single" />
-              {copy.singleDirection}
-            </li>
-            <li>
-              <i aria-hidden="true" className="map-legend-shared" />
-              {copy.shared}
-            </li>
-            <li>
-              <i aria-hidden="true" className="map-legend-feedback" />
-              {copy.feedbackDirection}
-            </li>
-            {selected?.kind === "card" && (
-              <>
-                <li style={{ color: "var(--map-outgoing)" }}>
-                  ─ {copy.outgoing}
-                </li>
-                <li style={{ color: "var(--map-incoming)" }}>
-                  ─ {copy.incoming}
-                </li>
-              </>
+        <div className="map-legend-slot">
+          <ul
+            className="map-legend"
+            aria-label={copy.legend}
+            aria-hidden={!scene || !legend}
+          >
+            {scene && legend?.single && (
+              <li>
+                <i aria-hidden="true" className="map-legend-single" />
+                {copy.singleDirection}
+              </li>
             )}
-            {scene.active_rule && !fileScope && (
-              <>
-                <li style={{ color: "var(--green)" }}>
-                  ✓ {copy.policyVerdict.allowed}
-                </li>
-                <li style={{ color: "var(--amber)" }}>
-                  ◐ {copy.policyVerdict["test-only"]}
-                </li>
-                <li style={{ color: "var(--red)" }}>
-                  × {copy.policyVerdict.violation}
-                </li>
-              </>
+            {scene && legend?.shared && (
+              <li>
+                <i aria-hidden="true" className="map-legend-shared" />
+                {copy.shared}
+              </li>
             )}
+            {scene && legend?.feedback && (
+              <li>
+                <i aria-hidden="true" className="map-legend-feedback" />
+                {copy.feedbackDirection}
+              </li>
+            )}
+            {scene && legend?.outgoing && (
+              <li style={{ color: "var(--map-outgoing)" }}>
+                ─ {copy.outgoing}
+              </li>
+            )}
+            {scene && legend?.incoming && (
+              <li style={{ color: "var(--map-incoming)" }}>
+                ─ {copy.incoming}
+              </li>
+            )}
+            {scene &&
+              (
+                [
+                  ["allowed", "✓ ", "--green"],
+                  ["test-only", "◐ ", "--amber"],
+                  ["violation", "× ", "--red"],
+                  ["held", "… ", "--tertiary"],
+                ] as const
+              ).map(([verdict, mark, color]) =>
+                legend?.verdicts.includes(mark) ? (
+                  <li key={verdict} style={{ color: `var(${color})` }}>
+                    <button
+                      type="button"
+                      aria-pressed={legendVerdict === mark}
+                      onClick={() =>
+                        setLegendFocus(
+                          legendVerdict === mark ? undefined : { scope, mark },
+                        )
+                      }
+                    >
+                      {mark}
+                      {copy.policyVerdict[verdict]}
+                    </button>
+                  </li>
+                ) : null,
+              )}
           </ul>
-        )}
+        </div>
       </section>
       {reader && (
         <aside className="map-selection" aria-label={activeTitle}>
@@ -2491,9 +2584,9 @@ export function CompoundWorkspace({
                                 copy[tab],
                                 copy.siteCount(formatNumber(detail.references)),
                                 detail.unplaced
-                                  ? formatNumber(detail.unplaced) +
-                                    " " +
-                                    copy.unplacedTargets
+                                  ? copy.unplacedTargetCount(
+                                      formatNumber(detail.unplaced),
+                                    )
                                   : null,
                                 detail.unlocated
                                   ? formatNumber(detail.unlocated) +
@@ -2539,15 +2632,15 @@ export function CompoundWorkspace({
                           </span>
                         )}
                         {(!scene.scope_gap || scene.counts.files > 0) && (
-                          <>
-                            <span className="map-scope-counts">
-                              {formatNumber(scene.counts.files)} {copy.files}
-                            </span>
-                            <span>
-                              {formatNumber(scene.counts.definitions)}{" "}
-                              {copy.definitions}
-                            </span>
-                          </>
+                          <span className="map-scope-counts">
+                            {copy.cardFileCount(
+                              formatNumber(scene.counts.files),
+                            )}
+                            {" · "}
+                            {copy.cardDefinitionCount(
+                              formatNumber(scene.counts.definitions),
+                            )}
+                          </span>
                         )}
                         <button
                           type="button"
@@ -2815,7 +2908,11 @@ export function CompoundWorkspace({
                   </div>
                 )}
             </TabPanel>
-            <TabPanel id="definitions">
+            <EvidenceTabPanel
+              id="definitions"
+              active={panel === "definitions"}
+              hint={copy.moreBelow}
+            >
               {fileMap && !activeDefinition ? (
                 <section aria-label={copy.fileDefinitions}>
                   <ul className="map-detail-rows">
@@ -2887,7 +2984,7 @@ export function CompoundWorkspace({
               ) : (
                 <p>{copy.noEntries}</p>
               )}
-            </TabPanel>
+            </EvidenceTabPanel>
             {(["incoming", "outgoing"] as const).map((tab) => {
               const evidence = (
                 <MapDependencyEvidence
@@ -2921,7 +3018,12 @@ export function CompoundWorkspace({
                 />
               );
               return (
-                <TabPanel id={tab} key={tab}>
+                <EvidenceTabPanel
+                  id={tab}
+                  key={tab}
+                  active={panel === tab}
+                  hint={copy.moreBelow}
+                >
                   {neighborhood && (
                     <ul className="map-evidence-rows map-neighbor-rows">
                       {neighborhood[tab].rows.map(({ key, references }) => {
@@ -2996,7 +3098,7 @@ export function CompoundWorkspace({
                     <p className="map-detail-basis">{copy.drawnBasis}</p>
                   )}
                   {!neighborhoodKey && evidence}
-                </TabPanel>
+                </EvidenceTabPanel>
               );
             })}
             {panel === "gaps" && (

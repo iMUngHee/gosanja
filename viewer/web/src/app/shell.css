@@ -28,8 +28,8 @@
     "status status" 24px / 44px minmax(0, 1fr);
   height: 100dvh;
   min-height: 280px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--type-body);
+  line-height: var(--line-body);
   background: var(--canvas);
 }
 .shell-title {
@@ -41,8 +41,8 @@
       1fr
     );
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: var(--space-3);
+  padding: 0 var(--pane-inset);
   background: var(--chrome);
   border-bottom: 1px solid var(--line);
 }
@@ -115,15 +115,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--muted);
-  padding: 0 9px;
-  min-height: 28px;
+  padding: 0 var(--space-2);
+  min-height: var(--control-min);
   background: transparent;
   font: inherit;
-  text-align: start;
+  text-align: center;
 }
 .viewer-shell .shell-icon-button,
 .shell-overlay .shell-icon-button {
@@ -177,8 +177,8 @@
 .shell-overlay button[data-focus-visible],
 .shell-overlay input[data-focus-visible],
 .shell-command-result[data-focus-visible] {
-  outline: 2px solid var(--indigo);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .shell-rail {
   grid-area: rail;
@@ -475,7 +475,7 @@
 }
 .shell-modal-header,
 .shell-modal-footer {
-  padding: 12px 16px;
+  padding: var(--space-3) var(--dialog-inset);
 }
 .shell-modal-header {
   border-bottom: 1px solid var(--line);
@@ -485,8 +485,8 @@
 }
 .shell-modal-header h2 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--type-body);
+  font-weight: var(--weight-strong);
 }
 .shell-modal-header .shell-icon-button {
   width: 24px;
@@ -494,13 +494,14 @@
 }
 .shell-settings-content {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px 16px;
+  gap: var(--space-3);
+  padding: var(--dialog-inset);
 }
 .shell-settings-label {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--type-caption);
+  line-height: var(--line-small);
+  font-weight: var(--weight-strong);
 }
 .shell-swatches {
   display: grid;
@@ -542,8 +543,8 @@
 }
 .shell-segment button {
   min-height: 24px;
-  padding: 3px 8px;
-  padding-inline-start: 21px;
+  padding: var(--space-1) var(--space-2);
+  padding-inline-start: calc(var(--space-3) + var(--space-2));
 }
 .shell-segment button[data-selected] {
   color: var(--text);
@@ -573,11 +574,11 @@
 }
 .shell-colour-row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 24px;
+  grid-template-columns: 16px minmax(0, 1fr);
   min-height: 30px;
   align-items: center;
-  gap: 8px;
-  padding: 0 9px;
+  gap: var(--space-2);
+  padding-inline: var(--pane-inset);
   border-bottom: 1px solid var(--line);
 }
 .shell-colour-row > span:first-child {
@@ -588,8 +589,8 @@
 }
 .shell-colour-row > div {
   display: grid;
-  grid-template-columns: minmax(100px, 145px) minmax(24px, 1fr) 9ch;
-  gap: 8px;
+  grid-template-columns: minmax(0, 145px) minmax(24px, 1fr) 24px 9ch;
+  gap: var(--space-2);
   align-items: center;
   min-width: 0;
 }
@@ -622,6 +623,7 @@
   width: 9ch;
   font: 11px var(--mono);
   color: var(--muted);
+  text-align: end;
 }
 .shell-contrast-note {
   grid-column: 2 / -1;
@@ -629,7 +631,7 @@
   font-size: 11px;
 }
 .shell-url-form > div:first-child {
-  padding: 16px;
+  padding: var(--dialog-inset);
 }
 .shell-url-form input {
   width: 100%;
@@ -638,12 +640,12 @@
 }
 .shell-command-input {
   display: flex;
-  gap: 9px;
+  gap: var(--space-2);
   align-items: center;
   border-bottom: 1px solid var(--line);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--dialog-inset);
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: var(--type-caption);
 }
 .shell-command-input input {
   flex: 1;
@@ -657,11 +659,16 @@
 }
 .shell-command-results,
 .shell-command-empty {
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 .shell-command-results > .shell-settings-label,
 .shell-command-empty {
-  padding-inline: 12px;
+  padding-inline: var(--dialog-inset);
+}
+.shell-command-empty .viewer-state {
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
 }
 .shell-command-results [role="listbox"] {
   max-height: min(252px, 48vh);
@@ -669,10 +676,10 @@
 }
 .shell-command-result {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  min-height: 28px;
-  padding: 3px 12px;
+  min-height: var(--list-row-min);
+  padding: var(--space-1) var(--dialog-inset);
   color: var(--text);
   cursor: pointer;
 }
@@ -745,51 +752,16 @@
   display: grid;
   min-height: 100%;
   place-items: center;
-  font-size: 13px;
-  padding: 20px;
+  font-size: var(--type-body);
+  padding: var(--dialog-inset);
   background: var(--chrome);
 }
 .shell-open-card {
   width: min(560px, 100%);
   text-align: center;
 }
-.shell-open-card h1 {
-  font-size: 19px;
-  font-weight: 600;
-  margin: 12px 0 7px;
-}
-.shell-open-card p {
-  color: var(--muted);
-  margin: 0 0 14px;
-}
-.shell-entry-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--indigo);
-}
-.shell-entry-mark .atlas-icon,
-.shell-entry-mark svg {
-  width: 44px;
-  height: 44px;
-}
-.shell-error-mark {
-  color: var(--red);
-}
-.shell-alternate-open {
-  margin-top: 12px;
-}
-.shell-drop-target {
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-  padding: 30px 18px;
-}
-.shell-drop-target.active {
+.shell-drop-target.active .viewer-state {
   border-color: var(--indigo);
-}
-.shell-drop-target h1 {
-  font-size: clamp(24px, 3vw, 32px);
 }
 .shell-open-actions {
   display: flex;
@@ -797,14 +769,23 @@
   justify-content: center;
   gap: 8px;
 }
+.shell-open-actions.shell-snapshot-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  justify-items: center;
+  align-items: stretch;
+}
+.shell-snapshot-actions > :last-child {
+  grid-column: 1 / -1;
+}
 .shell-recent {
   display: grid;
-  gap: 6px;
-  margin-top: 16px;
+  gap: var(--space-1);
+  margin-top: var(--space-4);
   text-align: start;
 }
 .viewer-shell .shell-recent button {
-  min-height: 36px;
+  min-height: var(--list-row-min);
   justify-content: flex-start;
   background: var(--paper);
 }
@@ -826,28 +807,15 @@
   font-size: 12px;
   margin: 0;
 }
-.shell-loading-preview {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
-.shell-loading-preview span {
-  width: min(80px, 27%);
-  height: 38px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 6px;
-}
 .shell-load-progress {
-  height: 3px;
-  border-radius: 3px;
+  height: var(--space-1);
+  border-radius: var(--space-1);
   background: var(--surface);
-  margin: 12px auto;
-  max-width: 280px;
+  width: min(280px, 100%);
 }
 .shell-load-progress span {
   display: block;
-  height: 3px;
+  height: 100%;
   border-radius: inherit;
   background: var(--indigo);
 }
@@ -881,7 +849,7 @@
   }
   .shell-title {
     grid-template-columns: max-content minmax(0, 1fr) max-content;
-    padding-inline: 7px;
+    padding-inline: var(--space-2);
     gap: 7px;
   }
   .shell-project > span:last-child:not(.atlas-icon),

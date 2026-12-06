@@ -5,6 +5,7 @@ import type { SearchMatches } from "../data/find.ts";
 import { useDisplay } from "../i18n/display-text.ts";
 import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
+import { StatePanel } from "../ui/notice.tsx";
 import { ShellDialog } from "../ui/shell-dialog.tsx";
 
 export type Command = {
@@ -217,13 +218,18 @@ export function CommandDialog({
           </div>
         </div>
       ) : value ? (
-        <p className="shell-command-empty" role="status">
-          {currentResult?.failed
-            ? messages.requestFailed
-            : isSearch && !currentResult
-              ? messages.startWorker
-              : copy.noResult(value)}
-        </p>
+        <div className="shell-command-empty" role="status">
+          <StatePanel
+            heading="h3"
+            title={
+              currentResult?.failed
+                ? messages.requestFailed
+                : isSearch && !currentResult
+                  ? messages.startWorker
+                  : copy.noResult(value)
+            }
+          />
+        </div>
       ) : null}
       <footer className="shell-command-footer">
         <span>

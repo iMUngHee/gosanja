@@ -324,9 +324,6 @@ test("selection paints in its first frame while the inspector waits for dependen
   const tabs = panel(page).getByRole("tablist");
   const position = await tabs.boundingBox();
   const buttons = tabs.getByRole("tab");
-  const tabPositions = await Promise.all(
-    (await buttons.all()).map((tab) => tab.boundingBox()),
-  );
   await page.evaluate(() =>
     window.addEventListener(
       "pointerup",
@@ -363,9 +360,16 @@ test("selection paints in its first frame while the inspector waits for dependen
     selectedFrame,
   );
   expect(await tabs.boundingBox()).toEqual(position);
-  expect(
-    await Promise.all((await buttons.all()).map((tab) => tab.boundingBox())),
-  ).toEqual(tabPositions);
+  const gaps = await buttons.evaluateAll((items) =>
+    items
+      .slice(1)
+      .map(
+        (item, index) =>
+          item.getBoundingClientRect().left -
+          items[index].getBoundingClientRect().right,
+      ),
+  );
+  expect(gaps).toEqual([12, 12, 12]);
 });
 
 test("the map retains its canvas while projection and layout are pending", async ({
@@ -467,8 +471,10 @@ test("the grouped sites share the drawn direction's filter basis and preserve th
   const dialog = page.getByRole("dialog", { name: "Filter", exact: true });
   await expect(
     dialog.getByRole("button", { name: "Include tests", exact: true }),
-  ).toBeDisabled();
-  await expect(dialog).toContainText("This snapshot has no test file list.");
+  ).toHaveCount(0);
+  await expect(dialog).toContainText(
+    "All files counted · test list unavailable",
+  );
   await dialog.getByRole("checkbox", { name: "Read", exact: true }).click();
   await expect(dialog).toContainText("1 of 1 dependencies hidden");
   await dialog.getByRole("slider").press("ArrowRight");
@@ -557,6 +563,27 @@ test("file and definition selection opens verified source and the four tabs use 
   ).toHaveCount(0);
 });
 
+test("an overflowing evidence tab indicates more rows until scrolled to the end", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await searchDefinition(page, "render");
+  await expect(source(page)).toBeVisible();
+  await panel(page)
+    .getByRole("tab", { name: "Outgoing", exact: true })
+    .press("Enter");
+  const evidence = panel(page).getByRole("tabpanel");
+  await expect(evidence).toContainText("6 groups · 3 sites");
+  const hint = panel(page).getByText("↓ More below", { exact: true });
+  await expect(hint).toBeVisible();
+  await evidence.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(hint).toHaveCount(0);
+});
+
 test("tree filtering finds files under unopened folders and retains their ancestors", async ({
   page,
 }) => {
@@ -584,7 +611,7 @@ test("gap groups and a legacy Confidence address open native gap evidence", asyn
   await openMap(page, "", "ts-flow");
   await openWholeSnapshotGaps(page);
   await expect(
-    panel(page).getByRole("tab", { name: "Indexing gaps" }),
+    panel(page).getByRole("tab", { name: "Unindexed places" }),
   ).toHaveAttribute("aria-selected", "true");
   await openGapKind(page, "skipped-file");
   await panel(page)
@@ -608,7 +635,7 @@ test("gap groups and a legacy Confidence address open native gap evidence", asyn
   );
   await page.goto(legacy.toString());
   await expect(
-    panel(page).getByRole("tab", { name: "Indexing gaps" }),
+    panel(page).getByRole("tab", { name: "Unindexed places" }),
   ).toHaveAttribute("aria-selected", "true");
 });
 
@@ -653,10 +680,7 @@ test("a verified policy bundle reaches the same canvas and opens reported eviden
     panel(page).getByRole("region", { name: "Structure rule report" }),
   ).toBeVisible();
   const permissions = await Promise.all(
-    [
-      ["Allowed", "✓"],
-      ["Tests only", "◐"],
-    ].map(async ([label, glyph]) => ({
+    [["Allowed", "✓"]].map(async ([label, glyph]) => ({
       label,
       glyph,
       color: await page
@@ -725,6 +749,58 @@ test("a verified policy bundle reaches the same canvas and opens reported eviden
     document.dispatchEvent(new Event("release-direction-evidence")),
   );
   await expect(evidence.locator(".map-evidence-rows li").first()).toBeVisible();
+});
+
+test("legend highlights the permission seen on the admitted map without resizing it", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(resolve(fixtures, "snapshot-structure-report/example.gj"));
+  const surface = canvas(page);
+  await expect(surface).toHaveAttribute("data-ready", "true");
+  const legend = page.locator(".map-legend");
+  const allowed = legend.getByRole("button", {
+    name: "✓ Allowed",
+    exact: true,
+  });
+  await expect(allowed).toBeVisible();
+  await expect(
+    legend.getByRole("button", { name: "◐ Tests only", exact: true }),
+  ).toHaveCount(0);
+  const bounds = await surface.boundingBox();
+  const before = await surface.evaluate((node) =>
+    (node as HTMLCanvasElement).toDataURL(),
+  );
+  await allowed.press("Enter");
+  await expect(allowed).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() =>
+      surface.evaluate((node) => (node as HTMLCanvasElement).toDataURL()),
+    )
+    .not.toBe(before);
+  expect(await surface.boundingBox()).toEqual(bounds);
+  await allowed.press("Space");
+  await expect(allowed).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() =>
+      surface.evaluate((node) => (node as HTMLCanvasElement).toDataURL()),
+    )
+    .toBe(before);
+  expect(await surface.boundingBox()).toEqual(bounds);
+
+  const lane = page.locator(".map-legend-slot");
+  const height = (await lane.boundingBox())?.height;
+  await page
+    .getByRole("button", { name: "Filter", exact: true })
+    .press("Enter");
+  await page
+    .getByRole("slider", { name: "Minimum references", exact: true })
+    .press("End");
+  await page.keyboard.press("Escape");
+  await expect(allowed).toHaveCount(0);
+  expect((await lane.boundingBox())?.height).toBe(height);
 });
 
 test("a forbidden dependency shows separate verified report and map counts", async ({
@@ -1053,7 +1129,7 @@ test("map cards name the gaps recorded against their indexed files", async ({
     )
     .toBe(true);
   const card = mapRows(page).getByRole("button", {
-    name: "flow.ts · Indexing gaps 8",
+    name: "flow.ts · Unindexed places 8",
     exact: true,
   });
   await expect(card).toHaveCount(1);
@@ -1068,7 +1144,7 @@ test("map cards name the gaps recorded against their indexed files", async ({
   await page.keyboard.press("Escape");
   await expect(
     panel(page).getByRole("button", {
-      name: /Indexing gaps \d+ · Includes hidden test files/,
+      name: /Unindexed places \d+ · Includes hidden test files/,
     }),
   ).toBeVisible();
   await expect(card).toHaveCount(1);
@@ -1076,7 +1152,7 @@ test("map cards name the gaps recorded against their indexed files", async ({
   const point = await cardPoint(page);
   await page.mouse.move(point.x, point.y);
   await expect(
-    page.getByRole("tooltip").getByText("Indexing gaps 8", { exact: true }),
+    page.getByRole("tooltip").getByText("Unindexed places 8", { exact: true }),
   ).toBeVisible();
 });
 

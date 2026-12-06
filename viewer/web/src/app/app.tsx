@@ -62,7 +62,6 @@ import { ViewerShell, type ShellScreen } from "./shell.tsx";
 import { CommandDialog, type Command } from "../panels/command.tsx";
 import { Settings } from "../panels/settings.tsx";
 import { SnapshotOpen, SnapshotUrl } from "../panels/snapshot-open.tsx";
-import { Button } from "react-aria-components";
 import {
   ProblemNotice,
   useProblemDescription,
@@ -180,7 +179,6 @@ function Viewer({
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const [problemDetails, setProblemDetails] = useState(false);
   const [mapDirection, setMapDirection] = useState(bookmark.mapDirection);
   const worker = useRef<BrowserWorker | undefined>(undefined);
   const preparedWorker = useRef<Worker | undefined>(undefined);
@@ -206,7 +204,6 @@ function Viewer({
   const [policy, setPolicy] = useState<PolicyState>();
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
-  const problemCause = useProblemDescription(problem);
   const [recentEntries, setRecentEntries] = useState(readRecents);
   const [progress, setProgress] = useState<Progress>();
   const errorNotice = useRef<HTMLDivElement>(null);
@@ -568,7 +565,6 @@ function Viewer({
     setBusy(false);
     setProgress(undefined);
     setProblem(undefined);
-    setProblemDetails(false);
   }
 
   async function open(
@@ -1102,6 +1098,7 @@ function Viewer({
           <CompareEntry
             launchRef={compareEntry}
             onStatus={setCompareStatus}
+            currentSnapshotName={currentSummaryName}
             choosePrevious={
               activeSnapshot.current
                 ? () => setComparisonPicker(true)
@@ -1198,10 +1195,7 @@ function Viewer({
               copy={copy}
               files={showFiles}
               folder={showFolder}
-              openUrl={() => {
-                setProblemDetails(false);
-                showOverlay("url");
-              }}
+              openUrl={() => showOverlay("url")}
               recents={recentEntries.map((entry) => ({
                 label: entry.label,
                 detail:
@@ -1217,24 +1211,10 @@ function Viewer({
                 void onDrop(data);
               }}
               busy={busy}
-              problem={Boolean(problem)}
-              cause={problemCause}
-              details={
+              notice={
                 problem && (
                   <div tabIndex={-1} ref={errorNotice}>
-                    <Button
-                      className="shell-text-button"
-                      aria-expanded={problemDetails}
-                      onPress={() => setProblemDetails(!problemDetails)}
-                    >
-                      <span aria-hidden="true">
-                        {problemDetails ? "⌄" : "›"}
-                      </span>
-                      {copy.details}
-                    </Button>
-                    {problemDetails && (
-                      <ProblemNotice problem={problem} expanded />
-                    )}
+                    <ProblemNotice problem={problem} contextInDetails />
                   </div>
                 )
               }

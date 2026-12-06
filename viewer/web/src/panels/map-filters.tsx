@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useId, type RefObject } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import type { MapReply, MapRequest } from "../../bindings/gosanja_web.js";
 import { mapRoles } from "../data/navigation.ts";
@@ -34,6 +34,7 @@ export function MapFilters({
   onOpenChange: (open: boolean) => void;
 }) {
   const { messages, formatNumber } = useDisplay();
+  const id = useId();
   const copy = useMapCopy();
   const filter = copy.filter;
   const roleLabel = copy.referenceRoles;
@@ -79,75 +80,104 @@ export function MapFilters({
           boundaryElement={boundary}
           className="compound-filter-popover"
         >
-          <Dialog aria-label={filter}>
-            <Button
-              className="map-filter-tests"
-              aria-pressed={Boolean(testFilesAvailable && !hideTests)}
-              isDisabled={!testFilesAvailable}
-              onPress={() => setHideTests(!hideTests)}
+          <Dialog aria-label={filter} className="map-filter-dialog">
+            <section
+              className="map-filter-section"
+              role="group"
+              aria-labelledby={id + "-tests"}
             >
-              {messages.includeTests}
-            </Button>
-            {testFilesAvailable === false && (
-              <p className="map-test-impact">{copy.testFilesUnavailable}</p>
-            )}
-            {hideTests && scene && testFilesAvailable && (
-              <p className="map-test-impact">
-                {scene.hidden_test_definitions === undefined
-                  ? copy.testImpact(
-                      formatNumber(scene.hidden_test_files),
-                      formatNumber(scene.hidden_snapshot_test_files),
-                    )
-                  : [
-                      copy.hiddenDefinitions(
-                        formatNumber(scene.hidden_test_definitions),
-                      ),
-                      copy.hiddenTestFiles(
-                        formatNumber(scene.hidden_test_files),
-                      ),
-                    ].join(" · ")}
-              </p>
-            )}
-            <p>{roleLabel}</p>
-            <div className="map-filter-roles">
-              {mapRoles.map((role) => (
-                <button
-                  key={role}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={roles.includes(role)}
-                  onClick={() =>
-                    setRoles(
-                      roles.includes(role)
-                        ? roles.filter((entry) => entry !== role)
-                        : [...roles, role],
-                    )
-                  }
+              <h3 id={id + "-tests"}>{copy.filterTests}</h3>
+              {testFilesAvailable === false ? (
+                <p className="map-test-impact">{copy.testFilesUnavailable}</p>
+              ) : (
+                <Button
+                  className="map-filter-tests"
+                  aria-pressed={Boolean(testFilesAvailable && !hideTests)}
+                  isDisabled={!testFilesAvailable}
+                  autoFocus={testFilesAvailable}
+                  onPress={() => setHideTests(!hideTests)}
                 >
-                  <span className="map-role-mark" aria-hidden="true">
-                    {roles.includes(role) ? "✓" : ""}
-                  </span>
-                  {messages.structure.roles[role]}
-                </button>
-              ))}
-            </div>
-            <label>
-              {copy.minimum}
-              <input
-                type="range"
-                min={1}
-                max={Math.max((scene?.maximum_references ?? 1) + 1, minimum)}
-                value={minimum}
-                onChange={(event) =>
-                  setMinimum(event.currentTarget.valueAsNumber)
-                }
-              />
-              <output>{formatNumber(minimum)}</output>
-            </label>
-            <p role="status">
-              {scene ? copy.filterImpact(eligible, hidden) : copy.loadingScope}
-            </p>
-            <Button onPress={clearFilters}>{copy.clearFilters}</Button>
+                  {messages.includeTests}
+                </Button>
+              )}
+              {hideTests && scene && testFilesAvailable && (
+                <p className="map-test-impact">
+                  {scene.hidden_test_definitions === undefined
+                    ? copy.testImpact(
+                        formatNumber(scene.hidden_test_files),
+                        formatNumber(scene.hidden_snapshot_test_files),
+                      )
+                    : [
+                        copy.hiddenDefinitions(
+                          formatNumber(scene.hidden_test_definitions),
+                        ),
+                        copy.hiddenTestFiles(
+                          formatNumber(scene.hidden_test_files),
+                        ),
+                      ].join(" · ")}
+                </p>
+              )}
+            </section>
+            <section
+              className="map-filter-section"
+              role="group"
+              aria-labelledby={id + "-roles"}
+            >
+              <h3 id={id + "-roles"}>{roleLabel}</h3>
+              <div className="map-filter-roles">
+                {mapRoles.map((role) => (
+                  <button
+                    key={role}
+                    type="button"
+                    role="checkbox"
+                    autoFocus={!testFilesAvailable && role === mapRoles[0]}
+                    aria-checked={roles.includes(role)}
+                    onClick={() =>
+                      setRoles(
+                        roles.includes(role)
+                          ? roles.filter((entry) => entry !== role)
+                          : [...roles, role],
+                      )
+                    }
+                  >
+                    <span className="map-role-mark" aria-hidden="true">
+                      {roles.includes(role) ? "✓" : ""}
+                    </span>
+                    {messages.structure.roles[role]}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section
+              className="map-filter-section"
+              role="group"
+              aria-labelledby={id + "-minimum"}
+            >
+              <label className="map-filter-range">
+                <span id={id + "-minimum"}>{copy.minimum}</span>
+                <input
+                  type="range"
+                  aria-labelledby={id + "-minimum"}
+                  min={1}
+                  max={Math.max((scene?.maximum_references ?? 1) + 1, minimum)}
+                  value={minimum}
+                  onChange={(event) =>
+                    setMinimum(event.currentTarget.valueAsNumber)
+                  }
+                />
+                <output>{formatNumber(minimum)}</output>
+              </label>
+            </section>
+            <footer className="map-filter-footer">
+              <p role="status">
+                {scene
+                  ? copy.filterImpact(eligible, hidden)
+                  : copy.loadingScope}
+              </p>
+              <Button className="shell-button" onPress={clearFilters}>
+                {copy.clearFilters}
+              </Button>
+            </footer>
           </Dialog>
         </Popover>
       </DialogTrigger>

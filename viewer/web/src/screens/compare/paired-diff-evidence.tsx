@@ -302,6 +302,7 @@ export function PairedDiffEvidence({
     <section className="paired-diff-evidence">
       <button
         type="button"
+        className="paired-disclosure disclosure-chevron"
         aria-expanded={open}
         onClick={() => {
           setOpen(!open);

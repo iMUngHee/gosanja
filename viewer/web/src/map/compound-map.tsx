@@ -23,6 +23,8 @@ import {
   measureDirectionLabel,
   paintCompound,
   readCompoundFrame,
+  readPaintedRoutes,
+  type PaintedRoutes,
   type CompoundFrame,
 } from "./compound-painter.ts";
 import { loadMap } from "./structure-map.tsx";
@@ -75,6 +77,11 @@ function openCamera(
   }
 }
 type CountBox = CssBox & { id: number };
+export type MapLegend = Omit<PaintedRoutes, "directions"> & {
+  incoming: boolean;
+  outgoing: boolean;
+  verdicts: string[];
+};
 type PaintData = {
   items: InputCard[];
   directions: InputDirection[];
@@ -192,6 +199,8 @@ export function CompoundMap({
   label,
   onPins,
   onUnplacedLabels,
+  onLegendChange,
+  legendVerdict,
   onSelect,
   onClear,
   onShared,
@@ -225,6 +234,8 @@ export function CompoundMap({
   label: Labels;
   onPins: (pins: Pins, reset?: boolean) => void;
   onUnplacedLabels: (ids: number[]) => void;
+  onLegendChange?: (legend: MapLegend) => void;
+  legendVerdict?: string;
   onSelect: (item: MapItem) => void;
   onClear?: () => void;
   onShared: (ids: number[]) => void;
@@ -266,6 +277,8 @@ export function CompoundMap({
   const canvas = useRef<HTMLCanvasElement>(null);
   const minimap = useRef<HTMLCanvasElement>(null);
   const active = useRef<Scene | undefined>(undefined);
+  const paintedRoutes = useRef(new WeakMap<CompoundFrame, PaintedRoutes>());
+  const reportedLegend = useRef("");
   const lastPainted = useRef<Scene | undefined>(undefined);
   const correctedOverview = useRef<Scene | undefined>(undefined);
   const layoutWorker = useRef<CompoundLayoutWorker | undefined>(undefined);
@@ -769,6 +782,43 @@ export function CompoundMap({
       return value;
     };
     const { map, frame, kinds } = current;
+    let legendEmphasis: Set<number> | undefined;
+    if (onLegendChange) {
+      let routes = paintedRoutes.current.get(frame);
+      if (!routes) {
+        routes = readPaintedRoutes(frame);
+        paintedRoutes.current.set(frame, routes);
+      }
+      const { directions: painted, single, shared, feedback } = routes;
+      const marks: string[] = [];
+      let incoming = false;
+      let outgoing = false;
+      for (const { id, from, to } of directions) {
+        if (!painted.has(id)) continue;
+        const mark = verdicts.get(id);
+        if (mark && !marks.includes(mark)) marks.push(mark);
+        if (legendVerdict && mark === legendVerdict) {
+          (legendEmphasis ??= new Set()).add(id);
+        }
+        if (paintedSelection?.kind === "card") {
+          incoming ||= to === paintedSelection.id;
+          outgoing ||= from === paintedSelection.id;
+        }
+      }
+      const legend = {
+        single,
+        shared,
+        feedback,
+        incoming,
+        outgoing,
+        verdicts: marks,
+      };
+      const signature = JSON.stringify(legend);
+      if (reportedLegend.current !== signature) {
+        reportedLegend.current = signature;
+        onLegendChange(legend);
+      }
+    }
     const count =
       activeCount === undefined
         ? undefined
@@ -804,6 +854,7 @@ export function CompoundMap({
         (directions.length <= 12 && !sparseLabels) ||
         labelled[index] !== 0 ||
         activeCount === id ||
+        legendEmphasis?.has(id) ||
         (hoverEmphasis?.kind === "edge" && hoverEmphasis.id === id)) &&
       (focusedDirection === undefined || focusedDirection === id)
         ? (history?.directionCounts.get(id) ??
@@ -853,15 +904,18 @@ export function CompoundMap({
     }
     const directionInk = new Map<number, { color: string; priority: number }>();
     for (const [index, direction] of directions.entries()) {
-      const weight = focused[index];
+      const highlighted = legendEmphasis?.has(direction.id);
+      const weight = highlighted ? 4 : focused[index];
       const changeColor = history && ink.get(direction.id);
-      const color = changeColor
-        ? css(changeColor)
-        : weight === 1
-          ? css("--map-incoming")
-          : weight >= 2
-            ? css("--map-outgoing")
-            : css(ink.get(direction.id) ?? "--tertiary");
+      const color = highlighted
+        ? css(ink.get(direction.id) ?? "--indigo")
+        : changeColor
+          ? css(changeColor)
+          : weight === 1
+            ? css("--map-incoming")
+            : weight >= 2
+              ? css("--map-outgoing")
+              : css(ink.get(direction.id) ?? "--tertiary");
       if (color) directionInk.set(direction.id, { color, priority: weight });
     }
     const backing = backingSize(
@@ -905,6 +959,7 @@ export function CompoundMap({
         (hoverEmphasis?.kind === "edge" ? hoverEmphasis.id : undefined),
       labelText: labels,
       directionInk,
+      emphasis: legendEmphasis,
       inlineLabels: true,
       paintBackground:
         history && current.areas?.length
@@ -1300,6 +1355,8 @@ export function CompoundMap({
     items,
     layoutRequest,
     onUnplacedLabels,
+    onLegendChange,
+    legendVerdict,
     overview,
     paint,
     projectionPending,

@@ -187,7 +187,7 @@ export async function searchDefinition(page: Page, name: string) {
 
 export async function showOpenProblem(page: Page) {
   const details = page.getByRole("button", {
-    name: /^(Show technical details|자세한 오류 보기)$/,
+    name: /^(Technical diagnostic|기술 진단)$/,
   });
   await expect(details).toBeVisible();
   if ((await details.getAttribute("aria-expanded")) !== "true")

@@ -61,8 +61,8 @@
 }
 .compound-workspace button:focus-visible,
 .compound-filter-popover button:focus-visible {
-  outline: 1px solid var(--indigo);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .compound-workspace-center {
   grid-area: scene;
@@ -113,12 +113,14 @@
 .map-panel-title h2 {
   margin: 0;
   color: var(--text);
-  font: 600 12px var(--mono);
+  font-size: var(--type-small);
+  line-height: var(--line-small);
+  font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
 .map-detail-rows,
 .map-selection .react-aria-TabPanel ul {
-  padding-inline: 8px;
+  padding-inline: 0;
   list-style: none;
 }
 .map-evidence-grouping,
@@ -126,13 +128,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 7px;
+  gap: var(--space-1) var(--space-2);
   color: var(--muted);
 }
 .map-detail-roles div {
   display: flex;
   gap: 4px;
-  padding: 2px 5px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--line);
   border-radius: 5px;
 }
@@ -272,7 +274,7 @@
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  padding: 5px 3px;
+  padding: var(--space-1) var(--space-1);
   border-block-end: 1px solid var(--line);
 }
 .map-gap-code {
@@ -314,7 +316,7 @@
 .map-gap-kind > :first-child {
   grid-column: 1;
   grid-row: 1;
-  padding-inline-start: 13px;
+  padding-inline-start: var(--pane-inset);
 }
 .map-gap-kind > :last-child {
   grid-column: 2;
@@ -346,20 +348,26 @@
   color: var(--muted);
 }
 .map-policy-evidence {
-  padding: 8px 12px;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--pane-inset);
   border-block-end: 1px solid var(--line);
-  font-size: 12px;
+  font-size: var(--type-small);
+  line-height: var(--line-small);
 }
 .map-policy-evidence p {
   margin: 0;
 }
 .map-policy-evidence dl {
-  margin-block: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
 }
 .map-policy-evidence dl div {
   display: grid;
-  grid-template-columns: minmax(5ch, auto) 1fr;
-  gap: 8px;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
 }
 .map-policy-evidence dd {
   margin-inline-start: 0;
@@ -413,10 +421,11 @@
 .map-scope-facts {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-inline: 12px;
+  gap: var(--space-2);
+  padding-inline: var(--pane-inset);
   color: var(--tertiary);
-  font: 11px var(--mono);
+  font-size: var(--type-caption);
+  line-height: var(--line-small);
 }
 .map-file-facts {
   justify-content: space-between;
@@ -424,6 +433,7 @@
 .map-file-facts span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--mono);
 }
 .map-file-facts span {
   white-space: nowrap;
@@ -433,11 +443,10 @@
 }
 .map-navigation {
   flex-wrap: wrap;
-  font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-caption);
   padding-block: 3px;
 }
-.map-navigation > span {
+.map-navigation > :is(span, code) {
   overflow-wrap: anywhere;
 }
 .map-filters {
@@ -454,11 +463,12 @@
   flex-basis: 100%;
   text-align: end;
 }
-.map-explorer input[type="search"] {
+.compound-workspace .map-explorer input[type="search"] {
   flex: none;
   min-inline-size: 0;
-  margin: 7px 10px;
-  padding: 6px 8px;
+  inline-size: calc(100% - 2 * var(--pane-inset));
+  margin: var(--space-2) var(--pane-inset);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--text);
@@ -472,9 +482,9 @@
 .map-explorer .react-aria-TreeItem {
   display: flex;
   align-items: center;
-  min-block-size: 24px;
+  min-block-size: var(--list-row-min);
   padding-inline-start: calc((var(--tree-item-level) - 1) * 14px);
-  gap: 5px;
+  gap: var(--space-1);
   font: 11px var(--mono);
   outline: none;
   border-radius: 4px;
@@ -483,8 +493,8 @@
   background: var(--pale);
 }
 .map-explorer .react-aria-TreeItem[data-focus-visible] {
-  outline: 1px solid var(--indigo);
-  outline-offset: -1px;
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 .compound-workspace .map-tree-chevron {
   flex: none;
@@ -510,14 +520,14 @@
 .map-tree-count {
   margin-inline-start: auto;
   flex: none;
-  padding-inline-end: 5px;
+  padding-inline-end: var(--space-1);
   color: var(--muted);
 }
 
 .map-explorer .react-aria-TreeItem[data-unavailable] {
   flex-wrap: wrap;
   row-gap: 0;
-  padding-block-end: 5px;
+  padding-block-end: var(--space-1);
 }
 
 .map-tree-scope-status {
@@ -612,14 +622,23 @@
 }
 .map-projection-error {
   position: absolute;
-  inset-block-start: 48px;
-  inset-inline-start: 12px;
+  inset: var(--space-4);
   z-index: 3;
-  max-inline-size: calc(100% - 24px);
-  padding: 8px;
-  background: var(--chrome);
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.map-projection-error .viewer-state {
+  max-block-size: 100%;
+  overflow: auto;
+  pointer-events: auto;
+}
+.map-projection-error[data-retaining="true"] {
+  align-items: start;
+  inset-block-start: calc(36px + var(--space-3));
+}
+.map-projection-error[data-retaining="true"] .viewer-state {
+  margin-block: 0;
 }
 .compound-map-tooltip {
   position: absolute;
@@ -679,16 +698,41 @@
   inset-block-end: 12px;
   inset-inline: 12px auto;
 }
-.map-legend {
+.map-legend-slot {
   flex: none;
+  container-type: inline-size;
+}
+.map-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  align-content: start;
+  gap: var(--space-1) var(--space-3);
+  block-size: calc(var(--type-caption) * 1.4 + var(--space-2));
+  overflow: auto;
   margin: 0;
-  padding: 0 12px 8px;
+  padding: 0 var(--pane-inset) var(--space-2);
   list-style: none;
-  font: 11px/1.4 var(--mono);
+  font-size: var(--type-caption);
+  line-height: 1.4;
   color: var(--tertiary);
+}
+.map-legend:empty {
+  visibility: hidden;
+}
+@container (width < 600px) {
+  .map-legend {
+    block-size: calc(var(--type-caption) * 2.8 + var(--space-3));
+  }
+}
+.compound-workspace .map-legend button {
+  min-block-size: 0;
+  padding: 0 var(--space-1);
+  border: 0;
+  color: inherit;
+  outline-offset: -2px;
+}
+.compound-workspace .map-legend button[aria-pressed="true"] {
+  background: var(--focus-fill);
 }
 .map-legend i {
   display: inline-block;
@@ -761,27 +805,41 @@
   display: flex;
   flex-wrap: nowrap;
   flex: none;
-  gap: 4px;
-  padding-inline: 8px;
+  gap: var(--space-3);
+  padding-inline: var(--pane-inset);
   border-block-end: 1px solid var(--line);
   overflow-x: auto;
 }
 .map-selection .react-aria-Tab {
+  position: relative;
   flex: none;
   box-sizing: border-box;
-  padding: 10px 6px;
+  padding-block: var(--space-2);
   border-block-end: 2px solid transparent;
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.map-selection .react-aria-Tab:focus-visible,
+.map-selection .react-aria-Tab[data-focus-visible] {
+  outline: none;
+}
+.map-selection .react-aria-Tab:is(:focus-visible, [data-focus-visible])::after {
+  position: absolute;
+  inset-block: 1px 2px;
+  inset-inline: calc(-1 * var(--space-1));
+  border-radius: 6px;
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+  pointer-events: none;
+  content: "";
+}
 .map-tab-count {
-  display: inline-block;
-  inline-size: 3ch;
-  margin-inline-start: 3px;
-  font: 11px var(--mono);
+  margin-inline-start: var(--space-1);
+  font: var(--type-caption) / var(--line-small) var(--mono);
   font-variant-numeric: tabular-nums;
+}
+.map-tab-count:empty {
+  display: none;
 }
 .map-selection .react-aria-Tab[data-selected] {
   border-color: var(--indigo);
@@ -791,10 +849,14 @@
   flex: 1;
   min-block-size: 0;
   overflow: auto;
-  padding-inline: 8px;
+  padding: var(--space-2) var(--pane-inset);
 }
 .map-selection .react-aria-TabPanel[data-focused] {
-  outline-offset: -1px;
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.map-selection .react-aria-TabPanel:empty {
+  display: none;
 }
 .map-reader-source {
   display: flex;
@@ -802,7 +864,7 @@
   flex: 1;
   min-block-size: 0;
   min-inline-size: 0;
-  padding-inline: 8px;
+  padding-inline: var(--pane-inset);
   overflow: auto;
 }
 .map-selection .map-inspector-tabs[data-source="true"] {
@@ -811,8 +873,31 @@
 }
 .map-inspector-metadata {
   flex: none;
+}
+.map-inspector-metadata:has(
+  .map-policy-evidence,
+  .map-shared-lines,
+  .map-unplaced-counts
+) {
   max-block-size: 45%;
   overflow: auto;
+}
+.map-inspector-tabs[data-source="true"] .react-aria-TabPanel:not(:empty) {
+  border-block-end: 1px solid var(--line);
+  overscroll-behavior-block: contain;
+  scrollbar-color: var(--muted) var(--paper);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.map-evidence-scroll-hint {
+  flex: none;
+  margin: 0;
+  padding: var(--space-1) var(--pane-inset);
+  border-block-end: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--type-caption);
+  line-height: var(--line-small);
+  text-align: center;
 }
 .map-source-empty {
   display: grid;
@@ -825,7 +910,7 @@
 }
 .map-source-empty h3 {
   margin: 0;
-  font-size: clamp(17px, 2vw, 22px);
+  font-size: var(--type-body);
   color: var(--text);
 }
 .map-source-empty p {
@@ -837,7 +922,7 @@
   font-size: 14px;
 }
 .map-selection .map-source-empty button {
-  padding: 5px 10px;
+  padding: var(--space-1) 10px;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
@@ -851,10 +936,10 @@
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 6px 12px;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--pane-inset);
   color: var(--text);
-  font: 11px var(--mono);
+  font-size: var(--type-caption);
 }
 .map-shared-lines {
   max-block-size: 150px;
@@ -882,18 +967,23 @@
 .map-source-heading {
   display: flex;
   align-items: center;
-  gap: 5px 8px;
+  gap: var(--space-1) var(--space-2);
   flex-wrap: wrap;
-  padding-block: 3px;
+  padding-block: var(--space-1);
   border-block-end: 1px solid var(--line);
+  font-size: var(--type-small);
+  line-height: var(--line-small);
+  font-weight: var(--weight-medium);
 }
 .map-source-heading p {
   margin: 0;
   flex: 0 1 auto;
   min-inline-size: 0;
-  font: 11px var(--mono);
 }
 .map-source-heading p code {
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
   overflow-wrap: anywhere;
 }
 .map-source-buttons {
@@ -922,19 +1012,83 @@
 .compound-filter-popover {
   z-index: 10;
   max-inline-size: min(420px, 94vw);
-  padding: 12px;
+  padding: var(--pane-inset);
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
   color: var(--text);
+  font-size: var(--type-body);
+  line-height: var(--line-body);
 }
-.compound-filter-popover label,
+.map-filter-dialog {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--type-body);
+  line-height: var(--line-body);
+}
+.compound-filter-popover [role="dialog"]:focus {
+  outline: none;
+}
+.map-filter-section {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.map-filter-section > .map-filter-tests {
+  justify-self: start;
+}
+.map-filter-section h3,
+.map-filter-range > span {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-small);
+  line-height: var(--line-small);
+  font-weight: var(--weight-strong);
+}
 .map-filter-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+  gap: var(--space-1);
+}
+.map-filter-roles > button {
   display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.map-filter-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.map-filter-range > span {
+  grid-column: 1 / -1;
+}
+.map-filter-range input[type="range"] {
+  margin: 0;
+  padding: 0;
+  accent-color: var(--indigo);
+}
+.map-filter-range output {
+  min-inline-size: 3ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.map-filter-footer {
+  display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-block: 7px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+.map-filter-footer .shell-button {
+  min-block-size: var(--control-min);
+  border-color: var(--line);
+  background: var(--surface);
 }
 .map-filter-roles [aria-checked="true"] {
   background: var(--focus-fill);
@@ -942,7 +1096,7 @@
 }
 .map-test-impact {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-small);
 }
 .map-role-mark {
   display: inline-grid;

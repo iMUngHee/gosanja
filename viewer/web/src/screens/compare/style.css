@@ -1,9 +1,26 @@
 .compare-open {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: min(100%, 32rem);
+  min-width: 0;
+  margin: var(--dialog-inset) auto;
+  padding: var(--dialog-inset);
   color: var(--text);
-  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  text-align: center;
 }
 .app-workspace.compare-app-workspace {
   overflow: auto;
+}
+.app-workspace.compare-app-workspace:has(> .compare-open) {
+  display: flex;
+  padding: var(--dialog-inset);
+}
+.compare-app-workspace > .compare-open {
+  flex: none;
+  margin: auto;
 }
 .viewer-shell .compare-application.shell-compare-host[hidden] {
   display: none;
@@ -49,35 +66,42 @@
     grid-area: 2 / 2;
   }
 }
-.compare-open {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-}
-.compare-open {
-  padding: 12px 14px;
-}
 .compare-open h1 {
   margin: 0;
+  font-size: var(--type-body);
+  line-height: var(--line-body);
+  font-weight: var(--weight-strong);
+  letter-spacing: normal;
+}
+.compare-current-snapshot {
+  color: var(--muted);
+  font-size: var(--type-small);
+  line-height: var(--line-small);
+  overflow-wrap: anywhere;
 }
 .compare-attachment .file-button {
-  min-height: 28px;
-  padding: 3px 8px;
+  min-height: var(--control-min);
+  padding: var(--space-1) var(--space-2);
 }
 .compare-row-detail code {
   overflow-wrap: anywhere;
 }
-.compare-open {
-  display: grid;
-  gap: 12px;
-  max-width: 52rem;
-  min-width: 0;
-  margin: 24px auto;
-}
 .compare-open label {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
+  text-align: start;
+}
+.compare-address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.compare-address > label {
+  grid-column: 1 / -1;
+}
+.compare-address > input {
+  min-inline-size: 0;
 }
 .compare-open small {
   overflow-wrap: anywhere;
@@ -85,13 +109,22 @@
 .compare-open fieldset {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
   border: 1px solid var(--line);
 }
 .compare-open button,
 .compare-open input {
   max-width: 100%;
+}
+.compare-open .shell-button {
+  font-size: var(--type-body);
+  line-height: var(--line-body);
+}
+.compare-open .viewer-state {
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
 }
 .compare-attachment,
 .compare-site-sides {
@@ -113,7 +146,7 @@
   align-items: center;
 }
 .compare-attachment > span {
-  font-size: 0.88rem;
+  font-size: var(--type-small);
 }
 .compare-change-list,
 .compare-reference-list {
@@ -236,7 +269,8 @@
 }
 .compare-row-detail h3 {
   overflow-wrap: anywhere;
-  font-size: 0.93rem;
+  font-size: var(--type-body);
+  line-height: var(--line-body);
 }
 .compare-row-detail h4 {
   margin-top: 8px;

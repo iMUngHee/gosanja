@@ -151,7 +151,7 @@ test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
   await openWholeSnapshotGaps(page);
   const panel = page.locator(".map-selection");
   await expect(
-    panel.getByRole("tab", { name: "Indexing gaps" }),
+    panel.getByRole("tab", { name: "Unindexed places" }),
   ).toHaveAttribute("aria-selected", "true");
   await openGapKind(page, "skipped-file");
   await expect(
@@ -632,11 +632,13 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
     /exclude the test files/,
   );
   await page
-    .getByRole("link", { name: /^Unresolved places/ })
+    .getByRole("link", { name: /^Unindexed places/ })
     .first()
     .click();
   await expect(
-    page.locator(".map-selection").getByRole("tab", { name: "Indexing gaps" }),
+    page
+      .locator(".map-selection")
+      .getByRole("tab", { name: "Unindexed places" }),
   ).toHaveAttribute("aria-selected", "true");
   await page
     .getByRole("button", { name: "Browse evidence", exact: true })
@@ -668,7 +670,9 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await page.emulateMedia({ forcedColors: "active" });
   await openWholeSnapshotGaps(page);
   await expect(
-    page.locator(".map-selection").getByRole("tab", { name: "Indexing gaps" }),
+    page
+      .locator(".map-selection")
+      .getByRole("tab", { name: "Unindexed places" }),
   ).toBeVisible();
 });
 
@@ -1232,7 +1236,7 @@ async function expectLanguage(page: Page, locale: "en" | "ko") {
       "Browse snapshot",
       "Recorded files",
       "Recorded definitions",
-      "Unresolved places",
+      "Unindexed places",
       "Relationships",
       "Indexed scopes and layers",
       "Project files",
@@ -1321,7 +1325,7 @@ for (const locale of ["en", "ko"] as const) {
       await openUrl(page, "/snap/rust-basic/");
       await showSummary(page);
       await expect(
-        page.getByText(ko ? "색인하지 못한 곳" : "Unresolved places", {
+        page.getByText(ko ? "색인하지 못한 곳" : "Unindexed places", {
           exact: true,
         }),
       ).toBeVisible();

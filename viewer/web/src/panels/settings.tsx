@@ -207,20 +207,20 @@ export function Settings({
                 >
                   <Label>{caption}</Label>
                   <code aria-hidden="true">{token}</code>
+                  <span className="shell-colour-reset">
+                    {palette.name === "Custom" &&
+                      palette.custom.colors[token] && (
+                        <Button
+                          className="shell-icon-button"
+                          onPress={() => reset(token)}
+                          aria-label={`${copy.resetColour} ${caption}`}
+                        >
+                          ↶
+                        </Button>
+                      )}
+                  </span>
                   <Input spellCheck={false} />
                 </ColorField>
-                <span className="shell-colour-reset">
-                  {palette.name === "Custom" &&
-                    palette.custom.colors[token] && (
-                      <Button
-                        className="shell-icon-button"
-                        onPress={() => reset(token)}
-                        aria-label={`${copy.resetColour} ${caption}`}
-                      >
-                        ↶
-                      </Button>
-                    )}
-                </span>
                 {palette.name === "Custom" &&
                   typeof ratio === "number" &&
                   ratio < 4.5 && (

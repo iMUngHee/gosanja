@@ -5,7 +5,9 @@ import {
   Popover,
   Dialog,
   DialogTrigger,
+  ProgressBar,
 } from "react-aria-components";
+import { StatePanel } from "../../ui/notice.tsx";
 import type {
   SummaryCycle,
   SummaryDirection,
@@ -128,13 +130,31 @@ export function Dashboard({ openMap }: DashboardProps) {
   const noRule = t("규칙 없음", "No rule");
   const result = access?.result;
   if (!access || !result) {
+    const pending = access?.pending ?? !access?.problem;
+    const label = pending
+      ? t("요약을 읽는 중입니다.", "Reading the summary.")
+      : t("요약을 읽지 못했습니다.", "Could not read the summary.");
     return (
-      <section className="summary-screen" aria-busy={access?.pending ?? true}>
-        <h1>{t("요약", "Summary")}</h1>
-        <p id="summary-test-basis" role="status">
-          {access?.problem ??
-            t("요약을 읽는 중입니다.", "Reading the summary.")}
-        </p>
+      <section
+        className="summary-screen summary-screen-status"
+        aria-busy={pending}
+      >
+        <header className="summary-header">
+          <h1>{t("요약", "Summary")}</h1>
+        </header>
+        <div className="summary-status" role="status">
+          <StatePanel title={label} reason={access?.problem}>
+            {pending && (
+              <ProgressBar
+                className="shell-load-progress"
+                isIndeterminate
+                aria-label={label}
+              >
+                <span />
+              </ProgressBar>
+            )}
+          </StatePanel>
+        </div>
       </section>
     );
   }
@@ -471,7 +491,7 @@ export function Dashboard({ openMap }: DashboardProps) {
           : null,
     },
     {
-      name: t("색인하지 못한 곳", "Unresolved places"),
+      name: t("색인하지 못한 곳", "Unindexed places"),
       value: current.gaps,
       note:
         scopeGapNotice ??
@@ -506,7 +526,7 @@ export function Dashboard({ openMap }: DashboardProps) {
     ? [
         { name: t("순환", "Cycles"), issues: comparison.cycle_files.issues },
         {
-          name: t("색인하지 못한 곳", "Unresolved places"),
+          name: t("색인하지 못한 곳", "Unindexed places"),
           issues: comparison.gaps.issues,
         },
         {
@@ -1224,7 +1244,8 @@ export function Dashboard({ openMap }: DashboardProps) {
                   {t("관측 근거 보기", "Observed evidence")} ·{" "}
                   {t(
                     number(rule.observations.total) + "행",
-                    number(rule.observations.total) + " rows",
+                    number(rule.observations.total) +
+                      (rule.observations.total === 1 ? " row" : " rows"),
                   )}
                 </Button>
               )}
@@ -1351,8 +1372,8 @@ export function Dashboard({ openMap }: DashboardProps) {
           }
           title={
             rule
-              ? t("모듈별 색인하지 못한 곳", "Unresolved places by module")
-              : t("폴더별 색인하지 못한 곳", "Unresolved places by folder")
+              ? t("모듈별 색인하지 못한 곳", "Unindexed places by module")
+              : t("폴더별 색인하지 못한 곳", "Unindexed places by folder")
           }
         >
           {current.group_gaps.map((row) => (

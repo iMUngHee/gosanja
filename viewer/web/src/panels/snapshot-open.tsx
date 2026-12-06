@@ -10,6 +10,7 @@ import {
 import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
 import { ShellDialog } from "../ui/shell-dialog.tsx";
+import { StatePanel } from "../ui/notice.tsx";
 
 export function SnapshotOpen({
   copy,
@@ -21,15 +22,13 @@ export function SnapshotOpen({
   onDrag,
   onDrop,
   busy,
-  problem,
-  details,
+  notice,
   retry,
   cancel,
   message,
   completed,
   maximum,
   retaining,
-  cause,
 }: {
   copy: ShellCopy;
   files: () => void;
@@ -45,15 +44,13 @@ export function SnapshotOpen({
   onDrag: (dragging: boolean) => void;
   onDrop: (data: DataTransfer) => void;
   busy: boolean;
-  problem: boolean;
-  details?: ReactNode;
+  notice?: ReactNode;
   retry: () => void;
   cancel: () => void;
   message?: string;
   completed?: number;
   maximum?: number;
   retaining?: boolean;
-  cause?: string;
 }) {
   const drop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
@@ -73,13 +70,12 @@ export function SnapshotOpen({
     >
       <section className="shell-open-card" aria-label={copy.openSnapshot}>
         {busy ? (
-          <>
-            <div className="shell-loading-preview" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </div>
-            <h1>{copy.opening}</h1>
+          <StatePanel heading="h1" title={copy.opening}>
+            {message && (
+              <p className="viewer-state-reason" role="status">
+                {message}
+              </p>
+            )}
             <ProgressBar
               className="shell-load-progress"
               minValue={0}
@@ -98,30 +94,24 @@ export function SnapshotOpen({
                 />
               )}
             </ProgressBar>
-            {message && <p role="status">{message}</p>}
             <Button className="shell-button" onPress={cancel}>
               {copy.cancel}
             </Button>
-          </>
-        ) : problem ? (
-          <>
-            <span className="shell-entry-mark shell-error-mark">
-              <AtlasIcon name="warning" />
-            </span>
-            <h1>{copy.failure}</h1>
-            {cause && <p role="status">{cause}</p>}
-            {details}
+          </StatePanel>
+        ) : notice ? (
+          <StatePanel heading="h1" title={copy.failure}>
+            {notice}
             <Button className="shell-button shell-primary" onPress={retry}>
               {copy.retry}
             </Button>
-            <div className="shell-open-actions shell-alternate-open">
-              <Button className="shell-text-button" onPress={files}>
+            <div className="shell-open-actions shell-snapshot-actions">
+              <Button className="shell-button" onPress={files}>
                 {copy.openFile}
               </Button>
-              <Button className="shell-text-button" onPress={folder}>
+              <Button className="shell-button" onPress={folder}>
                 {copy.openFolder}
               </Button>
-              <Button className="shell-text-button" onPress={openUrl}>
+              <Button className="shell-button" onPress={openUrl}>
                 {copy.openUrl}
               </Button>
             </div>
@@ -130,31 +120,35 @@ export function SnapshotOpen({
                 {copy.close}
               </Button>
             )}
-          </>
+          </StatePanel>
         ) : (
           <>
-            <div
+            <section
               className={
                 dragging ? "shell-drop-target active" : "shell-drop-target"
               }
             >
-              <span className="shell-entry-mark">
-                <AtlasIcon name="upload" />
-              </span>
-              <h1>{copy.choosePrompt}</h1>
-              <p>{copy.drop}</p>
-              <div className="shell-open-actions">
-                <Button className="shell-button shell-primary" onPress={files}>
-                  {copy.openFile}
-                </Button>
-                <Button className="shell-button" onPress={folder}>
-                  {copy.openFolder}
-                </Button>
-                <Button className="shell-button" onPress={openUrl}>
-                  {copy.openUrl}
-                </Button>
-              </div>
-            </div>
+              <StatePanel
+                heading="h1"
+                title={copy.choosePrompt}
+                reason={copy.drop}
+              >
+                <div className="shell-open-actions shell-snapshot-actions">
+                  <Button
+                    className="shell-button shell-primary"
+                    onPress={files}
+                  >
+                    {copy.openFile}
+                  </Button>
+                  <Button className="shell-button" onPress={folder}>
+                    {copy.openFolder}
+                  </Button>
+                  <Button className="shell-button" onPress={openUrl}>
+                    {copy.openUrl}
+                  </Button>
+                </div>
+              </StatePanel>
+            </section>
             {!!recents.length && (
               <div className="shell-recent">
                 <h2>{copy.recents}</h2>

@@ -43,6 +43,7 @@ import { mapItemTitle } from "../../map/scene-data.ts";
 import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
+import { StatePanel } from "../../ui/notice.tsx";
 import { MapWorkspace } from "../../ui/map-workspace.tsx";
 import { PairedDirectionPanel } from "./paired-direction.tsx";
 import type { EvidenceSummary } from "./evidence.tsx";
@@ -914,6 +915,11 @@ export function PairedWorkspace({
   const itemRows = pair?.items.filter(
     (row) => row.change && row.change !== "retained",
   );
+  const cycleBases = pair?.cycle_test_basis.map((basis, index) =>
+    basis === "includes-tests" && !pair.test_files[index]
+      ? text.cyclesWithoutTestList
+      : text.cycleTestBasis[basis],
+  );
   const canvas = graph && (
     <CompoundMap
       items={graph.items}
@@ -1066,12 +1072,12 @@ export function PairedWorkspace({
               {copy.home}
             </button>
             {scope.kind !== "snapshot" && (
-              <span
+              <code
                 className="paired-scope-path"
                 title={scopeTitle(scope, copy.home)}
               >
                 {scopeTitle(scope, copy.home)}
-              </span>
+              </code>
             )}
             {selection?.kind === "card" && selection.card.kind !== "file" && (
               <>
@@ -1117,6 +1123,7 @@ export function PairedWorkspace({
                   {changeKinds.map((kind) => (
                     <Button
                       key={kind}
+                      autoFocus={kind === changeKinds[0]}
                       aria-pressed={changes.includes(kind)}
                       onPress={() =>
                         setChanges((prior) =>
@@ -1163,39 +1170,51 @@ export function PairedWorkspace({
           </div>
         </header>
         {problem && (
-          <div className="map-projection-error">
-            <ProblemNotice problem={problem} />
-            {restoredRetry && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRetry(undefined);
-                  setProblem(undefined);
-                  setFlow(restoredRetry.flow);
-                  applyBookmark(restoredRetry.bookmark, false);
-                }}
-              >
-                {copy.retry}
-              </button>
-            )}
+          <div className="map-projection-error" data-retaining={Boolean(graph)}>
+            <StatePanel title={copy.canvas.unavailable}>
+              <ProblemNotice problem={problem} contextInDetails />
+              {restoredRetry && (
+                <button
+                  className="shell-button shell-primary"
+                  type="button"
+                  onClick={() => {
+                    toolbar.current?.querySelector("button")?.focus();
+                    setRetry(undefined);
+                    setProblem(undefined);
+                    setFlow(restoredRetry.flow);
+                    applyBookmark(restoredRetry.bookmark, false);
+                  }}
+                >
+                  {copy.retry}
+                </button>
+              )}
+            </StatePanel>
           </div>
         )}
-        {!graph && !problem && <p role="status">{copy.loadingScope}</p>}
+        {!graph && !problem && (
+          <div role="status" className="map-projection-error">
+            <StatePanel title={copy.loadingScope} />
+          </div>
+        )}
         {canvas && (
           <div className="paired-map">
             {canvas}
-            {pair?.item_issues.length === 0 && (
-              <ul aria-label={copy.legend} className="paired-legend">
-                {(["added", "changed", "removed"] as const).map((kind) => (
-                  <li key={kind} data-change={kind}>
-                    <span aria-hidden="true">
-                      {{ added: "+", changed: "∼", removed: "−" }[kind]}
-                    </span>
-                    {text[kind]}
-                  </li>
-                ))}
+            <div className="map-legend-slot">
+              <ul aria-label={copy.legend} className="map-legend paired-legend">
+                {pair?.item_issues.length === 0 && (
+                  <>
+                    {(["added", "changed", "removed"] as const).map((kind) => (
+                      <li key={kind} data-change={kind}>
+                        <span aria-hidden="true">
+                          {{ added: "+", changed: "∼", removed: "−" }[kind]}
+                        </span>
+                        {text[kind]}
+                      </li>
+                    ))}
+                  </>
+                )}
               </ul>
-            )}
+            </div>
           </div>
         )}
       </section>
@@ -1295,16 +1314,11 @@ export function PairedWorkspace({
                     </dd>
                     {omittedScope(pair.omitted_paths)}
                     <small className="paired-cycle-basis">
-                      {pair.cycle_test_basis[0] === pair.cycle_test_basis[1]
-                        ? text.cycleTestBasis[pair.cycle_test_basis[0]]
+                      {cycleBases?.[0] === cycleBases?.[1]
+                        ? cycleBases?.[0]
                         : sides.map((side, index) => (
                             <span key={side}>
-                              {title[side]} ·{" "}
-                              {
-                                text.cycleTestBasis[
-                                  pair.cycle_test_basis[index]
-                                ]
-                              }
+                              {title[side]} · {cycleBases?.[index]}
                             </span>
                           ))}
                     </small>
@@ -1530,13 +1544,22 @@ export function PairedWorkspace({
                   )}
                   <button
                     type="button"
-                    className="paired-all-directions"
+                    className="paired-all-directions paired-disclosure disclosure-chevron"
                     aria-expanded={allDirections}
                     onClick={() => setAllDirections(!allDirections)}
                   >
                     {text.allDirections}
                   </button>
-                  {allDirections && <ul>{edgeRows()}</ul>}
+                  {allDirections &&
+                    (pair.directions.length ? (
+                      <ul>{edgeRows()}</ul>
+                    ) : (
+                      <p className="paired-disclosure-empty" role="status">
+                        {pair.direction_issues.length
+                          ? copy.evidenceUnavailable
+                          : text.noDependencies}
+                      </p>
+                    ))}
                 </>
               )}
               {selection?.kind === "card" && (

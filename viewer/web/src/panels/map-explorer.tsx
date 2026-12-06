@@ -340,7 +340,7 @@ export function MapExplorer({
         <TreeItemContent>
           {({ isExpanded }) => (
             <>
-              {expandable && (
+              {expandable ? (
                 <Button
                   slot="chevron"
                   className="map-tree-chevron"
@@ -348,6 +348,8 @@ export function MapExplorer({
                 >
                   {isExpanded ? "▾" : "▸"}
                 </Button>
+              ) : (
+                <span className="map-tree-chevron" aria-hidden="true" />
               )}
               {definition ? (
                 <span className="map-tree-definition">
@@ -431,7 +433,9 @@ export function MapExplorer({
         if (entry?.row) onEnter(entry.row);
       }}
     >
-      <div className="map-panel-title">{label}</div>
+      <div className="map-panel-title">
+        <h2>{label}</h2>
+      </div>
       <input
         type="search"
         placeholder={filterLabel}

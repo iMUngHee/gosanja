@@ -17,10 +17,10 @@ export function useProblemDescription(problem?: Problem) {
 
 export function ProblemNotice({
   problem,
-  expanded,
+  contextInDetails,
 }: {
   problem: Problem;
-  expanded?: boolean;
+  contextInDetails?: boolean;
 }) {
   const { messages, formatNumber, limitName } = useDisplay();
   const { limit, diagnostic } = problem;
@@ -29,18 +29,20 @@ export function ProblemNotice({
       ? problem.file
       : `${problem.file}:${problem.line}`
     : undefined;
+  const file = problem.file
+    ? problem.file +
+      (problem.line === undefined ? "" : messages.errorLine(problem.line))
+    : undefined;
   const diagnosticText =
-    diagnostic && context ? `${context}: ${diagnostic}` : diagnostic;
+    diagnostic && context
+      ? `${context}: ${diagnostic}`
+      : (diagnostic ?? (contextInDetails ? context : undefined));
   const description = useProblemDescription(problem) ?? messages.requestFailed;
 
   return (
     <Notice
-      file={
-        problem.file
-          ? problem.file +
-            (problem.line === undefined ? "" : messages.errorLine(problem.line))
-          : undefined
-      }
+      file={contextInDetails ? undefined : file}
+      detailFile={contextInDetails && diagnostic ? file : undefined}
       description={description}
       limit={
         limit &&
@@ -53,7 +55,6 @@ export function ProblemNotice({
         )
       }
       diagnosticText={diagnosticText}
-      expanded={expanded}
       labels={messages}
     />
   );

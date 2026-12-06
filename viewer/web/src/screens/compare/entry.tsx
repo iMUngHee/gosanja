@@ -70,6 +70,7 @@ export function CompareEntry({
   pairedHistory,
   launchRef,
   choosePrevious,
+  currentSnapshotName,
   openSide,
   onStatus,
 }: {
@@ -80,6 +81,7 @@ export function CompareEntry({
   launchRef?: Ref<CompareEntryHandle>;
   onStatus: (status?: PairedStatus) => void;
   choosePrevious?: () => void;
+  currentSnapshotName?: string;
   openSide?: (
     input: SnapshotInput,
     identity: string,
@@ -297,6 +299,7 @@ export function CompareEntry({
       {choosing && (
         <CompareOpen
           choosePrevious={choosePrevious}
+          currentSnapshotName={currentSnapshotName}
           needsInput={!!reselect}
           submit={async (input, profile, revisions) => {
             await submit(input, {

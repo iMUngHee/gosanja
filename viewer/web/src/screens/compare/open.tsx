@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Button, FileTrigger } from "react-aria-components";
 import type { CompareProfile } from "../../../bindings/gosanja_web.js";
 import {
   baseUrl,
-  directoryPicker,
   localFiles,
   problemFrom,
   remoteSnapshotInput,
@@ -10,7 +10,9 @@ import {
   type Problem,
 } from "../../data/input.ts";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
+import { StatePanel } from "../../ui/notice.tsx";
 import { useDisplay } from "../../i18n/display-text.ts";
+import { shellCopy } from "../../i18n/shell-copy.ts";
 import type {
   BundleRole,
   RevisionIds,
@@ -33,6 +35,7 @@ type Props = {
   onCancel: () => void;
   canReturn: boolean;
   choosePrevious?: () => void;
+  currentSnapshotName?: string;
   needsInput?: boolean;
 };
 
@@ -46,13 +49,16 @@ export function CompareOpen({
   onCancel,
   canReturn,
   choosePrevious,
+  currentSnapshotName,
   needsInput,
 }: Props) {
-  const { labels, number } = useCompareText();
+  const { labels, locale, number } = useCompareText();
   const { messages } = useDisplay();
   const [legacy, setLegacy] = useState(false);
   const [showRevisions, setShowRevisions] = useState(false);
   const [address, setAddress] = useState("");
+  const addressId = useId();
+  const [lastFile, setLastFile] = useState<File>();
   const [missingBundle, setMissingBundle] = useState(false);
   const [folders, setFolders] = useState<Partial<Record<BundleRole, Input>>>(
     {},
@@ -79,6 +85,7 @@ export function CompareOpen({
   };
 
   async function openFile(input: ComparisonFile) {
+    setLastFile("file" in input ? input.file : undefined);
     setMissingBundle(false);
     setLocalProblem(undefined);
     setPending(true);
@@ -99,6 +106,7 @@ export function CompareOpen({
   }
 
   function openAddress() {
+    setLastFile(undefined);
     setLocalProblem(undefined);
     setMissingBundle(false);
     if (!address.trim()) {
@@ -117,23 +125,44 @@ export function CompareOpen({
     }
   }
 
+  const openProblem = localProblem ?? problem;
+  const retry = !legacy && openProblem && (lastFile || address.trim());
   const feedback = (
     <>
-      {(localProblem ?? problem) && (
-        <ProblemNotice problem={(localProblem ?? problem)!} />
+      {openProblem && (
+        <StatePanel title={labels.comparisonOpenFailed}>
+          <ProblemNotice problem={openProblem} contextInDetails />
+          {retry && (
+            <Button
+              className="shell-button shell-primary"
+              isDisabled={pending}
+              onPress={() => {
+                if (lastFile) void openFile({ file: lastFile });
+                else openAddress();
+              }}
+            >
+              {shellCopy[locale].retry}
+            </Button>
+          )}
+        </StatePanel>
       )}
       {pending && progress && (
-        <p role="status">
-          {labels.loading} · {progress.file} ·{" "}
-          {progress.download
-            ? labels.downloadedBytes(
-                number.format(progress.bytes),
-                progress.total === undefined
-                  ? undefined
-                  : number.format(progress.total),
-              )
-            : `${titles[progress.role]} · ${number.format(progress.index + 1)}/${number.format(progress.count)}`}
-        </p>
+        <div role="status">
+          <StatePanel
+            title={labels.loading}
+            reason={[
+              progress.file,
+              progress.download
+                ? labels.downloadedBytes(
+                    number.format(progress.bytes),
+                    progress.total === undefined
+                      ? undefined
+                      : number.format(progress.total),
+                  )
+                : `${titles[progress.role]} · ${number.format(progress.index + 1)}/${number.format(progress.count)}`,
+            ].join(" · ")}
+          />
+        </div>
       )}
     </>
   );
@@ -158,48 +187,64 @@ export function CompareOpen({
       >
         <h1>{labels.title}</h1>
         {needsInput && <p role="status">{labels.paired.reselect}</p>}
-        {choosePrevious && (
-          <button type="button" onClick={choosePrevious}>
-            {labels.paired.choosePrevious}
-          </button>
+        {choosePrevious && currentSnapshotName && (
+          <p className="compare-current-snapshot">
+            {labels.currentSnapshot} · {currentSnapshotName}
+          </p>
         )}
         <p>{labels.comparisonDrop}</p>
-        <label className="file-button">
-          {labels.comparisonBundleFile}
+        <div className="shell-open-actions">
+          {choosePrevious && (
+            <Button
+              className={retry ? "shell-button" : "shell-button shell-primary"}
+              onPress={choosePrevious}
+            >
+              {labels.paired.choosePrevious}
+            </Button>
+          )}
+          <FileTrigger
+            acceptedFileTypes={[".gj", "application/zip"]}
+            onSelect={pickFile}
+          >
+            <Button
+              className={
+                choosePrevious || retry
+                  ? "shell-button"
+                  : "shell-button shell-primary"
+              }
+              isDisabled={pending}
+            >
+              {labels.comparisonBundleFile}
+            </Button>
+          </FileTrigger>
+        </div>
+        <div className="compare-address">
+          <label htmlFor={addressId}>{labels.comparisonBundleAddress}</label>
           <input
-            type="file"
-            accept=".gj,application/zip"
-            disabled={pending}
-            onChange={(event) => {
-              pickFile(event.currentTarget.files);
-              event.currentTarget.value = "";
-            }}
-          />
-        </label>
-        <label>
-          {labels.comparisonBundleAddress}
-          <input
+            id={addressId}
             value={address}
             inputMode="url"
             disabled={pending}
             onChange={(event) => setAddress(event.currentTarget.value)}
           />
-        </label>
-        <button type="submit" disabled={pending}>
-          {labels.openComparisonBundle}
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => setLegacy(true)}
-        >
-          {labels.legacyComparisonInputs}
-        </button>
-        {(pending || canReturn) && (
-          <button type="button" onClick={onCancel}>
-            {messages.cancel}
-          </button>
-        )}
+          <Button className="shell-button" type="submit" isDisabled={pending}>
+            {labels.openComparisonBundle}
+          </Button>
+        </div>
+        <div className="shell-open-actions">
+          <Button
+            className="shell-button"
+            isDisabled={pending}
+            onPress={() => setLegacy(true)}
+          >
+            {labels.legacyComparisonInputs}
+          </Button>
+          {(pending || canReturn) && (
+            <Button className="shell-button" onPress={onCancel}>
+              {messages.cancel}
+            </Button>
+          )}
+        </div>
         {missingBundle && <p role="alert">{labels.comparisonFileRequired}</p>}
         {feedback}
       </form>
@@ -277,29 +322,32 @@ export function CompareOpen({
       }}
     >
       <h1>{labels.title}</h1>
-      <button type="button" disabled={pending} onClick={() => setLegacy(false)}>
+      <Button
+        className="shell-button"
+        isDisabled={pending}
+        onPress={() => setLegacy(false)}
+      >
         {labels.singleComparisonInput}
-      </button>
+      </Button>
       {roles.map((role) => (
         <fieldset key={role} disabled={pending}>
           <legend>{titles[role]}</legend>
-          <label className="file-button">
-            {labels.chooseFolder}
-            <input
-              type="file"
-              aria-label={labels.chooseFolder}
-              ref={directoryPicker}
-              multiple
-              onChange={(event) => {
-                const files = localFiles(event.currentTarget.files ?? []);
-                setFolders((previous) => ({
-                  ...previous,
-                  [role]: files.length ? { files } : undefined,
-                }));
-                setUrls((previous) => ({ ...previous, [role]: "" }));
-              }}
-            />
-          </label>
+          <FileTrigger
+            acceptDirectory
+            allowsMultiple
+            onSelect={(selection) => {
+              const files = localFiles(selection ?? []);
+              setFolders((previous) => ({
+                ...previous,
+                [role]: files.length ? { files } : undefined,
+              }));
+              setUrls((previous) => ({ ...previous, [role]: "" }));
+            }}
+          >
+            <Button className="shell-button" isDisabled={pending}>
+              {labels.chooseFolder}
+            </Button>
+          </FileTrigger>
           {folders[role] && (
             <small role="status">{labels.folderSelected}</small>
           )}
@@ -316,25 +364,23 @@ export function CompareOpen({
           </label>
         </fieldset>
       ))}
-      <label className="file-button">
-        {labels.profile}
-        <input
-          type="file"
-          aria-label={labels.profile}
-          accept=".json,application/json"
-          disabled={pending}
-          onChange={(event) => setProfile(event.currentTarget.files?.[0])}
-        />
-      </label>
+      <FileTrigger
+        acceptedFileTypes={[".json", "application/json"]}
+        onSelect={(files) => setProfile(files?.[0])}
+      >
+        <Button className="shell-button" isDisabled={pending}>
+          {labels.profile}
+        </Button>
+      </FileTrigger>
       {profile && <small role="status">{profile.name}</small>}
-      <button
-        type="button"
+      <Button
+        className="shell-button"
         aria-expanded={showRevisions}
-        disabled={pending}
-        onClick={() => setShowRevisions((shown) => !shown)}
+        isDisabled={pending}
+        onPress={() => setShowRevisions((shown) => !shown)}
       >
         {labels.expectedRevisions}
-      </button>
+      </Button>
       {showRevisions && (
         <div>
           {(["old", "new"] as const).map((side) => (
@@ -355,13 +401,17 @@ export function CompareOpen({
         </div>
       )}
       {invalidRevisions && <p role="alert">{labels.invalidRevisions}</p>}
-      <button type="submit" disabled={pending}>
+      <Button
+        className="shell-button shell-primary"
+        type="submit"
+        isDisabled={pending}
+      >
         {labels.open}
-      </button>
+      </Button>
       {(pending || canReturn) && (
-        <button type="button" onClick={onCancel}>
+        <Button className="shell-button" onPress={onCancel}>
           {messages.cancel}
-        </button>
+        </Button>
       )}
       {incomplete && <p role="alert">{labels.comparisonRequired}</p>}
       {invalidProfile && <p role="alert">{labels.invalidProfile}</p>}

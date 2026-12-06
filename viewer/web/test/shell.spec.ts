@@ -156,14 +156,16 @@ test("Summary opens a second snapshot without a diff and restores its pair after
     summary.getByRole("heading", { name: "Directory dependency changes" }),
   ).toBeVisible();
   await summary
-    .getByRole("link", { name: /Unresolved places/ })
+    .getByRole("link", { name: /Unindexed places/ })
     .first()
     .click();
   await expect(rail.getByRole("button", { name: "Map" })).toHaveAttribute(
     "aria-current",
     "page",
   );
-  await expect(page.getByRole("tab", { name: "Indexing gaps" })).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "Unindexed places" }),
+  ).toBeVisible();
   await page.goBack();
   await expect(summary.locator(".summary-pair kbd")).toHaveCount(2);
 });
@@ -247,19 +249,22 @@ test("each Summary cycle link names its side, members and change", async ({
       return route.fulfill({ body: tables[file] ?? "" });
     });
   }
-  await page.goto("/viewer/?lang=en");
-  await openSnapshotUrl(page, "/cycle-fixture-current/");
-  await showSummary(page);
-  await page
-    .getByRole("button", { name: "Choose a snapshot to compare" })
-    .click();
-  const dialog = page.getByRole("dialog", {
-    name: "Choose a snapshot to compare",
-  });
-  await dialog
-    .getByRole("textbox", { name: "Snapshot address" })
-    .fill("/cycle-fixture-previous/");
-  await dialog.getByRole("button", { name: "Open address" }).click();
+  const openCycleSummary = async () => {
+    await page.goto("/viewer/?lang=en");
+    await openSnapshotUrl(page, "/cycle-fixture-current/");
+    await showSummary(page);
+    await page
+      .getByRole("button", { name: "Choose a snapshot to compare" })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Choose a snapshot to compare",
+    });
+    await dialog
+      .getByRole("textbox", { name: "Snapshot address" })
+      .fill("/cycle-fixture-previous/");
+    await dialog.getByRole("button", { name: "Open address" }).click();
+  };
+  await openCycleSummary();
   const cycles = page.locator(".summary-widget").filter({
     has: page.getByRole("heading", { name: "Cycles", exact: true }),
   });
@@ -287,17 +292,29 @@ test("each Summary cycle link names its side, members and change", async ({
     ["Current", "new"],
   ]) {
     const previous = side === "old";
+    if (!previous) await openCycleSummary();
     const members = previous ? "a.rs, b.rs" : "a.rs, c.rs";
-    await link(
+    const cycle = link(
       `${label} cycle · Files 2 · replace · ${members} · Member files changed`,
-    ).press("Enter");
+    );
+    await expect(cycle).toBeVisible();
+    const summaryAddress = page.url();
+    await cycle.focus();
+    await expect(cycle).toBeFocused();
+    await cycle.press("Enter");
     await expect
       .poll(() => {
         const address = new URL(page.url()).searchParams.get("comparePair");
         return address && JSON.parse(address).bookmark.cycle?.side;
       })
       .toBe(side);
+    await expect(page.locator(".paired-workspace")).toBeVisible();
     await page.goBack();
+    await expect(page).toHaveURL(summaryAddress);
+    await expect(
+      page.locator(".shell-rail").getByRole("button", { name: "Summary" }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(cycle).toBeVisible();
   }
 });
 
@@ -530,8 +547,11 @@ test("moving through the explorer preserves source and gap selections", async ({
 
   await page.goto("/viewer/?lang=en");
   await openSnapshotUrl(page, "/snap/ts-flow/");
-  await page.getByRole("button", { name: /Unindexed places/ }).click();
-  const gaps = page.getByRole("tabpanel", { name: "Indexing gaps" });
+  await page
+    .getByRole("complementary", { name: "Snapshot", exact: true })
+    .getByRole("button", { name: /^Unindexed places \d/ })
+    .click();
+  const gaps = page.getByRole("tabpanel", { name: "Unindexed places" });
   const filter = page.getByRole("searchbox", { name: "Filter file tree" });
   await expect(gaps).toBeVisible();
   await filter.press("Tab");
@@ -666,6 +686,41 @@ test("the Summary rule header and module names stay whole", async ({
     "entry",
     "views",
   ]);
+});
+
+test("Summary panels in the same row share their height", async ({ page }) => {
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(resolve(fixtures, "snapshot-structure-report/example.gj"));
+  await showSummary(page);
+  const row = page.locator(".summary-widget").filter({
+    has: page.getByRole("heading", { name: /^(Cycles|Module map)$/ }),
+  });
+  await expect(row).toHaveCount(2);
+  await expect(
+    page.locator(".summary-preview canvas[data-ready=true]"),
+  ).toBeVisible();
+  for (const [width, height] of [
+    [1280, 800],
+    [1600, 1000],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        row.evaluateAll(([cycles, map]) => {
+          const left = cycles.getBoundingClientRect();
+          const right = map.getBoundingClientRect();
+          return [right.top - left.top, right.bottom - left.bottom];
+        }),
+      )
+      .toEqual([0, 0]);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const evidence = page.getByRole("button", { name: /^Observed evidence/ });
+  await evidence.scrollIntoViewIfNeeded();
+  await evidence.click();
+  await expect(evidence).toHaveAttribute("aria-expanded", "true");
 });
 
 test("the header buttons mark and toggle the corresponding panel", async ({

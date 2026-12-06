@@ -1,18 +1,40 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Button, Disclosure, DisclosurePanel } from "react-aria-components";
+import "./notice.css";
+
+export function StatePanel({
+  title,
+  reason,
+  children,
+  heading: Heading = "h2",
+}: {
+  title: string;
+  reason?: string;
+  children?: ReactNode;
+  heading?: "h1" | "h2" | "h3";
+}) {
+  return (
+    <section className="viewer-state" aria-label={title}>
+      <Heading className="viewer-state-title">{title}</Heading>
+      {reason && <p className="viewer-state-reason">{reason}</p>}
+      {children}
+    </section>
+  );
+}
 
 export function Notice({
   file,
+  detailFile,
   description,
   limit,
   diagnosticText,
   labels,
-  expanded,
 }: {
   file?: string;
+  detailFile?: string;
   description: string;
   limit?: string;
   diagnosticText?: string;
-  expanded?: boolean;
   labels: {
     technicalDiagnostic: string;
     copyDiagnostic: string;
@@ -32,11 +54,13 @@ export function Notice({
 
   const diagnostic = diagnosticText && (
     <>
+      {detailFile && <strong>{detailFile}</strong>}
       <pre>
         <code>{diagnosticText}</code>
       </pre>
       {navigator.clipboard && (
         <button
+          type="button"
           className="text-button"
           onClick={() => void copyDiagnostic(diagnosticText)}
         >
@@ -55,15 +79,17 @@ export function Notice({
       {file && <strong>{file}</strong>}
       <span>{description}</span>
       {limit && <span>{limit}</span>}
-      {diagnostic &&
-        (expanded ? (
-          <div className="technical-diagnostic">{diagnostic}</div>
-        ) : (
-          <details className="technical-diagnostic">
-            <summary>{labels.technicalDiagnostic}</summary>
-            {diagnostic}
-          </details>
-        ))}
+      {diagnostic && (
+        <Disclosure className="technical-diagnostic">
+          <Button
+            slot="trigger"
+            className="diagnostic-trigger disclosure-chevron text-button"
+          >
+            {labels.technicalDiagnostic}
+          </Button>
+          <DisclosurePanel>{diagnostic}</DisclosurePanel>
+        </Disclosure>
+      )}
     </div>
   );
 }
