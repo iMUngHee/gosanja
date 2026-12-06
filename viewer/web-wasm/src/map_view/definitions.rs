@@ -309,6 +309,7 @@ impl<'a> FileGraph<'a> {
         let hidden = hidden_tests + hidden_roles + hidden_minimum;
         MapReply::Scene {
             cards: self.cards,
+            card_details: Vec::new(),
             eligible_directions: directions.len() + hidden,
             directions,
             counts: MapCounts {
@@ -329,7 +330,7 @@ impl<'a> FileGraph<'a> {
             active_rule: rule.map(str::to_owned),
             policy_count_basis: None,
             expired_cycle: false,
-            definition_file: Some(MapDefinitionFile {
+            definition_file: Some(Box::new(MapDefinitionFile {
                 path: map.file.into(),
                 outline: map
                     .outline
@@ -340,7 +341,7 @@ impl<'a> FileGraph<'a> {
                 expired_anchor: wanted_anchor.is_some() && anchor.is_none(),
                 hidden: map.file_hidden,
                 folded_peer_files: self.folded_peer_files,
-            }),
+            })),
         }
     }
 }

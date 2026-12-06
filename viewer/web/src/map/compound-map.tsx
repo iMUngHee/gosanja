@@ -14,6 +14,7 @@ import type {
   HistoricalAreas,
   HistoricalMapInput,
 } from "../../bindings/gosanja_map.js";
+import gapIcon from "../../../../docs/assets/icons/gap.svg?raw";
 import type { MapItem } from "./compound-painter.ts";
 import { backingSize } from "./compound-painter.ts";
 import {
@@ -29,6 +30,13 @@ import {
   type DefinitionCameraControl,
   type DefinitionFocus,
 } from "./definition-card.ts";
+
+const gapOutline = new Path2D(
+  new DOMParser()
+    .parseFromString(gapIcon, "image/svg+xml")
+    .querySelector("path")
+    ?.getAttribute("d") ?? "",
+);
 
 type InputCard = CompoundMapInput["items"][number];
 type InputDirection = CompoundMapInput["directions"][number];
@@ -115,6 +123,7 @@ export function CompoundMap({
   selected,
   fitAll = false,
   showCardCounts,
+  gapCards,
   alwaysLabels,
   formatNumber,
   label,
@@ -143,6 +152,7 @@ export function CompoundMap({
   selected?: MapItem;
   fitAll?: boolean;
   showCardCounts: boolean;
+  gapCards?: ReadonlySet<number>;
   alwaysLabels: boolean;
   formatNumber: (value: number) => string;
   label: Labels;
@@ -190,6 +200,7 @@ export function CompoundMap({
   const hoverPoint = useRef<Position>([0, 0]);
   const tooltipId = useId();
   const [paint, setPaint] = useState(0);
+  const [previewResize, setPreviewResize] = useState(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -238,6 +249,11 @@ export function CompoundMap({
       const next = { width: bounds.width, height: bounds.height };
       const previous = viewport.current;
       viewport.current = next;
+      if (
+        fitAll &&
+        (next.width !== previous.width || next.height !== previous.height)
+      )
+        setPreviewResize((value) => value + 1);
       if (active.current && next.width && next.height) {
         const { map } = active.current;
         const focus = focusRequest.current;
@@ -328,8 +344,28 @@ export function CompoundMap({
         pins,
         inline_labels: true,
       };
-      const map = new bindings.CompoundMapScene(input);
+      let map = new bindings.CompoundMapScene(input);
       try {
+        const { width, height } = viewport.current;
+        if (fitAll && width && height) {
+          const otherFlow = flow === "down" ? "right" : "down";
+          const alternate = new bindings.CompoundMapScene({
+            ...input,
+            flow: otherFlow,
+          });
+          map.fit(width, height);
+          alternate.fit(width, height);
+          const fitted = map.view_state();
+          const alternativeFit = alternate.view_state();
+          const chooseAlternate = alternativeFit.zoom > fitted.zoom;
+          fitted.free();
+          alternativeFit.free();
+          if (chooseAlternate) {
+            map.free();
+            map = alternate;
+            input.flow = otherFlow;
+          } else alternate.free();
+        }
         if (history)
           map.set_hidden_edges(Uint32Array.from(history.hiddenDirections));
         const packed = map.take_packed();
@@ -340,10 +376,8 @@ export function CompoundMap({
         } finally {
           packed.free();
         }
-        const { width, height } = viewport.current;
         const previous = active.current;
-        if (fitAll) map.fit(width, height);
-        else openCamera(map, width, height, focusRequest.current);
+        if (!fitAll) openCamera(map, width, height, focusRequest.current);
         const saved =
           !fitAll &&
           previous &&
@@ -397,6 +431,7 @@ export function CompoundMap({
     flow,
     formatNumber,
     pins,
+    previewResize,
     scope,
     verdicts,
   ]);
@@ -442,6 +477,8 @@ export function CompoundMap({
     const labelFocus = map.focus();
     if (count) map.select(kinds.Edge, count.id);
     const state = map.view_state();
+    const nameSize = Math.min(17, Math.max(12, 10 / state.zoom));
+    const namesOnly = fitAll && nameSize * state.zoom < 8;
     const focus = count ? map.focus() : labelFocus;
     const focused = focus.directions;
     const labelled = labelFocus.directions;
@@ -451,6 +488,7 @@ export function CompoundMap({
       history && state.zoom < 0.5 && focusedDirection === undefined,
     );
     const labels = directions.map(({ id, count }, index) =>
+      !namesOnly &&
       !history?.hiddenDirections.has(id) &&
       ((alwaysLabels && !sparseLabels) ||
         (directions.length <= 12 && !sparseLabels) ||
@@ -711,13 +749,26 @@ export function CompoundMap({
           ctx.fillStyle = tint;
           ctx.fillRect(x, y + 5, 3, height - 10);
         }
+        if (namesOnly) {
+          ctx.font = `${8 / state.zoom}px ${mono}`;
+          ctx.fillStyle = colorText;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(
+            item.label,
+            x + 10,
+            y + (container ? 14 : height / 2),
+            width - 20,
+          );
+          return;
+        }
         const glyph = icon.get(id);
         if (glyph?.complete && glyph.naturalWidth)
           ctx.drawImage(glyph, x + 10, y + 7, 14, 14);
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         const kindSize = Math.min(14, Math.max(10, 8 / state.zoom));
-        const nameSize = Math.min(17, Math.max(12, 10 / state.zoom));
+        const hasGaps = gapCards?.has(id);
         ctx.font = `${kindSize}px ${mono}`;
         ctx.fillStyle = tint;
         const mark =
@@ -745,7 +796,7 @@ export function CompoundMap({
             item.label,
             x + nameX,
             y + 14,
-            Math.max(1, width - nameX - 48),
+            Math.max(1, width - nameX - (hasGaps ? 66 : 48)),
           );
         } else if (showName) {
           ctx.font = `${nameSize}px ${mono}`;
@@ -768,6 +819,18 @@ export function CompoundMap({
             x + width - 9,
             y + (container ? 14 : 35),
           );
+        }
+        if (hasGaps) {
+          const glyphX = x + width - (container && showCardCounts ? 52 : 14);
+          ctx.save();
+          ctx.translate(glyphX - 8, y + 6);
+          ctx.scale(2 / 3, 2 / 3);
+          ctx.strokeStyle = css("--muted");
+          ctx.lineWidth = 2;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke(gapOutline);
+          ctx.restore();
         }
       },
     });
@@ -829,7 +892,9 @@ export function CompoundMap({
     definitionCards,
     definitionFocus,
     directions,
+    fitAll,
     formatNumber,
+    gapCards,
     hover,
     hoveredCount,
     history,

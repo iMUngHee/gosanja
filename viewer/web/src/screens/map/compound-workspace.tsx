@@ -302,7 +302,9 @@ export function CompoundWorkspace({
     },
     [cachedSource, refreshSourceEvidence],
   );
-  const [directoryFiles, setDirectoryFiles] = useState<Row[]>([]);
+  const [directoryView, setDirectoryView] = useState<View>();
+  const restoredRepresentative = useRef(false);
+  const [showAllDependencies, setShowAllDependencies] = useState(false);
   const [source, setSource] = useState<SourceHistory>(() => {
     const path =
       legacy?.site === undefined
@@ -426,6 +428,22 @@ export function CompoundWorkspace({
           scene?.gap_kinds[0]
         )?.kind;
   const testFilesAvailable = scene?.test_files_available;
+  const gapCards = useMemo(
+    () =>
+      new Set(
+        scene?.card_details.flatMap((card, id) =>
+          card.recorded_gaps ? [id] : [],
+        ),
+      ),
+    [scene],
+  );
+  const countGaps = (count: number) =>
+    copy.gaps +
+    " " +
+    formatNumber(count) +
+    (hideTests && testFilesAvailable
+      ? " · " + copy.gapsIncludeHiddenTests
+      : "");
   useEffect(() => {
     if (testFilesAvailable === undefined) return;
     onTestFilesAvailable(testFilesAvailable);
@@ -768,7 +786,7 @@ export function CompoundWorkspace({
     let current = true;
     setDefinitions([]);
     setDefinitionDetail(undefined);
-    setDirectoryFiles([]);
+    setDirectoryView(undefined);
     const target: Route | undefined =
       selection?.kind === "definition" && fileScope
         ? { kind: "entity", key: selection.key }
@@ -810,25 +828,9 @@ export function CompoundWorkspace({
             openSource(focus.file, focus);
         }
         if (target.kind === "files") {
-          const files = reply.view.rows.filter(
-            (row) => row.route?.kind === "file",
-          );
-          setDirectoryFiles(files);
-          const names = [
-            "mod.rs",
-            "lib.rs",
-            "main.rs",
-            leaf(target.directory) + ".rs",
-          ];
-          const entry = names
-            .map((name) =>
-              files.find(
-                (row) =>
-                  row.route?.kind === "file" && leaf(row.route.path) === name,
-              ),
-            )
-            .find(Boolean)?.route;
-          if (entry?.kind === "file") openSource(entry.path);
+          setDirectoryView(reply.view);
+          if (reply.view.representative_file)
+            openSource(reply.view.representative_file);
         }
       })
       .catch((error: unknown) => {
@@ -980,6 +982,8 @@ export function CompoundWorkspace({
     setExpiredDefinition(false);
     selectedCard.current = undefined;
     setScope(next);
+    if (JSON.stringify(next) !== JSON.stringify(scope))
+      setShowAllDependencies(false);
     setSelection(undefined);
     setExpanded(next.kind === "snapshot" ? undefined : noKeys);
     setRoute(undefined);
@@ -1383,7 +1387,11 @@ export function CompoundWorkspace({
       togglePeerFile(key.path);
       return;
     }
-    if (key.kind === "file" || key.kind === "directory")
+    if (
+      key.kind === "file" ||
+      key.kind === "directory" ||
+      key.kind === "module-directory"
+    ) {
       openRow({
         label: title(key),
         provenance: [],
@@ -1392,8 +1400,12 @@ export function CompoundWorkspace({
             ? { kind: "file", path: key.path }
             : { kind: "files", directory: key.path },
       });
-    else {
       selectedCard.current = key;
+    } else {
+      selectedCard.current = key;
+      setRoute(undefined);
+      setAddressFocus(undefined);
+      setSource((history) => ({ ...history, index: -1 }));
       setSelection(
         key.kind === "policy-module" && scene?.active_rule
           ? {
@@ -1407,6 +1419,8 @@ export function CompoundWorkspace({
           : { kind: "scope" },
       );
       setPanel("source");
+      const representative = scene?.card_details[item.id]?.representative_file;
+      if (representative) openSource(representative);
     }
   }
 
@@ -1553,6 +1567,23 @@ export function CompoundWorkspace({
     mapDirection,
     scene,
   ]);
+  const selectedDetails =
+    selectedId === undefined ? undefined : scene?.card_details[selectedId];
+  const frame = selectedDetails?.policy_frame;
+  const cardExpanded = frame ? frame === "expanded" : selectedModel?.expanded;
+  const moduleSelected = selectedModel?.key.kind === "policy-module";
+  const representativeFile = selectedDetails?.representative_file;
+  useEffect(() => {
+    if (!moduleSelected || restoredRepresentative.current) return;
+    restoredRepresentative.current = true;
+    if (
+      panel === "source" &&
+      !currentSource &&
+      !addressFocus &&
+      representativeFile
+    )
+      openSource(representativeFile);
+  }, [moduleSelected, representativeFile, panel, currentSource, addressFocus]);
   const neighborhoodKey =
     fileScope || selection?.kind === "definition"
       ? undefined
@@ -1590,6 +1621,11 @@ export function CompoundWorkspace({
     !currentSource &&
     shared.length === 0 &&
     panel === "source";
+  const directoryFiles =
+    directoryView?.rows.filter((row) => row.route?.kind === "file") ?? [];
+  const noRepresentative =
+    (moduleSelected && !representativeFile) ||
+    (directoryView && !directoryView.representative_file);
   const selectedFile =
     selection?.kind === "file"
       ? selection.path
@@ -1857,26 +1893,29 @@ export function CompoundWorkspace({
               {copy.show}
             </button>
           )}
-          {!fileScope && selectedModel && selectedModel.key.kind !== "file" && (
-            <button
-              type="button"
-              aria-pressed={selectedModel.expanded}
-              onClick={() =>
-                setExpanded((previous) => {
-                  const items = previous ?? noKeys;
-                  return selectedModel.expanded
-                    ? items.filter(
-                        (key) =>
-                          JSON.stringify(key) !==
-                          JSON.stringify(selectedModel.key),
-                      )
-                    : [...items, selectedModel.key];
-                })
-              }
-            >
-              {selectedModel.expanded ? "−" : "+"}
-            </button>
-          )}
+          {!fileScope &&
+            selectedModel &&
+            selectedModel.key.kind !== "file" &&
+            frame !== "fixed" && (
+              <button
+                type="button"
+                aria-pressed={cardExpanded}
+                onClick={() =>
+                  setExpanded((previous) => {
+                    const items = previous ?? noKeys;
+                    return cardExpanded
+                      ? items.filter(
+                          (key) =>
+                            JSON.stringify(key) !==
+                            JSON.stringify(selectedModel.key),
+                        )
+                      : [...items, selectedModel.key];
+                  })
+                }
+              >
+                {cardExpanded ? "−" : "+"}
+              </button>
+            )}
           <MapFilters
             toolbar={toolbar}
             boundary={
@@ -1935,6 +1974,7 @@ export function CompoundWorkspace({
             scope={pinScope}
             selected={selected}
             showCardCounts={showCounts}
+            gapCards={gapCards}
             alwaysLabels={alwaysMapLabels}
             formatNumber={formatNumber}
             label={{ map: copy.map, sites: copy.siteCount, ...copy.canvas }}
@@ -1963,7 +2003,8 @@ export function CompoundWorkspace({
                       : []),
                   ];
                 }
-                return [
+                const recordedGaps = scene.card_details[item.id]?.recorded_gaps;
+                const lines = [
                   card.key.kind === "policy-module"
                     ? card.key.name
                     : card.key.kind === "definition"
@@ -1975,6 +2016,8 @@ export function CompoundWorkspace({
                       )
                     : copy.cardFileCount(formatNumber(card.counts.files)),
                 ];
+                if (recordedGaps) lines.push(countGaps(recordedGaps));
+                return lines;
               }
               const direction = scene.directions[item.id];
               if (!direction) return [];
@@ -1998,44 +2041,59 @@ export function CompoundWorkspace({
             definitionCamera={definitionCamera}
           />
         )}
-        <div className="map-accessible-items" aria-label={copy.map}>
-          <ul>
-            {graph.items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => choose({ kind: "card", id: item.id })}
-                  onDoubleClick={() => enter(item.id)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      (fileScope || scene?.cards[item.id]?.key.kind === "file")
-                    ) {
-                      event.preventDefault();
-                      enter(item.id);
-                    }
-                  }}
-                >
-                  {item.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <ul>
-            {graph.directions.map((direction) => (
-              <li key={direction.id}>
-                <button
-                  type="button"
-                  onClick={() => choose({ kind: "edge", id: direction.id })}
-                >
-                  {graph.items[direction.from]?.label} →{" "}
-                  {graph.items[direction.to]?.label} ·{" "}
-                  {formatNumber(direction.count)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <section className="map-accessible-items" aria-label={copy.mapItems}>
+          <div className="map-panel-title">
+            <h2>{copy.mapItems}</h2>
+          </div>
+          <div className="map-accessible-items-scroll">
+            <ul>
+              {graph.items.map((item) => {
+                const recordedGaps =
+                  scene?.card_details[item.id]?.recorded_gaps;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-label={
+                        recordedGaps
+                          ? item.label + " · " + countGaps(recordedGaps)
+                          : undefined
+                      }
+                      onClick={() => choose({ kind: "card", id: item.id })}
+                      onDoubleClick={() => enter(item.id)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          (fileScope ||
+                            scene?.cards[item.id]?.key.kind === "file")
+                        ) {
+                          event.preventDefault();
+                          enter(item.id);
+                        }
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <ul>
+              {graph.directions.map((direction) => (
+                <li key={direction.id}>
+                  <button
+                    type="button"
+                    onClick={() => choose({ kind: "edge", id: direction.id })}
+                  >
+                    {graph.items[direction.from]?.label} →{" "}
+                    {graph.items[direction.to]?.label} ·{" "}
+                    {formatNumber(direction.count)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
         {scene && graph.directions.length > 0 && (
           <ul className="map-legend" aria-label={copy.legend}>
             <li>
@@ -2191,7 +2249,7 @@ export function CompoundWorkspace({
                     setPanel("gaps");
                   }}
                 >
-                  {copy.gaps} {formatNumber(scene.gaps)}
+                  {countGaps(scene.gaps)}
                 </button>
               </div>
             )}
@@ -2272,9 +2330,9 @@ export function CompoundWorkspace({
                     {scene.directions
                       .map((row, id) => ({ row, id }))
                       .sort((a, b) => b.row.references - a.row.references)
-                      .slice(0, 4)
+                      .slice(0, showAllDependencies ? undefined : 4)
                       .map(({ row, id }) => (
-                        <li key={id}>
+                        <li key={JSON.stringify(row.key)}>
                           <button
                             type="button"
                             onClick={() => choose({ kind: "edge", id })}
@@ -2291,6 +2349,20 @@ export function CompoundWorkspace({
                         </li>
                       ))}
                   </ul>
+                  {scene.directions.length > 4 && (
+                    <button
+                      type="button"
+                      className="map-more-dependencies"
+                      aria-expanded={showAllDependencies}
+                      onClick={() =>
+                        setShowAllDependencies(!showAllDependencies)
+                      }
+                    >
+                      {showAllDependencies
+                        ? copy.showFewerDependencies
+                        : copy.showAllDependencies}
+                    </button>
+                  )}
                 </section>
               )}
               <section aria-label={copy.gapKinds}>
@@ -2439,9 +2511,13 @@ export function CompoundWorkspace({
                     ))}
                   </ul>
                 )}
-                {!currentSource && !directoryFiles.length && !result && (
-                  <p>{copy.select}</p>
+                {!currentSource && noRepresentative && (
+                  <p>{copy.noRepresentativeFile}</p>
                 )}
+                {!currentSource &&
+                  !noRepresentative &&
+                  !directoryFiles.length &&
+                  !result && <p>{copy.select}</p>}
               </TabPanel>
               <TabPanel id="definitions">
                 {fileMap && !activeDefinition ? (

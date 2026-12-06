@@ -193,6 +193,9 @@ fn directory_view(
         },
         baseline,
     );
+    view.representative_file = model
+        .representative_file_in_directory(directory, selection, visibility)?
+        .map(str::to_owned);
     view.fact(M::RecordedFiles, M::number(&counts.files));
     view.fact(M::RecordedDefinitions, M::number(&counts.definitions));
     view.fact(M::RecordedGaps, M::number(&counts.gaps));

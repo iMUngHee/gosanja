@@ -613,3 +613,161 @@ for (const deviceScaleFactor of [1, 2]) {
     });
   });
 }
+
+test("map cards name the gaps recorded against their indexed files", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const paths = new WeakMap<Path2D, string>();
+    const painted = new Set<string>();
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    window.Path2D = class extends Path2D {
+      constructor(path?: string | Path2D) {
+        super(path);
+        if (typeof path === "string") paths.set(this, path);
+      }
+    };
+    CanvasRenderingContext2D.prototype.stroke = function (path?: Path2D) {
+      const shape = path && paths.get(path);
+      if (shape) painted.add(shape);
+      Reflect.apply(stroke, this, path ? [path] : []);
+    };
+    Reflect.set(window, "paintedMapPaths", painted);
+  });
+  await openMap(page, "src", "ts-flow");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const statusIcon = document.querySelector(".shell-gap-total svg path");
+        return Reflect.get(window, "paintedMapPaths").has(
+          statusIcon?.getAttribute("d"),
+        );
+      }),
+    )
+    .toBe(true);
+  const card = mapRows(page).getByRole("button", {
+    name: "flow.ts · Indexing gaps 8",
+    exact: true,
+  });
+  await expect(card).toHaveCount(1);
+  await expect(
+    mapRows(page).getByRole("button", { name: "legacy.js", exact: true }),
+  ).toHaveCount(1);
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Filter" })
+    .getByRole("button", { name: "Include tests" })
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(
+    mapRows(page).getByRole("button", {
+      name: "flow.ts · Indexing gaps 8 · Includes hidden test files",
+      exact: true,
+    }),
+  ).toHaveCount(1);
+  await expect(
+    panel(page).getByRole("button", {
+      name: /Indexing gaps \d+ · Includes hidden test files/,
+    }),
+  ).toBeVisible();
+});
+
+test("focusing the map items opens a styled list over the unchanged canvas", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openMap(page);
+  const surface = canvas(page);
+  const original = await surface.boundingBox();
+  const list = mapRows(page);
+  const card = list.getByRole("button", { name: "views.rs", exact: true });
+  await card.focus();
+  await expect(card).toBeFocused();
+  expect(await surface.boundingBox()).toEqual(original);
+  await expect(list.getByRole("heading", { name: "Map items" })).toBeVisible();
+  await expect(list.getByRole("list").first()).toHaveCSS(
+    "list-style-type",
+    "none",
+  );
+  await page.getByRole("button", { name: "Fit", exact: true }).focus();
+  await expect(list).not.toBeInViewport();
+  expect(await surface.boundingBox()).toEqual(original);
+});
+
+test("choosing a policy module opens its verified representative and restores it", async ({
+  page,
+}) => {
+  await page.route("**/bundle/example.gj", (route) =>
+    route.fulfill({
+      path: resolve(fixtures, "snapshot-structure-report/example.gj"),
+      contentType: "application/octet-stream",
+    }),
+  );
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+  await pick(page, "entry");
+  await expect(source(page)).toContainText("src/lib.rs");
+  await expect(source(page)).toContainText("SHA-256 verified");
+  const selection = {
+    kind: "boundary",
+    scope: { kind: "policy-module", name: "entry", rule: "rendering" },
+  };
+  await expect.poll(() => address(page).map.selection).toEqual(selection);
+  await page.reload();
+  await expect(source(page)).toContainText("src/lib.rs");
+  await expect(source(page)).toContainText("SHA-256 verified");
+  await expect.poll(() => address(page).map.selection).toEqual(selection);
+  await pick(page, "views");
+  await expect(
+    panel(page).getByText(/No representative file could be determined/),
+  ).toBeVisible();
+  await expect(source(page)).toBeHidden();
+});
+
+test("the scope inspector exposes every filtered direction with its count", async ({
+  page,
+}) => {
+  await openMap(page, "src", "ts-flow");
+  const dependencies = panel(page).getByRole("region", {
+    name: "Largest dependencies",
+  });
+  const list = dependencies.getByRole("list");
+  const show = dependencies.getByRole("button", { name: "Show all" });
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(show).toBeVisible();
+  await show.click();
+  await expect(list.getByRole("listitem")).toHaveCount(7);
+  const lesser = list.getByRole("button", {
+    name: /flow\.ts → legacy\.js.*3 sites/,
+  });
+  await dependencies.getByRole("button", { name: "Show less" }).press("Enter");
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await show.click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  const filter = page.getByRole("dialog", { name: "Filter" });
+  const minimum = filter.getByRole("slider", { name: "Minimum references" });
+  for (const value of ["2", "3", "4"]) {
+    await minimum.press("ArrowRight");
+    await expect(minimum).toHaveValue(value);
+    await expect(minimum).toHaveAttribute("max", "28");
+  }
+  await page.keyboard.press("Escape");
+  await expect(list.getByRole("listitem")).toHaveCount(6);
+  await expect(lesser).toHaveCount(0);
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await filter.getByRole("button", { name: "Clear filters" }).click();
+  await page.keyboard.press("Escape");
+  await expect(list.getByRole("listitem")).toHaveCount(7);
+  await lesser.press("Enter");
+  await expect
+    .poll(() => address(page).map.selection)
+    .toMatchObject({
+      kind: "direction",
+      direction: {
+        from: { path: "src/flow.ts" },
+        to: { path: "src/legacy.js" },
+      },
+    });
+});

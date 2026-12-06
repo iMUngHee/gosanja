@@ -459,6 +459,14 @@
   flex: 0 1 30%;
   min-width: 0;
 }
+.summary-gap-ranking .summary-link > code {
+  flex: none;
+  white-space: nowrap;
+}
+.summary-gap-ranking .summary-link > meter {
+  flex: 1 1 30%;
+  min-width: 0;
+}
 
 .summary-file-label + span {
   flex: none;

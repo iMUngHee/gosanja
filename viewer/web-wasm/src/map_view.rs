@@ -1,7 +1,7 @@
 mod definitions;
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, RefRole};
 use gosanja_viewer_model::structure::summary::{
@@ -287,6 +287,23 @@ pub struct MapCard {
     pub(crate) definition: Option<definitions::MapDefinition>,
 }
 
+#[derive(Debug, Default, Serialize, Tsify)]
+pub struct MapSceneCardDetails {
+    recorded_gaps: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    representative_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_frame: Option<MapPolicyFrame>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum MapPolicyFrame {
+    Fixed,
+    Collapsed,
+    Expanded,
+}
+
 #[derive(Debug, Serialize, Tsify)]
 pub struct MapDirectionRow {
     pub key: MapDirectionKey,
@@ -434,6 +451,7 @@ pub struct MapSiteRow {
 pub enum MapReply {
     Scene {
         cards: Vec<MapCard>,
+        card_details: Vec<MapSceneCardDetails>,
         directions: Vec<MapDirectionRow>,
         counts: MapCounts,
         gaps: usize,
@@ -451,7 +469,7 @@ pub enum MapReply {
         active_rule: Option<String>,
         policy_count_basis: Option<ReportCountBasis>,
         expired_cycle: bool,
-        definition_file: Option<definitions::MapDefinitionFile>,
+        definition_file: Option<Box<definitions::MapDefinitionFile>>,
     },
     Cycles {
         rows: Vec<MapCycleRow>,
@@ -815,7 +833,21 @@ fn scene(
         .unwrap_or(1);
     let mut gap_kinds = view.gap_kinds();
     gap_kinds.sort_unstable_by_key(|row| (Reverse(row.rows), row.kind));
+    let details = view.map_card_details(query);
+    let card_details = filtered
+        .items
+        .iter()
+        .map(|item| {
+            let detail = details.get(&item.id).copied().unwrap_or_default();
+            MapSceneCardDetails {
+                recorded_gaps: detail.recorded_gaps,
+                representative_file: detail.representative_file.map(str::to_owned),
+                policy_frame: None,
+            }
+        })
+        .collect();
     let mut result = MapReply::Scene {
+        card_details,
         cards: filtered
             .items
             .into_iter()
@@ -950,7 +982,10 @@ fn apply_policy(
     scene: &mut MapReply,
 ) -> Result<(), SummaryError> {
     let MapReply::Scene {
-        cards, directions, ..
+        cards,
+        card_details,
+        directions,
+        ..
     } = scene
     else {
         return Ok(());
@@ -970,27 +1005,52 @@ fn apply_policy(
                 .then_some((group.name, path))
         })
         .collect();
-    let mut frames = BTreeMap::new();
-    for card in cards.iter_mut() {
-        let MapKey::PolicyModule { name } = &card.key else {
-            continue;
-        };
-        let Some(&path) = groups.get(name.as_str()) else {
-            continue;
-        };
-        let key = MapKey::Directory { path: path.into() };
-        card.parent = Some(key.clone());
-        if let std::collections::btree_map::Entry::Vacant(entry) = frames.entry(path) {
-            entry.insert(MapCard {
-                key,
+    let mut frames = BTreeSet::new();
+    let mut directories = BTreeMap::new();
+    for (index, MapCard { key, parent, .. }) in cards.iter_mut().enumerate() {
+        match key {
+            MapKey::Directory { path } => {
+                directories.insert(path.clone(), index);
+            }
+            MapKey::PolicyModule { name } => {
+                if let Some(&path) = groups.get(name.as_str()) {
+                    *parent = Some(MapKey::Directory { path: path.into() });
+                    frames.insert(path);
+                }
+            }
+            _ => {}
+        }
+    }
+    for path in frames {
+        let view = summary.view(Scope::Directory(path), tests)?;
+        let recorded_gaps = view.gap_kinds().iter().map(|entry| entry.rows).sum();
+        let counts = view.counts().into();
+        if let Some(&index) = directories.get(path) {
+            let card = &mut cards[index];
+            let detail = &mut card_details[index];
+            detail.recorded_gaps = recorded_gaps;
+            detail.policy_frame = Some(if card.expanded {
+                MapPolicyFrame::Expanded
+            } else {
+                MapPolicyFrame::Collapsed
+            });
+            card.expanded = true;
+            card.counts = counts;
+        } else {
+            cards.push(MapCard {
+                key: MapKey::Directory { path: path.into() },
                 parent: None,
                 expanded: true,
-                counts: summary.view(Scope::Directory(path), tests)?.counts().into(),
+                counts,
                 definition: None,
+            });
+            card_details.push(MapSceneCardDetails {
+                recorded_gaps,
+                representative_file: None,
+                policy_frame: Some(MapPolicyFrame::Fixed),
             });
         }
     }
-    cards.extend(frames.into_values());
     for row in directions {
         if let (MapKey::PolicyModule { name: from }, MapKey::PolicyModule { name: to }) =
             (&row.key.from, &row.key.to)
@@ -1208,5 +1268,112 @@ fn page(offset: usize) -> PageRequest {
     PageRequest {
         offset,
         ..PageRequest::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use gosanja_viewer_model::structure::summary::{
+        GroupMembership, PolicyModule, PolicyRuleKind, PolicyStatus,
+    };
+    use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
+
+    use super::{
+        MapGrouping, MapItemId, MapKey, MapPolicyFrame, MapQuery, MapReply, PolicyRule,
+        ReferenceFilter, Scope, SummaryOptions, apply_policy, scene,
+    };
+
+    #[test]
+    fn policy_frame_keeps_the_native_directory_and_its_expansion() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+        let read = |name| fs::read(fixtures.join(name)).unwrap();
+        let mut builder =
+            SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+        for table in Table::ALL {
+            builder.read_table(table, &read(table.file_name())).unwrap();
+        }
+        let snapshot = builder.finish().unwrap();
+        let files = &["src/lib.rs"];
+        let summary = snapshot
+            .summary(SummaryOptions {
+                modules: &[PolicyModule {
+                    name: "entry",
+                    declaration: "entry",
+                    files,
+                }],
+                ..SummaryOptions::default()
+            })
+            .unwrap();
+        let scope = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+        let groups = [GroupMembership {
+            name: "entry",
+            files,
+            complete: true,
+        }];
+        let policy = PolicyRule {
+            policy_id: "fixture",
+            name: "fixture",
+            kind: PolicyRuleKind::AllowedDependencies,
+            status: PolicyStatus::Violation,
+            held: false,
+            groups: &groups,
+            declarations: &[],
+            observations: &[],
+            violations: &[],
+        };
+        let open = [MapItemId::Directory("src")];
+        let directory = MapKey::Directory { path: "src".into() };
+        let module = MapKey::PolicyModule {
+            name: "entry".into(),
+        };
+        for expanded in [&[][..], &open[..], &[][..]] {
+            let query = MapQuery {
+                grouping: MapGrouping::PolicyModules,
+                expanded,
+                ..MapQuery::default()
+            };
+            let mut ordinary =
+                scene(&summary, &scope, query, ReferenceFilter::All, None, false).unwrap();
+            apply_policy(&summary, ReferenceFilter::All, policy, &mut ordinary).unwrap();
+            let MapReply::Scene {
+                cards,
+                card_details,
+                directions,
+                ..
+            } = ordinary
+            else {
+                panic!("the query must return a scene")
+            };
+            assert_eq!(cards.len(), card_details.len());
+            let frames = cards
+                .iter()
+                .zip(&card_details)
+                .filter(|(card, _)| matches!(card, super::MapCard { key, .. } if *key == directory))
+                .collect::<Vec<_>>();
+            let [(frame, detail)] = frames.as_slice() else {
+                panic!("the policy and native directory must share a frame")
+            };
+            assert!(frame.expanded, "the policy module stays inside the frame");
+            assert!(cards.iter().any(|card| matches!(card, super::MapCard { key, parent, .. } if *key == module && parent.as_ref() == Some(&directory))));
+            if expanded.is_empty() {
+                assert!(matches!(
+                    detail.policy_frame,
+                    Some(MapPolicyFrame::Collapsed)
+                ));
+                assert!(directions.iter().any(|row| {
+                    let super::MapDirectionRow { key, .. } = row;
+                    key.from == module && key.to == directory
+                }));
+            } else {
+                assert!(matches!(
+                    detail.policy_frame,
+                    Some(MapPolicyFrame::Expanded)
+                ));
+                assert!(cards.iter().any(|card| matches!(card, super::MapCard { key: MapKey::File { path }, parent, .. } if path == "src/views.rs" && parent.as_ref() == Some(&directory))));
+            }
+        }
     }
 }

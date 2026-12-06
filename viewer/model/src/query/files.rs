@@ -94,6 +94,83 @@ impl SnapshotModel {
         )
     }
 
+    /// Finds the immediate indexed entry file under the directory's selection and visibility.
+    ///
+    /// # Errors
+    /// Rejects unknown scope or target selectors.
+    pub fn representative_file_in_directory(
+        &self,
+        directory: &str,
+        selection: FileSelection<'_>,
+        visibility: &crate::TestVisibility<'_>,
+    ) -> Result<Option<&str>, QueryError> {
+        let scopes = self.file_selection_scopes(selection)?;
+        let prefix = if directory.is_empty() || directory == "." {
+            String::new()
+        } else {
+            format!("{directory}/")
+        };
+        let start = self
+            .order
+            .files
+            .partition_point(|&id| self.tables.files[id].path.as_str() < prefix.as_str());
+        Ok(self.order.files[start..]
+            .iter()
+            .map(|&id| &self.tables.files[id])
+            .take_while(|row| row.path.starts_with(&prefix))
+            .filter(|row| {
+                !row.path[prefix.len()..].contains('/')
+                    && self.matches_file_selection(row, selection, &scopes)
+                    && visibility.includes_position(&row.path, None)
+            })
+            .filter_map(|row| {
+                let path = row.path.as_str();
+                Some((Self::entry_file_rank(path)?, path))
+            })
+            .min()
+            .map(|(_, path)| path))
+    }
+
+    pub(crate) fn entry_file_rank(path: &str) -> Option<(u8, u8, usize)> {
+        let (directory, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let folder = directory.rsplit('/').next().unwrap_or("");
+        let (stem, extension) = file.rsplit_once('.')?;
+        let named = !folder.is_empty() && stem == folder;
+        match extension {
+            "rs" => {
+                let name = match stem {
+                    "mod" => 0,
+                    "lib" => 1,
+                    "main" => 2,
+                    _ if named => 3,
+                    _ => return None,
+                };
+                Some((0, name, 0))
+            }
+            "go" if stem == "main" => Some((1, 0, 0)),
+            "go" if named => Some((1, 1, 0)),
+            _ => {
+                let name = match stem {
+                    "index" => 0,
+                    "main" => 1,
+                    _ if named => 2,
+                    _ => return None,
+                };
+                if let Some(extension) = ["ts", "tsx", "mts", "cts"]
+                    .iter()
+                    .position(|&entry| entry == extension)
+                {
+                    Some((2, name, extension))
+                } else {
+                    let extension = ["js", "jsx", "mjs", "cjs"]
+                        .iter()
+                        .position(|&entry| entry == extension)?;
+                    Some((3, name, extension))
+                }
+            }
+        }
+    }
+
     fn file_children_matching<'a>(
         &'a self,
         directory: &str,
@@ -147,14 +224,21 @@ impl SnapshotModel {
             .files
             .iter()
             .map(|&id| &self.tables.files[id])
-            .filter(|row| {
-                (!selection.hide_tests || row.test.is_none())
-                    && self.file_in_scopes(&row.path, selection, scopes)
-                    && selection
-                        .target
-                        .is_none_or(|target| includes_target(row, target))
-            })
+            .filter(|row| self.matches_file_selection(row, selection, scopes))
             .collect()
+    }
+
+    fn matches_file_selection(
+        &self,
+        row: &FileRow,
+        selection: FileSelection<'_>,
+        scopes: &BTreeSet<usize>,
+    ) -> bool {
+        (!selection.hide_tests || row.test.is_none())
+            && self.file_in_scopes(&row.path, selection, scopes)
+            && selection
+                .target
+                .is_none_or(|target| includes_target(row, target))
     }
 
     fn file_coverage(

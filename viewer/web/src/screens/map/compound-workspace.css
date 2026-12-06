@@ -66,6 +66,7 @@
 }
 .compound-workspace-center {
   grid-area: scene;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -248,6 +249,14 @@
   margin: 12px 0 4px;
   font-size: 12px;
   font-weight: 600;
+}
+.map-more-dependencies {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
 }
 .map-scope-gap-kinds li {
   display: flex;
@@ -633,17 +642,42 @@
   max-block-size: 125px;
   overflow: auto;
 }
-.map-accessible-items:not(:focus-within) {
+.map-accessible-items {
   position: absolute;
+  z-index: 3;
+  inset-block-start: 44px;
+  inset-inline-start: 8px;
+}
+.map-accessible-items:not(:focus-within) {
   inline-size: 1px;
   block-size: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
 .map-accessible-items:focus-within {
-  max-block-size: 180px;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(300px, calc(100% - 16px));
+  max-block-size: min(260px, calc(100% - 52px));
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.map-accessible-items-scroll {
+  min-block-size: 0;
+  padding: 4px;
   overflow: auto;
-  border-block-start: 1px solid var(--line);
+}
+.map-accessible-items ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map-accessible-items li > button {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 .map-selection .react-aria-Tabs {
   display: flex;

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::RefRole;
 
-use crate::PageRequest;
 use crate::coverage::relative_to;
+use crate::{PageRequest, SnapshotModel};
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId};
@@ -53,6 +53,12 @@ pub struct MapItem<'a> {
     pub parent: Option<MapItemId<'a>>,
     pub expanded: bool,
     pub counts: ItemCounts,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MapCardDetails<'a> {
+    pub recorded_gaps: usize,
+    pub representative_file: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -170,6 +176,51 @@ impl SummaryView<'_, '_> {
             dependencies,
             hidden,
         }
+    }
+
+    /// Returns recorded gap counts and policy-module representatives for a map scene.
+    ///
+    /// Recorded counts follow placed files even when the scene hides test cards.
+    /// Representative files come from visible members.
+    #[must_use]
+    pub fn map_card_details(
+        &self,
+        query: MapQuery<'_>,
+    ) -> BTreeMap<MapItemId<'_>, MapCardDetails<'_>> {
+        let mut recorded = BTreeMap::new();
+        for gap in self.gaps() {
+            if let Some(node) = gap.file.and_then(|path| self.summary.node(path)) {
+                *recorded.entry(node).or_insert(0) += 1;
+            }
+        }
+        let mut details = BTreeMap::<_, MapCardDetails<'_>>::new();
+        for (node, cards) in self.map_cards(query.grouping, query.expanded) {
+            let count = recorded.get(&node).copied().unwrap_or(0);
+            for &card in &cards {
+                details.entry(card).or_default().recorded_gaps += count;
+            }
+            if let Some(card @ MapItemId::PolicyModule(_)) = cards.first().copied()
+                && self.includes(node)
+            {
+                let path = self.summary.path(node);
+                let rank = |path: &str| {
+                    Some((
+                        path.bytes().filter(|&byte| byte == b'/').count(),
+                        SnapshotModel::entry_file_rank(path)?,
+                    ))
+                };
+                if let Some(priority) = rank(path) {
+                    let representative = &mut details.entry(card).or_default().representative_file;
+                    if representative
+                        .and_then(|current| Some((rank(current)?, current)))
+                        .is_none_or(|current| (priority, path) < current)
+                    {
+                        *representative = Some(path);
+                    }
+                }
+            }
+        }
+        details
     }
 
     pub(super) fn map_projection(&self, query: MapQuery<'_>) -> MapProjection<'_> {

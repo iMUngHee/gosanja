@@ -1,17 +1,20 @@
 use std::fmt::Write;
 
 use gosanja_schema::snapshot::{GapKind, Layer, LayerState};
+use gosanja_viewer_model::diff::TestView;
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, CycleCounts, DependencyGrouping, DependencyItem, DependencySelection,
-    ItemCounts, PolicyModule, PolicyTestFiles, ReferenceBasis, ReferenceFilter, Scope, Summary,
-    SummaryOptions,
+    ItemCounts, MapGrouping, MapItemId, MapQuery, PolicyModule, PolicyTestFiles, ReferenceBasis,
+    ReferenceFilter, Scope, Summary, SummaryOptions,
 };
 use gosanja_viewer_model::structure::summary::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
     PermissionScope, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite, PolicyStatus,
     PolicyViolation, ViolationDirection, ViolationKind,
 };
-use gosanja_viewer_model::{Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table};
+use gosanja_viewer_model::{
+    Direction, FileSelection, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table,
+};
 use serde_json::{Value, json};
 
 const A: &str = "app/a.rs";
@@ -43,12 +46,27 @@ fn fixture_with_gaps(
     syntax: &str,
     gaps: Vec<Value>,
 ) -> SnapshotModel {
+    fixture_with_files_and_gaps(join_cycle, tool, syntax, &[], Vec::new(), gaps)
+}
+
+fn fixture_with_files_and_gaps(
+    join_cycle: bool,
+    tool: &str,
+    syntax: &str,
+    extra_files: &[&str],
+    targets: Vec<Value>,
+    gaps: Vec<Value>,
+) -> SnapshotModel {
     let files: Vec<_> = [A, B, C, TEST, TEST_RS, TEST_GO, UNUSED]
         .into_iter()
+        .chain(extra_files.iter().copied())
         .map(|path| {
             let mut row = json!({"path":path,"lines":20,"bytes":100,"sha256":"0".repeat(64)});
-            if path == TEST {
+            if path == TEST || path == "script/index.ts" {
                 row["test"] = json!("file");
+            }
+            if path == "script/main.ts" {
+                row["targets"] = json!(["script-build"]);
             }
             row
         })
@@ -107,7 +125,7 @@ fn fixture_with_gaps(
         "project":{"name":"summary-test"},"scopes":[{"path":".","indexers":[],
             "layers":{"base":"present","syntax":syntax,"build":"present","calls":"not-requested"},"builds":[]}],
         "counts":{"files":files.len(),"entities":entities.len(),"relations":relations.len(),
-            "externals":0,"targets":0,"syntax":0,"gaps":gaps.len(),"dropped_local_references":0}
+            "externals":0,"targets":targets.len(),"syntax":0,"gaps":gaps.len(),"dropped_local_references":0}
     });
     let mut builder =
         SnapshotBuilder::begin(&serde_json::to_vec(&manifest).unwrap(), Limits::default()).unwrap();
@@ -115,7 +133,7 @@ fn fixture_with_gaps(
         (Table::Files, files),
         (Table::Entities, entities),
         (Table::Externals, vec![]),
-        (Table::Targets, vec![]),
+        (Table::Targets, targets),
         (Table::Relations, relations),
         (Table::Syntax, vec![]),
         (Table::Gaps, gaps),
@@ -1082,4 +1100,285 @@ fn pair_distinguishes_unavailable_test_files_from_a_declared_empty_list() {
         assert_eq!(item.change, None);
     }
     assert_eq!(pair.hidden.tests.files, 0);
+}
+
+#[test]
+fn map_card_details_count_recorded_rows_by_projected_ownership() {
+    let snapshot = fixture_with_files_and_gaps(
+        false,
+        "fixture",
+        "present",
+        &[],
+        vec![
+            json!({"key":"target","scope":".","kind":"binary","name":"target","src":"adapter:fixture/build"}),
+        ],
+        vec![
+            json!({"gap":"unattributed-references","file":A,"count":12,"src":"core:fixture"}),
+            json!({"gap":"position-out-of-range","file":B,"src":"core:fixture"}),
+            json!({"gap":"position-out-of-range","file":C,"src":"core:fixture"}),
+            json!({"gap":"position-out-of-range","file":TEST,"src":"core:fixture"}),
+            json!({"gap":"unresolved-root","target":"target","layer":"build","anchor":{"file":C,"line":0,"col":0},"src":"adapter:fixture/build"}),
+            json!({"gap":"skipped-file","file":"lib/unindexed.rs","src":"core:fixture"}),
+            json!({"gap":"document-outside-root","src":"core:fixture"}),
+        ],
+    );
+    let modules = [
+        PolicyModule {
+            name: "overlap",
+            declaration: "overlap",
+            files: &[A, B],
+        },
+        PolicyModule {
+            name: "service",
+            declaration: "service",
+            files: &[C, TEST, B],
+        },
+    ];
+    let summary = snapshot
+        .summary(SummaryOptions {
+            modules: &modules,
+            ..SummaryOptions::default()
+        })
+        .unwrap();
+    let service = MapItemId::PolicyModule("service");
+    let overlap = MapItemId::PolicyModule("overlap");
+    let fallback = MapItemId::Directory("app");
+    let expanded = [
+        service,
+        MapItemId::ModuleDirectory {
+            module: "service",
+            path: "lib",
+        },
+    ];
+    let query = MapQuery {
+        grouping: MapGrouping::PolicyModules,
+        expanded: &expanded,
+        ..MapQuery::default()
+    };
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let details = root.map_card_details(query);
+    assert_eq!(details[&service].recorded_gaps, 3);
+    assert_eq!(details[&overlap].recorded_gaps, 1);
+    assert_eq!(details[&fallback].recorded_gaps, 1);
+    assert_eq!(
+        details[&MapItemId::ModuleDirectory {
+            module: "service",
+            path: "lib/tests"
+        }]
+            .recorded_gaps,
+        1
+    );
+    assert_eq!(
+        root.gap_kinds().iter().map(|row| row.rows).sum::<usize>(),
+        7
+    );
+    assert_eq!(
+        details[&service].recorded_gaps
+            + details[&overlap].recorded_gaps
+            + details[&fallback].recorded_gaps
+            + 2,
+        7
+    );
+
+    let hidden = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(hidden.map_card_details(query)[&service].recorded_gaps, 3);
+    let scope = summary
+        .view(
+            Scope::PolicyModule("service"),
+            ReferenceFilter::ExcludeTests,
+        )
+        .unwrap();
+    assert_eq!(
+        scope.gap_kinds().iter().map(|row| row.rows).sum::<usize>(),
+        4
+    );
+}
+
+fn representative_file_fixture() -> SnapshotModel {
+    let earlier_names = (0..50)
+        .map(|index| format!("mixed/a{index:02}.rs"))
+        .collect::<Vec<_>>();
+    let mut extra_files = vec![
+        "a/b/mod.rs",
+        "mixed/index.ts",
+        "mixed/lib.rs",
+        "mixed/main.go",
+        "mixed/nested/mod.rs",
+        "bin/a.go",
+        "bin/main.go",
+        "main.ts",
+        "named/a.go",
+        "named/named.go",
+        "program/a.ts",
+        "program/main.ts",
+        "program/program.ts",
+        "rust_mode/lib.rs",
+        "rust_mode/mod.rs",
+        "rust_main/main.rs",
+        "rust_main/rust_main.rs",
+        "rust_named/rust_named.rs",
+        "script/index.mts",
+        "script/index.ts",
+        "script/main.ts",
+        "site/a.js",
+        "site/site.js",
+        "site/site.jsx",
+        "ties/a/lib.rs",
+        "ties/z/lib.rs",
+        "very-long-directory/main.go",
+    ];
+    extra_files.extend(earlier_names.iter().map(String::as_str));
+    fixture_with_files_and_gaps(
+        false,
+        "fixture",
+        "present",
+        &extra_files,
+        vec![
+            json!({"key":"script-build","scope":".","kind":"binary","name":"script","src":"adapter:fixture/build"}),
+        ],
+        vec![json!({"gap":"skipped-file","file":"bin/lib.rs","src":"core:fixture"})],
+    )
+}
+
+#[test]
+fn directory_representative_is_independent_of_the_file_listing_page() {
+    let snapshot = representative_file_fixture();
+    let visibility = snapshot.test_visibility(TestView::Include);
+    let selection = FileSelection::default();
+    let first = snapshot
+        .visible_file_children(
+            "mixed",
+            selection,
+            &visibility,
+            PageRequest {
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+    assert_eq!(first.next_offset, Some(50));
+    assert!(first.items.iter().all(|node| match node {
+        gosanja_viewer_model::FileNode::File(row) => row.path != "mixed/lib.rs",
+        _ => true,
+    }));
+    for (directory, expected) in [
+        ("mixed", Some("mixed/lib.rs")),
+        ("bin", Some("bin/main.go")),
+        ("named", Some("named/named.go")),
+        ("program", Some("program/main.ts")),
+        ("rust_mode", Some("rust_mode/mod.rs")),
+        ("rust_main", Some("rust_main/main.rs")),
+        ("rust_named", Some("rust_named/rust_named.rs")),
+        ("script", Some("script/index.ts")),
+        ("site", Some("site/site.js")),
+        ("ties", None),
+        (".", Some("main.ts")),
+        ("", Some("main.ts")),
+    ] {
+        assert_eq!(
+            snapshot
+                .representative_file_in_directory(directory, selection, &visibility)
+                .unwrap(),
+            expected
+        );
+    }
+    let hidden = snapshot.test_visibility(TestView::HideTests);
+    assert_eq!(
+        snapshot
+            .representative_file_in_directory("script", selection, &hidden)
+            .unwrap(),
+        Some("script/index.mts")
+    );
+    let hide_test_files = FileSelection {
+        hide_tests: true,
+        ..selection
+    };
+    assert_eq!(
+        snapshot
+            .representative_file_in_directory("script", hide_test_files, &visibility)
+            .unwrap(),
+        Some("script/index.mts")
+    );
+    let script_target = FileSelection {
+        target: Some("script-build"),
+        ..selection
+    };
+    assert_eq!(
+        snapshot
+            .representative_file_in_directory("script", script_target, &visibility)
+            .unwrap(),
+        Some("script/main.ts")
+    );
+}
+
+#[test]
+fn policy_representative_uses_the_entry_priority_and_visible_members() {
+    let snapshot = representative_file_fixture();
+    let modules = [
+        PolicyModule {
+            name: "mixed",
+            declaration: "mixed",
+            files: &[
+                "mixed/index.ts",
+                "mixed/main.go",
+                "mixed/lib.rs",
+                "mixed/nested/mod.rs",
+            ],
+        },
+        PolicyModule {
+            name: "tie",
+            declaration: "tie",
+            files: &["ties/z/lib.rs", "ties/a/lib.rs"],
+        },
+        PolicyModule {
+            name: "absent",
+            declaration: "absent",
+            files: &[A],
+        },
+        PolicyModule {
+            name: "depth",
+            declaration: "depth",
+            files: &["a/b/mod.rs", "very-long-directory/main.go"],
+        },
+    ];
+    let tests = PolicyTestFiles {
+        rule: "fixtures",
+        pattern: ".*",
+        files: &["mixed/lib.rs"],
+    };
+    let summary = snapshot
+        .summary(SummaryOptions {
+            modules: &modules,
+            test_files: Some(tests),
+        })
+        .unwrap();
+    let query = MapQuery {
+        grouping: MapGrouping::PolicyModules,
+        ..MapQuery::default()
+    };
+    for (filter, expected) in [
+        (ReferenceFilter::All, "mixed/lib.rs"),
+        (ReferenceFilter::ExcludeTests, "mixed/main.go"),
+    ] {
+        let view = summary.view(Scope::Snapshot, filter).unwrap();
+        let details = view.map_card_details(query);
+        assert_eq!(
+            details[&MapItemId::PolicyModule("mixed")].representative_file,
+            Some(expected)
+        );
+        assert_eq!(
+            details[&MapItemId::PolicyModule("tie")].representative_file,
+            Some("ties/a/lib.rs")
+        );
+        assert_eq!(
+            details[&MapItemId::PolicyModule("absent")].representative_file,
+            None
+        );
+        assert_eq!(
+            details[&MapItemId::PolicyModule("depth")].representative_file,
+            Some("very-long-directory/main.go")
+        );
+    }
 }

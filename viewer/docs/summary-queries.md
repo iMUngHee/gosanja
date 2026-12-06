@@ -95,6 +95,8 @@ referenced definition. For standalone file, definition or scope panels, use
 `SummaryView::filtered_dependencies` with the chosen roles. These panels
 use the view's test basis and the selected roles, with no minimum arrow size.
 
+A representative source file is a viewer navigation choice based on the names of visible indexed files, outside the snapshot fact schema.
+
 Compare uses the same projection on each side. It pairs cards by their
 typed paths or policy names and dependencies by their ordered endpoints.
 Tests and reference roles apply independently. Either side can satisfy

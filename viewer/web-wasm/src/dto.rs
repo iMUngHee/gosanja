@@ -479,6 +479,8 @@ pub struct View {
     pub target_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unplaced_gaps: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub representative_file: Option<String>,
 }
 
 impl View {
@@ -497,6 +499,7 @@ impl View {
             excluded: None,
             target_label: None,
             unplaced_gaps: None,
+            representative_file: None,
         }
     }
 

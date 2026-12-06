@@ -481,3 +481,73 @@ test("a narrow file ranking row preserves its full filename", async ({
     )
     .toBeLessThanOrEqual(1);
 });
+
+test("a very small Summary map renders names at eight pixels without counts", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const labels = new WeakMap<HTMLCanvasElement, Map<string, number>>();
+    Reflect.set(window, "testSummaryLabels", labels);
+    const { fillRect, fillText } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.fillRect = function (
+      x,
+      y,
+      width,
+      height,
+    ) {
+      if (
+        x === 0 &&
+        y === 0 &&
+        width === this.canvas.width &&
+        height === this.canvas.height
+      )
+        labels.delete(this.canvas);
+      fillRect.call(this, x, y, width, height);
+    };
+    CanvasRenderingContext2D.prototype.fillText = function (
+      text,
+      x,
+      y,
+      maxWidth,
+    ) {
+      if (this.canvas.closest(".summary-preview-canvas")) {
+        const entries = labels.get(this.canvas) ?? new Map<string, number>();
+        const fontSize = Number(this.font.match(/([\d.]+)px/)?.[1]);
+        entries.set(
+          text,
+          (fontSize * this.getTransform().a) / devicePixelRatio,
+        );
+        labels.set(this.canvas, entries);
+      }
+      if (maxWidth === undefined) fillText.call(this, text, x, y);
+      else fillText.call(this, text, x, y, maxWidth);
+    };
+  });
+
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await showSummary(page);
+  const preview = page.locator(".summary-preview-canvas");
+  const canvas = preview.locator("canvas[data-ready=true]");
+  await expect(canvas).toBeVisible();
+  await preview.evaluate((element) => {
+    const style = (element as HTMLElement).style;
+    style.inlineSize = "100px";
+    style.blockSize = "60px";
+  });
+  await expect
+    .poll(() =>
+      canvas.evaluate((element) => {
+        const records = Reflect.get(window, "testSummaryLabels") as WeakMap<
+          HTMLCanvasElement,
+          Map<string, number>
+        >;
+        const names = records.get(element as HTMLCanvasElement);
+        return (
+          names?.size &&
+          [...names].every(([name, size]) => /[a-z]/u.test(name) && size >= 7.9)
+        );
+      }),
+    )
+    .toBe(true);
+});

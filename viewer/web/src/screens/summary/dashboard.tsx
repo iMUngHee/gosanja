@@ -1186,7 +1186,7 @@ export function Dashboard({ openMap }: DashboardProps) {
         </Section>
         <Section
           className={
-            "summary-span-quarter" +
+            "summary-span-quarter summary-gap-ranking" +
             (current.group_gaps.length ? "" : " summary-empty-widget")
           }
           title={
