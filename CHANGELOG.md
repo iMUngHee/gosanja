@@ -6,13 +6,28 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.7.1
+
+Gosanja and its Rust adapter are 0.7.1. The Go adapter remains at 0.2.1
+and the TypeScript adapter at 0.1.1.
+
 ### Snapshot viewer
 
+- Open larger folders in Map. When a map cannot be drawn, the viewer explains
+  the failure and offers a retry. Clicking empty map space clears the selected
+  card or direction.
+- The source reader keeps evidence markers in their own column beside aligned
+  line numbers. On macOS, the viewer uses and displays Command in shortcuts
+  that use Control elsewhere.
+- The viewer uses consistent spacing and type across panels and shows loading,
+  empty and error states consistently. The map legend lists the markings
+  drawn in the current view.
 - Map, Summary, Compare, and the status bar explain each kind of unindexed
   place and show diagnostic codes when available. Gap locations show each
   file path once, with recorded coordinates and excerpts from verified
   source. The source reader can display inline explanations beneath the
-  affected lines and underline the recorded ranges.
+  affected lines and underline the recorded ranges. Compare puts the counts
+  from both snapshots on one row per kind.
 
 ## 0.7.0
 
