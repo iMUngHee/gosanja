@@ -14,6 +14,8 @@ export const englishCompare = {
   folderSelected: "Folder selected",
   orUrl: "Bundle URL",
   loading: "Reading comparison",
+  downloadedBytes: (current: string, total?: string) =>
+    total ? `${current} / ${total} bytes` : `${current} bytes`,
   added: "Added",
   removed: "Removed",
   changed: "Changed",
@@ -217,6 +219,16 @@ export const englishCompare = {
   unmeasured: "Body size unavailable",
   invalidProfile: "The comparison profile could not be read.",
   comparisonRequired: "Choose all three bundles.",
+  openComparisonBundle: "Open comparison bundle",
+  comparisonBundleFile: "Choose comparison file (.gj)",
+  comparisonBundleAddress: "Comparison file address",
+  legacyComparisonInputs: "Open separate comparison inputs",
+  singleComparisonInput: "Use one .gj file",
+  comparisonDrop: "Drop a comparison .gj file here.",
+  comparisonFileRequired:
+    "Choose one comparison .gj file or enter its address.",
+  comparisonTransport:
+    "The included diff was checked against the snapshots and was not recalculated.",
 };
 
 export const koreanCompare: typeof englishCompare = {
@@ -235,6 +247,8 @@ export const koreanCompare: typeof englishCompare = {
   folderSelected: "폴더 선택됨",
   orUrl: "번들 URL",
   loading: "비교 데이터 읽는 중",
+  downloadedBytes: (current: string, total?: string) =>
+    total ? `${current} / ${total} 바이트` : `${current} 바이트`,
   added: "추가",
   removed: "삭제",
   changed: "수정",
@@ -428,4 +442,13 @@ export const koreanCompare: typeof englishCompare = {
   unmeasured: "본문 크기 정보 없음",
   invalidProfile: "비교 프로필을 읽을 수 없습니다.",
   comparisonRequired: "번들 폴더 세 개를 모두 선택하세요.",
+  openComparisonBundle: "비교 번들 열기",
+  comparisonBundleFile: "비교 파일(.gj) 고르기",
+  comparisonBundleAddress: "비교 파일 주소",
+  legacyComparisonInputs: "스냅샷과 diff 따로 열기",
+  singleComparisonInput: ".gj 파일 하나로 열기",
+  comparisonDrop: "비교 .gj 파일을 여기에 끌어다 놓으세요.",
+  comparisonFileRequired: "비교 .gj 파일 하나를 고르거나 주소를 입력하세요.",
+  comparisonTransport:
+    "포함된 diff는 스냅샷과 대조했고 다시 계산하지는 않았습니다.",
 };

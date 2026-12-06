@@ -17,6 +17,10 @@ const fixtures =
 const fixture = resolve(fixtures, "diff-basic");
 
 async function chooseBundles(page: Page, diff = resolve(fixture, "expected")) {
+  const separate = page.getByRole("button", {
+    name: "Open separate comparison inputs",
+  });
+  if (await separate.isVisible()) await separate.click();
   for (const [label, folder] of [
     ["Old snapshot", resolve(fixture, "old", "expected")],
     ["New snapshot", resolve(fixture, "new", "expected")],
@@ -92,6 +96,138 @@ function visibleMapShare(page: Page) {
     return (width * height) / (innerWidth * innerHeight);
   });
 }
+
+const archiveFixture = resolve(fixtures, "comparison-bundle", "example.gj");
+const archiveVerified =
+  "The included diff was checked against the snapshots and was not recalculated.";
+
+test("a comparison file opens both verified original sources", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  await page
+    .getByLabel("Choose comparison file (.gj)")
+    .setInputFiles(archiveFixture);
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Internal changes/ }).click();
+  await page
+    .getByRole("searchbox", { name: "Find changes in this group" })
+    .fill("old_name");
+  await page
+    .locator(".compare-change-list button")
+    .filter({ hasText: "old_name" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Copy original file" }),
+  ).toHaveCount(2);
+  await expect(
+    page.locator('.compare-code [data-focus="definition"]').first(),
+  ).toHaveText("old_name");
+});
+
+test("Compare opens a dropped bundle", async ({ page }) => {
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  const dataTransfer = await page.evaluateHandle(
+    (encoded) => {
+      const files = new DataTransfer();
+      const data = Uint8Array.from(atob(encoded), (byte) => byte.charCodeAt(0));
+      files.items.add(
+        new File([data], "example.gj", { type: "application/zip" }),
+      );
+      return files;
+    },
+    (await readFile(archiveFixture)).toString("base64"),
+  );
+  await page.locator(".compare-open").dispatchEvent("drop", { dataTransfer });
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await dataTransfer.dispose();
+});
+
+test("Compare reads a .gj address on the explicit open action", async ({
+  page,
+}) => {
+  await page.route("**/example.gj", (route) =>
+    route.fulfill({
+      path: archiveFixture,
+      contentType: "application/zip",
+    }),
+  );
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  await page
+    .getByLabel("Comparison file address")
+    .fill(new URL("/example.gj", page.url()).href);
+  await page
+    .getByRole("button", { name: "Open comparison bundle", exact: true })
+    .click();
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+});
+
+test("a malformed comparison bundle leaves the current comparison available", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  const comparisonFile = page.getByLabel("Choose comparison file (.gj)");
+  await comparisonFile.setInputFiles(archiveFixture);
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: /^Internal changes/ }).click();
+  const selectedGroup = page.getByRole("searchbox", {
+    name: "Find changes in this group",
+  });
+  await selectedGroup.fill("old_name");
+
+  await page.getByRole("button", { name: "Open another comparison" }).click();
+  const bytes = await readFile(archiveFixture);
+  await comparisonFile.setInputFiles({
+    name: "incomplete.gj",
+    mimeType: "application/zip",
+    buffer: bytes.subarray(0, bytes.length - 20),
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(selectedGroup).toHaveValue("old_name");
+});
+
+test("canceling a comparison download restores the open comparison", async ({
+  page,
+}) => {
+  const response = Promise.withResolvers<void>();
+  await page.route("**/pending.gj", async (route) => {
+    await response.promise;
+    await route
+      .fulfill({ path: archiveFixture, contentType: "application/zip" })
+      .catch(() => {});
+  });
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  await page
+    .getByLabel("Choose comparison file (.gj)")
+    .setInputFiles(archiveFixture);
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Open another comparison" }).click();
+  await page
+    .getByLabel("Comparison file address")
+    .fill(new URL("/pending.gj", page.url()).href);
+  try {
+    await Promise.all([
+      page.waitForRequest("**/pending.gj"),
+      page.getByRole("button", { name: "Open comparison bundle" }).click(),
+    ]);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  } finally {
+    response.resolve();
+  }
+  await expect(page.getByText(archiveVerified)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Changes", exact: true }),
+  ).toBeVisible();
+});
 
 test("compare opens a matched pair and verifies a selected source on mobile", async ({
   page,
@@ -1456,6 +1592,7 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   await expect(page.getByRole("dialog", { name: "Find" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.goBack();
+  await expect(page.locator(".shell-compare-host")).toBeHidden();
   await expect(
     page.locator(".compound-map-surface canvas[data-ready=true]"),
   ).toBeVisible();

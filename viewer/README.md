@@ -126,11 +126,13 @@ the counting and matching rules.
 ## Compare releases
 
 Choose **Compare releases** on the open screen or **Compare** in the snapshot
-navigation. Supply the Old and New snapshot bundles and the structural diff
-produced from them. Choose folders or enter their base URLs. The viewer admits
-all three bundles together and preserves the previous comparison if opening the
-replacement fails. A comparison requires HTTPS or a loopback origin so the
-worker can compute the SHA-256 hashes of the original bundle bytes.
+navigation. Choose a comparison `.gj` file, drop it on the comparison chooser,
+or enter its address. Export one with
+`gosanja diff OLD NEW --bundle --out comparison.gj`. The viewer verifies the
+two snapshot identities and the included diff before replacing the open
+comparison. Choose **Open separate comparison inputs** to supply earlier
+snapshot folders or URLs and their structural diff independently. A comparison
+requires HTTPS or a loopback origin for SHA-256 verification.
 
 The four impact groups show public surface, module directions, rename candidates
 and internal changes. The module map and treemap share the active test selection. When labels collide
@@ -142,8 +144,9 @@ comparison profile can set module rules, cluster dependencies, visibility rules
 and test paths. With the default profile, file directories supply the modules and
 the viewer leaves language-specific visibility unclassified.
 
-Attach the Old and New source directories independently. A file becomes visible
-after its size and SHA-256 match the selected snapshot. The paired panes scroll
+Bundled originals open automatically after their size and SHA-256 match the
+selected snapshot. You can also attach the Old and New source directories
+independently. The paired panes scroll
 through the verified source with syntax highlighting and original line numbers.
 They align changed lines when the alignment fits within the viewer's limits.
 When only one side records a definition, the other side can still show the

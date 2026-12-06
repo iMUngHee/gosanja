@@ -77,7 +77,6 @@ import {
 import { BrowserWorker } from "../data/browser-worker.js";
 import type { Progress } from "../data/browser-worker.js";
 import { CompareEntry } from "../screens/compare/entry.tsx";
-import type { CompareProgress } from "../data/browser-worker.js";
 import type { CachedSource } from "../panels/source.js";
 import "./shell.css";
 
@@ -156,8 +155,6 @@ function Viewer({
       };
     },
   }));
-  const [compareWorker, setCompareWorker] = useState<BrowserWorker>();
-  const [compareProgress, setCompareProgress] = useState<CompareProgress>();
   const explicitLanguage = useRef<Locale | "auto" | undefined>(undefined);
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
@@ -674,20 +671,6 @@ function Viewer({
     setComparing(value);
   }
 
-  useEffect(() => {
-    if (!comparing || compareWorker) return;
-    setCompareWorker(
-      new BrowserWorker(
-        new Worker(new URL("../data/worker.ts", import.meta.url), {
-          type: "module",
-        }),
-        () => {},
-        setCompareProgress,
-      ),
-    );
-  }, [comparing, compareWorker]);
-  useEffect(() => () => compareWorker?.close(), [compareWorker]);
-
   const search = useMemo(
     () =>
       overview && !parked && worker.current
@@ -990,25 +973,21 @@ function Viewer({
           void compareSummaryWith(input);
         }}
       />
-      {compareWorker && (
-        <div
-          hidden={!comparing}
-          className="application compare-application shell-host shell-compare-host"
-        >
-          <div className="app-workspace compare-app-workspace">
-            <CompareEntry
-              send={compareWorker.compare}
-              progress={compareProgress}
-              theme={
-                theme +
-                (palette.name === "Custom" ? writePalette(palette.custom) : "")
-              }
-              visible={comparing}
-              addressHistory={compareHistory}
-            />
-          </div>
+      <div
+        hidden={!comparing}
+        className="application compare-application shell-host shell-compare-host"
+      >
+        <div className="app-workspace compare-app-workspace">
+          <CompareEntry
+            theme={
+              theme +
+              (palette.name === "Custom" ? writePalette(palette.custom) : "")
+            }
+            visible={comparing}
+            addressHistory={compareHistory}
+          />
         </div>
-      )}
+      </div>
       <div hidden={comparing} className="shell-host">
         {overview && worker.current && (
           <div

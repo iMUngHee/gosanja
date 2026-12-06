@@ -1,69 +1,112 @@
 import type { CompareHistoryAccess } from "../../data/compare/navigation.ts";
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   CompareOverview,
   CompareProfile,
 } from "../../../bindings/gosanja_web.js";
+import type { BrowserWorker } from "../../data/browser-worker.ts";
 import { problemFrom, type Problem } from "../../data/input.ts";
 import type {
+  ComparisonFile,
   ComparisonInput,
   ComparisonProgress,
 } from "../../data/compare/input.ts";
 import { CompareOpen } from "./open.tsx";
 import { CompareScreen } from "./screen.tsx";
-import type { CompareSend } from "../../data/compare/request.ts";
+import { createCompareWorker } from "../../data/compare/request.ts";
 import type { RevisionIds } from "../../data/compare/commit-evidence.ts";
+import { useCompareText } from "../../i18n/compare-messages.ts";
 
 export function CompareEntry({
-  send,
-  progress,
   theme,
   visible,
   controls,
   addressHistory,
 }: {
-  send: CompareSend;
-  progress?: ComparisonProgress;
   theme: string;
   visible: boolean;
   controls?: ReactNode;
   addressHistory: CompareHistoryAccess;
 }) {
+  const { labels } = useCompareText();
+  const current = useRef<BrowserWorker>(undefined);
+  const revision = useRef(0);
+  const candidate = useRef<BrowserWorker>(undefined);
   const [comparison, setComparison] = useState<{
-    view: CompareOverview;
+    worker: BrowserWorker;
     revision: number;
+    view: CompareOverview;
     bundle: string;
+    fromArchive: boolean;
     revisions?: RevisionIds;
   }>();
-  const nextRevision = useRef(0);
   const [choosing, setChoosing] = useState(true);
   const [problem, setProblem] = useState<Problem>();
+  const [progress, setProgress] = useState<ComparisonProgress>();
+
+  useEffect(
+    () => () => {
+      candidate.current?.close();
+      current.current?.close();
+    },
+    [],
+  );
+
   async function submit(
-    input: ComparisonInput,
+    input: ComparisonFile | ComparisonInput,
     profile?: CompareProfile,
     revisions?: RevisionIds,
   ) {
+    candidate.current?.close();
     setProblem(undefined);
+    setProgress(undefined);
+    const worker = createCompareWorker((progress) => {
+      if (candidate.current === worker) setProgress(progress);
+    });
+    candidate.current = worker;
+    performance.clearMarks("gosanja.compare.open");
+    performance.clearMarks("gosanja.compare.admitted");
+    performance.mark("gosanja.compare.open");
     try {
-      const reply = await send({
+      const reply = await worker.compare({
         kind: "compareOpen",
         input,
         profile,
         revisions,
       });
-      if (reply.kind === "compareLoaded" && reply.view.kind === "overview") {
-        setComparison({
-          view: reply.view.overview,
-          revision: ++nextRevision.current,
-          revisions,
-          bundle: reply.bundle,
-        });
-        setChoosing(false);
-      }
+      if (candidate.current !== worker) return;
+      if (reply.kind !== "compareLoaded" || reply.view.kind !== "overview")
+        throw new Error("Unexpected comparison open response");
+
+      current.current?.close();
+      current.current = worker;
+      candidate.current = undefined;
+      setComparison({
+        worker,
+        revision: ++revision.current,
+        view: reply.view.overview,
+        bundle: reply.bundle,
+        fromArchive: reply.fromArchive,
+        revisions,
+      });
+      performance.mark("gosanja.compare.admitted", { detail: reply.metrics });
+      setChoosing(false);
     } catch (error) {
-      setProblem(problemFrom(error, "requestFailed"));
+      if (candidate.current === worker) {
+        candidate.current = undefined;
+        worker.close();
+        setProblem(problemFrom(error, "requestFailed"));
+      }
     }
+  }
+
+  function cancel() {
+    candidate.current?.close();
+    candidate.current = undefined;
+    setProgress(undefined);
+    setProblem(undefined);
+    if (comparison) setChoosing(false);
   }
 
   return (
@@ -73,7 +116,8 @@ export function CompareEntry({
           submit={submit}
           progress={progress}
           problem={problem}
-          onCancel={comparison ? () => setChoosing(false) : undefined}
+          onCancel={cancel}
+          canReturn={comparison !== undefined}
         />
       )}
       {comparison && (
@@ -81,12 +125,21 @@ export function CompareEntry({
           <CompareScreen
             key={comparison.revision}
             overview={comparison.view}
-            send={send}
+            send={comparison.worker.compare}
             theme={theme}
             revisions={comparison.revisions}
             bundle={comparison.bundle}
             visible={visible && !choosing}
-            controls={controls}
+            controls={
+              comparison.fromArchive ? (
+                <>
+                  {controls}
+                  <small>{labels.comparisonTransport}</small>
+                </>
+              ) : (
+                controls
+              )
+            }
             addressHistory={addressHistory}
             onOpenAnother={() => {
               setProblem(undefined);

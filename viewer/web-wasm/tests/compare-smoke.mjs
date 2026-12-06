@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [entry, fixture] = process.argv.slice(2);
-const { initSync, admission, CompareSession } = await import(pathToFileURL(entry));
+const { initSync, admission, BundleDirectory, CompareSession } = await import(pathToFileURL(entry));
 initSync({ module: await readFile(join(dirname(entry), "gosanja_web_bg.wasm")) });
 const compare = new CompareSession();
 try {
@@ -108,3 +108,75 @@ try {
   compare.free();
 }
 console.log("viewer: comparison bindings verify source, anchor scope, and exact reference sites");
+
+const bundle = await readFile(join(fixture, "..", "comparison-bundle", "example.gj"));
+const limits = admission();
+const directory = new BundleDirectory(bundle.length, bundle.subarray(-limits.bundle_end_bytes));
+const archive = directory.read_comparison(bundle.subarray(directory.offset(), directory.offset() + directory.size()));
+directory.free();
+const read = (name) => {
+  const member = archive.member(name);
+  if (!member) return undefined;
+  const start = member.offset + member.header_size;
+  archive.check_header(name, bundle.subarray(member.offset, start));
+  const body = bundle.subarray(start, start + member.size);
+  archive.check_body(name, body);
+  return body;
+};
+const declaration = read("comparison.json");
+const checked = new CompareSession();
+const mismatched = new CompareSession();
+const mismatchedSnapshot = new CompareSession();
+try {
+  checked.begin_bundle(declaration);
+  const changed = JSON.parse(new TextDecoder().decode(declaration));
+  const unexpectedId = "sha256:" + "0".repeat(64);
+  const descriptor = (field) =>
+    new TextEncoder().encode(JSON.stringify({ ...changed, [field]: unexpectedId }) + "\n");
+  mismatched.begin_bundle(descriptor("diff-id"));
+  mismatchedSnapshot.begin_bundle(descriptor("old-snapshot-id"));
+
+  for (const side of ["old", "new"]) {
+    for (const file of limits.report_graph_files) {
+      const body = read(side + "-" + file);
+      checked.read(side, file, body);
+      mismatched.read(side, file, body);
+      if (side === "old") mismatchedSnapshot.read(side, file, body);
+    }
+    const attachment = limits.structure_files.map((file) => read(side + "-" + file));
+    checked.finish_bundle_side(side, ...attachment);
+    mismatched.finish_bundle_side(side, ...attachment);
+    if (side === "old") {
+      assert.throws(() => mismatchedSnapshot.finish_bundle_side(side, ...attachment), {
+        kind: "bundle",
+        diagnostic: "old snapshot-id does not match comparison.json",
+      });
+    }
+  }
+  for (const file of CompareSession.diff_files()) {
+    const body = read("diff-" + file);
+    checked.read("diff", file, body);
+    mismatched.read("diff", file, body);
+  }
+  checked.finish();
+  assert.throws(() => mismatched.finish(), { kind: "bundle", diagnostic: "diff-id does not match comparison.json" });
+  assert.deepEqual(
+    checked.query({ route: { kind: "overview" } }).overview.selected,
+    { added: 12, removed: 7, changed: 2, rekeyed: 2 },
+  );
+  const old = checked.bundled_sources("old", read("old-sources.json")).files;
+  const newer = checked.bundled_sources("new", read("new-sources.json")).files;
+  assert.equal(archive.source_names().length, 8);
+  const anchor = checked.bundled_source("old", "src/main.rs");
+  assert.equal(anchor.name, checked.bundled_source("new", "src/main.rs").name);
+  for (const [side, members] of [["old", old], ["new", newer]]) {
+    assert.ok(members.some((member) => member.name === anchor.name));
+    assert.ok(checked.verify_source(side, "src/main.rs", read(anchor.name), {}).recorded_lines > 0);
+  }
+} finally {
+  checked.free();
+  mismatched.free();
+  mismatchedSnapshot.free();
+  archive.free();
+}
+console.log("viewer: CLI comparison bundle checks graph and diff IDs and verifies a shared original on both sides");

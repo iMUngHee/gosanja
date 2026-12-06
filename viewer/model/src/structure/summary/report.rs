@@ -98,15 +98,28 @@ impl ReportedSnapshotBuilder {
     /// Returns a snapshot load error for an invalid graph. Invalid policy evidence leaves the
     /// snapshot available and supplies a policy status.
     pub fn finish(self, attachment: PolicyAttachment<'_>) -> Result<ReportedSnapshot, LoadError> {
+        self.finish_with_identity(attachment)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    /// Publishes the graph and returns the exact member identity used to check its policy.
+    ///
+    /// # Errors
+    /// Returns a snapshot load error for an invalid graph.
+    pub fn finish_with_identity(
+        self,
+        attachment: PolicyAttachment<'_>,
+    ) -> Result<(ReportedSnapshot, String), LoadError> {
         let snapshot = self.graph.finish()?;
+        let identity = digest_label("sha256:", self.digest);
         let policy = verify_policy(
             &snapshot,
-            &digest_label("sha256:", self.digest),
+            &identity,
             attachment,
             self.total_bytes,
             self.limits,
         );
-        Ok(ReportedSnapshot { snapshot, policy })
+        Ok((ReportedSnapshot { snapshot, policy }, identity))
     }
 }
 

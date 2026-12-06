@@ -59,6 +59,8 @@ change may break compatibility, and an entry here says so when it does.
 - Open Settings (`Ctrl+,`) to change language, map direction and card counts
   or to edit, import and export a custom colour scheme. The browser address
   carries the current scheme, language and map preferences.
+- Compare opens a single `.gj` by file, drop or address. It checks the included
+  diff and shows each side's verified originals from the bundle.
 - Compare draws its map with the compound scene. Count changes have
   room for both values, and a shared line reports hidden directions
   from the selected stroke or arrival.

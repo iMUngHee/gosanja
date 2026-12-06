@@ -1,15 +1,21 @@
 //! Owns the two source models and the admitted comparison.
 
+use crate::bundle::{Original, Originals, archive_problem};
 use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, CompareView};
 use crate::dto::{DisplayMessage as M, LimitName, Problem};
 use crate::source::{Attachment, SourceEvidence, SourceRequest};
+use gosanja_schema::bundle::{ComparisonDescriptor, ComparisonSide as BundleSide};
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{EntityRow, FileRow, RefRole};
 use gosanja_viewer_model::{
     Limits, SnapshotBuilder, SnapshotModel, Table,
+    bundle::ComparisonDiffIdentity,
     diff::{
         ClusterDependency, DiffBuilder, DiffModel, DiffOptions, DiffTable, ModuleProfile,
         ModuleRule, TestPath, VisibilityRule,
+    },
+    structure::summary::{
+        PolicyAttachment, PolicyAvailability, ReportedSnapshot, ReportedSnapshotBuilder,
     },
 };
 use serde::Deserialize;
@@ -193,8 +199,53 @@ pub struct CompareEvidenceSite {
 
 #[derive(Debug)]
 struct Comparison {
-    snapshots: [SnapshotModel; 2],
+    snapshots: [ComparisonSnapshot; 2],
     diff: DiffModel,
+}
+
+#[derive(Debug)]
+enum ComparisonSnapshot {
+    Plain(Box<SnapshotModel>),
+    Reported(Box<ReportedSnapshot>),
+}
+
+impl ComparisonSnapshot {
+    fn model(&self) -> &SnapshotModel {
+        match self {
+            Self::Plain(snapshot) => snapshot,
+            Self::Reported(snapshot) => snapshot.snapshot(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct BundleIntake {
+    descriptor: ComparisonDescriptor,
+    diff_identity: ComparisonDiffIdentity,
+    builders: [Option<ReportedSnapshotBuilder>; 2],
+    checked: [Option<Box<ReportedSnapshot>>; 2],
+}
+
+impl BundleIntake {
+    fn read(&mut self, side: usize, file: &str, bytes: &[u8]) -> Result<(), Problem> {
+        let builder = &mut self.builders[side];
+        if file == "manifest.json" && builder.is_none() && self.checked[side].is_none() {
+            *builder = Some(
+                ReportedSnapshotBuilder::begin(bytes, Limits::default())
+                    .map_err(|error| Problem::load(&error))?,
+            );
+            return Ok(());
+        }
+        let table = Table::ALL
+            .into_iter()
+            .find(|table| table.file_name() == file)
+            .ok_or_else(unknown_table)?;
+        builder
+            .as_mut()
+            .ok_or_else(not_begun)?
+            .read_table(table, Some(bytes))
+            .map_err(|error| Problem::load(&error))
+    }
 }
 
 #[wasm_bindgen]
@@ -202,6 +253,7 @@ struct Comparison {
 pub struct CompareSession {
     snapshots: [Option<SnapshotBuilder>; 2],
     diff: Option<DiffBuilder>,
+    bundle: Option<BundleIntake>,
     comparison: Option<Comparison>,
 }
 
@@ -217,6 +269,64 @@ impl CompareSession {
             .chain(DiffTable::ALL.map(DiffTable::file_name))
             .map(str::to_owned)
             .collect()
+    }
+
+    pub fn begin_bundle(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        if self.bundle.is_some()
+            || self.diff.is_some()
+            || self.comparison.is_some()
+            || self.snapshots.iter().any(Option::is_some)
+        {
+            return Err(invalid_request("comparison intake has already begun").into());
+        }
+        self.bundle = Some(BundleIntake {
+            descriptor: ComparisonDescriptor::read(bytes)
+                .map_err(|error| archive_problem(error.to_string()))?,
+            diff_identity: ComparisonDiffIdentity::default(),
+            builders: [None, None],
+            checked: [None, None],
+        });
+        Ok(())
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives a side and JavaScript byte arrays"
+    )]
+    pub fn finish_bundle_side(
+        &mut self,
+        side: Ts<CompareSide>,
+        descriptor: Option<Vec<u8>>,
+        report: Option<Vec<u8>>,
+        policy: Option<Vec<u8>>,
+    ) -> Result<(), JsValue> {
+        let index = side.to_rust().map_err(invalid_request)?.index();
+        let bundle = self.bundle.as_mut().ok_or_else(not_begun)?;
+        let (snapshot, identity) = bundle.builders[index]
+            .take()
+            .ok_or_else(not_begun)?
+            .finish_with_identity(PolicyAttachment {
+                descriptor: descriptor.as_deref(),
+                report: report.as_deref(),
+                policy: policy.as_deref(),
+            })
+            .map_err(|error| Problem::load(&error))?;
+        if identity != bundle.descriptor.snapshot_id(BundleSide::ALL[index]) {
+            return Err(archive_problem(format!(
+                "{} snapshot-id does not match comparison.json",
+                BundleSide::ALL[index].name(),
+            ))
+            .into());
+        }
+        if let PolicyAvailability::Unavailable(reason) = snapshot.policy_availability() {
+            return Err(archive_problem(format!(
+                "{} structure attachment: {reason:?}",
+                BundleSide::ALL[index].name()
+            ))
+            .into());
+        }
+        bundle.checked[index] = Some(Box::new(snapshot));
+        Ok(())
     }
 
     #[expect(
@@ -236,6 +346,11 @@ impl CompareSession {
         }
         let manifest = file == "manifest.json";
         if let CompareBundle::Diff = role {
+            if let Some(bundle) = &mut self.bundle {
+                bundle.diff_identity.read(file, bytes).map_err(|expected| {
+                    archive_problem(format!("expected comparison diff member {expected}"))
+                })?;
+            }
             if manifest && self.diff.is_none() {
                 self.diff =
                     Some(DiffBuilder::begin(bytes, limits).map_err(|error| Problem::load(&error))?);
@@ -252,6 +367,9 @@ impl CompareSession {
             }
         } else {
             let side = usize::from(matches!(role, CompareBundle::New));
+            if let Some(bundle) = &mut self.bundle {
+                return bundle.read(side, file, bytes).map_err(Into::into);
+            }
             if manifest && self.snapshots[side].is_none() {
                 self.snapshots[side] = Some(
                     SnapshotBuilder::begin(bytes, limits).map_err(|error| Problem::load(&error))?,
@@ -278,17 +396,29 @@ impl CompareSession {
             .map_err(invalid_request)?
             .unwrap_or_default()
             .into();
-        let [old, new] = std::mem::take(&mut self.snapshots);
         let diff = self.diff.take().ok_or_else(not_begun)?;
-        let finish = |built: Option<SnapshotBuilder>| -> Result<SnapshotModel, Problem> {
-            built
-                .ok_or_else(not_begun)?
-                .finish()
-                .map_err(|error| Problem::load(&error))
+        let snapshots = if let Some(bundle) = self.bundle.take() {
+            if !bundle.diff_identity.matches(bundle.descriptor.diff_id()) {
+                return Err(archive_problem("diff-id does not match comparison.json").into());
+            }
+            let [old, new] = bundle.checked;
+            [
+                ComparisonSnapshot::Reported(old.ok_or_else(not_begun)?),
+                ComparisonSnapshot::Reported(new.ok_or_else(not_begun)?),
+            ]
+        } else {
+            let [old, new] = std::mem::take(&mut self.snapshots);
+            let finish = |builder: Option<SnapshotBuilder>| {
+                builder
+                    .ok_or_else(not_begun)?
+                    .finish()
+                    .map(|snapshot| ComparisonSnapshot::Plain(Box::new(snapshot)))
+                    .map_err(|error| Problem::load(&error))
+            };
+            [finish(old)?, finish(new)?]
         };
-        let snapshots = [finish(old)?, finish(new)?];
         let diff = diff
-            .finish(&snapshots[0], &snapshots[1], &options)
+            .finish(snapshots[0].model(), snapshots[1].model(), &options)
             .map_err(|error| Problem::load(&error))?;
         self.comparison = Some(Comparison { snapshots, diff });
         Ok(())
@@ -312,6 +442,48 @@ impl CompareSession {
 
     #[expect(
         clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript side value"
+    )]
+    pub fn bundled_sources(
+        &self,
+        side: Ts<CompareSide>,
+        descriptor: &[u8],
+    ) -> Result<Ts<Originals>, JsValue> {
+        let sources = self
+            .snapshot(side.to_rust().map_err(invalid_request)?)?
+            .bundled_sources(descriptor)
+            .map_err(|error| archive_problem(error.to_string()))?;
+        Originals {
+            files: sources
+                .into_iter()
+                .map(|(name, size)| Original {
+                    name,
+                    size: u32::try_from(size).expect("admitted source size"),
+                })
+                .collect(),
+        }
+        .into_ts()
+        .map_err(|error| archive_problem(error.to_string()).into())
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript side value"
+    )]
+    pub fn bundled_source(
+        &self,
+        side: Ts<CompareSide>,
+        path: &str,
+    ) -> Result<Option<Ts<Original>>, JsValue> {
+        self.snapshot(side.to_rust().map_err(invalid_request)?)?
+            .bundled_source(path)
+            .map(|(name, size)| Original { name, size }.into_ts())
+            .transpose()
+            .map_err(|error| archive_problem(error.to_string()).into())
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
         reason = "the wasm-bindgen ABI receives JavaScript values"
     )]
     pub fn verify_source(
@@ -321,7 +493,7 @@ impl CompareSession {
         bytes: Vec<u8>,
         request: Ts<SourceRequest>,
     ) -> Result<Ts<SourceEvidence>, JsValue> {
-        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let model = self.snapshot(side.to_rust().map_err(invalid_request)?)?;
         let request = request.to_rust().map_err(invalid_request)?;
         let limit = Limits::default().source_bytes;
         if bytes.len() > limit {
@@ -353,7 +525,7 @@ impl CompareSession {
         reason = "the wasm-bindgen ABI receives a JavaScript value"
     )]
     pub fn has_file(&self, side: Ts<CompareSide>, path: &str) -> Result<bool, JsValue> {
-        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let model = self.snapshot(side.to_rust().map_err(invalid_request)?)?;
         Ok(model.file_row(path).is_some())
     }
 
@@ -366,7 +538,7 @@ impl CompareSession {
         side: Ts<CompareSide>,
         entity: &str,
     ) -> Result<Ts<CompareLocations>, JsValue> {
-        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let model = self.snapshot(side.to_rust().map_err(invalid_request)?)?;
         let value = CompareLocations {
             items: model
                 .source_candidates(entity)
@@ -397,7 +569,7 @@ impl CompareSession {
         value: Option<Ts<CompareAnchor>>,
         scope: Option<Ts<CompareAnchorScope>>,
     ) -> Result<bool, JsValue> {
-        let model = &self.comparison()?.snapshots[side.to_rust().map_err(invalid_request)?.index()];
+        let model = self.snapshot(side.to_rust().map_err(invalid_request)?)?;
         let anchor = value
             .map(|anchor| anchor.to_rust())
             .transpose()
@@ -443,7 +615,7 @@ impl CompareSession {
     )]
     pub fn verify_reference_site(&self, value: Ts<CompareEvidenceSite>) -> Result<bool, JsValue> {
         let site = value.to_rust().map_err(invalid_request)?;
-        let model = &self.comparison()?.snapshots[site.side.index()];
+        let model = self.snapshot(site.side)?;
         Ok(model.has_reference_site(
             &site.from,
             &site.to,
@@ -474,7 +646,7 @@ impl CompareSession {
         let comparison = self.comparison()?;
         Ok(comparison.diff.reference_site_ordinal(
             site.side.into(),
-            &comparison.snapshots[site.side.index()],
+            comparison.snapshots[site.side.index()].model(),
             (&site.from, &site.to),
             &site.roles,
             &site.path,
@@ -484,6 +656,10 @@ impl CompareSession {
 }
 
 impl CompareSession {
+    fn snapshot(&self, side: CompareSide) -> Result<&SnapshotModel, Problem> {
+        Ok(self.comparison()?.snapshots[side.index()].model())
+    }
+
     fn comparison(&self) -> Result<&Comparison, Problem> {
         self.comparison
             .as_ref()

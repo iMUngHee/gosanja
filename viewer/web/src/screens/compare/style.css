@@ -10,6 +10,9 @@
 .app-workspace.compare-app-workspace {
   overflow: auto;
 }
+.viewer-shell .compare-application.shell-compare-host[hidden] {
+  display: none;
+}
 .compare-entry-screen {
   height: 100%;
   container-type: size;

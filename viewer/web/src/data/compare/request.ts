@@ -3,6 +3,7 @@ import type {
   CompareRoute,
   CompareView,
 } from "../../../bindings/gosanja_web.js";
+import { BrowserWorker, type CompareProgress } from "../browser-worker.ts";
 import type { CompareCommand, CompareReply } from "./worker.ts";
 
 export type CompareSend = (
@@ -10,6 +11,16 @@ export type CompareSend = (
 ) => Promise<
   Exclude<CompareReply, { kind: "compareProgress" | "compareError" }>
 >;
+
+export function createCompareWorker(
+  progress: (reply: CompareProgress) => void,
+) {
+  return new BrowserWorker(
+    new Worker(new URL("../worker.ts", import.meta.url), { type: "module" }),
+    () => {},
+    progress,
+  );
+}
 
 export type CompareFilter = NonNullable<CompareRequest["filter"]>;
 type Paged = Extract<CompareView, { page: unknown }>;

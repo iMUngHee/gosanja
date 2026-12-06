@@ -1,5 +1,6 @@
 import type {
   Admission,
+  BundleArchive,
   BundleDirectory,
   Session,
 } from "../../bindings/gosanja_web.js";
@@ -36,6 +37,36 @@ export async function openBundle(
   if (!("files" in input) || input.files.length !== 1) return undefined;
   const { file } = input.files[0];
   if (!/\.gj$/i.test(file.name)) return undefined;
+  const bundle = await openLocalArchive(
+    file,
+    limits,
+    Directory,
+    (directory, bytes) => directory.read(bytes),
+    signal,
+  );
+  try {
+    const marker = bundle.member("bundle.json");
+    if (!marker) throw unreadable(file.name, "Missing bundle descriptor");
+    await marker.read();
+    return bundle;
+  } catch (error) {
+    bundle.close();
+    throw error;
+  }
+}
+
+type Archive = Pick<
+  BundleArchive,
+  "member" | "source_names" | "check_header" | "check_body" | "free"
+>;
+
+export async function openLocalArchive(
+  file: File,
+  limits: Admission,
+  Directory: typeof BundleDirectory,
+  admit: (directory: BundleDirectory, bytes: Uint8Array) => Archive,
+  signal?: AbortSignal,
+): Promise<BundleFile> {
   if (file.size < limits.bundle_end_bytes || file.size > limits.bundle_bytes) {
     throw unreadable(file.name, "Invalid bundle size");
   }
@@ -52,7 +83,7 @@ export async function openBundle(
   const directory = new Directory(file.size, tail);
   const archive = await (async () => {
     try {
-      return directory.read(await read(directory.offset(), directory.size()));
+      return admit(directory, await read(directory.offset(), directory.size()));
     } finally {
       directory.free();
     }
@@ -71,19 +102,11 @@ export async function openBundle(
       },
     };
   };
-  try {
-    const marker = member("bundle.json");
-    if (!marker) throw unreadable(file.name, "Missing bundle descriptor");
-    await marker.read();
-    return {
-      member,
-      sourceNames: () => archive.source_names(),
-      close: () => archive.free(),
-    };
-  } catch (error) {
-    archive.free();
-    throw error;
-  }
+  return {
+    member,
+    sourceNames: () => archive.source_names(),
+    close: () => archive.free(),
+  };
 }
 
 function unreadable(file: string, diagnostic: string): Problem {

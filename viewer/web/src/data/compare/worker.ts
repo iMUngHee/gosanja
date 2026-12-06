@@ -1,5 +1,6 @@
 import init, {
   admission,
+  BundleDirectory,
   CompareSession,
 } from "../../../bindings/gosanja_web.js";
 import type {
@@ -14,6 +15,8 @@ import type {
 } from "../../../bindings/gosanja_web.js";
 import { beyondLimit, problemFrom, type Problem } from "../input.ts";
 import { SourceSyntax, type Tokens } from "../source-syntax.ts";
+import type { BundleFile, OriginalReader } from "../source-input.ts";
+import { readComparisonArchive } from "./archive.ts";
 import {
   definitionEvidence,
   EvidenceError,
@@ -32,6 +35,7 @@ import {
 import {
   comparisonHash,
   readComparison,
+  type ComparisonFile,
   type ComparisonInput,
   type ComparisonProgress,
 } from "./input.ts";
@@ -48,7 +52,7 @@ type SourceAttachment = SourcePath & {
 export type CompareCommand =
   | {
       kind: "compareOpen";
-      input: ComparisonInput;
+      input: ComparisonInput | ComparisonFile;
       profile?: CompareProfile;
       revisions?: RevisionIds;
     }
@@ -64,7 +68,7 @@ export type CompareCommand =
     }
   | (SourcePath & { kind: "compareHasFile" })
   | { kind: "compareLocations"; old?: string; new?: string }
-  | (SourcePath & { kind: "compareSource"; file: File; source: SourceRequest })
+  | (SourcePath & { kind: "compareSource"; file?: File; source: SourceRequest })
   | {
       kind: "compareSyntax";
       side: Side;
@@ -88,9 +92,22 @@ type EvidenceSummary = Pick<
   outsideLanguages: string[];
 };
 
+export type CompareOpenMetrics = {
+  elapsedMs: number;
+  peakWasmBytes: number;
+  milestones: Record<string, number>;
+};
+
 export type CompareReply =
   | (ComparisonProgress & { kind: "compareProgress" })
-  | { kind: "compareLoaded"; view: CompareView; bytes: number; bundle: string }
+  | {
+      kind: "compareLoaded";
+      view: CompareView;
+      bytes: number;
+      bundle: string;
+      fromArchive: boolean;
+      metrics: CompareOpenMetrics;
+    }
   | { kind: "compareResult"; view: CompareView }
   | { kind: "compareEvidenceAttached"; summary: EvidenceSummary }
   | { kind: "compareEvidenceDetached" }
@@ -113,6 +130,7 @@ export type CompareReply =
     }
   | { kind: "compareHasFileResult"; recorded: boolean }
   | { kind: "compareSourceResult"; attachment: SourceAttachment }
+  | { kind: "compareSourceUnavailable" }
   | { kind: "compareSyntaxResult"; tokens: Tokens }
   | { kind: "compareSourceDetached"; side: Side }
   | { kind: "compareError"; problem: Problem };
@@ -120,6 +138,8 @@ export type CompareReply =
 type ActiveComparison = {
   session: CompareSession;
   digests: BundleDigests;
+  archive?: BundleFile;
+  originals?: Partial<Record<Side, OriginalReader>>;
   revisions?: RevisionIds;
   evidence?: CommitEvidence;
   outside?: ReturnType<typeof unindexedHistory>;
@@ -211,17 +231,52 @@ export class CompareWorker {
   ) {
     try {
       if (command.kind === "compareOpen") {
-        await init();
+        const start = performance.now();
+        const instance = await init();
         const session = new CompareSession();
-        try {
-          const { digests, bytes } = await readComparison(
-            command.input,
-            admission(),
-            CompareSession.diff_files(),
-            (role, file, content) => session.read(role, file, content),
-            (progress) => send({ kind: "compareProgress", ...progress }),
+        let archive: BundleFile | undefined;
+        const milestones: Record<string, number> = {};
+        let peakWasmBytes = instance.memory.buffer.byteLength;
+        const measure = (phase: string) => {
+          milestones[phase] = performance.now() - start;
+          peakWasmBytes = Math.max(
+            peakWasmBytes,
+            instance.memory.buffer.byteLength,
           );
-          session.finish(command.profile);
+        };
+        const progress = (state: ComparisonProgress) =>
+          send({ kind: "compareProgress", ...state });
+        try {
+          const diffFiles = CompareSession.diff_files();
+          const limits = admission();
+          let parsed: { digests: BundleDigests; bytes: number };
+          let originals: Partial<Record<Side, OriginalReader>> | undefined;
+          if ("old" in command.input) {
+            parsed = await readComparison(
+              command.input,
+              limits,
+              diffFiles,
+              (role, file, content) => session.read(role, file, content),
+              progress,
+            );
+            session.finish(command.profile);
+            measure("diff ready");
+          } else {
+            const opened = await readComparisonArchive(
+              command.input,
+              limits,
+              BundleDirectory,
+              session,
+              diffFiles,
+              command.profile,
+              progress,
+              measure,
+            );
+            archive = opened.archive;
+            originals = opened.originals;
+            parsed = opened;
+          }
+          const { digests, bytes } = parsed;
           const view = session.query({
             route: { kind: "overview" },
             limit: undefined,
@@ -232,16 +287,32 @@ export class CompareWorker {
             ),
           );
           this.active?.session.free();
+          this.active?.archive?.close();
           this.detachSource("old");
           this.detachSource("new");
           this.active = {
             session,
             digests,
+            archive,
+            originals,
             revisions: command.revisions,
             directions: new Map(),
           };
-          send({ kind: "compareLoaded", view, bytes, bundle });
+          measure("overview");
+          send({
+            kind: "compareLoaded",
+            view,
+            bytes,
+            bundle,
+            fromArchive: archive !== undefined,
+            metrics: {
+              elapsedMs: performance.now() - start,
+              peakWasmBytes,
+              milestones,
+            },
+          });
         } catch (error) {
+          archive?.close();
           session.free();
           throw error;
         }
@@ -377,9 +448,15 @@ export class CompareWorker {
         case "compareSource": {
           const { source, side, path, file } = command;
           const maximum = admission().source_bytes;
-          if (file.size > maximum)
+          if (file && file.size > maximum)
             throw beyondLimit(path, "sourceBytes", maximum, file.size);
-          const bytes = new Uint8Array(await file.arrayBuffer());
+          const bytes = file
+            ? new Uint8Array(await file.arrayBuffer())
+            : await active.originals?.[side]?.(path);
+          if (!bytes) {
+            send({ kind: "compareSourceUnavailable" });
+            break;
+          }
           const evidence = active.session.verify_source(
             side,
             path,

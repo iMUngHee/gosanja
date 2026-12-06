@@ -5,6 +5,7 @@ import {
   directoryPicker,
   localFiles,
   problemFrom,
+  remoteSnapshotInput,
   type Input,
   type Problem,
 } from "../../data/input.ts";
@@ -15,6 +16,7 @@ import type {
   RevisionIds,
 } from "../../data/compare/commit-evidence.ts";
 import type {
+  ComparisonFile,
   ComparisonInput,
   ComparisonProgress,
 } from "../../data/compare/input.ts";
@@ -22,21 +24,32 @@ import { useCompareText } from "../../i18n/compare-messages.ts";
 
 type Props = {
   submit: (
-    input: ComparisonInput,
+    input: ComparisonFile | ComparisonInput,
     profile?: CompareProfile,
     revisions?: RevisionIds,
   ) => Promise<void>;
   progress?: ComparisonProgress;
   problem?: Problem;
-  onCancel?: () => void;
+  onCancel: () => void;
+  canReturn: boolean;
 };
 
 const roles = ["old", "new", "diff"] as const;
 const maximumProfileBytes = 1024 * 1024;
 
-export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
+export function CompareOpen({
+  submit,
+  progress,
+  problem,
+  onCancel,
+  canReturn,
+}: Props) {
   const { labels, number } = useCompareText();
   const { messages } = useDisplay();
+  const [legacy, setLegacy] = useState(false);
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [address, setAddress] = useState("");
+  const [missingBundle, setMissingBundle] = useState(false);
   const [folders, setFolders] = useState<Partial<Record<BundleRole, Input>>>(
     {},
   );
@@ -60,6 +73,128 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
     new: labels.newSnapshot,
     diff: labels.diff,
   };
+
+  async function openFile(input: ComparisonFile) {
+    setMissingBundle(false);
+    setLocalProblem(undefined);
+    setPending(true);
+    try {
+      await submit(input);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function pickFile(files: FileList | undefined | null) {
+    const file = files?.length === 1 ? files[0] : undefined;
+    if (!file || !/\.gj$/i.test(file.name)) {
+      setMissingBundle(true);
+      return;
+    }
+    void openFile({ file });
+  }
+
+  function openAddress() {
+    setLocalProblem(undefined);
+    setMissingBundle(false);
+    if (!address.trim()) {
+      setMissingBundle(true);
+      return;
+    }
+    try {
+      const input = remoteSnapshotInput(address.trim(), document.baseURI);
+      if (!("bundleUrl" in input)) {
+        setMissingBundle(true);
+        return;
+      }
+      void openFile({ url: input.bundleUrl });
+    } catch (error) {
+      setLocalProblem(problemFrom(error, "readUrlFailed"));
+    }
+  }
+
+  const feedback = (
+    <>
+      {(localProblem ?? problem) && (
+        <ProblemNotice problem={(localProblem ?? problem)!} />
+      )}
+      {pending && progress && (
+        <p role="status">
+          {labels.loading} · {progress.file} ·{" "}
+          {progress.download
+            ? labels.downloadedBytes(
+                number.format(progress.bytes),
+                progress.total === undefined
+                  ? undefined
+                  : number.format(progress.total),
+              )
+            : `${titles[progress.role]} · ${number.format(progress.index + 1)}/${number.format(progress.count)}`}
+        </p>
+      )}
+    </>
+  );
+
+  if (!legacy) {
+    return (
+      <form
+        className="compare-open"
+        onSubmit={(event) => {
+          event.preventDefault();
+          openAddress();
+        }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files"))
+            event.preventDefault();
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!pending) pickFile(event.dataTransfer.files);
+        }}
+      >
+        <h1>{labels.title}</h1>
+        <p>{labels.comparisonDrop}</p>
+        <label className="file-button">
+          {labels.comparisonBundleFile}
+          <input
+            type="file"
+            accept=".gj,application/zip"
+            disabled={pending}
+            onChange={(event) => {
+              pickFile(event.currentTarget.files);
+              event.currentTarget.value = "";
+            }}
+          />
+        </label>
+        <label>
+          {labels.comparisonBundleAddress}
+          <input
+            value={address}
+            inputMode="url"
+            disabled={pending}
+            onChange={(event) => setAddress(event.currentTarget.value)}
+          />
+        </label>
+        <button type="submit" disabled={pending}>
+          {labels.openComparisonBundle}
+        </button>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setLegacy(true)}
+        >
+          {labels.legacyComparisonInputs}
+        </button>
+        {(pending || canReturn) && (
+          <button type="button" onClick={onCancel}>
+            {messages.cancel}
+          </button>
+        )}
+        {missingBundle && <p role="alert">{labels.comparisonFileRequired}</p>}
+        {feedback}
+      </form>
+    );
+  }
 
   const open = async () => {
     setInvalidProfile(false);
@@ -132,6 +267,9 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
       }}
     >
       <h1>{labels.title}</h1>
+      <button type="button" disabled={pending} onClick={() => setLegacy(false)}>
+        {labels.singleComparisonInput}
+      </button>
       {roles.map((role) => (
         <fieldset key={role} disabled={pending}>
           <legend>{titles[role]}</legend>
@@ -179,44 +317,45 @@ export function CompareOpen({ submit, progress, problem, onCancel }: Props) {
         />
       </label>
       {profile && <small role="status">{profile.name}</small>}
-      <details>
-        <summary>{labels.expectedRevisions}</summary>
-        {(["old", "new"] as const).map((side) => (
-          <label key={side}>
-            {labels[side]}
-            <input
-              type="text"
-              value={revisionIds[side]}
-              disabled={pending}
-              autoComplete="off"
-              onInput={(event) => {
-                const value = event.currentTarget.value;
-                setRevisionIds((prior) => ({ ...prior, [side]: value }));
-              }}
-            />
-          </label>
-        ))}
-      </details>
+      <button
+        type="button"
+        aria-expanded={showRevisions}
+        disabled={pending}
+        onClick={() => setShowRevisions((shown) => !shown)}
+      >
+        {labels.expectedRevisions}
+      </button>
+      {showRevisions && (
+        <div>
+          {(["old", "new"] as const).map((side) => (
+            <label key={side}>
+              {labels[side]}
+              <input
+                type="text"
+                value={revisionIds[side]}
+                disabled={pending}
+                autoComplete="off"
+                onInput={(event) => {
+                  const value = event.currentTarget.value;
+                  setRevisionIds((prior) => ({ ...prior, [side]: value }));
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
       {invalidRevisions && <p role="alert">{labels.invalidRevisions}</p>}
       <button type="submit" disabled={pending}>
         {labels.open}
       </button>
-      {onCancel && (
-        <button type="button" disabled={pending} onClick={onCancel}>
+      {(pending || canReturn) && (
+        <button type="button" onClick={onCancel}>
           {messages.cancel}
         </button>
       )}
       {incomplete && <p role="alert">{labels.comparisonRequired}</p>}
       {invalidProfile && <p role="alert">{labels.invalidProfile}</p>}
-      {(localProblem ?? problem) && (
-        <ProblemNotice problem={(localProblem ?? problem)!} />
-      )}
-      {pending && progress && (
-        <p role="status">
-          {labels.loading} · {titles[progress.role]} · {progress.file} ·{" "}
-          {number.format(progress.index + 1)}/{number.format(progress.count)}
-        </p>
-      )}
+      {feedback}
     </form>
   );
 }

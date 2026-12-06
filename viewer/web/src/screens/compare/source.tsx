@@ -594,13 +594,13 @@ function useAttachedSource(
 ): { attachment?: Attachment; problem?: Problem } {
   const [loaded, setLoaded] = useState<{
     focus: FileFocus;
-    file: File;
+    file?: File;
     attachment?: Attachment;
     problem?: Problem;
   }>();
   const file = focus && folder?.get(focus.path);
   useEffect(() => {
-    if (!focus || !file) return;
+    if (!focus) return;
     let current = true;
     let target: Location | undefined;
     if (focus.kind !== "context") {

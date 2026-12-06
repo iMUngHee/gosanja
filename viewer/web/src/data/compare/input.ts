@@ -3,6 +3,7 @@ import { readSnapshot, type Input } from "../input.ts";
 import type { BundleDigests, BundleRole } from "./commit-evidence.ts";
 
 export type ComparisonInput = Record<BundleRole, Input>;
+export type ComparisonFile = { file: File } | { url: string };
 
 export type ComparisonProgress = {
   role: BundleRole;
@@ -10,10 +11,16 @@ export type ComparisonProgress = {
   index: number;
   count: number;
   bytes: number;
+  download?: true;
+  total?: number;
 };
 
-export async function comparisonHash(bytes: Uint8Array<ArrayBuffer>) {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+export async function comparisonHash(bytes: Uint8Array) {
+  const view =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : Uint8Array.from(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", view);
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
@@ -41,12 +48,7 @@ export async function readComparison(
       admission,
       (file, table) => {
         ingest(role, file, table);
-        const { buffer, byteOffset, byteLength } = table;
-        const bytes =
-          buffer instanceof ArrayBuffer
-            ? new Uint8Array(buffer, byteOffset, byteLength)
-            : new Uint8Array(table);
-        hashes.push(comparisonHash(bytes).then((digest) => [file, digest]));
+        hashes.push(comparisonHash(table).then((digest) => [file, digest]));
       },
       (file, index, _count, bytes) =>
         progress({
