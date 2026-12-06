@@ -180,7 +180,6 @@ export function CompareMap({
       });
     void loading
       .then(async (bindings) => {
-        await document.fonts.ready;
         if (!alive) return;
         const minimum = bindings.label_minimum_zoom();
         const grouped = moduleGroups(modules);
@@ -218,7 +217,8 @@ export function CompareMap({
         const font = getComputedStyle(document.documentElement)
           .getPropertyValue("--mono")
           .trim();
-        await document.fonts.load(`12px ${font}`);
+        // Canvas can still measure the fallback face if the bundled font fails to load.
+        await document.fonts.load(`12px ${font}`).catch(() => {});
         if (!alive) return;
         const widths = measureCardWidths(
           measure,
@@ -295,7 +295,7 @@ export function CompareMap({
       map?.free();
     };
   }, [modules, edges, number]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scene && scene.map === activeMap.current)
       scene.map.set_hidden_edges(Uint32Array.from(hidden));
   }, [scene, hidden]);
@@ -529,7 +529,8 @@ export function CompareMap({
   const pixels = width * height;
   const drawable = pixels <= 16_000_000;
 
-  useEffect(() => {
+  // Give a resized canvas its new backing and transform before the browser paints it.
+  useLayoutEffect(() => {
     const surface = canvas.current;
     if (!surface || !scene || !drawable) return;
     function paint() {

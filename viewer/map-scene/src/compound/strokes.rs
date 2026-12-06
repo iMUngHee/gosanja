@@ -196,15 +196,16 @@ fn place_labels(
         return;
     }
     let mut reserved = Vec::new();
-    for i in 0..routes.len() {
-        let route = &routes[i];
+    for route in routes.iter_mut() {
         let Some(size) = label_size(&route.direction, labels) else {
             continue;
         };
         let mut segments: Vec<_> = route.points.array_windows::<2>().copied().collect();
         segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
         let mut result = None;
-        'search: for distance in [0.0, 3.0, 8.0, 14.0, 22.0, 34.0, 50.0, 72.0, 100.0] {
+        'search: for distance in [
+            0.0, -3.0, -6.0, -9.0, 3.0, 8.0, 14.0, 22.0, 34.0, 50.0, 72.0, 100.0,
+        ] {
             for &[from, to] in &segments {
                 let delta = sub(to, from);
                 let run = axis(from, to);
@@ -220,6 +221,8 @@ fn place_labels(
                         if distance > 0.0 {
                             at[across] += side * (size[across] / 2.0 + distance);
                             lead[across] += side * distance;
+                        } else {
+                            at[across] += side * f64::min(distance.abs(), size[across] / 2.0);
                         }
                         let bounds = Rect::at(sub(at, size.map(|v| v / 2.0)), size);
                         let leader = span(attach, lead);
@@ -228,12 +231,15 @@ fn place_labels(
                                 .iter()
                                 .chain(&reserved)
                                 .any(|&side| overlaps(region, side))
-                                || routes.iter().enumerate().any(|(j, other)| {
-                                    i != j
-                                        && other
-                                            .points
-                                            .array_windows()
-                                            .any(|&[a, b]| overlaps(region, span(a, b)))
+                                || strokes.iter().any(|stroke| {
+                                    if stroke.members.binary_search(&route.direction.id).is_ok() {
+                                        return false;
+                                    }
+                                    let bounds = span(stroke.from, stroke.to);
+                                    let bounds = stroke
+                                        .control
+                                        .map_or(bounds, |point| bounds.include(span(point, point)));
+                                    overlaps(region, bounds)
                                 })
                         };
                         if obstructions(bounds) || (distance > 0.0 && obstructions(leader)) {
@@ -247,7 +253,7 @@ fn place_labels(
         }
         if let Some(label) = result {
             reserved.push(label.bounds);
-            routes[i].label = Some(label);
+            route.label = Some(label);
         }
     }
     if routes.len() <= 12 {
@@ -426,5 +432,37 @@ mod tests {
         let anchor = routes[0].label.unwrap();
         assert!(anchor.bounds.min[0] > 200.0);
         assert_eq!(anchor.attach.map(bits), [50.0, 0.0].map(bits));
+    }
+
+    #[test]
+    fn an_inline_label_can_use_a_clear_slot_slightly_off_center() {
+        for [height, offset] in [[16.0, 3.0], [4.0, 2.0]] {
+            let mut routes = [RoutedDirection {
+                direction: CompoundDirection {
+                    id: 1,
+                    from: 2,
+                    to: 3,
+                    count: 1,
+                    style_group: 0,
+                },
+                points: vec![[0.0, 0.0], [140.0, 0.0]],
+                borders: vec![],
+                feedback: false,
+                strokes: vec![],
+                arrival: 0,
+                label: None,
+            }];
+            let top = offset - height / 2.0;
+            let bottom = offset + height / 2.0;
+            let boxes = [
+                Rect::at([-200.0, -200.0], [500.0, 200.0 + top]),
+                Rect::at([-200.0, bottom], [500.0, 200.0 - bottom]),
+            ];
+            let labels = [(1, LabelSize::Measured([60.0, height]))].into();
+            build(&mut routes, &boxes, &labels);
+            let anchor = routes[0].label.unwrap();
+            assert_eq!(anchor.at.map(bits), [70.0, offset].map(bits));
+            assert!(anchor.bounds.contains(anchor.attach));
+        }
     }
 }

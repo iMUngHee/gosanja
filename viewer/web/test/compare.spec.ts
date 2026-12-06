@@ -528,6 +528,23 @@ test("the wheel pans the map and zooms at the pointer with Control", async ({
       };
     }, point);
   const start = await view();
+  await canvas.evaluate((surface: HTMLCanvasElement) => {
+    const sheet = surface.parentElement!;
+    const observer = new MutationObserver(() => {
+      const frame = surface.getBoundingClientRect();
+      surface.dataset.wheelFrame =
+        surface.width === Math.round(frame.width * devicePixelRatio) &&
+        surface.height === Math.round(frame.height * devicePixelRatio)
+          ? "ready"
+          : "stretched";
+      observer.disconnect();
+    });
+    observer.observe(sheet, {
+      attributes: true,
+      attributeFilter: ["style"],
+      subtree: true,
+    });
+  });
   await page.mouse.move(point.x, point.y);
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -70);
@@ -536,6 +553,7 @@ test("the wheel pans the map and zooms at the pointer with Control", async ({
     .poll(async () => (await view()).scale)
     .toBeGreaterThan(start.scale);
   const zoomed = await view();
+  await expect(canvas).toHaveAttribute("data-wheel-frame", "ready");
   expect(Math.abs(zoomed.x - start.x) * zoomed.scale).toBeLessThan(1.5);
   expect(Math.abs(zoomed.y - start.y) * zoomed.scale).toBeLessThan(1.5);
   const top = await host.evaluate((node) => node.scrollTop);

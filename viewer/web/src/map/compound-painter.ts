@@ -60,7 +60,7 @@ export function measureDirectionLabel(
   context.font = `${size}px ${mono}`;
   return [
     Math.ceil(context.measureText(label).width + 12),
-    Math.ceil(size + 8),
+    Math.ceil(size + 6),
   ];
 }
 
@@ -212,10 +212,17 @@ export function paintCompound(
   context.lineWidth = 1 / zoom;
   for (const [index, id] of frame.labels.entries()) {
     if (hidden.has(id) || !labelText[id]) continue;
-    const [left, top, width, height, attachX, attachY] =
+    const [gapLeft, gapTop, gapWidth, gapHeight, attachX, attachY] =
       frame.label_boxes.subarray(index * 6, index * 6 + 6);
-    const centerX = left + width / 2;
-    const centerY = top + height / 2;
+    const centerX = gapLeft + gapWidth / 2;
+    const centerY = gapTop + gapHeight / 2;
+    const width = Math.min(
+      gapWidth,
+      Math.ceil(context.measureText(labelText[id]).width + 12),
+    );
+    const height = Math.min(gapHeight, Math.ceil(labelFontSize(zoom) + 6));
+    const left = centerX - width / 2;
+    const top = centerY - height / 2;
     context.strokeStyle = focus.has(id) ? colors.active : colors.border;
     context.beginPath();
     context.moveTo(attachX, attachY);

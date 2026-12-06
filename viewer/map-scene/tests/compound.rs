@@ -108,6 +108,38 @@ fn measured_labels_reserve_their_extent_and_omitted_labels_are_not_missing() {
 }
 
 #[test]
+fn measured_labels_stay_on_branches_that_share_an_arrival() {
+    let scene = CompoundScene::layout_with(
+        CompoundInput {
+            items: (1..=3).map(|id| item(id, None, false)).collect(),
+            directions: vec![
+                direction(10, 1, 3),
+                direction(11, 2, 3),
+                direction(12, 1, 3),
+            ],
+            ..CompoundInput::default()
+        },
+        CompoundOptions {
+            labels: [
+                (10, LabelSize::Measured([76.0, 27.0])),
+                (11, LabelSize::Measured([76.0, 27.0])),
+                (12, LabelSize::Omit),
+            ]
+            .into(),
+            ..CompoundOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(scene.arrivals().len(), 1);
+    assert_eq!(scene.arrivals()[0].members, [10, 11, 12]);
+    let first = scene.routes()[0].label.unwrap();
+    let second = scene.routes()[1].label.unwrap();
+    assert!(first.bounds.contains(first.attach));
+    assert!(second.bounds.contains(second.attach));
+    assert!(first.bounds.max[0] < second.bounds.min[0]);
+}
+
+#[test]
 fn contains_nested_groups_and_preserves_upright_cards_in_both_flows() {
     let mut input = CompoundInput {
         items: vec![
