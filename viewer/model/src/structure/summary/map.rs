@@ -58,6 +58,7 @@ pub struct MapItem<'a> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MapCardDetails<'a> {
     pub recorded_gaps: usize,
+    pub hidden_test_files: usize,
     pub representative_file: Option<&'a str>,
 }
 
@@ -178,7 +179,7 @@ impl SummaryView<'_, '_> {
         }
     }
 
-    /// Returns recorded gap counts and policy-module representatives for a map scene.
+    /// Returns gap counts, hidden test file counts and policy-module representatives.
     ///
     /// Recorded counts follow placed files even when the scene hides test cards.
     /// Representative files come from visible members.
@@ -196,11 +197,14 @@ impl SummaryView<'_, '_> {
         let mut details = BTreeMap::<_, MapCardDetails<'_>>::new();
         for (node, cards) in self.map_cards(query.grouping, query.expanded) {
             let count = recorded.get(&node).copied().unwrap_or(0);
+            let visible = self.includes(node);
             for &card in &cards {
-                details.entry(card).or_default().recorded_gaps += count;
+                let detail = details.entry(card).or_default();
+                detail.recorded_gaps += count;
+                detail.hidden_test_files += usize::from(!visible);
             }
             if let Some(card @ MapItemId::PolicyModule(_)) = cards.first().copied()
-                && self.includes(node)
+                && visible
             {
                 let path = self.summary.path(node);
                 let rank = |path: &str| {

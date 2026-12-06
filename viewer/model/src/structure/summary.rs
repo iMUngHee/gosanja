@@ -434,6 +434,15 @@ impl<'a> SummaryView<'a, '_> {
         }
     }
 
+    /// Counts members excluded by this view's test-file filter.
+    #[must_use]
+    pub fn hidden_test_files(&self) -> usize {
+        self.members
+            .iter()
+            .filter(|&&node| !self.includes(node))
+            .count()
+    }
+
     /// Counts recorded gap rows by kind in the current scope.
     #[must_use]
     pub fn gap_kinds(&self) -> Vec<GapKindCount> {

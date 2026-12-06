@@ -659,17 +659,17 @@ test("map cards name the gaps recorded against their indexed files", async ({
     .getByRole("button", { name: "Include tests" })
     .click();
   await page.keyboard.press("Escape");
-  await expect(card).toHaveCount(0);
-  await expect(
-    mapRows(page).getByRole("button", {
-      name: "flow.ts · Indexing gaps 8 · Includes hidden test files",
-      exact: true,
-    }),
-  ).toHaveCount(1);
   await expect(
     panel(page).getByRole("button", {
       name: /Indexing gaps \d+ · Includes hidden test files/,
     }),
+  ).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await observeCard(page, "flow.ts");
+  const point = await cardPoint(page);
+  await page.mouse.move(point.x, point.y);
+  await expect(
+    page.getByRole("tooltip").getByText("Indexing gaps 8", { exact: true }),
   ).toBeVisible();
 });
 

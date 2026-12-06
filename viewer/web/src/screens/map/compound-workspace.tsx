@@ -437,13 +437,11 @@ export function CompoundWorkspace({
       ),
     [scene],
   );
-  const countGaps = (count: number) =>
+  const countGaps = (count: number, hiddenTestFiles: number) =>
     copy.gaps +
     " " +
     formatNumber(count) +
-    (hideTests && testFilesAvailable
-      ? " · " + copy.gapsIncludeHiddenTests
-      : "");
+    (hiddenTestFiles > 0 ? " · " + copy.gapsIncludeHiddenTests : "");
   useEffect(() => {
     if (testFilesAvailable === undefined) return;
     onTestFilesAvailable(testFilesAvailable);
@@ -2003,7 +2001,7 @@ export function CompoundWorkspace({
                       : []),
                   ];
                 }
-                const recordedGaps = scene.card_details[item.id]?.recorded_gaps;
+                const detail = scene.card_details[item.id];
                 const lines = [
                   card.key.kind === "policy-module"
                     ? card.key.name
@@ -2016,7 +2014,10 @@ export function CompoundWorkspace({
                       )
                     : copy.cardFileCount(formatNumber(card.counts.files)),
                 ];
-                if (recordedGaps) lines.push(countGaps(recordedGaps));
+                if (detail?.recorded_gaps)
+                  lines.push(
+                    countGaps(detail.recorded_gaps, detail.hidden_test_files),
+                  );
                 return lines;
               }
               const direction = scene.directions[item.id];
@@ -2048,15 +2049,19 @@ export function CompoundWorkspace({
           <div className="map-accessible-items-scroll">
             <ul>
               {graph.items.map((item) => {
-                const recordedGaps =
-                  scene?.card_details[item.id]?.recorded_gaps;
+                const detail = scene?.card_details[item.id];
                 return (
                   <li key={item.id}>
                     <button
                       type="button"
                       aria-label={
-                        recordedGaps
-                          ? item.label + " · " + countGaps(recordedGaps)
+                        detail?.recorded_gaps
+                          ? item.label +
+                            " · " +
+                            countGaps(
+                              detail.recorded_gaps,
+                              detail.hidden_test_files,
+                            )
                           : undefined
                       }
                       onClick={() => choose({ kind: "card", id: item.id })}
@@ -2249,7 +2254,7 @@ export function CompoundWorkspace({
                     setPanel("gaps");
                   }}
                 >
-                  {countGaps(scene.gaps)}
+                  {countGaps(scene.gaps, scene.hidden_test_files)}
                 </button>
               </div>
             )}

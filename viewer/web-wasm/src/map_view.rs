@@ -290,6 +290,7 @@ pub struct MapCard {
 #[derive(Debug, Default, Serialize, Tsify)]
 pub struct MapSceneCardDetails {
     recorded_gaps: usize,
+    hidden_test_files: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     representative_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -811,12 +812,7 @@ fn scene(
     expired_cycle: bool,
 ) -> Result<MapReply, SummaryError> {
     let hidden_snapshot_test_files = if matches!(tests, ReferenceFilter::ExcludeTests) {
-        summary
-            .view(Scope::Snapshot, tests)?
-            .filtered_map(MapQuery::default())
-            .hidden
-            .tests
-            .files
+        summary.view(Scope::Snapshot, tests)?.hidden_test_files()
     } else {
         0
     };
@@ -841,6 +837,7 @@ fn scene(
             let detail = details.get(&item.id).copied().unwrap_or_default();
             MapSceneCardDetails {
                 recorded_gaps: detail.recorded_gaps,
+                hidden_test_files: detail.hidden_test_files,
                 representative_file: detail.representative_file.map(str::to_owned),
                 policy_frame: None,
             }
@@ -1024,11 +1021,13 @@ fn apply_policy(
     for path in frames {
         let view = summary.view(Scope::Directory(path), tests)?;
         let recorded_gaps = view.gap_kinds().iter().map(|entry| entry.rows).sum();
+        let hidden_test_files = view.hidden_test_files();
         let counts = view.counts().into();
         if let Some(&index) = directories.get(path) {
             let card = &mut cards[index];
             let detail = &mut card_details[index];
             detail.recorded_gaps = recorded_gaps;
+            detail.hidden_test_files = hidden_test_files;
             detail.policy_frame = Some(if card.expanded {
                 MapPolicyFrame::Expanded
             } else {
@@ -1046,6 +1045,7 @@ fn apply_policy(
             });
             card_details.push(MapSceneCardDetails {
                 recorded_gaps,
+                hidden_test_files,
                 representative_file: None,
                 policy_frame: Some(MapPolicyFrame::Fixed),
             });

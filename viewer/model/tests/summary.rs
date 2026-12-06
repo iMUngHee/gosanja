@@ -1157,7 +1157,9 @@ fn map_card_details_count_recorded_rows_by_projected_ownership() {
     };
     let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
     let details = root.map_card_details(query);
+    assert_eq!(root.hidden_test_files(), 0);
     assert_eq!(details[&service].recorded_gaps, 3);
+    assert_eq!(details[&service].hidden_test_files, 0);
     assert_eq!(details[&overlap].recorded_gaps, 1);
     assert_eq!(details[&fallback].recorded_gaps, 1);
     assert_eq!(
@@ -1183,13 +1185,18 @@ fn map_card_details_count_recorded_rows_by_projected_ownership() {
     let hidden = summary
         .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
         .unwrap();
-    assert_eq!(hidden.map_card_details(query)[&service].recorded_gaps, 3);
+    let details = hidden.map_card_details(query);
+    assert_eq!(details[&service].recorded_gaps, 3);
+    assert_eq!(details[&service].hidden_test_files, 1);
+    assert_eq!(details[&overlap].hidden_test_files, 0);
+    assert_eq!(details[&fallback].hidden_test_files, 0);
     let scope = summary
         .view(
             Scope::PolicyModule("service"),
             ReferenceFilter::ExcludeTests,
         )
         .unwrap();
+    assert_eq!(scope.hidden_test_files(), 1);
     assert_eq!(
         scope.gap_kinds().iter().map(|row| row.rows).sum::<usize>(),
         4
