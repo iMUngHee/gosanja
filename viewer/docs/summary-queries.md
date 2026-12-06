@@ -114,6 +114,37 @@ reference basis. Include that information in a binding handle for a cycle
 or dependency group and validate it on the next request. Do not put a
 snapshot-local numeric index on the wire as an identity across loads.
 
+## File definition maps
+
+Call `SummaryView::filtered_definition_map(path, query)` for a recorded file
+in the scope. The outline contains the placed definitions that pass the test
+filter. The scene contains the visible groups and definitions. By default it
+folds structs, enums and unions with members. Pass
+`DefinitionExpansion::Collapsed` with the closed keys for a subsequent query.
+A focused view uses the anchor's exact endpoints, includes placed peers in
+other files and displays the recorded local containing definitions.
+
+Each reference observation keeps its original endpoints. Rows for the same
+original pair and source range coalesce with the surviving roles and
+provenance. Folding redirects drawn endpoints to the visible ancestor.
+Observations within one folded item remain available through
+`group_evidence`, and a genuine self-reference on the visible definition
+draws a line. `direction_evidence` pages the same located sites as the visible
+line count.
+
+The test filter uses the selected policy's complete paths when supplied and
+the recorded definition and source-span classifications. The query includes
+all evidence when the test filter is unavailable. Dependency impact counts
+use the visible endpoints and attribute removed lines to tests, roles and
+the line minimum in that order. The recorded definition total still includes
+test-hidden definitions.
+
+Use `neighbors` with an exact definition key for its incoming and outgoing
+tabs, including unplaced endpoints and site-less evidence. These tabs apply
+tests and roles and keep their observations when the line minimum changes.
+Use only rows with a recorded site for located-site totals, and keep peers
+without a primary definition explicit.
+
 ## Loading attached policy evidence
 
 Use `ReportedSnapshotBuilder::begin(manifest_bytes, Limits)` to open a

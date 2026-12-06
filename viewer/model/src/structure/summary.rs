@@ -2,6 +2,7 @@
 
 mod compare_map;
 mod comparison;
+mod definitions;
 mod dependencies;
 mod map;
 mod policy;
@@ -29,6 +30,11 @@ pub use comparison::{
     ChangeRows, Comparison, ComparisonIssue, CycleGroupChange, CycleSide, DirectionChange,
     DirectionName, FanInGrowth, Figure, InventoryChanges, InventoryGroup, InventoryItem,
     InventoryModule, SetChange,
+};
+pub use definitions::{
+    DefinitionDirection, DefinitionEndpoint, DefinitionExpansion, DefinitionFilterImpact,
+    DefinitionMap, DefinitionMapItem, DefinitionMapQuery, DefinitionMapView, DefinitionReference,
+    DefinitionTestImpact,
 };
 pub use dependencies::{
     Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencyRoleCount,

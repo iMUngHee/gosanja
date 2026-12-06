@@ -95,9 +95,11 @@ margin annotations. For denser scopes use selection, hover and the counts
 setting.
 
 `fit(width, height)` centers the whole scene with a scale ceiling of 1.
-`fit_initial(width, height)` uses the same ceiling and a 0.7 floor. On
-overflow it aligns the leading edge along the flow and centers the scene
-across the flow. Use it when opening a scope or switching direction.
+`fit_initial(width, height)` uses the same ceiling and a 0.7 floor. If
+raising the scale to the floor prevents the whole scene from fitting, it
+aligns the leading edge along the flow. Across the flow it centers a
+scene that fits within the insets and aligns the leading edge otherwise.
+Use it when opening a scope or switching direction.
 `pan(dx, dy)`, `zoom_at(x, y, multiplier)` and `view_state()` share a
 CSS-pixel camera. Convert pointer coordinates through that camera to
 propose a pin. `hit(x, y)` reports an item ID or visible real direction IDs.

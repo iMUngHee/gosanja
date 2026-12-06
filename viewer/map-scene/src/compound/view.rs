@@ -107,7 +107,8 @@ impl CompoundView {
     }
 
     /// Opens at readable zoom. If the whole scene cannot fit at that scale,
-    /// the leading edge stays in view and the cross axis stays centered.
+    /// the leading edge stays in view on each overflowing axis. Across the
+    /// flow, a fitting scene stays centered.
     pub fn fit_initial(&mut self, scene: &CompoundScene, viewport: Point) -> bool {
         if !self.fit(scene, viewport) {
             return false;
@@ -119,8 +120,13 @@ impl CompoundView {
             let inset = FIT_INSET.min(viewport[0].min(viewport[1]) / 4.0);
             let mut offset = [0.0; 2];
             offset[axis] = inset - bounds.min[axis] * OPENING_ZOOM_FLOOR;
-            offset[cross] = viewport[cross] / 2.0
-                - f64::midpoint(bounds.min[cross], bounds.max[cross]) * OPENING_ZOOM_FLOOR;
+            let cross_extent = (bounds.max[cross] - bounds.min[cross]) * OPENING_ZOOM_FLOOR;
+            offset[cross] = if cross_extent > viewport[cross] - 2.0 * inset {
+                inset - bounds.min[cross] * OPENING_ZOOM_FLOOR
+            } else {
+                viewport[cross] / 2.0
+                    - f64::midpoint(bounds.min[cross], bounds.max[cross]) * OPENING_ZOOM_FLOOR
+            };
             self.camera.frame(offset, OPENING_ZOOM_FLOOR);
         }
         true
@@ -410,6 +416,49 @@ fn segment_distance(start: Point, end: Point, point: Point) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_fit_aligns_both_leading_edges_when_both_axes_overflow() {
+        for flow in [LayerDirection::Down, LayerDirection::Right] {
+            let mut scene = CompoundScene {
+                items: vec![],
+                directions: vec![],
+                routes: vec![],
+                strokes: vec![],
+                arrivals: vec![],
+                labels: std::collections::BTreeMap::new(),
+                inline_labels: false,
+                flow,
+                bounds: Rect::at([-80.0, 40.0], [1000.0, 900.0]),
+            };
+            let mut view = CompoundView::default();
+            let viewport = [400.0, 300.0];
+            assert!(view.fit_initial(&scene, viewport));
+            assert!((view.camera().zoom() - OPENING_ZOOM_FLOOR).abs() < 1e-12);
+            let start = view.camera().viewport_point(scene.bounds().min);
+            assert!(
+                start.iter().all(|edge| (edge - FIT_INSET).abs() < 1e-12),
+                "{flow:?}: {start:?}"
+            );
+            assert!(view.fit(&scene, viewport));
+            assert!(view.camera().zoom() < OPENING_ZOOM_FLOOR);
+
+            let cross = usize::from(flow == LayerDirection::Right);
+            scene.bounds.max[cross] = scene.bounds.min[cross] + viewport[cross];
+            assert!(view.fit_initial(&scene, viewport));
+            let camera = view.camera();
+            let [start, end] =
+                [scene.bounds().min, scene.bounds().max].map(|point| camera.viewport_point(point));
+            let center = f64::midpoint(start[cross], end[cross]);
+            assert!((center - viewport[cross] / 2.0).abs() < 1e-12);
+
+            scene.bounds.max[cross] =
+                scene.bounds.min[cross] + (viewport[cross] - FIT_INSET) / OPENING_ZOOM_FLOOR;
+            assert!(view.fit_initial(&scene, viewport));
+            let start = view.camera().viewport_point(scene.bounds().min);
+            assert!((start[cross] - FIT_INSET).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn tied_or_hidden_only_strokes_do_not_add_members_to_the_chosen_path() {

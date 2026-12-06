@@ -202,6 +202,11 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
     useInnerText: true,
   });
   await openUrl(page, "/snap/rust-basic");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("snapshot") ===
+      new URL("/snap/rust-basic/", url).href,
+  );
   await expect(page.locator("canvas[data-zoom]")).toBeVisible();
   await showSummary(page);
   await expect(tiles).toHaveText(summary, {
