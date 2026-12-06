@@ -17,8 +17,8 @@ import {
   readCompoundFrame,
 } from "./compound-painter.ts";
 import type { CompoundFrame } from "./compound-painter.ts";
-import { backingSize, measureCardWidths } from "./map-painter.ts";
-import type { MapItem } from "./map-painter.ts";
+import { backingSize, measureCardWidths } from "./compound-painter.ts";
+import type { MapItem } from "./compound-painter.ts";
 import { compareCodePoints, directionLabel } from "../data/compare/labels.ts";
 
 type Bindings = typeof import("../../bindings/gosanja_map.js");

@@ -1,5 +1,53 @@
 import type { PackedCompoundScene } from "../../bindings/gosanja_map.js";
-import type { Camera, MapColors, MapItem } from "./map-painter.ts";
+
+export type Camera = { x: number; y: number; zoom: number };
+export type MapItem = { kind: "card" | "edge"; id: number };
+export type MapColors = {
+  background: string;
+  grid?: string;
+  card: string;
+  border: string;
+  text: string;
+  edge: string;
+  mixed?: string;
+  active: string;
+  mono: string;
+};
+
+type Size = { width: number; height: number };
+export function backingSize({ width, height }: Size, dpr: number): Size {
+  return { width: Math.round(width * dpr), height: Math.round(height * dpr) };
+}
+
+const cardFont = (zoom: number) => Math.max(11 / zoom, 12);
+const cardInset = (zoom: number, detailed: boolean) =>
+  (detailed ? 6 : 2) / zoom;
+
+export function measureCardWidths(
+  context: Pick<CanvasRenderingContext2D, "font" | "measureText">,
+  names: string[],
+  zoom: number,
+  mono: string,
+  details: readonly (readonly string[])[] = [],
+) {
+  context.font = cardFont(zoom) + "px " + mono;
+  const widths = names.map((name) => context.measureText(name).width);
+  context.font = 9 / zoom + "px " + mono;
+  for (const [i, variants] of details.entries()) {
+    for (const caption of variants)
+      widths[i] = Math.max(widths[i], context.measureText(caption).width);
+  }
+  return widths.map((width) =>
+    Math.ceil(width + 2 * cardInset(zoom, details.length > 0)),
+  );
+}
+
+type PaintBox = [number, number, number, number];
+type CardPainter = (
+  context: CanvasRenderingContext2D,
+  box: PaintBox,
+  item: { id: number; active: boolean; container: boolean },
+) => void;
 
 export type CompoundFrame = Pick<
   PackedCompoundScene,
@@ -77,12 +125,16 @@ export function paintCompound(
     selected,
     hovered,
     labelText,
+    paintCard,
+    directionInk,
   }: {
     hidden: ReadonlySet<number>;
     muted: ReadonlySet<number>;
     selected?: MapItem;
     hovered?: number;
     labelText: readonly string[];
+    paintCard?: CardPainter;
+    directionInk?: ReadonlyMap<number, { color: string; priority: number }>;
   },
 ): number {
   const { x, y, zoom } = camera;
@@ -91,6 +143,16 @@ export function paintCompound(
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.fillStyle = colors.background;
   context.fillRect(0, 0, backing.width, backing.height);
+  if (colors.grid) {
+    const pitch = 20 * Math.max(0.75, Math.min(zoom, 1.5));
+    context.setTransform(backingX, 0, 0, backingY, 0, 0);
+    context.fillStyle = colors.grid;
+    context.beginPath();
+    for (let column = x % pitch; column < size.width; column += pitch)
+      for (let row = y % pitch; row < size.height; row += pitch)
+        context.rect(column, row, 1, 1);
+    context.fill();
+  }
   context.setTransform(
     backingX * zoom,
     0,
@@ -126,12 +188,15 @@ export function paintCompound(
     let visible = false;
     let emphasized = false;
     let changed = false;
+    let ink: { color: string; priority: number } | undefined;
     for (let i = first; i < first + count; i++) {
       const id = frame.members[i];
       if (hidden.has(id)) continue;
       visible = true;
       emphasized ||= focus.has(id);
       changed ||= !muted.has(id);
+      const styled = directionInk?.get(id);
+      if (styled && (!ink || styled.priority > ink.priority)) ink = styled;
     }
     context.globalAlpha = emphasized
       ? 1
@@ -140,10 +205,35 @@ export function paintCompound(
           ? 0.48
           : 0.9
         : 0.62;
-    context.lineWidth = (emphasized ? 2.1 : 1.45) / zoom;
-    return visible ? (emphasized ? colors.active : colors.edge) : undefined;
+    context.lineWidth =
+      (emphasized ? 2.1 : directionInk ? (count > 1 ? 1.75 : 1.1) : 1.45) /
+      zoom;
+    return visible
+      ? (ink?.color ?? (emphasized ? colors.active : colors.edge))
+      : undefined;
   }
 
+  if (paintCard) {
+    for (let index = 0; index < frame.items.length / 8; index++) {
+      if (!(frame.items[index * 8 + 2] & 1)) continue;
+      const at = index * 4;
+      const id = frame.items[index * 8];
+      paintCard(
+        context,
+        [
+          frame.boxes[at],
+          frame.boxes[at + 1],
+          frame.boxes[at + 2],
+          frame.boxes[at + 3],
+        ],
+        {
+          id,
+          active: activeCards.has(id),
+          container: true,
+        },
+      );
+    }
+  }
   for (let i = 0; i < frame.strokes.length; i += 4) {
     const offset = (i / 4) * 6;
     const ink = edgeInk(frame.strokes[i], frame.strokes[i + 1]);
@@ -191,6 +281,14 @@ export function paintCompound(
       index * 4 + 4,
     );
     const active = activeCards.has(id);
+    if (paintCard) {
+      paintCard(context, [left, top, width, height], {
+        id,
+        active,
+        container: false,
+      });
+      continue;
+    }
     context.lineWidth = (active ? 1.7 : 1) / zoom;
     context.fillStyle = colors.card;
     context.strokeStyle = active ? colors.active : colors.border;

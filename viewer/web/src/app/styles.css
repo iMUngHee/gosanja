@@ -377,8 +377,13 @@ progress {
   background: color-mix(in srgb, var(--amber) 8%, var(--paper));
   border-color: var(--line);
 }
-.coverage summary {
+.coverage > button {
   cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 600;
 }
 .coverage ul {

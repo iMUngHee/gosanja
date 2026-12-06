@@ -610,6 +610,50 @@ fn selecting_a_group_highlights_only_dependencies_crossing_its_boundary() {
 }
 
 #[test]
+fn a_dense_scene_attempts_its_requested_count_labels() {
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![item(1, None, false), item(2, None, false)],
+        directions: (0..129).map(|id| direction(id, 1, 2)).collect(),
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    assert!(scene.routes().iter().all(|route| route.label.is_none()));
+    let placed = scene.requested_labels(&[128]);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].0, 128);
+    assert!(scene.routes().iter().all(|route| route.label.is_none()));
+}
+
+#[test]
+fn requested_counts_reserve_the_margin_for_sparse_scenes() {
+    let cards = [1, 2].map(|id| CompoundItem {
+        width: Some(2000.0),
+        ..item(id, None, false)
+    });
+    for count in [12, 13] {
+        let scene = CompoundScene::layout_with(
+            CompoundInput {
+                items: cards.to_vec(),
+                directions: (0..count).map(|id| direction(id, 1, 2)).collect(),
+                ..CompoundInput::default()
+            },
+            CompoundOptions {
+                labels: [(0, LabelSize::Measured([300.0, 400.0]))].into(),
+                ..CompoundOptions::default()
+            },
+        )
+        .unwrap();
+        let placed = scene.requested_labels(&[0]);
+        if count == 12 {
+            assert_eq!(placed.len(), 1);
+            assert!(placed[0].1.bounds.min[0] > scene.items()[0].bounds.max[0]);
+        } else {
+            assert_eq!(placed.len(), 0);
+        }
+    }
+}
+
+#[test]
 fn focus_reports_visible_counts_that_have_no_line_anchor() {
     use gosanja_viewer_map_scene::{CompoundView, Selection};
     let scene = CompoundScene::layout(CompoundInput {

@@ -10,6 +10,10 @@ use wasm_bindgen::JsValue;
 #[derive(Debug, Tsify, Serialize)]
 pub struct Admission {
     pub files: Vec<&'static str>,
+    pub report_graph_files: Vec<&'static str>,
+    pub structure_files: Vec<&'static str>,
+    pub structure_policy_bytes: u32,
+    pub structure_report_bytes: u32,
     pub snapshot_bytes: usize,
     pub table_bytes: usize,
     pub record_bytes: usize,

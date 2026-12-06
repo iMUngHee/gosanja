@@ -55,6 +55,7 @@ export function bundleFiles(
   files: LocalFile[],
   expected: readonly string[],
   withSources = false,
+  optional: readonly string[] = [],
 ) {
   const byName = new Map<string, File>();
   let root: string | undefined;
@@ -76,6 +77,7 @@ export function bundleFiles(
     root = directory;
     if (
       !expected.includes(name) &&
+      !optional.includes(name) &&
       !(
         withSources &&
         (name === "sources.json" || /^source-[0-9a-f]{64}$/.test(name))
@@ -236,7 +238,7 @@ export type ReadMember = { size: number; read: () => Promise<Uint8Array> };
 
 export async function readSnapshot(
   input: Input,
-  limits: Admission,
+  limits: Pick<Admission, "files" | "table_bytes" | "snapshot_bytes">,
   ingest: (name: string, bytes: Uint8Array) => void,
   progress: (name: string, index: number, count: number, size: number) => void,
   member?: (name: string) => ReadMember | undefined,
@@ -284,7 +286,7 @@ export async function readSnapshot(
         file: name,
       } satisfies Problem;
     }
-    ingest(name, bytes);
+    await ingest(name, bytes);
     total += bytes.byteLength;
   }
   return total;

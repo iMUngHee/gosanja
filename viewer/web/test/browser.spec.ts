@@ -23,12 +23,34 @@ const fixtureOrigin = "http://127.0.0.1:" + process.env.GOSANJA_FIXTURE_PORT;
 
 const openUrl = openSnapshotUrl;
 
-async function openStructureDrawer(page: Page, name: string) {
-  const control = page
-    .getByRole("navigation", { name: "Structure panes" })
-    .getByRole("button", { name, exact: true });
-  if ((await control.getAttribute("aria-expanded")) !== "true")
-    await control.click();
+async function openExplorer(page: Page) {
+  const tree = page.getByRole("treegrid", { name: "Explorer" });
+  if (!(await tree.count()))
+    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+  return tree;
+}
+
+async function openTreeFile(page: Page, path: string) {
+  const tree = await openExplorer(page);
+  const parts = path.split("/");
+  for (const name of parts.slice(0, -1)) {
+    const row = tree.getByRole("row", { name, exact: true });
+    await row.waitFor();
+    const expand = row.getByRole("button", { name: "Expand " + name });
+    if (await expand.count()) await expand.click();
+  }
+  await tree.getByRole("row", { name: parts.at(-1), exact: true }).click();
+}
+
+async function chooseDefinitionRange(
+  page: Page,
+  name: "Definition body" | "Definition name",
+) {
+  await page
+    .locator(".map-selection")
+    .getByRole("tab", { name: "Definitions", exact: true })
+    .click();
+  await page.getByRole("button", { name, exact: true }).click();
 }
 
 async function localBundle(fixture: string) {
@@ -118,7 +140,7 @@ test("a Korean Overview drawer keeps the gap note text and path together", async
     .getByRole("button", { name: "src", exact: true })
     .click();
   const coverage = page.locator(".dashboard-layout .detail-panel .coverage");
-  await coverage.locator("summary").click();
+  await coverage.getByRole("button").click();
   const note = coverage.locator("li").filter({ hasText: "src/Badge.svelte" });
   await expect(note).toHaveText(
     "skipped-file · src/Badge.svelte · 계층이 처리하지 못한 파일을 보고함",
@@ -129,69 +151,29 @@ test("a Korean Overview drawer keeps the gap note text and path together", async
   ]);
 });
 
-test("Confidence shows complete open-call titles without horizontal scrolling", async ({
-  page,
-}) => {
+test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/viewer/");
+  await page.goto("/viewer/?lang=en");
   await openUrl(page, "/snap/ts-flow/");
   await openWholeSnapshotGaps(page);
-  await page
-    .getByRole("button", { name: "Include tests", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Open recorded gaps" }).click();
-  const details = page.getByRole("region", { name: "Selection details" });
-  const title = details
-    .getByText("A reported call could not be matched to a reference", {
-      exact: true,
-    })
-    .first();
-  await expect(title).toBeVisible();
-  const lines = await title.evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    return range.getClientRects().length;
-  });
-  expect(lines).toBeGreaterThan(1);
-  const clipped = await details
-    .getByRole("list", { name: "Recorded results" })
-    .evaluate((list) => {
-      const panel = list.closest(".detail-panel")!;
-      return [
-        panel,
-        list,
-        ...list.querySelectorAll(".identifier, .source-path"),
-      ]
-        .filter((element) => element.scrollWidth > element.clientWidth + 1)
-        .map((element) => element.className);
-    });
-  expect(clipped).toEqual([]);
-});
-
-test("Confidence gives the gaps panel most of the width or height", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 740, height: 480 });
-  await page.goto("/viewer/");
-  await openUrl(page, "/snap/ts-flow/");
-  await openWholeSnapshotGaps(page);
-  await page.getByRole("button", { name: "Open recorded gaps" }).click();
-  const scope = page.getByRole("region", { name: "Confidence", exact: true });
-  const gaps = page.getByRole("region", { name: "Selection details" });
+  const panel = page.locator(".map-selection");
   await expect(
-    gaps.getByRole("list", { name: "Recorded results" }),
+    panel.getByRole("tab", { name: "Indexing gaps" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    panel.getByRole("button", { name: /Badge\.svelte/ }).first(),
   ).toBeVisible();
-  const wideScope = (await scope.boundingBox())!;
-  const wideGaps = (await gaps.boundingBox())!;
-  expect(wideGaps.x).toBeGreaterThanOrEqual(wideScope.x + wideScope.width);
-  expect(wideGaps.width).toBeGreaterThanOrEqual(wideScope.width * 1.8);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const narrowScope = (await scope.boundingBox())!;
-  const narrowGaps = (await gaps.boundingBox())!;
-  expect(narrowGaps.y).toBeGreaterThanOrEqual(
-    narrowScope.y + narrowScope.height,
-  );
-  expect(narrowGaps.height).toBeGreaterThan(narrowScope.height);
+  expect(
+    await panel.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 740, height: 480 });
+  await expect(panel.getByRole("tabpanel")).toBeVisible();
+  const map = (await page.locator(".compound-map-surface").boundingBox())!;
+  const evidence = (await panel.boundingBox())!;
+  expect(evidence.x).toBeGreaterThanOrEqual(map.x + map.width - 1);
+  expect(evidence.width).toBeGreaterThan(map.width);
 });
 
 test("local chooser, drop and same- or cross-origin URLs open the deployed build", async ({
@@ -306,11 +288,8 @@ test("cross-origin bookmarks wait for confirmation and a closed worker rejects l
   await page.evaluate(() =>
     window.dispatchEvent(new Event("test-close-worker")),
   );
-  await openStructureDrawer(page, "File tree");
-  await page
-    .getByRole("list", { name: "Directory children" })
-    .getByRole("button", { name: "src", exact: true })
-    .click();
+  const tree = await openExplorer(page);
+  await tree.getByRole("row", { name: "src", exact: true }).press("Enter");
   await expect(
     page.getByText(
       "The snapshot worker could not start or ran out of resources. Try another input.",
@@ -396,7 +375,9 @@ Blob.prototype.slice = function (start, end, type) {
   expect(sourceReads()).toEqual([]);
   await openRenderOriginal(page);
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
-  await expect(page.locator(".source-code mark")).toHaveText("render");
+  await expect(page.locator(".source-code mark").first()).toContainText(
+    "render",
+  );
   expect(sourceReads()).toEqual([payloads[1]]);
 });
 
@@ -490,16 +471,13 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
     .locator(".shell-rail")
     .getByRole("button", { name: "Map", exact: true })
     .click();
-  await openStructureDrawer(page, "Map properties");
-  const summary = page.getByRole("list", { name: "Directory summary" });
-  await summary.getByRole("button", { name: "src", exact: true }).click();
-  await openStructureDrawer(page, "Map properties");
-  await summary
-    .getByRole("button", { name: entity.def.file, exact: true })
+  await openTreeFile(page, entity.def.file);
+  await page
+    .locator(".map-selection")
+    .getByRole("tab", { name: "Definitions", exact: true })
     .click();
-  await openStructureDrawer(page, "Details");
   await expect(
-    page.getByRole("heading", { name: "Definitions in file" }),
+    page.getByRole("region", { name: "Definitions in file" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: entity.name, exact: true }),
@@ -508,31 +486,14 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await expect(
     page.getByRole("heading", { name: entity.name, exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Outgoing relationships" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Outgoing relationships" }),
-  ).toBeVisible();
-  if (await page.getByRole("list", { name: "Recorded results" }).count()) {
-    await page
-      .getByRole("list", { name: "Recorded results" })
-      .getByRole("button")
-      .first()
-      .click();
-    await expect(
-      page.getByRole("heading", { name: "Relationship sites" }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Back" }).click();
-  }
-  await page.getByRole("button", { name: "Back" }).click();
-  await expect(
-    page.getByRole("button", { name: "Outgoing relationships" }),
-  ).toBeFocused();
   await page
-    .getByRole("button", { name: "Definition name", exact: true })
+    .locator(".map-selection")
+    .getByRole("tab", { name: "Outgoing", exact: true })
     .click();
-  await expect(
-    page.getByRole("heading", { name: entity.name, exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("tabpanel")).toContainText(
+    "test and role filters",
+  );
+  await chooseDefinitionRange(page, "Definition name");
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
   ).toContainText(entity.def.file);
@@ -559,7 +520,9 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await expect
     .poll(() => codeViewport.evaluate((viewport) => viewport.clientHeight))
     .toBeGreaterThanOrEqual(120);
-  await expect(page.locator(".structure-canvas")).toBeInViewport({
+  await expect(
+    page.locator(".compound-map-surface canvas[data-ready]"),
+  ).toBeInViewport({
     ratio: 0.9,
   });
   if (capture)
@@ -571,6 +534,7 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   await expect
     .poll(() => codeViewport.evaluate((viewport) => viewport.clientHeight))
     .toBeGreaterThanOrEqual(108);
+  await page.getByRole("button", { name: "Find in file" }).click();
   const findHeight = await page
     .getByLabel("Find in source")
     .evaluate((field) => field.getBoundingClientRect().height);
@@ -594,13 +558,7 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
     });
   await page.getByRole("button", { name: "Detach", exact: true }).click();
   await expect(page.locator(".source-code")).toHaveCount(0);
-  await page.getByRole("button", { name: "Back" }).click();
-  await expect(
-    page.getByRole("button", { name: "Definition name", exact: true }),
-  ).toBeFocused();
-  await page
-    .getByRole("button", { name: "Definition body", exact: true })
-    .click();
+  await chooseDefinitionRange(page, "Definition body");
   await attach.setInputFiles({
     name: "original.rs",
     mimeType: "text/plain",
@@ -619,126 +577,80 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
   expect(selected.split("\n").length).toBeGreaterThan(1);
 });
 
-test("target, test filters, external uses and gaps stay navigable", async ({
+test("targets, test filters, external uses and whole-snapshot gaps remain accessible", async ({
   page,
 }) => {
-  await page.goto("/viewer/");
+  await page.goto("/viewer/?lang=en");
   await openUrl(page, "/snap/go-flow/");
   await showSummary(page);
-  const tiles = page.getByLabel("Snapshot summary");
-  await expect(tiles).toBeVisible();
-  const relations = tiles.locator(".tile").filter({ hasText: "Relationships" });
-  const recordedRelations = Number(
-    (await relations.locator("data").getAttribute("value")) ?? 0,
+  const relations = page
+    .getByLabel("Snapshot summary")
+    .locator(".tile")
+    .filter({ hasText: "Relationships" });
+  const recorded = Number(
+    await relations.locator("data").getAttribute("value"),
   );
   await page
     .locator(".shell-rail")
-    .getByRole("button", { name: /^(Map|지도)$/ })
+    .getByRole("button", { name: "Map", exact: true })
     .click();
-  await openStructureDrawer(page, "File tree");
-  const nav = page.getByRole("navigation", { name: "Browse snapshot" });
-  await nav.getByRole("button", { name: "Files", exact: true }).click();
-  await openStructureDrawer(page, "Details");
-  await page.getByRole("button", { name: "List all indexed files" }).click();
-  const summary = page.getByRole("list", { name: "Recorded results" });
+  const tree = await openExplorer(page);
   await expect(
-    summary.getByRole("button", { name: "flow_test.go", exact: true }),
+    tree.getByRole("row", { name: "flow_test.go", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page
+    .getByRole("dialog", { name: "Filter" })
     .getByRole("button", { name: "Include tests", exact: true })
     .click();
-  await expect(page.getByText("excluded by browse filters")).toContainText(
-    "2 excluded",
-  );
+  await page.keyboard.press("Escape");
   await expect(
-    summary.getByRole("button", { name: "flow_test.go", exact: true }),
+    tree.getByRole("row", { name: "flow_test.go", exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByText("2 files hidden", { exact: true })).toBeVisible();
-  await page
-    .locator(".shell-rail")
-    .getByRole("button", { name: /^(Summary|요약)$/ })
-    .click();
-  await expect(relations).toContainText("excluded");
-  expect(
-    Number(await relations.locator("data").getAttribute("value")),
-  ).toBeLessThan(recordedRelations);
-  const gaps = tiles.getByRole("button", { name: /Recorded gaps/ });
-  const visibleGaps = await gaps.locator("data").getAttribute("value");
-  expect(visibleGaps).toBeTruthy();
-  await page
-    .locator(".shell-rail")
-    .getByRole("button", { name: /^(Map|지도)$/ })
-    .click();
-  await openStructureDrawer(page, "File tree");
-  await nav.getByRole("button", { name: "Gaps", exact: true }).click();
-  await expect(page.locator(".result-count")).toContainText(
-    visibleGaps + " results",
-  );
-  await expect(page.locator(".result-count")).toContainText(
-    "excluded by browse filters",
-  );
-
-  const search = page.getByRole("searchbox", { name: "Search definitions" });
-  await openStructureDrawer(page, "File tree");
-  await search.fill("TestFlow");
-  await search.press("Enter");
-  await expect(page.locator(".result-count")).toContainText(
-    "0 results · 1 excluded",
-  );
-  await openStructureDrawer(page, "File tree");
-  await search.fill("Flow");
-  await search.press("Enter");
-  const results = page.getByRole("list", { name: "Recorded results" });
-  await results.getByRole("button", { name: "Flow", exact: true }).click();
-  await page.getByRole("button", { name: "Incoming relationships" }).click();
-  await expect(page.locator(".result-count")).toContainText(
-    "excluded by browse filters",
-  );
-  await expect(results.getByRole("button", { name: /TestFlow/ })).toHaveCount(
-    0,
-  );
-  await page
-    .getByRole("button", { name: "Include tests", exact: true })
-    .click();
-  await openStructureDrawer(page, "File tree");
-  await nav.getByRole("button", { name: "Files", exact: true }).click();
-  await openStructureDrawer(page, "Map properties");
   await expect(
-    page
-      .getByRole("list", { name: "Directory summary" })
-      .getByRole("button", { name: "flow_test.go", exact: true }),
+    page.getByRole("button", { name: "2 test files hidden" }),
   ).toBeVisible();
-
-  await openStructureDrawer(page, "File tree");
-  await nav.getByRole("button", { name: "Targets", exact: true }).click();
-  await page
-    .getByRole("button", { name: "example.com/goflow/meter", exact: true })
-    .click();
+  await showSummary(page);
+  await expect
+    .poll(async () =>
+      Number(await relations.locator("data").getAttribute("value")),
+    )
+    .toBeLessThan(recorded);
+  await page.getByRole("button", { name: /Recorded gaps/ }).click();
   await expect(
-    page.getByText("Target: example.com/goflow/meter", { exact: true }),
-  ).toBeVisible();
-  await nav.getByRole("button", { name: "Externals", exact: true }).click();
-  const external = page
-    .getByRole("list", { name: "Recorded results" })
-    .getByRole("button")
-    .first();
-  const name = await external.innerText();
+    page.locator(".map-selection").getByRole("tab", { name: "Indexing gaps" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page
+    .getByRole("button", { name: "Browse evidence", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Browse evidence" })
+    .getByRole("button", { name: "Externals", exact: true })
+    .click();
+  const external = page.locator(".map-result-rows li button").first();
   await external.click();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-  await nav.getByRole("button", { name: "Gaps", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Gaps", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("list", { name: "Recorded results" })
-      .getByRole("listitem")
-      .first(),
-  ).toBeVisible();
+  await expect(page.locator(".map-result-rows")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Browse evidence", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Browse evidence" })
+    .getByRole("button", { name: "Targets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /example\.com\/goflow\/meter/ })
+    .first()
+    .click();
+  await expect
+    .poll(
+      () =>
+        JSON.parse(new URL(page.url()).searchParams.get("view") ?? "{}").target,
+    )
+    .toBeTruthy();
   await page.emulateMedia({ forcedColors: "active" });
   await openWholeSnapshotGaps(page);
   await expect(
-    page.getByRole("heading", { name: "Indexed scopes and layers" }),
+    page.locator(".map-selection").getByRole("tab", { name: "Indexing gaps" }),
   ).toBeVisible();
 });
 
@@ -800,16 +712,16 @@ test("CRLF source keeps anchors and syntax while search and copy reach the last 
     .getByRole("button", { name: /^(Map|지도)$/ })
     .click();
   await searchDefinition(page, "render");
-  await page
-    .getByRole("button", { name: "Definition name", exact: true })
-    .click();
+  await chooseDefinitionRange(page, "Definition name");
   await page.getByLabel("Attach source file", { exact: true }).setInputFiles({
     name: "views.rs",
     mimeType: "text/plain",
     buffer: source,
   });
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
-  await expect(page.locator(".source-code mark")).toHaveText("render");
+  await expect(page.locator(".source-code mark").first()).toContainText(
+    "render",
+  );
   await expect(
     page.getByRole("region", { name: "Source evidence" }),
   ).not.toContainText("scip:rust-analyzer");
@@ -828,6 +740,7 @@ test("CRLF source keeps anchors and syntax while search and copy reach the last 
     viewport.scrollTop = 0;
   });
   await expect(sourceView).not.toContainText(last);
+  await page.getByRole("button", { name: "Find in file" }).click();
   await page.getByLabel("Find in source").fill(last);
   await page.getByRole("button", { name: "Next match" }).click();
   await expect(page.getByText(/Match on line/)).toBeVisible();
@@ -913,10 +826,8 @@ test("verified source highlights the supported grammars offline and follows the 
     .locator(".shell-rail")
     .getByRole("button", { name: /^(Map|지도)$/ })
     .click();
-  await openStructureDrawer(page, "File tree");
-  const panel = page.getByRole("region", { name: "File tree" });
   for (const [name, source] of probes) {
-    await panel.getByRole("button", { name, exact: true }).click();
+    await openTreeFile(page, name);
     await page.getByLabel("Attach source file", { exact: true }).setInputFiles({
       name,
       mimeType: "text/plain",
@@ -991,52 +902,39 @@ test("shortcut search, file tree and reference sequence share the selected locat
   const match = page.getByRole("option", { name: /MOD crate src\/lib\.rs/ });
   await expect(match).toBeVisible();
   await search.press("Enter");
-  const results = page.getByRole("list", { name: "Recorded results" });
-  await page.getByRole("button", { name: "Outgoing relationships" }).click();
-  const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
-  await expect(sourceEvidence).toContainText("src/lib.rs");
-  await expect(sourceEvidence).toContainText("Choose the project folder");
-  await results
-    .getByRole("button", {
-      name: "crate → views",
-      exact: true,
-    })
+  const pane = page.locator(".map-selection");
+  const source = page.getByRole("region", { name: "Source evidence" });
+  await expect(source).toContainText("src/lib.rs");
+  await expect(source).toContainText("Choose the project folder");
+  const arrow = page
+    .locator(".map-accessible-items")
+    .getByRole("button", { name: /lib\.rs → views\.rs/ });
+  await arrow.focus();
+  await arrow.press("Enter");
+  const evidence = pane.getByRole("tabpanel");
+  await evidence.getByRole("button", { name: /src\/lib\.rs · 3/ }).click();
+  await evidence
+    .getByRole("button", { name: /^src\/lib\.rs:/ })
+    .first()
     .click();
-  const controls = page.getByRole("navigation", {
-    name: "Relationship evidence",
-  });
-  await expect(controls).toContainText(/1 \/ [3-9][0-9]*/);
-  await openStructureDrawer(page, "File tree");
-  const tree = page.getByRole("list", { name: "Directory children" });
-  await expect(
-    tree.getByRole("button", { name: "lib.rs", exact: true }),
-  ).toHaveAttribute("aria-current", "location");
-  await openStructureDrawer(page, "Details");
   await page
     .getByLabel("Attach source file", { exact: true })
     .setInputFiles({ name: "lib.rs", mimeType: "text/plain", buffer: library });
   await expect(page.locator(".source-code mark.reference")).toHaveText("views");
-  const preview = results.locator(".site-preview").first();
-  await expect(preview.locator("mark")).toHaveText("views");
-  await expect.poll(() => preview.textContent()).toBe(line);
+  const viewport = page.getByLabel("Verified source text");
   await expect
-    .poll(() => preview.evaluate((box) => box.scrollLeft))
+    .poll(() => viewport.evaluate((box) => box.scrollLeft))
     .toBeGreaterThan(0);
-  const visible = await preview.evaluate((box) => {
+  const visible = await viewport.evaluate((box) => {
     const token = box.querySelector("mark")!.getBoundingClientRect();
-    const viewport = box.getBoundingClientRect();
-    return token.left >= viewport.left && token.right <= viewport.right;
+    const frame = box.getBoundingClientRect();
+    return token.left >= frame.left && token.right <= frame.right;
   });
   expect(visible).toBe(true);
-  await expect(results.locator(".site-preview-frame").first()).toHaveClass(
-    /clips-start.*clips-end/,
-  );
-  const source = page.locator("section.source");
   const revision = await source.getAttribute("data-source-revision");
-  if (!revision) throw new Error("Verified source has no attachment revision");
-  const wrap = page.getByRole("checkbox", { name: "Wrap lines" });
-  await expect(wrap).not.toBeChecked();
-  await wrap.check();
+  const wrap = page.getByRole("button", { name: "Wrap lines", exact: true });
+  await expect(wrap).toHaveAttribute("aria-pressed", "false");
+  await wrap.click();
   await expect(page.locator(".source-code code").first()).toHaveCSS(
     "white-space",
     "pre-wrap",
@@ -1045,82 +943,22 @@ test("shortcut search, file tree and reference sequence share the selected locat
     "font-variant-ligatures",
     "none",
   );
-  await page.getByLabel("Find in source").fill("render");
-  await page.getByRole("button", { name: "Next match" }).click();
-  await page.getByRole("button", { name: "Select and copy source" }).click();
-  const nextSite = controls.getByRole("button", { name: "Next site" });
-  const initialHistory = await page.evaluate(() => history.length);
-  await nextSite.click();
-  await expect(controls).toContainText(/2 \/ [3-9][0-9]*/);
-  await expect(nextSite).toBeFocused();
-  await expect(page.getByText("SHA-256 verified")).toBeVisible();
-  await expect(source).toHaveAttribute("data-source-revision", revision);
-  await expect(page.getByLabel("Find in source")).toHaveValue("render");
-  const selected = await page
-    .getByRole("textbox", { name: "Full verified source" })
-    .evaluate((field: HTMLTextAreaElement) =>
-      field.value.slice(field.selectionStart, field.selectionEnd),
-    );
-  expect(selected).toBe("render");
-  await expect(
-    page
-      .getByRole("region", { name: "Source evidence" })
-      .getByText("src/lib.rs:5:9", { exact: true }),
-  ).toBeVisible();
-  await expect(results.locator('[aria-current="location"]')).toContainText(
-    "src/lib.rs:5:9",
-  );
-  await page.getByRole("button", { name: "Show highlighted source" }).click();
-  await nextSite.click();
-  await expect(controls).toContainText("3 / 3");
+  const before = await page.evaluate(() => history.length);
+  await page.getByRole("button", { name: "Next site", exact: true }).click();
+  await expect(source).toContainText("src/lib.rs:5:9");
+  await expect(source).toHaveAttribute("data-source-revision", revision!);
+  await page.keyboard.press("]");
   await expect(page.locator(".source-code mark.reference")).toHaveText(
     "render",
   );
-  await controls.getByRole("button", { name: "Previous site" }).click();
-  await controls.getByRole("button", { name: "Previous site" }).click();
-  await expect(controls).toContainText(/1 \/ [3-9][0-9]*/);
-  await expect(page.getByText("SHA-256 verified")).toBeVisible();
-  if (capture) {
-    await page.screenshot({
-      path: resolve(capture, "reference-wide.png"),
-      fullPage: true,
-    });
-    await page.setViewportSize({ width: 360, height: 800 });
-    await page.emulateMedia({ forcedColors: "active" });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(360);
-    await page.screenshot({
-      path: resolve(capture, "reference-forced-colors.png"),
-      fullPage: true,
-    });
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.emulateMedia({ forcedColors: "none" });
-  }
-  await nextSite.click();
-  await expect(controls).toContainText("2 / 3");
-  await nextSite.click();
-  await expect(controls).toContainText("3 / 3");
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Outgoing relationships" }),
-  ).toBeVisible();
-  await expect(
-    results.getByRole("button", { name: "crate → views", exact: true }),
-  ).toBeFocused();
-  await expect(sourceEvidence).toContainText("src/lib.rs");
-  expect(await page.evaluate(() => history.length)).toBe(initialHistory + 1);
-  await page.reload();
-  await expect(
-    sourceEvidence.getByRole("button", { name: "Back", exact: true }),
-  ).toBeVisible();
-  await openStructureDrawer(page, "File tree");
-  await tree.getByRole("button", { name: "views.rs", exact: true }).click();
-  await openStructureDrawer(page, "Details");
-  await expect(
-    page.getByRole("heading", { name: "src/views.rs", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText("SHA-256 verified")).toHaveCount(0);
+  await page.keyboard.press("[");
+  await expect(source).toContainText("src/lib.rs:5:9");
+  expect(await page.evaluate(() => history.length)).toBe(before);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ forcedColors: "active" });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
 });
 
 test("opening the first snapshot creates a browser entry and restores the chooser on Back", async ({
@@ -1210,17 +1048,16 @@ test("file definitions page in source order without pushing down entity details"
   await page.goto("/viewer/");
   await openUrl(page, "/many-definitions/");
   await expect(page.locator(".shell-project-name")).toBeVisible();
-  await openStructureDrawer(page, "Map properties");
-  const summary = page.getByRole("list", { name: "Directory summary" });
-  await summary.getByRole("button", { name: "src", exact: true }).click();
-  await openStructureDrawer(page, "Map properties");
-  await summary
-    .getByRole("button", { name: "src/views.rs", exact: true })
+  await openTreeFile(page, "src/views.rs");
+  await page
+    .locator(".map-selection")
+    .getByRole("tab", { name: "Definitions", exact: true })
     .click();
-  await openStructureDrawer(page, "Details");
   const list = page.getByRole("region", { name: "Definitions in file" });
   await expect(list.getByRole("listitem")).toHaveCount(50);
-  await expect(list.getByRole("button").first()).toHaveText("sample110");
+  await expect(list.getByRole("button").first()).toHaveAccessibleName(
+    "sample110",
+  );
   await page.getByRole("button", { name: "More results" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(50);
   await page.getByRole("button", { name: "More results" }).click();
@@ -1232,9 +1069,9 @@ test("file definitions page in source order without pushing down entity details"
   await expect(
     list.getByRole("button", { name: "sample110", exact: true }),
   ).toHaveCount(0);
-  await list.getByRole("button").last().click();
+  await list.getByRole("listitem").last().getByRole("button").click();
   await expect(
-    page.getByRole("button", { name: "Definition name" }),
+    page.getByRole("region", { name: "Source evidence" }),
   ).toBeVisible();
   await expect(list).toHaveCount(0);
 });
@@ -1252,19 +1089,24 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(page.getByRole("main", { name: "Structure" })).toBeFocused();
   await chooseSetting(page, "Dracula");
   await searchDefinition(page, "render");
+  await chooseDefinitionRange(page, "Definition name");
   await expect(
     page.getByRole("region", { name: "Definitions in file" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Definition body" }).click();
+  await chooseDefinitionRange(page, "Definition body");
   const sourceFolder = page.getByLabel("Choose source folder", { exact: true });
   const sourceEvidence = page.getByRole("region", { name: "Source evidence" });
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
   await page.goBack();
-  await expect(
-    sourceEvidence.getByText("src/views.rs:3:8", { exact: true }),
-  ).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        JSON.parse(new URL(page.url()).searchParams.get("view") ?? "{}").focus
+          ?.column,
+    )
+    .toBe(7);
   await page.goForward();
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
@@ -1279,9 +1121,7 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(
     sourceEvidence.locator(".line-markers button").first(),
   ).toBeVisible();
-  await openStructureDrawer(page, "File tree");
-  const tree = page.getByRole("list", { name: "Directory children" });
-  await tree.getByRole("button", { name: "lib.rs", exact: true }).click();
+  await openTreeFile(page, "src/lib.rs");
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(page.getByLabel("Verified source text")).toContainText(
     "pub mod views",
@@ -1290,7 +1130,9 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
     sourceEvidence.getByText("5 lines", { exact: true }),
   ).toBeVisible();
   await expect(sourceEvidence.locator('[data-line="5"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Previous source", exact: true })
+    .click();
   await expect(page.getByLabel("Verified source text")).toContainText(
     "pub fn render",
   );
@@ -1312,11 +1154,12 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
     .toContain("/snap/rust-basic/");
   await page.reload();
   await expect(
-    sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
+    sourceEvidence.getByText("src/lib.rs", { exact: true }),
   ).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "Dracula");
   await expect(page.getByText("SHA-256 verified")).toHaveCount(0);
 
+  await searchDefinition(page, "render");
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
@@ -1334,7 +1177,7 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await chooser.setInputFiles(local);
   await expect(page.getByRole("main", { name: "Structure" })).toBeFocused();
   await searchDefinition(page, "render");
-  await page.getByRole("button", { name: "Definition body" }).click();
+  await chooseDefinitionRange(page, "Definition body");
   await expect(
     sourceEvidence.getByText("src/views.rs:3:1", { exact: true }),
   ).toBeVisible();
@@ -1531,17 +1374,12 @@ test("Korean gap explanations and exact technical diagnostics are available", as
     const page = await context.newPage();
     await page.goto("/viewer/?snapshot=/snap/go-flow/");
     await expect(page.locator(".shell-project-name")).toBeVisible();
-    await page.getByRole("button", { name: "파일 트리", exact: true }).click();
-    await page
-      .getByRole("navigation", { name: "스냅샷 탐색" })
-      .getByRole("button", { name: "근거 공백", exact: true })
-      .click();
-    const listed = page.getByRole("list", { name: "기록된 결과" });
-    const gap = listed
-      .getByText("unattributed-references", { exact: true })
-      .first();
-    await expect(gap).toHaveAttribute(
-      "title",
+    await openWholeSnapshotGaps(page);
+    const panel = page.locator(".map-selection");
+    await expect(
+      panel.getByRole("tab", { name: "색인하지 못한 곳" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(panel.getByRole("tabpanel")).toContainText(
       /참조를 감싸는 정의를 찾지 못함/,
     );
     await expectLanguage(page, "ko");

@@ -9,7 +9,11 @@ pub use routing::{BorderPort, RoutedDirection};
 pub use strokes::{Arrival, LabelAnchor, Stroke};
 pub use view::{CompoundView, DirectionEmphasis, Focus, ItemEmphasis, Overview, SceneHit};
 
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt,
+};
 
 use crate::{LayerDirection, Point};
 
@@ -290,6 +294,33 @@ impl CompoundScene {
 
     fn displays_label(&self, id: u32) -> bool {
         self.labels.get(&id) != Some(&LabelSize::Omit)
+    }
+
+    /// Places counts only for the requested directions on the existing geometry.
+    #[must_use]
+    pub fn requested_labels(&self, ids: &[u32]) -> Vec<(u32, LabelAnchor)> {
+        let wanted: BTreeSet<_> = ids.iter().copied().collect();
+        let mut routes: Vec<_> = self
+            .routes
+            .iter()
+            .filter(|route| wanted.contains(&route.direction.id))
+            .cloned()
+            .collect();
+        for route in &mut routes {
+            route.label = None;
+        }
+        let obstacles: Vec<_> = self.items.iter().map(PlacedItem::hit_box).collect();
+        strokes::place_labels(
+            &mut routes,
+            &self.strokes,
+            &obstacles,
+            &self.labels,
+            self.routes.len() <= 12,
+        );
+        routes
+            .into_iter()
+            .filter_map(|route| route.label.map(|label| (route.direction.id, label)))
+            .collect()
     }
 
     #[must_use]

@@ -1,0 +1,1088 @@
+use std::collections::BTreeMap;
+
+use gosanja_schema::snapshot::{GapKind, RefRole};
+use gosanja_viewer_model::structure::summary::{
+    Cycle, Dependencies, DependencyGrouping, DependencyItem, DependencySelection, EvidenceScope,
+    FilteredDependency, ItemCounts, MapFilter, MapGrouping, MapItemId, MapQuery, ObservationKind,
+    PermissionScope, PolicyAvailability, PolicyRule, ReferenceFilter, ReportedSnapshot, Scope,
+    Summary, SummaryError, SummaryOptions, SummaryView,
+};
+use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
+use serde::{Deserialize, Serialize};
+use tsify::Tsify;
+
+use crate::dto::{Location, LocationKind};
+use crate::structure_view::{self, StructureRole, StructureScope};
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapParentScope {
+    Snapshot,
+    Directory { path: String },
+    PolicyModule { rule: String, name: String },
+}
+
+impl MapParentScope {
+    fn native(&self) -> Scope<'_> {
+        match self {
+            Self::Snapshot => Scope::Snapshot,
+            Self::Directory { path } => Scope::Directory(path),
+            Self::PolicyModule { name, .. } => Scope::PolicyModule(name),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(untagged)]
+pub enum MapScope {
+    Cycle(CycleScope),
+    Parent(MapParentScope),
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum CycleScope {
+    Cycle { id: String, parent: MapParentScope },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapKey {
+    File { path: String },
+    Directory { path: String },
+    PolicyModule { name: String },
+    ModuleDirectory { module: String, path: String },
+}
+
+impl MapKey {
+    fn native(&self) -> MapItemId<'_> {
+        match self {
+            Self::File { path } => MapItemId::File(path),
+            Self::Directory { path } => MapItemId::Directory(path),
+            Self::PolicyModule { name } => MapItemId::PolicyModule(name),
+            Self::ModuleDirectory { module, path } => MapItemId::ModuleDirectory { module, path },
+        }
+    }
+}
+
+impl From<MapItemId<'_>> for MapKey {
+    fn from(id: MapItemId<'_>) -> Self {
+        match id {
+            MapItemId::File(path) => Self::File { path: path.into() },
+            MapItemId::Directory(path) => Self::Directory { path: path.into() },
+            MapItemId::PolicyModule(name) => Self::PolicyModule { name: name.into() },
+            MapItemId::ModuleDirectory { module, path } => Self::ModuleDirectory {
+                module: module.into(),
+                path: path.into(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+pub struct MapDirectionKey {
+    pub from: MapKey,
+    pub to: MapKey,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapSelectionKey {
+    Scope,
+    Boundary {
+        scope: MapParentScope,
+    },
+    File {
+        path: String,
+    },
+    Definition {
+        key: String,
+    },
+    Direction {
+        direction: MapDirectionKey,
+    },
+    PolicyDirection {
+        rule: String,
+        from: String,
+        to: String,
+    },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapDependencyGroupKey {
+    File { path: Option<String> },
+    Definition { key: String },
+    UnplacedTarget { key: String },
+}
+
+impl From<DependencyItem<'_>> for MapDependencyGroupKey {
+    fn from(item: DependencyItem<'_>) -> Self {
+        match item {
+            DependencyItem::DependingFile(path) => Self::File {
+                path: path.map(str::to_owned),
+            },
+            DependencyItem::ReferencedDefinition(key) => Self::Definition { key: key.into() },
+            DependencyItem::UnplacedTarget(key) => Self::UnplacedTarget { key: key.into() },
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct MapRequest {
+    pub scope: MapScope,
+    #[serde(default)]
+    policy_rule: Option<String>,
+    #[serde(default)]
+    hide_tests: bool,
+    #[serde(default)]
+    #[tsify(
+        type = "Array<'import' | 'write' | 'read' | 'render' | 'generated' | 'test' | 'forward-definition' | 'unknown'>"
+    )]
+    roles: Vec<RefRole>,
+    #[serde(default)]
+    minimum_references: usize,
+    #[serde(default)]
+    expanded: Vec<MapKey>,
+    pub action: MapAction,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapAction {
+    Scene,
+    Cycles { offset: usize },
+    Gaps { offset: usize },
+    GapEvidence { offset: usize, group: MapGapKey },
+    Outline { keys: Vec<String> },
+    Neighborhood { item: MapKey, incoming: bool },
+    RestoreLegacy { bookmark: MapLegacySelection },
+    Dependencies(MapDependencyRequest),
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct MapDependencyRequest {
+    selection: MapSelectionKey,
+    incoming: bool,
+    offset: usize,
+    group: Option<MapDependencyGroupKey>,
+    #[serde(default)]
+    grouping: Option<MapEvidenceGrouping>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum MapEvidenceGrouping {
+    DependingFile,
+    ReferencedDefinition,
+}
+
+impl From<MapEvidenceGrouping> for DependencyGrouping {
+    fn from(value: MapEvidenceGrouping) -> Self {
+        match value {
+            MapEvidenceGrouping::DependingFile => Self::DependingFile,
+            MapEvidenceGrouping::ReferencedDefinition => Self::ReferencedDefinition,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapCounts {
+    files: usize,
+    definitions: usize,
+}
+
+impl From<ItemCounts> for MapCounts {
+    fn from(counts: ItemCounts) -> Self {
+        Self {
+            files: counts.files,
+            definitions: counts.definitions,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapCard {
+    pub key: MapKey,
+    pub parent: Option<MapKey>,
+    pub language: Option<String>,
+    pub expanded: bool,
+    pub counts: MapCounts,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapDirectionRow {
+    pub key: MapDirectionKey,
+    pub references: usize,
+    pub policy: Option<MapPolicyDirection>,
+}
+
+impl From<&FilteredDependency<'_>> for MapDirectionRow {
+    fn from(row: &FilteredDependency<'_>) -> Self {
+        Self {
+            key: MapDirectionKey {
+                from: row.from.into(),
+                to: row.to.into(),
+            },
+            references: row.references(),
+            policy: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+pub enum MapPolicyVerdict {
+    Allowed,
+    TestOnly,
+    Violation,
+    Held,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapPolicyDirection {
+    verdict: Option<MapPolicyVerdict>,
+    references: Option<String>,
+    unplaced: Option<String>,
+    locations: Vec<Location>,
+    remaining_sites: usize,
+    observations: Vec<MapPolicyObservation>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+struct MapPolicyObservation {
+    #[tsify(type = "'production' | 'test' | 'all'")]
+    scope: &'static str,
+    #[tsify(type = "'placed' | 'unresolved-external'")]
+    kind: &'static str,
+    references: String,
+    held: bool,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapCycleRow {
+    id: String,
+    directory: String,
+    files: usize,
+}
+
+impl From<Cycle<'_, '_>> for MapCycleRow {
+    fn from(cycle: Cycle<'_, '_>) -> Self {
+        Self {
+            id: cycle.id(),
+            directory: cycle.directory().into(),
+            files: cycle.files().len(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapGapPlace {
+    #[tsify(type = "string")]
+    kind: GapKind,
+    file: Option<String>,
+    rows: usize,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct MapGapKey {
+    #[tsify(type = "string")]
+    kind: GapKind,
+    file: Option<String>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapGapEvidence {
+    file: Option<String>,
+    location: Option<Location>,
+    provenance: String,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapOutlineRow {
+    key: String,
+    incoming: usize,
+    outgoing: usize,
+    location: Option<Location>,
+}
+
+#[derive(Debug, Deserialize, Tsify)]
+pub struct MapLegacySelection {
+    pub scope: StructureScope,
+    pub groups: Vec<String>,
+    pub from: String,
+    pub to: String,
+    pub site: Option<usize>,
+    pub role: Option<StructureRole>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapGroupRow {
+    key: MapDependencyGroupKey,
+    label: Option<String>,
+    references: usize,
+    unlocated: usize,
+    unplaced_targets: usize,
+    roles: Vec<MapRoleCount>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapRoleCount {
+    #[tsify(type = "string | undefined")]
+    role: Option<RefRole>,
+    references: usize,
+    unlocated: usize,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapSiteRow {
+    location: Option<Location>,
+    target: Option<Location>,
+    from: String,
+    to: String,
+    provenance: String,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MapReply {
+    Scene {
+        cards: Vec<MapCard>,
+        directions: Vec<MapDirectionRow>,
+        counts: MapCounts,
+        gaps: usize,
+        gap_kinds: Vec<MapGapPlace>,
+        hidden_test_files: usize,
+        hidden_snapshot_test_files: usize,
+        hidden_test_directions: usize,
+        hidden_role_directions: usize,
+        hidden_minimum_directions: usize,
+        hidden_directions: usize,
+        eligible_directions: usize,
+        maximum_references: usize,
+        active_rule: Option<String>,
+        expired_cycle: bool,
+    },
+    Cycles {
+        rows: Vec<MapCycleRow>,
+        next: Option<usize>,
+    },
+    Gaps {
+        rows: Vec<MapGapPlace>,
+        next: Option<usize>,
+        total: usize,
+    },
+    GapEvidence {
+        rows: Vec<MapGapEvidence>,
+        next: Option<usize>,
+        total: usize,
+    },
+    Outline {
+        rows: Vec<MapOutlineRow>,
+    },
+    Neighborhood {
+        rows: Vec<MapDirectionRow>,
+        items: usize,
+        references: usize,
+        outside_references: Option<usize>,
+    },
+    Dependencies {
+        rows: Vec<MapGroupRow>,
+        references: usize,
+        unlocated: usize,
+        unplaced_targets: usize,
+        roles: Vec<MapRoleCount>,
+        next: Option<usize>,
+        total: usize,
+    },
+    Sites {
+        rows: Vec<MapSiteRow>,
+        roles: Vec<MapRoleCount>,
+        next: Option<usize>,
+        total: usize,
+    },
+    PolicyDirection {
+        evidence: MapPolicyDirection,
+    },
+    RestoredLegacy {
+        direction: Option<MapDirectionKey>,
+        location: Option<Location>,
+    },
+}
+
+pub(crate) fn project(
+    snapshot: &SnapshotModel,
+    reported: Option<&ReportedSnapshot>,
+    request: &MapRequest,
+) -> Result<MapReply, SummaryError> {
+    let (parent, cycle) = match &request.scope {
+        MapScope::Cycle(CycleScope::Cycle { id, parent }) => (parent, Some(id.as_str())),
+        MapScope::Parent(parent) => (parent, None),
+    };
+    let active_report =
+        reported.filter(|report| report.policy_availability() == PolicyAvailability::Verified);
+    let active_rule = active_report.and_then(|report| match parent {
+        MapParentScope::PolicyModule { rule, .. } => Some(rule.as_str()),
+        _ => request
+            .policy_rule
+            .as_deref()
+            .or_else(|| report.policy_rule_names().next()),
+    });
+    {
+        let summary = if let Some((report, rule)) = active_report.zip(active_rule) {
+            report.summary(rule)?
+        } else {
+            snapshot.summary(SummaryOptions::default())?
+        };
+        let tests = if request.hide_tests {
+            ReferenceFilter::ExcludeTests
+        } else {
+            ReferenceFilter::All
+        };
+        let parent_view = summary.view(parent.native(), tests)?;
+        let chosen_cycle = cycle.and_then(|id| parent_view.cycle_by_id(id));
+        let cycle_view = chosen_cycle.as_ref().map(Cycle::view);
+        let view = cycle_view.as_ref().unwrap_or(&parent_view);
+        let grouping = if cycle_view.is_some() {
+            MapGrouping::Files
+        } else if active_rule.is_some() && matches!(parent, MapParentScope::Snapshot) {
+            MapGrouping::PolicyModules
+        } else {
+            MapGrouping::Children
+        };
+        let expanded: Vec<_> = request.expanded.iter().map(MapKey::native).collect();
+        let query = MapQuery {
+            grouping,
+            expanded: &expanded,
+            filter: MapFilter {
+                roles: &request.roles,
+                minimum_references: request.minimum_references,
+            },
+        };
+        match &request.action {
+            MapAction::Scene => scene(
+                snapshot,
+                &summary,
+                view,
+                query,
+                tests,
+                active_report.zip(active_rule),
+                cycle.is_some() && chosen_cycle.is_none(),
+            ),
+            MapAction::Cycles { offset } => {
+                let page = view.cycles(page(*offset))?;
+                Ok(MapReply::Cycles {
+                    rows: page.items.into_iter().map(MapCycleRow::from).collect(),
+                    next: page.next_offset,
+                })
+            }
+            MapAction::Gaps { offset } => gap_page(view, *offset),
+            MapAction::GapEvidence { offset, group } => gap_evidence(view, group, *offset),
+            MapAction::Outline { keys } => outline(snapshot, view, keys, &request.roles),
+            MapAction::Neighborhood { item, incoming } => {
+                neighborhood(view, query, item, *incoming)
+            }
+            MapAction::RestoreLegacy { bookmark } => {
+                restore_legacy(snapshot, view, query, request.hide_tests, bookmark)
+            }
+            MapAction::Dependencies(dependency) => match &dependency.selection {
+                MapSelectionKey::Boundary { scope } => dependency_page(
+                    snapshot,
+                    &summary.view(scope.native(), tests)?,
+                    query,
+                    dependency,
+                ),
+                MapSelectionKey::PolicyDirection { rule, from, to } => active_report
+                    .and_then(|report| {
+                        report.with_policy_rule(rule, |policy| policy_evidence(policy, from, to))
+                    })
+                    .map(|evidence| MapReply::PolicyDirection { evidence })
+                    .ok_or(SummaryError::UnknownScope),
+                _ => dependency_page(snapshot, view, query, dependency),
+            },
+        }
+    }
+}
+
+fn outline(
+    snapshot: &SnapshotModel,
+    view: &SummaryView<'_, '_>,
+    keys: &[String],
+    roles: &[RefRole],
+) -> Result<MapReply, SummaryError> {
+    let rows = keys
+        .iter()
+        .take(PageRequest::default().limit)
+        .map(|key| {
+            let selection = DependencySelection::Definition(key);
+            let incoming = view
+                .filtered_dependencies(
+                    selection,
+                    Direction::Incoming,
+                    DependencyGrouping::DependingFile,
+                    roles,
+                )?
+                .references;
+            let outgoing = view
+                .filtered_dependencies(
+                    selection,
+                    Direction::Outgoing,
+                    DependencyGrouping::ReferencedDefinition,
+                    roles,
+                )?
+                .references;
+            let location = snapshot
+                .entity(key)
+                .detail
+                .and_then(|entry| entry.row.def.as_ref())
+                .map(|definition| {
+                    Location::range(&definition.file, definition.body.unwrap_or(definition.name))
+                        .with_kind(LocationKind::Definition)
+                });
+            Ok(MapOutlineRow {
+                key: key.clone(),
+                incoming,
+                outgoing,
+                location,
+            })
+        })
+        .collect::<Result<_, SummaryError>>()?;
+    Ok(MapReply::Outline { rows })
+}
+
+fn restore_legacy(
+    snapshot: &SnapshotModel,
+    view: &SummaryView<'_, '_>,
+    query: MapQuery<'_>,
+    hide_tests: bool,
+    bookmark: &MapLegacySelection,
+) -> Result<MapReply, SummaryError> {
+    let matches = |item: MapItemId<'_>, key: &str| match item {
+        MapItemId::Directory(path)
+        | MapItemId::File(path)
+        | MapItemId::ModuleDirectory { path, .. } => key.strip_prefix("path:") == Some(path),
+        MapItemId::PolicyModule(_) => false,
+    };
+    let map = view.filtered_map(query);
+    let Some(direction) = map.dependencies.iter().find(|direction| {
+        matches(direction.from, &bookmark.from) && matches(direction.to, &bookmark.to)
+    }) else {
+        return Ok(MapReply::RestoredLegacy {
+            direction: None,
+            location: None,
+        });
+    };
+    let mut location = None;
+    if let Some(saved) = structure_view::restore_site(snapshot, bookmark, hide_tests)
+        .ok()
+        .flatten()
+    {
+        let mut offset = 0;
+        let mut found = 0;
+        loop {
+            let sites = direction.evidence(page(offset))?;
+            for site in sites.items {
+                if site.from == saved.from
+                    && site.to == saved.to
+                    && site.provenance == saved.provenance
+                    && Location::range(site.site.site.file(), site.site.site.range())
+                        .with_kind(LocationKind::Reference)
+                        == saved.location
+                    && site.site.target.map(|target| {
+                        Location::range(target.file, target.range)
+                            .with_kind(LocationKind::Definition)
+                    }) == saved.target
+                {
+                    found += 1;
+                }
+            }
+            let Some(next) = sites.next_offset else {
+                break;
+            };
+            offset = next;
+        }
+        if found == 1 {
+            location = Some(saved.location);
+        }
+    }
+    Ok(MapReply::RestoredLegacy {
+        direction: Some(MapDirectionKey {
+            from: direction.from.into(),
+            to: direction.to.into(),
+        }),
+        location,
+    })
+}
+
+fn gap_page(view: &SummaryView<'_, '_>, offset: usize) -> Result<MapReply, SummaryError> {
+    let page = view.gap_places(page(offset))?;
+    Ok(MapReply::Gaps {
+        rows: page
+            .items
+            .into_iter()
+            .map(|row| MapGapPlace {
+                kind: row.kind,
+                file: row.file.map(str::to_owned),
+                rows: row.rows,
+            })
+            .collect(),
+        next: page.next_offset,
+        total: page.total,
+    })
+}
+
+fn gap_evidence(
+    view: &SummaryView<'_, '_>,
+    group: &MapGapKey,
+    offset: usize,
+) -> Result<MapReply, SummaryError> {
+    let mut rows = Vec::new();
+    let mut total = 0;
+    let mut start = 0;
+    let end = offset.saturating_add(page(offset).limit);
+    loop {
+        let observations = view.gap_rows(Some(group.kind), page(start))?;
+        for row in observations
+            .items
+            .into_iter()
+            .filter(|row| row.file == group.file.as_deref())
+        {
+            if (offset..end).contains(&total) {
+                rows.push(MapGapEvidence {
+                    file: row.file.map(str::to_owned),
+                    location: row.file.zip(row.row.range).map(|(file, range)| {
+                        Location::range(file, range).with_kind(LocationKind::Gap)
+                    }),
+                    provenance: row.row.src.clone(),
+                });
+            }
+            total += 1;
+        }
+        let Some(next) = observations.next_offset else {
+            break;
+        };
+        start = next;
+    }
+    Ok(MapReply::GapEvidence {
+        rows,
+        next: (end < total).then_some(end),
+        total,
+    })
+}
+
+fn scene(
+    snapshot: &SnapshotModel,
+    summary: &Summary<'_>,
+    view: &SummaryView<'_, '_>,
+    query: MapQuery<'_>,
+    tests: ReferenceFilter,
+    report: Option<(&ReportedSnapshot, &str)>,
+    expired_cycle: bool,
+) -> Result<MapReply, SummaryError> {
+    let hidden_snapshot_test_files = if matches!(tests, ReferenceFilter::ExcludeTests) {
+        summary
+            .view(Scope::Snapshot, tests)?
+            .filtered_map(MapQuery::default())
+            .hidden
+            .tests
+            .files
+    } else {
+        0
+    };
+    let filtered = view.filtered_map(query);
+    let hidden_directions = filtered.hidden.tests.dependencies
+        + filtered.hidden.roles.dependencies
+        + filtered.hidden.minimum_references.dependencies;
+    let eligible_directions = filtered.dependencies.len() + hidden_directions;
+    let maximum_references = filtered
+        .dependencies
+        .iter()
+        .map(FilteredDependency::references)
+        .max()
+        .unwrap_or(1);
+    let mut result = MapReply::Scene {
+        cards: filtered
+            .items
+            .into_iter()
+            .map(|row| MapCard {
+                language: match row.id {
+                    MapItemId::File(path) => snapshot
+                        .file_row(path)
+                        .and_then(|file| file.language.clone()),
+                    _ => None,
+                },
+                key: row.id.into(),
+                parent: row.parent.map(Into::into),
+                expanded: row.expanded,
+                counts: row.counts.into(),
+            })
+            .collect(),
+        directions: filtered
+            .dependencies
+            .iter()
+            .map(MapDirectionRow::from)
+            .collect(),
+        counts: view.counts().into(),
+        gaps: view.gap_kinds().iter().map(|row| row.rows).sum(),
+        gap_kinds: view
+            .gap_kinds()
+            .into_iter()
+            .map(|row| MapGapPlace {
+                kind: row.kind,
+                file: None,
+                rows: row.rows,
+            })
+            .collect(),
+        hidden_test_files: filtered.hidden.tests.files,
+        hidden_snapshot_test_files,
+        hidden_test_directions: filtered.hidden.tests.dependencies,
+        hidden_role_directions: filtered.hidden.roles.dependencies,
+        hidden_minimum_directions: filtered.hidden.minimum_references.dependencies,
+        hidden_directions,
+        eligible_directions,
+        maximum_references,
+        active_rule: report.map(|(_, name)| name.into()),
+        expired_cycle,
+    };
+    if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {
+        report
+            .with_policy_rule(rule, |policy| {
+                apply_policy(summary, tests, policy, &mut result)
+            })
+            .transpose()?;
+    }
+    Ok(result)
+}
+
+fn neighborhood(
+    view: &SummaryView<'_, '_>,
+    query: MapQuery<'_>,
+    item: &MapKey,
+    incoming: bool,
+) -> Result<MapReply, SummaryError> {
+    let map = view.filtered_map(query);
+    let mut rows: Vec<_> = map
+        .dependencies
+        .iter()
+        .filter(|row| (if incoming { row.to } else { row.from }) == item.native())
+        .map(MapDirectionRow::from)
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.references));
+    let references = rows.iter().map(|row| row.references).sum();
+    let outside_references = if let MapKey::File { path } = item {
+        let direction = if incoming {
+            Direction::Incoming
+        } else {
+            Direction::Outgoing
+        };
+        let dependencies = view.filtered_dependencies(
+            DependencySelection::File(path),
+            direction,
+            DependencyGrouping::DependingFile,
+            query.filter.roles,
+        )?;
+        let mut outside = 0;
+        let mut outside_by_file = BTreeMap::new();
+        let mut group_offset = 0;
+        loop {
+            let groups = dependencies.groups(page(group_offset))?;
+            for group in groups.items {
+                let mut site_offset = 0;
+                loop {
+                    let sites = group.evidence(page(site_offset))?;
+                    outside += sites
+                        .items
+                        .iter()
+                        .filter(|row| {
+                            let path = if incoming {
+                                row.site.map(gosanja_schema::position::Site::file)
+                            } else {
+                                row.target.map(|target| target.file)
+                            };
+                            path.is_some_and(|file| {
+                                *outside_by_file.entry(file).or_insert_with(|| {
+                                    view.item_counts(DependencySelection::File(file)).is_err()
+                                })
+                            })
+                        })
+                        .count();
+                    let Some(next) = sites.next_offset else { break };
+                    site_offset = next;
+                }
+            }
+            let Some(next) = groups.next_offset else {
+                break;
+            };
+            group_offset = next;
+        }
+        Some(outside)
+    } else {
+        None
+    };
+    Ok(MapReply::Neighborhood {
+        items: rows.len(),
+        rows,
+        references,
+        outside_references,
+    })
+}
+
+fn apply_policy(
+    summary: &Summary<'_>,
+    tests: ReferenceFilter,
+    policy: PolicyRule<'_>,
+    scene: &mut MapReply,
+) -> Result<(), SummaryError> {
+    let MapReply::Scene {
+        cards, directions, ..
+    } = scene
+    else {
+        return Ok(());
+    };
+    let groups: BTreeMap<_, _> = policy
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let (path, _) = group.files.first()?.split_once('/')?;
+            group
+                .files
+                .iter()
+                .all(|file| {
+                    file.split_once('/')
+                        .is_some_and(|(folder, _)| folder == path)
+                })
+                .then_some((group.name, path))
+        })
+        .collect();
+    let mut frames = BTreeMap::new();
+    for card in cards.iter_mut() {
+        let MapKey::PolicyModule { name } = &card.key else {
+            continue;
+        };
+        let Some(&path) = groups.get(name.as_str()) else {
+            continue;
+        };
+        let key = MapKey::Directory { path: path.into() };
+        card.parent = Some(key.clone());
+        if let std::collections::btree_map::Entry::Vacant(entry) = frames.entry(path) {
+            entry.insert(MapCard {
+                key,
+                parent: None,
+                language: None,
+                expanded: true,
+                counts: summary.view(Scope::Directory(path), tests)?.counts().into(),
+            });
+        }
+    }
+    cards.extend(frames.into_values());
+    for row in directions {
+        if let (MapKey::PolicyModule { name: from }, MapKey::PolicyModule { name: to }) =
+            (&row.key.from, &row.key.to)
+        {
+            row.policy = Some(policy_evidence(policy, from, to));
+        }
+    }
+    Ok(())
+}
+
+fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDirection {
+    let declared = policy
+        .declarations
+        .iter()
+        .find(|row| row.from == from && row.to == to);
+    let matching = policy
+        .violations
+        .iter()
+        .flat_map(|row| std::iter::once(&row.direction).chain(row.cycle))
+        .filter(|row| row.from == from && row.to == to);
+    let mut locations = Vec::new();
+    let mut remaining_sites = 0;
+    let mut violation = false;
+    for row in matching {
+        violation = true;
+        remaining_sites += row.remaining_sites;
+        locations.extend(row.sites.iter().map(|site| Location {
+            file: site.file.into(),
+            line: site.line,
+            kind: Some(LocationKind::Reference),
+            column: None,
+            end: None,
+        }));
+    }
+    locations.sort_unstable();
+    locations.dedup();
+    let verdict = if violation {
+        Some(MapPolicyVerdict::Violation)
+    } else if policy.held || declared.is_some_and(|row| row.evidence_held) {
+        Some(MapPolicyVerdict::Held)
+    } else {
+        declared.map(|row| match row.permission {
+            PermissionScope::All => MapPolicyVerdict::Allowed,
+            PermissionScope::Test => MapPolicyVerdict::TestOnly,
+        })
+    };
+    MapPolicyDirection {
+        verdict,
+        references: declared.map(|row| row.references.to_string()),
+        unplaced: declared.map(|row| row.unresolved_references.to_string()),
+        locations,
+        remaining_sites,
+        observations: policy
+            .observations
+            .iter()
+            .filter(|row| row.from == from && row.to == to)
+            .map(|row| MapPolicyObservation {
+                scope: match row.scope {
+                    EvidenceScope::Production => "production",
+                    EvidenceScope::Test => "test",
+                    EvidenceScope::All => "all",
+                },
+                kind: match row.kind {
+                    ObservationKind::Placed => "placed",
+                    ObservationKind::UnresolvedExternal => "unresolved-external",
+                },
+                references: row.references.to_string(),
+                held: row.evidence_held,
+            })
+            .collect(),
+    }
+}
+
+fn dependency_page(
+    snapshot: &SnapshotModel,
+    view: &SummaryView<'_, '_>,
+    query: MapQuery<'_>,
+    request: &MapDependencyRequest,
+) -> Result<MapReply, SummaryError> {
+    let (direction, default_grouping) =
+        if request.incoming || matches!(request.selection, MapSelectionKey::Direction { .. }) {
+            (Direction::Incoming, DependencyGrouping::DependingFile)
+        } else {
+            (
+                Direction::Outgoing,
+                DependencyGrouping::ReferencedDefinition,
+            )
+        };
+    let grouping = request.grouping.map_or(default_grouping, Into::into);
+    let filtered;
+    let standalone =
+        |selected| view.filtered_dependencies(selected, direction, grouping, query.filter.roles);
+    let dependencies = match &request.selection {
+        MapSelectionKey::Direction { direction } => {
+            filtered = view.filtered_map(query);
+            filtered
+                .dependencies
+                .iter()
+                .find(|row| row.from == direction.from.native() && row.to == direction.to.native())
+                .ok_or(SummaryError::UnknownScope)?
+                .grouped(grouping)
+        }
+        MapSelectionKey::Scope | MapSelectionKey::Boundary { .. } => {
+            standalone(DependencySelection::Scope)?
+        }
+        MapSelectionKey::File { path } => standalone(DependencySelection::File(path))?,
+        MapSelectionKey::Definition { key } => standalone(DependencySelection::Definition(key))?,
+        MapSelectionKey::PolicyDirection { .. } => {
+            return Err(SummaryError::UnknownScope);
+        }
+    };
+    paged_dependencies(
+        snapshot,
+        &dependencies,
+        request.group.as_ref(),
+        request.offset,
+    )
+}
+
+fn role_counts(
+    counts: Vec<gosanja_viewer_model::structure::summary::DependencyRoleCount>,
+) -> Vec<MapRoleCount> {
+    counts
+        .into_iter()
+        .map(|row| MapRoleCount {
+            role: row.role,
+            references: row.references,
+            unlocated: row.unlocated,
+        })
+        .collect()
+}
+
+fn paged_dependencies(
+    snapshot: &SnapshotModel,
+    dependencies: &Dependencies<'_>,
+    group: Option<&MapDependencyGroupKey>,
+    offset: usize,
+) -> Result<MapReply, SummaryError> {
+    if let Some(group) = group {
+        let mut start = 0;
+        loop {
+            let groups = dependencies.groups(page(start))?;
+            if let Some(entry) = groups
+                .items
+                .into_iter()
+                .find(|entry| MapDependencyGroupKey::from(entry.item) == *group)
+            {
+                let sites = entry.evidence(page(offset))?;
+                return Ok(MapReply::Sites {
+                    rows: sites
+                        .items
+                        .into_iter()
+                        .map(|row| MapSiteRow {
+                            location: row.site.map(|site| {
+                                Location::range(site.file(), site.range())
+                                    .with_kind(LocationKind::Reference)
+                            }),
+                            target: row.target.map(|target| {
+                                Location::range(target.file, target.range)
+                                    .with_kind(LocationKind::Definition)
+                            }),
+                            from: row.from.into(),
+                            to: row.to.into(),
+                            provenance: row.provenance.into(),
+                        })
+                        .collect(),
+                    next: sites.next_offset,
+                    total: sites.total,
+                    roles: role_counts(entry.role_counts()),
+                });
+            }
+            start = groups.next_offset.ok_or(SummaryError::UnknownScope)?;
+        }
+    }
+    let groups = dependencies.groups(page(offset))?;
+    Ok(MapReply::Dependencies {
+        rows: groups
+            .items
+            .into_iter()
+            .map(|row| MapGroupRow {
+                key: row.item.into(),
+                label: match row.item {
+                    DependencyItem::DependingFile(path) => path.map(str::to_owned),
+                    DependencyItem::ReferencedDefinition(key)
+                    | DependencyItem::UnplacedTarget(key) => snapshot
+                        .entity(key)
+                        .detail
+                        .map(|detail| detail.row.name.clone())
+                        .or_else(|| Some(key.into())),
+                },
+                references: row.references,
+                unlocated: row.unlocated,
+                unplaced_targets: row.unplaced_targets,
+                roles: role_counts(row.role_counts()),
+            })
+            .collect(),
+        references: dependencies.references,
+        unlocated: dependencies.unlocated,
+        unplaced_targets: dependencies.unplaced_targets,
+        roles: role_counts(dependencies.role_counts()),
+        next: groups.next_offset,
+        total: groups.total,
+    })
+}
+
+fn page(offset: usize) -> PageRequest {
+    PageRequest {
+        offset,
+        ..PageRequest::default()
+    }
+}

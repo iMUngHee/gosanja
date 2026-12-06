@@ -122,17 +122,17 @@ state per snapshot and scope. Theme, locale, source navigation, pin
 persistence, the drag threshold, and the accessible item and direction
 list belong to the application.
 
-The browser can retire the flat `MapScene` input projection, packed
-card and edge readers, manual Fit and flat hit adapters in
-[`structure-map.tsx`](../web/src/map/structure-map.tsx) and
-[`compare-map.tsx`](../web/src/map/compare-map.tsx) once both maps use
-the compound interface. The same migration replaces the edge point and
-arrow reconstruction in [`map-painter.ts`](../web/src/map/map-painter.ts).
-Keep the flat export while a consumer still
-uses it. Remove the legacy native layout, paint adapters, and their
-comparisons only after the Iced proof and any retained benchmarks use the
-compound API. The rank and order pass and shared camera transform serve
-both interfaces.
+The [Map canvas](../web/src/map/compound-map.tsx) and [Compare canvas](../web/src/map/compare-map.tsx)
+paint packed scene records through the [shared painter](../web/src/map/compound-painter.ts).
+Both use scene hit testing and camera transforms. The binding smoke check
+guards the public exports after retirement of the flat geometry interface.
+
+For an overview with at most 12 dependencies, the packed scene includes
+their count labels. A dense view can ask `requested_labels(ids)` to attempt
+placement for its visible counts, including a single hover, selected
+dependencies or all counts when the setting is on. This returns aligned
+ID and box arrays in the packed label format without rebuilding routes.
+The Map panel lists counts for requested IDs with no resulting box.
 
 The standalone Iced proof draws only compound primitives. In a
 graphical Linux session, run:
@@ -186,11 +186,10 @@ node viewer/map-wasm/tests/render-compound.mjs "$bindings" "$inputs" "$captures"
 ```
 
 The proof measures the name and counts together in Chromium for each
-reference card and applies the same measured width to both scenes.
+reference card and applies the same measured width to all captures.
 The 304-unit proof width limit determines when a name gets an ellipsis.
 The fixed-density control retains its supplied 156-unit card widths.
-The 800 × 900 captures include flat and expanded legacy comparisons,
-matched default, pinned and reset views,
+The 800 × 900 captures include matched default, pinned and reset views,
 separate Fit, direction focus and zoomed minimap views, and a DPR 2 root
 sample. `measurements.json` records the input digest, Chromium version,
 camera, exact pin offsets, reference label obstruction checks and geometry

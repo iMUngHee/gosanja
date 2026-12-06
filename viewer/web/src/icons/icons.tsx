@@ -23,6 +23,7 @@ import settings from "../../../../docs/assets/icons/settings.svg?raw";
 import close from "../../../../docs/assets/icons/close.svg?raw";
 import upload from "../../../../docs/assets/icons/upload.svg?raw";
 import warning from "../../../../docs/assets/icons/warning.svg?raw";
+import fit from "../../../../docs/assets/icons/zoom-fit.svg?raw";
 
 const atlas = {
   Overview: overview,
@@ -50,6 +51,7 @@ const atlas = {
   close,
   upload,
   warning,
+  fit,
 };
 
 export function AtlasIcon({ name }: { name: keyof typeof atlas }) {

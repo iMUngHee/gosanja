@@ -65,6 +65,10 @@ export function checkCompound({ CompoundMapScene, MapSelection }) {
   assert.equal(scene.take_packed(), undefined);
   assert.deepEqual([...packed.borders], [10, 1, 10, 4, 11, 1, 11, 4]);
   assert.deepEqual([...packed.labels], [10, 11, 12]);
+  const requested = scene.requested_labels(Uint32Array.of(10, 12));
+  assert.deepEqual([...requested.labels], [10, 12]);
+  assert.equal(requested.label_boxes.length, 12);
+  requested.free();
   assert.deepEqual(row(packed.items, 8, 4).slice(0, 4), [5, 4, 0, 1]);
   assert.deepEqual(row(packed.boxes, 4, 4).slice(2), [156, 54]);
   assert.deepEqual(row(packed.text, 3, 0), ["module_1", "directory", ""]);

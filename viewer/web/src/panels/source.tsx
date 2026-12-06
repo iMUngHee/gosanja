@@ -1,7 +1,8 @@
 import type { Problem } from "../data/input.js";
 import { useDisplay } from "../i18n/display-text.js";
+import { useMapCopy } from "../i18n/map-copy.ts";
 import type { RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   Location,
   Route,
@@ -11,6 +12,7 @@ import type {
 import type { Send } from "../data/browser-worker.js";
 import { Coverage, PathLabel } from "./details.js";
 import { AtlasIcon } from "../icons/icons.js";
+import { FileIcon } from "../icons/file-icon.tsx";
 import {
   directoryPicker,
   problemFrom,
@@ -39,6 +41,13 @@ type Props = {
   hideTests: boolean;
   onAttachment: (source?: CachedSource) => void;
   onFolder: () => void;
+  mapReader?: {
+    action?: { kind: "find" | "line"; id: number };
+    back?: () => void;
+    forward?: () => void;
+    wide: boolean;
+    toggleWidth: () => void;
+  };
 };
 
 export function SourcePane({
@@ -53,8 +62,10 @@ export function SourcePane({
   hideTests,
   onAttachment,
   onFolder,
+  mapReader,
 }: Props) {
   const { messages, text: display } = useDisplay();
+  const copy = useMapCopy();
   const [observation, setObservation] = useState<{
     focus?: Location;
     evidence: SourceEvidence;
@@ -62,11 +73,16 @@ export function SourcePane({
   const [problem, setProblem] = useState<Problem>();
   const [busy, setBusy] = useState(false);
   const [line, setLine] = useState(1);
+  const metadataId = useId();
+  const [metadataOpen, setMetadataOpen] = useState(false);
   const [column, setColumn] = useState(1);
   const [attachment, setAttachment] = useState(() =>
     cachedSource.current?.path === path ? cachedSource.current : undefined,
   );
   const [query, setQuery] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const findField = useRef<HTMLInputElement>(null);
+  const lineField = useRef<HTMLInputElement>(null);
   const [hit, setHit] = useState<number>();
   const [searched, setSearched] = useState(false);
   const [selectable, setSelectable] = useState(false);
@@ -80,6 +96,17 @@ export function SourcePane({
   const text = attachment?.text;
   const evidence =
     observation?.focus === focus ? observation?.evidence : undefined;
+  const readerAction = mapReader?.action;
+
+  useEffect(() => {
+    if (readerAction?.kind === "find") {
+      setFindOpen(true);
+      requestAnimationFrame(() => findField.current?.focus());
+    } else if (readerAction?.kind === "line") {
+      setMetadataOpen(true);
+      requestAnimationFrame(() => lineField.current?.focus());
+    }
+  }, [readerAction]);
 
   useEffect(() => {
     onAttachment(attachment);
@@ -245,25 +272,54 @@ export function SourcePane({
   return (
     <section
       className="source"
-      aria-labelledby="source-title"
+      aria-label={messages.sourceEvidence}
       data-source-revision={attachment?.revision}
     >
-      <div className="source-heading">
-        <h2 id="source-title" tabIndex={-1}>
-          {messages.source}
-        </h2>
+      <div
+        className={
+          mapReader ? "source-heading map-source-heading" : "source-heading"
+        }
+      >
+        {!mapReader && (
+          <h2 id="source-title" tabIndex={-1}>
+            {messages.source}
+          </h2>
+        )}
         <p className="muted">
+          <FileIcon path={path} />{" "}
           {focus?.kind && <AtlasIcon name={focus.kind} />}{" "}
           <code
             title={
               focus?.column === undefined ? undefined : messages.byteColumn
             }
           >
-            <PathLabel path={focus ? positionLabel(focus) : path} />
+            {mapReader ? (
+              <>
+                <span className="shell-visually-hidden">
+                  {focus ? positionLabel(focus) : path}
+                </span>
+                <span
+                  aria-hidden="true"
+                  title={focus ? positionLabel(focus) : path}
+                >
+                  {focus
+                    ? positionLabel({
+                        ...focus,
+                        file: path.split("/").at(-1) ?? path,
+                      })
+                    : path.split("/").at(-1)}
+                </span>
+              </>
+            ) : (
+              <PathLabel path={focus ? positionLabel(focus) : path} />
+            )}
           </code>
         </p>
         {attachment && (
-          <span className="verified" role="status">
+          <span
+            className={mapReader ? "shell-visually-hidden" : "verified"}
+            role="status"
+          >
             {messages.hashVerified}
           </span>
         )}
@@ -272,95 +328,172 @@ export function SourcePane({
             {messages.lines(attachment.recordedLines)}
           </span>
         )}
-      </div>
-      <div className="file-actions source-toolbar">
-        <label
-          className="file-button secondary"
-          title={attachment ? messages.replaceSource : messages.attachSource}
-        >
-          <AtlasIcon name="file" /> {messages.sourceFileAction}
-          <input
-            type="file"
-            aria-label={messages.attachSource}
-            disabled={busy}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void read({ focus, inspect: undefined }, file);
-            }}
-          />
-        </label>
-        <label
-          className="file-button secondary"
-          title={messages.chooseSourceFolder}
-        >
-          <AtlasIcon name="folder" /> {messages.sourceFolderAction}
-          <input
-            ref={directoryPicker}
-            type="file"
-            multiple
-            aria-label={messages.chooseSourceFolder}
-            disabled={busy}
-            onChange={(event) => {
-              const files = sourceFolderFiles(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              if (!files.size) return;
-              sourceFolder.current = files;
-              onFolder();
-              const file = files.get(path);
-              if (file) void read({ focus, inspect: undefined }, file);
-              else
-                setProblem({
-                  kind: "source",
-                  message: {
-                    label: "sourceMissingFromFolder",
-                    count: files.size,
-                    path,
-                  },
-                  file: path,
-                });
-            }}
-          />
-        </label>
-        {(attachment || busy) && (
-          <button className="quiet" onClick={detach}>
-            {messages.detach}
-          </button>
-        )}
-        {text && !selectable && (
-          <label className="check">
-            <input
-              type="checkbox"
+        {mapReader && (
+          <div className="map-source-buttons">
+            <button
+              type="button"
+              aria-label={copy.back}
+              title={copy.back}
+              disabled={!mapReader.back}
+              onClick={mapReader.back}
+            >
+              <AtlasIcon name="back" />
+            </button>
+            <button
+              type="button"
+              aria-label={copy.forward}
+              title={copy.forward}
+              disabled={!mapReader.forward}
+              onClick={mapReader.forward}
+            >
+              <AtlasIcon name="forward" />
+            </button>
+            <button
+              type="button"
+              aria-label={copy.openFind}
+              title={copy.openFind + " (Ctrl+F)"}
+              disabled={!text}
+              aria-expanded={findOpen}
+              onClick={() => {
+                setFindOpen(!findOpen);
+                if (!findOpen)
+                  requestAnimationFrame(() => findField.current?.focus());
+              }}
+            >
+              <AtlasIcon name="search" />
+            </button>
+            <button
+              type="button"
+              aria-label={
+                selectable
+                  ? messages.showHighlightedSource
+                  : messages.selectAndCopy
+              }
+              title={messages.sourceCopyAction}
+              disabled={!text}
+              onClick={switchSelection}
+            >
+              <AtlasIcon name="copy" />
+            </button>
+            <button
+              type="button"
               aria-label={messages.wrapLines}
-              checked={wrap}
+              title={messages.wrapLines}
+              aria-pressed={wrap}
+              disabled={!text || selectable}
+              onClick={() => {
+                wrapSource.current = !wrap;
+                setWrap(!wrap);
+              }}
+            >
+              <span aria-hidden="true">↵</span>
+            </button>
+            <button
+              type="button"
+              aria-label={copy.widen}
+              title={copy.widen}
+              aria-pressed={mapReader.wide}
+              onClick={mapReader.toggleWidth}
+            >
+              <AtlasIcon name="fit" />
+            </button>
+          </div>
+        )}
+      </div>
+      {(!mapReader || !hasOriginals) && (
+        <div className="file-actions source-toolbar">
+          <label
+            className="file-button secondary"
+            title={attachment ? messages.replaceSource : messages.attachSource}
+          >
+            <AtlasIcon name="file" /> {messages.sourceFileAction}
+            <input
+              type="file"
+              aria-label={messages.attachSource}
+              disabled={busy}
               onChange={(event) => {
-                wrapSource.current = event.currentTarget.checked;
-                setWrap(wrapSource.current);
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void read({ focus, inspect: undefined }, file);
               }}
             />
-            {messages.sourceWrapAction}
           </label>
-        )}
-        {text && (
-          <button
-            className="quiet"
-            aria-label={
-              selectable
-                ? messages.showHighlightedSource
-                : messages.selectAndCopy
-            }
-            title={
-              selectable
-                ? messages.showHighlightedSource
-                : messages.selectAndCopy
-            }
-            onClick={switchSelection}
+          <label
+            className="file-button secondary"
+            title={messages.chooseSourceFolder}
           >
-            <AtlasIcon name="copy" />{" "}
-            {selectable ? messages.sourceCodeAction : messages.sourceCopyAction}
-          </button>
-        )}
-      </div>
+            <AtlasIcon name="folder" /> {messages.sourceFolderAction}
+            <input
+              ref={directoryPicker}
+              type="file"
+              multiple
+              aria-label={messages.chooseSourceFolder}
+              disabled={busy}
+              onChange={(event) => {
+                const files = sourceFolderFiles(
+                  event.currentTarget.files ?? [],
+                );
+                event.currentTarget.value = "";
+                if (!files.size) return;
+                sourceFolder.current = files;
+                onFolder();
+                const file = files.get(path);
+                if (file) void read({ focus, inspect: undefined }, file);
+                else
+                  setProblem({
+                    kind: "source",
+                    message: {
+                      label: "sourceMissingFromFolder",
+                      count: files.size,
+                      path,
+                    },
+                    file: path,
+                  });
+              }}
+            />
+          </label>
+          {(attachment || busy) && (
+            <button className="quiet" onClick={detach}>
+              {messages.detach}
+            </button>
+          )}
+          {!mapReader && text && !selectable && (
+            <button
+              type="button"
+              className="quiet"
+              aria-label={messages.wrapLines}
+              aria-pressed={wrap}
+              onClick={() => {
+                wrapSource.current = !wrap;
+                setWrap(!wrap);
+              }}
+            >
+              {messages.sourceWrapAction}
+            </button>
+          )}
+          {!mapReader && text && (
+            <button
+              className="quiet"
+              aria-label={
+                selectable
+                  ? messages.showHighlightedSource
+                  : messages.selectAndCopy
+              }
+              title={
+                selectable
+                  ? messages.showHighlightedSource
+                  : messages.selectAndCopy
+              }
+              onClick={switchSelection}
+            >
+              <AtlasIcon name="copy" />{" "}
+              {selectable
+                ? messages.sourceCodeAction
+                : messages.sourceCopyAction}
+            </button>
+          )}
+        </div>
+      )}
       {busy && <p role="status">{messages.checkingSource}</p>}
       {problem && <ProblemNotice problem={problem} />}
       {!attachment && !busy && (
@@ -373,50 +506,66 @@ export function SourcePane({
               {display(evidence.anchor_error)}
             </p>
           )}
-          <form
-            className="source-find"
-            onSubmit={(event) => {
-              event.preventDefault();
-              find(false);
-            }}
-          >
-            <input
-              type="search"
-              aria-label={messages.findInSource}
-              placeholder={messages.findInSource}
-              value={query}
-              onInput={(event) => {
-                setQuery(event.currentTarget.value);
-                setHit(undefined);
-                setSearched(false);
+          {(!mapReader || findOpen) && (
+            <form
+              className="source-find"
+              onSubmit={(event) => {
+                event.preventDefault();
+                find(false);
               }}
-            />
-            <button
-              type="button"
-              className="quiet"
-              aria-label={messages.previousMatch}
-              title={messages.previousMatch}
-              disabled={!query || busy}
-              onClick={() => find(true)}
             >
-              {messages.previousMatchAction}
-            </button>
-            <button
-              className="quiet"
-              aria-label={messages.nextMatch}
-              title={messages.nextMatch}
-              disabled={!query || busy}
-            >
-              {messages.nextMatchAction}
-            </button>
-            {searched && (
-              <output>
-                {hit === undefined
-                  ? messages.noMatches
-                  : messages.matchLine(text.lineAt(hit) + 1)}
-              </output>
-            )}
-          </form>
+              <input
+                ref={findField}
+                type="search"
+                aria-label={messages.findInSource}
+                placeholder={messages.findInSource}
+                value={query}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setHit(undefined);
+                  setSearched(false);
+                }}
+              />
+              <button
+                type="button"
+                className="quiet"
+                aria-label={messages.previousMatch}
+                title={messages.previousMatch}
+                disabled={!query || busy}
+                onClick={() => find(true)}
+              >
+                {messages.previousMatchAction}
+              </button>
+              <button
+                className="quiet"
+                aria-label={messages.nextMatch}
+                title={messages.nextMatch}
+                disabled={!query || busy}
+              >
+                {messages.nextMatchAction}
+              </button>
+              {searched && (
+                <output>
+                  {hit === undefined
+                    ? messages.noMatches
+                    : messages.matchLine(text.lineAt(hit) + 1)}
+                </output>
+              )}
+              {mapReader && (
+                <button
+                  type="button"
+                  aria-label={copy.closeFind}
+                  title={copy.closeFind}
+                  onClick={() => {
+                    setFindOpen(false);
+                    setHit(undefined);
+                  }}
+                >
+                  <AtlasIcon name="close" />
+                </button>
+              )}
+            </form>
+          )}
           {copyMessage && <p role="status">{copyMessage}</p>}
           {selectable ? (
             <textarea
@@ -447,81 +596,103 @@ export function SourcePane({
               match={hit === undefined ? undefined : [hit, query.length]}
               jump={jump}
               wrap={wrap}
-              markers={markers}
+              markers={
+                mapReader
+                  ? markers.filter((row) => row.location?.line === focus?.line)
+                  : markers
+              }
               onEntity={onEntity}
             />
           )}
-          <details className="source-metadata">
-            <summary>{messages.sourceDetails}</summary>
-            {evidence && <Coverage coverage={evidence.coverage} />}
-            {text.starts.length > 0 && (
-              <form
-                className="point-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setJump({ line: line - 1 });
-                  void read({
-                    focus,
-                    inspect: { line: line - 1, utf16: column - 1 },
-                  });
-                }}
-              >
-                <label>
-                  {messages.sourceLine}
-                  <input
-                    type="number"
-                    data-source-line=""
-                    value={line}
-                    min={1}
-                    max={text.starts.length}
-                    required
-                    onInput={(event) =>
-                      setLine(event.currentTarget.valueAsNumber)
-                    }
-                  />
-                </label>
-                <label>
-                  <span title={messages.sourceColumnUnit}>
-                    {messages.sourceColumn}
-                  </span>
-                  <input
-                    type="number"
-                    value={column}
-                    min={1}
-                    required
-                    onInput={(event) =>
-                      setColumn(event.currentTarget.valueAsNumber)
-                    }
-                  />
-                </label>
-                <button className="quiet" type="submit" disabled={busy}>
-                  {messages.findDefinitionAtPosition}
+          {(!mapReader || metadataOpen) && (
+            <section className="source-metadata">
+              {!mapReader && (
+                <button
+                  type="button"
+                  className="quiet"
+                  data-toggle-source-details
+                  aria-expanded={metadataOpen}
+                  aria-controls={metadataId}
+                  onClick={() => setMetadataOpen((open) => !open)}
+                >
+                  {messages.sourceDetails}
                 </button>
-              </form>
-            )}
-            {!!evidence?.matches.length && (
-              <ul className="rows">
-                {evidence.matches.map((row, index) => (
-                  <li key={index}>
-                    <div>
-                      <button
-                        id={"source-match-" + index}
-                        className="text-button"
-                        onClick={() => {
-                          if (row.route) onEntity(row.route);
-                        }}
-                      >
-                        {display(row.label)}
-                      </button>
-                      <span className="row-detail">
-                        {row.detail && display(row.detail)}
+              )}
+              <div id={metadataId} hidden={!metadataOpen}>
+                {!mapReader && evidence && (
+                  <Coverage coverage={evidence.coverage} />
+                )}
+                {text.starts.length > 0 && (
+                  <form
+                    className="point-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setJump({ line: line - 1 });
+                      void read({
+                        focus,
+                        inspect: { line: line - 1, utf16: column - 1 },
+                      });
+                    }}
+                  >
+                    <label>
+                      {messages.sourceLine}
+                      <input
+                        ref={lineField}
+                        type="number"
+                        data-source-line=""
+                        value={line}
+                        min={1}
+                        max={text.starts.length}
+                        required
+                        onInput={(event) =>
+                          setLine(event.currentTarget.valueAsNumber)
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span title={messages.sourceColumnUnit}>
+                        {messages.sourceColumn}
                       </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </details>
+                      <input
+                        type="number"
+                        value={column}
+                        min={1}
+                        required
+                        onInput={(event) =>
+                          setColumn(event.currentTarget.valueAsNumber)
+                        }
+                      />
+                    </label>
+                    <button className="quiet" type="submit" disabled={busy}>
+                      {messages.findDefinitionAtPosition}
+                    </button>
+                  </form>
+                )}
+                {!!evidence?.matches.length && (
+                  <ul className="rows">
+                    {evidence.matches.map((row, index) => (
+                      <li key={index}>
+                        <div>
+                          <button
+                            id={"source-match-" + index}
+                            className="text-button"
+                            onClick={() => {
+                              if (row.route) onEntity(row.route);
+                            }}
+                          >
+                            {display(row.label)}
+                          </button>
+                          <span className="row-detail">
+                            {row.detail && display(row.detail)}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
         </>
       )}
     </section>

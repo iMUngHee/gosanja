@@ -1,10 +1,13 @@
 import type { Problem } from "../../data/input.js";
 import { useDisplay } from "../../i18n/display-text.js";
-import type { ComponentType, CSSProperties } from "react";
+import type { ComponentType } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { CompoundWorkspace } from "./compound-workspace.tsx";
 import type {
   Location,
+  MapCycleRow,
+  PolicyState,
   Route,
   Row,
   View,
@@ -17,19 +20,15 @@ import type { Screen, SitePosition } from "../../panels/details.js";
 import { problemFrom } from "../../data/input.js";
 import { ProblemNotice } from "../../panels/problem-notice.js";
 import { AtlasIcon } from "../../icons/icons.js";
-import { FileIcon } from "../../icons/file-icon.tsx";
-import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { Button } from "react-aria-components";
 import { SourcePane } from "../../panels/source.js";
 import type { CachedSource } from "../../panels/source.js";
 import type {
   MapDirection,
   Navigation,
-  StructureBookmark,
+  OpenMap,
 } from "../../data/navigation.js";
 import { navigationLimit } from "../../data/navigation.js";
-import { StructureInspector } from "./structure-inspector.js";
-import { MapWorkspace } from "../../ui/map-workspace.js";
 
 const rootFiles: Route = { kind: "files", directory: "" };
 const allGaps: Route = { kind: "gaps", file: undefined, entity: undefined };
@@ -48,34 +47,6 @@ type Pane = "Tree" | "Map" | "Summary" | "Details";
 type StructureDrawer = "tree" | "outside" | "properties" | "details";
 type Directory = { path: string; offset: number; previous: number[] };
 const projectRoot: Directory = { path: "", offset: 0, previous: [] };
-const explorerSize = { initial: 264, minimum: 200, maximum: 480 };
-const readerSize = { initial: 500, minimum: 360, maximum: 900 };
-
-function usePanelWidth(
-  side: "explorer" | "reader",
-  limits: typeof explorerSize,
-) {
-  const storageName = "gosanja-width-" + side;
-  const [width, setWidth] = useState(() => {
-    try {
-      const stored = Number(localStorage.getItem(storageName));
-      if (stored >= limits.minimum && stored <= limits.maximum) return stored;
-    } catch {
-      // Use the default while browser storage is unavailable.
-    }
-    return limits.initial;
-  });
-  const resize = (next: number) => {
-    setWidth(next);
-    try {
-      localStorage.setItem(storageName, String(next));
-    } catch {
-      // The live resize still applies to this workspace.
-    }
-  };
-  return [width, resize] as const;
-}
-
 export type WorkspaceAction =
   | {
       id: number;
@@ -101,42 +72,40 @@ export function Snapshot({
   send,
   initial,
   onNavigate,
+  openMap,
   cachedSource,
   sourceFolder,
   hasOriginals,
+  snapshotIdentity,
+  policy,
   wrapSource,
   mapDirection,
   toggleDirection,
   action,
   showCounts,
+  alwaysMapLabels,
+  theme,
 }: {
   overview: View;
   Summary: ComponentType<DashboardProps>;
   send: Send;
   initial?: Navigation;
   onNavigate: (navigation: Navigation, replace?: boolean) => void;
+  openMap: OpenMap;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   hasOriginals: boolean;
+  snapshotIdentity?: string;
+  policy?: PolicyState;
   wrapSource: RefObject<boolean>;
   mapDirection: MapDirection;
   toggleDirection: () => void;
   action?: WorkspaceAction;
   showCounts: boolean;
+  alwaysMapLabels: boolean;
+  theme: string;
 }) {
-  const { messages, text, formatNumber } = useDisplay();
-  const [explorerWidth, setExplorerWidth] = usePanelWidth(
-    "explorer",
-    explorerSize,
-  );
-  const [readerWidth, setReaderWidth] = usePanelWidth("reader", readerSize);
-  const panelStyle: CSSProperties & {
-    "--shell-explorer": string;
-    "--shell-reader": string;
-  } = {
-    "--shell-explorer": explorerWidth + "px",
-    "--shell-reader": readerWidth + "px",
-  };
+  const { messages, text } = useDisplay();
   const [section, setSection] = useState<Section>(
     initial?.section ?? "Structure",
   );
@@ -176,7 +145,6 @@ export function Snapshot({
     ...projectRoot,
     path: initial?.directory ?? "",
   });
-  const [outsideCount, setOutsideCount] = useState(0);
   const [tree, setTree] = useState<View | undefined>(overview);
   const [treeProblem, setTreeProblem] = useState<Problem>();
   const [treePending, setTreePending] = useState(false);
@@ -197,15 +165,12 @@ export function Snapshot({
     new Map<string, Map<number, string>>(),
   );
   const [problem, setProblem] = useState<Problem>();
-  const [search, setSearch] = useState(
-    initial?.route.kind === "search" ? initial.route.text : "",
-  );
   const [target, setTarget] = useState(initial?.target);
   const [structure, setStructure] = useState(initial?.structure);
   const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
+  const [cycles, setCycles] = useState<MapCycleRow[]>([]);
   const [hidden, setHidden] = useState<number | undefined>(0);
   const [hiddenPending, setHiddenPending] = useState(false);
-  const [structureSiteCleared, setStructureSiteCleared] = useState(false);
   const [bookmarkTooLong, setBookmarkTooLong] = useState(false);
   const [sitePending, setSitePending] = useState(false);
   const [siteProblem, setSiteProblem] = useState<Problem>();
@@ -285,6 +250,28 @@ export function Snapshot({
 
   useLayoutEffect(() => workspace.current?.focus(), []);
 
+  useEffect(() => {
+    if (section !== "Overview") return;
+    let current = true;
+    setCycles([]);
+    void send({
+      kind: "map",
+      query: {
+        scope: { kind: "snapshot" },
+        hide_tests: hideTests,
+        action: { kind: "cycles", offset: 0 },
+      },
+    })
+      .then((reply) => {
+        if (current && reply.kind === "map" && reply.result.kind === "cycles")
+          setCycles(reply.result.rows);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [section, hideTests, send]);
+
   function navigationFor(): Navigation | undefined {
     if (
       section === "Overview" ||
@@ -307,6 +294,7 @@ export function Snapshot({
   }
 
   useLayoutEffect(() => {
+    if (section === "Structure" && !target) return;
     const entry = navigationFor();
     if (entry) onNavigate(entry, replaceNavigation.current);
     replaceNavigation.current = false;
@@ -410,7 +398,7 @@ export function Snapshot({
   }, [siteList, view, folderRevision, attached, send]);
 
   useEffect(() => {
-    if (section !== "Overview" && section !== "Structure") return;
+    if (section !== "Overview" && !target) return;
     let current = true;
     setTreeProblem(undefined);
     if (!directory.path && !directory.offset && !hideTests && !target) {
@@ -707,7 +695,6 @@ export function Snapshot({
       return;
     setDirectory({ path, offset: 0, previous: [] });
     setStructure(scope);
-    setStructureSiteCleared(false);
     go(route);
     setPane(target ? "Summary" : "Map");
   }
@@ -719,35 +706,6 @@ export function Snapshot({
       JSON.stringify({ ...current, ...changes }).length < navigationLimit;
     setBookmarkTooLong(!accepted);
     return accepted;
-  }
-
-  function changeStructure(next: StructureBookmark, replace = false) {
-    const directoryPath =
-      next.scope.kind === "directory" ? next.scope.path : undefined;
-    if (
-      !acceptBookmark({
-        structure: next,
-        ...(directoryPath !== undefined && { directory: directoryPath }),
-      })
-    )
-      return false;
-    replaceNavigation.current = replace;
-    setStructure(next);
-    if (!replace) setStructureSiteCleared(false);
-    if (
-      JSON.stringify(next.scope) !==
-      JSON.stringify(
-        structure?.scope ?? {
-          kind: "directory",
-          path: directory.path,
-        },
-      )
-    ) {
-      setStructureDrawer(undefined);
-      if (directoryPath !== undefined)
-        setDirectory({ path: directoryPath, offset: 0, previous: [] });
-    }
-    return true;
   }
 
   function openStructureSource(
@@ -941,7 +899,6 @@ export function Snapshot({
     if (!hiding) setHidden(0);
     if (structure?.edge && structure.site !== undefined) {
       setStructure({ ...structure, site: undefined });
-      setStructureSiteCleared(true);
     }
     setHideTests(hiding);
     setDirectory({ ...directory, offset: 0, previous: [] });
@@ -957,7 +914,12 @@ export function Snapshot({
   }
 
   useEffect(() => {
-    if (!action || action.kind === "clear") return;
+    if (
+      !action ||
+      action.kind === "clear" ||
+      (section === "Structure" && !target)
+    )
+      return;
     switch (action.kind) {
       case "explorer":
         if (section === "Structure") {
@@ -1083,27 +1045,29 @@ export function Snapshot({
         ref={workspace}
         tabIndex={-1}
       >
-        <div className="shell-snapshot-filters">
-          <Button
-            className="shell-button"
-            aria-pressed={!hideTests}
-            onPress={toggleTests}
-          >
-            <AtlasIcon name="filter" />
-            {messages.includeTests}
-          </Button>
-          <span
-            className="hidden-count"
-            role="status"
-            aria-busy={hiddenPending}
-          >
-            {hiddenPending
-              ? messages.countingHiddenFiles
-              : hidden === undefined
-                ? messages.hiddenCountUnavailable
-                : messages.filesHidden(hidden)}
-          </span>
-        </div>
+        {(section !== "Structure" || target) && (
+          <div className="shell-snapshot-filters">
+            <Button
+              className="shell-button"
+              aria-pressed={!hideTests}
+              onPress={toggleTests}
+            >
+              <AtlasIcon name="filter" />
+              {messages.includeTests}
+            </Button>
+            <span
+              className="hidden-count"
+              role="status"
+              aria-busy={hiddenPending}
+            >
+              {hiddenPending
+                ? messages.countingHiddenFiles
+                : hidden === undefined
+                  ? messages.hiddenCountUnavailable
+                  : messages.filesHidden(hidden)}
+            </span>
+          </div>
+        )}
         {bookmarkTooLong && (
           <p className="bookmark-warning" role="status">
             {messages.structure.longBookmark}
@@ -1115,482 +1079,155 @@ export function Snapshot({
               drawer ? "dashboard-layout has-drawer" : "dashboard-layout"
             }
           >
-            <Summary
-              overview={tree ?? overview}
-              rows={tree?.rows ?? []}
-              offset={directory.offset}
-              previous={directory.previous.length > 0}
-              page={(forward) => treePage(forward)}
-              openItem={showRow}
-              openStructure={() => choose("Structure")}
-              openConfidence={() => choose("Confidence")}
-            />
+            <div className="map-summary-bridge">
+              <Summary
+                overview={tree ?? overview}
+                rows={tree?.rows ?? []}
+                offset={directory.offset}
+                previous={directory.previous.length > 0}
+                page={(forward) => treePage(forward)}
+                openItem={showRow}
+                openStructure={() =>
+                  void openMap({ kind: "snapshot" }, { hideTests })
+                }
+                openConfidence={() =>
+                  void openMap({ kind: "snapshot" }, { panel: "gaps" })
+                }
+                openMap={openMap}
+              />
+              {!!cycles.length && (
+                <nav
+                  className="panel map-summary-cycles"
+                  aria-label={messages.sections.Cycles}
+                >
+                  <strong>{messages.sections.Cycles}</strong>
+                  <ul>
+                    {cycles.map((cycle) => (
+                      <li key={cycle.id}>
+                        <button
+                          type="button"
+                          className="quiet"
+                          onClick={() => {
+                            void openMap(
+                              {
+                                kind: "cycle",
+                                id: cycle.id,
+                                parent: { kind: "snapshot" },
+                              },
+                              { hideTests },
+                            );
+                          }}
+                        >
+                          {cycle.directory || messages.structure.root} ·{" "}
+                          {cycle.files}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              )}
+            </div>
             {drawer && details}
           </div>
         )}
-        {section === "Structure" && (
-          <>
-            {target && (
-              <nav className="pane-switch" aria-label={messages.structurePanes}>
-                {(["Tree", "Summary", "Details"] as const).map((tab) => (
-                  <button
-                    className="quiet"
-                    key={tab}
-                    aria-current={pane === tab ? "page" : undefined}
-                    onClick={() => setPane(tab)}
-                  >
-                    {tab === "Summary" && openFile
-                      ? messages.source
-                      : messages.panes[tab]}
-                  </button>
-                ))}
-              </nav>
-            )}
-            <MapWorkspace
-              style={panelStyle}
-              className={
-                "structure-layout show-" +
-                pane.toLowerCase() +
-                (openFile ? " source-evidence-open" : "") +
-                (target
-                  ? ""
-                  : " map-workspace map-workspace-toolbar structure-map-first")
-              }
-              drawer={target ? undefined : structureDrawer}
-              sourceOpen={!target && !!openFile && sourceOpen}
-              dismissDrawer={() => setStructureDrawer(undefined)}
-              dismissSource={() => setSourceOpen(false)}
+        {section === "Structure" && !target && (
+          <CompoundWorkspace
+            send={send}
+            initial={initial}
+            onNavigate={onNavigate}
+            cachedSource={cachedSource}
+            sourceFolder={sourceFolder}
+            hasOriginals={hasOriginals}
+            snapshotIdentity={snapshotIdentity}
+            policy={policy}
+            openTarget={showRow}
+            wrapSource={wrapSource}
+            mapDirection={mapDirection}
+            toggleDirection={toggleDirection}
+            action={action}
+            showCounts={showCounts}
+            alwaysMapLabels={alwaysMapLabels}
+            theme={theme}
+          />
+        )}
+        {section === "Structure" && target && (
+          <div
+            className={
+              "structure-layout show-" +
+              pane.toLowerCase() +
+              (openFile ? " source-evidence-open" : "")
+            }
+          >
+            <nav
+              className="panel"
+              aria-label={messages.structurePanes}
+              aria-busy={treePending}
             >
-              {structureDrawer === "tree" && !target && (
-                <ResizeHandle
-                  label={messages.fileTree}
-                  side="left"
-                  size={explorerWidth}
-                  minimum={explorerSize.minimum}
-                  maximum={explorerSize.maximum}
-                  resize={setExplorerWidth}
-                />
-              )}
-              {sourceOpen && openFile && !target && (
-                <ResizeHandle
-                  label={messages.source}
-                  side="right"
-                  size={readerWidth}
-                  minimum={readerSize.minimum}
-                  maximum={readerSize.maximum}
-                  resize={setReaderWidth}
-                />
-              )}
-              {!target && (
-                <nav
-                  className="map-workspace-actions"
-                  aria-label={messages.structurePanes}
-                >
-                  {(
-                    [
-                      ["tree", messages.fileTree, "folder"],
-                      ["outside", messages.structure.outside, "outgoing"],
-                      [
-                        "properties",
-                        messages.structure.properties,
-                        "Structure",
-                      ],
-                      ["details", messages.panes.Details, "Overview"],
-                    ] as const
-                  ).map(([drawer, label, icon]) => (
-                    <button
-                      className="quiet"
-                      data-map-toggle={drawer}
-                      key={drawer}
-                      aria-controls={"structure-panel-" + drawer}
-                      aria-expanded={structureDrawer === drawer}
-                      aria-label={label}
-                      title={label}
-                      aria-describedby={
-                        drawer === "outside"
-                          ? "structure-outside-count"
-                          : undefined
-                      }
-                      onClick={() => {
-                        if (matchMedia("(max-width: 1000px)").matches)
-                          setSourceOpen(false);
-                        setStructureDrawer(
-                          structureDrawer === drawer ? undefined : drawer,
-                        );
-                      }}
-                    >
-                      <AtlasIcon name={icon} />
-                      <span className="structure-action-label">{label}</span>
-                      {drawer === "outside" && (
-                        <data
-                          id="structure-outside-count"
-                          value={outsideCount}
-                          aria-label={messages.structure.directionCount(
-                            outsideCount,
-                          )}
-                        >
-                          {" · "}
-                          {formatNumber(outsideCount)}
-                        </data>
-                      )}
-                    </button>
-                  ))}
-                  <button
-                    className="quiet"
-                    data-map-toggle="source"
-                    aria-controls={
-                      openFile ? "structure-panel-source" : undefined
-                    }
-                    aria-expanded={!!openFile && sourceOpen}
-                    aria-label={messages.source}
-                    title={messages.source}
-                    disabled={!openFile}
-                    onClick={() => setSourceOpen(!sourceOpen)}
-                  >
-                    <AtlasIcon name="source" />
-                    <span className="structure-action-label">
-                      {messages.source}
-                    </span>
-                  </button>
-                </nav>
-              )}
-              <section
-                className="tree-panel panel"
-                id="structure-panel-tree"
-                data-map-drawer="tree"
-                aria-labelledby="tree-title"
-                hidden={!target && structureDrawer !== "tree"}
-              >
-                <h2 id="tree-title">{messages.fileTree}</h2>
-                <nav className="lookups" aria-label={messages.browseSnapshot}>
-                  {lookups.map(([label, route]) => (
-                    <button
-                      id={"nav-" + label}
-                      className="quiet"
-                      key={label}
-                      onClick={() =>
-                        route.kind === "files" ? folder("") : go(route)
-                      }
-                    >
-                      {messages[label]}
-                    </button>
-                  ))}
-                </nav>
-                <form
-                  className="search"
-                  role="search"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (search.trim())
-                      go({ kind: "search", text: search.trim() });
-                  }}
-                >
-                  <label htmlFor="search">{messages.searchDefinitions}</label>
-                  <div className="input-action">
-                    <input
-                      id="search"
-                      type="search"
-                      value={search}
-                      placeholder={messages.definitionPlaceholder}
-                      onInput={(event) => setSearch(event.currentTarget.value)}
-                    />
-                    <button
-                      className="quiet"
-                      type="submit"
-                      disabled={!search.trim()}
-                    >
-                      {messages.find}
-                    </button>
-                  </div>
-                </form>
-                {target && (
-                  <div className="target-filter">
-                    <span>
-                      {tree?.target_label
-                        ? messages.selectedTarget(tree.target_label)
-                        : messages.targetFilter}
-                    </span>
-                    <p className="muted">{messages.structure.mapNeedsAll}</p>
-                    <button
-                      className="quiet"
-                      onClick={() => {
-                        const next = {
-                          scope: { kind: "directory" as const, path: "" },
-                          groups: structure?.groups ?? [],
-                          role: structure?.role,
-                        };
-                        if (
-                          !acceptBookmark({
-                            structure: next,
-                            directory: "",
-                            target: undefined,
-                          })
-                        )
-                          return;
-                        setStructure(next);
-                        setStructureSiteCleared(false);
-                        setTarget(undefined);
-                        setDirectory(projectRoot);
-                        setPane("Map");
-                      }}
-                    >
-                      {messages.clearTarget}
-                    </button>
-                  </div>
-                )}
-                {directory.path && (
-                  <button
-                    className="quiet"
-                    onClick={() =>
-                      folder(directory.path.split("/").slice(0, -1).join("/"))
-                    }
-                  >
-                    {messages.parentFolder}
-                  </button>
-                )}
-                <ul
-                  className="file-tree"
-                  aria-label={messages.directoryChildren}
-                  aria-busy={treePending}
-                  inert={treePending}
-                >
-                  {selectedFile &&
-                    tree &&
-                    !tree.rows.some(
-                      (row) =>
-                        row.route?.kind === "file" &&
-                        row.route.path === selectedFile,
-                    ) && (
-                      <li className="current-file">
-                        <strong aria-current="location" title={selectedFile}>
-                          <PathLabel
-                            path={
-                              selectedFile.split("/").at(-1) ?? selectedFile
-                            }
-                          />
-                        </strong>
-                        <span className="muted">
-                          {" "}
-                          {messages.openFileMarker}
-                        </span>
-                      </li>
-                    )}
-                  {tree?.rows.map((row, index) => (
+              {treeProblem && <ProblemNotice problem={treeProblem} />}
+              {lookups.map(([name, route]) => (
+                <button key={name} className="quiet" onClick={() => go(route)}>
+                  {messages[name]}
+                </button>
+              ))}
+              {tree && (
+                <ul className="rows">
+                  {tree.rows.map((row, index) => (
                     <li key={index}>
                       <button
-                        id={"tree-" + index}
                         className="text-button"
-                        title={text(row.label)}
-                        aria-label={
-                          text(row.label).split("/").at(-1) ?? text(row.label)
-                        }
-                        aria-current={
-                          row.route?.kind === "file" &&
-                          selectedFile === row.route.path
-                            ? "location"
-                            : undefined
-                        }
                         onClick={() => showRow(row)}
                       >
-                        <FileIcon
-                          path={text(row.label)}
-                          directory={row.route?.kind === "files"}
-                        />
-                        <span className="identifier">
-                          {text(row.label).split("/").at(-1) ?? text(row.label)}
-                        </span>
+                        <PathLabel path={text(row.label)} />
                       </button>
                     </li>
                   ))}
                 </ul>
-              </section>
-              {!target && (
-                <div className="structure-map-column">
-                  <StructureInspector
-                    showCounts={showCounts}
-                    send={send}
-                    mapDirection={mapDirection}
-                    toggleDirection={toggleDirection}
-                    clearSelectionId={
-                      action?.kind === "clear" ? action.id : undefined
-                    }
-                    bookmark={
-                      structure ?? {
-                        scope: { kind: "directory", path: directory.path },
-                        groups: [],
-                      }
-                    }
-                    onBookmark={changeStructure}
-                    hideTests={hideTests}
-                    siteCleared={structureSiteCleared}
-                    sourceSelected={!!openFile}
-                    drawer={structureDrawer}
-                    onProperties={() => setStructureDrawer("properties")}
-                    onOutside={() => setStructureDrawer("outside")}
-                    onOutsideCount={setOutsideCount}
-                    definition={
-                      screen.route.kind === "entity"
-                        ? screen.route.key
-                        : undefined
-                    }
-                    onSource={openStructureSource}
-                    onDefinition={(key, location) =>
-                      go({ kind: "entity", key }, location)
-                    }
-                  />
-                  <div
-                    className="structure-details-drawer"
-                    id="structure-panel-details"
-                    data-map-drawer="details"
-                    hidden={structureDrawer !== "details"}
-                  >
-                    {details}
-                  </div>
-                </div>
               )}
-              {openFile ? (
-                <section
-                  className="map-panel panel source-panel"
-                  id="structure-panel-source"
-                  data-map-drawer="source"
-                  hidden={!target && !sourceOpen}
-                  aria-label={messages.sourceEvidence}
-                >
-                  <div className="source-panel-controls">
-                    {!target && (
-                      <button
-                        className="quiet structure-back-to-map"
-                        onClick={() => {
-                          setSourceOpen(false);
-                          workspace.current
-                            ?.querySelector<HTMLButtonElement>(
-                              '[data-map-toggle="source"]',
-                            )
-                            ?.focus();
-                        }}
-                      >
-                        <AtlasIcon name="back" /> {messages.structure.map}
-                      </button>
-                    )}
-                    {parentRoute && (
-                      <button
-                        className="quiet source-back"
-                        onClick={() => {
-                          back();
-                          if (matchMedia("(max-width: 1000px)").matches)
-                            setSourceOpen(false);
-                        }}
-                      >
-                        <AtlasIcon name="back" /> {messages.back}
-                      </button>
-                    )}
-                    <EvidenceNav
-                      screen={screen}
-                      busy={sitePending}
-                      problem={siteProblem}
-                      step={stepSite}
-                    />
-                  </div>
-                  <SourcePane
-                    key={openFile}
-                    path={openFile}
-                    focus={sourceFocus}
-                    send={send}
-                    onEntity={go}
-                    cachedSource={cachedSource}
-                    sourceFolder={sourceFolder}
-                    hasOriginals={hasOriginals}
-                    wrapSource={wrapSource}
-                    hideTests={hideTests}
-                    onAttachment={setAttached}
-                    onFolder={() =>
-                      setFolderRevision((previous) => previous + 1)
-                    }
-                  />
-                </section>
-              ) : target ? (
-                <section
-                  className="map-panel panel"
-                  aria-labelledby="structure-title"
-                >
-                  <div className="panel-header">
-                    <h1 id="structure-title">{messages.sections.Structure}</h1>
-                  </div>
-                  <h2>
-                    {directory.path ? (
-                      <PathLabel path={directory.path} />
-                    ) : (
-                      messages.projectFiles
-                    )}
-                  </h2>
-                  {treeProblem && <ProblemNotice problem={treeProblem} />}
-                  {!tree && !treeProblem && (
-                    <p role="status">{messages.readingDirectory}</p>
-                  )}
-                  {tree && (
-                    <>
-                      <p className="muted">
-                        {tree.total !== undefined &&
-                          messages.directoryPaths(tree.total, tree.excluded)}
-                      </p>
-                      {tree.rows.length || tree.unplaced_gaps ? (
-                        <ul
-                          className="rows"
-                          aria-label={messages.directorySummary}
-                        >
-                          {tree.rows.map((row, index) => (
-                            <li key={index}>
-                              <div>
-                                <button
-                                  id={"summary-" + index}
-                                  className="text-button"
-                                  onClick={() => showRow(row)}
-                                >
-                                  <PathLabel path={text(row.label)} />
-                                </button>
-                                {row.detail && (
-                                  <span className="row-detail">
-                                    {text(row.detail)}
-                                  </span>
-                                )}
-                              </div>
-                            </li>
-                          ))}
-                          {!!tree.unplaced_gaps && (
-                            <li className="muted">
-                              {messages.unplacedGaps(tree.unplaced_gaps)}
-                            </li>
-                          )}
-                        </ul>
-                      ) : (
-                        <p className="empty">{messages.noPaths}</p>
-                      )}
-                      {(directory.previous.length > 0 ||
-                        tree.next !== undefined) && (
-                        <div className="paging">
-                          <button
-                            className="quiet"
-                            disabled={!directory.previous.length}
-                            onClick={() => treePage(false)}
-                          >
-                            {messages.previousPaths}
-                          </button>
-                          <button
-                            className="quiet"
-                            disabled={tree.next === undefined}
-                            onClick={() => treePage(true)}
-                          >
-                            {messages.morePaths}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </section>
+              {directory.previous.length || tree?.next !== undefined ? (
+                <div className="paging">
+                  <button
+                    className="quiet"
+                    disabled={!directory.previous.length}
+                    onClick={() => treePage(false)}
+                  >
+                    {messages.previousPaths}
+                  </button>
+                  <button
+                    className="quiet"
+                    disabled={tree?.next === undefined}
+                    onClick={() => treePage(true)}
+                  >
+                    {messages.morePaths}
+                  </button>
+                </div>
               ) : null}
-              {target && details}
-            </MapWorkspace>
-          </>
+            </nav>
+            {openFile && (
+              <section className="source-panel panel">
+                <EvidenceNav
+                  screen={screen}
+                  busy={sitePending}
+                  problem={siteProblem}
+                  step={stepSite}
+                />
+                <SourcePane
+                  key={openFile}
+                  path={openFile}
+                  focus={sourceFocus}
+                  send={send}
+                  onEntity={go}
+                  cachedSource={cachedSource}
+                  sourceFolder={sourceFolder}
+                  hasOriginals={hasOriginals}
+                  wrapSource={wrapSource}
+                  hideTests={hideTests}
+                  onAttachment={setAttached}
+                  onFolder={() => setFolderRevision((previous) => previous + 1)}
+                />
+              </section>
+            )}
+            {details}
+          </div>
         )}
         {section === "Confidence" && (
           <div className="confidence-layout">

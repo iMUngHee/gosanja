@@ -1,0 +1,869 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import type {
+  CompoundMapInput,
+  CompoundMapScene,
+} from "../../bindings/gosanja_map.js";
+import type { MapItem } from "./compound-painter.ts";
+import { backingSize } from "./compound-painter.ts";
+import {
+  measureDirectionLabel,
+  paintCompound,
+  readCompoundFrame,
+  type CompoundFrame,
+  type Camera,
+} from "./compound-painter.ts";
+import { loadMap } from "./structure-map.tsx";
+
+type InputCard = CompoundMapInput["items"][number];
+type InputDirection = CompoundMapInput["directions"][number];
+type Position = [number, number];
+type Pins = NonNullable<CompoundMapInput["pins"]>;
+type Viewport = { width: number; height: number };
+
+const languageMarks: Readonly<Record<string, readonly [string, string]>> = {
+  rust: ["RS", "--map-incoming"],
+  typescript: ["TS", "--map-outgoing"],
+  javascript: ["JS", "--amber"],
+  go: ["GO", "--language-go"],
+};
+
+type Scene = {
+  map: CompoundMapScene;
+  frame: CompoundFrame;
+  kinds: Awaited<ReturnType<typeof loadMap>>["MapSelection"];
+  input: CompoundMapInput;
+  constructor: Awaited<ReturnType<typeof loadMap>>["CompoundMapScene"];
+  counts?: { request: string; labels: Uint32Array; label_boxes: Float64Array };
+};
+
+type CanvasAction =
+  { kind: "zoom"; multiplier: number } | { kind: "fit" } | { kind: "reset" };
+
+type Labels = {
+  map: string;
+  loading: string;
+  unavailable: string;
+  fit: string;
+  zoomIn: string;
+  zoomOut: string;
+  zoom: string;
+  down: string;
+  right: string;
+  reset: string;
+  minimap: string;
+};
+
+type Gesture = {
+  start: Position;
+  last: Position;
+  item?: number;
+  origin?: Position;
+  moved: boolean;
+};
+
+export function CompoundMap({
+  items,
+  directions,
+  flow,
+  toggleDirection,
+  pins,
+  canReset,
+  scope,
+  cameras,
+  selected,
+  showCardCounts,
+  alwaysLabels,
+  formatNumber,
+  label,
+  onPins,
+  onUnplacedLabels,
+  onSelect,
+  onShared,
+  enter,
+  ink,
+  verdicts,
+  icon,
+  describe,
+  theme,
+}: {
+  items: InputCard[];
+  directions: InputDirection[];
+  flow: CompoundMapInput["flow"];
+  toggleDirection: () => void;
+  pins: Pins;
+  canReset: boolean;
+  scope: string;
+  cameras: Map<string, Camera>;
+  selected?: MapItem;
+  showCardCounts: boolean;
+  alwaysLabels: boolean;
+  formatNumber: (value: number) => string;
+  label: Labels;
+  onPins: (pins: Pins, reset?: boolean) => void;
+  onUnplacedLabels: (ids: number[]) => void;
+  onSelect: (item: MapItem) => void;
+  onShared: (ids: number[]) => void;
+  enter: (id: number) => void;
+  ink: ReadonlyMap<number, string>;
+  verdicts: ReadonlyMap<number, string>;
+  icon: ReadonlyMap<number, HTMLImageElement>;
+  describe: (item: MapItem) => string[];
+  theme: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const minimap = useRef<HTMLCanvasElement>(null);
+  const active = useRef<Scene | undefined>(undefined);
+  const lastScope = useRef<string | undefined>(undefined);
+  const resetCamera = useRef(false);
+  const viewport = useRef<Viewport>({ width: 0, height: 0 });
+  const gesture = useRef<Gesture | undefined>(undefined);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const [hover, setHover] = useState<MapItem>();
+  const hoverPoint = useRef<Position>([0, 0]);
+  const tooltipId = useId();
+  const [paint, setPaint] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [zoomInput, setZoomInput] = useState<string>();
+  const [overview, setOverview] = useState(false);
+  const [ghost, setGhost] = useState<{ origin: Position; size: Position }>();
+  const unplacedLabels = useRef("");
+
+  useEffect(() => {
+    const area = host.current;
+    if (!area) return;
+    const observer = new ResizeObserver(() => {
+      const bounds = area.getBoundingClientRect();
+      const next = { width: bounds.width, height: bounds.height };
+      const previous = viewport.current;
+      viewport.current = next;
+      if (active.current && next.width && next.height) {
+        if (!previous.width || !previous.height)
+          active.current.map.fit(next.width, next.height);
+        else
+          active.current.map.pan(
+            (next.width - previous.width) / 2,
+            (next.height - previous.height) / 2,
+          );
+      }
+      setPaint((value) => value + 1);
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    const rebuild = async () => {
+      const bindings = await loadMap();
+      if (!live) return;
+      const context = canvas.current?.getContext("2d");
+      if (!context || !canvas.current)
+        throw new Error("Map canvas is unavailable");
+      const mono = getComputedStyle(canvas.current)
+        .getPropertyValue("--mono")
+        .trim();
+      await document.fonts.load(`12px ${mono}`).catch(() => {});
+      if (!live) return;
+      context.font = `12px ${mono}`;
+      const input: CompoundMapInput = {
+        revision: 1,
+        items: items.map((item) => {
+          const quantity = item.kind === "file" ? item.definitions : item.files;
+          const width =
+            context.measureText(item.label).width +
+            context.measureText(formatNumber(quantity ?? 0)).width +
+            37;
+          return { ...item, width: Math.min(304, Math.max(156, width)) };
+        }),
+        directions: directions.map((direction) => ({
+          ...direction,
+          label: {
+            kind: "measured",
+            size: measureDirectionLabel(
+              context,
+              (verdicts.get(direction.id) ?? "") +
+                formatNumber(direction.count),
+              0.68,
+              mono,
+            ),
+          },
+        })),
+        flow,
+        pins,
+      };
+      const map = new bindings.CompoundMapScene(input);
+      try {
+        const packed = map.take_packed();
+        if (!packed) throw new Error("Missing map geometry");
+        let frame: CompoundFrame;
+        try {
+          frame = readCompoundFrame(packed);
+        } finally {
+          packed.free();
+        }
+        const { width, height } = viewport.current;
+        const previous = active.current;
+        map.fit(width, height);
+        const saved = resetCamera.current ? undefined : cameras.get(scope);
+        if (saved) {
+          const fitted = map.view_state();
+          map.zoom_at(0, 0, saved.zoom / fitted.zoom);
+          const scaled = map.view_state();
+          map.pan(saved.x - scaled.x, saved.y - scaled.y);
+          fitted.free();
+          scaled.free();
+        }
+        active.current = {
+          map,
+          frame,
+          kinds: bindings.MapSelection,
+          input,
+          constructor: bindings.CompoundMapScene,
+        };
+        resetCamera.current = false;
+        lastScope.current = scope;
+        previous?.map.free();
+        setReady(true);
+        setFailed(false);
+        setPaint((value) => value + 1);
+      } catch (error) {
+        map.free();
+        throw error;
+      }
+    };
+    void rebuild().catch(() => {
+      if (live) setFailed(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [cameras, directions, flow, formatNumber, items, pins, scope, verdicts]);
+
+  useEffect(
+    () => () => {
+      active.current?.map.free();
+      active.current = undefined;
+      window.clearTimeout(hoverTimer.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const current = active.current;
+    const surface = canvas.current;
+    const context = surface?.getContext("2d");
+    const size = viewport.current;
+    if (
+      !current ||
+      !surface ||
+      !context ||
+      size.width === 0 ||
+      size.height === 0
+    )
+      return;
+    const style = getComputedStyle(surface);
+    const css = (name: string) => style.getPropertyValue(name).trim();
+    const { map, frame, kinds } = current;
+    const emphasis = selected ?? hover;
+    map.select(
+      emphasis?.kind === "card"
+        ? kinds.Card
+        : emphasis
+          ? kinds.Edge
+          : kinds.None,
+      emphasis?.id ?? 0,
+    );
+    const state = map.view_state();
+    if (scope === lastScope.current)
+      cameras.set(scope, { x: state.x, y: state.y, zoom: state.zoom });
+    const focus = map.focus();
+    const focused = focus.directions;
+    const labels = directions.map(({ id, count }, index) =>
+      alwaysLabels ||
+      directions.length <= 12 ||
+      focused[index] !== 0 ||
+      (hover?.kind === "edge" && hover.id === id)
+        ? (verdicts.get(id) ?? "") + formatNumber(count)
+        : "",
+    );
+    const requested = labels.flatMap((text, id) => (text ? [id] : []));
+    let displayFrame = frame;
+    if (directions.length > 12 && requested.length) {
+      const request = requested.join();
+      if (current.counts?.request !== request) {
+        const counts = map.requested_labels(Uint32Array.from(requested));
+        current.counts = {
+          request,
+          labels: counts.labels,
+          label_boxes: counts.label_boxes,
+        };
+        counts.free();
+      }
+      displayFrame = {
+        ...frame,
+        labels: current.counts.labels,
+        label_boxes: current.counts.label_boxes,
+      };
+    }
+    const labelIds = new Set(displayFrame.labels);
+    const missing = requested.filter((id) => !labelIds.has(id));
+    const signature = missing.join();
+    if (unplacedLabels.current !== signature) {
+      unplacedLabels.current = signature;
+      onUnplacedLabels(missing);
+    }
+    const directionInk = new Map<number, { color: string; priority: number }>();
+    for (const [index, direction] of directions.entries()) {
+      const weight = focused[index];
+      const color =
+        weight === 1
+          ? css("--map-incoming")
+          : weight >= 2
+            ? css("--map-outgoing")
+            : css(ink.get(direction.id) ?? "--tertiary");
+      if (color) directionInk.set(direction.id, { color, priority: weight });
+    }
+    const backing = backingSize(
+      size,
+      Math.min(
+        devicePixelRatio,
+        Math.sqrt(16_000_000 / (size.width * size.height)),
+      ),
+    );
+    if (surface.width !== backing.width) surface.width = backing.width;
+    if (surface.height !== backing.height) surface.height = backing.height;
+    const mono = css("--mono");
+    const colorText = css("--text");
+    const accent = css("--indigo");
+    const colors = {
+      background: css("--canvas"),
+      grid: css("--canvas-grid"),
+      card: css("--surface"),
+      border: css("--line"),
+      text: colorText,
+      edge: css("--map-outgoing"),
+      active: accent,
+      mono,
+    };
+    const mini = map.minimap(size.width, size.height, 144, 96);
+    paintCompound(context, size, backing, displayFrame, state, colors, {
+      hidden: new Set(),
+      muted: new Set(),
+      selected,
+      hovered: hover?.kind === "edge" ? hover.id : undefined,
+      labelText: labels,
+      directionInk,
+      paintCard(
+        ctx,
+        [x, y, width, height],
+        { id, active: selectedOrNeighbor, container },
+      ) {
+        const item = items[id];
+        if (!item) return;
+        const selectedCard = selected?.kind === "card" && selected.id === id;
+        const tint =
+          item.kind === "file"
+            ? css("--map-kind-file")
+            : css("--map-kind-directory");
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = (selectedCard ? 2.5 : 1) / state.zoom;
+        ctx.strokeStyle = selectedCard ? accent : tint;
+        ctx.fillStyle = container ? colors.background : colors.card;
+        if (container && !selectedCard) ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, height, 6);
+        ctx.fill();
+        if (!container) {
+          ctx.globalAlpha = selectedCard
+            ? 0.22
+            : selectedOrNeighbor
+              ? 0.14
+              : 0.07;
+          ctx.fillStyle = tint;
+          ctx.fill();
+        }
+        ctx.globalAlpha = selectedCard || selectedOrNeighbor ? 1 : 0.55;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        if (!container) {
+          ctx.fillStyle = tint;
+          ctx.fillRect(x, y + 5, 3, height - 10);
+        }
+        const glyph = icon.get(id);
+        if (glyph?.complete && glyph.naturalWidth)
+          ctx.drawImage(glyph, x + 10, y + 7, 14, 14);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const kindSize = Math.min(14, Math.max(10, 8 / state.zoom));
+        const nameSize = Math.min(17, Math.max(12, 10 / state.zoom));
+        ctx.font = `${kindSize}px ${mono}`;
+        ctx.fillStyle = tint;
+        const kind = item.kind.toUpperCase();
+        const kindX = glyph ? 30 : 11;
+        const kindWidth = Math.min(ctx.measureText(kind).width, width * 0.4);
+        ctx.fillText(kind, x + kindX, y + 14, kindWidth);
+        const showName =
+          !mini?.show ||
+          state.zoom >= 0.6 ||
+          (hover?.kind === "card" && hover.id === id) ||
+          selectedCard;
+        if (container && showName) {
+          const nameX = kindX + kindWidth + 8;
+          ctx.font = `${nameSize}px ${mono}`;
+          ctx.fillStyle = colorText;
+          ctx.fillText(
+            item.label,
+            x + nameX,
+            y + 14,
+            Math.max(1, width - nameX - 48),
+          );
+        } else if (showName) {
+          ctx.font = `${nameSize}px ${mono}`;
+          ctx.fillStyle = colorText;
+          ctx.fillText(
+            item.label,
+            x + 11,
+            y + 35,
+            width - (showCardCounts ? 60 : 23),
+          );
+        }
+        const language = languageMarks[item.language?.toLowerCase() ?? ""];
+        if (language && !container) {
+          const [badge, color] = language;
+          ctx.fillStyle = css(color);
+          ctx.globalAlpha = 0.16;
+          ctx.beginPath();
+          ctx.roundRect(x + width - 28, y + 7, 19, 12, 3);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.font = `bold ${Math.min(10, Math.max(8.5, 6 / state.zoom))}px ${mono}`;
+          ctx.textAlign = "center";
+          ctx.fillText(badge, x + width - 18.5, y + 13, 16);
+        }
+        if (showCardCounts && item.files !== undefined) {
+          const count =
+            container || item.kind !== "file" ? item.files : item.definitions;
+          ctx.textAlign = "right";
+          ctx.font = `${kindSize}px ${mono}`;
+          ctx.fillStyle = css("--muted");
+          ctx.fillText(
+            formatNumber(count ?? 0),
+            x + width - 9,
+            y + (container ? 14 : 35),
+          );
+        }
+      },
+    });
+    const miniContext = minimap.current?.getContext("2d");
+    setOverview(Boolean(mini?.show));
+    if (mini?.show && miniContext) {
+      miniContext.clearRect(0, 0, 144, 96);
+      miniContext.fillStyle = colors.card;
+      miniContext.fillRect(0, 0, 144, 96);
+      miniContext.fillStyle = accent;
+      for (let index = 0; index < frame.boxes.length; index += 4) {
+        if (frame.items[(index / 4) * 8 + 2] & 1) continue;
+        miniContext.fillRect(
+          mini.x + frame.boxes[index] * mini.scale,
+          mini.y + frame.boxes[index + 1] * mini.scale,
+          Math.max(1, frame.boxes[index + 2] * mini.scale),
+          Math.max(1, frame.boxes[index + 3] * mini.scale),
+        );
+      }
+      if (mini.viewport.length === 4) {
+        const [x, y, width, height] = mini.viewport;
+        miniContext.strokeStyle = colorText;
+        miniContext.strokeRect(x, y, width, height);
+      }
+    }
+    setZoom(state.zoom);
+    mini?.free();
+    focus.free();
+    state.free();
+  }, [
+    alwaysLabels,
+    cameras,
+    directions,
+    formatNumber,
+    hover,
+    icon,
+    ink,
+    items,
+    onUnplacedLabels,
+    paint,
+    selected,
+    scope,
+    showCardCounts,
+    theme,
+    verdicts,
+  ]);
+
+  function point(event: PointerEvent<HTMLCanvasElement>): Position {
+    const box = event.currentTarget.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  }
+
+  function run(action: CanvasAction) {
+    const current = active.current;
+    if (!current) return;
+    const { width, height } = viewport.current;
+    if (action.kind === "zoom")
+      current.map.zoom_at(width / 2, height / 2, action.multiplier);
+    if (action.kind === "fit") current.map.fit(width, height);
+    if (action.kind === "reset") {
+      resetCamera.current = true;
+      onPins([], true);
+    }
+    setPaint((value) => value + 1);
+  }
+
+  const hoverText = hover ? describe(hover) : [];
+
+  function commitZoom() {
+    const value = Number(zoomInput);
+    if (zoomInput && value > 0 && Number.isFinite(value))
+      run({ kind: "zoom", multiplier: value / (zoom * 100) });
+    setZoomInput(undefined);
+  }
+
+  function hit(position: Position) {
+    const current = active.current;
+    if (!current) return;
+    const result = current.map.hit(...position);
+    try {
+      if (result.kind === current.kinds.Card)
+        return { kind: "card" as const, id: result.id };
+      if (result.kind === current.kinds.Edge)
+        return { kind: "directions" as const, ids: [...result.candidates] };
+    } finally {
+      result.free();
+    }
+  }
+
+  useEffect(() => {
+    const surface = canvas.current;
+    if (!surface) return;
+    const wheel = (event: WheelEvent) => {
+      const current = active.current;
+      if (!current) return;
+      event.preventDefault();
+      const rect = surface.getBoundingClientRect();
+      if (event.ctrlKey || event.metaKey) {
+        current.map.zoom_at(
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+          Math.exp(-event.deltaY * 0.003),
+        );
+      } else {
+        current.map.pan(-event.deltaX, -event.deltaY);
+      }
+      setPaint((value) => value + 1);
+    };
+    surface.addEventListener("wheel", wheel, { passive: false });
+    return () => surface.removeEventListener("wheel", wheel);
+  }, []);
+
+  function finish(event: PointerEvent<HTMLCanvasElement>) {
+    const drag = gesture.current;
+    gesture.current = undefined;
+    setGhost(undefined);
+    if (!drag) return;
+    const position = point(event);
+    if (drag.moved) {
+      const current = active.current;
+      if (current && drag.origin && drag.item !== undefined) {
+        const state = current.map.view_state();
+        const origin = [
+          drag.origin[0] + (position[0] - drag.start[0]) / state.zoom,
+          drag.origin[1] + (position[1] - drag.start[1]) / state.zoom,
+        ];
+        state.free();
+        try {
+          const nearest = current.map.nearest_pin(
+            drag.item,
+            origin[0],
+            origin[1],
+          );
+          const next: Pins = [
+            ...pins.filter((pin) => pin.id !== drag.item),
+            { id: drag.item, origin: [nearest[0], nearest[1]] },
+          ];
+          const trial = new current.constructor({
+            ...current.input,
+            pins: next,
+          });
+          trial.free();
+          onPins(next);
+        } catch {
+          setPaint((value) => value + 1);
+        }
+      }
+      return;
+    }
+    const picked = hit(position);
+    if (picked?.kind === "card") onSelect(picked);
+    else if (picked?.kind === "directions" && picked.ids.length === 1)
+      onSelect({ kind: "edge", id: picked.ids[0] });
+    else if (picked?.kind === "directions") onShared(picked.ids);
+  }
+
+  return (
+    <section
+      className="compound-map"
+      aria-label={label.map}
+      data-overflow={overview}
+    >
+      <div className="compound-map-surface" ref={host}>
+        <canvas
+          ref={canvas}
+          aria-label={label.map}
+          aria-describedby={hoverText.length ? tooltipId : undefined}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && selected?.kind === "card") {
+              event.preventDefault();
+              enter(selected.id);
+            }
+          }}
+          data-ready={ready}
+          data-zoom={zoom}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const start = point(event);
+            const picked = hit(start);
+            const id = picked?.kind === "card" ? picked.id : undefined;
+            const frame = active.current?.frame;
+            const slot =
+              frame && id !== undefined
+                ? frame.items.findIndex(
+                    (value, index) => index % 8 === 0 && value === id,
+                  ) / 8
+                : -1;
+            const origin: Position | undefined =
+              frame && slot >= 0
+                ? [frame.boxes[slot * 4], frame.boxes[slot * 4 + 1]]
+                : undefined;
+            gesture.current = {
+              start,
+              last: start,
+              item: id,
+              origin,
+              moved: false,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const position = point(event);
+            const drag = gesture.current;
+            if (drag) {
+              drag.moved ||=
+                Math.hypot(
+                  position[0] - drag.start[0],
+                  position[1] - drag.start[1],
+                ) > 4;
+              if (!drag.moved) return;
+              if (drag.origin && drag.item !== undefined && active.current) {
+                const { map, frame } = active.current;
+                const state = map.view_state();
+                const slot =
+                  frame.items.findIndex(
+                    (value, index) => index % 8 === 0 && value === drag.item,
+                  ) / 8;
+                setGhost({
+                  origin: [
+                    state.x +
+                      drag.origin[0] * state.zoom +
+                      position[0] -
+                      drag.start[0],
+                    state.y +
+                      drag.origin[1] * state.zoom +
+                      position[1] -
+                      drag.start[1],
+                  ],
+                  size: [
+                    frame.boxes[slot * 4 + 2] * state.zoom,
+                    frame.boxes[slot * 4 + 3] * state.zoom,
+                  ],
+                });
+                state.free();
+              } else {
+                active.current?.map.pan(
+                  position[0] - drag.last[0],
+                  position[1] - drag.last[1],
+                );
+                setPaint((value) => value + 1);
+              }
+              drag.last = position;
+              return;
+            }
+            window.clearTimeout(hoverTimer.current);
+            hoverPoint.current = position;
+            hoverTimer.current = window.setTimeout(() => {
+              const picked = hit(position);
+              setHover(
+                picked?.kind === "card"
+                  ? picked
+                  : picked?.ids.length === 1
+                    ? { kind: "edge", id: picked.ids[0] }
+                    : undefined,
+              );
+            }, 150);
+          }}
+          onPointerLeave={() => {
+            window.clearTimeout(hoverTimer.current);
+            setHover(undefined);
+          }}
+          onPointerUp={finish}
+          onPointerCancel={() => {
+            gesture.current = undefined;
+            setGhost(undefined);
+          }}
+          onDoubleClick={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const picked = hit([
+              event.clientX - bounds.left,
+              event.clientY - bounds.top,
+            ]);
+            if (picked?.kind === "card") enter(picked.id);
+          }}
+        />
+        {ghost && (
+          <span
+            className="compound-map-ghost"
+            aria-hidden="true"
+            style={{
+              left: ghost.origin[0],
+              top: ghost.origin[1],
+              width: ghost.size[0],
+              height: ghost.size[1],
+            }}
+          />
+        )}
+        {!!hoverText.length && !ghost && (
+          <div
+            className="compound-map-tooltip"
+            id={tooltipId}
+            role="tooltip"
+            style={{
+              left: Math.max(
+                4,
+                Math.min(
+                  hoverPoint.current[0] + 12,
+                  viewport.current.width - 244,
+                ),
+              ),
+              top: Math.max(
+                4,
+                Math.min(
+                  hoverPoint.current[1] + 12,
+                  viewport.current.height - 96,
+                ),
+              ),
+            }}
+          >
+            {hoverText.map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+          </div>
+        )}
+        {(!ready || failed) && (
+          <p className="compound-map-notice" role="status">
+            {failed ? label.unavailable : label.loading}
+          </p>
+        )}
+      </div>
+      <canvas
+        className="compound-map-mini"
+        ref={minimap}
+        hidden={!overview}
+        aria-label={label.minimap}
+        width={144}
+        height={96}
+        onPointerDown={(event) => {
+          const current = active.current;
+          if (!current) return;
+          const { width, height } = viewport.current;
+          const mini = current.map.minimap(width, height, 144, 96);
+          if (!mini) return;
+          const [x, y] = point(event);
+          const state = current.map.view_state();
+          current.map.pan(
+            width / 2 - state.x - ((x - mini.x) / mini.scale) * state.zoom,
+            height / 2 - state.y - ((y - mini.y) / mini.scale) * state.zoom,
+          );
+          state.free();
+          mini.free();
+          setPaint((value) => value + 1);
+        }}
+      />
+      <div className="compound-map-controls">
+        <button
+          type="button"
+          aria-label={label.zoomOut}
+          data-map-shortcut="zoom-out"
+          onClick={() => run({ kind: "zoom", multiplier: 1 / 1.2 })}
+        >
+          −
+        </button>
+        <label className="compound-map-zoom">
+          <input
+            aria-label={label.zoom}
+            inputMode="decimal"
+            value={zoomInput ?? String(Math.round(zoom * 100))}
+            onChange={(event) => setZoomInput(event.currentTarget.value)}
+            onBlur={commitZoom}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitZoom();
+              }
+              if (event.key === "Escape") {
+                setZoomInput(undefined);
+                event.stopPropagation();
+              }
+            }}
+          />
+          %
+        </label>
+        <button
+          type="button"
+          aria-label={label.zoomIn}
+          data-map-shortcut="zoom-in"
+          onClick={() => run({ kind: "zoom", multiplier: 1.2 })}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          data-map-shortcut="fit"
+          onClick={() => run({ kind: "fit" })}
+        >
+          {label.fit}
+        </button>
+        <button
+          type="button"
+          onClick={toggleDirection}
+          aria-label={flow === "down" ? label.right : label.down}
+        >
+          {flow === "down" ? "↓" : "→"}
+        </button>
+        {canReset && (
+          <button type="button" onClick={() => run({ kind: "reset" })}>
+            {label.reset}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

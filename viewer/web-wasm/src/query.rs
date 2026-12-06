@@ -611,6 +611,7 @@ fn file(
         .then(|| model.file_structure(path).definitions - counts.definitions);
     let end = page.offset.saturating_add(view.rows.len());
     view.next = (end < counts.definitions).then_some(end);
+    view.previous = (page.offset > 0).then_some(page.offset.saturating_sub(page.limit));
     view.links.push(Row::link(
         M::FileGaps,
         Route::Gaps {

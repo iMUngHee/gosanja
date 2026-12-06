@@ -5,12 +5,16 @@ mod bundle;
 mod compare_session;
 mod compare_view;
 mod dto;
+mod map_view;
 mod query;
 mod relation_view;
 mod session;
 mod source;
 mod structure_view;
 
+use gosanja_schema::bundle::{
+    GRAPH_NAMES, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, STRUCTURE_NAMES,
+};
 use gosanja_viewer_model::bundle::{END_LEN, MAX_BUNDLE, MAX_DESCRIPTOR};
 use gosanja_viewer_model::{Limits, Table};
 use tsify::{Ts, Tsify};
@@ -30,6 +34,10 @@ pub fn admission() -> Result<Ts<Admission>, JsValue> {
         .collect();
     Admission {
         files,
+        report_graph_files: GRAPH_NAMES.to_vec(),
+        structure_files: STRUCTURE_NAMES.to_vec(),
+        structure_policy_bytes: MAX_STRUCTURE_POLICY,
+        structure_report_bytes: MAX_STRUCTURE_REPORT,
         snapshot_bytes: limits.snapshot_bytes,
         table_bytes: limits.table_bytes,
         record_bytes: limits.record_bytes,

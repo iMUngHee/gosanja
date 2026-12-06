@@ -1,9 +1,20 @@
-import type { Location, Route } from "../../bindings/gosanja_web.js";
+import type {
+  Location,
+  MapKey,
+  MapParentScope,
+  MapSelectionKey,
+  Route,
+} from "../../bindings/gosanja_web.js";
 import { localeFrom } from "../i18n/locale.ts";
 import type { Locale } from "../i18n/locale.ts";
 
-import { navigationLimit, structureRoles } from "../data/navigation.ts";
+import {
+  mapRoles,
+  navigationLimit,
+  structureRoles,
+} from "../data/navigation.ts";
 import type {
+  MapBookmark,
   MapDirection,
   Navigation,
   StructureBookmark,
@@ -139,6 +150,96 @@ function structureFrom(value: unknown): StructureBookmark | undefined {
   };
 }
 
+function mapParentFrom(value: unknown): MapParentScope | undefined {
+  const { kind, path, rule, name } = record(value);
+  if (kind === "snapshot") return { kind };
+  if (kind === "directory" && typeof path === "string") return { kind, path };
+  if (
+    kind === "policy-module" &&
+    typeof rule === "string" &&
+    typeof name === "string"
+  )
+    return { kind, rule, name };
+}
+
+function mapKeyFrom(value: unknown): MapKey | undefined {
+  const { kind, path, module, name } = record(value);
+  if ((kind === "directory" || kind === "file") && typeof path === "string")
+    return { kind, path };
+  if (kind === "policy-module" && typeof name === "string")
+    return { kind, name };
+  if (
+    kind === "module-directory" &&
+    typeof module === "string" &&
+    typeof path === "string"
+  )
+    return { kind, module, path };
+}
+
+function mapSelectionFrom(value: unknown): MapSelectionKey | undefined {
+  const {
+    kind,
+    path,
+    key,
+    direction,
+    rule,
+    from: reportFrom,
+    to: reportTo,
+  } = record(value);
+  if (kind === "scope") return { kind };
+  if (kind === "boundary") {
+    const scope = mapParentFrom(record(value).scope);
+    if (scope) return { kind, scope };
+  }
+  if (kind === "file" && typeof path === "string") return { kind, path };
+  if (kind === "definition" && typeof key === "string") return { kind, key };
+  if (
+    kind === "policy-direction" &&
+    typeof rule === "string" &&
+    typeof reportFrom === "string" &&
+    typeof reportTo === "string"
+  )
+    return { kind, rule, from: reportFrom, to: reportTo };
+  if (kind === "direction") {
+    const edge = record(direction);
+    const from = mapKeyFrom(edge.from);
+    const to = mapKeyFrom(edge.to);
+    if (from && to) return { kind, direction: { from, to } };
+  }
+}
+
+function mapFrom(value: unknown): MapBookmark | undefined {
+  const saved = record(value);
+  const data = record(saved.scope);
+  const parent = mapParentFrom(data.parent);
+  const scope =
+    data.kind === "cycle" && typeof data.id === "string" && parent
+      ? { kind: "cycle" as const, id: data.id, parent }
+      : mapParentFrom(saved.scope);
+  if (!scope) return;
+  const expanded = Array.isArray(saved.expanded)
+    ? saved.expanded.map(mapKeyFrom)
+    : undefined;
+  const roles: unknown[] = Array.isArray(saved.roles) ? saved.roles : [];
+  const panels = [
+    "source",
+    "definitions",
+    "outgoing",
+    "incoming",
+    "gaps",
+  ] as const;
+  return {
+    scope,
+    selection: mapSelectionFrom(saved.selection),
+    expanded: expanded?.every((entry) => entry !== undefined)
+      ? expanded
+      : undefined,
+    roles: mapRoles.filter((role) => roles.includes(role)),
+    minimum: natural(saved.minimum),
+    panel: panels.find((panel) => panel === saved.panel),
+  };
+}
+
 export function readAddress(query = location.search) {
   const search = new URLSearchParams(query);
   const theme =
@@ -165,7 +266,7 @@ export function readAddress(query = location.search) {
         const parentRoute = routeFrom(parent.route);
         navigation = {
           route,
-          section,
+          section: section === "Confidence" ? "Structure" : section,
           directory: typeof data.directory === "string" ? data.directory : "",
           offset: natural(data.offset) ?? 0,
           focus: readLocation(data.focus),
@@ -189,6 +290,10 @@ export function readAddress(query = location.search) {
               : undefined,
           hideTests: data.hideTests === true,
           structure: structureFrom(data.structure),
+          map:
+            section === "Confidence"
+              ? { scope: { kind: "snapshot" }, panel: "gaps" }
+              : mapFrom(data.map),
           target:
             typeof data.target === "string"
               ? data.target

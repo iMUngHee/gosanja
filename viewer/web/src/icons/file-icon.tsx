@@ -33,6 +33,23 @@ const extensions: Readonly<Record<string, string>> = {
   yml: yaml,
 };
 
+export function fileIconSource(
+  path: string,
+  directory?: boolean,
+  expanded?: boolean,
+) {
+  const extension = path
+    .split("/")
+    .at(-1)
+    ?.match(/\.([^.]+)$/)?.[1]
+    .toLowerCase();
+  return directory
+    ? expanded
+      ? openFolder
+      : folder
+    : (extension && extensions[extension]) || file;
+}
+
 export function FileIcon({
   path,
   directory,
@@ -42,15 +59,6 @@ export function FileIcon({
   directory?: boolean;
   expanded?: boolean;
 }) {
-  const extension = path
-    .split("/")
-    .at(-1)
-    ?.match(/\.([^.]+)$/)?.[1]
-    .toLowerCase();
-  const source = directory
-    ? expanded
-      ? openFolder
-      : folder
-    : (extension && extensions[extension]) || file;
+  const source = fileIconSource(path, directory, expanded);
   return <img className="shell-file-icon" alt="" src={source} />;
 }

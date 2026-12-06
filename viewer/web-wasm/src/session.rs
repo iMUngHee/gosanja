@@ -2,13 +2,18 @@ use std::sync::Arc;
 
 use crate::dto::{DisplayMessage as M, LimitName};
 use gosanja_schema::snapshot::Manifest;
+use gosanja_viewer_model::structure::summary::{
+    PolicyAttachment, PolicyAvailability, ReportedSnapshot, ReportedSnapshotBuilder,
+};
 use gosanja_viewer_model::{
     Column, Limits, LoadErrorKind, SnapshotBuilder, SnapshotModel, Table, VerifiedSource,
 };
+use serde::Serialize;
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
 use crate::dto::{Problem, Request, View};
+use crate::map_view::{self, MapReply, MapRequest};
 use crate::query;
 use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
 use crate::structure_view::{self, StructureCache, StructureReply, StructureRequest};
@@ -16,11 +21,31 @@ use crate::structure_view::{self, StructureCache, StructureReply, StructureReque
 #[wasm_bindgen]
 #[derive(Debug, Default)]
 pub struct Session {
-    builder: Option<SnapshotBuilder>,
-    model: Option<Arc<SnapshotModel>>,
+    builder: Option<GraphBuilder>,
+    model: Option<LoadedGraph>,
     structure: Option<StructureCache>,
     attachment: Option<Attachment>,
     bytes: usize,
+}
+
+#[derive(Debug)]
+enum GraphBuilder {
+    Plain(SnapshotBuilder),
+    WithReport(ReportedSnapshotBuilder),
+}
+
+#[derive(Debug)]
+enum LoadedGraph {
+    Plain(Arc<SnapshotModel>),
+    WithReport(Box<ReportedSnapshot>),
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PolicyState {
+    Absent,
+    Verified { rules: Vec<String> },
+    Unavailable { reason: String },
 }
 
 #[wasm_bindgen]
@@ -31,9 +56,23 @@ impl Session {
     }
 
     pub fn begin(&mut self, manifest: &[u8]) -> Result<(), JsValue> {
+        self.begin_graph(manifest, false)
+    }
+
+    /// Starts graph intake in the member order used by the report identity.
+    pub fn begin_reported(&mut self, manifest: &[u8]) -> Result<(), JsValue> {
+        self.begin_graph(manifest, true)
+    }
+
+    fn begin_graph(&mut self, manifest: &[u8], reported: bool) -> Result<(), JsValue> {
         *self = Self::default();
         let limits = Limits::default();
-        self.builder = Some(SnapshotBuilder::begin(manifest, limits).map_err(|error| {
+        let builder = if reported {
+            ReportedSnapshotBuilder::begin(manifest, limits).map(GraphBuilder::WithReport)
+        } else {
+            SnapshotBuilder::begin(manifest, limits).map(GraphBuilder::Plain)
+        };
+        self.builder = Some(builder.map_err(|error| {
             if error.kind == LoadErrorKind::Limit {
                 if manifest.len() > limits.snapshot_bytes.min(limits.table_bytes) {
                     return Problem::limit(
@@ -84,7 +123,11 @@ impl Session {
             .find(|table| table.file_name() == name)
             .ok_or_else(|| Problem::new("table-order", M::UnknownTable))?;
         let builder = self.builder.as_mut().ok_or_else(no_builder)?;
-        builder.read_table(table, bytes).map_err(|error| {
+        let result = match builder {
+            GraphBuilder::Plain(builder) => builder.read_table(table, bytes),
+            GraphBuilder::WithReport(builder) => builder.read_table(table, Some(bytes)),
+        };
+        result.map_err(|error| {
             if error.kind == LoadErrorKind::Limit {
                 let mut problem =
                     table_limit(Limits::default(), name, self.bytes, bytes, error.line);
@@ -98,12 +141,89 @@ impl Session {
     }
 
     pub fn finish(&mut self) -> Result<(), JsValue> {
+        self.finish_graph(PolicyAttachment::default())
+    }
+
+    /// Publishes the graph after checking the policy evidence against its input identities.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript byte arrays"
+    )]
+    pub fn finish_reported(
+        &mut self,
+        descriptor: Option<Vec<u8>>,
+        report: Option<Vec<u8>>,
+        policy: Option<Vec<u8>>,
+    ) -> Result<(), JsValue> {
+        if !matches!(self.builder, Some(GraphBuilder::WithReport(_))) {
+            return Err(no_builder().into());
+        }
+        self.finish_graph(PolicyAttachment {
+            descriptor: descriptor.as_deref(),
+            report: report.as_deref(),
+            policy: policy.as_deref(),
+        })
+    }
+
+    fn finish_graph(&mut self, attachment: PolicyAttachment<'_>) -> Result<(), JsValue> {
         let builder = self.builder.take().ok_or_else(no_builder)?;
-        self.model = Some(Arc::new(
-            builder.finish().map_err(|error| Problem::load(&error))?,
-        ));
+        self.model = Some(
+            match builder {
+                GraphBuilder::Plain(builder) => builder
+                    .finish()
+                    .map(|graph| LoadedGraph::Plain(Arc::new(graph))),
+                GraphBuilder::WithReport(builder) => builder
+                    .finish(attachment)
+                    .map(|graph| LoadedGraph::WithReport(Box::new(graph))),
+            }
+            .map_err(|error| Problem::load(&error))?,
+        );
         self.structure = None;
         Ok(())
+    }
+
+    pub fn policy_state(&self) -> Result<Ts<PolicyState>, JsValue> {
+        let state = match self.model.as_ref().ok_or_else(no_snapshot)? {
+            LoadedGraph::Plain(_) => PolicyState::Absent,
+            LoadedGraph::WithReport(snapshot) => match snapshot.policy_availability() {
+                PolicyAvailability::Absent => PolicyState::Absent,
+                PolicyAvailability::Verified => PolicyState::Verified {
+                    rules: snapshot.policy_rule_names().map(str::to_owned).collect(),
+                },
+                PolicyAvailability::Unavailable(error) => PolicyState::Unavailable {
+                    reason: format!("{error:?}"),
+                },
+            },
+        };
+        state.into_ts().map_err(|error| {
+            Problem::new("binding", M::BindingFailed)
+                .with_diagnostic(error.to_string())
+                .into()
+        })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives the JavaScript value"
+    )]
+    pub fn map(&self, request: Ts<MapRequest>) -> Result<Ts<MapReply>, JsValue> {
+        let request = request.to_rust().map_err(|error| {
+            Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+        })?;
+        let reported = match &self.model {
+            Some(LoadedGraph::WithReport(snapshot)) => Some(snapshot.as_ref()),
+            _ => None,
+        };
+        map_view::project(self.model()?, reported, &request)
+            .map_err(|error| {
+                Problem::new("map", M::InvalidRequest).with_diagnostic(error.to_string())
+            })?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
     }
 
     #[expect(
@@ -134,7 +254,9 @@ impl Session {
         let request = request.to_rust().map_err(|error| {
             Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
         })?;
-        let snapshot = self.model.as_ref().ok_or_else(no_snapshot)?;
+        let Some(LoadedGraph::Plain(snapshot)) = &self.model else {
+            return Err(no_snapshot().into());
+        };
         structure_view::project(snapshot, &mut self.structure, request)?
             .into_ts()
             .map_err(|error| {
@@ -271,7 +393,10 @@ impl Session {
     }
 
     fn model(&self) -> Result<&SnapshotModel, Problem> {
-        self.model.as_deref().ok_or_else(no_snapshot)
+        match self.model.as_ref().ok_or_else(no_snapshot)? {
+            LoadedGraph::Plain(snapshot) => Ok(snapshot),
+            LoadedGraph::WithReport(snapshot) => Ok(snapshot.snapshot()),
+        }
     }
 }
 

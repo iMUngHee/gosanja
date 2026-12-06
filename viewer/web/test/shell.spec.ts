@@ -73,13 +73,13 @@ test("keyboard controls keep source, zoom and directory navigation accessible", 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/viewer/?lang=en");
   await openSnapshotUrl(page, "/bundle/example.gj");
-  const canvas = page.locator(".structure-canvas");
-  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-  const explorer = page.getByRole("region", { name: "File tree" });
-  await canvas.press("Control+b");
-  await expect(explorer).toBeVisible();
+  const canvas = page.locator(".compound-map-surface canvas[data-ready]");
+  await expect(canvas).toHaveAttribute("data-ready", "true");
+  const explorer = page.getByRole("treegrid", { name: "Explorer" });
   await canvas.press("Control+b");
   await expect(explorer).toBeHidden();
+  await canvas.press("Control+b");
+  await expect(explorer).toBeVisible();
   await canvas.press("d");
   await expect(page).toHaveURL(/map-direction=right/);
   const zoom = page.getByRole("textbox", { name: "Map zoom percentage" });
@@ -87,15 +87,18 @@ test("keyboard controls keep source, zoom and directory navigation accessible", 
   await zoom.press("Enter");
   await expect(zoom).toHaveValue("125");
   await canvas.press("+");
-  await expect(zoom).toHaveValue("156");
+  await expect(zoom).toHaveValue("150");
   await canvas.press("-");
   await expect(zoom).toHaveValue("125");
   await canvas.press("0");
-  await expect(canvas).toHaveAttribute("data-initial-fit", "complete");
-  const card = page.getByRole("combobox", { name: "Select card" });
-  await card.selectOption({ label: "src" });
+  await expect(zoom).toHaveValue("100");
+  const card = page
+    .locator(".map-accessible-items")
+    .getByRole("button", { name: "src", exact: true });
+  await card.focus();
+  await card.press("Enter");
   await canvas.press("Enter");
-  const scope = page.getByRole("navigation", { name: "Map scope" });
+  const scope = page.locator(".map-navigation");
   await expect(scope).toContainText("src");
   await canvas.press("Backspace");
   await expect(scope).not.toContainText("src");
@@ -111,7 +114,7 @@ test("keyboard controls keep source, zoom and directory navigation accessible", 
   await expect(reader.getByLabel("Find in source")).toBeFocused();
   await page.keyboard.press("Control+g");
   await expect(reader.locator("[data-source-line]")).toBeFocused();
-  await reader.getByLabel("Find in source").press("Escape");
+  await canvas.press("Escape");
   await expect(reader).toBeHidden();
 });
 

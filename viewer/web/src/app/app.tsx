@@ -16,7 +16,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { DisplayText, Row, View } from "../../bindings/gosanja_web.js";
+import type {
+  DisplayText,
+  PolicyState,
+  Row,
+  View,
+} from "../../bindings/gosanja_web.js";
 import {
   remoteSnapshotInput,
   snapshotAddress,
@@ -29,7 +34,7 @@ import {
 import type { Problem, SnapshotInput } from "../data/input.js";
 import { Snapshot, type WorkspaceAction } from "../screens/map/snapshot.js";
 import { Dashboard } from "../screens/summary/dashboard.js";
-import type { MapDirection, Navigation } from "../data/navigation.js";
+import type { MapDirection, Navigation, OpenMap } from "../data/navigation.js";
 import { themes, type Theme } from "../theme/schemes.js";
 import {
   applyPalette,
@@ -156,6 +161,9 @@ function Viewer({
   const [counts, setCounts] = useState(
     () => new URLSearchParams(location.search).get("counts") !== "0",
   );
+  const [alwaysMapLabels, setAlwaysMapLabels] = useState(
+    () => new URLSearchParams(location.search).get("map-labels") === "1",
+  );
   const [activeSection, setActiveSection] = useState<Navigation["section"]>(
     bookmark.navigation?.section ?? "Structure",
   );
@@ -189,6 +197,8 @@ function Viewer({
   >([]);
   const [overview, setOverview] = useState<View>();
   const [hasOriginals, setHasOriginals] = useState(false);
+  const [snapshotIdentity, setSnapshotIdentity] = useState<string>();
+  const [policy, setPolicy] = useState<PolicyState>();
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const problemCause = useProblemDescription(problem);
@@ -214,6 +224,7 @@ function Viewer({
           previous.offset !== next.offset ||
           JSON.stringify(previous.structure) !==
             JSON.stringify(next.structure) ||
+          JSON.stringify(previous.map) !== JSON.stringify(next.map) ||
           JSON.stringify(previous.route) !== JSON.stringify(next.route) ||
           JSON.stringify(previous.focus) !== JSON.stringify(next.focus) ||
           previous.site?.offset !== next.site?.offset);
@@ -285,6 +296,8 @@ function Viewer({
     else address.searchParams.delete("colors");
     if (counts) address.searchParams.delete("counts");
     else address.searchParams.set("counts", "0");
+    if (alwaysMapLabels) address.searchParams.set("map-labels", "1");
+    else address.searchParams.delete("map-labels");
     if (address.href !== location.href)
       globalThis.history.replaceState(globalThis.history.state, "", address);
     try {
@@ -295,7 +308,7 @@ function Viewer({
     } catch {
       // The current URL retains the scheme while browser storage is unavailable.
     }
-  }, [theme, palette, counts, overview, comparing, parked]);
+  }, [theme, palette, counts, alwaysMapLabels, overview, comparing, parked]);
 
   useEffect(() => {
     function restoreAddress(event: PopStateEvent) {
@@ -307,6 +320,9 @@ function Viewer({
           : undefined;
       setPalette(restorePalette(saved.theme));
       setCounts(new URLSearchParams(location.search).get("counts") !== "0");
+      setAlwaysMapLabels(
+        new URLSearchParams(location.search).get("map-labels") === "1",
+      );
       setActiveSection(saved.navigation?.section ?? "Structure");
       setStatusHideTests(saved.navigation?.hideTests ?? false);
       setAction(undefined);
@@ -449,6 +465,8 @@ function Viewer({
         setParked(false);
         setNavigationRevision((revision) => revision + 1);
         setHasOriginals(reply.hasOriginals);
+        setSnapshotIdentity(reply.identity);
+        setPolicy(reply.policy);
         setOverview(reply.view);
         performance.mark("gosanja:snapshot-ready", {
           detail: { bytes: reply.bytes, linearBytes: reply.linear_bytes },
@@ -464,6 +482,39 @@ function Viewer({
       if (current === generation.current) setBusy(false);
     }
   }
+
+  const openMap: OpenMap = async (
+    scope,
+    {
+      snapshot,
+      hideTests = navigation.current?.hideTests ?? false,
+      ...map
+    } = {},
+  ) => {
+    const directory = scope.kind === "directory" ? scope.path : "";
+    const next: Navigation = {
+      section: "Structure",
+      directory,
+      route:
+        map.selection?.kind === "file"
+          ? { kind: "file", path: map.selection.path }
+          : { kind: "files", directory },
+      offset: 0,
+      hideTests,
+      map: { scope, ...map },
+    };
+    if (snapshot) {
+      originalSelection.current = next;
+      await open(snapshot);
+      if (originalSelection.current === next)
+        originalSelection.current = undefined;
+      return navigation.current === next;
+    }
+    navigate(next);
+    setInitialNavigation(next);
+    setNavigationRevision((revision) => revision + 1);
+    return true;
+  };
 
   async function onDrop(transfer: DataTransfer | null) {
     if (!transfer || busy) return;
@@ -708,7 +759,7 @@ function Viewer({
       openSettings={() => showOverlay("settings")}
       toggleExplorer={() => requestAction("explorer")}
       toggleReader={() => requestAction("reader")}
-      openGaps={() => requestAction("gaps")}
+      openGaps={() => void openMap({ kind: "snapshot" }, { panel: "gaps" })}
       scheme={palette.name === "Custom" ? copy.custom : palette.name}
       language={locale === "ko" ? "한국어" : "English"}
       hideTests={statusHideTests}
@@ -786,14 +837,19 @@ function Viewer({
               send={worker.current.send}
               initial={initialNavigation}
               onNavigate={navigate}
+              openMap={openMap}
               cachedSource={cachedSource}
               sourceFolder={sourceFolder}
               hasOriginals={hasOriginals}
+              snapshotIdentity={snapshotIdentity}
+              policy={policy}
               wrapSource={wrapSource}
               mapDirection={mapDirection}
               toggleDirection={toggleDirection}
               action={action}
               showCounts={counts}
+              alwaysMapLabels={alwaysMapLabels}
+              theme={theme + JSON.stringify(palette.custom.colors)}
             />
           </div>
         )}
@@ -897,9 +953,12 @@ function Viewer({
           setDirection={changeDirection}
           counts={counts}
           setCounts={setCounts}
+          alwaysMapLabels={alwaysMapLabels}
+          setAlwaysMapLabels={setAlwaysMapLabels}
           restore={() => {
             setPalette(defaultPalette);
             setCounts(true);
+            setAlwaysMapLabels(false);
             changeLanguage();
             changeDirection("down");
           }}

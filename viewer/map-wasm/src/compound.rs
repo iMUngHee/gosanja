@@ -125,6 +125,15 @@ pub struct CompoundFocus {
 
 #[derive(Debug)]
 #[wasm_bindgen(getter_with_clone)]
+pub struct CompoundLabels {
+    #[wasm_bindgen(readonly)]
+    pub labels: Uint32Array,
+    #[wasm_bindgen(readonly)]
+    pub label_boxes: Float64Array,
+}
+
+#[derive(Debug)]
+#[wasm_bindgen(getter_with_clone)]
 pub struct CompoundHit {
     #[wasm_bindgen(readonly)]
     pub kind: MapSelection,
@@ -358,6 +367,22 @@ impl CompoundMapScene {
             items: Uint32Array::from(items.as_slice()),
             directions: Uint32Array::from(directions.as_slice()),
             unplaced_labels: Uint32Array::from(focus.unplaced_labels.as_slice()),
+        }
+    }
+
+    #[must_use]
+    pub fn requested_labels(&self, ids: &[u32]) -> CompoundLabels {
+        let mut labels = Vec::new();
+        let mut boxes = Vec::new();
+        for (id, anchor) in self.scene.requested_labels(ids) {
+            labels.push(id);
+            boxes.extend(anchor.bounds.min);
+            boxes.extend(anchor.bounds.size());
+            boxes.extend(anchor.attach);
+        }
+        CompoundLabels {
+            labels: Uint32Array::from(labels.as_slice()),
+            label_boxes: Float64Array::from(boxes.as_slice()),
         }
     }
 

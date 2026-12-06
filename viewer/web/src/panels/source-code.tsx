@@ -132,6 +132,19 @@ export function SourceCode({
 
   useLayoutEffect(() => setMeasured(new Map()), [source, wrap, extent.width]);
 
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    if (!box || wrap || anchor?.line === undefined) return;
+    const mark = box.querySelector(`[data-line="${anchor.line}"] mark`);
+    if (!mark) return;
+    const frame = box.getBoundingClientRect();
+    const target = mark.getBoundingClientRect();
+    const left = frame.left + 85;
+    const right = frame.right - 12;
+    if (target.left < left || target.right > right)
+      box.scrollLeft += target.left - left;
+  }, [wrap, anchor, start, end, extent.width]);
+
   useEffect(() => {
     if (!wrap || !windowRows.current) return;
     const observer = new ResizeObserver((entries) => {
@@ -194,7 +207,12 @@ export function SourceCode({
                 ? match[0] - source.starts[number]
                 : undefined;
             return (
-              <div className="code-line" data-line={number} key={number}>
+              <div
+                className="code-line"
+                data-line={number}
+                data-anchor={anchor?.line === number || undefined}
+                key={number}
+              >
                 <span className="line-number" aria-hidden="true">
                   {number + 1}
                 </span>

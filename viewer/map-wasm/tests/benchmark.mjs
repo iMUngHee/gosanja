@@ -17,11 +17,7 @@ const files = new Map([
       "text/html",
       Buffer.from(
         `<!doctype html><title>Gosanja map benchmark</title>
-        <label>Map rows <select><option value="">Select an item</option>
-        <option value="1:71">Origin</option><option value="1:90">Destination</option>
-        <option value="2:7">Call site</option></select></label>
-        <output aria-live="polite"></output>
-        <div><canvas aria-label="Module map"></canvas></div>
+        <canvas aria-label="Module map"></canvas>
         <script type="module" src="/browser-scene.mjs"></script>`,
       ),
     ],
@@ -74,18 +70,6 @@ try {
         });
         await page.goto(url);
         await page.waitForFunction(() => globalThis.benchmark);
-        const list = page.getByRole("combobox", { name: "Map rows" });
-        await page.locator("canvas").click({ position: { x: 50, y: 25 } });
-        assert.equal(await list.inputValue(), "1:71");
-        await list.focus();
-        await list.press("End");
-        await page.waitForFunction(
-          () => document.querySelector("output").value === "Call at demo.rs:12",
-        );
-        await page.goBack();
-        await page.waitForFunction(
-          () => document.querySelector("output").value === "Origin",
-        );
         for (const [nodes, edges] of [
           [200, 400],
           [2000, 5000],
@@ -102,7 +86,6 @@ try {
               dpr,
               nodes,
               edges,
-              clickKeyboardAndBack: true,
               ...result,
               paintP95: p95(paintTimes),
               frameP95: p95(frames),

@@ -21,6 +21,11 @@ type LocalMembers = {
 
 export type BundleFile = LocalMembers & { close: () => void };
 export type OriginalReader = (path: string) => Promise<Uint8Array | undefined>;
+type PolicyAttachment = {
+  descriptor?: Uint8Array;
+  report?: Uint8Array;
+  policy?: Uint8Array;
+};
 
 export async function openBundle(
   input: Input,
@@ -82,6 +87,47 @@ function unreadable(file: string, diagnostic: string): Problem {
     file,
     diagnostic,
     message: { label: "sourceOpenFailed" },
+  };
+}
+
+export async function policyAttachment(
+  input: Input,
+  bundle: BundleFile | undefined,
+  limits: Admission,
+): Promise<PolicyAttachment | undefined> {
+  const [descriptor, report, policy] = limits.structure_files;
+  const files =
+    "files" in input && !bundle
+      ? bundleFiles(input.files, limits.files, false, limits.structure_files)
+      : undefined;
+  const read = async (name: string, limit: number) => {
+    const checkSize = (size: number) => {
+      if (size > limit)
+        throw unreadable(
+          name,
+          "Structure attachment member exceeds its size limit",
+        );
+    };
+    if ("base" in input)
+      return fetchTable(new URL(name, input.base), name, checkSize, true);
+    const member = bundle?.member(name);
+    if (member) {
+      checkSize(member.size);
+      return member.read();
+    }
+    const file = files?.get(name);
+    if (!file) return undefined;
+    checkSize(file.size);
+    return new Uint8Array(await file.arrayBuffer());
+  };
+  const marker = await read(descriptor, limits.source_descriptor_bytes);
+  if (!marker && "base" in input) return undefined;
+  const evidence = await read(report, limits.structure_report_bytes);
+  if (!marker && !evidence) return undefined;
+  return {
+    descriptor: marker,
+    report: evidence,
+    policy: await read(policy, limits.structure_policy_bytes),
   };
 }
 

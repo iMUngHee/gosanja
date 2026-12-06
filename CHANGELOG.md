@@ -57,6 +57,15 @@ change may break compatibility, and an entry here says so when it does.
 - Compare draws its map with the compound scene. Count changes have
   room for both values, and a shared line reports hidden directions
   from the selected stroke or arrival.
+- Map opens folders and files in a nested scene with an expandable file
+  tree, verified source and grouped reference evidence. Test, role and
+  minimum-count filters use the same projected directions as the map.
+  Verified structure reports add module groups and rule verdicts. Move a
+  card to save that position for the snapshot and scope, or reset the
+  automatic layout. Settings can show reference counts on the map
+  independently of card counts.
+- The internal flat `MapScene` bindings have been retired. Map, Compare
+  and the Iced proof use `CompoundMapScene`.
 
 ## 0.6.0
 

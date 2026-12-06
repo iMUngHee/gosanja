@@ -49,6 +49,8 @@ export function Settings({
   setDirection,
   counts,
   setCounts,
+  alwaysMapLabels,
+  setAlwaysMapLabels,
   restore,
 }: {
   copy: ShellCopy;
@@ -62,6 +64,8 @@ export function Settings({
   setDirection: (direction: MapDirection) => void;
   counts: boolean;
   setCounts: (counts: boolean) => void;
+  alwaysMapLabels: boolean;
+  setAlwaysMapLabels: (show: boolean) => void;
   restore: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -300,6 +304,20 @@ export function Settings({
             disallowEmptySelection
             selectedKeys={[counts ? "on" : "off"]}
             onSelectionChange={(keys) => setCounts(keys.has("on"))}
+          >
+            <ToggleButton id="on">{copy.on}</ToggleButton>
+            <ToggleButton id="off">{copy.off}</ToggleButton>
+          </ToggleButtonGroup>
+        </div>
+        <div className="shell-settings-row">
+          <span>{copy.alwaysMapLabels}</span>
+          <ToggleButtonGroup
+            aria-label={copy.alwaysMapLabels}
+            className="shell-segment"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[alwaysMapLabels ? "on" : "off"]}
+            onSelectionChange={(keys) => setAlwaysMapLabels(keys.has("on"))}
           >
             <ToggleButton id="on">{copy.on}</ToggleButton>
             <ToggleButton id="off">{copy.off}</ToggleButton>

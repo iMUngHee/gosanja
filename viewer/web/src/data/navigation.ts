@@ -1,11 +1,16 @@
 import type {
   Location,
+  MapKey,
+  MapScope,
+  MapSelectionKey,
+  MapRequest,
   Route,
   StructureRole,
   StructureScope,
   Row,
   View,
 } from "../../bindings/gosanja_web.js";
+import type { SnapshotInput } from "./input.ts";
 
 export type StructureBookmark = {
   scope: StructureScope;
@@ -29,6 +34,36 @@ export const structureRoles = [
 
 export type MapDirection = "down" | "right";
 
+export const mapRoles = [
+  "import",
+  "write",
+  "read",
+  "render",
+  "generated",
+  "test",
+  "forward-definition",
+  "unknown",
+] as const satisfies NonNullable<MapRequest["roles"]>;
+
+export type MapBookmark = {
+  scope: MapScope;
+  selection?: MapSelectionKey;
+  expanded?: MapKey[];
+  roles?: NonNullable<MapRequest["roles"]>;
+  minimum?: number;
+  panel?: "source" | "definitions" | "outgoing" | "incoming" | "gaps";
+};
+
+export type MapOpenOptions = Omit<MapBookmark, "scope"> & {
+  hideTests?: boolean;
+  snapshot?: SnapshotInput;
+};
+
+export type OpenMap = (
+  scope: MapScope,
+  options?: MapOpenOptions,
+) => Promise<boolean>;
+
 export type Navigation = {
   section: "Overview" | "Structure" | "Confidence";
   directory: string;
@@ -45,6 +80,7 @@ export type Navigation = {
   hideTests?: boolean;
   target?: string;
   structure?: StructureBookmark;
+  map?: MapBookmark;
 };
 
 export const navigationLimit = 8192;
@@ -68,4 +104,5 @@ export type DashboardProps = {
   openItem: (row: Row) => void;
   openStructure: () => void;
   openConfidence: () => void;
+  openMap: OpenMap;
 };

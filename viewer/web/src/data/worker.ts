@@ -5,6 +5,9 @@ import init, {
 } from "../../bindings/gosanja_web.js";
 import type {
   Row,
+  PolicyState,
+  MapReply,
+  MapRequest,
   Request,
   SourceRequest,
   SourceEvidence,
@@ -21,7 +24,11 @@ import {
 import type { Problem, SnapshotInput } from "./input.js";
 import { SourceSyntax } from "./source-syntax.js";
 import type { Tokens } from "./source-syntax.js";
-import { openBundle, originalReader } from "./source-input.ts";
+import {
+  openBundle,
+  originalReader,
+  policyAttachment,
+} from "./source-input.ts";
 import type { BundleFile, OriginalReader } from "./source-input.ts";
 
 import {
@@ -36,11 +43,12 @@ export type SnapshotCommand = { id: number } & (
   | { kind: "open"; input: SnapshotInput }
   | { kind: "query"; query: Request }
   | { kind: "structure"; query: StructureRequest }
+  | { kind: "map"; query: MapRequest }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
   | { kind: "source"; source: SourceRequest }
   | { kind: "open-source"; path: string; source: SourceRequest }
   | { kind: "markers"; hideTests: boolean }
-  | { kind: "source-lines"; path: string; file: File; lines: number[] }
+  | { kind: "source-lines"; path: string; file?: File; lines: number[] }
   | { kind: "syntax"; revision: number; start: number; lines: number }
   | { kind: "detach" }
 );
@@ -66,9 +74,12 @@ export type SnapshotReply = { id: number } & (
       bytes: number;
       linear_bytes: number;
       hasOriginals: boolean;
+      identity?: string;
+      policy: PolicyState;
     }
   | { kind: "result"; view: View }
   | { kind: "structure"; result: StructureReply }
+  | { kind: "map"; result: MapReply }
   | {
       kind: "source";
       evidence: SourceEvidence;
@@ -153,24 +164,68 @@ async function dispatch(command: Command) {
               )
             : command.input;
         bundle = await openBundle(input, limits, BundleDirectory);
+        let policyProblem: PolicyState | undefined;
+        const report = await policyAttachment(input, bundle, limits).catch(
+          (error: unknown) => {
+            const problem = problemFrom(error, "sourceOpenFailed");
+            policyProblem = {
+              kind: "unavailable",
+              reason: problem.diagnostic ?? problem.kind,
+            };
+            return undefined;
+          },
+        );
+        const memberDigests: [string, number[]][] = [];
         const bytes = await readSnapshot(
           input,
-          limits,
-          (name, content) => {
-            if (name === "manifest.json") candidate.begin(content);
-            else candidate.read_table(name, content);
+          report ? { ...limits, files: limits.report_graph_files } : limits,
+          async (name, content) => {
+            if (name !== "manifest.json") candidate.read_table(name, content);
+            else if (report) candidate.begin_reported(content);
+            else candidate.begin(content);
+            if (globalThis.crypto?.subtle) {
+              const bytes =
+                content.buffer instanceof ArrayBuffer
+                  ? new Uint8Array(
+                      content.buffer,
+                      content.byteOffset,
+                      content.byteLength,
+                    )
+                  : Uint8Array.from(content);
+              const hash = await crypto.subtle.digest("SHA-256", bytes);
+              memberDigests.push([name, [...new Uint8Array(hash)]]);
+            }
           },
           (file, index, count, loaded) =>
             send({ kind: "progress", file, index, count, bytes: loaded }),
           bundle?.member,
         );
-        candidate.finish();
+        if (report)
+          candidate.finish_reported(
+            report.descriptor,
+            report.report,
+            report.policy,
+          );
+        else candidate.finish();
         const view = candidate.query({
           route: { kind: "overview" },
           offset: 0,
           target: undefined,
           hide_tests: false,
         });
+        const identity = memberDigests.length
+          ? Array.from(
+              new Uint8Array(
+                await crypto.subtle.digest(
+                  "SHA-256",
+                  new TextEncoder().encode(
+                    JSON.stringify(memberDigests.sort()),
+                  ),
+                ),
+              ),
+              (byte) => byte.toString(16).padStart(2, "0"),
+            ).join("")
+          : undefined;
         let originals: OriginalReader | undefined;
         try {
           originals = await originalReader(input, bundle, candidate, limits);
@@ -188,6 +243,8 @@ async function dispatch(command: Command) {
           view,
           bytes,
           hasOriginals: Boolean(originals),
+          identity,
+          policy: policyProblem ?? candidate.policy_state(),
           linear_bytes: instance.memory.buffer.byteLength,
         });
       } catch (error) {
@@ -209,6 +266,9 @@ async function dispatch(command: Command) {
         break;
       case "structure":
         send({ kind: "structure", result: session.structure(command.query) });
+        break;
+      case "map":
+        send({ kind: "map", result: session.map(command.query) });
         break;
       case "attach": {
         cancelSyntax();
@@ -257,9 +317,15 @@ async function dispatch(command: Command) {
       case "source-lines": {
         const { path, file, lines } = command;
         const maximum = admission().source_bytes;
-        if (file.size > maximum)
+        if (file && file.size > maximum)
           throw beyondLimit(path, "sourceBytes", maximum, file.size);
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const bytes = file
+          ? new Uint8Array(await file.arrayBuffer())
+          : await active?.originals?.(path);
+        if (!bytes) {
+          send({ kind: "source-unavailable" });
+          break;
+        }
         send({
           kind: "source-lines",
           snippets: session.source_lines(path, bytes, Uint32Array.from(lines)),

@@ -162,7 +162,9 @@ pub(super) fn build(
         arrivals[index].members.push(direction.id);
         route.arrival = index;
     }
-    place_labels(routes, &strokes, obstacle_boxes, labels);
+    if routes.len() <= 128 {
+        place_labels(routes, &strokes, obstacle_boxes, labels, routes.len() <= 12);
+    }
     (strokes, arrivals)
 }
 
@@ -184,17 +186,13 @@ fn straight_cuts(raw: &[Vec<Piece>]) -> BTreeMap<(usize, u64), Vec<f64>> {
     cuts
 }
 
-fn place_labels(
+pub(super) fn place_labels(
     routes: &mut [RoutedDirection],
     strokes: &[Stroke],
     obstacle_boxes: &[Rect],
     labels: &BTreeMap<u32, LabelSize>,
+    margin: bool,
 ) {
-    // The small overview draws all counts. Larger scenes ask for counts in
-    // the focus view; their full geometry need not carry thousands of labels.
-    if routes.len() > 128 {
-        return;
-    }
     let mut reserved = Vec::new();
     for route in routes.iter_mut() {
         let Some(size) = label_size(&route.direction, labels) else {
@@ -256,7 +254,7 @@ fn place_labels(
             route.label = Some(label);
         }
     }
-    if routes.len() <= 12 {
+    if margin {
         place_margin_labels(routes, strokes, obstacle_boxes, &mut reserved, labels);
     }
 }

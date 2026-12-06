@@ -2,6 +2,7 @@ import type { Problem } from "../data/input.js";
 import { useDisplay } from "../i18n/display-text.js";
 import { Fragment } from "react";
 import { useLayoutEffect, useMemo, useRef } from "react";
+import { Button, Disclosure, DisclosurePanel } from "react-aria-components";
 import type {
   Location,
   Route,
@@ -531,7 +532,13 @@ export function ScopeList({ overview }: { overview: View }) {
     </>
   );
 }
-function SitePreview({ line, location }: { line: string; location: Location }) {
+export function SitePreview({
+  line,
+  location,
+}: {
+  line: string;
+  location: Location;
+}) {
   const { messages } = useDisplay();
   const code = useRef<HTMLElement>(null);
   const mark = useRef<HTMLElement>(null);
@@ -685,35 +692,39 @@ export function Coverage({
     unavailable: messages.coverageUnavailable,
   }[coverage.status];
   return (
-    <details className={"coverage " + coverage.status}>
-      <summary>{label}</summary>
-      {coverage.issues > 0 && <p>{messages.indexingNotes(coverage.issues)}</p>}
-      <ul>
-        {coverage.layers.map((entry, index) => (
-          <li key={index}>
-            {text(entry.label)} · {text(entry.value)}
-          </li>
-        ))}
-      </ul>
-      {coverage.notes.length > 0 && (
+    <Disclosure className={"coverage " + coverage.status}>
+      <Button slot="trigger">{label}</Button>
+      <DisclosurePanel>
+        {coverage.issues > 0 && (
+          <p>{messages.indexingNotes(coverage.issues)}</p>
+        )}
         <ul>
-          {coverage.notes.map((note, index) => (
+          {coverage.layers.map((entry, index) => (
             <li key={index}>
-              {wrapPaths && note.id === "gapNote" && note.path ? (
-                <>
-                  {note.code} · <PathLabel path={note.path} wrap /> ·{" "}
-                  {gapDescription(note.code)}
-                </>
-              ) : (
-                text(note)
-              )}
+              {text(entry.label)} · {text(entry.value)}
             </li>
           ))}
         </ul>
-      )}
-      {coverage.issues > coverage.notes.length && (
-        <p>{messages.browseGapRows}</p>
-      )}
-    </details>
+        {coverage.notes.length > 0 && (
+          <ul>
+            {coverage.notes.map((note, index) => (
+              <li key={index}>
+                {wrapPaths && note.id === "gapNote" && note.path ? (
+                  <>
+                    {note.code} · <PathLabel path={note.path} wrap /> ·{" "}
+                    {gapDescription(note.code)}
+                  </>
+                ) : (
+                  text(note)
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {coverage.issues > coverage.notes.length && (
+          <p>{messages.browseGapRows}</p>
+        )}
+      </DisclosurePanel>
+    </Disclosure>
   );
 }

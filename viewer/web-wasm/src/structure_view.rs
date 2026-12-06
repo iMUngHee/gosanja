@@ -463,6 +463,8 @@ pub struct StructureSite {
     pub target: Option<Location>,
     pub roles: Option<Vec<StructureRole>>,
     pub provenance: String,
+    pub from: String,
+    pub to: String,
 }
 
 impl From<EdgeReferenceSite<'_>> for StructureSite {
@@ -474,6 +476,8 @@ impl From<EdgeReferenceSite<'_>> for StructureSite {
                 .roles
                 .map(|roles| roles.iter().copied().map(Into::into).collect()),
             provenance: item.provenance.into(),
+            from: item.from.into(),
+            to: item.to.into(),
         }
     }
 }
@@ -699,6 +703,56 @@ fn resolve_scope(
         });
         scope = Scope::Node(next.ok_or(StructureError::UnknownScope)?.info.id);
     }
+}
+
+pub(crate) fn restore_site(
+    snapshot: &SnapshotModel,
+    bookmark: &crate::map_view::MapLegacySelection,
+    hide_tests: bool,
+) -> Result<Option<StructureSite>, StructureError> {
+    let Some(offset) = bookmark.site else {
+        return Ok(None);
+    };
+    let (modules, missing_groups) = group_rules(snapshot, &bookmark.groups)?;
+    if !missing_groups.is_empty() {
+        return Ok(None);
+    }
+    let graph = snapshot.structure(&StructureOptions {
+        sites: SiteBasis::All,
+        modules,
+        ..StructureOptions::default()
+    })?;
+    let view = graph.view(StructureQuery {
+        scope: resolve_scope(&graph, &bookmark.scope, None)?,
+        tests: if hide_tests {
+            TestView::HideTests
+        } else {
+            TestView::Include
+        },
+    })?;
+    let matches = |endpoint, saved: &str| {
+        graph
+            .node(NodeId(endpoint_id(endpoint)))
+            .is_some_and(|node| {
+                if node.kind == NodeKind::Group {
+                    saved.strip_prefix("group:") == Some(node.cluster)
+                } else {
+                    saved.strip_prefix("path:") == Some(node.path)
+                }
+            })
+    };
+    let Some(edge) = view
+        .edges()
+        .iter()
+        .find(|edge| matches(edge.from, &bookmark.from) && matches(edge.to, &bookmark.to))
+    else {
+        return Ok(None);
+    };
+    let StructureReply::Sites { items, .. } = project_sites(&view, edge, offset, bookmark.role)?
+    else {
+        return Ok(None);
+    };
+    Ok(items.into_iter().next())
 }
 
 fn group_rules(

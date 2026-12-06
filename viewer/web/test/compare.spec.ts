@@ -1442,7 +1442,9 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   await page
     .getByLabel("Choose snapshot folder", { exact: true })
     .setInputFiles(resolve(fixture, "old", "expected"));
-  await expect(page.locator("canvas.structure-canvas")).toBeVisible();
+  await expect(
+    page.locator(".compound-map-surface canvas[data-ready=true]"),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Compare releases" }),
@@ -1454,5 +1456,7 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   await expect(page.getByRole("dialog", { name: "Find" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.goBack();
-  await expect(page.locator("canvas.structure-canvas")).toBeVisible();
+  await expect(
+    page.locator(".compound-map-surface canvas[data-ready=true]"),
+  ).toBeVisible();
 });

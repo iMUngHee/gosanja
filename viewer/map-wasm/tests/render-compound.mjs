@@ -82,37 +82,25 @@ try {
           dpr === 2
             ? ["fit"]
             : pin
-              ? [
-                  "before",
-                  "default",
-                  "pin",
-                  "reset",
-                  "fit",
-                  "focus",
-                  "overview",
-                ]
-              : input.scope.endsWith("/expanded")
-                ? ["before", "default", "right", "overview"]
-                : ["default", "right", "overview"];
+              ? ["default", "pin", "reset", "fit", "focus", "overview"]
+              : ["default", "right", "overview"];
         for (const scenario of scenarios) {
           const name = `${input.scope.replaceAll("/", "-")}-${scenario}${dpr === 2 ? "-2x" : ""}`;
           const data = await page.evaluate(
             ([input, scenario, pin]) => paint(input, scenario, pin),
             [input, scenario, pin],
           );
-          if (input.directions.length <= 12 && scenario !== "before") {
+          if (input.directions.length <= 12) {
             assert.equal(data.labelsDrawn, input.directions.length, name);
             assert.deepEqual(data.labelObstructions, [], name);
           }
-          if (scenario !== "before") {
-            assert.equal(
-              data.labelsDrawn + data.unplacedLabels.length,
-              data.visibleCounts,
-              name,
-            );
-          }
+          assert.equal(
+            data.labelsDrawn + data.unplacedLabels.length,
+            data.visibleCounts,
+            name,
+          );
           assert.ok(data.camera.zoom <= 1 || scenario === "overview", name);
-          if (scenario !== "before" && data.cardClearance !== null)
+          if (data.cardClearance !== null)
             assert.ok(
               data.cardClearance >= 8 - 1e-7,
               `${name}: ${data.cardClearance}`,
@@ -155,7 +143,6 @@ async function preparePainter(useIcon) {
   const {
     default: init,
     CompoundMapScene,
-    MapScene,
     MapSelection,
   } = await import("/gosanja_map.js");
   await init();
@@ -384,65 +371,6 @@ async function preparePainter(useIcon) {
     context.stroke();
     context.setLineDash([]);
   }
-  function drawLegacy(input) {
-    const endpoints = new Set(
-      input.directions.flatMap(({ from, to }) => [from, to]),
-    );
-    const scene = new MapScene({
-      revision: 1,
-      top_down: true,
-      top_down_layout: "layered",
-      bundled: true,
-      readable: true,
-      nodes: input.items
-        .filter((i) => !i.container || endpoints.has(i.id))
-        .map((i, ordinal) => ({
-          id: i.id,
-          label: i.label,
-          rank: i.rank ?? 0,
-          ordinal,
-          width: i.width,
-        })),
-      edges: input.directions.map((d) => ({
-        id: d.id,
-        source: d.from,
-        target: d.to,
-        label: String(d.count),
-      })),
-    });
-    const data = scene.take_packed();
-    const boxes = records(data.cards, 4);
-    const points = records(data.points, 2);
-    const lines = [];
-    const bounds = boxes.reduce(union);
-    const camera = fit(bounds);
-    context.translate(camera.x, camera.y);
-    context.scale(camera.zoom, camera.zoom);
-    for (const [, , , start, length] of records(data.edges, 5)) {
-      context.beginPath();
-      context.moveTo(...points[start]);
-      for (let i = start + 1; i < start + length; i++) {
-        context.lineTo(...points[i]);
-        lines.push([...points[i - 1], ...points[i]]);
-      }
-      context.strokeStyle = palette.neutral;
-      context.lineWidth = 0.8;
-      context.stroke();
-    }
-    for (const [i, bounds] of boxes.entries()) {
-      box(bounds, 5, palette.item, palette.border);
-      text(
-        data.node_labels[i],
-        bounds[0] + 8,
-        bounds[1] + bounds[3] / 2,
-        palette.label,
-      );
-    }
-    data.free();
-    scene.free();
-    return { camera, bounds, corridors: measureCorridors(lines) };
-  }
-
   function measureCorridors(lines) {
     const corridors = [];
     for (const along of [0, 1]) {
@@ -753,7 +681,6 @@ async function preparePainter(useIcon) {
     base();
     if (input.scope !== "density-20")
       input = { ...input, items: measuredItems(input.items) };
-    if (scenario === "before") return drawLegacy(input);
     const plain = {
       ...input,
       revision: 1,
