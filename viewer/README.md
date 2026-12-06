@@ -101,6 +101,28 @@ Review the recorded definition locations under **Grouping suggestions** before a
 a group. Use **Remove group** to return its files to directory placement. A bookmark
 restores the groups you applied and the selected scope when you reopen the same snapshot.
 
+## Summarize a snapshot
+
+Open **Summary** from the rail to inspect reference cycles, verified structure
+rules, the files most depended on and places the index could not resolve.
+Select a tile or a row to open its evidence in **Map**. Structure rule figures
+are available when the snapshot includes a report verified against its graph
+and policy. The rules table separates report references, map references and
+references whose target definition could not be resolved. The Summary uses
+the available rule or index test-file list for its reference figures and
+preview. Use the switch in **Map** to change which test files it shows.
+
+Open **Indexing gaps** from the Summary to see kinds by count. Expand a kind
+to see its files in count order. Choose a file to open its recorded locations
+and verify the original when available.
+
+Use **Choose a snapshot to compare** to open a previous bundle or directory
+directly. The Summary can compare two snapshots without a diff. If a layer or
+tool affects comparability, both observations stay visible and the screen gives
+the reason a change is unavailable. Links from removed rows open the previous
+snapshot. See [the comparison query notes](docs/summary-comparison.md) for
+the counting and matching rules.
+
 ## Compare releases
 
 Choose **Compare releases** on the open screen or **Compare** in the snapshot

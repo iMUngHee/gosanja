@@ -1,4 +1,7 @@
 use gosanja_schema::position::Range;
+use gosanja_viewer_model::structure::summary::{
+    PolicyCountBasis, PolicyGrouping, PolicyReferenceSite, PolicyRelation, PolicyTargetPlacement,
+};
 use gosanja_viewer_model::{
     Coverage, CoverageIssue, CoverageStatus, LoadError, LoadErrorKind, PositionError, QueryError,
     SourceError,
@@ -22,6 +25,49 @@ pub struct Admission {
     pub bundle_bytes: u32,
     pub bundle_end_bytes: u32,
     pub source_descriptor_bytes: u32,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct ReportCountBasis {
+    relations: Vec<String>,
+    reference_site: &'static str,
+    target_placement: &'static str,
+    group_by: &'static str,
+    exclude_tests: bool,
+    test_entity_and_ancestors: bool,
+}
+
+impl From<PolicyCountBasis<'_>> for ReportCountBasis {
+    fn from(basis: PolicyCountBasis<'_>) -> Self {
+        Self {
+            relations: basis
+                .relations
+                .iter()
+                .map(|relation| {
+                    match relation {
+                        PolicyRelation::Ref => "ref",
+                        PolicyRelation::Implements => "implements",
+                    }
+                    .into()
+                })
+                .collect(),
+            reference_site: match basis.reference_site {
+                PolicyReferenceSite::First => "first",
+                PolicyReferenceSite::All => "all",
+            },
+            target_placement: match basis.target_placement {
+                PolicyTargetPlacement::UniqueGroup => "unique-group",
+                PolicyTargetPlacement::DirectDefinition => "direct-definition",
+            },
+            group_by: match basis.group_by {
+                PolicyGrouping::File => "file",
+                PolicyGrouping::Module => "module",
+                PolicyGrouping::WorkspacePackage => "workspace-package",
+            },
+            exclude_tests: basis.exclude_tests,
+            test_entity_and_ancestors: basis.test_entity_and_ancestors,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Tsify)]

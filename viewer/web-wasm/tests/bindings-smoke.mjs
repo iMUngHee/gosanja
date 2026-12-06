@@ -275,6 +275,38 @@ try {
       });
       assert(rootMap.cards.length);
       assert.equal(rootMap.active_rule !== undefined, available);
+      const summary = session.summary({ limit: 4 });
+      assert.equal(summary.current.files, 2);
+      assert.equal(summary.current.policy !== undefined, available);
+      assert.equal(
+        summary.current.reference_basis,
+        available ? "policy-tests" : "all",
+      );
+      assert.deepEqual(
+        summary.current.group_gaps.map(({ scope }) => scope),
+        available
+          ? [
+              { kind: "policy-module", rule: "rendering", name: "entry" },
+              { kind: "policy-module", rule: "rendering", name: "views" },
+            ]
+          : [{ kind: "directory", path: "src" }],
+      );
+      if (available) {
+        assert.equal(
+          summary.current.policy.declarations.items[0].references,
+          "3",
+        );
+        assert.equal(
+          summary.current.policy.declarations.items[1].unresolved,
+          "0",
+        );
+        assert.equal(summary.current.policy.undeclared_pairs, 0);
+        assert(summary.current.policy.basis.relations.includes("ref"));
+      }
+      const paired = session.summary_compare(session, { limit: 4 });
+      assert.equal(paired.comparison.files.delta, 0);
+      assert.equal(paired.comparison.inventory.files_added, 0);
+      assert.equal(paired.comparison.inventory.definitions_removed, 0);
     }
   } finally {
     archive.free();

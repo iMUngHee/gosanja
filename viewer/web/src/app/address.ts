@@ -230,6 +230,10 @@ function mapFrom(value: unknown): MapBookmark | undefined {
   ] as const;
   return {
     scope,
+    policyRule:
+      typeof saved.policyRule === "string" && saved.policyRule.length > 0
+        ? saved.policyRule
+        : undefined,
     selection: mapSelectionFrom(saved.selection),
     expanded: expanded?.every((entry) => entry !== undefined)
       ? expanded
@@ -314,6 +318,8 @@ export function readAddress(query = location.search) {
     mapDirection,
     language: localeFrom(search.get("lang")),
     snapshot: search.get("snapshot") ?? undefined,
+    summaryPrevious: search.get("summary-previous") ?? undefined,
+    summaryLocal: search.get("summary-local") === "1",
   };
 }
 
@@ -341,6 +347,12 @@ export function writeAddress(
   leaveComparison = false,
 ) {
   const url = new URL(location.href);
+  const sameInput =
+    history.state?.input === input && history.state?.documentId === documentId;
+  if (!sameInput && mode === "push") {
+    url.searchParams.delete("summary-previous");
+    url.searchParams.delete("summary-local");
+  }
   if (leaveComparison) {
     url.searchParams.delete("mode");
     for (const name of [...url.searchParams.keys()]) {
@@ -358,8 +370,23 @@ export function writeAddress(
     history.state?.input !== input ||
     history.state?.documentId !== documentId
   ) {
-    const state = { input, documentId };
+    const state = {
+      input,
+      documentId,
+      summaryInput: sameInput ? history.state?.summaryInput : undefined,
+    };
     if (mode === "push") history.pushState(state, "", url);
     else history.replaceState(state, "", url);
+  }
+}
+
+export function writeSummaryChoice(input?: number, address?: string) {
+  const url = new URL(location.href);
+  url.searchParams.delete("summary-previous");
+  url.searchParams.delete("summary-local");
+  if (address) url.searchParams.set("summary-previous", address);
+  else if (input !== undefined) url.searchParams.set("summary-local", "1");
+  if (url.href !== location.href || history.state?.summaryInput !== input) {
+    history.pushState({ ...history.state, summaryInput: input }, "", url);
   }
 }

@@ -7,8 +7,6 @@ import type {
   Route,
   StructureRole,
   StructureScope,
-  Row,
-  View,
 } from "../../bindings/gosanja_web.js";
 import type { SnapshotInput } from "./input.ts";
 
@@ -47,6 +45,7 @@ export const mapRoles = [
 
 export type MapBookmark = {
   scope: MapScope;
+  policyRule?: string;
   selection?: MapSelectionKey;
   expanded?: MapKey[];
   roles?: NonNullable<MapRequest["roles"]>;
@@ -95,14 +94,4 @@ export const sections = [
 ] as const;
 export type Section = (typeof sections)[number];
 
-export type DashboardProps = {
-  overview: View;
-  rows: Row[];
-  offset: number;
-  previous: boolean;
-  page: (forward: boolean) => void;
-  openItem: (row: Row) => void;
-  openStructure: () => void;
-  openConfidence: () => void;
-  openMap: OpenMap;
-};
+export type DashboardProps = { openMap: OpenMap };

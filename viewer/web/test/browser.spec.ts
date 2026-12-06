@@ -6,6 +6,7 @@ import {
   chooseSetting,
   chooseLanguage,
   openWholeSnapshotGaps,
+  openGapKind,
 } from "./shell-controls.ts";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
@@ -93,62 +94,54 @@ test("the narrow rail keeps Map, Summary, Compare and Settings reachable in both
   }
 });
 
-test("opening the Overview drawer keeps tile labels and counts on one line", async ({
+test("Summary tile labels and counts fit in a narrow viewer", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/");
   await openUrl(page, "/snap/ts-flow/");
   await showSummary(page);
-  const files = page.getByRole("list", { name: "Project files and folders" });
-  await files.getByRole("button", { name: "src", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "Selection details" }),
-  ).toBeVisible();
   for (const width of [740, 1001]) {
     await page.setViewportSize({ width, height: 480 });
-    const text = page.locator(".dashboard-tiles .tile :is(strong, data)");
+    const text = page.locator(".summary-tile > :is(span:first-child, b)");
     await expect(text).toHaveCount(8);
     const wrapped = await text.evaluateAll((labels) =>
       labels.flatMap((label) => {
         const range = document.createRange();
         range.selectNodeContents(label);
-        const tile = label.closest(".tile")!.getBoundingClientRect();
+        const tile = label.closest(".summary-tile")!.getBoundingClientRect();
         const rects = Array.from(range.getClientRects());
-        return rects.length === 1 && rects[0].right <= tile.right - 1
+        const lineHeight = parseFloat(getComputedStyle(label).lineHeight);
+        return rects.length > 0 &&
+          label.getBoundingClientRect().height <= lineHeight + 1 &&
+          rects.every(
+            (rect) => rect.left >= tile.left && rect.right <= tile.right - 1,
+          )
           ? []
           : [label.textContent];
       }),
     );
     expect(wrapped).toEqual([]);
   }
-  await page.getByRole("button", { name: "Close details" }).click();
-  await expect(
-    page.getByRole("region", { name: "Selection details" }),
-  ).toHaveCount(0);
 });
 
-test("a Korean Overview drawer keeps the gap note text and path together", async ({
+test("a Korean Summary gap tile opens the localized reason and full file path", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 740, height: 480 });
   await page.goto("/viewer/?lang=ko");
   await openUrl(page, "/snap/ts-flow/");
   await showSummary(page);
-  await page
-    .locator(".dashboard")
-    .getByRole("button", { name: "src", exact: true })
-    .click();
-  const coverage = page.locator(".dashboard-layout .detail-panel .coverage");
-  await coverage.getByRole("button").click();
-  const note = coverage.locator("li").filter({ hasText: "src/Badge.svelte" });
-  await expect(note).toHaveText(
-    "skipped-file · src/Badge.svelte · 계층이 처리하지 못한 파일을 보고함",
-  );
-  expect(await note.locator(".source-path > span").allTextContents()).toEqual([
-    "src/",
-    "Badge.svelte",
-  ]);
+  await page.getByRole("link", { name: /^색인하지 못한 곳/ }).press("Enter");
+  const panel = page.locator(".map-selection").getByRole("tabpanel");
+  const kind = await openGapKind(page, "skipped-file");
+  await expect(kind).toContainText("계층이 처리하지 못한 파일을 보고함");
+  const file = panel.getByRole("button", {
+    name: /src\/Badge\.svelte/,
+  });
+  await file.click();
+  await expect(panel).toContainText("src/Badge.svelte");
+  await expect(panel).toContainText("adapter:typescript/base");
 });
 
 test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
@@ -160,6 +153,7 @@ test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
   await expect(
     panel.getByRole("tab", { name: "Indexing gaps" }),
   ).toHaveAttribute("aria-selected", "true");
+  await openGapKind(page, "skipped-file");
   await expect(
     panel.getByRole("button", { name: /Badge\.svelte/ }).first(),
   ).toBeVisible();
@@ -187,7 +181,8 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
     .setInputFiles(await localBundle("rust-basic"));
   await expect(page.locator(".shell-project-name")).toBeVisible();
   await showSummary(page);
-  const overview = await page.locator(".widget-rows").innerText();
+  const tiles = page.locator(".summary-tile");
+  const summary = await tiles.allInnerTexts();
   const files = await Promise.all(
     (await localBundle("rust-basic")).map(async (path) => ({
       name: path.split("/").at(-1)!,
@@ -203,13 +198,13 @@ test("local chooser, drop and same- or cross-origin URLs open the deployed build
   await page.locator(".shell-content").dispatchEvent("drop", { dataTransfer });
   await expect(page.locator("canvas[data-zoom]")).toBeVisible();
   await showSummary(page);
-  await expect(page.locator(".widget-rows")).toHaveText(overview, {
+  await expect(tiles).toHaveText(summary, {
     useInnerText: true,
   });
   await openUrl(page, "/snap/rust-basic");
   await expect(page.locator("canvas[data-zoom]")).toBeVisible();
   await showSummary(page);
-  await expect(page.locator(".widget-rows")).toHaveText(overview, {
+  await expect(tiles).toHaveText(summary, {
     useInnerText: true,
   });
   for (const fixture of ["go-basic", "ts-basic"]) {
@@ -460,17 +455,24 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
       fullPage: true,
     });
   await showSummary(page);
-  const tree = page.getByRole("list", { name: "Project files and folders" });
-  await expect(tree).toContainText("2 files · 9 definitions · 0 gaps");
-  await tree.getByRole("button", { name: "src", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "Selection details" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Close details" }).click();
   await page
-    .locator(".shell-rail")
-    .getByRole("button", { name: "Map", exact: true })
-    .click();
+    .getByRole("button", { name: "Map items", exact: true })
+    .press("Enter");
+  await page
+    .getByRole("navigation", { name: "Map scope" })
+    .getByRole("link", { name: "src", exact: true })
+    .press("Enter");
+  await expect
+    .poll(
+      () =>
+        JSON.parse(new URL(page.url()).searchParams.get("view") ?? "{}").map
+          ?.scope,
+    )
+    .toEqual({ kind: "directory", path: "src" });
+  await expect(page.locator(".shell-status-facts")).toContainText(
+    "Definitions 9",
+  );
+  await expect(page.locator(".shell-gap-total")).toContainText("0");
   await openTreeFile(page, entity.def.file);
   await page
     .locator(".map-selection")
@@ -582,18 +584,12 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
 }) => {
   await page.goto("/viewer/?lang=en");
   await openUrl(page, "/snap/go-flow/");
-  await showSummary(page);
-  const relations = page
-    .getByLabel("Snapshot summary")
-    .locator(".tile")
-    .filter({ hasText: "Relationships" });
-  const recorded = Number(
-    await relations.locator("data").getAttribute("value"),
-  );
-  await page
-    .locator(".shell-rail")
-    .getByRole("button", { name: "Map", exact: true })
-    .click();
+  const testStatus = page.locator(".shell-status-preferences");
+  const including = testStatus.getByRole("button", {
+    name: "Includes test files",
+    exact: true,
+  });
+  await expect(including).toBeEnabled();
   const tree = await openExplorer(page);
   await expect(
     tree.getByRole("row", { name: "flow_test.go", exact: true }),
@@ -610,7 +606,6 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await expect(
     page.getByRole("button", { name: "2 test files hidden" }),
   ).toBeVisible();
-  const testStatus = page.locator(".shell-status-preferences");
   const excluding = testStatus.getByRole("button", {
     name: "Excludes test files",
     exact: true,
@@ -620,20 +615,21 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await expect(
     tree.getByRole("row", { name: "flow_test.go", exact: true }),
   ).toBeVisible();
-  const including = testStatus.getByRole("button", {
-    name: "Includes test files",
-    exact: true,
-  });
   await expect(including).toHaveAttribute("aria-pressed", "true");
   await including.click();
   await expect(excluding).toBeVisible();
   await showSummary(page);
-  await expect
-    .poll(async () =>
-      Number(await relations.locator("data").getAttribute("value")),
-    )
-    .toBeLessThan(recorded);
-  await page.getByRole("button", { name: /Recorded gaps/ }).click();
+  const summaryBasis = testStatus.getByRole("button", {
+    name: "Fixed test basis in Summary",
+  });
+  await expect(summaryBasis).toBeDisabled();
+  await expect(summaryBasis).toHaveAccessibleDescription(
+    /exclude the test files/,
+  );
+  await page
+    .getByRole("link", { name: /^Unresolved places/ })
+    .first()
+    .click();
   await expect(
     page.locator(".map-selection").getByRole("tab", { name: "Indexing gaps" }),
   ).toHaveAttribute("aria-selected", "true");
@@ -1216,7 +1212,7 @@ async function expectLanguage(page: Page, locale: "en" | "ko") {
       "Open a snapshot",
       "Snapshot base URL",
       "Open URL",
-      "Overview",
+      "Summary",
       "Structure",
       "Confidence",
       "Switch snapshot",
@@ -1226,7 +1222,7 @@ async function expectLanguage(page: Page, locale: "en" | "ko") {
       "Browse snapshot",
       "Recorded files",
       "Recorded definitions",
-      "Recorded gaps",
+      "Unresolved places",
       "Relationships",
       "Indexed scopes and layers",
       "Project files",
@@ -1315,14 +1311,14 @@ for (const locale of ["en", "ko"] as const) {
       await openUrl(page, "/snap/rust-basic/");
       await showSummary(page);
       await expect(
-        page.getByText(ko ? "기록된 근거 공백" : "Recorded gaps", {
+        page.getByText(ko ? "색인하지 못한 곳" : "Unresolved places", {
           exact: true,
         }),
       ).toBeVisible();
       await expectLanguage(page, locale);
       if (capture)
         await page.screenshot({
-          path: resolve(capture, `language-${locale}-overview.png`),
+          path: resolve(capture, `language-${locale}-summary.png`),
         });
 
       await searchDefinition(page, "render");
@@ -1502,7 +1498,7 @@ test("both viewer headers fit at 740 by 480", async ({ page }) => {
     expect(fit).toBe(true);
     if (capture)
       await page.screenshot({
-        path: resolve(capture, `overview-${locale}-740.png`),
+        path: resolve(capture, `shell-${locale}-740.png`),
       });
   }
 });

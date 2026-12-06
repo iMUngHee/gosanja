@@ -49,6 +49,11 @@ change may break compatibility, and an entry here says so when it does.
 
 ### Snapshot viewer
 
+- Open **Summary** to inspect cycles, verified structure rules, the most
+  depended-on files and unresolved places. Choose a previous snapshot to
+  compare those figures directly without a diff. Figures link to the evidence
+  in the appropriate snapshot's Map.
+
 - Open a snapshot directly into Map. The command field (`Ctrl+K`) finds files
   and definitions and offers commands to open or compare snapshots.
 - Open Settings (`Ctrl+,`) to change language, map direction and card counts

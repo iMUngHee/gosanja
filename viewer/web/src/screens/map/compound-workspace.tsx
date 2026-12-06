@@ -1,3 +1,4 @@
+import { compoundGraph, mapItemTitle as title } from "../../map/scene-data.js";
 import {
   useCallback,
   useEffect,
@@ -54,17 +55,17 @@ import { MapDependencyEvidence } from "../../panels/map-dependency-evidence.tsx"
 import { MapDefinitionOutline } from "../../panels/map-definition-outline.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
 import { MapExplorer } from "../../panels/map-explorer.tsx";
+import { MapPolicyEvidence } from "../../panels/map-policy-evidence.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
+import { GapReader } from "./gap-reader.tsx";
 import type { WorkspaceAction } from "./snapshot.tsx";
 import "./compound-workspace.css";
 
 type Scene = Extract<MapReply, { kind: "scene" }>;
 type DependencyTotals = { groups: number; references: number };
 type Neighborhood = Extract<MapReply, { kind: "neighborhood" }>;
-type InputCard = CompoundMapInput["items"][number];
-type InputDirection = CompoundMapInput["directions"][number];
 type SourceEntry = { path: string; focus?: Location };
 type SourceHistory = { entries: SourceEntry[]; index: number };
 type Panel = NonNullable<MapBookmark["panel"]>;
@@ -128,10 +129,6 @@ function parent(path: string): MapParentScope {
   return at < 0 ? root : { kind: "directory", path: path.slice(0, at) };
 }
 
-function title(key: MapKey): string {
-  return key.kind === "policy-module" ? key.name : leaf(key.path);
-}
-
 function scopeTitle(scope: MapScope, home: string): string {
   return scope.kind === "snapshot"
     ? home
@@ -183,6 +180,7 @@ export function CompoundWorkspace({
   const copy = useMapCopy();
   const initialFile =
     initial?.route.kind === "file" ? initial.route.path : undefined;
+  const policyRule = initial?.map?.policyRule;
   const legacy = !initial?.map ? initial?.structure : undefined;
   const [scope, setScope] = useState<MapScope>(
     initial?.map?.scope ??
@@ -257,7 +255,9 @@ export function CompoundWorkspace({
   const [evidenceGrouping, setEvidenceGrouping] =
     useState<MapEvidenceGrouping>();
   const [pendingSite, setPendingSite] = useState<number>();
+  const [gapKind, setGapKind] = useState<string | null>();
   const [gapGroup, setGapGroup] = useState<MapGapKey>();
+  const pendingGapFile = useRef<MapGapKey | undefined>(undefined);
   const [definitions, setDefinitions] = useState<Row[]>([]);
   const [outline, setOutline] = useState(new Map<string, MapOutlineRow>());
   const [definitionDetail, setDefinitionDetail] = useState<View>();
@@ -324,12 +324,54 @@ export function CompoundWorkspace({
   const selectedCard = useRef<MapKey | undefined>(undefined);
   const scopeId = JSON.stringify(scope);
   const scene = projection?.scope === scopeId ? projection.model : undefined;
+  const policySelection =
+    selection?.kind === "policy-direction" ? selection : undefined;
+  const policyMapDirection =
+    policySelection && scene?.active_rule === policySelection.rule
+      ? scene?.directions.find(
+          ({ key }) =>
+            key.from.kind === "policy-module" &&
+            key.from.name === policySelection.from &&
+            key.to.kind === "policy-module" &&
+            key.to.name === policySelection.to,
+        )
+      : undefined;
+  const drawnDirection =
+    selection?.kind === "direction" || !!policyMapDirection;
+  const openGapKind =
+    gapKind === null
+      ? undefined
+      : (
+          scene?.gap_kinds.find((row) => row.kind === gapKind) ??
+          scene?.gap_kinds[0]
+        )?.kind;
   const testFilesAvailable = scene?.test_files_available;
   useEffect(() => {
     if (testFilesAvailable === undefined) return;
     onTestFilesAvailable(testFilesAvailable);
     if (!testFilesAvailable) setHideTests(false);
   }, [testFilesAvailable, onTestFilesAvailable]);
+  const cycleDirectory = useMemo(() => {
+    if (scope.kind !== "cycle" || !scene || scene.expired_cycle)
+      return undefined;
+    let common: string[] | undefined;
+    for (const card of scene.cards) {
+      if (card.key.kind !== "file") continue;
+      const parts = card.key.path.split("/").slice(0, -1);
+      if (common === undefined) common = parts;
+      else {
+        const different = common.findIndex(
+          (part, index) => part !== parts[index],
+        );
+        if (different >= 0) common = common.slice(0, different);
+      }
+    }
+    return common?.join("/") || ".";
+  }, [scene, scope.kind]);
+  const cycleTitle =
+    scene && cycleDirectory
+      ? `${copy.cycle} · ${cycleDirectory} · ${copy.files} ${formatNumber(scene.counts.files)}`
+      : copy.cycle;
   const pinScope = JSON.stringify([scene?.active_rule, scope, mapDirection]);
   const pinStorage = snapshotIdentity
     ? "gosanja:map-pins:" + snapshotIdentity + ":" + pinScope
@@ -351,6 +393,7 @@ export function CompoundWorkspace({
   ]);
   const neighborDirection =
     neighbor?.basis === neighborBasis ? neighbor.key : undefined;
+  const selectedMapDirection = neighborDirection ?? policyMapDirection?.key;
   const query = useMemo(
     () => ({
       scope,
@@ -358,7 +401,7 @@ export function CompoundWorkspace({
       roles,
       minimum_references: minimum,
       policy_rule:
-        selection?.kind === "policy-direction" ? selection.rule : undefined,
+        selection?.kind === "policy-direction" ? selection.rule : policyRule,
       expanded: expanded ?? noKeys,
     }),
     [
@@ -367,7 +410,7 @@ export function CompoundWorkspace({
       roles,
       minimum,
       expanded,
-      selection?.kind === "policy-direction" ? selection.rule : undefined,
+      selection?.kind === "policy-direction" ? selection.rule : policyRule,
     ],
   );
 
@@ -503,7 +546,9 @@ export function CompoundWorkspace({
       panel === "gaps"
         ? gapGroup
           ? { kind: "gap-evidence", offset: detailOffset, group: gapGroup }
-          : { kind: "gaps", offset: detailOffset }
+          : openGapKind
+            ? { kind: "gaps", gap_kind: openGapKind, offset: detailOffset }
+            : undefined
         : panel === "incoming" ||
             panel === "outgoing" ||
             selection?.kind === "direction" ||
@@ -511,8 +556,8 @@ export function CompoundWorkspace({
             (group !== undefined && panel === "source")
           ? {
               kind: "dependencies",
-              selection: neighborDirection
-                ? { kind: "direction", direction: neighborDirection }
+              selection: selectedMapDirection
+                ? { kind: "direction", direction: selectedMapDirection }
                 : (selection ?? { kind: "scope" }),
               incoming:
                 panel === "incoming" || (panel === "source" && groupIncoming),
@@ -521,13 +566,29 @@ export function CompoundWorkspace({
               grouping: neighborDirection ? "depending-file" : evidenceGrouping,
             }
           : undefined;
+    const openPendingGap = (location?: Location) => {
+      if (
+        request?.kind !== "gap-evidence" ||
+        pendingGapFile.current !== request.group
+      )
+        return;
+      pendingGapFile.current = undefined;
+      if (request.group.file) openSource(request.group.file, location, false);
+    };
     if (request)
       void send({ kind: "map", query: { ...query, action: request } })
         .then((reply) => {
-          if (current && reply.kind === "map") setDetail(reply.result);
+          if (!current || reply.kind !== "map") return;
+          setDetail(reply.result);
+          if (reply.result.kind === "gap-evidence")
+            openPendingGap(
+              reply.result.rows.find((row) => row.location)?.location,
+            );
         })
         .catch(() => {
-          if (current) setDetailUnavailable(true);
+          if (!current) return;
+          setDetailUnavailable(true);
+          openPendingGap();
         });
     return () => {
       current = false;
@@ -541,14 +602,17 @@ export function CompoundWorkspace({
     groupIncoming,
     evidenceGrouping,
     gapGroup,
+    openGapKind,
     detailOffset,
     neighborDirection,
+    selectedMapDirection,
   ]);
 
   function changeGroup(next?: typeof group) {
     setGroup(next);
     if (next) setGroupIncoming(panel === "incoming");
     setGapGroup(undefined);
+    pendingGapFile.current = undefined;
     setDetailOffset(0);
     setDetailPages([]);
     setSiteIndex(undefined);
@@ -720,53 +784,7 @@ export function CompoundWorkspace({
     };
   }, [panel, definitions, scope, hideTests, roles, send]);
 
-  const graph = useMemo(() => {
-    const items: InputCard[] = [];
-    const directions: InputDirection[] = [];
-    const ids = new Map<string, number>();
-    if (!scene) return { items, directions, ids };
-    for (const [id, card] of scene.cards.entries())
-      ids.set(JSON.stringify(card.key), id);
-    for (const [id, card] of scene.cards.entries()) {
-      const key = card.key;
-      items.push({
-        id,
-        parent: card.parent ? ids.get(JSON.stringify(card.parent)) : undefined,
-        container: card.expanded,
-        label: title(key),
-        kind:
-          key.kind === "file"
-            ? "file"
-            : key.kind === "policy-module"
-              ? "module"
-              : "folder",
-        files: card.counts.files,
-        definitions: card.counts.definitions,
-      });
-    }
-    for (const [id, direction] of scene.directions.entries()) {
-      const from = ids.get(JSON.stringify(direction.key.from));
-      const to = ids.get(JSON.stringify(direction.key.to));
-      if (from !== undefined && to !== undefined)
-        directions.push({
-          id,
-          from,
-          to,
-          count: direction.references,
-          style_group:
-            direction.policy?.verdict === "violation"
-              ? 1
-              : direction.policy?.verdict === "test-only"
-                ? 2
-                : direction.policy?.verdict === "allowed"
-                  ? 3
-                  : direction.policy?.verdict === "held"
-                    ? 4
-                    : 0,
-        });
-    }
-    return { items, directions, ids };
-  }, [scene]);
+  const graph = useMemo(() => compoundGraph(scene), [scene]);
 
   const pins = useMemo(
     () =>
@@ -844,6 +862,7 @@ export function CompoundWorkspace({
     setResultParent(undefined);
     setResultOffset(0);
     changeGroup();
+    setGapKind(undefined);
     setShared([]);
     setAddressFocus(undefined);
     setSource((history) => ({ ...history, index: -1 }));
@@ -972,13 +991,14 @@ export function CompoundWorkspace({
         hideTests,
         focus: addressFocus,
         parent: resultParent,
-        map: { scope, selection, expanded, roles, minimum, panel },
+        map: { scope, policyRule, selection, expanded, roles, minimum, panel },
       },
       replace,
     );
   }, [
     onNavigate,
     scope,
+    policyRule,
     route,
     selection,
     expanded,
@@ -1075,17 +1095,14 @@ export function CompoundWorkspace({
       ? graph.ids.get(JSON.stringify({ kind: "file", path: selection.path }))
       : undefined;
   const directionId =
-    selection?.kind === "direction" || selection?.kind === "policy-direction"
-      ? scene?.directions.findIndex((row) =>
-          selection.kind === "direction"
-            ? JSON.stringify(row.key) === JSON.stringify(selection.direction)
-            : scene.active_rule === selection.rule &&
-              row.key.from.kind === "policy-module" &&
-              row.key.from.name === selection.from &&
-              row.key.to.kind === "policy-module" &&
-              row.key.to.name === selection.to,
+    selection?.kind === "direction"
+      ? scene?.directions.findIndex(
+          (row) =>
+            JSON.stringify(row.key) === JSON.stringify(selection.direction),
         )
-      : undefined;
+      : policyMapDirection
+        ? scene?.directions.indexOf(policyMapDirection)
+        : undefined;
   const selected: MapItem | undefined =
     selectedId !== undefined
       ? { kind: "card", id: selectedId }
@@ -1153,7 +1170,9 @@ export function CompoundWorkspace({
             ? leaf(selectedDirectory)
             : selectedModel
               ? title(selectedModel.key)
-              : scopeTitle(scope, copy.home);
+              : scope.kind === "cycle"
+                ? cycleTitle
+                : scopeTitle(scope, copy.home);
   const ink = useMemo(() => {
     const colours = new Map<number, string>();
     scene?.directions.forEach((row, id) => {
@@ -1199,14 +1218,14 @@ export function CompoundWorkspace({
           disabled={!detailPages.length}
           onClick={() => sitePage()}
         >
-          {messages.previousPaths}
+          {panel === "gaps" ? copy.previousGapPage : messages.previousPaths}
         </button>
         <button
           type="button"
           disabled={detail.next === undefined}
           onClick={() => sitePage(detail.next)}
         >
-          {messages.morePaths}
+          {panel === "gaps" ? copy.nextGapPage : messages.morePaths}
         </button>
       </nav>
     ) : null;
@@ -1311,11 +1330,11 @@ export function CompoundWorkspace({
               </Dialog>
             </Popover>
           </DialogTrigger>
-          {scope.kind !== "snapshot" && (
+          {scope.kind !== "snapshot" && scope.kind !== "cycle" && (
             <span>{scopeTitle(scope, copy.home)}</span>
           )}
           {scope.kind === "cycle" && (
-            <span className="map-scope-cycle">{copy.cycle}</span>
+            <span className="map-scope-cycle">{cycleTitle}</span>
           )}
           {scope.kind !== "snapshot" && (
             <button
@@ -1636,46 +1655,20 @@ export function CompoundWorkspace({
             </section>
           )}
           {ruleEvidence && (
-            <section className="map-policy-evidence" aria-label={copy.policy}>
-              <strong>{copy.policy}</strong>
-              {ruleEvidence.verdict && (
-                <span>{copy.policyVerdict[ruleEvidence.verdict]}</span>
-              )}
-              {ruleEvidence.references !== undefined && (
-                <span>{formatNumber(BigInt(ruleEvidence.references))}</span>
-              )}
-              {ruleEvidence.unplaced !== undefined &&
-                ruleEvidence.unplaced !== "0" && (
-                  <span>
-                    {copy.unplaced}{" "}
-                    {formatNumber(BigInt(ruleEvidence.unplaced))}
-                  </span>
-                )}
-              {ruleEvidence.observations.map((row) => (
-                <p key={row.scope + ":" + row.kind}>
-                  {copy.policyVisibility[row.scope]}
-                  {" · "}
-                  {row.kind === "placed"
-                    ? copy.placed
-                    : copy.unresolvedExternal}
-                  {" · "}
-                  {formatNumber(BigInt(row.references))}
-                  {row.held && " · " + copy.policyVerdict.held}
-                </p>
-              ))}
-              {ruleEvidence.locations.map((location) => (
-                <button
-                  type="button"
-                  key={location.file + ":" + location.line}
-                  onClick={() => {
-                    openSource(location.file, location);
-                    setPanel("source");
-                  }}
-                >
-                  {location.file}:{location.line + 1}
-                </button>
-              ))}
-            </section>
+            <MapPolicyEvidence
+              rule={policySelection?.rule ?? scene?.active_rule}
+              evidence={ruleEvidence}
+              mapReferences={
+                directionId === undefined
+                  ? undefined
+                  : scene?.directions[directionId]?.references
+              }
+              basis={scene?.policy_count_basis}
+              openSource={(location) => {
+                openSource(location.file, location);
+                setPanel("source");
+              }}
+            />
           )}
           {!!shared.length && (
             <section className="map-shared-lines" aria-label={copy.shared}>
@@ -1945,13 +1938,11 @@ export function CompoundWorkspace({
                   <MapDependencyEvidence
                     detail={detail}
                     unavailable={detailUnavailable}
-                    drawnDirection={
-                      selection?.kind === "direction" || !!neighborDirection
-                    }
+                    drawnDirection={drawnDirection || !!neighborDirection}
                     filesOnly={!!neighborDirection}
                     grouping={
                       evidenceGrouping ??
-                      (tab === "incoming" || selection?.kind === "direction"
+                      (tab === "incoming" || drawnDirection
                         ? "depending-file"
                         : "referenced-definition")
                     }
@@ -2046,57 +2037,29 @@ export function CompoundWorkspace({
               })}
               {panel === "gaps" && (
                 <TabPanel id="gaps">
-                  {detail?.kind === "gaps" && (
-                    <ul>
-                      {detail.rows.map((row) => (
-                        <li key={row.kind + (row.file ?? "")}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              changeGroup();
-                              setGapGroup({ kind: row.kind, file: row.file });
-                            }}
-                          >
-                            {copy.gapNames[row.kind] ??
-                              gapDescription(row.kind)}{" "}
-                            <code className="map-gap-code">{row.kind}</code>
-                            {row.file ? " · " + row.file : ""} ·{" "}
-                            {formatNumber(row.rows)}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                  {scene && (
+                    <GapReader
+                      kinds={scene.gap_kinds}
+                      openKind={openGapKind}
+                      file={gapGroup}
+                      detail={detail}
+                      unavailable={detailUnavailable}
+                      paging={detailPaging}
+                      toggleKind={(kind) => {
+                        changeGroup();
+                        setGapKind(kind === openGapKind ? null : kind);
+                      }}
+                      selectFile={(key) => {
+                        changeGroup();
+                        setGapGroup(key);
+                        pendingGapFile.current = key;
+                      }}
+                      closeFile={() => changeGroup()}
+                      openLocation={(location) =>
+                        openSource(location.file, location)
+                      }
+                    />
                   )}
-                  {detail?.kind === "gap-evidence" && (
-                    <>
-                      <button type="button" onClick={() => changeGroup()}>
-                        {messages.back}
-                      </button>
-                      <ul>
-                        {detail.rows.map((row, index) => (
-                          <li key={index}>
-                            {row.location ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!row.location) return;
-                                  openSource(row.location.file, row.location);
-                                  setPanel("source");
-                                }}
-                              >
-                                {row.location.file}:
-                                {formatNumber(row.location.line + 1)}
-                              </button>
-                            ) : (
-                              (row.file ?? copy.noEntries)
-                            )}
-                            <small>{row.provenance}</small>
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                  {detailPaging}
                 </TabPanel>
               )}
             </Tabs>

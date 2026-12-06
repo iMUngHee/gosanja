@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use gosanja_viewer_model::structure::summary::{
-    DependencyGrouping, DependencySelection, PolicyModule, PolicyTestFiles, ReferenceFilter,
-    Scope as SummaryScope, Summary, SummaryOptions, SummaryView,
+    CycleGroupChange, DependencyGrouping, DependencySelection, PolicyModule, PolicyTestFiles,
+    ReferenceFilter, Scope as SummaryScope, Summary, SummaryOptions, SummaryView,
 };
 use gosanja_viewer_model::structure::{
     Endpoint, ModuleRule, NodeId, Scope, StructureModel, StructureOptions, StructureQuery,
@@ -258,6 +258,24 @@ fn check_summary_counts(
             view.gap_rows(None, PageRequest::default()).unwrap().total,
             gaps
         );
+        let kinds = view.gap_kinds();
+        assert_eq!(kinds.iter().map(|kind| kind.rows).sum::<usize>(), gaps);
+        for kind in kinds {
+            let files = view
+                .gap_files(
+                    kind.kind,
+                    PageRequest {
+                        offset: 0,
+                        limit: 200,
+                    },
+                )
+                .unwrap();
+            assert_eq!(files.next_offset, None);
+            assert_eq!(
+                files.items.iter().map(|file| file.rows).sum::<usize>(),
+                kind.rows
+            );
+        }
         println!(
             "{filter:?}: {observed:?}; gaps {gaps}; placed definitions {}",
             counts.definitions
@@ -294,15 +312,18 @@ fn check_snapshot_panel(view: &SummaryView<'_, '_>, expected: [usize; 5]) {
     );
 }
 
+fn historical_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+    let old = std::env::var_os("GOSANJA_SUMMARY_BASELINE_OLD").expect("old release snapshot path");
+    let new = std::env::var_os("GOSANJA_SUMMARY_BASELINE_NEW").expect("new release snapshot path");
+    (old.into(), new.into())
+}
+
 #[test]
 #[ignore = "requires GOSANJA_SUMMARY_BASELINE_OLD and GOSANJA_SUMMARY_BASELINE_NEW release snapshots"]
 fn historical_summary_matches_both_release_captures() {
-    let older_path =
-        std::env::var_os("GOSANJA_SUMMARY_BASELINE_OLD").expect("old release snapshot path");
-    let newer_path =
-        std::env::var_os("GOSANJA_SUMMARY_BASELINE_NEW").expect("new release snapshot path");
-    let old = Path::new(&older_path);
-    let new = Path::new(&newer_path);
+    let (older_path, newer_path) = historical_paths();
+    let old = older_path.as_path();
+    let new = newer_path.as_path();
     let older = release_snapshot(old);
     let newer = release_snapshot(new);
 
@@ -364,5 +385,76 @@ fn historical_summary_matches_both_release_captures() {
     println!(
         "comparison in {:?}: cycles +28/-2; directory pairs +32/-3; module pairs 6 to 6",
         began.elapsed()
+    );
+}
+
+#[test]
+#[ignore = "requires GOSANJA_SUMMARY_BASELINE_OLD and GOSANJA_SUMMARY_BASELINE_NEW release snapshots"]
+fn historical_detailed_summary_uses_observed_changes() {
+    let (older_path, newer_path) = historical_paths();
+    let older = release_snapshot(&older_path);
+    let newer = release_snapshot(&newer_path);
+    let previous = release_summary(&older, &older_path);
+    let current = release_summary(&newer, &newer_path);
+    let previous = previous
+        .view(SummaryScope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let current = current
+        .view(SummaryScope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let comparison = previous.compare(&current);
+    let cycle_groups = comparison
+        .cycle_groups
+        .unwrap()
+        .page(PageRequest::default())
+        .unwrap();
+    for (directory, before, after) in [
+        ("crates/core/src", 14, 18),
+        ("crates/cli/src", 6, 14),
+        ("adapters/rust/src/build", 5, 8),
+    ] {
+        assert!(cycle_groups.items.iter().any(|row| matches!(
+            row, CycleGroupChange::Matched { previous, current }
+                if previous.directory == directory && current.directory == directory
+                    && previous.files == before && current.files == after
+        )));
+    }
+    assert!(cycle_groups.items.iter().any(|row| matches!(
+        row, CycleGroupChange::Added(group)
+            if group.directory == "adapters/rust/src/index" && group.files == 7
+    )));
+    let growth = comparison
+        .file_fan_in_growth
+        .unwrap()
+        .page(PageRequest {
+            offset: 0,
+            limit: 3,
+        })
+        .unwrap();
+    assert_eq!(
+        growth
+            .items
+            .iter()
+            .map(|row| (row.file, row.previous, row.current))
+            .collect::<Vec<_>>(),
+        [
+            ("crates/schema/src/snapshot.rs", 33, 43),
+            ("crates/cli/src/structure.rs", 5, 14),
+            ("crates/core/src/validate.rs", 12, 20),
+        ],
+    );
+    let inventory = comparison.inventory.unwrap();
+    assert_eq!((inventory.files_added, inventory.files_removed), (88, 2));
+    assert_eq!(
+        (inventory.definitions_added, inventory.definitions_removed),
+        (1275, 852)
+    );
+    assert_eq!(
+        inventory.definitions_added + comparison.definitions.previous,
+        inventory.definitions_removed + comparison.definitions.current
+    );
+    println!(
+        "placed definitions: +{}/-{}",
+        inventory.definitions_added, inventory.definitions_removed
     );
 }

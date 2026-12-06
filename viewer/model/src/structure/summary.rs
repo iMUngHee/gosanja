@@ -7,6 +7,7 @@ mod policy;
 mod references;
 mod report;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
@@ -21,7 +22,9 @@ use crate::{PageRequest, QueryError, SnapshotModel};
 use super::{NodeId, SiteBasis, StructureError, StructureModel, StructureOptions};
 
 pub use comparison::{
-    Comparison, ComparisonIssue, DirectionChange, DirectionName, Figure, SetChange,
+    ChangeRows, Comparison, ComparisonIssue, CycleGroupChange, CycleSide, DirectionChange,
+    DirectionName, FanInGrowth, Figure, InventoryChanges, InventoryGroup, InventoryItem,
+    InventoryModule, SetChange,
 };
 pub use dependencies::{
     Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencyRoleCount,
@@ -33,8 +36,10 @@ pub use map::{
 };
 pub use policy::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
-    PermissionScope, PolicyComparison, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite,
-    PolicyStatus, PolicyView, PolicyViolation, ViolationDirection, ViolationKind,
+    PermissionScope, PolicyComparison, PolicyCountBasis, PolicyGrouping, PolicyReferenceSite,
+    PolicyRelation, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite, PolicyStatus,
+    PolicyTargetPlacement, PolicyView, PolicyViolation, UndeclaredDirections, ViolationDirection,
+    ViolationKind,
 };
 pub use references::{Cycle, CycleCounts, FanIn, FileDependency};
 pub use report::{
@@ -417,15 +422,37 @@ impl<'a> SummaryView<'a, '_> {
         &self,
         request: PageRequest,
     ) -> Result<SummaryPage<GapPlace<'a>>, SummaryError> {
+        SummaryPage::new(self.count_gap_places(None), request)
+    }
+
+    /// Pages the files and unlocated bucket for one gap kind, largest count first.
+    ///
+    /// Equal counts are ordered by recorded path, with unlocated rows first.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn gap_files(
+        &self,
+        kind: GapKind,
+        request: PageRequest,
+    ) -> Result<SummaryPage<GapPlace<'a>>, SummaryError> {
+        let mut items = self.count_gap_places(Some(kind));
+        items.sort_unstable_by_key(|row| (Reverse(row.rows), row.file));
+        SummaryPage::new(items, request)
+    }
+
+    fn count_gap_places(&self, kind: Option<GapKind>) -> Vec<GapPlace<'a>> {
         let mut counts = BTreeMap::new();
-        for gap in self.gaps() {
+        for gap in self
+            .gaps()
+            .filter(|gap| kind.is_none_or(|kind| gap.row.gap == kind))
+        {
             *counts.entry((gap.file, gap.row.gap)).or_insert(0) += 1;
         }
-        let items = counts
+        counts
             .into_iter()
             .map(|((file, kind), rows)| GapPlace { file, kind, rows })
-            .collect();
-        SummaryPage::new(items, request)
+            .collect()
     }
 
     /// Lists individual gap observations with optional kind filtering.
@@ -437,10 +464,30 @@ impl<'a> SummaryView<'a, '_> {
         kind: Option<GapKind>,
         request: PageRequest,
     ) -> Result<SummaryPage<GapObservation<'a>>, SummaryError> {
-        let mut items: Vec<_> = self
-            .gaps()
-            .filter(|gap| kind.is_none_or(|kind| gap.row.gap == kind))
-            .collect();
+        self.page_gap_observations(request, |gap| kind.is_none_or(|kind| gap.row.gap == kind))
+    }
+
+    /// Pages the recorded locations for one kind and file within this view.
+    ///
+    /// Pass `None` for the unlocated bucket.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn gap_file_rows(
+        &self,
+        kind: GapKind,
+        file: Option<&str>,
+        request: PageRequest,
+    ) -> Result<SummaryPage<GapObservation<'a>>, SummaryError> {
+        self.page_gap_observations(request, |gap| gap.row.gap == kind && gap.file == file)
+    }
+
+    fn page_gap_observations(
+        &self,
+        request: PageRequest,
+        matches: impl FnMut(&GapObservation<'a>) -> bool,
+    ) -> Result<SummaryPage<GapObservation<'a>>, SummaryError> {
+        let mut items: Vec<_> = self.gaps().filter(matches).collect();
         items.sort_by_key(|gap| (gap.file, gap.row.gap, gap.row.range));
         SummaryPage::new(items, request)
     }

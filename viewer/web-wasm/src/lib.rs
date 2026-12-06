@@ -11,6 +11,7 @@ mod relation_view;
 mod session;
 mod source;
 mod structure_view;
+mod summary_view;
 
 use gosanja_schema::bundle::{
     GRAPH_NAMES, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, STRUCTURE_NAMES,

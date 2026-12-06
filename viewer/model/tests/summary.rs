@@ -25,6 +25,24 @@ const PATTERN: &str = r"(^|/)tests/|/tests\.rs$|_test\.go$";
 const TEST_PATHS: [&str; 3] = [TEST, TEST_RS, TEST_GO];
 
 fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
+    fixture_with_gaps(
+        join_cycle,
+        tool,
+        syntax,
+        vec![
+            json!({"gap":"unattributed-references","file":A,"count":12,"src":"core:fixture"}),
+            json!({"gap":"position-out-of-range","file":C,"src":"core:fixture"}),
+            json!({"gap":"document-outside-root","src":"core:fixture"}),
+        ],
+    )
+}
+
+fn fixture_with_gaps(
+    join_cycle: bool,
+    tool: &str,
+    syntax: &str,
+    gaps: Vec<Value>,
+) -> SnapshotModel {
     let files: Vec<_> = [A, B, C, TEST, TEST_RS, TEST_GO, UNUSED]
         .into_iter()
         .map(|path| {
@@ -84,11 +102,6 @@ fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
     if join_cycle {
         relations.push(relation("c", "a", C, &[3]));
     }
-    let gaps = vec![
-        json!({"gap":"unattributed-references","file":A,"count":12,"src":"core:fixture"}),
-        json!({"gap":"position-out-of-range","file":C,"src":"core:fixture"}),
-        json!({"gap":"document-outside-root","src":"core:fixture"}),
-    ];
     let manifest = json!({
         "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":tool},
         "project":{"name":"summary-test"},"scopes":[{"path":".","indexers":[],
@@ -294,6 +307,89 @@ fn gap_rows_are_scoped_by_recorded_place_and_preserve_a_row_multiplicity() {
         cycles.items[0]
             .view()
             .gap_rows(None, PageRequest::default())
+            .unwrap()
+            .total,
+        2
+    );
+}
+
+#[test]
+fn gap_files_rank_within_kind_and_open_only_the_selected_observations() {
+    let opaque = |file, line| json!({"gap":"opaque-region","file":file,"range":[line,0,line,1],"src":"core:fixture"});
+    let snapshot = fixture_with_gaps(
+        true,
+        "fixture",
+        "present",
+        vec![
+            opaque(C, 4),
+            opaque(A, 8),
+            opaque(B, 6),
+            opaque(A, 3),
+            json!({"gap":"document-outside-root","src":"core:fixture"}),
+        ],
+    );
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let kinds = view.gap_kinds();
+    assert_eq!(kinds.iter().map(|kind| kind.rows).sum::<usize>(), 5);
+    for kind in kinds {
+        let places = view.gap_files(kind.kind, PageRequest::default()).unwrap();
+        assert_eq!(
+            places.items.iter().map(|file| file.rows).sum::<usize>(),
+            kind.rows
+        );
+        for file in places.items {
+            let evidence = view
+                .gap_file_rows(kind.kind, file.file, PageRequest::default())
+                .unwrap();
+            assert_eq!(evidence.total, file.rows);
+            assert!(
+                evidence
+                    .items
+                    .iter()
+                    .all(|row| row.file == file.file && row.row.gap == kind.kind)
+            );
+        }
+    }
+    let first = view
+        .gap_files(
+            GapKind::OpaqueRegion,
+            PageRequest {
+                offset: 0,
+                limit: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(first.total, 3);
+    assert_eq!(first.next_offset, Some(1));
+    assert_eq!(first.items[0].file, Some(A));
+    let rest = view
+        .gap_files(
+            GapKind::OpaqueRegion,
+            PageRequest {
+                offset: 1,
+                limit: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        rest.items.iter().map(|row| row.file).collect::<Vec<_>>(),
+        [Some(B), Some(C)]
+    );
+    let selected = view
+        .gap_file_rows(GapKind::OpaqueRegion, Some(A), PageRequest::default())
+        .unwrap();
+    assert_eq!(selected.items[0].row.range.unwrap().start().0, 3);
+    assert_eq!(selected.items[1].row.range.unwrap().start().0, 8);
+    let app = summary
+        .view(Scope::Directory("app"), ReferenceFilter::All)
+        .unwrap();
+    let outside = app
+        .gap_file_rows(GapKind::OpaqueRegion, Some(C), PageRequest::default())
+        .unwrap();
+    assert_eq!(outside.total, 0);
+    assert_eq!(
+        app.gap_files(GapKind::OpaqueRegion, PageRequest::default())
             .unwrap()
             .total,
         2
@@ -567,6 +663,34 @@ fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() 
             .issues
             .contains(&ComparisonIssue::PolicyCoverage)
     );
+}
+
+#[test]
+fn undeclared_policy_pairs_fold_placed_test_and_production_rows() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let observations = [
+        POLICY_RULE.observations[0],
+        ObservedDirection {
+            declared: false,
+            ..POLICY_RULE.observations[1]
+        },
+        ObservedDirection {
+            declared: false,
+            ..POLICY_RULE.observations[2]
+        },
+    ];
+    let rule = PolicyRule {
+        observations: &observations,
+        ..POLICY_RULE
+    };
+    let counts = root.policy(rule).undeclared_directions().unwrap();
+    assert_eq!((counts.pairs, counts.observation_rows), (1, 2));
+    let folder = summary
+        .view(Scope::Directory("lib"), ReferenceFilter::All)
+        .unwrap();
+    assert!(folder.policy(rule).undeclared_directions().is_none());
 }
 
 #[test]

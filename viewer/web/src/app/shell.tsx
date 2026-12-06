@@ -206,7 +206,15 @@ export function ViewerShell({
           ) : null}
         </div>
         <div className="shell-status-preferences">
-          {overview && testFilesAvailable !== undefined && (
+          {overview && screen === "summary" ? (
+            <Button
+              className="shell-text-button"
+              isDisabled
+              aria-describedby="summary-test-basis"
+            >
+              {copy.summaryTestBasis}
+            </Button>
+          ) : overview && testFilesAvailable !== undefined ? (
             <Button
               className="shell-text-button"
               isDisabled={!testFilesAvailable || !toggleTests}
@@ -222,7 +230,7 @@ export function ViewerShell({
                   : copy.includesTests
                 : mapCopy.testStatusUnavailable}
             </Button>
-          )}
+          ) : null}
           <Button className="shell-text-button" onPress={openSettings}>
             {scheme}
           </Button>

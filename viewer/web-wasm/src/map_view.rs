@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use gosanja_schema::snapshot::{GapKind, RefRole};
@@ -11,7 +12,7 @@ use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{Location, LocationKind};
+use crate::dto::{Location, LocationKind, ReportCountBasis};
 use crate::structure_view::{self, StructureRole, StructureScope};
 
 #[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
@@ -151,12 +152,28 @@ pub struct MapRequest {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MapAction {
     Scene,
-    Cycles { offset: usize },
-    Gaps { offset: usize },
-    GapEvidence { offset: usize, group: MapGapKey },
-    Outline { keys: Vec<String> },
-    Neighborhood { item: MapKey, incoming: bool },
-    RestoreLegacy { bookmark: MapLegacySelection },
+    Cycles {
+        offset: usize,
+    },
+    Gaps {
+        offset: usize,
+        #[tsify(type = "string")]
+        gap_kind: Option<GapKind>,
+    },
+    GapEvidence {
+        offset: usize,
+        group: MapGapKey,
+    },
+    Outline {
+        keys: Vec<String>,
+    },
+    Neighborhood {
+        item: MapKey,
+        incoming: bool,
+    },
+    RestoreLegacy {
+        bookmark: MapLegacySelection,
+    },
     Dependencies(MapDependencyRequest),
 }
 
@@ -368,6 +385,7 @@ pub enum MapReply {
         eligible_directions: usize,
         maximum_references: usize,
         active_rule: Option<String>,
+        policy_count_basis: Option<ReportCountBasis>,
         expired_cycle: bool,
     },
     Cycles {
@@ -482,7 +500,7 @@ pub(crate) fn project(
                     next: page.next_offset,
                 })
             }
-            MapAction::Gaps { offset } => gap_page(view, *offset),
+            MapAction::Gaps { offset, gap_kind } => gap_page(view, *gap_kind, *offset),
             MapAction::GapEvidence { offset, group } => gap_evidence(view, group, *offset),
             MapAction::Outline { keys } => outline(snapshot, view, keys, &request.roles),
             MapAction::Neighborhood { item, incoming } => {
@@ -637,8 +655,16 @@ fn restore_legacy(
     })
 }
 
-fn gap_page(view: &SummaryView<'_, '_>, offset: usize) -> Result<MapReply, SummaryError> {
-    let page = view.gap_places(page(offset))?;
+fn gap_page(
+    view: &SummaryView<'_, '_>,
+    kind: Option<GapKind>,
+    offset: usize,
+) -> Result<MapReply, SummaryError> {
+    let page = if let Some(kind) = kind {
+        view.gap_files(kind, PageRequest { offset, limit: 10 })?
+    } else {
+        view.gap_places(page(offset))?
+    };
     Ok(MapReply::Gaps {
         rows: page
             .items
@@ -659,37 +685,22 @@ fn gap_evidence(
     group: &MapGapKey,
     offset: usize,
 ) -> Result<MapReply, SummaryError> {
-    let mut rows = Vec::new();
-    let mut total = 0;
-    let mut start = 0;
-    let end = offset.saturating_add(page(offset).limit);
-    loop {
-        let observations = view.gap_rows(Some(group.kind), page(start))?;
-        for row in observations
+    let evidence = view.gap_file_rows(group.kind, group.file.as_deref(), page(offset))?;
+    Ok(MapReply::GapEvidence {
+        rows: evidence
             .items
             .into_iter()
-            .filter(|row| row.file == group.file.as_deref())
-        {
-            if (offset..end).contains(&total) {
-                rows.push(MapGapEvidence {
-                    file: row.file.map(str::to_owned),
-                    location: row.file.zip(row.row.range).map(|(file, range)| {
-                        Location::range(file, range).with_kind(LocationKind::Gap)
-                    }),
-                    provenance: row.row.src.clone(),
-                });
-            }
-            total += 1;
-        }
-        let Some(next) = observations.next_offset else {
-            break;
-        };
-        start = next;
-    }
-    Ok(MapReply::GapEvidence {
-        rows,
-        next: (end < total).then_some(end),
-        total,
+            .map(|row| MapGapEvidence {
+                file: row.file.map(str::to_owned),
+                location: row
+                    .file
+                    .zip(row.row.range)
+                    .map(|(file, range)| Location::range(file, range).with_kind(LocationKind::Gap)),
+                provenance: row.row.src.clone(),
+            })
+            .collect(),
+        next: evidence.next_offset,
+        total: evidence.total,
     })
 }
 
@@ -722,6 +733,8 @@ fn scene(
         .map(FilteredDependency::references)
         .max()
         .unwrap_or(1);
+    let mut gap_kinds = view.gap_kinds();
+    gap_kinds.sort_unstable_by_key(|row| (Reverse(row.rows), row.kind));
     let mut result = MapReply::Scene {
         cards: filtered
             .items
@@ -740,9 +753,8 @@ fn scene(
             .collect(),
         counts: view.counts().into(),
         test_files_available: summary.test_files_available(),
-        gaps: view.gap_kinds().iter().map(|row| row.rows).sum(),
-        gap_kinds: view
-            .gap_kinds()
+        gaps: gap_kinds.iter().map(|row| row.rows).sum(),
+        gap_kinds: gap_kinds
             .into_iter()
             .map(|row| MapGapPlace {
                 kind: row.kind,
@@ -759,6 +771,9 @@ fn scene(
         eligible_directions,
         maximum_references,
         active_rule: report.map(|(_, name)| name.into()),
+        policy_count_basis: report
+            .and_then(|(report, name)| report.policy_count_basis(name))
+            .map(ReportCountBasis::from),
         expired_cycle,
     };
     if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {

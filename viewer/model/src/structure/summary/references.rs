@@ -89,9 +89,9 @@ impl CycleCounts {
 /// A group of mutually reachable files with a scope tied to the original query.
 #[derive(Debug)]
 pub struct Cycle<'a, 'snapshot> {
-    summary: &'a Summary<'snapshot>,
-    members: BTreeSet<NodeId>,
-    filter: ReferenceFilter,
+    pub(super) summary: &'a Summary<'snapshot>,
+    pub(super) members: BTreeSet<NodeId>,
+    pub(super) filter: ReferenceFilter,
 }
 
 impl<'a, 'snapshot> Cycle<'a, 'snapshot> {

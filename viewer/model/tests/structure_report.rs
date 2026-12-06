@@ -1,10 +1,11 @@
 use gosanja_schema::bundle::{
-    Archive, END_LEN, GRAPH_NAMES, STRUCTURE_NAME, STRUCTURE_POLICY_NAME, STRUCTURE_REPORT_NAME,
-    read_end,
+    Archive, END_LEN, GRAPH_NAMES, STRUCTURE_DESCRIPTOR, STRUCTURE_NAME, STRUCTURE_POLICY_NAME,
+    STRUCTURE_REPORT_NAME, read_end,
 };
 use gosanja_viewer_model::structure::summary::{
-    PermissionScope, PolicyAttachment, PolicyAvailability, PolicyReportError, PolicyScope,
-    ReferenceBasis, ReferenceFilter, ReportedSnapshot, ReportedSnapshotBuilder, Scope,
+    PermissionScope, PolicyAttachment, PolicyAvailability, PolicyGrouping, PolicyReferenceSite,
+    PolicyRelation, PolicyReportError, PolicyScope, PolicyTargetPlacement, ReferenceBasis,
+    ReferenceFilter, ReportedSnapshot, ReportedSnapshotBuilder, Scope, UndeclaredDirections,
 };
 use gosanja_viewer_model::{Limits, PageRequest, Table};
 
@@ -84,6 +85,7 @@ fn reads_and_uses_the_cli_produced_report_from_one_bundle() {
         }
     ));
     assert_eq!(root.counts().files, 2);
+    assert!(snapshot.policy_count_basis("rendering").is_some());
 
     snapshot
         .with_policy_rule("rendering", |rule| {
@@ -114,6 +116,59 @@ fn reads_and_uses_the_cli_produced_report_from_one_bundle() {
             assert_eq!(folder.policy(rule).scope, PolicyScope::Unavailable);
         })
         .unwrap();
+}
+
+#[test]
+#[ignore = "requires the v0.6.0 release snapshot, policy and report"]
+fn historical_policy_reports_its_actual_counting_basis() {
+    let root = std::path::PathBuf::from(std::env::var_os("GOSANJA_SUMMARY_BASELINE_NEW").unwrap());
+    let report =
+        std::fs::read(std::env::var_os("GOSANJA_POLICY_BASELINE_REPORT").unwrap()).unwrap();
+    let policy = std::fs::read(std::env::var_os("GOSANJA_POLICY_BASELINE_TOML").unwrap()).unwrap();
+    let manifest = std::fs::read(root.join(GRAPH_NAMES[0])).unwrap();
+    let mut builder = ReportedSnapshotBuilder::begin(&manifest, Limits::default()).unwrap();
+    for name in &GRAPH_NAMES[1..] {
+        let table = Table::ALL
+            .into_iter()
+            .find(|table| table.file_name() == *name)
+            .unwrap();
+        builder
+            .read_table(table, Some(&std::fs::read(root.join(name)).unwrap()))
+            .unwrap();
+    }
+    let snapshot = builder
+        .finish(PolicyAttachment {
+            descriptor: Some(STRUCTURE_DESCRIPTOR),
+            report: Some(&report),
+            policy: Some(&policy),
+        })
+        .unwrap();
+    let rule = "workspace-package-layering";
+    let basis = snapshot.policy_count_basis(rule).unwrap();
+    assert_eq!(
+        basis.relations,
+        [PolicyRelation::Ref, PolicyRelation::Implements]
+    );
+    assert_eq!(basis.reference_site, PolicyReferenceSite::First);
+    assert_eq!(basis.target_placement, PolicyTargetPlacement::UniqueGroup);
+    assert_eq!(basis.group_by, PolicyGrouping::WorkspacePackage);
+    assert!(!basis.exclude_tests);
+    let summary = snapshot.summary(rule).unwrap();
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let counts = snapshot
+        .with_policy_rule(rule, |evidence| {
+            root.policy(evidence).undeclared_directions()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        counts,
+        UndeclaredDirections {
+            pairs: 0,
+            observation_rows: 0
+        }
+    );
+    println!("policy counting basis {basis:?}, undeclared {counts:?}");
 }
 
 #[test]

@@ -13,6 +13,8 @@ import type {
   SourceEvidence,
   StructureReply,
   StructureRequest,
+  SummaryReply,
+  SummaryRequest,
   View,
 } from "../../bindings/gosanja_web.js";
 import {
@@ -44,6 +46,10 @@ export type SnapshotCommand = { id: number } & (
   | { kind: "query"; query: Request }
   | { kind: "structure"; query: StructureRequest }
   | { kind: "map"; query: MapRequest }
+  | { kind: "summary"; query: SummaryRequest; previousRevision?: number }
+  | { kind: "summary-previous-open"; input: SnapshotInput }
+  | { kind: "summary-previous-cancel" }
+  | { kind: "summary-previous-clear" }
   | { kind: "attach"; path: string; file: File; source: SourceRequest }
   | { kind: "source"; source: SourceRequest }
   | { kind: "open-source"; path: string; source: SourceRequest }
@@ -56,6 +62,7 @@ export type SnapshotCommand = { id: number } & (
 export type SnapshotReply = { id: number } & (
   | {
       kind: "progress";
+      slot?: "previous";
       file: string;
       index: number;
       count: number;
@@ -63,6 +70,7 @@ export type SnapshotReply = { id: number } & (
     }
   | {
       kind: "progress";
+      slot?: "previous";
       file: string;
       bytes: number;
       download: true;
@@ -80,6 +88,9 @@ export type SnapshotReply = { id: number } & (
   | { kind: "result"; view: View }
   | { kind: "structure"; result: StructureReply }
   | { kind: "map"; result: MapReply }
+  | { kind: "summary"; result: SummaryReply }
+  | { kind: "summary-previous-ready"; revision: number; policy: PolicyState }
+  | { kind: "summary-previous-cleared" }
   | {
       kind: "source";
       evidence: SourceEvidence;
@@ -103,12 +114,112 @@ function comparisonCommand(
   return command.kind.startsWith("compare");
 }
 
-let active:
-  | { session: Session; bundle?: BundleFile; originals?: OriginalReader }
-  | undefined;
+type SnapshotHandle = {
+  session: Session;
+  bundle?: BundleFile;
+  originals?: OriginalReader;
+};
+type Progress = Payload<Extract<SnapshotReply, { kind: "progress" }>>;
+type PreviousOpen = Extract<SnapshotCommand, { kind: "summary-previous-open" }>;
+
+let active: SnapshotHandle | undefined;
+let previous: { session: Session; revision: number } | undefined;
+let previousQueued: PreviousOpen | undefined;
+let previousAbort: AbortController | undefined;
+let previousWork: Promise<void> | undefined;
+let openingCurrent = false;
 let syntax: { revision: number; source: SourceSyntax } | undefined;
 let queue = Promise.resolve();
+
+const post = (id: number, message: Payload<Reply>) =>
+  self.postMessage({ ...message, id });
+
+const cancelled = {
+  kind: "worker",
+  message: { label: "requestCancelled" },
+} satisfies Problem;
+
+function stopPreviousCandidate() {
+  previousAbort?.abort();
+  if (previousQueued)
+    post(previousQueued.id, { kind: "error", problem: cancelled });
+  previousQueued = undefined;
+}
+
+function clearPrevious() {
+  stopPreviousCandidate();
+  previous?.session.free();
+  previous = undefined;
+}
+
+async function drainPrevious() {
+  while (previousQueued) {
+    const request = previousQueued;
+    previousQueued = undefined;
+    const abort = new AbortController();
+    previousAbort = abort;
+    try {
+      const loaded = await loadSnapshot(
+        request.input,
+        (progress) => post(request.id, { ...progress, slot: "previous" }),
+        abort.signal,
+      );
+      loaded.bundle?.close();
+      if (abort.signal.aborted) {
+        loaded.session.free();
+        post(request.id, { kind: "error", problem: cancelled });
+        continue;
+      }
+      previous?.session.free();
+      previous = { session: loaded.session, revision: request.id };
+      post(request.id, {
+        kind: "summary-previous-ready",
+        revision: request.id,
+        policy: loaded.policy,
+      });
+    } catch (error) {
+      post(request.id, {
+        kind: "error",
+        problem: abort.signal.aborted
+          ? cancelled
+          : problemFrom(error, "snapshotFailed"),
+      });
+    } finally {
+      previousAbort = undefined;
+    }
+  }
+}
+
 self.addEventListener("message", ({ data }: MessageEvent<Command>) => {
+  if (data.kind === "summary-previous-open") {
+    if (openingCurrent) {
+      post(data.id, { kind: "error", problem: cancelled });
+      return;
+    }
+    if (!active) {
+      post(data.id, {
+        kind: "error",
+        problem: { kind: "snapshot", message: { label: "snapshotRequired" } },
+      });
+      return;
+    }
+    stopPreviousCandidate();
+    previousQueued = data;
+    previousWork ??= drainPrevious().finally(() => {
+      previousWork = undefined;
+    });
+    return;
+  }
+  if (data.kind === "summary-previous-clear") {
+    clearPrevious();
+    post(data.id, { kind: "summary-previous-cleared" });
+    return;
+  }
+  if (data.kind === "summary-previous-cancel") {
+    stopPreviousCandidate();
+    post(data.id, { kind: "summary-previous-cleared" });
+    return;
+  }
   queue = queue.then(() => dispatch(data));
 });
 
@@ -134,7 +245,135 @@ function attach(
   return { kind: "source", evidence, attachment: { revision, text } };
 }
 
-async function dispatch(command: Command) {
+async function loadSnapshot(
+  source: SnapshotInput,
+  progress: (reply: Progress) => void,
+  signal?: AbortSignal,
+) {
+  const instance = await init();
+  signal?.throwIfAborted();
+  const session = new Session();
+  let bundle: BundleFile | undefined;
+  try {
+    const limits = admission();
+    const input =
+      "bundleUrl" in source
+        ? await downloadBundle(
+            source.bundleUrl,
+            limits.bundle_bytes,
+            (file, bytes, total) =>
+              progress({
+                kind: "progress",
+                file,
+                bytes,
+                download: true,
+                total,
+              }),
+            signal,
+          )
+        : source;
+    bundle = await openBundle(input, limits, BundleDirectory, signal);
+    let policyProblem: PolicyState | undefined;
+    const report = await policyAttachment(input, bundle, limits, signal).catch(
+      (error: unknown) => {
+        signal?.throwIfAborted();
+        const problem = problemFrom(error, "sourceOpenFailed");
+        policyProblem = {
+          kind: "unavailable",
+          reason: problem.diagnostic ?? problem.kind,
+        };
+        return undefined;
+      },
+    );
+    const memberDigests: [string, number[]][] = [];
+    const bytes = await readSnapshot(
+      input,
+      report ? { ...limits, files: limits.report_graph_files } : limits,
+      async (name, content) => {
+        if (name !== "manifest.json") session.read_table(name, content);
+        else if (report) session.begin_reported(content);
+        else session.begin(content);
+        if (!signal && globalThis.crypto?.subtle) {
+          const bytes =
+            content.buffer instanceof ArrayBuffer
+              ? new Uint8Array(
+                  content.buffer,
+                  content.byteOffset,
+                  content.byteLength,
+                )
+              : Uint8Array.from(content);
+          const hash = await crypto.subtle.digest("SHA-256", bytes);
+          memberDigests.push([name, [...new Uint8Array(hash)]]);
+        }
+      },
+      (file, index, count, loaded) =>
+        progress({ kind: "progress", file, index, count, bytes: loaded }),
+      bundle?.member,
+      signal,
+    );
+    if (report) {
+      session.finish_reported(report.descriptor, report.report, report.policy);
+    } else {
+      session.finish();
+    }
+    signal?.throwIfAborted();
+    const view = session.query({
+      route: { kind: "overview" },
+      offset: 0,
+      target: undefined,
+      hide_tests: false,
+    });
+    const identity = memberDigests.length
+      ? Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(JSON.stringify(memberDigests.sort())),
+            ),
+          ),
+          (byte) => byte.toString(16).padStart(2, "0"),
+        ).join("")
+      : undefined;
+    let originals: OriginalReader | undefined;
+    // The previous slot answers model queries. A link that opens that input
+    // as the active snapshot obtains its source reader through the same loader.
+    if (!signal) {
+      try {
+        originals = await originalReader(input, bundle, session, limits);
+      } catch (error) {
+        originals = async () => {
+          throw error;
+        };
+      }
+    }
+    return {
+      session,
+      bundle,
+      originals,
+      view,
+      bytes,
+      identity,
+      policy: policyProblem ?? session.policy_state(),
+      linearBytes: instance.memory.buffer.byteLength,
+    };
+  } catch (error) {
+    session.free();
+    bundle?.close();
+    throw error;
+  }
+}
+
+async function dispatch(
+  command: Exclude<
+    Command,
+    {
+      kind:
+        | "summary-previous-open"
+        | "summary-previous-clear"
+        | "summary-previous-cancel";
+    }
+  >,
+) {
   const send = (message: Payload<Reply>) =>
     self.postMessage({ ...message, id: command.id });
   if (comparisonCommand(command)) {
@@ -143,115 +382,30 @@ async function dispatch(command: Command) {
   }
   try {
     if (command.kind === "open") {
-      const instance = await init();
-      const candidate = new Session();
-      let bundle: BundleFile | undefined;
-      try {
-        const limits = admission();
-        const input =
-          "bundleUrl" in command.input
-            ? await downloadBundle(
-                command.input.bundleUrl,
-                limits.bundle_bytes,
-                (file, bytes, total) =>
-                  send({
-                    kind: "progress",
-                    file,
-                    bytes,
-                    download: true,
-                    total,
-                  }),
-              )
-            : command.input;
-        bundle = await openBundle(input, limits, BundleDirectory);
-        let policyProblem: PolicyState | undefined;
-        const report = await policyAttachment(input, bundle, limits).catch(
-          (error: unknown) => {
-            const problem = problemFrom(error, "sourceOpenFailed");
-            policyProblem = {
-              kind: "unavailable",
-              reason: problem.diagnostic ?? problem.kind,
-            };
-            return undefined;
-          },
-        );
-        const memberDigests: [string, number[]][] = [];
-        const bytes = await readSnapshot(
-          input,
-          report ? { ...limits, files: limits.report_graph_files } : limits,
-          async (name, content) => {
-            if (name !== "manifest.json") candidate.read_table(name, content);
-            else if (report) candidate.begin_reported(content);
-            else candidate.begin(content);
-            if (globalThis.crypto?.subtle) {
-              const bytes =
-                content.buffer instanceof ArrayBuffer
-                  ? new Uint8Array(
-                      content.buffer,
-                      content.byteOffset,
-                      content.byteLength,
-                    )
-                  : Uint8Array.from(content);
-              const hash = await crypto.subtle.digest("SHA-256", bytes);
-              memberDigests.push([name, [...new Uint8Array(hash)]]);
-            }
-          },
-          (file, index, count, loaded) =>
-            send({ kind: "progress", file, index, count, bytes: loaded }),
-          bundle?.member,
-        );
-        if (report)
-          candidate.finish_reported(
-            report.descriptor,
-            report.report,
-            report.policy,
-          );
-        else candidate.finish();
-        const view = candidate.query({
-          route: { kind: "overview" },
-          offset: 0,
-          target: undefined,
-          hide_tests: false,
-        });
-        const identity = memberDigests.length
-          ? Array.from(
-              new Uint8Array(
-                await crypto.subtle.digest(
-                  "SHA-256",
-                  new TextEncoder().encode(
-                    JSON.stringify(memberDigests.sort()),
-                  ),
-                ),
-              ),
-              (byte) => byte.toString(16).padStart(2, "0"),
-            ).join("")
-          : undefined;
-        let originals: OriginalReader | undefined;
+      openingCurrent = true;
+      const accepted = await (async () => {
         try {
-          originals = await originalReader(input, bundle, candidate, limits);
-        } catch (error) {
-          originals = async () => {
-            throw error;
-          };
+          stopPreviousCandidate();
+          await previousWork;
+          return await loadSnapshot(command.input, send);
+        } finally {
+          openingCurrent = false;
         }
-        cancelSyntax();
-        active?.session.free();
-        active?.bundle?.close();
-        active = { session: candidate, bundle, originals };
-        send({
-          kind: "loaded",
-          view,
-          bytes,
-          hasOriginals: Boolean(originals),
-          identity,
-          policy: policyProblem ?? candidate.policy_state(),
-          linear_bytes: instance.memory.buffer.byteLength,
-        });
-      } catch (error) {
-        candidate.free();
-        bundle?.close();
-        throw error;
-      }
+      })();
+      cancelSyntax();
+      clearPrevious();
+      active?.session.free();
+      active?.bundle?.close();
+      active = accepted;
+      send({
+        kind: "loaded",
+        view: accepted.view,
+        bytes: accepted.bytes,
+        hasOriginals: Boolean(accepted.originals),
+        identity: accepted.identity,
+        policy: accepted.policy,
+        linear_bytes: accepted.linearBytes,
+      });
       return;
     }
     const session = active?.session;
@@ -261,6 +415,20 @@ async function dispatch(command: Command) {
         message: { label: "snapshotRequired" },
       } satisfies Problem;
     switch (command.kind) {
+      case "summary": {
+        const revision = command.previousRevision;
+        if (revision !== undefined && previous?.revision !== revision) {
+          throw cancelled;
+        }
+        send({
+          kind: "summary",
+          result:
+            revision !== undefined && previous
+              ? session.summary_compare(previous.session, command.query)
+              : session.summary(command.query),
+        });
+        break;
+      }
       case "query":
         send({ kind: "result", view: session.query(command.query) });
         break;

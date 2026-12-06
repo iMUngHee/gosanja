@@ -61,6 +61,17 @@ export function openWholeSnapshotGaps(page: Page) {
   return page.locator(".shell-gap-total").click();
 }
 
+export async function openGapKind(page: Page, kind: string) {
+  const button = page.locator(".map-gap-kind").filter({
+    has: page.getByText(kind, { exact: true }),
+  });
+  await expect(button).toBeVisible();
+  if ((await button.getAttribute("aria-expanded")) === "false")
+    await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  return button;
+}
+
 export async function showSummary(page: Page) {
   await expect(page.locator(".shell-project-name")).toBeVisible();
   const summary = page
@@ -68,7 +79,7 @@ export async function showSummary(page: Page) {
     .getByRole("button", { name: /^(Summary|요약)$/ });
   if ((await summary.getAttribute("aria-current")) !== "page")
     await summary.click();
-  await expect(page.locator(".dashboard")).toBeVisible();
+  await expect(page.locator(".summary-tile")).toHaveCount(4);
 }
 
 export async function searchDefinition(page: Page, name: string) {

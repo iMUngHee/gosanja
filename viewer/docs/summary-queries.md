@@ -69,6 +69,7 @@ the originating query.
 | `SummaryView::cycle_counts`, `cycles` | `CycleCounts`, or `PageRequest` → `Result<SummaryPage<Cycle<'_, '_>>, SummaryError>`. The cycle provides `files`, `directory` and `view`. |
 | `SummaryView::file_fan_in`, `module_fan_in` | `PageRequest` → `Result<SummaryPage<FanIn<'_>>, SummaryError>` |
 | `SummaryView::gap_kinds`, `gap_places`, `gap_rows` | Kind totals, paged places, or paged rows with an optional `GapKind` filter. |
+| `SummaryView::gap_files`, `gap_file_rows` | Page files for one kind by descending observation count, then by path. Page the recorded observations for that kind and file. Use `None` for rows with no recorded file. |
 | `SummaryView::item_counts`, `dependencies` | A `DependencySelection` and, for dependencies, `Direction` and `DependencyGrouping` → `ItemCounts` or `Dependencies<'_>` on success. Open its `groups` and each group's `evidence` with `PageRequest`. |
 | `SummaryView::file_dependencies`, `file_dependency_sites` | Page the file pairs inside the view, then page a pair's `EdgeReferenceSite` rows by source and target path. |
 | `SummaryView::compare` | The other `SummaryView<'_, '_>` → `Comparison<'_>` with figure values and compatibility reasons. |

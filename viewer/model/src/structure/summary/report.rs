@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 use crate::{Limits, LoadError, SnapshotBuilder, SnapshotModel, Table};
 
 use super::{
-    PolicyModule, PolicyRule, PolicyTestFiles, Summary, SummaryError, SummaryOptions, digest_label,
+    PolicyCountBasis, PolicyModule, PolicyRule, PolicyTestFiles, Summary, SummaryError,
+    SummaryOptions, digest_label,
 };
 
 const GRAPH_TABLES: [Table; 7] = [
@@ -116,6 +117,24 @@ pub struct ReportedSnapshot {
 }
 
 impl ReportedSnapshot {
+    /// Returns the report's counting basis when the selected verified rule records it.
+    #[must_use]
+    pub fn policy_count_basis(&self, name: &str) -> Option<PolicyCountBasis<'_>> {
+        let rule = self.policy.as_ref().ok()?.as_ref()?.rule(name)?;
+        let relations = rule.relations.as_deref()?;
+        if relations.is_empty() {
+            return None;
+        }
+        Some(PolicyCountBasis {
+            relations,
+            reference_site: rule.reference_site?,
+            target_placement: rule.target_placement?,
+            group_by: rule.group_by?,
+            exclude_tests: rule.exclude_tests?,
+            test_entity_and_ancestors: rule.test_entity_and_ancestors?,
+        })
+    }
+
     #[must_use]
     pub const fn snapshot(&self) -> &SnapshotModel {
         &self.snapshot

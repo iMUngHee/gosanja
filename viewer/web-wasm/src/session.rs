@@ -17,6 +17,7 @@ use crate::map_view::{self, MapReply, MapRequest};
 use crate::query;
 use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
 use crate::structure_view::{self, StructureCache, StructureReply, StructureRequest};
+use crate::summary_view::{self, SummaryReply, SummaryRequest};
 
 #[wasm_bindgen]
 #[derive(Debug, Default)]
@@ -200,6 +201,28 @@ impl Session {
                 .with_diagnostic(error.to_string())
                 .into()
         })
+    }
+
+    /// Reads a Summary from this accepted snapshot.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the WASM ABI receives a JavaScript value"
+    )]
+    pub fn summary(&self, request: Ts<SummaryRequest>) -> Result<Ts<SummaryReply>, JsValue> {
+        self.summary_reply(None, &request)
+    }
+
+    /// Borrows both accepted sessions for one query. Neither handle is retained.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the WASM ABI receives a JavaScript value"
+    )]
+    pub fn summary_compare(
+        &self,
+        previous: &Self,
+        request: Ts<SummaryRequest>,
+    ) -> Result<Ts<SummaryReply>, JsValue> {
+        self.summary_reply(Some(previous), &request)
     }
 
     #[expect(
@@ -390,6 +413,36 @@ impl Session {
                 problem.file = Some(path);
                 problem
             })
+    }
+
+    fn summary_reply(
+        &self,
+        previous: Option<&Self>,
+        request: &Ts<SummaryRequest>,
+    ) -> Result<Ts<SummaryReply>, JsValue> {
+        let request = request.to_rust().map_err(|error| {
+            Problem::new("request", M::InvalidRequest).with_diagnostic(error.to_string())
+        })?;
+        let before = previous
+            .map(|session| Ok::<_, Problem>((session.model()?, session.reported())))
+            .transpose()?;
+        summary_view::project(self.model()?, self.reported(), before, &request)
+            .map_err(|error| {
+                Problem::new("summary", M::InvalidRequest).with_diagnostic(error.to_string())
+            })?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
+    }
+
+    fn reported(&self) -> Option<&ReportedSnapshot> {
+        match &self.model {
+            Some(LoadedGraph::WithReport(snapshot)) => Some(snapshot),
+            _ => None,
+        }
     }
 
     fn model(&self) -> Result<&SnapshotModel, Problem> {

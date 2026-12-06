@@ -242,6 +242,7 @@ export async function readSnapshot(
   ingest: (name: string, bytes: Uint8Array) => void,
   progress: (name: string, index: number, count: number, size: number) => void,
   member?: (name: string) => ReadMember | undefined,
+  signal?: AbortSignal,
 ) {
   const byName =
     !member && "files" in input
@@ -249,6 +250,7 @@ export async function readSnapshot(
       : undefined;
   let total = 0;
   for (const [index, name] of limits.files.entries()) {
+    signal?.throwIfAborted();
     progress(name, index, limits.files.length, total);
     const enforce = (length: number, atLeast = false) => {
       if (length > limits.table_bytes)
@@ -278,7 +280,13 @@ export async function readSnapshot(
       enforce(local.size);
       bytes = new Uint8Array(await local.arrayBuffer());
     } else if ("base" in input) {
-      bytes = await fetchTable(new URL(name, input.base), name, enforce);
+      bytes = await fetchTable(
+        new URL(name, input.base),
+        name,
+        enforce,
+        false,
+        signal,
+      );
     } else {
       throw {
         kind: "missing-file",
@@ -286,7 +294,9 @@ export async function readSnapshot(
         file: name,
       } satisfies Problem;
     }
+    signal?.throwIfAborted();
     await ingest(name, bytes);
+    signal?.throwIfAborted();
     total += bytes.byteLength;
   }
   return total;
@@ -296,20 +306,24 @@ export function fetchTable(
   url: URL,
   file: string,
   enforce: (length: number, atLeast?: boolean) => void,
+  optionalDescriptor?: false,
+  signal?: AbortSignal,
 ): Promise<Uint8Array>;
 export function fetchTable(
   url: URL,
   file: string,
   enforce: (length: number, atLeast?: boolean) => void,
   optionalDescriptor: true,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | undefined>;
 export async function fetchTable(
   url: URL,
   file: string,
   enforce: (length: number, atLeast?: boolean) => void,
   optionalDescriptor = false,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | undefined> {
-  const response = await fetchSnapshotResponse(url, file);
+  const response = await fetchSnapshotResponse(url, file, signal);
   if (
     optionalDescriptor &&
     (response.status === 404 ||
@@ -332,13 +346,19 @@ export async function fetchTable(
   return bytes;
 }
 
-async function fetchSnapshotResponse(url: URL, file: string) {
+async function fetchSnapshotResponse(
+  url: URL,
+  file: string,
+  signal?: AbortSignal,
+) {
   try {
     return await fetch(url, {
       credentials: "same-origin",
       redirect: "error",
+      signal,
     });
   } catch {
+    signal?.throwIfAborted();
     throw {
       kind: "network",
       message: { label: "unreadableResponse" },
@@ -393,10 +413,11 @@ export async function downloadBundle(
   address: string,
   maximum: number,
   progress: (file: string, received: number, total?: number) => void,
+  signal?: AbortSignal,
 ): Promise<{ files: LocalFile[] }> {
   const url = checkedUrl(address, address);
   const name = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
-  const response = await fetchSnapshotResponse(url, name);
+  const response = await fetchSnapshotResponse(url, name, signal);
   const encoding = response.headers.get("content-encoding");
   const declared = response.headers.get("content-length") ?? "";
   const parsed = Number(declared);

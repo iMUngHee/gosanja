@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import {
   openSnapshotUrl,
   openWholeSnapshotGaps,
+  openGapKind,
   searchDefinition,
   showSummary,
 } from "./shell-controls.ts";
@@ -301,6 +302,7 @@ test("gap groups and a legacy Confidence address open native gap evidence", asyn
   await expect(
     panel(page).getByRole("tab", { name: "Indexing gaps" }),
   ).toHaveAttribute("aria-selected", "true");
+  await openGapKind(page, "skipped-file");
   await panel(page)
     .getByRole("button", { name: /Badge\.svelte/ })
     .first()
@@ -366,6 +368,58 @@ test("a verified policy bundle reaches the same canvas and opens reported eviden
   await expect(
     panel(page).getByRole("region", { name: "Structure rule report" }),
   ).toBeVisible();
+  await showSummary(page);
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (
+      ...args: Parameters<Worker["postMessage"]>
+    ) {
+      const command = args[0] as {
+        kind: string;
+        query?: { action?: { kind: string; selection?: { kind: string } } };
+      };
+      const action = command.query?.action;
+      if (
+        command.kind === "map" &&
+        action?.kind === "dependencies" &&
+        action.selection?.kind === "direction"
+      ) {
+        Worker.prototype.postMessage = send;
+        document.addEventListener(
+          "release-direction-evidence",
+          () => Reflect.apply(send, this, args),
+          { once: true },
+        );
+        document.documentElement.dataset.directionEvidence = "pending";
+      } else {
+        Reflect.apply(send, this, args);
+      }
+    };
+  });
+  await page
+    .locator(".summary-rules")
+    .getByRole("link", { name: "entry → views", exact: true })
+    .press("Enter");
+  const report = panel(page).getByRole("region", {
+    name: "Structure rule report",
+  });
+  await expect(report).toContainText("Report3 sites");
+  await expect(report).toContainText("rendering");
+  await expect(
+    panel(page).getByRole("tab", { name: "Incoming", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-direction-evidence",
+    "pending",
+  );
+  const evidence = panel(page).getByRole("tabpanel");
+  await expect(evidence.getByRole("status")).toHaveText(
+    "Reading reference sites…",
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("release-direction-evidence")),
+  );
+  await expect(evidence.locator(".map-evidence-rows li").first()).toBeVisible();
 });
 
 test("an expired cycle is explicit and its parent scope stays available", async ({
@@ -389,7 +443,9 @@ test("an expired cycle is explicit and its parent scope stays available", async 
     .poll(() => address(page).map.scope)
     .toEqual({ kind: "directory", path: "src" });
   await showSummary(page);
-  await expect(page.locator(".dashboard")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Summary", exact: true }),
+  ).toBeVisible();
 });
 
 test("an actual cycle from Summary opens its exact files and restores the same identity", async ({
@@ -425,8 +481,9 @@ test("an actual cycle from Summary opens its exact files and restores the same i
   await openMap(page);
   await showSummary(page);
   await page
-    .locator(".map-summary-cycles")
-    .getByRole("button", { name: /src · 2/ })
+    .locator(".summary-widget")
+    .filter({ has: page.getByRole("heading", { name: "Cycles", exact: true }) })
+    .getByRole("link", { name: /Files 2.*src/ })
     .click();
   await expect.poll(() => address(page).map.scope?.kind).toBe("cycle");
   const cycle = address(page).map.scope;

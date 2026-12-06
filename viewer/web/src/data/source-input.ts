@@ -31,6 +31,7 @@ export async function openBundle(
   input: Input,
   limits: Admission,
   Directory: typeof BundleDirectory,
+  signal?: AbortSignal,
 ): Promise<BundleFile | undefined> {
   if (!("files" in input) || input.files.length !== 1) return undefined;
   const { file } = input.files[0];
@@ -38,8 +39,12 @@ export async function openBundle(
   if (file.size < limits.bundle_end_bytes || file.size > limits.bundle_bytes) {
     throw unreadable(file.name, "Invalid bundle size");
   }
-  const read = async (offset: number, length: number) =>
-    new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+  const read = async (offset: number, length: number) => {
+    signal?.throwIfAborted();
+    const bytes = await file.slice(offset, offset + length).arrayBuffer();
+    signal?.throwIfAborted();
+    return new Uint8Array(bytes);
+  };
   const tail = await read(
     file.size - limits.bundle_end_bytes,
     limits.bundle_end_bytes,
@@ -94,6 +99,7 @@ export async function policyAttachment(
   input: Input,
   bundle: BundleFile | undefined,
   limits: Admission,
+  signal?: AbortSignal,
 ): Promise<PolicyAttachment | undefined> {
   const [descriptor, report, policy] = limits.structure_files;
   const files =
@@ -101,6 +107,7 @@ export async function policyAttachment(
       ? bundleFiles(input.files, limits.files, false, limits.structure_files)
       : undefined;
   const read = async (name: string, limit: number) => {
+    signal?.throwIfAborted();
     const checkSize = (size: number) => {
       if (size > limit)
         throw unreadable(
@@ -109,7 +116,13 @@ export async function policyAttachment(
         );
     };
     if ("base" in input)
-      return fetchTable(new URL(name, input.base), name, checkSize, true);
+      return fetchTable(
+        new URL(name, input.base),
+        name,
+        checkSize,
+        true,
+        signal,
+      );
     const member = bundle?.member(name);
     if (member) {
       checkSize(member.size);
@@ -118,16 +131,18 @@ export async function policyAttachment(
     const file = files?.get(name);
     if (!file) return undefined;
     checkSize(file.size);
-    return new Uint8Array(await file.arrayBuffer());
+    const bytes = await file.arrayBuffer();
+    signal?.throwIfAborted();
+    return new Uint8Array(bytes);
   };
   const marker = await read(descriptor, limits.source_descriptor_bytes);
-  if (!marker && "base" in input) return undefined;
   const evidence = await read(report, limits.structure_report_bytes);
-  if (!marker && !evidence) return undefined;
+  const policyBytes = await read(policy, limits.structure_policy_bytes);
+  if (!marker && !evidence && !policyBytes) return undefined;
   return {
     descriptor: marker,
     report: evidence,
-    policy: await read(policy, limits.structure_policy_bytes),
+    policy: policyBytes,
   };
 }
 

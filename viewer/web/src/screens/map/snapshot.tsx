@@ -6,7 +6,6 @@ import type { RefObject } from "react";
 import { CompoundWorkspace } from "./compound-workspace.tsx";
 import type {
   Location,
-  MapCycleRow,
   PolicyState,
   Route,
   Row,
@@ -14,7 +13,6 @@ import type {
 } from "../../../bindings/gosanja_web.js";
 import type { Send } from "../../data/browser-worker.js";
 import type { DashboardProps, Section } from "../../data/navigation.js";
-import { Confidence } from "../../panels/confidence.js";
 import { Details, EvidenceNav, PathLabel } from "../../panels/details.js";
 import type { Screen, SitePosition } from "../../panels/details.js";
 import { problemFrom } from "../../data/input.js";
@@ -171,7 +169,6 @@ export function Snapshot({
   const [target, setTarget] = useState(initial?.target);
   const [structure, setStructure] = useState(initial?.structure);
   const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
-  const [cycles, setCycles] = useState<MapCycleRow[]>([]);
   const [hidden, setHidden] = useState<number | undefined>(0);
   const [hiddenPending, setHiddenPending] = useState(false);
   const [bookmarkTooLong, setBookmarkTooLong] = useState(false);
@@ -252,28 +249,6 @@ export function Snapshot({
         : { kind: "files" as const, directory: directory.path });
 
   useLayoutEffect(() => workspace.current?.focus(), []);
-
-  useEffect(() => {
-    if (section !== "Overview") return;
-    let current = true;
-    setCycles([]);
-    void send({
-      kind: "map",
-      query: {
-        scope: { kind: "snapshot" },
-        hide_tests: hideTests,
-        action: { kind: "cycles", offset: 0 },
-      },
-    })
-      .then((reply) => {
-        if (current && reply.kind === "map" && reply.result.kind === "cycles")
-          setCycles(reply.result.rows);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [section, hideTests, send]);
 
   function navigationFor(): Navigation | undefined {
     if (
@@ -542,28 +517,6 @@ export function Snapshot({
     setSitePending(false);
     setSiteProblem(undefined);
     setSiteFilterNotice(false);
-  }
-
-  function choose(next: Section) {
-    resetSite();
-    setSection(next);
-    setDrawer(false);
-    trail.current = [];
-    setView(undefined);
-    if (next === "Overview") {
-      setDirectory(projectRoot);
-    } else if (next === "Structure") {
-      setPane(target ? "Summary" : "Map");
-      setStructureDrawer(undefined);
-      setSourceOpen(false);
-      setScreen({
-        route: { kind: "files", directory: directory.path },
-        offset: 0,
-        previous: [],
-      });
-    } else if (next === "Confidence") {
-      setScreen({ route: allGaps, offset: 0, previous: [] });
-    }
   }
 
   function go(
@@ -938,8 +891,7 @@ export function Snapshot({
         if (openFile) setSourceOpen((previous) => !previous);
         break;
       case "gaps":
-        choose("Confidence");
-        go(allGaps);
+        void openMap({ kind: "snapshot" }, { panel: "gaps" });
         break;
       case "result": {
         const path =
@@ -1043,12 +995,16 @@ export function Snapshot({
   return (
     <div className="application shell-host">
       <main
-        className="app-workspace"
+        className={
+          section === "Overview"
+            ? "app-workspace summary-workspace"
+            : "app-workspace"
+        }
         aria-label={messages.sections[section]}
         ref={workspace}
         tabIndex={-1}
       >
-        {(section !== "Structure" || target) && (
+        {section !== "Overview" && (section !== "Structure" || target) && (
           <div className="shell-snapshot-filters">
             <Button
               className="shell-button"
@@ -1078,58 +1034,9 @@ export function Snapshot({
         )}
         {section === "Overview" && (
           <div
-            className={
-              drawer ? "dashboard-layout has-drawer" : "dashboard-layout"
-            }
+            className={drawer ? "dashboard-layout has-drawer" : "summary-host"}
           >
-            <div className="map-summary-bridge">
-              <Summary
-                overview={tree ?? overview}
-                rows={tree?.rows ?? []}
-                offset={directory.offset}
-                previous={directory.previous.length > 0}
-                page={(forward) => treePage(forward)}
-                openItem={showRow}
-                openStructure={() =>
-                  void openMap({ kind: "snapshot" }, { hideTests })
-                }
-                openConfidence={() =>
-                  void openMap({ kind: "snapshot" }, { panel: "gaps" })
-                }
-                openMap={openMap}
-              />
-              {!!cycles.length && (
-                <nav
-                  className="panel map-summary-cycles"
-                  aria-label={messages.sections.Cycles}
-                >
-                  <strong>{messages.sections.Cycles}</strong>
-                  <ul>
-                    {cycles.map((cycle) => (
-                      <li key={cycle.id}>
-                        <button
-                          type="button"
-                          className="quiet"
-                          onClick={() => {
-                            void openMap(
-                              {
-                                kind: "cycle",
-                                id: cycle.id,
-                                parent: { kind: "snapshot" },
-                              },
-                              { hideTests },
-                            );
-                          }}
-                        >
-                          {cycle.directory || messages.structure.root} ·{" "}
-                          {cycle.files}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </nav>
-              )}
-            </div>
+            <Summary openMap={openMap} />
             {drawer && details}
           </div>
         )}
@@ -1230,12 +1137,6 @@ export function Snapshot({
                 />
               </section>
             )}
-            {details}
-          </div>
-        )}
-        {section === "Confidence" && (
-          <div className="confidence-layout">
-            <Confidence overview={overview} openGaps={() => go(allGaps)} />
             {details}
           </div>
         )}

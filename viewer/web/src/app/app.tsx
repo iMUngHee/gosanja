@@ -33,7 +33,13 @@ import {
 } from "../data/input.js";
 import type { Problem, SnapshotInput } from "../data/input.js";
 import { Snapshot, type WorkspaceAction } from "../screens/map/snapshot.js";
-import { Dashboard } from "../screens/summary/dashboard.js";
+import {
+  Dashboard,
+  SummaryAccessContext,
+} from "../screens/summary/dashboard.js";
+import { SummaryPicker } from "../screens/summary/picker.js";
+import { SummaryPreview } from "../screens/summary/preview.js";
+import { useSummary } from "../screens/summary/state.js";
 import type { MapDirection, Navigation, OpenMap } from "../data/navigation.js";
 import { themes, type Theme } from "../theme/schemes.js";
 import {
@@ -66,6 +72,7 @@ import {
   writeAddress,
   writeLanguage,
   writeMapDirection,
+  writeSummaryChoice,
 } from "./address.js";
 import { BrowserWorker } from "../data/browser-worker.js";
 import type { Progress } from "../data/browser-worker.js";
@@ -209,6 +216,95 @@ function Viewer({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [url, setUrl] = useState(bookmark.snapshot ?? "");
+  const [summaryPicker, setSummaryPicker] = useState(false);
+  const [summaryNeedsInput, setSummaryNeedsInput] = useState(false);
+  const summaryFiles = useRef(new Map<number, SnapshotInput>());
+  const summaryRecents = useRef(new Map<SnapshotInput, SnapshotInput>());
+  const activeSnapshot = useRef<SnapshotInput | undefined>(undefined);
+  const [summaryRestore, setSummaryRestore] = useState<
+    | {
+        input?: SnapshotInput;
+        address?: string;
+        local?: boolean;
+      }
+    | undefined
+  >(() => ({
+    address: bookmark.summaryPrevious,
+    local: bookmark.summaryLocal,
+  }));
+  const summary = useSummary(
+    worker.current?.send,
+    activeSection === "Overview" && !comparing && !parked,
+  );
+  const summaryProblem = useProblemDescription(summary.problem);
+
+  useEffect(() => {
+    if (
+      !summaryRestore ||
+      !worker.current ||
+      busy ||
+      parked ||
+      activeSection !== "Overview"
+    )
+      return;
+    setSummaryRestore(undefined);
+    if (summaryRestore.input) {
+      setSummaryNeedsInput(false);
+      void summary.choosePrevious(summaryRestore.input);
+    } else if (summaryRestore.address) {
+      try {
+        const automatic = autoOpenSnapshot(
+          summaryRestore.address,
+          document.baseURI,
+          location.origin,
+        );
+        if (automatic) {
+          setSummaryNeedsInput(false);
+          void summary.choosePrevious(
+            remoteSnapshotInput(automatic, document.baseURI),
+          );
+        } else {
+          summary.clearPrevious();
+          setSummaryNeedsInput(true);
+        }
+      } catch {
+        summary.clearPrevious();
+        setSummaryNeedsInput(true);
+      }
+    } else {
+      summary.clearPrevious();
+      setSummaryNeedsInput(Boolean(summaryRestore.local));
+    }
+  }, [
+    activeSection,
+    busy,
+    parked,
+    summaryRestore,
+    summary.choosePrevious,
+    summary.clearPrevious,
+  ]);
+
+  async function compareSummaryWith(next: SnapshotInput) {
+    const current = activeSnapshot.current;
+    setSummaryNeedsInput(false);
+    if (
+      (await summary.choosePrevious(next)) &&
+      current &&
+      current === activeSnapshot.current
+    ) {
+      summaryRecents.current.set(current, next);
+      const id = summaryFiles.current.size + 1;
+      summaryFiles.current.set(id, next);
+      writeSummaryChoice(id, snapshotAddress(next));
+    }
+  }
+
+  function closeSummaryComparison() {
+    setSummaryNeedsInput(false);
+    summary.clearPrevious(summary.loading);
+    if (!summary.loading) writeSummaryChoice();
+  }
+
   useEffect(() => {
     persistRecents(recentEntries);
   }, [recentEntries]);
@@ -347,6 +443,18 @@ function Viewer({
         return;
       }
       setUrl(saved.snapshot ?? "");
+      const summaryId =
+        event.state?.documentId === documentId
+          ? event.state.summaryInput
+          : undefined;
+      setSummaryRestore({
+        input:
+          typeof summaryId === "number"
+            ? summaryFiles.current.get(summaryId)
+            : undefined,
+        address: saved.summaryPrevious,
+        local: saved.summaryLocal,
+      });
       navigation.current = saved.navigation;
       if (
         saved.navigation &&
@@ -423,7 +531,8 @@ function Viewer({
           type: "module",
         }),
         (reply) => {
-          if (current === generation.current) setProgress(reply);
+          if (current === generation.current && reply.slot !== "previous")
+            setProgress(reply);
         },
       );
       candidate.current = browser;
@@ -432,6 +541,9 @@ function Viewer({
         candidate.current = undefined;
         worker.current?.close();
         worker.current = browser;
+        activeSnapshot.current = next;
+        setSummaryNeedsInput(false);
+        if (record) setSummaryRestore(undefined);
         cachedSource.current = undefined;
         sourceFolder.current = undefined;
         base.current = snapshotAddress(next);
@@ -647,6 +759,55 @@ function Viewer({
     if (comparing) selectMode(false, "Structure");
     setAction({ id: ++actionId.current, kind: "result", row });
   };
+  const chosenSummaryInput = summary.previous?.input;
+  const priorSummaryInput =
+    activeSnapshot.current &&
+    summaryRecents.current.get(activeSnapshot.current);
+  const currentSummaryName =
+    activeSnapshot.current && overview
+      ? recentSnapshot(activeSnapshot.current, text(overview.title)).label
+      : undefined;
+  const summaryLanguage = locale === "ko";
+  const summaryTheme = theme + JSON.stringify(palette.custom.colors);
+  const summaryAccess = {
+    result: summary.current,
+    previousInput: chosenSummaryInput,
+    previousName: chosenSummaryInput
+      ? recentSnapshot(chosenSummaryInput, "").label
+      : undefined,
+    currentName: currentSummaryName,
+    policyProblem:
+      policy?.kind === "unavailable"
+        ? summaryLanguage
+          ? "구조 규칙 보고서를 검증할 수 없습니다."
+          : "The structure rules report could not be verified."
+        : undefined,
+    pending: summary.loading,
+    problem: summary.problem
+      ? summaryProblem
+      : summaryNeedsInput
+        ? summaryLanguage
+          ? "이전 스냅샷을 다시 골라 주세요."
+          : "Choose the previous snapshot again."
+        : undefined,
+    choosePrevious: () => setSummaryPicker(true),
+    clearPrevious: closeSummaryComparison,
+    chooseRule: summary.chooseRule,
+    showMore: summary.showMore,
+    previousPage: summary.previousPage,
+    pageOffset: summary.pageOffset,
+    map:
+      worker.current && screen === "summary" ? (
+        <SummaryPreview
+          send={worker.current.send}
+          rule={summary.current?.current.policy?.rule}
+          hideTests={summary.current?.current.reference_basis !== "all"}
+          theme={summaryTheme}
+          openMap={openMap}
+          korean={summaryLanguage}
+        />
+      ) : null,
+  };
   const workspaceCommands = [
     ["explorer", copy.toggleExplorer, "Ctrl B", "b", true],
     ["reader", copy.toggleReader, "Ctrl J", "j", true],
@@ -667,7 +828,8 @@ function Viewer({
     {
       id: "compare",
       title: copy.compareWith,
-      action: () => changeScreen("compare"),
+      action: () =>
+        screen === "summary" ? setSummaryPicker(true) : changeScreen("compare"),
     },
     {
       id: "settings",
@@ -812,6 +974,22 @@ function Viewer({
           }
         }}
       />
+      <SummaryPicker
+        open={summaryPicker}
+        korean={summaryLanguage}
+        recent={
+          priorSummaryInput
+            ? {
+                name: recentSnapshot(priorSummaryInput, "").label,
+                input: priorSummaryInput,
+              }
+            : undefined
+        }
+        onClose={() => setSummaryPicker(false)}
+        onChoose={(input) => {
+          void compareSummaryWith(input);
+        }}
+      />
       {compareWorker && (
         <div
           hidden={!comparing}
@@ -838,28 +1016,30 @@ function Viewer({
             hidden={parked}
             inert={busy || Boolean(problem)}
           >
-            <Snapshot
-              key={navigationRevision}
-              overview={overview}
-              Summary={Dashboard}
-              send={worker.current.send}
-              initial={initialNavigation}
-              onNavigate={navigate}
-              onTestFilesAvailable={setTestFilesAvailable}
-              openMap={openMap}
-              cachedSource={cachedSource}
-              sourceFolder={sourceFolder}
-              hasOriginals={hasOriginals}
-              snapshotIdentity={snapshotIdentity}
-              policy={policy}
-              wrapSource={wrapSource}
-              mapDirection={mapDirection}
-              toggleDirection={toggleDirection}
-              action={action}
-              showCounts={counts}
-              alwaysMapLabels={alwaysMapLabels}
-              theme={theme + JSON.stringify(palette.custom.colors)}
-            />
+            <SummaryAccessContext.Provider value={summaryAccess}>
+              <Snapshot
+                key={navigationRevision}
+                overview={overview}
+                Summary={Dashboard}
+                send={worker.current.send}
+                initial={initialNavigation}
+                onNavigate={navigate}
+                onTestFilesAvailable={setTestFilesAvailable}
+                openMap={openMap}
+                cachedSource={cachedSource}
+                sourceFolder={sourceFolder}
+                hasOriginals={hasOriginals}
+                snapshotIdentity={snapshotIdentity}
+                policy={policy}
+                wrapSource={wrapSource}
+                mapDirection={mapDirection}
+                toggleDirection={toggleDirection}
+                action={action}
+                showCounts={counts}
+                alwaysMapLabels={alwaysMapLabels}
+                theme={summaryTheme}
+              />
+            </SummaryAccessContext.Provider>
           </div>
         )}
         {(!overview || parked || busy || problem) && (

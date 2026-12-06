@@ -7,7 +7,8 @@ use crate::SnapshotModel;
 
 use super::super::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
-    PermissionScope, PolicyRule, PolicyRuleKind, PolicySite, PolicyStatus, PolicyViolation,
+    PermissionScope, PolicyGrouping, PolicyReferenceSite, PolicyRelation, PolicyRule,
+    PolicyRuleKind, PolicySite, PolicyStatus, PolicyTargetPlacement, PolicyViolation,
     ViolationDirection, ViolationKind,
 };
 
@@ -59,6 +60,12 @@ pub(super) struct Rule {
     pub coverage: Coverage,
     pub test_site_pattern: Option<String>,
     pub test_file_paths: Option<Vec<String>>,
+    pub relations: Option<Vec<PolicyRelation>>,
+    pub reference_site: Option<PolicyReferenceSite>,
+    pub target_placement: Option<PolicyTargetPlacement>,
+    pub group_by: Option<PolicyGrouping>,
+    pub exclude_tests: Option<bool>,
+    pub test_entity_and_ancestors: Option<bool>,
     kind: PolicyRuleKind,
     status: PolicyStatus,
     membership: Membership,

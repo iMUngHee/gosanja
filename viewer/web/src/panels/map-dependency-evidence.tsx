@@ -138,6 +138,11 @@ export function MapDependencyEvidence({
         <p className="map-detail-basis">{basis}</p>
       )}
       {unavailable && <p role="status">{copy.evidenceUnavailable}</p>}
+      {!detail && !unavailable && (
+        <p className="map-detail-basis" role="status">
+          {messages.structure.loadingSites}
+        </p>
+      )}
       {(detail?.kind === "sites" ||
         (!filesOnly && detail?.kind === "dependencies")) && (
         <dl className="map-detail-roles">

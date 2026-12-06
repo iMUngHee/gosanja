@@ -37,6 +37,52 @@ pub enum PolicyRuleKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum PolicyRelation {
+    Ref,
+    Implements,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyReferenceSite {
+    First,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyTargetPlacement {
+    UniqueGroup,
+    DirectDefinition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyGrouping {
+    File,
+    Module,
+    WorkspacePackage,
+}
+
+/// The counting choices recorded by the policy evaluator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyCountBasis<'a> {
+    pub relations: &'a [PolicyRelation],
+    pub reference_site: PolicyReferenceSite,
+    pub target_placement: PolicyTargetPlacement,
+    pub group_by: PolicyGrouping,
+    pub exclude_tests: bool,
+    pub test_entity_and_ancestors: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UndeclaredDirections {
+    pub pairs: usize,
+    pub observation_rows: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum PolicyStatus {
     NoObservedViolations,
     Indeterminate,
@@ -229,6 +275,32 @@ impl SummaryView<'_, '_> {
 }
 
 impl<'a> PolicyView<'a> {
+    /// Counts distinct placed directions with an uncovered observation.
+    ///
+    /// Production and test rows for one pair count once. Unresolved external
+    /// observations stay in their own evidence class.
+    #[must_use]
+    pub fn undeclared_directions(&self) -> Option<UndeclaredDirections> {
+        if self.scope == PolicyScope::Unavailable {
+            return None;
+        }
+        let mut pairs = BTreeSet::new();
+        let mut observation_rows = 0;
+        for row in self.rule.observations {
+            if !row.declared
+                && row.kind == ObservationKind::Placed
+                && self.includes(row.from, row.to)
+            {
+                pairs.insert((row.from, row.to));
+                observation_rows += 1;
+            }
+        }
+        Some(UndeclaredDirections {
+            pairs: pairs.len(),
+            observation_rows,
+        })
+    }
+
     /// Lists declared permissions and the reported counts for their evidence scope.
     ///
     /// # Errors
