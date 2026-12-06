@@ -521,3 +521,144 @@ for 727 additions. The diff added 1,639 relations and removed 858 while
 the number of source module pairs stayed at 35. All gap rows are
 `open-call`. Their total is unchanged, and their file distribution follows
 the moved test and source owners.
+
+## diff (0.6.0 -> 0.7.0, tool-version: 0.7.0)
+
+Measured on 2026-12-07 on Linux x86-64. The old source is `v0.6.0`,
+`be405151da629eca14a631ed33ee43f55f724906`. The new source is the
+0.7.0 preparation commit `90ace4964393d7cab9a674f12a076b2a9049c6d7`.
+Both source archives were measured with Gosanja 0.7.0 and the adapters
+from the preparation source. Each source in each scope was indexed twice
+with separate caches. All 12 longitudinal snapshots validated against
+their source roots with schema 0.9 and included base and syntax. The
+three diff manifests and their tables validated against diff schema 0.8.
+
+### Rust workspace (0.6.0 to 0.7.0)
+
+Both sides used Rust adapter 0.7.0 (contract 0.8), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.358+gosanja.3`. The separate viewer
+workspace and the vendored analyser contributed zero indexed files.
+The diff lists `calls` and `test` under `not_compared`. Relations and
+gaps matched byte for byte between runs on each input.
+
+| Measure | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: |
+| Indexed files | 194 | 216 |
+| Entities | 4,739 | 5,466 |
+| Externals | 1,977 | 2,037 |
+| Relations | 68,460 | 78,768 |
+| Source module pairs | 172 | 218 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 6 | 6 |
+| Gaps | 5,444 | 5,790 |
+| Open calls | 565 | 624 |
+
+The diff added 848 entities, removed 121, changed 140 and rekeyed eight.
+It added 66 external rows and removed six. It added 12,365 relation rows
+and removed 2,057. The matcher produced 117 rename candidates.
+CLI files rose from 38 to 44, core files from 51 to 57 and schema files
+from 12 to 22. Those packages gained support for scoped composition,
+bundles and diff coverage. The Rust adapter stayed at 88 indexed files
+and the structure graph at five.
+
+All eight matched rekeys preserve their definition files and name
+spans. The new `composition.rs` integration test added a member to
+the core `crate/` collision group ahead of five matched tests whose
+ordinals rose by one. The new `bundle_cli.rs` and `comparison_bundle.rs`
+integration tests added two members to the CLI group ahead of three
+matched tests whose ordinals rose by two.
+
+Opaque regions rose from 4,837 to 5,123. The 42 regions that disappeared
+from the core identity module appear in the schema identity module.
+The new comparison bundle test contributes 41 opaque regions, and the
+core bundle module gained 26. The 59 additional open calls include six
+each in CLI report attachment, core bundle and publication, and schema
+diff pairing. Collision groups rose from 26 to 27. The five overlapping
+bodies and 11 unanchored rows are unchanged in count. The six
+unreferenced candidates have the same keys on both sides.
+
+### Go adapter (0.6.0 to 0.7.0)
+
+Both sides used Go adapter 0.2.1 (contract 0.8), Go
+`go1.27.3-X:nodwarf5` and embedded `scip-go 0.2.10+gosanja.1`. The embedded
+indexer's source contributed zero indexed files. The diff lists `calls`
+under `not_compared`.
+
+| Measure | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: |
+| Indexed files | 46 | 46 |
+| Entities | 548 | 548 |
+| Externals | 507 | 507 |
+| Relations | 6,711 | 6,711 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 159 | 159 |
+| Open calls | 101 | 101 |
+
+Four Go test files changed. The diff has zero changed rows. Relations
+and gaps matched byte for byte between runs on each input. The two
+sources have identical gap rows, including 46 `unattributed-references`,
+11 `overlapping-bodies` and one `skipped-file` alongside the open calls.
+Each side dropped 7,868 local references.
+
+### TypeScript adapter (0.6.0 to 0.7.0)
+
+Both sides used TypeScript adapter 0.1.1 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.9`.
+Each input used its own lock while the adapter and compiler came from
+the preparation source. Neither `node_modules` nor `indexer/patches`
+contributed indexed files. The diff lists `calls` under `not_compared`.
+
+| Measure | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: |
+| Indexed files | 57 | 57 |
+| Entities | 1,777 | 1,777 |
+| Externals | 705 | 705 |
+| Relations | 6,267 | 6,267 |
+| Source module pairs | 35 | 35 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps | 141 | 141 |
+| Open calls | 141 | 141 |
+
+Two TypeScript test files changed. The only diff row records the
+`test/write-isolation.live.ts` file entity growing from 124 to 125
+lines. All 141 gap rows are `open-call`. One call site in that file
+moved down one line. Relations and gaps matched byte for byte between
+runs on each input. Each side dropped 5,243 local references.
+
+### Four-scope baseline (0.7.0)
+
+The preparation archive was indexed with `--scope rust=.`,
+`--scope go=adapters/go`, `--scope typescript=adapters/typescript` and
+`--scope typescript=viewer/web`. Adapter discovery was restricted to the
+three preparation adapters above. The scoped manifest records
+`rust-analyzer 0.0.358+gosanja.3`, `scip-go 0.2.10+gosanja.1` and
+`scip-typescript 0.6.2+gosanja.9` for both TypeScript scopes.
+
+The viewer web dependencies came from the preparation lock. The
+preparation viewer's two production WebAssembly modules supplied the
+web and map declarations, generated with `wasm-bindgen 0.2.130`.
+The TypeScript adapter ran its own pinned TypeScript 6.0.3 compiler for
+both TypeScript scopes. Generated binding files and dependencies
+contributed zero indexed files. The separate viewer Rust workspace is
+outside this baseline.
+
+Both schema 0.10 snapshots validated against the preparation archive
+and included base and syntax in every scope. The 1.1 bundle packed
+from the first snapshot also validated against that archive. It contains
+the graph without embedded sources or a structure report. The two
+independent captures had identical relation and gap rows and agreed on
+file and primary definition counts for each owner. A primary definition
+is an entity with a definition site.
+
+| Scope | Indexed files | Primary definitions | Gaps |
+| --- | ---: | ---: | ---: |
+| `rust@.` | 216 | 5,130 | 5,790 |
+| `go@adapters/go` | 46 | 539 | 159 |
+| `typescript@adapters/typescript` | 57 | 1,749 | 141 |
+| `typescript@viewer/web` | 79 | 3,729 | 1,852 |
+| Total | 398 | 11,147 | 7,942 |
+
+The composed graph contains 11,794 entities, 4,956 externals and
+106,495 relations. The viewer web scope contributes 1,849 `open-call`
+and three `symbol-collision` gaps.
