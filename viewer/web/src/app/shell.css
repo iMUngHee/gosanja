@@ -411,10 +411,24 @@
 .shell-status-preferences {
   overflow: hidden;
 }
+.shell-compared-snapshots {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-compared-snapshots ~ span {
+  flex: none;
+}
 .viewer-shell .shell-status .shell-text-button {
   min-height: 21px;
   padding: 0 4px;
   color: var(--muted);
+}
+.viewer-shell .shell-status .shell-compare-tests:not([data-disabled]) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding-inline: 6px;
 }
 .shell-gap-total .atlas-icon {
   color: var(--amber);

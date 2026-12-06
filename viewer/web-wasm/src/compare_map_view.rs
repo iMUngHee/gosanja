@@ -22,6 +22,8 @@ pub struct PairedMapRequest {
     #[serde(default)]
     hide_tests: bool,
     #[serde(default)]
+    summary_test_basis: bool,
+    #[serde(default)]
     #[tsify(
         type = "Array<'import' | 'write' | 'read' | 'render' | 'generated' | 'test' | 'forward-definition' | 'unknown'>"
     )]
@@ -32,6 +34,8 @@ pub struct PairedMapRequest {
     expanded: Vec<MapKey>,
     #[serde(default)]
     changes: Vec<PairedChange>,
+    #[serde(default)]
+    summary_directions: Vec<MapDirectionKey>,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -41,6 +45,8 @@ pub struct PairedDirectionEvidenceRequest {
     direction: MapDirectionKey,
     grouping: MapEvidenceGrouping,
     group: Option<MapDependencyGroupKey>,
+    #[serde(default)]
+    summary_directory: bool,
     #[serde(default)]
     offset: usize,
 }
@@ -54,12 +60,15 @@ pub struct PairedDirectionEvidence {
 pub struct PairedMapReply {
     items: Vec<PairCard>,
     directions: Vec<PairDirection>,
+    summary_directions: Vec<SummaryMapDirection>,
     item_counts: PairedCounts,
     direction_counts: PairedCounts,
     cycle_files: [Option<usize>; 2],
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
     test_files: [bool; 2],
+    tools_match: bool,
+    layers_match: bool,
     hidden_test_files: usize,
     hidden_test_directions: usize,
     hidden_role_directions: usize,
@@ -77,6 +86,7 @@ struct PairedCounts {
     current: Option<usize>,
     added: Option<usize>,
     removed: Option<usize>,
+    changed: Option<usize>,
 }
 
 impl From<PairedMapCounts> for PairedCounts {
@@ -86,6 +96,7 @@ impl From<PairedMapCounts> for PairedCounts {
             current: counts.current,
             added: counts.added,
             removed: counts.removed,
+            changed: counts.changed,
         }
     }
 }
@@ -174,7 +185,7 @@ impl From<PairedChange> for MapChange {
     }
 }
 
-#[derive(Debug, Serialize, Tsify)]
+#[derive(Debug, PartialEq, Serialize, Tsify)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 enum Observation<T> {
     Value(T),
@@ -206,6 +217,19 @@ struct PairDirection {
     previous: Observation<usize>,
     current: Observation<usize>,
     change: Option<PairedChange>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+struct SummaryMapDirection {
+    direction: PairDirection,
+    map_line: bool,
+}
+
+fn named_directories(key: &MapDirectionKey) -> Option<(&str, &str)> {
+    match (&key.from, &key.to) {
+        (MapKey::Directory { path: from }, MapKey::Directory { path: to }) => Some((from, to)),
+        _ => None,
+    }
 }
 
 fn card(item: MapItem<'_>) -> MapCard {
@@ -246,13 +270,15 @@ fn with_map<T>(
 ) -> Result<T, SummaryError> {
     let previous = summary(&snapshots[0], request)?;
     let current = summary(&snapshots[1], request)?;
-    let filter = if request.hide_tests {
-        ReferenceFilter::ExcludeTests
-    } else {
-        ReferenceFilter::All
+    let filter = |summary: &Summary<'_>| {
+        if request.hide_tests && (!request.summary_test_basis || summary.test_files_available()) {
+            ReferenceFilter::ExcludeTests
+        } else {
+            ReferenceFilter::All
+        }
     };
-    let previous = previous.comparison_view(request.scope.native(), filter)?;
-    let current = current.comparison_view(request.scope.native(), filter)?;
+    let previous = previous.comparison_view(request.scope.native(), filter(&previous))?;
+    let current = current.comparison_view(request.scope.native(), filter(&current))?;
     let expanded: Vec<_> = request.expanded.iter().filter_map(MapKey::native).collect();
     let changes: Vec<_> = request
         .changes
@@ -283,7 +309,33 @@ pub(crate) fn direction_evidence(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedDirectionEvidenceRequest,
 ) -> Result<PairedDirectionEvidence, SummaryError> {
-    with_map(snapshots, &request.map, |pair, _| {
+    with_map(snapshots, &request.map, |pair, views| {
+        let side = request.side.index();
+        let grouping = DependencyGrouping::from(request.grouping);
+        if request.summary_directory {
+            let (from, to) =
+                named_directories(&request.direction).ok_or(SummaryError::UnknownScope)?;
+            let observed =
+                views[side].named_directory_dependency(from, to, grouping, &request.map.roles);
+            let evidence = if request.map.hide_tests
+                && !request.map.summary_test_basis
+                && !pair.test_files[side]
+            {
+                Observation::Unavailable
+            } else if observed.references > 0 {
+                Observation::Value(map_view::paged_dependencies(
+                    snapshots[side].model(),
+                    &observed,
+                    request.group.as_ref(),
+                    request.offset,
+                )?)
+            } else if pair.direction_issues.is_empty() {
+                Observation::Absent
+            } else {
+                Observation::Unavailable
+            };
+            return Ok(PairedDirectionEvidence { evidence });
+        }
         let from = request
             .direction
             .from
@@ -300,7 +352,6 @@ pub(crate) fn direction_evidence(
             .find(|edge| edge.from == from && edge.to == to)
             .ok_or(SummaryError::UnknownScope)?;
         let selected = [row.previous, row.current];
-        let grouping = DependencyGrouping::from(request.grouping);
         let evidence = match &selected[request.side.index()] {
             MapObservation::Value(direction) => Observation::Value(map_view::paged_dependencies(
                 snapshots[request.side.index()].model(),
@@ -319,12 +370,53 @@ pub(crate) fn project(
     snapshots: &[ComparisonSnapshot; 2],
     request: &PairedMapRequest,
 ) -> Result<PairedMapReply, SummaryError> {
+    let previous = snapshots[0].model().manifest();
+    let current = snapshots[1].model().manifest();
+    let same_scopes = previous.scopes.len() == current.scopes.len()
+        && previous
+            .scopes
+            .iter()
+            .zip(&current.scopes)
+            .all(|(old, new)| old.path == new.path);
+    let tools_match = previous.tool == current.tool
+        && same_scopes
+        && previous
+            .scopes
+            .iter()
+            .zip(&current.scopes)
+            .all(|(old, new)| old.adapter == new.adapter && old.indexers == new.indexers);
+    let layers_match = same_scopes
+        && previous
+            .scopes
+            .iter()
+            .zip(&current.scopes)
+            .all(|(old, new)| old.layers == new.layers);
     with_map(snapshots, request, |pair, views| {
         let hidden_directions = pair.hidden.tests.dependencies
             + pair.hidden.roles.dependencies
             + pair.hidden.minimum_references.dependencies
             + pair.hidden_change_directions;
         let eligible_directions = pair.directions.len() + hidden_directions;
+        let directions: Vec<_> = pair
+            .directions
+            .into_iter()
+            .map(|edge| PairDirection {
+                key: MapDirectionKey {
+                    from: edge.from.into(),
+                    to: edge.to.into(),
+                },
+                previous: Observation::from_map(edge.previous, |value| value.references()),
+                current: Observation::from_map(edge.current, |value| value.references()),
+                change: edge.change.map(Into::into),
+            })
+            .collect();
+        let summary_directions = summary_map_directions(
+            request,
+            views,
+            pair.test_files,
+            pair.direction_issues.is_empty(),
+            &directions,
+        );
         Ok(PairedMapReply {
             items: pair
                 .items
@@ -336,28 +428,19 @@ pub(crate) fn project(
                     change: item.change.map(Into::into),
                 })
                 .collect(),
-            directions: pair
-                .directions
-                .into_iter()
-                .map(|edge| PairDirection {
-                    key: MapDirectionKey {
-                        from: edge.from.into(),
-                        to: edge.to.into(),
-                    },
-                    previous: Observation::from_map(edge.previous, |value| value.references()),
-                    current: Observation::from_map(edge.current, |value| value.references()),
-                    change: edge.change.map(Into::into),
-                })
-                .collect(),
+            directions,
+            summary_directions,
             item_counts: pair.item_counts.into(),
             direction_counts: pair.direction_counts.into(),
             cycle_files: std::array::from_fn(|side| {
-                (!request.hide_tests || pair.test_files[side])
+                (!request.hide_tests || request.summary_test_basis || pair.test_files[side])
                     .then(|| views[side].cycle_counts().files_in_cycles)
             }),
             item_issues: pair.item_issues.into_iter().map(Into::into).collect(),
             direction_issues: pair.direction_issues.into_iter().map(Into::into).collect(),
             test_files: pair.test_files,
+            tools_match,
+            layers_match,
             hidden_test_files: pair.hidden.tests.files,
             hidden_test_directions: pair.hidden.tests.dependencies,
             hidden_role_directions: pair.hidden.roles.dependencies,
@@ -369,4 +452,67 @@ pub(crate) fn project(
             maximum_references: pair.maximum_references,
         })
     })
+}
+
+fn summary_map_directions(
+    request: &PairedMapRequest,
+    views: [&SummaryView<'_, '_>; 2],
+    test_files: [bool; 2],
+    comparable: bool,
+    drawn: &[PairDirection],
+) -> Vec<SummaryMapDirection> {
+    let keys = || {
+        request
+            .summary_directions
+            .iter()
+            .filter_map(named_directories)
+    };
+    let counts = views.map(|view| view.named_directory_counts(keys(), &request.roles));
+    request
+        .summary_directions
+        .iter()
+        .filter_map(|key| {
+            let endpoints = named_directories(key)?;
+            let observe = |side: usize| {
+                if request.hide_tests && !request.summary_test_basis && !test_files[side] {
+                    return Observation::Unavailable;
+                }
+                match counts[side][&endpoints] {
+                    0 if comparable => Observation::Absent,
+                    0 => Observation::Unavailable,
+                    count => Observation::Value(count),
+                }
+            };
+            let previous = observe(0);
+            let current = observe(1);
+            let change = match (&previous, &current) {
+                (Observation::Absent, Observation::Value(_)) => Some(PairedChange::Added),
+                (Observation::Value(_), Observation::Absent) => Some(PairedChange::Removed),
+                (Observation::Value(old), Observation::Value(new)) if comparable => {
+                    Some(if old == new {
+                        PairedChange::Retained
+                    } else {
+                        PairedChange::Changed
+                    })
+                }
+                _ => None,
+            };
+            // The exact directory sites are a subset of the map line's sites.
+            let map_line = drawn.iter().any(|edge| {
+                edge.key.from == key.from
+                    && edge.key.to == key.to
+                    && edge.previous == previous
+                    && edge.current == current
+            });
+            Some(SummaryMapDirection {
+                direction: PairDirection {
+                    key: key.clone(),
+                    previous,
+                    current,
+                    change,
+                },
+                map_line,
+            })
+        })
+        .collect()
 }

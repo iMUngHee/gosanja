@@ -119,9 +119,10 @@ and verify the original when available.
 Use **Choose a snapshot to compare** to open a previous bundle or directory
 directly. The Summary can compare two snapshots without a diff. If a layer or
 tool affects comparability, both observations stay visible and the screen gives
-the reason a change is unavailable. Links from removed rows open the previous
-snapshot. See [the comparison query notes](docs/summary-comparison.md) for
-the counting and matching rules.
+the reason a change is unavailable. **Open in Compare** opens the same two
+snapshots. Select an added or removed dependency or a cycle change to open its
+evidence in Compare. See [the comparison query notes](docs/summary-comparison.md)
+for the counting and matching rules.
 
 ## Compare releases
 
@@ -134,33 +135,36 @@ comparison. Choose **Open separate comparison inputs** to supply earlier
 snapshot folders or URLs and their structural diff independently. A comparison
 requires HTTPS or a loopback origin for SHA-256 verification.
 
-The four impact groups show public surface, module directions, rename candidates
-and internal changes. The module map and treemap share the active test selection. When labels collide
-at the current zoom, the map reports the omitted count. The direction list
-still includes their counts, and hovering or selecting an edge shows its count.
-Open a direction to inspect its original first reference sites. Include tests by
-default, or turn on **Hide tests** to use the recorded test classification. A
-comparison profile can set module rules, cluster dependencies, visibility rules
-and test paths. With the default profile, file directories supply the modules and
-the viewer leaves language-specific visibility unclassified.
+Compare uses the same explorer, map and source reader as Map. The scene starts
+with the current snapshot's positions and routes. It marks added and changed
+items and places removed items and dependencies beside their former groups.
+Open a scope or choose an item or direction to see its old and current
+observations. The filters use the available test-file classifications, the
+selected reference roles and the minimum count. The comparison explains when
+the two snapshots have incompatible tools, layers or classifications.
+The status bar names both snapshots, shows tool and layer agreement, and
+can switch test inclusion. Direct comparisons start with tests included,
+as Map does. Comparisons opened from Summary use its recorded test basis
+for each snapshot.
 
-Bundled originals open automatically after their size and SHA-256 match the
-selected snapshot. You can also attach the Old and New source directories
-independently. The paired panes scroll
-through the verified source with syntax highlighting and original line numbers.
-They align changed lines when the alignment fits within the viewer's limits.
-When only one side records a definition, the other side can still show the
-verified file at the same path. Use **Body** to focus on recorded body ranges
-or **Copy original file** for the verified text.
+Bundled originals open automatically after their size and SHA-256 match. When
+originals are unavailable, attach the source folder for each side independently.
+Selecting a changed item or reference opens the recorded locations side by side
+where they exist. If only one side records a definition, the other side can show
+the verified file at the same path when present.
 
-**Attach commit evidence** accepts [versions 1.0 and 1.1](docs/commit-evidence.md).
+A structural diff supplies definition and rename candidate results. Open
+**Commit evidence** in the change panel to inspect those groups and attach Git
+evidence for a definition or direction. When comparing two snapshots directly,
+the panel shows the command that produces a comparison bundle.
+**Attach commit evidence** accepts [versions 1.0, 1.1 and 1.2](docs/commit-evidence.md).
 The worker checks the ordered hashes of all 21 bundle files and resolves the
 attachment's definition anchors and reference sites against the corresponding
 snapshots. Enter both full commit IDs to check the attachment against those IDs.
 The viewer marks Git revisions read solely from the attachment as
 attachment-reported. Definition evidence can report line counts. Whole-file
 anchors report file history. A direction reports commits tied to the exact
-counted reference sites from a 1.1 attachment. When no commit matches those
+counted reference sites from a 1.1 or 1.2 attachment. When no commit matches those
 sites, it can show how many commits touched the files and how many file paths
 the counted sites cover. An unconfirmed counterpart is labeled separately from
 a retained, new, or removed reference. **Paths outside the snapshot indexes**

@@ -59,11 +59,12 @@ change may break compatibility, and an entry here says so when it does.
 - Open Settings (`Ctrl+,`) to change language, map direction and card counts
   or to edit, import and export a custom colour scheme. The browser address
   carries the current scheme, language and map preferences.
-- Compare opens a single `.gj` by file, drop or address. It checks the included
-  diff and shows each side's verified originals from the bundle.
-- Compare draws its map with the compound scene. Count changes have
-  room for both values, and a shared line reports hidden directions
-  from the selected stroke or arrival.
+- Compare opens a single `.gj` by file, drop or address, or compares the two
+  snapshots selected in Summary. Dependency and cycle changes in Summary open
+  their evidence in Compare. The shared Map workspace preserves the current
+  layout and adds change marks, removed items and routes, and a paired source
+  reader. A checked diff supplies definition and rename changes, with commit
+  evidence available in the selection panel.
 - Map opens folders and files in a nested scene with an expandable file
   tree, verified source and grouped reference evidence. Test, role and
   minimum-count filters use the same projected directions as the map.

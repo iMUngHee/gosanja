@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Button, Disclosure, DisclosurePanel } from "react-aria-components";
 import { problemFrom, type Problem } from "../../data/input.ts";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import {
@@ -77,8 +78,8 @@ export function EvidenceAttachment({
         />
       </label>
       {summary ? (
-        <details className="compare-attachment-details">
-          <summary>
+        <Disclosure className="compare-attachment-details">
+          <Button slot="trigger">
             {labels.evidence}
             {summary.coverage !== "complete" && (
               <>
@@ -105,20 +106,22 @@ export function EvidenceAttachment({
                 </span>
               </>
             )}
-          </summary>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => void update()}
-          >
-            {labels.detachEvidence}
-          </button>
-          <OutsideHistory
-            key={attachmentRevision}
-            send={send}
-            summary={summary}
-          />
-        </details>
+          </Button>
+          <DisclosurePanel>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => void update()}
+            >
+              {labels.detachEvidence}
+            </button>
+            <OutsideHistory
+              key={attachmentRevision}
+              send={send}
+              summary={summary}
+            />
+          </DisclosurePanel>
+        </Disclosure>
       ) : null}
       {pending && <span role="status">{labels.pending}</span>}
       {rejected && <p role="alert">{labels[rejected]}</p>}
@@ -282,19 +285,21 @@ export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
           const commits = evidence.groups[group];
           return (
             commits && (
-              <details className="compare-commit-list" key={group}>
-                <summary>
+              <Disclosure className="compare-commit-list" key={group}>
+                <Button slot="trigger">
                   <DirectionMark group={group} commits={commits} />
-                </summary>
-                <ul>
-                  {commits.map((commit) => (
-                    <li key={commit.oid}>
-                      <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
-                      {commit.subject} · {labels.siteCount(commit.sites)}
-                    </li>
-                  ))}
-                </ul>
-              </details>
+                </Button>
+                <DisclosurePanel>
+                  <ul>
+                    {commits.map((commit) => (
+                      <li key={commit.oid}>
+                        <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
+                        {commit.subject} · {labels.siteCount(commit.sites)}
+                      </li>
+                    ))}
+                  </ul>
+                </DisclosurePanel>
+              </Disclosure>
             )
           );
         })}
@@ -305,30 +310,32 @@ export function EvidenceDetails({ evidence }: { evidence?: Evidence }) {
   if (!evidence || !("commits" in evidence) || evidence.commits.length === 0)
     return <EvidenceMark evidence={evidence} />;
   return (
-    <details className="compare-commit-list">
-      <summary>
+    <Disclosure className="compare-commit-list">
+      <Button slot="trigger">
         <EvidenceMark evidence={evidence} />{" "}
         <span>{labels.commitCount(evidence.commits.length)}</span>
-      </summary>
-      <ul>
-        {evidence.commits.map((commit) => (
-          <li key={commit.oid}>
-            <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
-            {commit.subject}
-            {"added" in commit && (
-              <>
-                {" "}
-                <span>
-                  +{number.format(commit.added)} / −
-                  {number.format(commit.removed)}
-                </span>
-              </>
-            )}
-            {"sites" in commit && <> · {labels.siteCount(commit.sites)}</>}
-          </li>
-        ))}
-      </ul>
-    </details>
+      </Button>
+      <DisclosurePanel>
+        <ul>
+          {evidence.commits.map((commit) => (
+            <li key={commit.oid}>
+              <code title={commit.oid}>{commit.oid.slice(0, 7)}</code>{" "}
+              {commit.subject}
+              {"added" in commit && (
+                <>
+                  {" "}
+                  <span>
+                    +{number.format(commit.added)} / −
+                    {number.format(commit.removed)}
+                  </span>
+                </>
+              )}
+              {"sites" in commit && <> · {labels.siteCount(commit.sites)}</>}
+            </li>
+          ))}
+        </ul>
+      </DisclosurePanel>
+    </Disclosure>
   );
 }
 
@@ -365,35 +372,33 @@ function OutsideHistory({
     };
   }, [offset, summary, send]);
   return (
-    <details
+    <Disclosure
       className="compare-outside"
-      onToggle={(event) => {
-        if (
-          event.currentTarget.open &&
-          offset === undefined &&
-          summary.outsidePaths > 0
-        )
+      onExpandedChange={(expanded) => {
+        if (expanded && offset === undefined && summary.outsidePaths > 0)
           setOffset(0);
       }}
     >
-      <summary>
+      <Button slot="trigger">
         {labels.outsidePaths} · {number.format(summary.outsidePaths)}
-      </summary>
-      {problem && <ProblemNotice problem={problem} />}
-      {paths && (
-        <ul>
-          {paths.paths.map(({ path, commits }) => (
-            <li key={path}>
-              <code>{path}</code> · {number.format(commits)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {paths?.next !== undefined && (
-        <button type="button" onClick={() => setOffset(paths.next)}>
-          {labels.displayMore}
-        </button>
-      )}
-    </details>
+      </Button>
+      <DisclosurePanel>
+        {problem && <ProblemNotice problem={problem} />}
+        {paths && (
+          <ul>
+            {paths.paths.map(({ path, commits }) => (
+              <li key={path}>
+                <code>{path}</code> · {number.format(commits)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {paths?.next !== undefined && (
+          <button type="button" onClick={() => setOffset(paths.next)}>
+            {labels.displayMore}
+          </button>
+        )}
+      </DisclosurePanel>
+    </Disclosure>
   );
 }

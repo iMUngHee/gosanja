@@ -99,8 +99,8 @@ test("cancelling a replacement leaves the accepted Summary pair open", async ({
     await requested;
     await summary.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(summary.locator(".summary-pair kbd")).toHaveText([
-      "example.gj",
-      "example.gj",
+      "snapshot-bundle",
+      "snapshot-bundle",
     ]);
     await expect(
       summary.getByText("Reading the previous snapshot."),

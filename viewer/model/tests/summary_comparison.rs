@@ -1,5 +1,6 @@
 use gosanja_viewer_model::structure::summary::{
-    CycleGroupChange, InventoryModule, PolicyModule, ReferenceFilter, Scope, SummaryOptions,
+    CycleGroupChange, DependencyGrouping, InventoryModule, MapItemId, MapQuery, PolicyModule,
+    ReferenceFilter, Scope, SummaryOptions,
 };
 use gosanja_viewer_model::{Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table};
 use serde_json::{Value, json};
@@ -55,6 +56,35 @@ fn fixture(
         builder.read_table(table, text.as_bytes()).unwrap();
     }
     builder.finish().unwrap()
+}
+
+#[test]
+fn named_directory_sites_exclude_descendants_in_a_collapsed_map_line() {
+    let definitions = [
+        ("a", "idx . p 1 a.", "app/a.rs"),
+        ("b", "idx . p 1 b.", "app/sub/b.rs"),
+        ("c", "idx . p 1 c.", "lib/c.rs"),
+    ];
+    let files: Vec<_> = definitions.iter().map(|(_, _, file)| *file).collect();
+    let previous = fixture(&files, &definitions, &[("a", "c")]);
+    let current = fixture(&files, &definitions, &[("b", "c")]);
+    let previous = previous.summary(SummaryOptions::default()).unwrap();
+    let current = current.summary(SummaryOptions::default()).unwrap();
+    for (summary, expected) in [(&previous, 1), (&current, 0)] {
+        let view = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+        let key = ("app", "lib");
+        let aggregate = view.filtered_map(MapQuery::default());
+        assert_eq!(aggregate.dependencies.len(), 1);
+        assert_eq!(aggregate.dependencies[0].from, MapItemId::Directory("app"));
+        assert_eq!(aggregate.dependencies[0].to, MapItemId::Directory("lib"));
+        assert_eq!(aggregate.dependencies[0].references(), 1);
+        assert_eq!(view.named_directory_counts([key], &[])[&key], expected);
+        assert_eq!(
+            view.named_directory_dependency("app", "lib", DependencyGrouping::DependingFile, &[])
+                .references,
+            expected
+        );
+    }
 }
 
 #[test]

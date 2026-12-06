@@ -214,6 +214,7 @@ fn project_policy(
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct SummarySnapshot {
+    project: String,
     schema: String,
     tool: String,
     indexers: Vec<String>,
@@ -599,6 +600,7 @@ fn snapshot(
             .flatten();
     }
     Ok(SummarySnapshot {
+        project: manifest.project.name.clone(),
         schema: manifest.schema.clone(),
         tool: format!("{} {}", manifest.tool.name, manifest.tool.version),
         indexers: manifest

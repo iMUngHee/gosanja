@@ -26,6 +26,7 @@ export function PairedDirectionPanel({
   sideSend,
   reader,
   openSource,
+  summaryDirectory,
 }: {
   map: PairedMapRequest;
   direction: MapDirectionKey;
@@ -35,6 +36,7 @@ export function PairedDirectionPanel({
   sideSend: Send;
   reader: ReaderSide;
   openSource: (side: Side, location: Location) => void;
+  summaryDirectory?: boolean;
 }) {
   const { labels } = useCompareText();
   const { messages } = useDisplay();
@@ -52,7 +54,15 @@ export function PairedDirectionPanel({
     setEvidence(undefined);
     void send({
       kind: "comparePairedDirection",
-      request: { map, side, direction, grouping, group, offset },
+      request: {
+        map,
+        side,
+        direction,
+        grouping,
+        group,
+        offset,
+        summary_directory: summaryDirectory ?? false,
+      },
     })
       .then((reply) => {
         if (present && reply.kind === "comparePairedDirectionResult")
@@ -64,7 +74,7 @@ export function PairedDirectionPanel({
     return () => {
       present = false;
     };
-  }, [map, direction, side, grouping, group, offset, send]);
+  }, [map, direction, side, grouping, group, offset, send, summaryDirectory]);
   const detail = evidence?.kind === "value" ? evidence.value : undefined;
   const next =
     detail?.kind === "sites" || detail?.kind === "dependencies"

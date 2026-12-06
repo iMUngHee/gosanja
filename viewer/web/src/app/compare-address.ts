@@ -7,7 +7,6 @@ import type {
   CompareAddress,
   CompareBookmark,
   CompareNavigation,
-  ComparePane,
   PairedBookmark,
   PairedHistoryReceipt,
   PairedRestore,
@@ -58,6 +57,8 @@ export function restorePairedAddress(query = location.search): PairedRestore {
     if (typeof data.bundle === "string" && /^[a-f0-9]{64}$/.test(data.bundle))
       restored.bundle = data.bundle;
     const saved = record(data.bookmark);
+    const diff = record(saved.diff);
+    const group = groups.find((kind) => kind === diff.group);
     const selection = record(saved.selection);
     const card = selection.kind === "card";
     const map = {
@@ -114,6 +115,16 @@ export function restorePairedAddress(query = location.search): PairedRestore {
       }
       restored.bookmark = {
         scope: parsed.scope,
+        policyRule: parsed.policyRule,
+        collection:
+          saved.collection === "added" || saved.collection === "removed"
+            ? saved.collection
+            : undefined,
+        directoryEvidence: saved.directoryEvidence === true,
+        diff:
+          saved.diff && typeof saved.diff === "object"
+            ? { group, selection: readBookmark(JSON.stringify(diff.selection)) }
+            : undefined,
         selection:
           currentCard && currentCard.kind !== "definition"
             ? { kind: "card", card: currentCard }
@@ -124,6 +135,7 @@ export function restorePairedAddress(query = location.search): PairedRestore {
           (key) => key.kind !== "definition",
         ),
         hideTests: state?.hideTests,
+        summaryTestBasis: saved.summaryTestBasis === true,
         roles: parsed.roles,
         minimum: parsed.minimum,
         changes: pairedChanges.filter((change) => changes.includes(change)),
@@ -195,7 +207,6 @@ const groups: readonly CompareImpact[] = [
   "renameCandidates",
   "internal",
 ];
-const panes = ["map", "changes", "source", "both"] as const;
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -278,7 +289,6 @@ function readBookmark(value: string | null): CompareBookmark | undefined {
 export function readCompareAddress(query = location.search): CompareAddress {
   const params = new URLSearchParams(query);
   const group = groups.find((value) => value === params.get("compareGroup"));
-  const pane = panes.find((value) => value === params.get("comparePane"));
   const rawModule = params.get("compareModule");
   const module =
     rawModule !== null && /^(0|[1-9][0-9]{0,9})$/.test(rawModule)
@@ -292,55 +302,6 @@ export function readCompareAddress(query = location.search): CompareAddress {
       hideLines: params.has("compareHideLines"),
       hideHeld: params.has("compareHideHeld"),
     } satisfies CompareNavigation,
-    pane: pane ?? "map",
     bookmark: readBookmark(params.get("compareSelection")),
-    mapKind:
-      params.get("compareMap") === "treemap"
-        ? ("treemap" as const)
-        : ("map" as const),
   };
-}
-
-export function writeCompareAddress(
-  navigation: CompareNavigation,
-  pane: ComparePane,
-  map: "map" | "treemap",
-  bookmark: CompareBookmark | undefined,
-  receipt: object,
-  push: boolean,
-) {
-  const url = new URL(location.href);
-  if (url.searchParams.get("mode") !== "compare") return;
-  const site = bookmark?.reference;
-  const locator =
-    bookmark &&
-    JSON.stringify({
-      ...bookmark,
-      reference: site && {
-        side: site.side,
-        from: site.from,
-        to: site.to,
-        roles: site.roles,
-        path: site.path,
-        range: site.range,
-      },
-    });
-  const keys = {
-    compareGroup:
-      navigation.group === "publicSurface" ? undefined : navigation.group,
-    comparePane: pane === "map" ? undefined : pane,
-    compareMap: map === "map" ? undefined : map,
-    compareModule: navigation.module,
-    compareHideTests: navigation.hideTests ? "1" : undefined,
-    compareHideLines: navigation.hideLines ? "1" : undefined,
-    compareHideHeld: navigation.hideHeld ? "1" : undefined,
-    compareSelection: locator && locator.length <= 8192 ? locator : undefined,
-  };
-  for (const [name, value] of Object.entries(keys)) {
-    if (value === undefined) url.searchParams.delete(name);
-    else url.searchParams.set(name, String(value));
-  }
-  const state = { ...history.state, gosanjaCompare: receipt };
-  if (push && url.href !== location.href) history.pushState(state, "", url);
-  else history.replaceState(state, "", url);
 }

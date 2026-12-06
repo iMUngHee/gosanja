@@ -6,6 +6,7 @@ use gosanja_schema::snapshot::RefRole;
 use crate::{Direction, PageRequest};
 
 use super::super::{DefinitionLocation, EdgeReferenceSite, StructureError, TestView};
+use super::references::{ReferencePair, directory};
 use super::{ItemCounts, SummaryError, SummaryPage, SummaryView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +197,57 @@ impl<'a> SummaryView<'a, '_> {
         grouping: DependencyGrouping,
     ) -> Result<Dependencies<'a>, SummaryError> {
         self.filtered_dependencies(selection, direction, grouping, &[])
+    }
+
+    /// Groups reference sites whose files have the two named parent directories.
+    #[must_use]
+    pub fn named_directory_dependency(
+        &self,
+        from: &str,
+        to: &str,
+        grouping: DependencyGrouping,
+        roles: &[RefRole],
+    ) -> Dependencies<'a> {
+        let mut result = Dependencies::default();
+        for pair in self.internal_pairs() {
+            if self.directory_endpoints(pair) == (from, to) {
+                for site in pair
+                    .evidence(self.summary)
+                    .filter(|site| matches_roles(site.roles, roles))
+                {
+                    result.push(DependencySite::from(site), grouping);
+                }
+            }
+        }
+        result.sort_groups();
+        result
+    }
+
+    /// Counts the same sites as [`Self::named_directory_dependency`] for several directions.
+    pub fn named_directory_counts<'key>(
+        &'key self,
+        directions: impl IntoIterator<Item = (&'key str, &'key str)>,
+        roles: &[RefRole],
+    ) -> BTreeMap<(&'key str, &'key str), usize> {
+        let mut counts: BTreeMap<_, _> = directions.into_iter().map(|pair| (pair, 0)).collect();
+        if !counts.is_empty() {
+            for pair in self.internal_pairs() {
+                if let Some(count) = counts.get_mut(&self.directory_endpoints(pair)) {
+                    *count += pair
+                        .evidence(self.summary)
+                        .filter(|site| matches_roles(site.roles, roles))
+                        .count();
+                }
+            }
+        }
+        counts
+    }
+
+    fn directory_endpoints(&self, pair: &ReferencePair) -> (&'a str, &'a str) {
+        (
+            directory(self.summary.path(pair.from)),
+            directory(self.summary.path(pair.to)),
+        )
     }
 
     /// Groups dependencies under the view's test basis and any selected reference roles.

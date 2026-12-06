@@ -8,6 +8,8 @@ import {
 import type { View } from "../../bindings/gosanja_web.js";
 import { useDisplay } from "../i18n/display-text.ts";
 import { useMapCopy } from "../i18n/map-copy.ts";
+import { useCompareText } from "../i18n/compare-messages.ts";
+import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
 
@@ -24,6 +26,7 @@ export function ViewerShell({
   screen,
   select,
   overview,
+  compareStatus,
   openCommand,
   openSettings,
   toggleExplorer,
@@ -43,6 +46,7 @@ export function ViewerShell({
   screen: ShellScreen;
   select: (screen: ShellScreen) => void;
   overview?: View;
+  compareStatus?: PairedStatus;
   openCommand: () => void;
   openSettings: () => void;
   toggleExplorer: () => void;
@@ -59,6 +63,11 @@ export function ViewerShell({
 }) {
   const { text, messages } = useDisplay();
   const mapCopy = useMapCopy();
+  const { labels } = useCompareText();
+  const paired = labels.paired;
+  const missingTests = compareStatus?.testFiles?.flatMap((available, side) =>
+    available ? [] : [side === 0 ? compareStatus.old : compareStatus.current],
+  );
   const fact = (id: string) =>
     overview?.facts.find(({ label }) => label.id === id)?.value;
   const gaps = fact("gaps");
@@ -187,7 +196,30 @@ export function ViewerShell({
       </div>
       <footer className="shell-status">
         <div className="shell-status-facts">
-          {overview ? (
+          {compareStatus ? (
+            <>
+              <span
+                className="shell-compared-snapshots"
+                title={compareStatus.old + " → " + compareStatus.current}
+              >
+                {compareStatus.old} → {compareStatus.current}
+              </span>
+              {compareStatus.toolsMatch !== undefined && (
+                <span>
+                  {compareStatus.toolsMatch
+                    ? paired.toolsMatch
+                    : paired.toolsDiffer}
+                </span>
+              )}
+              {compareStatus.layersMatch !== undefined && (
+                <span>
+                  {compareStatus.layersMatch
+                    ? paired.layersMatch
+                    : paired.layersDiffer}
+                </span>
+              )}
+            </>
+          ) : overview ? (
             <>
               <span>{copy.wholeSnapshot}</span>
               {definitions && (
@@ -214,7 +246,30 @@ export function ViewerShell({
           ) : null}
         </div>
         <div className="shell-status-preferences">
-          {overview && screen === "summary" ? (
+          {compareStatus?.testFiles ? (
+            <Button
+              className="shell-text-button shell-compare-tests"
+              isDisabled={!compareStatus.testFiles.some(Boolean)}
+              aria-pressed={
+                !compareStatus.hideTests &&
+                compareStatus.testFiles.some(Boolean)
+              }
+              aria-description={
+                missingTests?.length
+                  ? paired.missingTestLists(missingTests.join(", "))
+                  : undefined
+              }
+              onPress={compareStatus.toggleTests}
+            >
+              {!compareStatus.testFiles.some(Boolean)
+                ? mapCopy.testStatusUnavailable
+                : !compareStatus.hideTests
+                  ? copy.includesTests
+                  : compareStatus.summaryTestBasis && missingTests?.length
+                    ? paired.excludesListedTests
+                    : copy.excludesTests}
+            </Button>
+          ) : overview && screen === "summary" ? (
             <Button
               className="shell-text-button"
               isDisabled

@@ -166,8 +166,8 @@ try {
   );
   const scope = { kind: "directory", path: "src" };
   const map = checked.paired_map({ scope });
-  assert.deepEqual(map.item_counts, { previous: 4, current: 4, added: 0, removed: 0 });
-  assert.deepEqual(map.direction_counts, { previous: 3, current: 3, added: 0, removed: 0 });
+  assert.deepEqual(map.item_counts, { previous: 4, current: 4, added: 0, removed: 0, changed: 3 });
+  assert.deepEqual(map.direction_counts, { previous: 3, current: 3, added: 0, removed: 0, changed: 3 });
   const [{ key: direction, current }] = map.directions;
   const evidence = checked.paired_direction_evidence({
     map: { scope },
@@ -218,6 +218,9 @@ for (const incompatible of [false, true]) {
     assert.ok(map.item_counts.previous > 0);
     assert.equal(map.item_counts.previous, map.item_counts.current);
     assert.equal(map.item_issues.some(({ kind }) => kind === "tool"), incompatible);
+    assert.equal(map.tools_match, !incompatible);
+    assert.equal(map.layers_match, true);
+    assert.equal(map.direction_counts.changed, incompatible ? undefined : 0);
     assert.ok(map.items.every(({ change }) => change === (incompatible ? undefined : "retained")));
     assert.throws(() => paired.query({ route: { kind: "overview" } }), { kind: "request" });
   } finally {

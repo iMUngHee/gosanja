@@ -20,6 +20,13 @@ sides. A file can grow from zero because a file with no incoming
 observations has no ranking row. New files are listed in the inventory.
 The order is descending increase in distinct depending files, then path.
 
+Summary opens the same ordered pair in Compare. A cycle link carries the
+selected side and its cycle ID. A directory change link carries the exact
+directory endpoints and reference basis. Counts and paged rows come from the
+same model projection in both screens. An aggregate directory direction may
+have no single line in the displayed map. Its row still opens evidence
+between the two named directories.
+
 ## Recorded inventory changes
 
 File identity is its exact recorded path. The placed-definition inventory

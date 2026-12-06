@@ -8,6 +8,7 @@ use crate::compare_view::{self, CompareAnchor, CompareRequest, CompareSide, Comp
 use crate::dto::{DisplayMessage as M, Problem, Request, View};
 use crate::map_view::{self, MapReply, MapRequest};
 use crate::source::{self, Attachment, SourceEvidence, SourceMarkers, SourceRequest};
+use crate::summary_view::{self, SummaryReply, SummaryRequest};
 use gosanja_schema::bundle::{ComparisonDescriptor, ComparisonSide as BundleSide};
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{EntityRow, FileRow, RefRole};
@@ -218,6 +219,13 @@ impl ComparisonSnapshot {
         match self {
             Self::Plain(snapshot) => snapshot,
             Self::Reported(snapshot) => snapshot.snapshot(),
+        }
+    }
+
+    fn report(&self) -> Option<&ReportedSnapshot> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Reported(report) => Some(report.as_ref()),
         }
     }
 }
@@ -614,14 +622,31 @@ impl CompareSession {
         let side = side.to_rust().map_err(invalid_request)?;
         let request = request.to_rust().map_err(invalid_request)?;
         let snapshot = &self.comparison()?.snapshots[side.index()];
-        let report = match snapshot {
-            ComparisonSnapshot::Reported(report) => Some(report.as_ref()),
-            ComparisonSnapshot::Plain(_) => None,
-        };
-        map_view::project(snapshot.model(), report, &request)
+        map_view::project(snapshot.model(), snapshot.report(), &request)
             .map_err(invalid_request)?
             .into_ts()
             .map_err(binding_error)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the wasm-bindgen ABI receives JavaScript values"
+    )]
+    pub fn snapshot_summary(
+        &self,
+        request: Ts<SummaryRequest>,
+    ) -> Result<Ts<SummaryReply>, JsValue> {
+        let request = request.to_rust().map_err(invalid_request)?;
+        let [old, current] = &self.comparison()?.snapshots;
+        summary_view::project(
+            current.model(),
+            current.report(),
+            Some((old.model(), old.report())),
+            &request,
+        )
+        .map_err(invalid_request)?
+        .into_ts()
+        .map_err(binding_error)
     }
 
     #[expect(

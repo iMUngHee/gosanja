@@ -16,6 +16,8 @@ import type {
   PairedMapRequest,
   SourceEvidence,
   SourceRequest,
+  SummaryReply,
+  SummaryRequest,
 } from "../../../bindings/gosanja_web.js";
 import {
   beyondLimit,
@@ -28,7 +30,7 @@ import {
   type SnapshotPair,
   type SnapshotReceipt,
 } from "./snapshot-pair.ts";
-import { SourceSyntax, type Tokens } from "../source-syntax.ts";
+import { SourceSyntax } from "../source-syntax.ts";
 import { snapshotIdentity } from "../snapshot-identity.ts";
 import type { BundleFile, OriginalReader } from "../source-input.ts";
 import { readComparisonArchive } from "./archive.ts";
@@ -77,8 +79,7 @@ type SideRequest = Extract<
 type SourcePath = { side: Side; path: string };
 type Direction = { from: number; to: number; hideTests: boolean };
 type EvidenceTarget = { side: Side; entity: string; anchors: CompareAnchor[] };
-type SourceAttachment = SourcePath & {
-  revision: number;
+type SourceAttachment = {
   text: string;
   evidence: SourceEvidence;
 };
@@ -97,6 +98,7 @@ export type CompareCommand =
     }
   | { kind: "compareSideInput"; side: Side }
   | { kind: "comparePairedMap"; request: PairedMapRequest }
+  | { kind: "compareSummary"; request: SummaryRequest }
   | { kind: "comparePairedDirection"; request: PairedDirectionEvidenceRequest }
   | { kind: "compareQuery"; query: CompareRequest }
   | { kind: "compareAttachEvidence"; file: File }
@@ -109,16 +111,7 @@ export type CompareCommand =
       sites?: CompareReference[];
     }
   | (SourcePath & { kind: "compareHasFile" })
-  | { kind: "compareLocations"; old?: string; new?: string }
-  | (SourcePath & { kind: "compareSource"; file?: File; source: SourceRequest })
-  | {
-      kind: "compareSyntax";
-      side: Side;
-      revision: number;
-      start: number;
-      lines: number;
-    }
-  | { kind: "compareDetachSource"; side: Side };
+  | { kind: "compareLocations"; old?: string; new?: string };
 
 type EvidenceSummary = Pick<
   CommitEvidence,
@@ -150,11 +143,13 @@ export type CompareReply =
       bytes: number;
       bundle: string;
       fromArchive: boolean;
+      hasOriginals: Record<Side, boolean>;
       metrics: CompareOpenMetrics;
     }
   | { kind: "compareSnapshotResult"; reply: Awaited<ReturnType<Send>> }
   | { kind: "compareSideInputResult"; input: SnapshotInput; identity?: string }
   | { kind: "comparePairedMapResult"; map: PairedMapReply }
+  | { kind: "compareSummaryResult"; summary: SummaryReply }
   | { kind: "comparePairedDirectionResult"; direction: PairedDirectionEvidence }
   | { kind: "compareResult"; view: CompareView }
   | { kind: "compareEvidenceAttached"; summary: EvidenceSummary }
@@ -177,10 +172,6 @@ export type CompareReply =
       new: CompareLocation[];
     }
   | { kind: "compareHasFileResult"; recorded: boolean }
-  | { kind: "compareSourceResult"; attachment: SourceAttachment }
-  | { kind: "compareSourceUnavailable" }
-  | { kind: "compareSyntaxResult"; tokens: Tokens }
-  | { kind: "compareSourceDetached"; side: Side }
   | { kind: "compareError"; problem: Problem };
 
 type ActiveComparison = {
@@ -409,6 +400,10 @@ export class CompareWorker {
             bytes,
             bundle,
             fromArchive,
+            hasOriginals: {
+              old: Boolean(originals?.old),
+              new: Boolean(originals?.new),
+            },
             receipts,
             archiveInput,
             metrics: {
@@ -460,6 +455,12 @@ export class CompareWorker {
             kind: "compareSideInputResult",
             input: active.sideInput(command.side),
             identity: active.sideIdentity[command.side],
+          });
+          break;
+        case "compareSummary":
+          send({
+            kind: "compareSummaryResult",
+            summary: active.session.snapshot_summary(command.request),
           });
           break;
         case "comparePairedMap":
@@ -603,40 +604,6 @@ export class CompareWorker {
           });
           break;
         }
-        case "compareSource": {
-          const { side, path, file, source } = command;
-          const attachment = await this.attach(
-            active,
-            { side, path, file, source },
-            id,
-          );
-          send(
-            attachment
-              ? { kind: "compareSourceResult", attachment }
-              : { kind: "compareSourceUnavailable" },
-          );
-          break;
-        }
-        case "compareSyntax": {
-          const source = this.sources[command.side];
-          if (source?.revision !== command.revision) {
-            send({ kind: "compareSyntaxResult", tokens: [] });
-            break;
-          }
-          void source.syntax.window(command.start, command.lines).then(
-            (tokens) => send({ kind: "compareSyntaxResult", tokens }),
-            (error: unknown) =>
-              send({
-                kind: "compareError",
-                problem: problemFrom(error, "requestFailed"),
-              }),
-          );
-          break;
-        }
-        case "compareDetachSource":
-          this.detachSource(command.side);
-          send({ kind: "compareSourceDetached", side: command.side });
-          break;
       }
     } catch (error) {
       if (error instanceof EvidenceError)
@@ -686,7 +653,7 @@ export class CompareWorker {
       ignoreBOM: true,
     }).decode(bytes);
     this.sources[side] = { revision, syntax: new SourceSyntax(path, text) };
-    return { side, path, revision, text, evidence };
+    return { text, evidence };
   }
 
   private async snapshot(

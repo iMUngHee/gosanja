@@ -56,9 +56,39 @@
   margin-block: 4px;
   padding-inline-start: 16px;
 }
+.paired-workspace .paired-selection {
+  overflow: hidden;
+}
+.paired-panel-summary {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 12px/1.5 var(--mono);
+}
+.paired-panel-summary:empty {
+  display: none;
+}
+.paired-verified {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.paired-figures + .paired-verified {
+  margin-top: 8px;
+}
 .paired-selection-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 12px;
   font: 12px/1.5 var(--mono);
+}
+.paired-all-directions,
+.paired-diff-evidence > button {
+  display: block;
+}
+.paired-diff-evidence {
+  margin-block-start: 8px;
 }
 .paired-selection-body h3 {
   margin: 12px 0 4px;
@@ -154,6 +184,10 @@
   padding: 0;
 }
 .paired-legend li > span {
+  color: var(--change-ink);
+}
+.paired-tree-status {
+  flex: none;
   color: var(--change-ink);
 }
 .paired-source-dock {

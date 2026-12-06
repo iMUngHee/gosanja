@@ -53,6 +53,7 @@ export function PairedSource({
   title,
   target,
   reader,
+  hasOriginals,
   send,
   hideTests,
   onEntity,
@@ -64,6 +65,7 @@ export function PairedSource({
   title: string;
   target?: SourceTarget;
   reader: ReaderSide;
+  hasOriginals: boolean;
   send: Send;
   hideTests: boolean;
   onEntity: (route: Route, focus?: Location) => void;
@@ -92,7 +94,7 @@ export function PairedSource({
           onEntity={onEntity}
           cachedSource={reader.cache}
           sourceFolder={reader.folder}
-          hasOriginals
+          hasOriginals={hasOriginals}
           wrapSource={reader.wrap}
           hideTests={hideTests}
           onAttachment={reader.onAttachment}

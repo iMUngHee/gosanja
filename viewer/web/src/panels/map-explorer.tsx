@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   Collection,
@@ -37,6 +37,7 @@ export function MapExplorer({
   filterLabel,
   onPick,
   onEnter,
+  rowStatus,
 }: {
   send: Send;
   hideTests: boolean;
@@ -46,6 +47,7 @@ export function MapExplorer({
   filterLabel: string;
   onPick: (row: Row) => void;
   onEnter: (row: Row) => void;
+  rowStatus?: (row: Row) => ReactNode;
 }) {
   const { text, formatNumber, messages } = useDisplay();
   const copy = useMapCopy();
@@ -269,6 +271,7 @@ export function MapExplorer({
               <span className="map-tree-name" title={path}>
                 {entry.title}
               </span>
+              {rowStatus?.(entry.row)}
               {entry.count !== undefined && (
                 <span className="map-tree-count">
                   {formatNumber(entry.count)}

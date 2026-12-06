@@ -1,14 +1,9 @@
 import {
   readCompareAddress,
-  writeCompareAddress,
   restorePairedAddress,
   writePairedAddress,
 } from "./compare-address.ts";
-import type {
-  CompareHistoryAccess,
-  CompareHistoryEntry,
-  PairedBookmark,
-} from "../data/compare/navigation.ts";
+import type { PairedBookmark } from "../data/compare/navigation.ts";
 import { DisplayLocale, useDisplay } from "../i18n/display-text.js";
 import { preferredLocale } from "../i18n/locale.js";
 import type { Locale } from "../i18n/locale.js";
@@ -93,6 +88,7 @@ import {
   type CompareEntryHandle,
 } from "../screens/compare/entry.tsx";
 import type { CachedSource } from "../panels/source.js";
+import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import "./shell.css";
 
 const initialMap = (): Navigation => ({
@@ -155,23 +151,8 @@ function Viewer({
   const [comparing, setComparing] = useState(
     () => new URL(location.href).searchParams.get("mode") === "compare",
   );
-  const compareRestore =
-    useRef<(entry: CompareHistoryEntry) => void>(undefined);
   const compareEntry = useRef<CompareEntryHandle>(null);
-  const [compareHistory] = useState<CompareHistoryAccess>(() => ({
-    read: () => ({
-      address: readCompareAddress(),
-      receipt: globalThis.history.state,
-    }),
-    write: writeCompareAddress,
-    onRestore(restore) {
-      compareRestore.current = restore;
-      return () => {
-        if (compareRestore.current === restore)
-          compareRestore.current = undefined;
-      };
-    },
-  }));
+  const [compareStatus, setCompareStatus] = useState<PairedStatus>();
   const explicitLanguage = useRef<Locale | "auto" | undefined>(undefined);
   const [bookmark] = useState(readAddress);
   const [documentId] = useState(() =>
@@ -494,10 +475,6 @@ function Viewer({
       setComparing(restoredCompare);
       if (restoredCompare) {
         compareEntry.current?.restore();
-        compareRestore.current?.({
-          address: readCompareAddress(),
-          receipt: event.state,
-        });
         return;
       }
       setUrl(saved.snapshot ?? "");
@@ -838,17 +815,20 @@ function Viewer({
     activeSnapshot.current &&
     summaryRecents.current.get(activeSnapshot.current);
   const currentSummaryName =
-    activeSnapshot.current && overview
+    summary.current?.current.project ??
+    (activeSnapshot.current && overview
       ? recentSnapshot(activeSnapshot.current, text(overview.title)).label
-      : undefined;
+      : undefined);
   const summaryLanguage = locale === "ko";
   const summaryTheme = theme + JSON.stringify(palette.custom.colors);
   const summaryAccess = {
     result: summary.current,
     previousInput: chosenSummaryInput,
-    previousName: chosenSummaryInput
-      ? recentSnapshot(chosenSummaryInput, "").label
-      : undefined,
+    previousName:
+      summary.current?.previous?.project ??
+      (chosenSummaryInput
+        ? recentSnapshot(chosenSummaryInput, "").label
+        : undefined),
     currentName: currentSummaryName,
     policyProblem:
       policy?.kind === "unavailable"
@@ -867,9 +847,16 @@ function Viewer({
     choosePrevious: () => setSummaryPicker(true),
     openComparison: chosenSummaryInput
       ? (bookmark?: PairedBookmark) => {
+          const projection = summary.current;
           void openComparisonPair(
             chosenSummaryInput,
-            bookmark,
+            {
+              ...(bookmark ?? { scope: { kind: "snapshot" } }),
+              summaryTestBasis: true,
+              hideTests: [projection?.previous, projection?.current].some(
+                (side) => side && side.reference_basis !== "all",
+              ),
+            },
             summary.previous?.identity,
           );
         }
@@ -1002,6 +989,7 @@ function Viewer({
       screen={screen}
       select={changeScreen}
       overview={!comparing && !parked ? overview : undefined}
+      compareStatus={comparing ? compareStatus : undefined}
       openCommand={() => showOverlay("command")}
       openSettings={() => showOverlay("settings")}
       toggleExplorer={() => requestAction("explorer")}
@@ -1094,6 +1082,7 @@ function Viewer({
         <div className="app-workspace compare-app-workspace">
           <CompareEntry
             launchRef={compareEntry}
+            onStatus={setCompareStatus}
             choosePrevious={
               activeSnapshot.current
                 ? () => setComparisonPicker(true)
@@ -1121,7 +1110,7 @@ function Viewer({
               (palette.name === "Custom" ? writePalette(palette.custom) : "")
             }
             visible={comparing}
-            addressHistory={compareHistory}
+            earlierAddress={readCompareAddress}
             pairedHistory={pairedHistory}
           />
         </div>

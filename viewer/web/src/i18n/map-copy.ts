@@ -124,7 +124,7 @@ const en = {
   clearFilters: "Clear filters",
   emptyFilters: "No dependencies match these filters.",
   references: (count: string) => `${count} map references`,
-  siteCount: (count: string) => `${count} sites`,
+  siteCount: (count: string) => `${count} ${count === "1" ? "site" : "sites"}`,
   cardFileCount: (count: string) =>
     `${count} ${count === "1" ? "file" : "files"}`,
   cardDefinitionCount: (count: string) =>
@@ -141,7 +141,7 @@ const en = {
   outsideDependencies: (label: string, references: string) =>
     `${label} beyond this scope · ${references} sites`,
   groupTotal: (groups: string, references: string) =>
-    `${groups} groups · ${references} sites`,
+    `${groups} ${groups === "1" ? "group" : "groups"} · ${references} ${references === "1" ? "site" : "sites"}`,
   hiddenTestFiles: (count: string) => `${count} test files hidden`,
   hiddenOtherRoles: (roles: string) => `Hide references other than ${roles}`,
   hiddenBelow: (minimum: string) => `Hide fewer than ${minimum} sites`,

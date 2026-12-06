@@ -9,6 +9,7 @@ import type {
   MapParentScope,
   PairedChange,
   PairedMapRequest,
+  SummaryDirection,
 } from "../../../bindings/gosanja_web.js";
 import {
   referenceSiteKey,
@@ -29,14 +30,24 @@ export type PairedSelection =
 
 export type PairedBookmark = {
   scope: MapParentScope;
+  policyRule?: string;
   selection?: PairedSelection;
   expanded?: MapKey[];
   hideTests?: boolean;
+  summaryTestBasis?: boolean;
   roles?: PairedMapRequest["roles"];
   minimum?: number;
   changes?: PairedChange[];
   sources?: Partial<Record<Side, { path: string; focus?: Location }>>;
   cycle?: { side: Side; id: string };
+  collection?: "added" | "removed";
+  directoryEvidence?: boolean;
+  diff?: DiffBookmark;
+};
+
+export type DiffBookmark = {
+  group?: CompareImpact;
+  selection?: CompareBookmark;
 };
 
 export type PairedHistoryReceipt = {
@@ -59,7 +70,36 @@ export type PairedHistoryAccess = {
   ) => void;
 };
 
-export type ComparePane = "map" | "changes" | "source" | "both";
+export function directoryChangeBookmark(
+  row: SummaryDirection,
+  hideTests: boolean,
+  policyRule?: string,
+) {
+  const parents = (path: string) => {
+    const segments = path.split("/");
+    return segments
+      .slice(0, -1)
+      .map((_, index) => segments.slice(0, index + 1).join("/"));
+  };
+  const expanded = [...new Set([...parents(row.from), ...parents(row.to)])]
+    .filter((path) => row.scope === "." || path.startsWith(row.scope + "/"))
+    .map((path) => ({ kind: "directory" as const, path }));
+  return {
+    scope: { kind: "directory", path: row.scope },
+    expanded,
+    hideTests,
+    policyRule,
+    directoryEvidence: true,
+    selection: {
+      kind: "edge",
+      direction: {
+        from: { kind: "directory", path: row.from },
+        to: { kind: "directory", path: row.to },
+      },
+    },
+  } satisfies PairedBookmark;
+}
+
 export type CompareNavigation = {
   group: CompareImpact;
   module?: number;
@@ -136,20 +176,5 @@ export async function resolveCompareBookmark(
 
 export type CompareAddress = {
   navigation: CompareNavigation;
-  pane: ComparePane;
   bookmark?: CompareBookmark;
-  mapKind: "map" | "treemap";
-};
-export type CompareHistoryEntry = { address: CompareAddress; receipt: unknown };
-export type CompareHistoryAccess = {
-  read: () => CompareHistoryEntry;
-  onRestore: (listener: (entry: CompareHistoryEntry) => void) => () => void;
-  write: (
-    navigation: CompareNavigation,
-    pane: ComparePane,
-    map: CompareAddress["mapKind"],
-    bookmark: CompareBookmark | undefined,
-    receipt: object,
-    push: boolean,
-  ) => void;
 };

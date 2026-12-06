@@ -1,10 +1,10 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import type {
@@ -18,12 +18,16 @@ import type {
   PairedMapRequest,
   Route,
   Row,
+  SummaryDirection,
 } from "../../../bindings/gosanja_web.js";
 import type { CompoundMapInput } from "../../../bindings/gosanja_map.js";
 import type { Side } from "../../data/compare/commit-evidence.ts";
-import type {
-  PairedBookmark,
-  PairedSelection,
+import {
+  directoryChangeBookmark,
+  type CompareAddress,
+  type DiffBookmark,
+  type PairedBookmark,
+  type PairedSelection,
 } from "../../data/compare/navigation.ts";
 import type { Send } from "../../data/browser-worker.ts";
 import type { CompareSend } from "../../data/compare/request.ts";
@@ -40,11 +44,17 @@ import { MapFilters } from "../../panels/map-filters.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import { MapWorkspace } from "../../ui/map-workspace.tsx";
 import { PairedDirectionPanel } from "./paired-direction.tsx";
+import type { EvidenceSummary } from "./evidence.tsx";
+import { PairedDiffEvidence } from "./paired-diff-evidence.tsx";
+import {
+  SummaryCollection,
+  useSummaryCollection,
+} from "./summary-collection.tsx";
 import {
   directionCounts,
   directionTitle,
   pairedScene,
-} from "./paired-scene.ts";
+} from "../../map/compare-map.tsx";
 import {
   PairedSource,
   snapshotSend,
@@ -85,25 +95,42 @@ function scopeTitle(scope: MapParentScope, home: string) {
       : scope.name;
 }
 
+export type PairedStatus = {
+  old: string;
+  current: string;
+  toolsMatch?: boolean;
+  layersMatch?: boolean;
+  testFiles?: PairedMapReply["test_files"];
+  hideTests: boolean;
+  summaryTestBasis: boolean;
+  toggleTests: () => void;
+};
+
 export function PairedWorkspace({
   send,
   title,
   theme,
-  controls,
   onOpenAnother,
-  diffEvidence,
+  hasDiff,
+  earlierAddress,
+  bundle,
   visible,
   bookmark,
   openSide,
   onNavigation,
   archiveVerified,
+  hasOriginals,
+  evidence,
+  onEvidence,
+  onStatus,
 }: {
   send: CompareSend;
   title: Record<Side, string>;
   theme: string;
-  controls?: ReactNode;
   onOpenAnother: () => void;
-  diffEvidence?: ReactNode;
+  hasDiff: boolean;
+  earlierAddress: CompareAddress;
+  bundle: string;
   visible: boolean;
   bookmark?: PairedBookmark;
   openSide?: (
@@ -113,12 +140,17 @@ export function PairedWorkspace({
   ) => Promise<void>;
   onNavigation: (bookmark: PairedBookmark, push: boolean) => void;
   archiveVerified?: boolean;
+  hasOriginals: Record<Side, boolean>;
+  evidence?: EvidenceSummary;
+  onEvidence: (summary?: EvidenceSummary) => void;
+  onStatus: (status?: PairedStatus) => void;
 }) {
   const { labels } = useCompareText();
   const { formatNumber } = useDisplay();
   const copy = useMapCopy();
   const text = labels.paired;
   const [scope, setScope] = useState<MapParentScope>(bookmark?.scope ?? root);
+  const policyRule = bookmark?.policyRule;
   const [selection, select] = useState<PairedSelection | undefined>(
     bookmark?.selection,
   );
@@ -127,12 +159,18 @@ export function PairedWorkspace({
   >(bookmark?.sources);
   const [expanded, setExpanded] = useState<MapKey[]>(bookmark?.expanded ?? []);
   const [hideTests, setHideTests] = useState(bookmark?.hideTests ?? false);
+  const summaryTestBasis = bookmark?.summaryTestBasis ?? false;
   const [roles, setRoles] = useState<Roles>(bookmark?.roles ?? []);
   const [minimum, setMinimum] = useState(bookmark?.minimum ?? 1);
   const [changes, setChanges] = useState<PairedChange[]>(
     bookmark?.changes ?? [],
   );
   const [cycle, setCycle] = useState(bookmark?.cycle);
+  const [collection, setCollection] = useState(bookmark?.collection);
+  const [directoryEvidence, setDirectoryEvidence] = useState(
+    bookmark?.directoryEvidence,
+  );
+  const [diff, setDiff] = useState<DiffBookmark | undefined>(bookmark?.diff);
   const firstNavigation = useRef(true);
   const recordNavigation = useEffectEvent(onNavigation);
   useEffect(() => {
@@ -140,14 +178,19 @@ export function PairedWorkspace({
     recordNavigation(
       {
         scope,
+        policyRule,
         selection,
         expanded,
         hideTests,
+        summaryTestBasis,
         roles,
         minimum,
         changes,
         sources,
         cycle,
+        collection,
+        directoryEvidence,
+        diff,
       },
       !firstNavigation.current,
     );
@@ -155,14 +198,19 @@ export function PairedWorkspace({
   }, [
     visible,
     scope,
+    policyRule,
     selection,
     expanded,
     hideTests,
+    summaryTestBasis,
     roles,
     minimum,
     changes,
     sources,
     cycle,
+    collection,
+    directoryEvidence,
+    diff,
   ]);
   const [flow, setFlow] = useState<CompoundMapInput["flow"]>("down");
   const [pins, setPins] = useState<Pins>([]);
@@ -172,7 +220,16 @@ export function PairedWorkspace({
   const [openGroups, setOpenGroups] = useState<PairedChange[]>([]);
   const [unplacedOpen, setUnplacedOpen] = useState(false);
   const [explorer, setExplorer] = useState(() => innerWidth > 760);
-  const [readerOpen, setReaderOpen] = useState(() => innerWidth > 760);
+  const [readerOpen, setReaderOpen] = useState(
+    () =>
+      innerWidth > 760 ||
+      Boolean(
+        bookmark?.selection ||
+        bookmark?.collection ||
+        bookmark?.cycle ||
+        bookmark?.diff,
+      ),
+  );
   const [wideSource, setWideSource] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [result, setResult] = useState<{
@@ -180,6 +237,34 @@ export function PairedWorkspace({
     pair: PairedMapReply;
     scene: Scene;
   }>();
+  const setTestFilter = useCallback((value: boolean) => {
+    setCollection(undefined);
+    setHideTests(value);
+  }, []);
+  const status = result?.pair;
+  useEffect(() => {
+    if (!visible) return;
+    onStatus({
+      old: title.old,
+      current: title.new,
+      toolsMatch: status?.tools_match,
+      layersMatch: status?.layers_match,
+      testFiles: status?.test_files,
+      hideTests,
+      summaryTestBasis,
+      toggleTests: () => setTestFilter(!hideTests),
+    });
+    return () => onStatus(undefined);
+  }, [
+    visible,
+    title.old,
+    title.new,
+    status,
+    hideTests,
+    summaryTestBasis,
+    setTestFilter,
+    onStatus,
+  ]);
   const [cycles, setCycles] = useState<
     Partial<Record<Side, Extract<MapReply, { kind: "cycles" }>>>
   >({});
@@ -200,23 +285,72 @@ export function PairedWorkspace({
   );
   const oldReader = useReaderSide();
   const newReader = useReaderSide();
+  const summary = useSummaryCollection(send, collection, policyRule);
+  const collectionRows = summary.result?.page?.items;
+  const collectionBookmarks = useMemo(
+    () =>
+      collectionRows?.map((row) =>
+        directoryChangeBookmark(row, hideTests, policyRule),
+      ),
+    [collectionRows, hideTests, policyRule],
+  );
+  const summaryDirection =
+    directoryEvidence && selection?.kind === "edge"
+      ? selection.direction
+      : undefined;
   const request = useMemo<PairedMapRequest>(
     () => ({
       scope,
-      expanded,
+      policy_rule: policyRule,
+      expanded: collectionBookmarks
+        ? Array.from(
+            new Map(
+              collectionBookmarks.flatMap((row) =>
+                row.expanded.map((key) => [JSON.stringify(key), key] as const),
+              ),
+            ).values(),
+          )
+        : expanded,
       hide_tests: hideTests,
+      summary_test_basis: summaryTestBasis,
       roles,
       minimum_references: minimum,
       changes,
+      summary_directions: summaryDirection
+        ? [summaryDirection]
+        : (collectionBookmarks?.map((row) => row.selection.direction) ?? []),
     }),
-    [scope, expanded, hideTests, roles, minimum, changes],
+    [
+      scope,
+      policyRule,
+      expanded,
+      collectionBookmarks,
+      summaryDirection,
+      hideTests,
+      summaryTestBasis,
+      roles,
+      minimum,
+      changes,
+    ],
   );
   const active = result?.request === request ? result : undefined;
   const graph = useMemo(
     () =>
       active &&
-      pairedScene(active.scene, active.pair, formatNumber, text.attachArea),
-    [active, formatNumber, text.attachArea],
+      pairedScene(
+        active.scene,
+        collection
+          ? {
+              ...active.pair,
+              directions: active.pair.summary_directions
+                .filter((row) => row.map_line)
+                .map((row) => row.direction),
+            }
+          : active.pair,
+        formatNumber,
+        text.attachArea,
+      ),
+    [active, collection, formatNumber, text.attachArea],
   );
   const pair = active?.pair;
   const filterScene = active && {
@@ -227,10 +361,14 @@ export function PairedWorkspace({
     hidden_test_files: active.pair.hidden_test_files,
     directions: active.pair.directions.length ? active.scene.directions : [],
   };
+  const summaryProjection = summaryDirection
+    ? active?.pair.summary_directions[0]
+    : undefined;
   const selectedId =
     selection?.kind === "card"
       ? graph?.ids.get(JSON.stringify(selection.card))
-      : selection?.kind === "edge"
+      : selection?.kind === "edge" &&
+          (!summaryDirection || summaryProjection?.map_line)
         ? graph?.directionIds.get(JSON.stringify(selection.direction))
         : undefined;
   const selected: MapItem | undefined =
@@ -243,7 +381,9 @@ export function PairedWorkspace({
       : undefined;
   const selectedDirection =
     selection?.kind === "edge"
-      ? graph?.pairDirections.get(JSON.stringify(selection.direction))
+      ? summaryDirection
+        ? summaryProjection?.direction
+        : graph?.pairDirections.get(JSON.stringify(selection.direction))
       : undefined;
   const selectedPath =
     selection?.kind === "card" && selection.card.kind === "file"
@@ -290,6 +430,7 @@ export function PairedWorkspace({
       kind: "map",
       query: {
         scope: { kind: "cycle", id: cycle.id, parent: scope },
+        policy_rule: policyRule,
         hide_tests: hideTests,
         action: { kind: "scene" },
       },
@@ -304,7 +445,7 @@ export function PairedWorkspace({
     return () => {
       current = false;
     };
-  }, [cycle, scope, hideTests, oldSend, newSend]);
+  }, [cycle, scope, policyRule, hideTests, oldSend, newSend]);
 
   function openScope(next: MapParentScope) {
     sourceRequest.current++;
@@ -316,6 +457,17 @@ export function PairedWorkspace({
     setPins([]);
     setCycles({});
     setCycle(undefined);
+    setCollection(undefined);
+    setDirectoryEvidence(false);
+    setDiff(undefined);
+  }
+
+  function openSummaryDirection(row: SummaryDirection) {
+    const target = directoryChangeBookmark(row, hideTests, policyRule);
+    openScope(target.scope);
+    setExpanded(target.expanded);
+    chooseDirection(target.selection.direction);
+    setDirectoryEvidence(true);
   }
 
   function chooseCard(card: MapKey, showSource = true) {
@@ -363,6 +515,7 @@ export function PairedWorkspace({
 
   function chooseDirection(direction: MapDirectionKey) {
     sourceRequest.current++;
+    setDirectoryEvidence(false);
     select({ kind: "edge", direction });
     setReaderOpen(true);
     if (innerWidth <= 760) setExplorer(false);
@@ -471,6 +624,7 @@ export function PairedWorkspace({
         kind: "map",
         query: {
           scope,
+          policy_rule: policyRule,
           hide_tests: hideTests,
           action: { kind: "cycles", offset },
         },
@@ -492,6 +646,19 @@ export function PairedWorkspace({
 
   function count(value?: number) {
     return value === undefined ? "–" : formatNumber(value);
+  }
+
+  function fileDefinitionCounts(row: PairedMapReply["items"][number]) {
+    function value(side: typeof row.previous) {
+      return side.kind === "value"
+        ? side.value.counts.definitions
+        : side.kind === "absent"
+          ? 0
+          : undefined;
+    }
+    return copy.cardDefinitionCount(
+      range(value(row.previous), value(row.current)),
+    );
   }
 
   function range(old?: number, current?: number, comparable = true) {
@@ -595,6 +762,20 @@ export function PairedWorkspace({
           filterLabel={copy.filterTree}
           onPick={(row) => openRow(row, false)}
           onEnter={(row) => openRow(row, true)}
+          rowStatus={(row) => {
+            const route = row.route;
+            if (route?.kind !== "file" && route?.kind !== "files") return;
+            const card: MapKey =
+              route.kind === "file"
+                ? { kind: "file", path: route.path }
+                : { kind: "directory", path: route.directory };
+            const kind = graph?.pairCards.get(JSON.stringify(card))?.change;
+            return kind && kind !== "retained" ? (
+              <small className="paired-tree-status" data-change={kind}>
+                {text[kind]}
+              </small>
+            ) : undefined;
+          }}
         />
       )}
       <section className="compound-workspace-center">
@@ -617,7 +798,6 @@ export function PairedWorkspace({
             <button type="button" onClick={onOpenAnother}>
               {labels.openAnother}
             </button>
-            {controls}
           </div>
           <div className="map-navigation paired-toolbar" ref={toolbar}>
             {scope.kind !== "snapshot" && (
@@ -661,9 +841,15 @@ export function PairedWorkspace({
               hideTests={hideTests}
               roles={roles}
               minimum={minimum}
-              setHideTests={setHideTests}
-              setRoles={setRoles}
-              setMinimum={setMinimum}
+              setHideTests={setTestFilter}
+              setRoles={(value) => {
+                setCollection(undefined);
+                setRoles(value);
+              }}
+              setMinimum={(value) => {
+                setCollection(undefined);
+                setMinimum(value);
+              }}
               onOpenChange={() => {}}
             />
             <DialogTrigger>
@@ -744,7 +930,12 @@ export function PairedWorkspace({
               {selection?.kind === "card"
                 ? mapItemTitle(selection.card)
                 : selection?.kind === "edge"
-                  ? directionTitle(selection.direction)
+                  ? summaryDirection?.from.kind === "directory" &&
+                    summaryDirection.to.kind === "directory"
+                    ? summaryDirection.from.path +
+                      " → " +
+                      summaryDirection.to.path
+                    : directionTitle(selection.direction)
                   : text.changes}
             </h2>
             {selection && (
@@ -760,57 +951,90 @@ export function PairedWorkspace({
             )}
           </header>
           {pair && (
+            <div className="paired-panel-summary">
+              {!collection && !selection && (
+                <dl className="paired-figures">
+                  <div>
+                    <dt>{text.items}</dt>
+                    <dd>
+                      {range(
+                        pair.item_counts.previous,
+                        pair.item_counts.current,
+                        pair.item_issues.length === 0,
+                      )}
+                    </dd>
+                    {pair.item_issues.length > 0 && (
+                      <small>{text.observed}</small>
+                    )}
+                  </div>
+                  <div>
+                    <dt>{text.directions}</dt>
+                    <dd>
+                      {range(
+                        pair.direction_counts.previous,
+                        pair.direction_counts.current,
+                        pair.direction_issues.length === 0,
+                      )}
+                    </dd>
+                    {pair.direction_issues.length > 0 && (
+                      <small>{text.observed}</small>
+                    )}
+                    {pair.direction_counts.added !== undefined && (
+                      <small>
+                        {pair.direction_counts.added === 0 &&
+                        pair.direction_counts.removed === 0 &&
+                        pair.direction_counts.changed === 0
+                          ? text.noDirectionChanges
+                          : text.directionDelta(
+                              count(pair.direction_counts.added),
+                              count(pair.direction_counts.removed),
+                              count(pair.direction_counts.changed),
+                            )}
+                      </small>
+                    )}
+                  </div>
+                  <div>
+                    <dt>{text.cycles}</dt>
+                    <dd>
+                      {range(
+                        ...pair.cycle_files,
+                        pair.direction_issues.every(
+                          (issue) => issue.kind === "policy",
+                        ),
+                      )}
+                    </dd>
+                    {pair.direction_issues.some(
+                      (issue) => issue.kind !== "policy",
+                    ) && <small>{text.observed}</small>}
+                  </div>
+                </dl>
+              )}
+              {archiveVerified && (
+                <p className="paired-verified">{labels.comparisonTransport}</p>
+              )}
+            </div>
+          )}
+          {pair && (
             <div className="paired-selection-body">
-              {!selection && (
+              {collection && !selection && (
+                <SummaryCollection
+                  collection={collection}
+                  query={summary}
+                  placed={
+                    new Set(
+                      [...(graph?.directionIds.entries() ?? [])]
+                        .filter(
+                          ([, id]) => !graph?.history.hiddenDirections.has(id),
+                        )
+                        .map(([key]) => key),
+                    )
+                  }
+                  openChange={openSummaryDirection}
+                  close={() => setCollection(undefined)}
+                />
+              )}
+              {!collection && !selection && (
                 <>
-                  <dl className="paired-figures">
-                    <div>
-                      <dt>{text.items}</dt>
-                      <dd>
-                        {range(
-                          pair.item_counts.previous,
-                          pair.item_counts.current,
-                          pair.item_issues.length === 0,
-                        )}
-                      </dd>
-                      {pair.item_issues.length > 0 && (
-                        <small>{text.observed}</small>
-                      )}
-                    </div>
-                    <div>
-                      <dt>{text.directions}</dt>
-                      <dd>
-                        {range(
-                          pair.direction_counts.previous,
-                          pair.direction_counts.current,
-                          pair.direction_issues.length === 0,
-                        )}
-                      </dd>
-                      {pair.direction_issues.length > 0 && (
-                        <small>{text.observed}</small>
-                      )}
-                      {pair.direction_counts.added !== undefined && (
-                        <small>
-                          +{count(pair.direction_counts.added)} / −
-                          {count(pair.direction_counts.removed)}
-                        </small>
-                      )}
-                    </div>
-                    <div>
-                      <dt>{text.cycles}</dt>
-                      <dd>
-                        {range(
-                          ...pair.cycle_files,
-                          pair.direction_issues.every(
-                            (issue) => issue.kind === "policy",
-                          ),
-                        )}
-                      </dd>
-                      {pair.direction_issues.some(
-                        (issue) => issue.kind !== "policy",
-                      ) && <small>{text.observed}</small>}
-                    </div>
-                  </dl>
                   <div className="paired-cycle-buttons">
                     {sides.map(
                       (side, index) =>
@@ -983,7 +1207,11 @@ export function PairedWorkspace({
                               onClick={() => chooseCard(row.key)}
                             >
                               <span>{mapItemTitle(row.key)}</span>
-                              <small>{row.change && text[row.change]}</small>
+                              <small>
+                                {row.change && text[row.change]}
+                                {row["key"].kind === "file" &&
+                                  ` · ${fileDefinitionCounts(row)}`}
+                              </small>
                             </button>
                           </li>
                         ))}
@@ -992,6 +1220,7 @@ export function PairedWorkspace({
                   )}
                   <button
                     type="button"
+                    className="paired-all-directions"
                     aria-expanded={allDirections}
                     onClick={() => setAllDirections(!allDirections)}
                   >
@@ -1005,50 +1234,68 @@ export function PairedWorkspace({
                   {selectedCard?.change && (
                     <p data-change={selectedCard.change}>
                       {text[selectedCard.change]}
+                      {selection.card.kind === "file" &&
+                        ` · ${fileDefinitionCounts(selectedCard)}`}
                     </p>
                   )}
                   {selection.card.kind !== "file" && <p>{text.pickFile}</p>}
                 </>
               )}
-              {selection?.kind === "edge" && selectedDirection && (
-                <>
-                  <p data-change={selectedDirection.change}>
-                    {directionCounts(selectedDirection, formatNumber)}
-                  </p>
-                  <PairedDirectionPanel
-                    key={"old" + JSON.stringify(selection.direction)}
-                    map={request}
-                    direction={selection.direction}
-                    side="old"
-                    title={title.old}
-                    send={send}
-                    sideSend={oldSend}
-                    reader={oldReader}
-                    openSource={openSource}
-                  />
-                  <PairedDirectionPanel
-                    key={"new" + JSON.stringify(selection.direction)}
-                    map={request}
-                    direction={selection.direction}
-                    side="new"
-                    title={title.new}
-                    send={send}
-                    sideSend={newSend}
-                    reader={newReader}
-                    openSource={openSource}
-                  />
-                </>
-              )}
-              {diffEvidence ?? (
+              {selection?.kind === "edge" &&
+                (selectedDirection || directoryEvidence) && (
+                  <>
+                    {selectedDirection ? (
+                      <p data-change={selectedDirection.change}>
+                        {directionCounts(selectedDirection, formatNumber)}
+                      </p>
+                    ) : null}
+                    {summaryProjection && !summaryProjection.map_line && (
+                      <p>{text.noSeparateMapLine}</p>
+                    )}
+                    <PairedDirectionPanel
+                      key={"old" + JSON.stringify(selection.direction)}
+                      map={request}
+                      direction={selection.direction}
+                      side="old"
+                      title={title.old}
+                      send={send}
+                      sideSend={oldSend}
+                      reader={oldReader}
+                      openSource={openSource}
+                      summaryDirectory={directoryEvidence}
+                    />
+                    <PairedDirectionPanel
+                      key={"new" + JSON.stringify(selection.direction)}
+                      map={request}
+                      direction={selection.direction}
+                      side="new"
+                      title={title.new}
+                      send={send}
+                      sideSend={newSend}
+                      reader={newReader}
+                      openSource={openSource}
+                      summaryDirectory={directoryEvidence}
+                    />
+                  </>
+                )}
+              {hasDiff ? (
+                <PairedDiffEvidence
+                  send={send}
+                  hideTests={hideTests}
+                  path={selectedPath}
+                  onSources={setSources}
+                  earlierAddress={earlierAddress}
+                  bookmark={diff}
+                  summary={evidence}
+                  onEvidence={onEvidence}
+                  onBookmark={setDiff}
+                  bundle={bundle}
+                />
+              ) : (
                 <div className="paired-diff-guidance">
                   <p>{text.pairOnly}</p>
                   <code>{bundleCommand}</code>
                 </div>
-              )}
-              {archiveVerified && (
-                <small className="paired-verified">
-                  {labels.comparisonTransport}
-                </small>
               )}
             </div>
           )}
@@ -1068,6 +1315,7 @@ export function PairedWorkspace({
           </div>
           <div className="paired-source-columns">
             <PairedSource
+              hasOriginals={hasOriginals.old}
               title={title.old}
               openInMap={readInMap("old")}
               wide={wideSource}
@@ -1080,6 +1328,7 @@ export function PairedWorkspace({
               unavailable={selectedCard?.previous.kind === "unavailable"}
             />
             <PairedSource
+              hasOriginals={hasOriginals.new}
               title={title.new}
               openInMap={readInMap("new")}
               wide={wideSource}

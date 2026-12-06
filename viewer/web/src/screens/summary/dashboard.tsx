@@ -16,6 +16,10 @@ import type {
   SummaryViolation,
 } from "../../../bindings/gosanja_web.js";
 import type { DashboardProps, OpenMap } from "../../data/navigation.js";
+import {
+  directoryChangeBookmark,
+  type PairedBookmark,
+} from "../../data/compare/navigation.ts";
 import type { SnapshotInput } from "../../data/input.js";
 import { useDisplay } from "../../i18n/display-text.js";
 import { DisplayLocale } from "../../i18n/display-text.js";
@@ -31,6 +35,7 @@ export type SummaryAccess = {
   pending: boolean;
   problem?: string;
   choosePrevious: () => void;
+  openComparison?: (bookmark?: PairedBookmark) => void;
   clearPrevious: () => void;
   chooseRule: (name: string) => void;
   showMore: (limit: number) => void;
@@ -247,6 +252,16 @@ export function Dashboard({ openMap }: DashboardProps) {
       { kind: "cycle", id: cycle.id, parent: root },
       { hideTests: true, snapshot },
     );
+  const openCycleChange = (cycle: SummaryCycle, side: "old" | "new") => {
+    if (active.openComparison)
+      active.openComparison({
+        scope: root,
+        hideTests: current.reference_basis !== "all",
+        policyRule: current.policy?.rule,
+        cycle: { side, id: cycle.id },
+      });
+    else openCycle(cycle, side === "old" ? active.previousInput : undefined);
+  };
   const cycleLabel = (cycle: SummaryCycle) => (
     <span className="summary-item-label">
       <code>{cycle.directory}</code>
@@ -288,32 +303,29 @@ export function Dashboard({ openMap }: DashboardProps) {
       panel: "source",
       hideTests: false,
     });
-  const openDirectory = (row: SummaryDirection, snapshot?: SnapshotInput) => {
-    const parents = (path: string) => {
-      const pieces = path.split("/");
-      return pieces
-        .slice(0, -1)
-        .map((_, index) => pieces.slice(0, index + 1).join("/"));
-    };
-    const expanded = [...new Set([...parents(row.from), ...parents(row.to)])]
-      .filter((path) => row.scope === "." || path.startsWith(row.scope + "/"))
-      .map((path) => ({ kind: "directory" as const, path }));
-    showMap(
-      { kind: "directory", path: row.scope },
-      {
-        snapshot,
-        hideTests: true,
-        panel: "outgoing",
-        expanded,
-        selection: {
-          kind: "direction",
-          direction: {
-            from: { kind: "directory", path: row.from },
-            to: { kind: "directory", path: row.to },
-          },
-        },
-      },
+  const directoryBookmark = (row: SummaryDirection) =>
+    directoryChangeBookmark(
+      row,
+      current.reference_basis !== "all",
+      current.policy?.rule,
     );
+  function openDirectoryCollection(collection: "added" | "removed") {
+    active.openComparison?.({
+      scope: { kind: "directory", path: "." },
+      hideTests: current.reference_basis !== "all",
+      policyRule: current.policy?.rule,
+      collection,
+    });
+  }
+  const openDirectory = (row: SummaryDirection, snapshot?: SnapshotInput) => {
+    const { scope, expanded, selection } = directoryBookmark(row);
+    showMap(scope, {
+      snapshot,
+      hideTests: true,
+      panel: "outgoing",
+      expanded,
+      selection: { kind: "direction", direction: selection.direction },
+    });
   };
   const controls = t("비교할 스냅샷 고르기", "Choose a snapshot to compare");
   const violationCount = rule?.violations.total;
@@ -488,6 +500,21 @@ export function Dashboard({ openMap }: DashboardProps) {
             <kbd>{active.previousName}</kbd> → <kbd>{active.currentName}</kbd>
           </span>
         )}
+        {previous && active.openComparison && (
+          <Button
+            className="summary-control"
+            isDisabled={active.pending}
+            onPress={() =>
+              active.openComparison?.({
+                scope: root,
+                hideTests: current.reference_basis !== "all",
+                policyRule: current.policy?.rule,
+              })
+            }
+          >
+            {t("비교 화면에서 보기", "Open in Compare")}
+          </Button>
+        )}
         <span>
           {t("스냅샷", "Snapshot")} {current.schema} ·{" "}
           {current.indexers.join(" · ") || current.tool}
@@ -647,10 +674,7 @@ export function Dashboard({ openMap }: DashboardProps) {
                   >
                     <LinkRow
                       onPress={() =>
-                        openCycle(
-                          target,
-                          entry.current ? undefined : active.previousInput,
-                        )
+                        openCycleChange(target, entry.current ? "new" : "old")
                       }
                     >
                       <span>
@@ -659,9 +683,7 @@ export function Dashboard({ openMap }: DashboardProps) {
                       {cycleLabel(target)}
                     </LinkRow>
                     {old && entry.current && (
-                      <LinkRow
-                        onPress={() => openCycle(old, active.previousInput)}
-                      >
+                      <LinkRow onPress={() => openCycleChange(old, "old")}>
                         {entry.files_delta === 0 ? (
                           <span className="summary-unchanged">
                             {t("변화 없음", "No change")}
@@ -735,11 +757,28 @@ export function Dashboard({ openMap }: DashboardProps) {
                   {number(comparison.directory_directions.previous)} →{" "}
                   {number(comparison.directory_directions.current)}
                   {comparison.directories_added && (
-                    <span>
+                    <Button
+                      className="summary-control"
+                      onPress={() => openDirectoryCollection("added")}
+                      isDisabled={
+                        comparison.directories_added.total === 0 ||
+                        !active.openComparison
+                      }
+                    >
                       {t("새 의존", "Added dependencies")} ·{" "}
                       {number(comparison.directories_added.total)}
-                    </span>
+                    </Button>
                   )}
+                  {showRemoved &&
+                    comparison.directories_removed &&
+                    active.openComparison && (
+                      <Button
+                        className="summary-control"
+                        onPress={() => openDirectoryCollection("removed")}
+                      >
+                        {t("없어진 의존 비교", "Compare removed dependencies")}
+                      </Button>
+                    )}
                   {comparison.directories_removed && (
                     <Button
                       className="summary-control"
@@ -776,7 +815,11 @@ export function Dashboard({ openMap }: DashboardProps) {
                           <LinkRow
                             key={row.from + "\n" + row.to}
                             start
-                            onPress={() => openDirectory(row, snapshot)}
+                            onPress={() =>
+                              active.openComparison
+                                ? active.openComparison(directoryBookmark(row))
+                                : openDirectory(row, snapshot)
+                            }
                           >
                             <span
                               className={

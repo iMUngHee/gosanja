@@ -47,6 +47,7 @@ pub struct PairedMapCounts {
     pub current: Option<usize>,
     pub added: Option<usize>,
     pub removed: Option<usize>,
+    pub changed: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -195,17 +196,20 @@ fn counts(
     let mut values = [0; 2];
     let mut added = 0;
     let mut removed = 0;
+    let mut changed = 0;
     for ([previous, current], change) in rows {
         values[0] += usize::from(previous);
         values[1] += usize::from(current);
         added += usize::from(change == Some(MapChange::Added));
         removed += usize::from(change == Some(MapChange::Removed));
+        changed += usize::from(change == Some(MapChange::Changed));
     }
     PairedMapCounts {
         previous: available[0].then_some(values[0]),
         current: available[1].then_some(values[1]),
         added: comparable.then_some(added),
         removed: comparable.then_some(removed),
+        changed: comparable.then_some(changed),
     }
 }
 

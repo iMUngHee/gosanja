@@ -1,10 +1,10 @@
 import type {
-  CompareHistoryAccess,
+  CompareAddress,
   PairedBookmark,
   PairedHistoryAccess,
   PairedHistoryReceipt,
 } from "../../data/compare/navigation.ts";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import {
   useEffect,
   useEffectEvent,
@@ -27,9 +27,9 @@ import type {
   ComparisonInput,
   ComparisonProgress,
 } from "../../data/compare/input.ts";
+import type { EvidenceSummary } from "./evidence.tsx";
 import { CompareOpen } from "./open.tsx";
-import { CompareScreen } from "./screen.tsx";
-import { PairedWorkspace } from "./paired-workspace.tsx";
+import { PairedWorkspace, type PairedStatus } from "./paired-workspace.tsx";
 import type { SourceTarget } from "./paired-source.tsx";
 import { createCompareWorker } from "../../data/compare/request.ts";
 import type {
@@ -39,6 +39,7 @@ import type {
 import type { Side } from "../../data/compare/commit-evidence.ts";
 import type { RevisionIds } from "../../data/compare/commit-evidence.ts";
 import { useCompareText } from "../../i18n/compare-messages.ts";
+import "./style.css";
 
 type ComparisonReceipt = {
   input: ComparisonFile | ComparisonInput | SnapshotPair;
@@ -65,19 +66,19 @@ export type CompareEntryHandle = {
 export function CompareEntry({
   theme,
   visible,
-  controls,
-  addressHistory,
+  earlierAddress,
   pairedHistory,
   launchRef,
   choosePrevious,
   openSide,
+  onStatus,
 }: {
   theme: string;
   visible: boolean;
-  controls?: ReactNode;
-  addressHistory: CompareHistoryAccess;
+  earlierAddress: () => CompareAddress;
   pairedHistory: PairedHistoryAccess;
   launchRef?: Ref<CompareEntryHandle>;
+  onStatus: (status?: PairedStatus) => void;
   choosePrevious?: () => void;
   openSide?: (
     input: SnapshotInput,
@@ -98,15 +99,15 @@ export function CompareEntry({
       revision: number;
       view?: CompareOverview;
       fromArchive: boolean;
-      revisions?: RevisionIds;
+      hasOriginals: Record<Side, boolean>;
       receipts?: Record<Side, SnapshotReceipt>;
       bookmark?: PairedBookmark;
+      evidence?: EvidenceSummary;
     }
   >();
   const [choosing, setChoosing] = useState(true);
   const [problem, setProblem] = useState<Problem>();
   const [progress, setProgress] = useState<ComparisonProgress>();
-  const [legacy, setLegacy] = useState(false);
   const [reselect, setReselect] = useState<{
     bookmark?: PairedBookmark;
     bundle?: string;
@@ -181,19 +182,14 @@ export function CompareEntry({
         ...receipt,
         view: reply.view?.overview,
         fromArchive: reply.fromArchive,
-        revisions,
+        hasOriginals: reply.hasOriginals,
         receipts: reply.receipts,
         bookmark,
       });
       performance.mark("gosanja.compare.admitted", { detail: reply.metrics });
       setChoosing(false);
-      setLegacy(!reply.fromArchive && !reply.receipts);
       setReselect(undefined);
-      if (
-        visible &&
-        restoring === undefined &&
-        (reply.fromArchive || reply.receipts)
-      )
+      if (visible && restoring === undefined)
         pairedHistory.write(
           bookmark ?? comparisonRoot,
           receipt,
@@ -228,7 +224,6 @@ export function CompareEntry({
         revision: ++revision.current,
       });
       setChoosing(false);
-      setLegacy(false);
       return;
     }
     const receipt =
@@ -287,11 +282,8 @@ export function CompareEntry({
           canReturn={comparison !== undefined}
         />
       )}
-      {comparison && (comparison.fromArchive || comparison.receipts) && (
-        <div
-          hidden={choosing || (legacy && !!comparison.view)}
-          className="compare-entry-screen"
-        >
+      {comparison && (
+        <div hidden={choosing} className="compare-entry-screen">
           <PairedWorkspace
             key={comparison.revision}
             title={{
@@ -308,11 +300,20 @@ export function CompareEntry({
             theme={theme}
             bookmark={comparison.bookmark}
             archiveVerified={comparison.fromArchive}
+            hasOriginals={comparison.hasOriginals}
+            onStatus={onStatus}
+            evidence={comparison.evidence}
+            onEvidence={(evidence) =>
+              setComparison((active) =>
+                active?.worker === comparison.worker
+                  ? { ...active, evidence }
+                  : active,
+              )
+            }
             onNavigation={(bookmark, push) =>
               pairedHistory.write(bookmark, comparison, push)
             }
-            visible={visible && !choosing && !legacy}
-            controls={controls}
+            visible={visible && !choosing}
             openSide={
               openSide &&
               (async (side, target, hideTests) => {
@@ -328,44 +329,9 @@ export function CompareEntry({
               setProblem(undefined);
               setChoosing(true);
             }}
-            diffEvidence={
-              comparison.view && (
-                <button type="button" onClick={() => setLegacy(true)}>
-                  {labels.evidence}
-                </button>
-              )
-            }
-          />
-        </div>
-      )}
-      {legacy && comparison?.view && (
-        <div hidden={choosing} className="compare-entry-screen">
-          <CompareScreen
-            key={comparison.revision}
-            overview={comparison.view}
-            send={comparison.worker.compare}
-            theme={theme}
-            revisions={comparison.revisions}
+            hasDiff={!!comparison.view}
+            earlierAddress={earlierAddress()}
             bundle={comparison.bundle}
-            visible={visible && !choosing}
-            controls={
-              comparison.fromArchive ? (
-                <>
-                  <button type="button" onClick={() => setLegacy(false)}>
-                    {labels.paired.backToScope}
-                  </button>
-                  {controls}
-                  <small>{labels.comparisonTransport}</small>
-                </>
-              ) : (
-                controls
-              )
-            }
-            addressHistory={addressHistory}
-            onOpenAnother={() => {
-              setProblem(undefined);
-              setChoosing(true);
-            }}
           />
         </div>
       )}

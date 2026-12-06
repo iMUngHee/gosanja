@@ -66,6 +66,7 @@ export function ChangesPane({
   modules,
   summary,
   onSelect,
+  path,
 }: {
   send: CompareSend;
   group: CompareImpact;
@@ -74,6 +75,7 @@ export function ChangesPane({
   modules: ReadonlyMap<number, CompareModule>;
   summary?: EvidenceSummary;
   onSelect: (row: CompareRow) => void;
+  path?: string;
 }) {
   const { labels, number, score } = useCompareText();
   const [page, setPage] = useState<ComparePage<CompareRow>>();
@@ -98,16 +100,29 @@ export function ChangesPane({
           filter,
           at,
         );
-        const items = query
-          ? next.items.filter((row) => {
-              const title =
-                row.kind === "edge"
-                  ? directionLabel(row.edge, titleModules ?? modules)
-                  : entityLabel(row.old) + " " + entityLabel(row.new);
-              return title.toLocaleLowerCase().includes(query);
-            })
-          : next.items;
-        if (items.length || next.next_offset === undefined || !query) {
+        const items =
+          query || path
+            ? next.items.filter((row) => {
+                if (
+                  path &&
+                  row.kind !== "edge" &&
+                  ![row.old, row.new].some((entity) =>
+                    entity?.anchors.some((anchor) => anchor.path === path),
+                  )
+                )
+                  return false;
+                const title =
+                  row.kind === "edge"
+                    ? directionLabel(row.edge, titleModules ?? modules)
+                    : entityLabel(row.old) + " " + entityLabel(row.new);
+                return title.toLocaleLowerCase().includes(query);
+              })
+            : next.items;
+        if (
+          items.length ||
+          next.next_offset === undefined ||
+          (!query && !path)
+        ) {
           if (active)
             setPage((prior) => ({
               ...next,
@@ -124,7 +139,7 @@ export function ChangesPane({
     return () => {
       active = false;
     };
-  }, [group, filter, send, offset, search, titleModules]);
+  }, [group, filter, send, offset, search, titleModules, path]);
   useEffect(() => {
     setProof(new Map());
     setProofFailed(false);
