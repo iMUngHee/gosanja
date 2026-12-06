@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  CompareEntity,
   CompareImpact,
   CompareModule,
   CompareReference,
@@ -50,6 +51,7 @@ export function PairedDiffEvidence({
   summary,
   onEvidence,
   onBookmark,
+  openSide,
 }: {
   send: CompareSend;
   hideTests: boolean;
@@ -61,6 +63,7 @@ export function PairedDiffEvidence({
   summary?: EvidenceSummary;
   onEvidence: (summary?: EvidenceSummary) => void;
   onBookmark: (value?: DiffBookmark) => void;
+  openSide?: (side: Side, target?: SourceTarget) => Promise<void>;
 }) {
   const { labels } = useCompareText();
   const [open, setOpen] = useState(!!bookmark);
@@ -138,12 +141,38 @@ export function PairedDiffEvidence({
     void reveal(row);
   }
 
+  function openDefinitionMap(
+    side: Side,
+    entity: CompareEntity,
+    row?: CompareRow,
+  ) {
+    if (row && row !== selection) choose(row);
+    const anchor =
+      entity.map_anchor ??
+      (entity.anchors.length === 1 ? entity.anchors[0] : undefined);
+    const target = anchor
+      ? {
+          path: anchor.path,
+          focus: location(
+            anchor.path,
+            anchor.body ?? anchor.name,
+            "definition",
+          ),
+          definitionKey: entity.map_anchor?.definition_key,
+        }
+      : undefined;
+    void openSide?.(side, target).catch((error) =>
+      setProblem(problemFrom(error, "requestFailed")),
+    );
+  }
+
   async function reveal(row: CompareRow) {
     const generation = ++request.current;
     if (row.kind === "edge") return;
     const sources: Sources = Object.fromEntries(
       sides.map((side) => {
-        const anchors = row[side]?.anchors;
+        const entity = row[side];
+        const anchors = entity?.anchors;
         const anchor =
           anchors?.find((entry) => entry.path === path) ?? anchors?.[0];
         return [
@@ -152,6 +181,11 @@ export function PairedDiffEvidence({
             ? {
                 path: anchor.path,
                 focus: location(anchor.path, anchor.name, "definition"),
+                definitionKey:
+                  anchor.path === entity?.map_anchor?.path &&
+                  anchor.definition_key === entity?.map_anchor?.definition_key
+                    ? anchor.definition_key
+                    : undefined,
               }
             : undefined,
         ];
@@ -316,6 +350,7 @@ export function PairedDiffEvidence({
               selected={selection}
               summary={summary}
               onSelect={choose}
+              openDefinitionMap={openSide ? openDefinitionMap : undefined}
             />
           )}
           {selection?.kind === "edge" && (
@@ -335,6 +370,7 @@ export function PairedDiffEvidence({
               competitor={competitor}
               summary={summary}
               send={send}
+              openDefinitionMap={openSide ? openDefinitionMap : undefined}
               onCompetitor={(old, current) => {
                 setCompetitor([old, current]);
                 void showEntities({ old, new: current });

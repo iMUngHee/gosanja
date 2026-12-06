@@ -669,13 +669,16 @@ function Viewer({
     focus?: Location,
   ) {
     const directory = scope.kind === "directory" ? scope.path : "";
+    const file =
+      scope.kind === "file"
+        ? scope.path
+        : map.selection?.kind === "file"
+          ? map.selection.path
+          : undefined;
     const next: Navigation = {
       section: "Structure",
       directory,
-      route:
-        map.selection?.kind === "file"
-          ? { kind: "file", path: map.selection.path }
-          : { kind: "files", directory },
+      route: file ? { kind: "file", path: file } : { kind: "files", directory },
       offset: 0,
       focus,
       hideTests,
@@ -1088,19 +1091,42 @@ function Viewer({
                 ? () => setComparisonPicker(true)
                 : undefined
             }
-            openSide={(input, identity, target, hideTests) => {
-              const parent = target.path.lastIndexOf("/");
-              void openMapSelection(
-                {
-                  kind: "directory",
-                  path: parent < 0 ? "." : target.path.slice(0, parent),
-                },
-                {
-                  snapshot: input,
-                  selection: { kind: "file", path: target.path },
-                  panel: "source",
-                  hideTests,
-                },
+            openSide={async (
+              input,
+              identity,
+              target,
+              hideTests,
+              definition,
+            ) => {
+              const options = {
+                snapshot: input,
+                panel: "source" as const,
+                hideTests,
+              };
+              if (!target) {
+                await openMapSelection({ kind: "snapshot" }, options, identity);
+                return;
+              }
+              const slash = target.path.lastIndexOf("/");
+              const parent = {
+                kind: "directory" as const,
+                path: slash < 0 ? "." : target.path.slice(0, slash),
+              };
+              await openMapSelection(
+                definition
+                  ? {
+                      kind: "file",
+                      path: target.path,
+                      parent,
+                      view: { kind: "focused", anchor: definition },
+                    }
+                  : parent,
+                definition
+                  ? options
+                  : {
+                      ...options,
+                      selection: { kind: "file", path: target.path },
+                    },
                 identity,
                 target.focus,
               );

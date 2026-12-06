@@ -551,3 +551,85 @@ test("a very small Summary map renders names at eight pixels without counts", as
     )
     .toBe(true);
 });
+
+test("the Summary ranking opens a file definition map separately from file evidence", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await showSummary(page);
+  const ranking = page.locator(".summary-widget").filter({
+    has: page.getByRole("heading", { name: "Most depended-on files" }),
+  });
+  const row = ranking.locator(".summary-definition-row").first();
+  const file = await row.getByRole("link").getAttribute("aria-label");
+  await row.getByRole("link").click();
+  await expect(
+    page.getByRole("tab", { name: "Incoming", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  const action = row.getByRole("button", { name: /^Open definition map/ });
+  await expect(action).toHaveAttribute("title", "Open definition map");
+  const geometry = await row.evaluate((item) => {
+    const row = item.getBoundingClientRect();
+    const centerY = (selector: string) => {
+      const bounds = item.querySelector(selector)!.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    };
+    return {
+      height: row.height,
+      verticalDifference: Math.abs(
+        centerY("button") - centerY(".summary-file-label code"),
+      ),
+    };
+  });
+  expect(geometry.height).toBeLessThanOrEqual(29);
+  expect(geometry.verticalDifference).toBeLessThanOrEqual(1);
+  await action.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Whole file", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const view = JSON.parse(new URL(page.url()).searchParams.get("view")!);
+  expect(view.map.scope.path).toBe(file);
+  expect(view.route).toEqual({ kind: "file", path: file });
+  await expect(
+    page.getByRole("region", { name: "Source evidence" }),
+  ).toContainText("SHA-256 verified");
+});
+
+test("Summary inventory opens a removed definition from the previous snapshot", async ({
+  page,
+}) => {
+  const pair = resolve(fixtures, "diff-basic");
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot folder", { exact: true })
+    .setInputFiles(resolve(pair, "new", "expected"));
+  await showSummary(page);
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare", exact: true })
+    .click();
+  await page
+    .getByLabel("Previous snapshot folder", { exact: true })
+    .setInputFiles(resolve(pair, "old", "expected"));
+  const inventory = page.locator(".summary-inventory").filter({
+    has: page.getByRole("heading", { name: "Definitions", exact: true }),
+  });
+  await inventory.getByRole("button", { name: /No module/ }).click();
+  await page
+    .getByRole("dialog", { name: "Item changes" })
+    .getByRole("button", { name: /^Open definition map · .*old_name/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Selected definition", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const reader = page.getByRole("region", { name: "Source evidence" });
+  await reader
+    .getByLabel("Choose source folder", { exact: true })
+    .setInputFiles(resolve(pair, "old"));
+  await expect(reader).toContainText("SHA-256 verified");
+  await expect(
+    reader.locator("mark").filter({ hasText: "old_name" }),
+  ).toHaveCount(1);
+});

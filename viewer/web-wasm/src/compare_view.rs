@@ -289,17 +289,24 @@ pub struct CompareEntity {
     parent: Option<String>,
     module: Option<u32>,
     anchors: Vec<CompareAnchor>,
+    map_anchor: Option<CompareAnchor>,
     visibility: Option<String>,
 }
 
 impl From<&EntitySide> for CompareEntity {
     fn from(side: &EntitySide) -> Self {
+        let mut definitions = side.anchors.iter().filter(|anchor| anchor.is_definition);
+        let map_anchor = definitions
+            .next()
+            .filter(|_| definitions.next().is_none())
+            .map(CompareAnchor::from);
         Self {
             key: side.canonical_key.clone(),
             name: side.name.clone(),
             parent: side.parent_name.clone(),
             module: side.module.map(|module| module.0),
             anchors: side.anchors.iter().map(CompareAnchor::from).collect(),
+            map_anchor,
             visibility: side.visibility.clone(),
         }
     }

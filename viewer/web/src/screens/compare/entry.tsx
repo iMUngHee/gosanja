@@ -83,9 +83,10 @@ export function CompareEntry({
   openSide?: (
     input: SnapshotInput,
     identity: string,
-    target: SourceTarget,
+    target: SourceTarget | undefined,
     hideTests: boolean,
-  ) => void;
+    definition?: string,
+  ) => Promise<void>;
 }) {
   const { labels } = useCompareText();
   const current = useRef<BrowserWorker>(undefined);
@@ -93,6 +94,7 @@ export function CompareEntry({
   const nextReceipt = useRef(0);
   const inputs = useRef(new Map<number, ComparisonReceipt>());
   const candidate = useRef<BrowserWorker>(undefined);
+  const sideRequest = useRef(0);
   const [comparison, setComparison] = useState<
     PairedHistoryReceipt & {
       worker: BrowserWorker;
@@ -121,6 +123,10 @@ export function CompareEntry({
     [],
   );
 
+  useEffect(() => {
+    if (!visible) sideRequest.current++;
+  }, [visible]);
+
   async function submit(
     input: ComparisonReceipt["input"],
     {
@@ -132,6 +138,7 @@ export function CompareEntry({
       expectedBundle,
     }: CompareOpenOptions = {},
   ) {
+    sideRequest.current++;
     candidate.current?.close();
     setProblem(undefined);
     setProgress(undefined);
@@ -317,12 +324,65 @@ export function CompareEntry({
             openSide={
               openSide &&
               (async (side, target, hideTests) => {
-                const reply = await comparison.worker.compare({
+                const { worker } = comparison;
+                const request = ++sideRequest.current;
+                const isCurrent = () =>
+                  request === sideRequest.current && current.current === worker;
+                const receipt = await worker.compare({
                   kind: "compareSideInput",
                   side,
                 });
-                if (reply.kind === "compareSideInputResult" && reply.identity)
-                  openSide(reply.input, reply.identity, target, hideTests);
+                if (!isCurrent()) return;
+                if (
+                  receipt.kind !== "compareSideInputResult" ||
+                  !receipt.identity
+                ) {
+                  setChoosing(true);
+                  return;
+                }
+                let definition: string | undefined;
+                if (target?.definitionKey) {
+                  try {
+                    const reply = await worker.compare({
+                      kind: "compareSnapshot",
+                      side,
+                      request: {
+                        kind: "map",
+                        query: {
+                          scope: { kind: "snapshot" },
+                          action: {
+                            kind: "definition-identity",
+                            path: target.path,
+                            key: target.definitionKey,
+                          },
+                        },
+                      },
+                    });
+                    if (
+                      reply.kind === "compareSnapshotResult" &&
+                      reply.reply.kind === "map" &&
+                      reply.reply.result.kind === "definition-identity"
+                    ) {
+                      const recorded = reply.reply.result.definition;
+                      target = {
+                        path: recorded.location.file,
+                        focus: recorded.location,
+                      };
+                      definition = recorded.token;
+                    }
+                  } catch (error) {
+                    if (problemFrom(error, "requestFailed").kind !== "request")
+                      throw error;
+                  }
+                }
+                if (isCurrent())
+                  await openSide(
+                    receipt.input,
+                    receipt.identity,
+                    target,
+                    hideTests,
+                    definition,
+                  );
               })
             }
             onOpenAnother={() => {

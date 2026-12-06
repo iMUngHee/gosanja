@@ -46,6 +46,11 @@ test("a file opens its definition scope and Esc retains the chosen definition", 
     name: "Explorer",
     exact: true,
   });
+  const file = explorer.getByRole("row", { name: "views.rs", exact: true });
+  await expect(file).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    explorer.getByRole("row", { name: "lib.rs", exact: true }),
+  ).toBeVisible();
   const group = explorer.getByRole("row", { name: "Joined", exact: true });
   await expect(group).toHaveAttribute("aria-expanded", "false");
   await expect(
@@ -116,6 +121,17 @@ test("file tree selection and explicit scope entry have separate keyboard and po
   await expect(whole).toHaveCount(0);
   await name.dblclick();
   await expect(whole).toHaveAttribute("aria-pressed", "true");
+
+  const neighbor = explorer.getByRole("row", { name: "lib.rs", exact: true });
+  await neighbor.getByText("lib.rs", { exact: true }).click();
+  await expect(reader).toContainText("src/lib.rs");
+  expect(navigation(page).map.scope.path).toBe("src/views.rs");
+  expect(navigation(page).focus.file).toBe("src/lib.rs");
+  await page.reload();
+  await expect(whole).toHaveAttribute("aria-pressed", "true");
+  await expect(reader).toContainText("src/lib.rs");
+  await neighbor.getByText("lib.rs", { exact: true }).dblclick();
+  await expect.poll(() => navigation(page).map.scope.path).toBe("src/lib.rs");
 });
 
 test("a placed dependency site links its highlighted reference to the target definition", async ({

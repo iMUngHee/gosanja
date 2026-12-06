@@ -20,6 +20,65 @@ export type DefinitionFocus = {
   returnLabel: string;
 };
 
+export type CssBox = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+export function placePeerCue(
+  side: number,
+  width: number,
+  viewport: { width: number; height: number },
+  occupied: readonly CssBox[],
+): CssBox | undefined {
+  const height = 24;
+  const margin = 8;
+  const vertical = side < 2;
+  const limit =
+    (vertical ? viewport.height - height : viewport.width - width) - margin;
+  if (
+    limit < margin ||
+    viewport.width < width + 2 * margin ||
+    viewport.height < height + 2 * margin
+  )
+    return undefined;
+  const preferred = vertical
+    ? viewport.height * 0.74
+    : (viewport.width - width) / 2;
+  const start = Math.max(margin, Math.min(limit, preferred));
+  const at = (offset: number) => ({
+    left: vertical
+      ? side === 0
+        ? margin
+        : viewport.width - width - margin
+      : offset,
+    top: vertical
+      ? offset
+      : side === 2
+        ? margin
+        : viewport.height - height - margin,
+    width,
+    height,
+  });
+  const fits = (box: CssBox) =>
+    occupied.every(
+      (other) =>
+        box.left + width + 3 <= other.left ||
+        box.left >= other.left + other.width + 3 ||
+        box.top + height + 3 <= other.top ||
+        box.top >= other.top + other.height + 3,
+    );
+  for (let distance = 0; distance <= limit; distance += 4) {
+    const before = start - distance;
+    const after = start + distance;
+    if (before >= margin && fits(at(before))) return at(before);
+    if (after <= limit && fits(at(after))) return at(after);
+  }
+  return undefined;
+}
+
 function kindColor(kind: string | undefined, fallback: string) {
   switch (kind) {
     case "function":

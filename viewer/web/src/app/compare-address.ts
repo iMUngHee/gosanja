@@ -111,6 +111,10 @@ export function restorePairedAddress(query = location.search): PairedRestore {
           sources[side] = {
             path: source.path,
             focus: mapAddress(source.focus)?.focus,
+            definitionKey:
+              typeof source.definitionKey === "string"
+                ? source.definitionKey
+                : undefined,
           };
       }
       restored.bookmark = {

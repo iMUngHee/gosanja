@@ -26,6 +26,8 @@ import {
 import { loadMap } from "./structure-map.tsx";
 import {
   paintDefinitionCard,
+  placePeerCue,
+  type CssBox,
   type DefinitionCard,
   type DefinitionCameraControl,
   type DefinitionFocus,
@@ -59,12 +61,13 @@ function openCamera(
     map.reveal_item(focus.id, width, height);
   }
 }
-type CountBox = {
+type CountBox = CssBox & { id: number };
+type PeerCue = {
+  side: number;
   id: number;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
+  count: number;
+  caption: string;
+  position?: CssBox;
 };
 
 type Scene = {
@@ -206,7 +209,7 @@ export function CompoundMap({
   const [zoom, setZoom] = useState(1);
   const [zoomInput, setZoomInput] = useState<string>();
   const [overview, setOverview] = useState(false);
-  const [offscreen, setOffscreen] = useState<[number, number][]>([]);
+  const [peerCues, setPeerCues] = useState<PeerCue[]>([]);
   const focusRequest = useRef(definitionFocus);
   focusRequest.current = definitionFocus;
   const [ghost, setGhost] = useState<{ origin: Position; size: Position }>();
@@ -583,19 +586,8 @@ export function CompoundMap({
     const missed = peers?.length
       ? map.offscreen_items(Uint32Array.from(peers), size.width, size.height)
       : [];
-    const peerPositions: [number, number][] = [];
-    for (let index = 0; index < missed.length; index += 2)
-      peerPositions.push([missed[index], missed[index + 1]]);
-    setOffscreen((previous) =>
-      previous.length === peerPositions.length &&
-      previous.every(
-        ([side, id], index) =>
-          side === peerPositions[index][0] && id === peerPositions[index][1],
-      )
-        ? previous
-        : peerPositions,
-    );
     const visibleCounts: CountBox[] = [];
+    const cardBoxes: CssBox[] = [];
     paintCompound(context, size, backing, displayFrame, state, colors, {
       hidden: history?.hiddenDirections ?? new Set(),
       muted: new Set(),
@@ -691,6 +683,13 @@ export function CompoundMap({
         if (!item) return;
         const selectedCard =
           !count && selected?.kind === "card" && selected.id === id;
+        if (missed.length)
+          cardBoxes.push({
+            left: state.x + x * state.zoom,
+            top: state.y + y * state.zoom,
+            width: width * state.zoom,
+            height: (container ? 26 : height) * state.zoom,
+          });
         const definition = definitionCards?.get(id);
         if (definition) {
           paintDefinitionCard(ctx, [x, y, width, height], definition, {
@@ -835,6 +834,35 @@ export function CompoundMap({
       },
     });
     setCountBoxes(visibleCounts);
+    if (definitionFocus && missed.length) {
+      const occupied = [...visibleCounts, ...cardBoxes];
+      const bySide: number[][] = [[], [], [], []];
+      for (let index = 0; index < missed.length; index += 2)
+        bySide[missed[index]].push(missed[index + 1]);
+      context.save();
+      context.font = `11px ${mono}`;
+      setPeerCues(
+        bySide.flatMap((ids, side) => {
+          const id = ids[0];
+          if (id === undefined) return [];
+          const count = ids.length;
+          const caption =
+            id === definitionFocus.id
+              ? "↩"
+              : ["←", "→", "↑", "↓"][side] + " " + formatNumber(count);
+          const width = Math.max(
+            40,
+            Math.ceil(context.measureText(caption).width) + 16,
+          );
+          const position = placePeerCue(side, width, size, occupied);
+          if (position) occupied.push(position);
+          return [{ side, id, count, caption, position }];
+        }),
+      );
+      context.restore();
+    } else {
+      setPeerCues((previous) => (previous.length ? [] : previous));
+    }
     if (
       hoveredCount !== undefined &&
       !visibleCounts.some(({ id }) => id === hoveredCount)
@@ -1047,6 +1075,35 @@ export function CompoundMap({
     else if (picked?.kind === "directions") onShared(picked.ids);
   }
 
+  function renderPeerCue({ side, id, count, caption, position }: PeerCue) {
+    const item = items[id];
+    if (!definitionFocus || !item) return null;
+    const description =
+      id === definitionFocus.id
+        ? definitionFocus.returnLabel
+        : definitionFocus.revealLabel(count, item.label);
+    return (
+      <button
+        key={side}
+        type="button"
+        className="map-peer-reveal"
+        data-side={side}
+        data-edge={position ? "" : undefined}
+        aria-label={description}
+        title={description}
+        style={position}
+        onClick={() => {
+          const { width, height } = viewport.current;
+          active.current?.map.reveal_item(id, width, height);
+          setPaint((value) => value + 1);
+          canvas.current?.focus();
+        }}
+      >
+        {caption}
+      </button>
+    );
+  }
+
   return (
     <section
       className="compound-map"
@@ -1169,36 +1226,7 @@ export function CompoundMap({
             if (picked?.kind === "card") enter(picked.id);
           }}
         />
-        {definitionFocus &&
-          [0, 1, 2, 3].map((side) => {
-            const candidates = offscreen.filter(([edge]) => edge === side);
-            const id = candidates.at(0)?.[1];
-            const item = id === undefined ? undefined : items[id];
-            if (id === undefined || !item) return null;
-            const returning = id === definitionFocus.id;
-            const description = returning
-              ? definitionFocus.returnLabel
-              : definitionFocus.revealLabel(candidates.length, item.label);
-            return (
-              <button
-                key={side}
-                type="button"
-                className="map-peer-reveal"
-                data-side={side}
-                aria-label={description}
-                title={description}
-                onClick={() => {
-                  const { width, height } = viewport.current;
-                  active.current?.map.reveal_item(id, width, height);
-                  setPaint((value) => value + 1);
-                  canvas.current?.focus();
-                }}
-              >
-                {returning ? "↩" : ["←", "→", "↑", "↓"][side]}
-                {!returning && " " + formatNumber(candidates.length)}
-              </button>
-            );
-          })}
+        {peerCues.filter(({ position }) => position).map(renderPeerCue)}
         {countBoxes
           .filter(({ id }) => directions[id])
           .map(({ id, ...style }) => (
@@ -1278,7 +1306,13 @@ export function CompoundMap({
           setPaint((value) => value + 1);
         }}
       />
-      <div className="compound-map-controls">
+      <div
+        className="compound-map-controls"
+        data-peer-fallback={
+          peerCues.some(({ position }) => !position) || undefined
+        }
+      >
+        {peerCues.filter(({ position }) => !position).map(renderPeerCue)}
         <button
           type="button"
           aria-label={label.zoomOut}

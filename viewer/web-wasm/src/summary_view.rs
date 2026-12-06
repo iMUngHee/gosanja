@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use gosanja_schema::snapshot::{GapKind, LayerState};
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, CycleGroupChange, CycleSide, DirectionName, EvidenceScope, Figure,
-    InventoryModule, MapGrouping, MapItem, MapItemId, MapQuery, ObservationKind, PermissionScope,
-    PolicyAvailability, PolicyRule, PolicyRuleKind, PolicyStatus, ReferenceBasis, ReferenceFilter,
-    ReportedSnapshot, Scope, Summary, SummaryError, SummaryOptions, SummaryPage, SummaryView,
-    ViolationKind,
+    InventoryItem, InventoryModule, MapGrouping, MapItem, MapItemId, MapQuery, ObservationKind,
+    PermissionScope, PolicyAvailability, PolicyRule, PolicyRuleKind, PolicyStatus, ReferenceBasis,
+    ReferenceFilter, ReportedSnapshot, Scope, Summary, SummaryError, SummaryOptions, SummaryPage,
+    SummaryView, ViolationKind, definition_identity,
 };
 use gosanja_viewer_model::{PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
@@ -428,6 +428,7 @@ pub struct SummaryGrowth {
 pub struct SummaryInventoryRow {
     file: String,
     definition: Option<String>,
+    definition_token: Option<String>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -753,13 +754,14 @@ fn comparison(
                     let file = |file: &str| SummaryInventoryRow {
                         file: file.into(),
                         definition: None,
+                        definition_token: None,
                     };
-                    let def = |row: gosanja_viewer_model::structure::summary::InventoryItem<'_>| {
-                        SummaryInventoryRow {
-                            file: row.file.into(),
-                            definition: Some(row.key.into()),
-                        }
-                    };
+                    let def =
+                        |InventoryItem { file, key }: InventoryItem<'_>| SummaryInventoryRow {
+                            file: file.into(),
+                            definition: Some(key.into()),
+                            definition_token: Some(definition_identity(key)),
+                        };
                     groups.push(SummaryInventoryGroup {
                         kind,
                         module,

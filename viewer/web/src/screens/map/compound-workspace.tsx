@@ -69,7 +69,6 @@ import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
-import { DefinitionExplorer } from "./definition-explorer.tsx";
 import {
   definitionAddress,
   definitionExpansion,
@@ -148,6 +147,17 @@ function readPins(storage: string): StoredPin[] {
 
 function leaf(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function defaultDefinitionFolds(outline: readonly MapDefinition[]) {
+  const containers = new Set(outline.map((row) => row.parent));
+  return outline
+    .filter(
+      (row) =>
+        containers.has(row.token) &&
+        ["struct", "enum", "union"].includes(row.raw_kind ?? ""),
+    )
+    .map((row) => row.token);
 }
 
 function parent(path: string): MapParentScope {
@@ -1083,16 +1093,7 @@ export function CompoundWorkspace({
       token = parents.get(token)
     )
       ancestors.add(token);
-    const containers = new Set(
-      outline.flatMap((row) => (row.parent ? [row.parent] : [])),
-    );
-    const defaultClosed = outline
-      .filter(
-        (row) =>
-          containers.has(row.token) &&
-          ["struct", "enum", "union"].includes(row.raw_kind ?? ""),
-      )
-      .map((row) => row.token);
+    const defaultClosed = defaultDefinitionFolds(outline);
     saveDefinitionExpansion(id, {
       ...stored,
       collapsed: (stored.collapsed ?? defaultClosed).filter(
@@ -1114,11 +1115,12 @@ export function CompoundWorkspace({
   }
 
   function toggleDefinitionGroup(token: string) {
-    if (fileScope?.view.kind !== "whole" || !fileMap || !fileExpansion) return;
-    const closed = new Set(
-      fileExpansion.collapsed ??
-        fileMap.outline.filter((row) => row.collapsed).map((row) => row.token),
-    );
+    if (!fileScope || !fileMap || !fileExpansion) return;
+    const defaults =
+      fileScope.view.kind === "whole"
+        ? fileMap.outline.filter((row) => row.collapsed).map((row) => row.token)
+        : defaultDefinitionFolds(fileMap.outline);
+    const closed = new Set(fileExpansion.collapsed ?? defaults);
     if (!closed.delete(token)) closed.add(token);
     saveDefinitionExpansion(fileStateId, {
       ...fileExpansion,
@@ -1201,6 +1203,24 @@ export function CompoundWorkspace({
     }
     if (next.kind === "file" && enter) {
       openFileScope(next.path);
+      return;
+    }
+    if (
+      fileScope &&
+      (next.kind === "file" || (next.kind === "files" && !enter))
+    ) {
+      setRoute(next);
+      if (next.kind === "file") {
+        changeGroup();
+        setPanel("source");
+        openSource(
+          next.path,
+          row.location ??
+            (next.path === fileScope.path
+              ? undefined
+              : { file: next.path, line: 0 }),
+        );
+      }
       return;
     }
     if (next.kind === "entity" && row.location && (fileScope || enter)) {
@@ -1726,16 +1746,7 @@ export function CompoundWorkspace({
       data-file-map={!!fileScope}
       style={widths}
     >
-      {explorer && fileScope && (
-        <DefinitionExplorer
-          path={fileScope.path}
-          outline={fileMap?.outline ?? []}
-          selected={activeDefinition?.token}
-          select={focusDefinition}
-          toggle={toggleDefinitionGroup}
-        />
-      )}
-      {explorer && !fileScope && (
+      {explorer && (
         <MapExplorer
           send={send}
           hideTests={hideTests}
@@ -1747,6 +1758,24 @@ export function CompoundWorkspace({
           }
           selectedFile={
             route?.kind === "entity" ? addressFocus?.file : undefined
+          }
+          fileDefinitions={
+            fileScope && {
+              path: fileScope.path,
+              outline: fileMap?.outline,
+              selected:
+                route?.kind === "files" ||
+                (route?.kind === "file" && route.path !== fileScope.path)
+                  ? undefined
+                  : activeDefinition?.token,
+              collapsed:
+                fileScope.view.kind === "focused"
+                  ? (fileExpansion?.collapsed ??
+                    defaultDefinitionFolds(fileMap?.outline ?? []))
+                  : undefined,
+              select: focusDefinition,
+              toggle: toggleDefinitionGroup,
+            }
           }
           label={copy.explorer}
           filterLabel={copy.filterTree}
@@ -2259,8 +2288,12 @@ export function CompoundWorkspace({
               </div>
             )}
           {!!unplacedLabels.length && (
-            <section aria-label={copy.unplacedCounts}>
-              <ul className="compound-map-unplaced">
+            <section
+              className="map-unplaced-counts"
+              aria-label={copy.unplacedCounts}
+            >
+              <h3>{copy.unplacedCounts}</h3>
+              <ul className="map-evidence-rows compound-map-unplaced">
                 {unplacedLabels.map((id) => {
                   const direction = graph.directions[id];
                   return (
@@ -2270,9 +2303,13 @@ export function CompoundWorkspace({
                           type="button"
                           onClick={() => choose({ kind: "edge", id })}
                         >
-                          {graph.items[direction.from]?.label} →{" "}
-                          {graph.items[direction.to]?.label} ·{" "}
-                          {formatNumber(direction.count)}
+                          <AtlasIcon name="reference" />
+                          <span>
+                            {graph.items[direction.from]?.label} →{" "}
+                            {graph.items[direction.to]?.label}
+                          </span>
+                          <small>{formatNumber(direction.count)}</small>
+                          <span aria-hidden="true">▸</span>
                         </button>
                       </li>
                     )

@@ -19,6 +19,8 @@ import {
   type EvidenceSummary,
 } from "./evidence.tsx";
 import { useCompareText } from "../../i18n/compare-messages.ts";
+import { useMapCopy } from "../../i18n/map-copy.ts";
+import { AtlasIcon } from "../../icons/icons.tsx";
 import {
   comparePage,
   type CompareFilter,
@@ -58,6 +60,41 @@ function rowId(row: CompareRow) {
   return JSON.stringify([old?.["key"], after?.["key"]]);
 }
 
+function DefinitionMapButton({
+  entity,
+  side,
+  open,
+  tabIndex,
+  icon = false,
+}: {
+  entity: CompareEntity;
+  side: Side;
+  open: () => void;
+  tabIndex?: number;
+  icon?: boolean;
+}) {
+  const copy = useMapCopy();
+  const { labels } = useCompareText();
+  const text = entity.map_anchor
+    ? copy.enterDefinition
+    : copy.openDefinitionSide(side);
+  const description = entity.map_anchor
+    ? `${text} · ${labels[side]} · ${entity.name}`
+    : `${text} · ${entity.name}`;
+  return (
+    <button
+      type="button"
+      className="compare-definition-map"
+      title={text}
+      aria-label={description}
+      tabIndex={tabIndex}
+      onClick={open}
+    >
+      {icon ? <AtlasIcon name="definition" /> : text}
+    </button>
+  );
+}
+
 export function ChangesPane({
   send,
   group,
@@ -66,6 +103,7 @@ export function ChangesPane({
   modules,
   summary,
   onSelect,
+  openDefinitionMap,
   path,
 }: {
   send: CompareSend;
@@ -75,6 +113,11 @@ export function ChangesPane({
   modules: ReadonlyMap<number, CompareModule>;
   summary?: EvidenceSummary;
   onSelect: (row: CompareRow) => void;
+  openDefinitionMap?: (
+    side: Side,
+    entity: CompareEntity,
+    row: CompareRow,
+  ) => void;
   path?: string;
 }) {
   const { labels, number, score } = useCompareText();
@@ -253,7 +296,7 @@ export function ChangesPane({
             return;
           const buttons = [
             ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-              "button",
+              "[data-compare-select]",
             ),
           ];
           const index = buttons.findIndex(
@@ -291,10 +334,20 @@ export function ChangesPane({
                   " " +
                   score(row.score)
                 : labels[row.change];
+          const target = row.kind === "edge" ? undefined : (row.new ?? row.old);
+          const side = row.kind !== "edge" && row.new ? "new" : "old";
           return (
-            <li key={id}>
+            <li
+              key={id}
+              className={
+                target && openDefinitionMap
+                  ? "compare-definition-row"
+                  : undefined
+              }
+            >
               <button
                 type="button"
+                data-compare-select
                 tabIndex={id === tabRow ? 0 : -1}
                 aria-current={id === activeRow ? "true" : undefined}
                 onFocus={() => setFocused(id)}
@@ -314,6 +367,15 @@ export function ChangesPane({
                   }
                 />
               </button>
+              {target && openDefinitionMap && (
+                <DefinitionMapButton
+                  entity={target}
+                  side={side}
+                  icon
+                  tabIndex={id === tabRow ? 0 : -1}
+                  open={() => openDefinitionMap(side, target, row)}
+                />
+              )}
             </li>
           );
         })}
@@ -336,12 +398,14 @@ export function EntityEvidence({
   summary,
   send,
   onCompetitor,
+  openDefinitionMap,
 }: {
   selected: Exclude<CompareRow, { kind: "edge" }>;
   competitor?: [old: string, after: string];
   summary?: EvidenceSummary;
   send: CompareSend;
   onCompetitor: (previous: string, next: string) => void;
+  openDefinitionMap?: (side: Side, entity: CompareEntity) => void;
 }) {
   const { labels, number, score } = useCompareText();
   const [proof, setProof] = useState<Partial<Record<Side, Evidence>>>({});
@@ -496,27 +560,37 @@ export function EntityEvidence({
         </>
       )}
       <div className="compare-proof-sides">
-        {sides.map((side) => (
-          <div key={side}>
-            <strong>{labels[side]}</strong>
-            <EvidenceDetails
-              evidence={
-                competitor &&
-                competitor[side === "old" ? 0 : 1] !== selected[side]?.["key"]
-                  ? { kind: "competitor" }
-                  : (proof[side] ?? {
-                      kind: !summary
-                        ? "noAttachment"
-                        : !selected[side]
-                          ? "noRecord"
-                          : proofFailed
-                            ? "failed"
-                            : "pending",
-                    })
-              }
-            />
-          </div>
-        ))}
+        {sides.map((side) => {
+          const entity = selected[side];
+          return (
+            <div key={side}>
+              <strong>{labels[side]}</strong>
+              {entity && openDefinitionMap && (
+                <DefinitionMapButton
+                  entity={entity}
+                  side={side}
+                  open={() => openDefinitionMap(side, entity)}
+                />
+              )}
+              <EvidenceDetails
+                evidence={
+                  competitor &&
+                  competitor[side === "old" ? 0 : 1] !== selected[side]?.["key"]
+                    ? { kind: "competitor" }
+                    : (proof[side] ?? {
+                        kind: !summary
+                          ? "noAttachment"
+                          : !selected[side]
+                            ? "noRecord"
+                            : proofFailed
+                              ? "failed"
+                              : "pending",
+                      })
+                }
+              />
+            </div>
+          );
+        })}
       </div>
     </section>
   );

@@ -77,6 +77,9 @@ change may break compatibility, and an entry here says so when it does.
   outside the file. A highlighted reference links to its target when the
   snapshot records the target's source location. File scopes and focused
   definitions can be bookmarked.
+- Open definition maps from Summary file rankings and definition changes.
+  Compare can open an earlier or later definition using the source from the
+  corresponding verified snapshot. Browser Back restores the comparison.
 - The internal flat `MapScene` bindings have been retired. Map, Compare
   and the Iced proof use `CompoundMapScene`.
 

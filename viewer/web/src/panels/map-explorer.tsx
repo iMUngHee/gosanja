@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   Collection,
@@ -7,7 +7,7 @@ import {
   TreeItemContent,
 } from "react-aria-components";
 import type { Key } from "react-aria-components";
-import type { Route, Row } from "../../bindings/gosanja_web.js";
+import type { MapDefinition, Route, Row } from "../../bindings/gosanja_web.js";
 import type { Send } from "../data/browser-worker.ts";
 import { useDisplay } from "../i18n/display-text.ts";
 import { useMapCopy } from "../i18n/map-copy.ts";
@@ -16,10 +16,40 @@ import { FileIcon } from "../icons/file-icon.tsx";
 type TreeRow = {
   id: string;
   title: string;
-  row: Row;
   count?: number;
   children?: TreeRow[];
+} & (
+  | { row: Row; definition?: undefined }
+  | { row?: undefined; definition: MapDefinition }
+);
+
+type FileDefinitions = {
+  path: string;
+  outline?: MapDefinition[];
+  selected?: string;
+  collapsed?: string[];
+  select: (definition: MapDefinition) => void;
+  toggle: (token: string) => void;
 };
+
+function definitionRows(outline: MapDefinition[] = []) {
+  const rows = new Map<string, TreeRow>();
+  for (const definition of outline) {
+    rows.set(definition.token, {
+      id: definition.token,
+      title: definition.name,
+      definition,
+      children: [],
+    });
+  }
+  const roots: TreeRow[] = [];
+  for (const row of rows.values()) {
+    const parent = row.definition?.parent;
+    const siblings = parent ? rows.get(parent)?.children : undefined;
+    (siblings ?? roots).push(row);
+  }
+  return { rows, roots };
+}
 
 function routeId(route: Route): string {
   if (route.kind === "files") return "folder:" + route.directory;
@@ -33,6 +63,7 @@ export function MapExplorer({
   hideTests,
   selected,
   selectedFile,
+  fileDefinitions,
   label,
   filterLabel,
   onPick,
@@ -43,13 +74,14 @@ export function MapExplorer({
   hideTests: boolean;
   selected?: Route;
   selectedFile?: string;
+  fileDefinitions?: FileDefinitions;
   label: string;
   filterLabel: string;
   onPick: (row: Row) => void;
   onEnter: (row: Row) => void;
   rowStatus?: (row: Row) => ReactNode;
 }) {
-  const { text, formatNumber, messages } = useDisplay();
+  const { text, formatNumber } = useDisplay();
   const copy = useMapCopy();
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<Key>>(new Set());
@@ -59,6 +91,35 @@ export function MapExplorer({
   const loading = useRef(new Set<string>());
   const generation = useRef(0);
   const match = filter.trim().toLocaleLowerCase();
+  const tree = useRef<HTMLDivElement>(null);
+  const scrolledFile = useRef<string>(undefined);
+  const scopePath = fileDefinitions?.path;
+  const scopeId = scopePath === undefined ? undefined : "file:" + scopePath;
+  const outline = fileDefinitions?.outline;
+  const definitions = useMemo(() => definitionRows(outline), [outline]);
+
+  useEffect(() => {
+    if (!scopePath || !scopeId) {
+      scrolledFile.current = undefined;
+      return;
+    }
+    scrolledFile.current = undefined;
+    const segments = scopePath.split("/");
+    const ancestors = segments
+      .slice(0, -1)
+      .map((_, index) => "folder:" + segments.slice(0, index + 1).join("/"));
+    setExpanded((previous) => new Set([...previous, ...ancestors, scopeId]));
+  }, [scopeId, scopePath]);
+
+  useEffect(() => {
+    if (!scopeId || scopeId === scrolledFile.current) return;
+    const row = tree.current?.querySelector(
+      `[data-enter-scope="${CSS.escape(scopeId)}"]`,
+    );
+    if (!row) return;
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    scrolledFile.current = scopeId;
+  }, [scopeId, pages, expanded, filterExpansion]);
 
   async function read(route: Route, token: number) {
     const id = routeId(route);
@@ -199,20 +260,45 @@ export function MapExplorer({
   useEffect(() => {
     const token = generation.current;
     for (const id of new Set([...expanded, ...filterExpansion])) {
-      if (typeof id !== "string" || pages.has(id)) continue;
+      if (typeof id !== "string" || id === scopeId || pages.has(id)) continue;
       if (id.startsWith("folder:"))
         void read({ kind: "files", directory: id.slice(7) }, token);
       if (id.startsWith("file:"))
         void read({ kind: "file", path: id.slice(5) }, token);
     }
-  }, [expanded, filterExpansion, pages]);
+  }, [expanded, filterExpansion, pages, scopeId]);
 
   const root = pages.get("folder:") ?? [];
+  const openDefinitions = new Set<string>();
+  const closedDefinitions = fileDefinitions?.collapsed
+    ? new Set(fileDefinitions.collapsed)
+    : undefined;
+  for (const entry of definitions.rows.values()) {
+    const definition = entry.definition;
+    if (!definition || !entry.children?.length) continue;
+    const collapsed = closedDefinitions?.has(entry.id) ?? definition.collapsed;
+    if (!collapsed) openDefinitions.add(entry.id);
+  }
+  for (
+    let parent = definitions.rows.get(fileDefinitions?.selected ?? "")
+      ?.definition?.parent;
+    parent;
+    parent = definitions.rows.get(parent)?.definition?.parent
+  ) {
+    openDefinitions.add(parent);
+  }
+
   function visible(rows: TreeRow[]): TreeRow[] {
     return rows.flatMap((entry) => {
-      const children = visible(pages.get(entry.id) ?? []);
+      const children = visible(
+        entry.id === scopeId
+          ? definitions.roots
+          : (entry.children ?? pages.get(entry.id) ?? []),
+      );
+      if (match && entry.definition && children.length)
+        openDefinitions.add(entry.id);
       const searchable =
-        (entry.row.location?.file ?? "") + " " + entry.title + " " + entry.id;
+        (entry.row?.location?.file ?? "") + " " + entry.title + " " + entry.id;
       return !match ||
         filterExpansion.has(entry.id) ||
         children.length ||
@@ -223,9 +309,12 @@ export function MapExplorer({
   }
 
   function renderRow(entry: TreeRow) {
-    const folder = entry.row.route?.kind === "files";
-    const file = entry.row.route?.kind === "file";
-    const definition = entry.row.route?.kind === "entity";
+    const route = entry.row?.route;
+    const folder = route?.kind === "files";
+    const file = route?.kind === "file";
+    const definition =
+      entry.definition !== undefined || route?.kind === "entity";
+    const expandable = folder || file || !!entry.children?.length;
     const path = folder
       ? entry.id.slice(7)
       : file
@@ -239,27 +328,24 @@ export function MapExplorer({
         data-enter-scope={folder || file ? entry.id : undefined}
         textValue={entry.title}
         aria-label={entry.title}
-        hasChildItems={folder || file}
+        hasChildItems={expandable}
       >
         <TreeItemContent>
           {({ isExpanded }) => (
             <>
-              {(folder || file) && (
+              {expandable && (
                 <Button
                   slot="chevron"
                   className="map-tree-chevron"
-                  aria-label={
-                    messages.source === "원문"
-                      ? entry.title + (isExpanded ? " 접기" : " 펼치기")
-                      : (isExpanded ? "Collapse " : "Expand ") + entry.title
-                  }
+                  aria-label={copy.toggleDefinition(entry.title, isExpanded)}
                 >
                   {isExpanded ? "▾" : "▸"}
                 </Button>
               )}
               {definition ? (
                 <span className="map-tree-definition">
-                  {entry.row.badge ? text(entry.row.badge) : "•"}
+                  {entry.definition?.raw_kind ??
+                    (entry.row?.badge ? text(entry.row.badge) : "•")}
                 </span>
               ) : (
                 <FileIcon
@@ -271,17 +357,28 @@ export function MapExplorer({
               <span className="map-tree-name" title={path}>
                 {entry.title}
               </span>
-              {rowStatus?.(entry.row)}
-              {entry.count !== undefined && (
+              {entry.row && rowStatus?.(entry.row)}
+              {entry.definition && entry.definition.hidden_members > 0 ? (
+                <span
+                  className="map-tree-count"
+                  aria-label={copy.memberCount(
+                    formatNumber(entry.definition.hidden_members),
+                  )}
+                >
+                  {formatNumber(entry.definition.hidden_members)}
+                </span>
+              ) : entry.count !== undefined ? (
                 <span className="map-tree-count">
                   {formatNumber(entry.count)}
                 </span>
-              )}
+              ) : null}
               {(folder || file) && (
                 <Button
                   className="map-tree-enter"
                   aria-label={copy.enterRow(entry.title)}
-                  onPress={() => onEnter(entry.row)}
+                  onPress={() => {
+                    if (entry.row) onEnter(entry.row);
+                  }}
                 >
                   <span aria-hidden="true">↵</span>
                 </Button>
@@ -313,7 +410,7 @@ export function MapExplorer({
           target.closest<HTMLElement>("[data-enter-scope]")?.dataset.enterScope;
         if (id === undefined) return;
         const entry = find(treeRows, id);
-        if (entry) onEnter(entry.row);
+        if (entry?.row) onEnter(entry.row);
       }}
     >
       <div className="map-panel-title">{label}</div>
@@ -325,23 +422,46 @@ export function MapExplorer({
         onChange={(event) => setFilter(event.currentTarget.value)}
       />
       <Tree
+        ref={tree}
         aria-label={label}
         aria-busy={filtering}
         items={treeRows}
         selectionMode="single"
         selectionBehavior="toggle"
         disallowEmptySelection
-        selectedKeys={selected ? [routeId(selected)] : []}
-        expandedKeys={
-          match ? new Set([...expanded, ...filterExpansion]) : expanded
+        selectedKeys={
+          fileDefinitions?.selected
+            ? [fileDefinitions.selected]
+            : selected
+              ? [routeId(selected)]
+              : []
         }
-        onExpandedChange={setExpanded}
+        expandedKeys={
+          new Set([...expanded, ...filterExpansion, ...openDefinitions])
+        }
+        onExpandedChange={(keys) => {
+          const changed = [...definitions.rows.keys()].find(
+            (token) => keys.has(token) !== openDefinitions.has(token),
+          );
+          if (changed) {
+            if (!match) fileDefinitions?.toggle(changed);
+          } else {
+            setExpanded(
+              new Set(
+                [...keys].filter(
+                  (id) => typeof id !== "string" || !definitions.rows.has(id),
+                ),
+              ),
+            );
+          }
+        }}
         onSelectionChange={(keys) => {
           if (keys === "all") return;
           const id = keys.values().next().value;
           if (id === undefined) return;
           const entry = find(treeRows, id);
-          if (entry) onPick(entry.row);
+          if (entry?.definition) fileDefinitions?.select(entry.definition);
+          else if (entry?.row) onPick(entry.row);
         }}
       >
         {renderRow}

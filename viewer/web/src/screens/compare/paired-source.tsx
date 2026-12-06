@@ -4,11 +4,13 @@ import type { Send } from "../../data/browser-worker.ts";
 import type { Side } from "../../data/compare/commit-evidence.ts";
 import type { CompareSend } from "../../data/compare/request.ts";
 import { useCompareText } from "../../i18n/compare-messages.ts";
+import { useMapCopy } from "../../i18n/map-copy.ts";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 
 export type SourceTarget = {
   path: string;
   focus?: Location;
+  definitionKey?: string;
 };
 
 export function useReaderSide() {
@@ -75,13 +77,16 @@ export function PairedSource({
   toggleWidth: () => void;
 }) {
   const { labels } = useCompareText();
+  const copy = useMapCopy();
   return (
     <section className="paired-source-side" aria-label={title}>
       <header className="paired-source-title">
         <h3>{title}</h3>
         {openInMap && (
           <button type="button" onClick={openInMap}>
-            {labels.paired.openInMap}
+            {target?.definitionKey
+              ? copy.enterDefinition
+              : labels.paired.openInMap}
           </button>
         )}
       </header>

@@ -129,7 +129,18 @@
 .compare-reference-list li + li {
   border-top: 1px solid var(--line);
 }
-.compare-change-list button,
+.compare-definition-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.compare-change-list .compare-definition-map {
+  align-self: start;
+  padding: 4px;
+}
+.compare-proof-sides > div > .compare-definition-map {
+  margin-inline-start: 6px;
+}
+.compare-change-list [data-compare-select],
 .compare-reference-list button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

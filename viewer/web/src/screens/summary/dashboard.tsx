@@ -24,6 +24,8 @@ import type { SnapshotInput } from "../../data/input.js";
 import { useDisplay } from "../../i18n/display-text.js";
 import { DisplayLocale } from "../../i18n/display-text.js";
 import { reportCountingCopy } from "../../i18n/report-copy.ts";
+import { useMapCopy } from "../../i18n/map-copy.ts";
+import { AtlasIcon } from "../../icons/icons.tsx";
 import "./style.css";
 
 export type SummaryAccess = {
@@ -110,6 +112,7 @@ export function Dashboard({ openMap }: DashboardProps) {
   const locale = useContext(DisplayLocale);
   const korean = locale === "ko";
   const { messages } = useDisplay();
+  const copy = useMapCopy();
   const t = (ko: string, en: string) => (korean ? ko : en);
   const format = new Intl.NumberFormat(korean ? "ko" : "en");
   const number = (value: number | string) =>
@@ -303,6 +306,43 @@ export function Dashboard({ openMap }: DashboardProps) {
       panel: "source",
       hideTests: false,
     });
+  function openDefinitionMap(
+    path: string,
+    anchor?: string,
+    snapshot?: SnapshotInput,
+  ) {
+    showMap(
+      {
+        kind: "file",
+        path,
+        parent: scopeForFile(path),
+        view: anchor ? { kind: "focused", anchor } : { kind: "whole" },
+      },
+      { snapshot, panel: "source", hideTests: false },
+    );
+  }
+  const mapAction = (title: string, onPress: () => void) => (
+    <button
+      type="button"
+      className="summary-definition-action"
+      aria-label={`${copy.enterDefinition} · ${title}`}
+      title={copy.enterDefinition}
+      onClick={onPress}
+    >
+      <AtlasIcon name="definition" />
+    </button>
+  );
+  const inventoryRow = (row: SummaryInventoryRow, snapshot?: SnapshotInput) => (
+    <div className="summary-definition-row" key={row.definition ?? row.file}>
+      <LinkRow title={row.file} onPress={() => openInventory(row, snapshot)}>
+        <code>{row.definition ?? row.file}</code>
+      </LinkRow>
+      {row.definition_token &&
+        mapAction(row.definition ?? row.file, () =>
+          openDefinitionMap(row.file, row.definition_token, snapshot),
+        )}
+    </div>
+  );
   const directoryBookmark = (row: SummaryDirection) =>
     directoryChangeBookmark(
       row,
@@ -855,18 +895,18 @@ export function Dashboard({ openMap }: DashboardProps) {
               {comparison.fan_in_growth ? (
                 <>
                   {comparison.fan_in_growth.items.map((row) => (
-                    <LinkRow
-                      key={row.file}
-                      onPress={() => openFile(row.file, true)}
-                    >
-                      {fileLabel(row.file)}
-                      <span>
-                        {number(row.previous)} → {number(row.current)}{" "}
-                        <strong className="summary-count-change">
-                          ▲ {number(row.increase)}
-                        </strong>
-                      </span>
-                    </LinkRow>
+                    <div className="summary-definition-row" key={row.file}>
+                      <LinkRow onPress={() => openFile(row.file, true)}>
+                        {fileLabel(row.file)}
+                        <span>
+                          {number(row.previous)} → {number(row.current)}{" "}
+                          <strong className="summary-count-change">
+                            ▲ {number(row.increase)}
+                          </strong>
+                        </span>
+                      </LinkRow>
+                      {mapAction(row.file, () => openDefinitionMap(row.file))}
+                    </div>
                   ))}
                   {comparison.fan_in_growth.total === 0 && (
                     <p className="summary-note">
@@ -970,28 +1010,12 @@ export function Dashboard({ openMap }: DashboardProps) {
                                   }
                                 >
                                   <h3>{t("추가", "Added")}</h3>
-                                  {added.items.map((row) => (
-                                    <LinkRow
-                                      key={row.definition ?? row.file}
-                                      title={row.file}
-                                      onPress={() => openInventory(row)}
-                                    >
-                                      <code>{row.definition ?? row.file}</code>
-                                    </LinkRow>
-                                  ))}
+                                  {added.items.map((row) => inventoryRow(row))}
                                   {more(added.total, added.items.length)}
                                   <h3>{t("삭제", "Removed")}</h3>
-                                  {removed.items.map((row) => (
-                                    <LinkRow
-                                      key={row.definition ?? row.file}
-                                      title={row.file}
-                                      onPress={() =>
-                                        openInventory(row, active.previousInput)
-                                      }
-                                    >
-                                      <code>{row.definition ?? row.file}</code>
-                                    </LinkRow>
-                                  ))}
+                                  {removed.items.map((row) =>
+                                    inventoryRow(row, active.previousInput),
+                                  )}
                                   {more(removed.total, removed.items.length)}
                                 </Dialog>
                               </Popover>
@@ -1203,19 +1227,21 @@ export function Dashboard({ openMap }: DashboardProps) {
           )}
         >
           {current.fan_in.items.map((row) => (
-            <LinkRow
-              key={row.item}
-              title={row.item}
-              onPress={() => openFile(row.item, true)}
-            >
-              {fileLabel(row.item)}
-              <meter
-                aria-hidden="true"
-                max={current.fan_in.items[0]?.files || 1}
-                value={row.files}
-              />
-              <span>{number(row.files)}</span>
-            </LinkRow>
+            <div className="summary-definition-row" key={row.item}>
+              <LinkRow
+                title={row.item}
+                onPress={() => openFile(row.item, true)}
+              >
+                {fileLabel(row.item)}
+                <meter
+                  aria-hidden="true"
+                  max={current.fan_in.items[0]?.files || 1}
+                  value={row.files}
+                />
+                <span>{number(row.files)}</span>
+              </LinkRow>
+              {mapAction(row.item, () => openDefinitionMap(row.item))}
+            </div>
           ))}
           {current.fan_in.total === 0 && (
             <p className="summary-note">

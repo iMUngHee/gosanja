@@ -20,6 +20,7 @@ const en = {
   wholeFile: "Whole file",
   selectedDefinition: "Selected definition",
   enterDefinition: "Open definition map",
+  openDefinitionSide: (side: "old" | "new") => `Open ${side} snapshot`,
   expiredDefinition:
     "The selected definition is no longer recorded in this file.",
   hiddenDefinitionFile: "The test filter hides this file.",
@@ -167,6 +168,8 @@ const ko: typeof en = {
   wholeFile: "파일 전체",
   selectedDefinition: "선택한 정의",
   enterDefinition: "정의 지도 열기",
+  openDefinitionSide: (side) =>
+    side === "old" ? "이전 스냅샷 열기" : "새 스냅샷 열기",
   expiredDefinition: "이 파일에 선택했던 정의가 기록되어 있지 않습니다.",
   hiddenDefinitionFile: "테스트 제외 필터로 이 파일을 숨겼습니다.",
   hiddenDefinitions: (count: string) => `테스트 정의 ${count}개 숨김`,

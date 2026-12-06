@@ -342,6 +342,32 @@
   background: transparent;
 }
 
+.summary-definition-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  border-block-end: 1px solid var(--line);
+}
+.summary-definition-row > .summary-link {
+  align-items: center;
+  min-block-size: 27px;
+  padding-inline-end: 4px;
+  border: 0;
+}
+.summary-definition-row > .summary-definition-action {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+}
+.summary-definition-action:hover {
+  background: var(--surface);
+}
 .summary-link-start {
   justify-content: flex-start;
 }

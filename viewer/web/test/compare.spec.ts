@@ -128,6 +128,97 @@ test("a comparison file opens both verified original sources", async ({
   );
 });
 
+for (const admission of ["archive", "triplet"] as const) {
+  test(`the ${admission} comparison opens a removed definition on the old snapshot and Back restores evidence`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.goto("/viewer/?lang=en");
+    await openComparison(page);
+    if (admission === "archive") {
+      await page
+        .getByLabel("Choose comparison file (.gj)")
+        .setInputFiles(archiveFixture);
+    } else {
+      await chooseBundles(page);
+      await page
+        .getByRole("button", { name: "Open comparison", exact: true })
+        .click();
+    }
+    await showDiffPanel(page);
+    await page
+      .getByRole("button", { name: "Internal changes", exact: true })
+      .click();
+    const find = page.getByRole("searchbox", {
+      name: "Find changes in this group",
+    });
+    await find.fill("old_name");
+    const row = page
+      .locator(".compare-change-list li")
+      .filter({ hasText: "old_name" });
+    await row.locator("[data-compare-select]").click();
+    const receipt = await page.evaluate(
+      () =>
+        performance.getEntriesByName("gosanja.compare.admitted")[0]?.startTime,
+    );
+    const comparison = pairedAddress(page.url()).bookmark.diff.selection.item;
+    const action = {
+      name: "Open definition map · Old · old_name",
+      exact: true,
+    };
+    if (admission === "triplet") {
+      await page
+        .locator(".compare-row-detail")
+        .getByRole("button", action)
+        .press("Enter");
+    } else {
+      await row.getByRole("button", action).click();
+    }
+    const focused = page.getByRole("button", {
+      name: "Selected definition",
+      exact: true,
+    });
+    await expect(focused).toHaveAttribute("aria-pressed", "true");
+    const view = JSON.parse(new URL(page.url()).searchParams.get("view")!);
+    expect(view.map.scope.path).toBe("src/lib.rs");
+    expect(view.map.scope.view.anchor).toBe(
+      "d:" +
+        createHash("sha256")
+          .update("cargo:diff-basic:old_name().")
+          .digest("base64url"),
+    );
+    const reader = page.getByRole("region", { name: "Source evidence" });
+    if (admission === "triplet")
+      await reader
+        .getByLabel("Choose source folder", { exact: true })
+        .setInputFiles(resolve(fixture, "old"));
+    await expect(reader).toContainText("SHA-256 verified");
+    await expect(
+      reader.locator("mark").filter({ hasText: "old_name" }),
+    ).toHaveCount(1);
+    for (const pass of [0, 1]) {
+      if (pass) {
+        await page.goForward();
+        await expect(focused).toHaveAttribute("aria-pressed", "true");
+      }
+      await page.goBack();
+      await expect(
+        page.locator(".compare-row-detail").getByRole("button", action),
+      ).toBeVisible();
+      expect(pairedAddress(page.url()).bookmark.diff.selection.item).toEqual(
+        comparison,
+      );
+      expect(
+        await page.evaluate(
+          () =>
+            performance.getEntriesByName("gosanja.compare.admitted")[0]
+              ?.startTime,
+        ),
+      ).toBe(receipt);
+    }
+  });
+}
+
 test("Compare opens a dropped bundle", async ({ page }) => {
   await page.goto("/viewer/?lang=en");
   await openComparison(page);
@@ -185,6 +276,29 @@ test("the previous snapshot picker opens the matching pair from Map", async ({
   await expect(
     page.getByText("gosanja diff OLD NEW --bundle --out comparison.gj"),
   ).toBeVisible();
+
+  const tree = page.getByRole("treegrid", { name: "Explorer", exact: true });
+  await tree.getByRole("button", { name: "Expand src" }).click();
+  await tree.getByRole("button", { name: "Expand lib.rs" }).click();
+  await tree.getByRole("row", { name: "old_name", exact: true }).press("Enter");
+  await page
+    .locator(".paired-source-dock")
+    .getByRole("button", {
+      name: "Open definition map",
+      exact: true,
+    })
+    .press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Selected definition", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const reader = page.getByRole("region", { name: "Source evidence" });
+  await reader
+    .getByLabel("Choose source folder", { exact: true })
+    .setInputFiles(resolve(fixture, "old"));
+  await expect(reader).toContainText("SHA-256 verified");
+  await expect(
+    reader.locator("mark").filter({ hasText: "old_name" }),
+  ).toHaveCount(1);
 });
 
 test("Compare reads a .gj address on the explicit open action", async ({

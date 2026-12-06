@@ -38,7 +38,9 @@ export type PairedBookmark = {
   roles?: PairedMapRequest["roles"];
   minimum?: number;
   changes?: PairedChange[];
-  sources?: Partial<Record<Side, { path: string; focus?: Location }>>;
+  sources?: Partial<
+    Record<Side, { path: string; focus?: Location; definitionKey?: string }>
+  >;
   cycle?: { side: Side; id: string };
   collection?: "added" | "removed";
   directoryEvidence?: boolean;

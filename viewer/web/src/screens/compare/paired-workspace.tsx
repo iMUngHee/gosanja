@@ -135,7 +135,7 @@ export function PairedWorkspace({
   bookmark?: PairedBookmark;
   openSide?: (
     side: Side,
-    target: SourceTarget,
+    target: SourceTarget | undefined,
     hideTests: boolean,
   ) => Promise<void>;
   onNavigation: (bookmark: PairedBookmark, push: boolean) => void;
@@ -523,7 +523,11 @@ export function PairedWorkspace({
     setShared([]);
   }
 
-  async function openSource(side: Side, location: Location) {
+  async function openSource(
+    side: Side,
+    location: Location,
+    definitionKey?: string,
+  ) {
     const pending = ++sourceRequest.current;
     const other = side === "old" ? "new" : "old";
     let counterpart = sources?.[other];
@@ -544,7 +548,7 @@ export function PairedWorkspace({
     }
     if (pending === sourceRequest.current)
       setSources({
-        [side]: { path: location.file, focus: location },
+        [side]: { path: location.file, focus: location, definitionKey },
         [other]: counterpart,
       });
   }
@@ -587,7 +591,9 @@ export function PairedWorkspace({
               : undefined;
           return [
             side,
-            focus ? { path: focus.file, focus } : undefined,
+            focus
+              ? { path: focus.file, focus, definitionKey: route["key"] }
+              : undefined,
           ] as const;
         }),
       )
@@ -640,7 +646,12 @@ export function PairedWorkspace({
   }
 
   function onEntity(side: Side, route: Route, focus?: Location) {
-    if (focus) void openSource(side, focus);
+    if (focus)
+      void openSource(
+        side,
+        focus,
+        route.kind === "entity" ? route["key"] : undefined,
+      );
     else if (route.kind === "file")
       chooseCard({ kind: "file", path: route.path });
   }
@@ -1290,6 +1301,10 @@ export function PairedWorkspace({
                   summary={evidence}
                   onEvidence={onEvidence}
                   onBookmark={setDiff}
+                  openSide={
+                    openSide &&
+                    ((side, target) => openSide(side, target, hideTests))
+                  }
                   bundle={bundle}
                 />
               ) : (

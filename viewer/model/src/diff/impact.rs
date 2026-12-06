@@ -33,6 +33,7 @@ pub struct VisibilityMatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Anchor {
     pub definition_key: String,
+    pub is_definition: bool,
     pub path: String,
     pub name: Range,
     pub body: Option<Range>,
@@ -167,11 +168,12 @@ impl CandidateEvidence {
 
 fn anchors(snapshot: &SnapshotModel, id: usize) -> Vec<Anchor> {
     let mut anchors = Vec::new();
-    let mut append = |path: &str, name: Range, body: Option<Range>, key: &str| {
+    let mut append = |path: &str, name: Range, body: Option<Range>, key: &str, is_definition| {
         if let Some(file) = snapshot.file_index(path) {
             let file = &snapshot.tables.files[file];
             anchors.push(Anchor {
                 definition_key: key.to_owned(),
+                is_definition,
                 path: path.to_owned(),
                 name,
                 body,
@@ -183,16 +185,16 @@ fn anchors(snapshot: &SnapshotModel, id: usize) -> Vec<Anchor> {
     let entity = &snapshot.tables.entities[id];
     let SnapshotEntity { key, .. } = entity;
     if let Some(def) = &entity.def {
-        append(&def.file, def.name, def.body, key);
+        append(&def.file, def.name, def.body, key, true);
     } else if let Some(decls) = &entity.decls {
         for decl in decls {
-            append(&decl.file, decl.name, None, key);
+            append(&decl.file, decl.name, None, key, false);
         }
     } else {
         for &index in &snapshot.entities[id].members {
             let SnapshotEntity { key, def, .. } = &snapshot.tables.entities[index];
             if let Some(def) = def {
-                append(&def.file, def.name, def.body, key);
+                append(&def.file, def.name, def.body, key, true);
             }
         }
     }
