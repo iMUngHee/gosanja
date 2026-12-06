@@ -471,6 +471,56 @@ test("moving fewer than four pixels selects; an accepted drag persists until res
   await expect(reset).toHaveCount(0);
 });
 
+test("a line count opens its direction evidence by keyboard", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  const badge = page.locator(".compound-map-surface").getByRole("button", {
+    name: /lib\.rs → views\.rs · \d+ sites/,
+  });
+  await badge.focus();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    /lib\.rs → views\.rs · \d+ sites/,
+  );
+  await badge.press("Enter");
+  await expect.poll(() => address(page).map.selection?.kind).toBe("direction");
+  await expect(panel(page).getByRole("tabpanel")).toContainText("src/lib.rs");
+});
+
+test("the horizontal root opens at readable zoom with the first card in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() =>
+    localStorage.setItem("gosanja-width-reader", "650"),
+  );
+  await openMap(page, "", "rust-flow");
+  await observeCard(page, "app");
+  const surface = canvas(page);
+  const zoom = page.getByRole("textbox", { name: "Map zoom percentage" });
+  await expect
+    .poll(async () => Number(await zoom.inputValue()))
+    .toBeGreaterThanOrEqual(70);
+  const bounds = (await surface.boundingBox())!;
+  const point = await cardPoint(page);
+  expect(point.x).toBeGreaterThan(bounds.x);
+  expect(point.x).toBeLessThan(bounds.x + bounds.width);
+  expect(point.y).toBeGreaterThan(bounds.y);
+  expect(point.y).toBeLessThan(bounds.y + bounds.height);
+  await expect(page.locator(".compound-map")).toHaveAttribute(
+    "data-overflow",
+    "true",
+  );
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await expect
+    .poll(async () => Number(await zoom.inputValue()))
+    .toBeLessThan(70);
+  await expect(page.locator(".compound-map")).toHaveAttribute(
+    "data-overflow",
+    "false",
+  );
+});
+
 for (const deviceScaleFactor of [1, 2]) {
   test.describe("compound canvas at DPR " + deviceScaleFactor, () => {
     test.use({ deviceScaleFactor });

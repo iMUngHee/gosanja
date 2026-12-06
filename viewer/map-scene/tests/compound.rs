@@ -102,10 +102,22 @@ fn a_shared_lateral_entry_reaches_the_first_target_without_backtracking() {
         ..CompoundInput::default()
     };
     for (flow, axis) in [(LayerDirection::Down, 1), (LayerDirection::Right, 0)] {
-        let scene = CompoundScene::layout(CompoundInput {
-            flow,
-            ..input.clone()
-        })
+        let labels = [32.0, 42.0, 42.0, 42.0, 32.0, 62.0, 32.0]
+            .into_iter()
+            .zip(0..)
+            .map(|(width, id)| (id, LabelSize::Measured([width, 23.0])))
+            .collect();
+        let scene = CompoundScene::layout_with(
+            CompoundInput {
+                flow,
+                ..input.clone()
+            },
+            CompoundOptions {
+                labels,
+                inline_labels: true,
+                ..CompoundOptions::default()
+            },
+        )
         .unwrap();
         let core = &scene.routes()[0];
         let schema = &scene.routes()[1];
@@ -121,10 +133,26 @@ fn a_shared_lateral_entry_reaches_the_first_target_without_backtracking() {
                 core.points
             );
         }
-        let labels = scene.routes().iter().map(|route| route.label.unwrap());
+        let labels = scene
+            .routes()
+            .iter()
+            .map(|route| (route.direction.id, route.label.unwrap()));
         let requested = scene.requested_labels(&[0, 1, 2, 3, 4, 5, 6]);
-        assert_eq!(requested.len(), 7);
-        for label in labels.chain(requested.into_iter().map(|(_, label)| label)) {
+        assert_eq!(requested.len(), 7, "{flow:?} placed {requested:?}");
+        let common = scene
+            .items()
+            .iter()
+            .find(|item| item.item.id == 2)
+            .unwrap()
+            .bounds;
+        for (id, label) in labels.chain(requested) {
+            if flow == LayerDirection::Right {
+                assert!(label.bounds.contains(label.attach), "{label:?}");
+                if id >= 2 {
+                    assert!(common.contains(label.bounds.min), "{label:?}");
+                    assert!(common.contains(label.bounds.max), "{label:?}");
+                }
+            }
             for group in scene.items().iter().filter(|item| item.item.container) {
                 let bounds = group.bounds;
                 for border_axis in 0..2 {
@@ -514,7 +542,9 @@ fn every_count_has_an_anchor_in_a_small_scope_with_crowded_ports() {
     .unwrap();
     let mut labels = Vec::new();
     for route in scene.routes() {
-        let anchor = route.label.unwrap();
+        let anchor = route
+            .label
+            .unwrap_or_else(|| panic!("missing label: {route:?}"));
         assert!(scene.bounds().contains(anchor.bounds.min));
         assert!(scene.bounds().contains(anchor.bounds.max));
         assert!(scene.bounds().contains(anchor.attach));
@@ -756,6 +786,58 @@ fn fit_below_the_interaction_floor_does_not_jump_on_zoom_out() {
     assert!(scale < 0.16);
     view.zoom_at([400.0, 450.0], 0.8);
     assert!(scale.total_cmp(&view.camera().zoom()).is_eq());
+}
+
+#[test]
+fn initial_fit_anchors_the_start_and_centers_across_both_flows() {
+    let viewport = [320.0, 280.0];
+    for (flow, axis) in [(LayerDirection::Down, 1), (LayerDirection::Right, 0)] {
+        let cross = 1 - axis;
+        let mut end = [0.0; 2];
+        end[axis] = 1_000.0;
+        let scene = CompoundScene::layout(CompoundInput {
+            items: vec![item(1, None, false), item(2, None, false)],
+            pins: vec![pin(1, [-100.0, -80.0]), pin(2, end)],
+            flow,
+            ..CompoundInput::default()
+        })
+        .unwrap();
+        let mut view = CompoundView::default();
+        assert!(view.fit_initial(&scene, viewport));
+        let camera = view.camera();
+        assert!(camera.zoom() >= 0.70);
+        let [start, end] =
+            [scene.bounds().min, scene.bounds().max].map(|point| camera.viewport_point(point));
+        assert!((start[axis] - 14.0).abs() < 1e-6);
+        assert!((f64::midpoint(start[cross], end[cross]) - viewport[cross] / 2.0).abs() < 1e-6);
+        assert!(view.overview(&scene, viewport, [144.0, 96.0]).unwrap().show);
+        assert!(view.fit(&scene, viewport));
+        assert!(view.camera().zoom() < 0.70);
+        assert!(!view.overview(&scene, viewport, [144.0, 96.0]).unwrap().show);
+    }
+}
+
+#[test]
+fn initial_fit_keeps_the_fitted_center_at_the_floor_and_pads_tiny_views() {
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![CompoundItem {
+            width: Some(200.0),
+            ..item(1, None, false)
+        }],
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let mut view = CompoundView::default();
+    let viewport = [168.0, 400.0];
+    assert!(view.fit(&scene, viewport));
+    let fitted = view.camera();
+    assert!(fitted.zoom().total_cmp(&0.70).is_eq());
+    assert!(view.fit_initial(&scene, viewport));
+    assert_eq!(view.camera(), fitted);
+
+    assert!(view.fit_initial(&scene, [52.0, 40.0]));
+    let start = view.camera().viewport_point(scene.bounds().min);
+    assert!((start[1] - 10.0).abs() < 1e-6);
 }
 
 #[test]

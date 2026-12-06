@@ -121,6 +121,8 @@ pub struct CompoundOptions {
     pub ordered_root: bool,
     /// Overrides by direction ID. Other directions use the numeric count size.
     pub labels: BTreeMap<u32, LabelSize>,
+    /// Place labels on their route, preferring unshared sections.
+    pub inline_labels: bool,
 }
 
 /// A direction's label extent in world units, or its deliberate omission.
@@ -188,6 +190,8 @@ pub struct CompoundScene {
     strokes: Vec<Stroke>,
     arrivals: Vec<Arrival>,
     labels: BTreeMap<u32, LabelSize>,
+    inline_labels: bool,
+    flow: LayerDirection,
     bounds: Rect,
 }
 
@@ -221,10 +225,20 @@ impl CompoundScene {
                 return Err(CompoundError::InvalidGraph(id));
             }
         }
+        let axis = usize::from(graph.flow == LayerDirection::Down);
+        let label_extents = graph
+            .directions
+            .iter()
+            .filter(|_| axis == 0 || (options.inline_labels && graph.directions.len() <= 12))
+            .filter_map(|edge| {
+                strokes::label_size(edge, &options.labels).map(|size| (edge.id, size[axis] + 4.0))
+            })
+            .collect();
         let mut spacing = 0.0;
         let mut expansions = [8.0, 16.0, 32.0, 64.0].into_iter();
         let (rects, slots, bounds, mut routes) = loop {
-            let (rects, slots) = placement::place(&graph, spacing, options.ordered_root)?;
+            let (rects, slots) =
+                placement::place(&graph, spacing, options.ordered_root, &label_extents)?;
             let bounds = rects
                 .iter()
                 .copied()
@@ -245,7 +259,18 @@ impl CompoundScene {
                 .zip(&rects)
                 .map(|(item, rect)| (item.container, *rect)),
         );
-        let (strokes, arrivals) = strokes::build(&mut routes, &obstacles, &options.labels);
+        let (strokes, arrivals) = strokes::build(&mut routes);
+        if routes.len() <= 128 {
+            let small_scope = routes.len() <= 12;
+            strokes::place_labels(
+                &mut routes,
+                &strokes,
+                &obstacles,
+                &options.labels,
+                small_scope,
+                options.inline_labels,
+            );
+        }
         let bounds = if routes.len() <= 12 {
             routes
                 .iter()
@@ -283,6 +308,8 @@ impl CompoundScene {
             strokes,
             arrivals,
             labels: options.labels,
+            inline_labels: options.inline_labels,
+            flow: graph.flow,
             bounds,
         })
     }
@@ -315,6 +342,7 @@ impl CompoundScene {
             &obstacles,
             &self.labels,
             self.routes.len() <= 12,
+            self.inline_labels,
         );
         routes
             .into_iter()

@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 
-use crate::{Camera, Point, Selection};
+use crate::{Camera, LayerDirection, Point, Selection};
 
 use super::{CompoundScene, Rect, Stroke, add, sub};
 
 const MIN_ZOOM: f64 = 0.16;
+const OPENING_ZOOM_FLOOR: f64 = 0.70;
+const FIT_INSET: f64 = 14.0;
 const HIT_RADIUS: f64 = 6.0;
 const FIT_TOLERANCE: f64 = 1.0e-8;
 
@@ -96,11 +98,31 @@ impl CompoundView {
     /// Fits the complete scene in CSS pixels, without magnifying small scopes.
     /// Returns false for an invalid viewport and leaves the camera unchanged.
     pub fn fit(&mut self, scene: &CompoundScene, viewport: Point) -> bool {
-        let Some((offset, scale)) = transform(scene.bounds(), viewport, 14.0, 1.0) else {
+        let Some((offset, scale)) = transform(scene.bounds(), viewport, FIT_INSET, 1.0) else {
             return false;
         };
         self.minimum = MIN_ZOOM.min(scale);
         self.camera.frame(offset, scale);
+        true
+    }
+
+    /// Opens at readable zoom. If the whole scene cannot fit at that scale,
+    /// the leading edge stays in view and the cross axis stays centered.
+    pub fn fit_initial(&mut self, scene: &CompoundScene, viewport: Point) -> bool {
+        if !self.fit(scene, viewport) {
+            return false;
+        }
+        if self.camera.zoom() < OPENING_ZOOM_FLOOR {
+            let bounds = scene.bounds();
+            let axis = usize::from(scene.flow == LayerDirection::Down);
+            let cross = 1 - axis;
+            let inset = FIT_INSET.min(viewport[0].min(viewport[1]) / 4.0);
+            let mut offset = [0.0; 2];
+            offset[axis] = inset - bounds.min[axis] * OPENING_ZOOM_FLOOR;
+            offset[cross] = viewport[cross] / 2.0
+                - f64::midpoint(bounds.min[cross], bounds.max[cross]) * OPENING_ZOOM_FLOOR;
+            self.camera.frame(offset, OPENING_ZOOM_FLOOR);
+        }
         true
     }
 
@@ -410,6 +432,8 @@ mod tests {
             ],
             arrivals: vec![],
             labels: std::collections::BTreeMap::new(),
+            inline_labels: false,
+            flow: LayerDirection::Down,
             bounds: Rect::at([0.0, -20.0], [20.0, 40.0]),
         };
         let mut view = CompoundView::default();

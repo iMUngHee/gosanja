@@ -66,11 +66,7 @@ struct PieceKey {
 
 type ArrivalKey = (u32, [u64; 2], [u64; 2], u32, bool);
 
-pub(super) fn build(
-    routes: &mut [RoutedDirection],
-    obstacle_boxes: &[Rect],
-    labels: &BTreeMap<u32, LabelSize>,
-) -> (Vec<Stroke>, Vec<Arrival>) {
+pub(super) fn build(routes: &mut [RoutedDirection]) -> (Vec<Stroke>, Vec<Arrival>) {
     let raw: Vec<_> = routes.iter().map(|route| rounded(&route.points)).collect();
     let cuts = straight_cuts(&raw);
     let mut strokes = Vec::<Stroke>::new();
@@ -162,9 +158,6 @@ pub(super) fn build(
         arrivals[index].members.push(direction.id);
         route.arrival = index;
     }
-    if routes.len() <= 128 {
-        place_labels(routes, &strokes, obstacle_boxes, labels, routes.len() <= 12);
-    }
     (strokes, arrivals)
 }
 
@@ -192,59 +185,81 @@ pub(super) fn place_labels(
     obstacle_boxes: &[Rect],
     labels: &BTreeMap<u32, LabelSize>,
     margin: bool,
+    inline: bool,
 ) {
     let mut reserved = Vec::new();
+    let distances: &[f64] = if inline {
+        &[
+            0.0, -3.0, -6.0, -9.0, -12.0, -16.0, -20.0, -24.0, -28.0, -32.0,
+        ]
+    } else {
+        &[
+            0.0, -3.0, -6.0, -9.0, 3.0, 8.0, 14.0, 22.0, 34.0, 50.0, 72.0, 100.0,
+        ]
+    };
     for route in routes.iter_mut() {
         let Some(size) = label_size(&route.direction, labels) else {
             continue;
         };
         let mut segments: Vec<_> = route.points.array_windows::<2>().copied().collect();
-        segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
+        let mut exclusive: Vec<_> = if inline {
+            route
+                .strokes
+                .iter()
+                .map(|&index| &strokes[index])
+                .filter(|stroke| stroke.members.len() == 1 && stroke.control.is_none())
+                .map(|stroke| [stroke.from, stroke.to])
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut result = None;
-        'search: for distance in [
-            0.0, -3.0, -6.0, -9.0, 3.0, 8.0, 14.0, 22.0, 34.0, 50.0, 72.0, 100.0,
-        ] {
-            for &[from, to] in &segments {
-                let delta = sub(to, from);
-                let run = axis(from, to);
-                let across = 1 - run;
-                if length(delta) < if distance > 0.0 { 3.0 } else { size[run] + 4.0 } {
-                    continue;
-                }
-                for fraction in [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9] {
-                    let attach = add(from, delta.map(|v| v * fraction));
-                    for side in [-1.0, 1.0] {
-                        let mut at = attach;
-                        let mut lead = attach;
-                        if distance > 0.0 {
-                            at[across] += side * (size[across] / 2.0 + distance);
-                            lead[across] += side * distance;
-                        } else {
-                            at[across] += side * f64::min(distance.abs(), size[across] / 2.0);
+        'search: for segments in [&mut exclusive, &mut segments] {
+            segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
+            for &distance in distances {
+                for &[from, to] in &*segments {
+                    let delta = sub(to, from);
+                    let run = axis(from, to);
+                    let across = 1 - run;
+                    if length(delta) < if distance > 0.0 { 3.0 } else { size[run] + 4.0 } {
+                        continue;
+                    }
+                    for fraction in [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9] {
+                        let attach = add(from, delta.map(|v| v * fraction));
+                        for side in [-1.0, 1.0] {
+                            let mut at = attach;
+                            let mut lead = attach;
+                            if distance > 0.0 {
+                                at[across] += side * (size[across] / 2.0 + distance);
+                                lead[across] += side * distance;
+                            } else {
+                                at[across] += side * f64::min(distance.abs(), size[across] / 2.0);
+                            }
+                            let bounds = Rect::at(sub(at, size.map(|v| v / 2.0)), size);
+                            let leader = span(attach, lead);
+                            let obstructions = |region| {
+                                obstacle_boxes
+                                    .iter()
+                                    .chain(&reserved)
+                                    .any(|&side| overlaps(region, side))
+                                    || strokes.iter().any(|stroke| {
+                                        if stroke.members.binary_search(&route.direction.id).is_ok()
+                                        {
+                                            return false;
+                                        }
+                                        let bounds = span(stroke.from, stroke.to);
+                                        let bounds = stroke.control.map_or(bounds, |point| {
+                                            bounds.include(span(point, point))
+                                        });
+                                        overlaps(region, bounds)
+                                    })
+                            };
+                            if obstructions(bounds) || (distance > 0.0 && obstructions(leader)) {
+                                continue;
+                            }
+                            result = Some(LabelAnchor { at, attach, bounds });
+                            break 'search;
                         }
-                        let bounds = Rect::at(sub(at, size.map(|v| v / 2.0)), size);
-                        let leader = span(attach, lead);
-                        let obstructions = |region| {
-                            obstacle_boxes
-                                .iter()
-                                .chain(&reserved)
-                                .any(|&side| overlaps(region, side))
-                                || strokes.iter().any(|stroke| {
-                                    if stroke.members.binary_search(&route.direction.id).is_ok() {
-                                        return false;
-                                    }
-                                    let bounds = span(stroke.from, stroke.to);
-                                    let bounds = stroke
-                                        .control
-                                        .map_or(bounds, |point| bounds.include(span(point, point)));
-                                    overlaps(region, bounds)
-                                })
-                        };
-                        if obstructions(bounds) || (distance > 0.0 && obstructions(leader)) {
-                            continue;
-                        }
-                        result = Some(LabelAnchor { at, attach, bounds });
-                        break 'search;
                     }
                 }
             }
@@ -254,12 +269,12 @@ pub(super) fn place_labels(
             route.label = Some(label);
         }
     }
-    if margin {
+    if margin && !inline {
         place_margin_labels(routes, strokes, obstacle_boxes, &mut reserved, labels);
     }
 }
 
-fn label_size(
+pub(super) fn label_size(
     direction: &super::CompoundDirection,
     labels: &BTreeMap<u32, LabelSize>,
 ) -> Option<Point> {
@@ -406,6 +421,36 @@ mod tests {
     use crate::CompoundDirection;
 
     #[test]
+    fn inline_counts_prefer_exclusive_branches_to_a_longer_shared_arrival() {
+        let mut routes = [[0.0, 30.0], [60.0, 30.0]].map(|[start, end]| {
+            let id = u32::from(start > 0.0);
+            RoutedDirection {
+                direction: CompoundDirection {
+                    id,
+                    from: id,
+                    to: 2,
+                    count: 120,
+                    style_group: 0,
+                },
+                points: vec![[0.0, start], [100.0, start], [100.0, end], [260.0, end]],
+                borders: vec![],
+                feedback: false,
+                strokes: vec![],
+                arrival: 0,
+                label: None,
+            }
+        });
+        let (strokes, _) = build(&mut routes);
+        assert!(strokes.iter().any(|stroke| stroke.members == [0, 1]));
+        place_labels(&mut routes, &strokes, &[], &BTreeMap::new(), true, true);
+        for route in routes {
+            let label = route.label.unwrap();
+            assert!(label.attach[0] < 100.0, "{label:?}");
+            assert!(label.bounds.contains(label.attach));
+        }
+    }
+
+    #[test]
     fn a_count_with_no_clear_space_beside_its_line_uses_the_margin() {
         let mut routes = [RoutedDirection {
             direction: CompoundDirection {
@@ -426,7 +471,8 @@ mod tests {
             Rect::at([-200.0, -200.0], [400.0, 192.0]),
             Rect::at([-200.0, 8.0], [400.0, 192.0]),
         ];
-        build(&mut routes, &boxes, &BTreeMap::new());
+        let (strokes, _) = build(&mut routes);
+        place_labels(&mut routes, &strokes, &boxes, &BTreeMap::new(), true, false);
         let anchor = routes[0].label.unwrap();
         assert!(anchor.bounds.min[0] > 200.0);
         assert_eq!(anchor.attach.map(bits), [50.0, 0.0].map(bits));
@@ -457,7 +503,8 @@ mod tests {
                 Rect::at([-200.0, bottom], [500.0, 200.0 - bottom]),
             ];
             let labels = [(1, LabelSize::Measured([60.0, height]))].into();
-            build(&mut routes, &boxes, &labels);
+            let (strokes, _) = build(&mut routes);
+            place_labels(&mut routes, &strokes, &boxes, &labels, true, false);
             let anchor = routes[0].label.unwrap();
             assert_eq!(anchor.at.map(bits), [70.0, offset].map(bits));
             assert!(anchor.bounds.contains(anchor.attach));

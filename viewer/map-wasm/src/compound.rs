@@ -22,6 +22,8 @@ pub struct CompoundMapInput {
     flow: LayerDirectionInput,
     #[serde(default)]
     ordered_root: bool,
+    #[serde(default)]
+    inline_labels: bool,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -207,6 +209,7 @@ impl CompoundMapScene {
             .collect();
         let mut options = CompoundOptions {
             ordered_root: input.ordered_root,
+            inline_labels: input.inline_labels,
             ..CompoundOptions::default()
         };
         let directions = input
@@ -289,6 +292,10 @@ impl CompoundMapScene {
 
     pub fn fit(&mut self, width: f64, height: f64) -> bool {
         self.view.fit(&self.scene, [width, height])
+    }
+
+    pub fn fit_initial(&mut self, width: f64, height: f64) -> bool {
+        self.view.fit_initial(&self.scene, [width, height])
     }
 
     pub fn pan(&mut self, x: f64, y: f64) {

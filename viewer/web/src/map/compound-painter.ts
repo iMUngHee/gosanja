@@ -127,6 +127,8 @@ export function paintCompound(
     labelText,
     paintCard,
     directionInk,
+    inlineLabels,
+    onLabel,
   }: {
     hidden: ReadonlySet<number>;
     muted: ReadonlySet<number>;
@@ -135,6 +137,8 @@ export function paintCompound(
     labelText: readonly string[];
     paintCard?: CardPainter;
     directionInk?: ReadonlyMap<number, { color: string; priority: number }>;
+    inlineLabels?: boolean;
+    onLabel?: (id: number, box: PaintBox) => void;
   },
 ): number {
   const { x, y, zoom } = camera;
@@ -322,10 +326,12 @@ export function paintCompound(
     const left = centerX - width / 2;
     const top = centerY - height / 2;
     context.strokeStyle = focus.has(id) ? colors.active : colors.border;
-    context.beginPath();
-    context.moveTo(attachX, attachY);
-    context.lineTo(centerX, centerY);
-    context.stroke();
+    if (!inlineLabels) {
+      context.beginPath();
+      context.moveTo(attachX, attachY);
+      context.lineTo(centerX, centerY);
+      context.stroke();
+    }
     context.fillStyle = colors.background;
     context.beginPath();
     context.roundRect(left, top, width, height, 4);
@@ -333,6 +339,12 @@ export function paintCompound(
     context.stroke();
     context.fillStyle = colors.text;
     context.fillText(labelText[id], centerX, centerY, width - 8);
+    onLabel?.(id, [
+      x + left * zoom,
+      y + top * zoom,
+      width * zoom,
+      height * zoom,
+    ]);
     shown++;
   }
   return (

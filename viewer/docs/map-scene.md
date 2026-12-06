@@ -29,7 +29,9 @@ stroke or arrival names only its real members. An individual direction
 keeps its own ordered stroke indices.
 
 In horizontal flow, connected root containers use dependency ranks so a
-forward direction can cross between the facing group boundaries.
+forward direction can cross between the facing group boundaries. Where
+rank spacing reserves room for counts, it uses the label extent along the
+flow and leaves room for the bends where routes join or split.
 
 A pin is an exact world origin for an item or container. Recreate the scene
 with that pin to accept a move. Recreate it with empty pins to reset. A
@@ -83,13 +85,19 @@ and 1 indicate quadratic and feedback. Draw a straight line when bit 0 is
 clear, ignoring its control point. Paint each shared stroke and filled head
 once, using the strongest visible emphasis among its members. When drawing
 a count away from the line, join its box to the leader attachment point.
-Keep the counts visible in scopes with at most 12 dependencies. For
-small scopes the scene can place a count outside the map when clearance
-near its line is unavailable. Render long leaders as annotations so they
-remain distinct from dependency paths. For denser scopes use selection,
-hover and the counts setting.
+Keep the counts visible in scopes with at most 12 dependencies. The Map
+supplies `inline_labels: true`. This puts counts on their routes in both
+flows, preferring an unshared segment when the box fits, and leaves counts
+that cannot be placed in the panel. Hovering or focusing the count
+highlights that direction and its endpoints. Activating it opens the
+dependency's evidence. Existing callers can omit the option to keep the
+margin annotations. For denser scopes use selection, hover and the counts
+setting.
 
 `fit(width, height)` centers the whole scene with a scale ceiling of 1.
+`fit_initial(width, height)` uses the same ceiling and a 0.7 floor. On
+overflow it aligns the leading edge along the flow and centers the scene
+across the flow. Use it when opening a scope or switching direction.
 `pan(dx, dy)`, `zoom_at(x, y, multiplier)` and `view_state()` share a
 CSS-pixel camera. Convert pointer coordinates through that camera to
 propose a pin. `hit(x, y)` reports an item ID or visible real direction IDs.

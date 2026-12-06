@@ -1,4 +1,7 @@
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap},
+};
 
 use crate::{LayerDirection, Point, layered::sibling_rows};
 
@@ -7,11 +10,13 @@ use super::{CARD_HEIGHT, CARD_WIDTH, CLEARANCE, CompoundError, Graph, HEADER, Re
 const ROW_GAP: f64 = 30.0;
 const COLUMN_GAP: f64 = 24.0;
 const PADDING: f64 = 24.0;
+const LABEL_RUN_PADDING: f64 = 24.0;
 
 pub(super) fn place(
     graph: &Graph,
     routing_space: f64,
     ordered_root: bool,
+    label_extents: &BTreeMap<u32, f64>,
 ) -> Result<(Vec<Rect>, Vec<[usize; 2]>), CompoundError> {
     let root = graph.root();
     let mut sizes = vec![[0.0; 2]; root + 1];
@@ -32,6 +37,7 @@ pub(super) fn place(
     let mut order: Vec<_> = (0..root).collect();
     order.sort_unstable_by_key(|&index| Reverse(graph.depths[index]));
     order.push(root);
+    let small_scope = graph.directions.len() <= 12;
 
     for &parent in &order {
         let mut children = graph.children[parent].clone();
@@ -88,9 +94,16 @@ pub(super) fn place(
             } else {
                 add(padding, [0.0, HEADER])
             };
+            let gaps = layer_gaps(
+                &rows,
+                &edges[parent],
+                routing_space,
+                label_extents,
+                small_scope,
+            );
             let content = pack(
                 (graph.flow, COLUMN_GAP + routing_space),
-                &layer_gaps(&rows, children.len(), &edges[parent], routing_space),
+                &gaps,
                 &children,
                 &rows,
                 &sizes,
@@ -104,18 +117,7 @@ pub(super) fn place(
         }
     }
 
-    let mut placed = vec![Rect::at([0.0; 2], [0.0; 2]); root];
-    let mut pending = vec![(root, [0.0; 2])];
-    while let Some((parent, origin)) = pending.pop() {
-        for &child in &graph.children[parent] {
-            let requested = graph.pins[child].unwrap_or_else(|| add(origin, local[child].0));
-            placed[child] = Rect::at(requested, sizes[child]);
-            pending.push((child, requested));
-        }
-    }
-    if graph.pins.iter().any(Option::is_some) {
-        fit_pins(graph, &order, &mut placed)?;
-    }
+    let placed = place_rectangles(graph, &order, &local, &sizes)?;
     Ok((placed, local.into_iter().map(|(_, slot)| slot).collect()))
 }
 
@@ -158,11 +160,12 @@ fn pack(
 
 fn layer_gaps(
     rows: &[Vec<usize>],
-    count: usize,
     edges: &[(u32, usize, usize, i64)],
     routing_space: f64,
+    label_extents: &BTreeMap<u32, f64>,
+    always_label: bool,
 ) -> Vec<f64> {
-    let mut rank = vec![0; count];
+    let mut rank = vec![0; rows.iter().map(Vec::len).sum()];
     for (i, row) in rows.iter().enumerate() {
         for &item in row {
             rank[item] = i;
@@ -170,24 +173,63 @@ fn layer_gaps(
     }
     let transitions = rows.len().saturating_sub(1);
     let mut difference = vec![0_i32; transitions + 1];
-    for &(_, from, to, _) in edges {
+    let mut starts = vec![Vec::new(); transitions];
+    for &(id, from, to, _) in edges {
         let a = rank[from].min(rank[to]);
         let b = rank[from].max(rank[to]);
         difference[a] += 1;
         difference[b] -= 1;
+        if a < b
+            && let Some(&width) = label_extents.get(&id)
+        {
+            // Positive finite widths sort in the same order as their IEEE bits.
+            starts[a].push((width.to_bits(), b));
+        }
     }
     let mut demand = 0;
+    let mut active = BinaryHeap::new();
     difference
         .into_iter()
-        .take(transitions)
-        .map(|change| {
+        .zip(starts)
+        .enumerate()
+        .map(|(rank, (change, entering))| {
             demand += change;
-            ROW_GAP + routing_space + f64::from((demand - 4).clamp(0, 12))
+            active.extend(entering);
+            while active.peek().is_some_and(|&(_, end)| end <= rank) {
+                active.pop();
+            }
+            let gap = active.peek().map_or(ROW_GAP, |&(bits, _)| {
+                let branch_room = if always_label {
+                    12.0 * f64::from((demand - 1).clamp(0, 4))
+                } else {
+                    0.0
+                };
+                ROW_GAP.max(f64::from_bits(bits) + LABEL_RUN_PADDING + branch_room)
+            });
+            gap + routing_space + f64::from((demand - 4).clamp(0, 12))
         })
         .collect()
 }
 
-fn fit_pins(graph: &Graph, order: &[usize], placed: &mut [Rect]) -> Result<(), CompoundError> {
+fn place_rectangles(
+    graph: &Graph,
+    order: &[usize],
+    local: &[(Point, [usize; 2])],
+    sizes: &[Point],
+) -> Result<Vec<Rect>, CompoundError> {
+    let root = graph.root();
+    let mut placed = vec![Rect::at([0.0; 2], [0.0; 2]); root];
+    let mut pending = vec![(root, [0.0; 2])];
+    while let Some((parent, origin)) = pending.pop() {
+        for &child in &graph.children[parent] {
+            let requested = graph.pins[child].unwrap_or_else(|| add(origin, local[child].0));
+            placed[child] = Rect::at(requested, sizes[child]);
+            pending.push((child, requested));
+        }
+    }
+    if graph.pins.iter().all(Option::is_none) {
+        return Ok(placed);
+    }
     let mut anchors = vec![None; graph.root() + 1];
     for &parent in order {
         if parent != graph.root() && graph.pins[parent].is_some() {
@@ -212,10 +254,10 @@ fn fit_pins(graph: &Graph, order: &[usize], placed: &mut [Rect]) -> Result<(), C
             if anchors[child].is_none() {
                 let current = placed[child];
                 let others = children.iter().filter(|&&i| child != i).map(|&i| placed[i]);
-                let axis = usize::from(graph.flow == LayerDirection::Right);
                 let near = nearest(current.min, current.size(), others.clone(), None);
                 let movement = sub(near, current.min);
                 let distance = movement[0].hypot(movement[1]);
+                let axis = usize::from(graph.flow == LayerDirection::Right);
                 let aligned = others
                     .clone()
                     .flat_map(|rect| {
@@ -244,7 +286,7 @@ fn fit_pins(graph: &Graph, order: &[usize], placed: &mut [Rect]) -> Result<(), C
                     near
                 };
                 if (0..2).any(|axis| !next[axis].total_cmp(&current.min[axis]).is_eq()) {
-                    shift(graph, placed, child, sub(next, current.min));
+                    shift(graph, &mut placed, child, sub(next, current.min));
                 }
             }
         }
@@ -271,7 +313,7 @@ fn fit_pins(graph: &Graph, order: &[usize], placed: &mut [Rect]) -> Result<(), C
             placed[parent] = old.include(required);
         }
     }
-    Ok(())
+    Ok(placed)
 }
 
 fn shift(graph: &Graph, placed: &mut [Rect], root: usize, delta: Point) {

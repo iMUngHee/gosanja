@@ -49,7 +49,7 @@ import { useMapCopy } from "../../i18n/map-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { FileIcon, fileIconSource } from "../../icons/file-icon.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
-import type { Camera, MapItem } from "../../map/compound-painter.ts";
+import type { MapItem } from "../../map/compound-painter.ts";
 import { MapDependencyEvidence } from "../../panels/map-dependency-evidence.tsx";
 import { MapDefinitionOutline } from "../../panels/map-definition-outline.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
@@ -309,7 +309,6 @@ export function CompoundWorkspace({
   } as CSSProperties;
   const [problem, setProblem] = useState<Problem>();
   const [savedPins, setSavedPins] = useState(new Map<string, StoredPin[]>());
-  const cameras = useRef(new Map<string, Camera>());
   const [unplacedLabels, setUnplacedLabels] = useState<number[]>([]);
   const [icons, setIcons] = useState(new Map<number, HTMLImageElement>());
   const lastAction = useRef<number | undefined>(undefined);
@@ -1415,12 +1414,11 @@ export function CompoundWorkspace({
             pins={pins}
             canReset={positions.length > 0}
             scope={pinScope}
-            cameras={cameras.current}
             selected={selected}
             showCardCounts={showCounts}
             alwaysLabels={alwaysMapLabels}
             formatNumber={formatNumber}
-            label={{ map: copy.map, ...copy.canvas }}
+            label={{ map: copy.map, sites: copy.siteCount, ...copy.canvas }}
             onPins={savePins}
             onUnplacedLabels={setUnplacedLabels}
             onSelect={choose}

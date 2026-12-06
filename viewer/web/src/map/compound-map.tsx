@@ -17,7 +17,6 @@ import {
   paintCompound,
   readCompoundFrame,
   type CompoundFrame,
-  type Camera,
 } from "./compound-painter.ts";
 import { loadMap } from "./structure-map.tsx";
 
@@ -26,6 +25,13 @@ type InputDirection = CompoundMapInput["directions"][number];
 type Position = [number, number];
 type Pins = NonNullable<CompoundMapInput["pins"]>;
 type Viewport = { width: number; height: number };
+type CountBox = {
+  id: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
 
 type Scene = {
   map: CompoundMapScene;
@@ -51,6 +57,7 @@ type Labels = {
   right: string;
   reset: string;
   minimap: string;
+  sites: (count: string) => string;
 };
 
 type Gesture = {
@@ -69,7 +76,6 @@ export function CompoundMap({
   pins,
   canReset,
   scope,
-  cameras,
   selected,
   showCardCounts,
   alwaysLabels,
@@ -93,7 +99,6 @@ export function CompoundMap({
   pins: Pins;
   canReset: boolean;
   scope: string;
-  cameras: Map<string, Camera>;
   selected?: MapItem;
   showCardCounts: boolean;
   alwaysLabels: boolean;
@@ -120,6 +125,10 @@ export function CompoundMap({
   const gesture = useRef<Gesture | undefined>(undefined);
   const hoverTimer = useRef<number | undefined>(undefined);
   const [hover, setHover] = useState<MapItem>();
+  const [countBoxes, setCountBoxes] = useState<CountBox[]>([]);
+  const [hoveredCount, setHoveredCount] = useState<number>();
+  const [focusedCount, setFocusedCount] = useState<number>();
+  const activeCount = hoveredCount ?? focusedCount;
   const hoverPoint = useRef<Position>([0, 0]);
   const tooltipId = useId();
   const [paint, setPaint] = useState(0);
@@ -141,7 +150,7 @@ export function CompoundMap({
       viewport.current = next;
       if (active.current && next.width && next.height) {
         if (!previous.width || !previous.height)
-          active.current.map.fit(next.width, next.height);
+          active.current.map.fit_initial(next.width, next.height);
         else
           active.current.map.pan(
             (next.width - previous.width) / 2,
@@ -193,6 +202,7 @@ export function CompoundMap({
         })),
         flow,
         pins,
+        inline_labels: true,
       };
       const map = new bindings.CompoundMapScene(input);
       try {
@@ -206,8 +216,11 @@ export function CompoundMap({
         }
         const { width, height } = viewport.current;
         const previous = active.current;
-        map.fit(width, height);
-        const saved = resetCamera.current ? undefined : cameras.get(scope);
+        map.fit_initial(width, height);
+        const saved =
+          previous && !resetCamera.current && lastScope.current === scope
+            ? previous.map.view_state()
+            : undefined;
         if (saved) {
           const fitted = map.view_state();
           map.zoom_at(0, 0, saved.zoom / fitted.zoom);
@@ -215,6 +228,7 @@ export function CompoundMap({
           map.pan(saved.x - scaled.x, saved.y - scaled.y);
           fitted.free();
           scaled.free();
+          saved.free();
         }
         active.current = {
           map,
@@ -224,6 +238,10 @@ export function CompoundMap({
           constructor: bindings.CompoundMapScene,
         };
         resetCamera.current = false;
+        if (lastScope.current !== scope) {
+          setHoveredCount(undefined);
+          setFocusedCount(undefined);
+        }
         lastScope.current = scope;
         previous?.map.free();
         setReady(true);
@@ -240,7 +258,7 @@ export function CompoundMap({
     return () => {
       live = false;
     };
-  }, [cameras, directions, flow, formatNumber, items, pins, scope, verdicts]);
+  }, [directions, flow, formatNumber, items, pins, scope, verdicts]);
 
   useEffect(
     () => () => {
@@ -267,6 +285,10 @@ export function CompoundMap({
     const style = getComputedStyle(surface);
     const css = (name: string) => style.getPropertyValue(name).trim();
     const { map, frame, kinds } = current;
+    const count =
+      activeCount === undefined
+        ? undefined
+        : { kind: "edge" as const, id: activeCount };
     const emphasis = selected ?? hover;
     map.select(
       emphasis?.kind === "card"
@@ -276,15 +298,17 @@ export function CompoundMap({
           : kinds.None,
       emphasis?.id ?? 0,
     );
+    const labelFocus = map.focus();
+    if (count) map.select(kinds.Edge, count.id);
     const state = map.view_state();
-    if (scope === lastScope.current)
-      cameras.set(scope, { x: state.x, y: state.y, zoom: state.zoom });
-    const focus = map.focus();
+    const focus = count ? map.focus() : labelFocus;
     const focused = focus.directions;
+    const labelled = labelFocus.directions;
     const labels = directions.map(({ id, count }, index) =>
       alwaysLabels ||
       directions.length <= 12 ||
-      focused[index] !== 0 ||
+      labelled[index] !== 0 ||
+      activeCount === id ||
       (hover?.kind === "edge" && hover.id === id)
         ? (verdicts.get(id) ?? "") + formatNumber(count)
         : "",
@@ -349,13 +373,24 @@ export function CompoundMap({
       mono,
     };
     const mini = map.minimap(size.width, size.height, 144, 96);
+    const visibleCounts: CountBox[] = [];
     paintCompound(context, size, backing, displayFrame, state, colors, {
       hidden: new Set(),
       muted: new Set(),
-      selected,
-      hovered: hover?.kind === "edge" ? hover.id : undefined,
+      selected: count ? undefined : selected,
+      hovered: count?.id ?? (hover?.kind === "edge" ? hover.id : undefined),
       labelText: labels,
       directionInk,
+      inlineLabels: true,
+      onLabel(id, [left, top, width, height]) {
+        if (
+          left + width > 0 &&
+          left < size.width &&
+          top + height > 0 &&
+          top < size.height
+        )
+          visibleCounts.push({ id, left, top, width, height });
+      },
       paintCard(
         ctx,
         [x, y, width, height],
@@ -363,7 +398,8 @@ export function CompoundMap({
       ) {
         const item = items[id];
         if (!item) return;
-        const selectedCard = selected?.kind === "card" && selected.id === id;
+        const selectedCard =
+          !count && selected?.kind === "card" && selected.id === id;
         const tint =
           item.kind === "file"
             ? css("--map-kind-file")
@@ -445,6 +481,17 @@ export function CompoundMap({
         }
       },
     });
+    setCountBoxes(visibleCounts);
+    if (
+      hoveredCount !== undefined &&
+      !visibleCounts.some(({ id }) => id === hoveredCount)
+    )
+      setHoveredCount(undefined);
+    if (
+      focusedCount !== undefined &&
+      !visibleCounts.some(({ id }) => id === focusedCount)
+    )
+      setFocusedCount(undefined);
     const miniContext = minimap.current?.getContext("2d");
     setOverview(Boolean(mini?.show));
     if (mini?.show && miniContext) {
@@ -469,14 +516,17 @@ export function CompoundMap({
     }
     setZoom(state.zoom);
     mini?.free();
+    if (count) labelFocus.free();
     focus.free();
     state.free();
   }, [
+    activeCount,
     alwaysLabels,
-    cameras,
     directions,
     formatNumber,
     hover,
+    hoveredCount,
+    focusedCount,
     icon,
     ink,
     items,
@@ -508,7 +558,29 @@ export function CompoundMap({
     setPaint((value) => value + 1);
   }
 
-  const hoverText = hover ? describe(hover) : [];
+  function countText(id: number) {
+    const direction = directions[id];
+    const from = items[direction.from].label;
+    const to = items[direction.to].label;
+    return (
+      from + " → " + to + " · " + label.sites(formatNumber(direction.count))
+    );
+  }
+
+  const countTarget = countBoxes.find(
+    ({ id }) => id === activeCount && directions[id],
+  );
+  const hoverText = countTarget
+    ? [countText(countTarget.id)]
+    : hover
+      ? describe(hover)
+      : [];
+  const tooltipPoint = countTarget
+    ? [
+        countTarget.left + countTarget.width / 2,
+        countTarget.top + countTarget.height / 2,
+      ]
+    : hoverPoint.current;
 
   function commitZoom() {
     const value = Number(zoomInput);
@@ -532,7 +604,7 @@ export function CompoundMap({
   }
 
   useEffect(() => {
-    const surface = canvas.current;
+    const surface = host.current;
     if (!surface) return;
     const wheel = (event: WheelEvent) => {
       const current = active.current;
@@ -608,7 +680,9 @@ export function CompoundMap({
         <canvas
           ref={canvas}
           aria-label={label.map}
-          aria-describedby={hoverText.length ? tooltipId : undefined}
+          aria-describedby={
+            hoverText.length && !countTarget ? tooltipId : undefined
+          }
           tabIndex={0}
           onKeyDown={(event) => {
             if (event.key === "Enter" && selected?.kind === "card") {
@@ -718,6 +792,22 @@ export function CompoundMap({
             if (picked?.kind === "card") enter(picked.id);
           }}
         />
+        {countBoxes
+          .filter(({ id }) => directions[id])
+          .map(({ id, ...style }) => (
+            <button
+              key={id}
+              type="button"
+              className="compound-map-count"
+              aria-label={countText(id)}
+              style={style}
+              onPointerEnter={() => setHoveredCount(id)}
+              onPointerLeave={() => setHoveredCount(undefined)}
+              onFocus={() => setFocusedCount(id)}
+              onBlur={() => setFocusedCount(undefined)}
+              onClick={() => onSelect({ kind: "edge", id })}
+            />
+          ))}
         {ghost && (
           <span
             className="compound-map-ghost"
@@ -738,17 +828,11 @@ export function CompoundMap({
             style={{
               left: Math.max(
                 4,
-                Math.min(
-                  hoverPoint.current[0] + 12,
-                  viewport.current.width - 244,
-                ),
+                Math.min(tooltipPoint[0] + 12, viewport.current.width - 244),
               ),
               top: Math.max(
                 4,
-                Math.min(
-                  hoverPoint.current[1] + 12,
-                  viewport.current.height - 96,
-                ),
+                Math.min(tooltipPoint[1] + 12, viewport.current.height - 96),
               ),
             }}
           >
