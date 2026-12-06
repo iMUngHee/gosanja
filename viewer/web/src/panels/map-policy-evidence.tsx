@@ -30,6 +30,8 @@ export function MapPolicyEvidence({
         {evidence.verdict && (
           <strong>{copy.policyVerdict[evidence.verdict]}</strong>
         )}
+        {evidence.forbidden_with_test_permission &&
+          " · " + copy.policyVerdict["test-only"]}
         {evidence.verdict && rule && " · "}
         {rule && <code>{rule}</code>}
       </p>

@@ -1,4 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -53,6 +55,139 @@ test("Summary opens a second snapshot without a diff and restores its pair after
   await expect(page.getByRole("tab", { name: "Indexing gaps" })).toBeVisible();
   await page.goBack();
   await expect(summary.locator(".summary-pair kbd")).toHaveCount(2);
+});
+
+test("each Summary cycle link names its side, members and change", async ({
+  page,
+}) => {
+  const base = JSON.parse(
+    await readFile(
+      resolve(fixtures, "rust-basic/expected/manifest.json"),
+      "utf8",
+    ),
+  );
+  const sides = {
+    previous: [
+      ["stable/a.rs", "stable/b.rs"],
+      ["replace/a.rs", "replace/b.rs"],
+      ["grow/a.rs", "grow/b.rs"],
+      ["gone/a.rs", "gone/b.rs"],
+      ["split/a.rs", "split/b.rs", "split/c.rs", "split/d.rs"],
+    ],
+    current: [
+      ["stable/a.rs", "stable/b.rs"],
+      ["replace/a.rs", "replace/c.rs"],
+      ["grow/a.rs", "grow/b.rs", "grow/c.rs"],
+      ["added/a.rs", "added/b.rs"],
+      ["split/a.rs", "split/b.rs"],
+      ["split/c.rs", "split/d.rs"],
+    ],
+  };
+  const sha256 = createHash("sha256").update("x\n").digest("hex");
+  const name = (path: string) => path.replace(/[./]/g, "_");
+  const symbol = (path: string) => `cargo:cycles:${name(path)}().`;
+  const encode = (rows: object[]) =>
+    rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+  for (const [side, groups] of Object.entries(sides)) {
+    const paths = groups.flat().sort();
+    const manifest = structuredClone(base);
+    for (const field of Object.keys(manifest.counts))
+      manifest.counts[field] = 0;
+    Object.assign(manifest.counts, {
+      files: paths.length,
+      entities: paths.length,
+      relations: paths.length,
+    });
+    const tables: Record<string, string> = {
+      "manifest.json": JSON.stringify(manifest),
+      "files.jsonl": encode(
+        paths.map((path) => ({
+          path,
+          language: "rust",
+          bytes: 2,
+          lines: 1,
+          sha256,
+        })),
+      ),
+      "entities.jsonl": encode(
+        paths.map((path) => ({
+          key: symbol(path),
+          kind: "rust:function",
+          name: name(path),
+          def: { file: path, name: [0, 0, 0, 1] },
+          src: "fixture",
+        })),
+      ),
+      "relations.jsonl": encode(
+        groups.flatMap((group) =>
+          group.map((path, index) => ({
+            from: symbol(path),
+            to: symbol(group[(index + 1) % group.length]),
+            rel: "ref",
+            roles: [],
+            sites: [[path, 0, 0, 0, 1]],
+            src: "fixture",
+          })),
+        ),
+      ),
+    };
+    await page.route(`**/cycle-fixture-${side}/**`, (route) => {
+      const file = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      return route.fulfill({ body: tables[file] ?? "" });
+    });
+  }
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/cycle-fixture-current/");
+  await showSummary(page);
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Choose a snapshot to compare",
+  });
+  await dialog
+    .getByRole("textbox", { name: "Snapshot address" })
+    .fill("/cycle-fixture-previous/");
+  await dialog.getByRole("button", { name: "Open address" }).click();
+  const cycles = page.locator(".summary-widget").filter({
+    has: page.getByRole("heading", { name: "Cycles", exact: true }),
+  });
+  const link = (name: string) =>
+    cycles.getByRole("link", { name, exact: true });
+  for (const expected of [
+    "Current cycle · Files 2 · stable · a.rs, b.rs · No change",
+    "Previous cycle · Files 2 · stable · a.rs, b.rs · No change",
+    "Current cycle · Files 2 · replace · a.rs, c.rs · Member files changed",
+    "Previous cycle · Files 2 · replace · a.rs, b.rs · Member files changed",
+    "Current cycle · Files 3 · grow · a.rs, b.rs and 1 more · 2 → 3 files",
+    "Previous cycle · Files 2 · grow · a.rs, b.rs · 2 → 3 files",
+    "Current cycle · Files 2 · added · a.rs, b.rs · Added",
+    "Previous cycle · Files 2 · gone · a.rs, b.rs · Removed",
+    "Current cycle · Files 2 · split · c.rs, d.rs · No unique match",
+    "Previous cycle · Files 4 · split · a.rs, b.rs and 2 more · No unique match",
+  ]) {
+    await expect(link(expected)).toBeVisible();
+  }
+  await expect(
+    cycles.getByText("Member files changed", { exact: true }),
+  ).toBeVisible();
+  for (const [label, side] of [
+    ["Previous", "old"],
+    ["Current", "new"],
+  ]) {
+    const previous = side === "old";
+    const members = previous ? "a.rs, b.rs" : "a.rs, c.rs";
+    await link(
+      `${label} cycle · Files 2 · replace · ${members} · Member files changed`,
+    ).press("Enter");
+    await expect
+      .poll(() => {
+        const address = new URL(page.url()).searchParams.get("comparePair");
+        return address && JSON.parse(address).bookmark.cycle?.side;
+      })
+      .toBe(side);
+    await page.goBack();
+  }
 });
 
 test("cancelling a replacement leaves the accepted Summary pair open", async ({

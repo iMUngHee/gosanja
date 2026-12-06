@@ -561,6 +561,7 @@
   overflow-x: auto;
 }
 .summary-rules th,
+.summary-rules td:first-child,
 .summary-rule-pair {
   overflow-wrap: normal;
 }

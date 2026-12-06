@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, LayerState};
 use gosanja_viewer_model::structure::summary::{
@@ -96,7 +96,7 @@ pub struct SummaryPolicyRow {
     to: String,
     scope: &'static str,
     kind: &'static str,
-    references: String,
+    references: Option<String>,
     map_references: Option<usize>,
     unresolved: Option<String>,
     held: bool,
@@ -141,6 +141,7 @@ pub struct SummaryPolicy {
     held: bool,
     basis: Option<ReportCountBasis>,
     declarations: SummaryRows<SummaryPolicyRow>,
+    forbidden: Vec<SummaryPolicyRow>,
     observations: SummaryRows<SummaryPolicyRow>,
     violations: SummaryRows<SummaryViolation>,
     undeclared_pairs: usize,
@@ -163,6 +164,38 @@ fn project_policy(
     ) else {
         return Ok(None);
     };
+    let forbidden = declarations
+        .items
+        .iter()
+        .map(|row| (row.from, row.to))
+        .chain(
+            violations
+                .items
+                .iter()
+                .filter(|row| row.kind == ViolationKind::ForbiddenDependency)
+                .map(|row| (row.direction.from, row.direction.to)),
+        )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let counts = rule.forbidden_direction_counts(from, to)?;
+            Some(SummaryPolicyRow {
+                from: from.into(),
+                to: to.into(),
+                scope: if counts.test_only_permission {
+                    "test"
+                } else {
+                    "all"
+                },
+                kind: "forbidden",
+                references: counts.references.map(|count| count.to_string()),
+                map_references: map_counts.get(&(from, to)).copied(),
+                unresolved: counts.unresolved_references.map(|count| count.to_string()),
+                held: false,
+                declared: false,
+            })
+        })
+        .collect();
     Ok(Some(SummaryPolicy {
         rule: rule.name.into(),
         kind: match rule.kind {
@@ -186,12 +219,13 @@ fn project_policy(
                 PermissionScope::Test => "test",
             },
             kind: "declaration",
-            references: row.references.to_string(),
+            references: Some(row.references.to_string()),
             map_references: map_counts.get(&(row.from, row.to)).copied(),
             unresolved: Some(row.unresolved_references.to_string()),
             held: row.evidence_held,
             declared: true,
         }),
+        forbidden,
         observations: SummaryRows::project(observations, |row| SummaryPolicyRow {
             from: row.from.into(),
             to: row.to.into(),
@@ -200,7 +234,7 @@ fn project_policy(
                 ObservationKind::Placed => "placed",
                 ObservationKind::UnresolvedExternal => "unresolved-external",
             },
-            references: row.references.to_string(),
+            references: Some(row.references.to_string()),
             map_references: map_counts.get(&(row.from, row.to)).copied(),
             unresolved: None,
             held: row.evidence_held,

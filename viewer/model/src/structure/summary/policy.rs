@@ -169,6 +169,66 @@ pub struct PolicyRule<'a> {
     pub violations: &'a [PolicyViolation<'a>],
 }
 
+/// Report occurrence counts for both scopes of a forbidden direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForbiddenDirectionCounts {
+    pub references: Option<u64>,
+    pub unresolved_references: Option<u64>,
+    pub test_only_permission: bool,
+}
+
+impl PolicyRule<'_> {
+    /// Returns the report counts if this pair has a forbidden-dependency verdict.
+    ///
+    /// A placed total needs an uncovered observation matching a forbidden scope.
+    /// The total then includes all scopes of the direction, including allowed tests.
+    /// A count that exceeds the report's numeric range is unavailable.
+    #[must_use]
+    pub fn forbidden_direction_counts(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Option<ForbiddenDirectionCounts> {
+        let scopes: BTreeSet<_> = self
+            .violations
+            .iter()
+            .filter(|row| {
+                row.kind == ViolationKind::ForbiddenDependency
+                    && (row.direction.from, row.direction.to) == (from, to)
+            })
+            .map(|row| row.direction.scope)
+            .collect();
+        if scopes.is_empty() {
+            return None;
+        }
+
+        let mut confirmed = false;
+        let mut references = Some(0_u64);
+        let mut unresolved_references = Some(0_u64);
+        for row in self
+            .observations
+            .iter()
+            .filter(|row| (row.from, row.to) == (from, to))
+        {
+            let count = match row.kind {
+                ObservationKind::Placed => {
+                    confirmed |= !row.declared && scopes.contains(&row.scope);
+                    &mut references
+                }
+                ObservationKind::UnresolvedExternal => &mut unresolved_references,
+            };
+            *count = count.and_then(|count| count.checked_add(row.references));
+        }
+        Some(ForbiddenDirectionCounts {
+            references: confirmed.then_some(references).flatten(),
+            unresolved_references,
+            test_only_permission: self.declarations.iter().any(|row| {
+                (row.from, row.to) == (from, to) && row.permission == PermissionScope::Test
+            }),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PolicyView<'a> {
     pub scope: PolicyScope<'a>,
@@ -398,4 +458,154 @@ fn violation_identity<'a>(
         row.direction.to,
         row.direction.scope,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PRODUCTION: ObservedDirection<'static> = ObservedDirection {
+        from: "entry",
+        to: "views",
+        scope: EvidenceScope::Production,
+        kind: ObservationKind::Placed,
+        references: 2,
+        declared: false,
+        evidence_held: false,
+    };
+    const TEST: ObservedDirection<'static> = ObservedDirection {
+        scope: EvidenceScope::Test,
+        references: 3,
+        declared: true,
+        ..PRODUCTION
+    };
+    const VIOLATION: PolicyViolation<'static> = PolicyViolation {
+        kind: ViolationKind::ForbiddenDependency,
+        direction: ViolationDirection {
+            from: "entry",
+            to: "views",
+            scope: EvidenceScope::Production,
+            sites: &[PolicySite {
+                file: "src/lib.rs",
+                line: 3,
+            }],
+            remaining_sites: 0,
+        },
+        cycle: &[],
+        remaining_cycle_edges: 0,
+    };
+    const RULE: PolicyRule<'static> = PolicyRule {
+        policy_id: "fixture",
+        name: "rendering",
+        kind: PolicyRuleKind::AllowedDependencies,
+        status: PolicyStatus::Violation,
+        held: false,
+        groups: &[],
+        declarations: &[DeclaredDirection {
+            from: "entry",
+            to: "views",
+            permission: PermissionScope::Test,
+            references: 3,
+            unresolved_references: 0,
+            evidence_held: false,
+        }],
+        observations: &[
+            PRODUCTION,
+            TEST,
+            ObservedDirection {
+                kind: ObservationKind::UnresolvedExternal,
+                references: 7,
+                ..PRODUCTION
+            },
+            ObservedDirection {
+                from: "views",
+                to: "entry",
+                references: 13,
+                ..PRODUCTION
+            },
+        ],
+        violations: &[VIOLATION],
+    };
+
+    #[test]
+    fn forbidden_count_covers_the_pair_and_keeps_uncertain_targets_separate() {
+        assert_eq!(
+            RULE.forbidden_direction_counts("entry", "views"),
+            Some(ForbiddenDirectionCounts {
+                references: Some(5),
+                unresolved_references: Some(7),
+                test_only_permission: true,
+            })
+        );
+        assert_eq!(RULE.forbidden_direction_counts("views", "entry"), None);
+        let other_permissions = PolicyRule {
+            declarations: &[
+                DeclaredDirection {
+                    permission: PermissionScope::All,
+                    ..RULE.declarations[0]
+                },
+                DeclaredDirection {
+                    from: "views",
+                    to: "entry",
+                    ..RULE.declarations[0]
+                },
+            ],
+            ..RULE
+        };
+        assert!(
+            !other_permissions
+                .forbidden_direction_counts("entry", "views")
+                .unwrap()
+                .test_only_permission
+        );
+        let cycle_rule = PolicyRule {
+            violations: &[PolicyViolation {
+                kind: ViolationKind::CycleRegression,
+                ..VIOLATION
+            }],
+            ..RULE
+        };
+        assert_eq!(
+            cycle_rule.forbidden_direction_counts("entry", "views"),
+            None
+        );
+    }
+
+    #[test]
+    fn forbidden_count_requires_a_matching_placed_observation_and_a_safe_sum() {
+        let declared_only = PolicyRule {
+            observations: &[ObservedDirection {
+                declared: true,
+                ..PRODUCTION
+            }],
+            ..RULE
+        };
+        let other_scope = PolicyRule {
+            observations: &[ObservedDirection {
+                declared: false,
+                ..TEST
+            }],
+            ..RULE
+        };
+        let overflow = PolicyRule {
+            observations: &[
+                ObservedDirection {
+                    references: u64::MAX,
+                    ..PRODUCTION
+                },
+                TEST,
+            ],
+            ..RULE
+        };
+        for rule in [declared_only, other_scope, overflow] {
+            assert_eq!(
+                rule.forbidden_direction_counts("entry", "views"),
+                Some(ForbiddenDirectionCounts {
+                    references: None,
+                    unresolved_references: Some(0),
+                    test_only_permission: true,
+                })
+            );
+        }
+    }
 }

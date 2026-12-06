@@ -52,6 +52,11 @@ export const SummaryAccessContext = createContext<SummaryAccess | undefined>(
 
 const root = { kind: "snapshot" } as const;
 const policyFile = "gosanja.toml";
+const ruleMarks = {
+  allowed: { glyph: "✓", color: "var(--green)" },
+  "test-only": { glyph: "◐", color: "var(--amber)" },
+  violation: { glyph: "×", color: "var(--red)" },
+};
 
 function scopeForFile(path: string) {
   const end = path.lastIndexOf("/");
@@ -134,6 +139,17 @@ export function Dashboard({ openMap }: DashboardProps) {
   const active = access;
   const { current, previous, comparison } = result;
   const rule = current.policy;
+  const ruleRows = rule
+    ? [
+        ...rule.forbidden,
+        ...rule.declarations.items.filter(
+          (declared) =>
+            !rule.forbidden.some(
+              (row) => row.from === declared.from && row.to === declared.to,
+            ),
+        ),
+      ]
+    : [];
   const missingRule = !rule && !active.policyProblem;
   const noPolicyFile = t(
     `${policyFile}이 없는 스냅샷입니다.`,
@@ -265,18 +281,22 @@ export function Dashboard({ openMap }: DashboardProps) {
       });
     else openCycle(cycle, side === "old" ? active.previousInput : undefined);
   };
+  const cycleFiles = (cycle: SummaryCycle) =>
+    t("파일", "Files") + " " + number(cycle.files);
+  const cycleMembers = (cycle: SummaryCycle) =>
+    cycle.first_files.join(", ") +
+    (cycle.other_files > 0
+      ? " " +
+        t(
+          `외 ${number(cycle.other_files)}개`,
+          `and ${number(cycle.other_files)} more`,
+        )
+      : "");
+  const cycleName = (cycle: SummaryCycle) =>
+    [cycleFiles(cycle), cycle.directory, cycleMembers(cycle)].join(" · ");
   const cycleLabel = (cycle: SummaryCycle) => (
     <span className="summary-item-label">
-      <code>{cycle.directory}</code>
-      <small>
-        {cycle.first_files.join(", ")}
-        {cycle.other_files > 0 &&
-          " " +
-            t(
-              `외 ${number(cycle.other_files)}개`,
-              `and ${number(cycle.other_files)} more`,
-            )}
-      </small>
+      <code>{cycle.directory}</code> <small>{cycleMembers(cycle)}</small>
     </span>
   );
   const fileLabel = (path: string) => {
@@ -702,6 +722,25 @@ export function Dashboard({ openMap }: DashboardProps) {
                 const target = entry.current ?? entry.previous;
                 if (!target) return null;
                 const old = entry.previous;
+                const current = entry.current;
+                const changed = entry.files_delta;
+                const state =
+                  old && current
+                    ? changed
+                      ? t(
+                          `${number(old.files)}개 → ${number(current.files)}개`,
+                          `${number(old.files)} → ${number(current.files)} files`,
+                        )
+                      : old.id === current.id
+                        ? t("변화 없음", "No change")
+                        : t("구성 파일 변경", "Member files changed")
+                    : entry.kind === "added"
+                      ? t("새로 생김", "Added")
+                      : entry.kind === "removed"
+                        ? t("없어짐", "Removed")
+                        : t("대응을 확인할 수 없음", "No unique match");
+                const currentName = t("현재 순환", "Current cycle");
+                const previousName = t("이전 순환", "Previous cycle");
                 return (
                   <div
                     className={"summary-cycle-pair summary-cycle-" + entry.kind}
@@ -713,43 +752,47 @@ export function Dashboard({ openMap }: DashboardProps) {
                     }
                   >
                     <LinkRow
+                      title={[
+                        current ? currentName : previousName,
+                        cycleName(target),
+                        state,
+                      ].join(" · ")}
                       onPress={() =>
-                        openCycleChange(target, entry.current ? "new" : "old")
+                        openCycleChange(target, current ? "new" : "old")
                       }
                     >
-                      <span>
-                        {t("파일", "Files")} {number(target.files)}
-                      </span>
+                      <span>{cycleFiles(target)}</span>
                       {cycleLabel(target)}
                     </LinkRow>
-                    {old && entry.current && (
-                      <LinkRow onPress={() => openCycleChange(old, "old")}>
-                        {entry.files_delta === 0 ? (
-                          <span className="summary-unchanged">
-                            {t("변화 없음", "No change")}
-                          </span>
-                        ) : (
+                    {old && current && (
+                      <LinkRow
+                        title={[previousName, cycleName(old), state].join(
+                          " · ",
+                        )}
+                        onPress={() => openCycleChange(old, "old")}
+                      >
+                        {changed ? (
                           <>
-                            {number(old.files)} → {number(entry.current.files)}
-                            {entry.files_delta != null && (
-                              <strong className="summary-count-change">
-                                {entry.files_delta > 0 ? "▲" : "▼"}{" "}
-                                {number(Math.abs(entry.files_delta))}
-                              </strong>
-                            )}
+                            {number(old.files)} → {number(current.files)}
+                            <strong className="summary-count-change">
+                              {changed > 0 ? "▲" : "▼"}{" "}
+                              {number(Math.abs(changed))}
+                            </strong>
                           </>
+                        ) : (
+                          <span
+                            className={
+                              old.id === current.id
+                                ? "summary-unchanged"
+                                : undefined
+                            }
+                          >
+                            {state}
+                          </span>
                         )}
                       </LinkRow>
                     )}
-                    {entry.kind !== "matched" && (
-                      <span>
-                        {entry.kind === "added"
-                          ? t("새로 생김", "Added")
-                          : entry.kind === "removed"
-                            ? t("없어짐", "Removed")
-                            : t("대응을 확인할 수 없음", "No unique match")}
-                      </span>
-                    )}
+                    {entry.kind !== "matched" && <span>{state}</span>}
                   </div>
                 );
               })}
@@ -762,10 +805,13 @@ export function Dashboard({ openMap }: DashboardProps) {
             <>
               {comparison && support(comparison.cycle_groups.issues)}
               {current.cycles.items.map((cycle) => (
-                <LinkRow key={cycle.id} start onPress={() => openCycle(cycle)}>
-                  <span>
-                    {t("파일", "Files")} {number(cycle.files)}
-                  </span>
+                <LinkRow
+                  key={cycle.id}
+                  title={cycleName(cycle)}
+                  start
+                  onPress={() => openCycle(cycle)}
+                >
+                  <span>{cycleFiles(cycle)}</span>
                   {cycleLabel(cycle)}
                 </LinkRow>
               ))}
@@ -1082,44 +1128,79 @@ export function Dashboard({ openMap }: DashboardProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {rule.declarations.items.map((row) => (
-                      <tr key={row.from + "\n" + row.to + row.scope}>
-                        <td>
-                          {row.held
-                            ? t("보류", "Held")
+                    {ruleRows.map((row) => {
+                      const verdict =
+                        row.kind === "forbidden"
+                          ? "violation"
+                          : row.held
+                            ? "held"
                             : row.scope === "test"
-                              ? t("테스트만", "Tests only")
-                              : t("허용", "Allowed")}
-                        </td>
-                        <td>
-                          <Link
-                            onPress={() => policyDirection(row.from, row.to)}
-                          >
-                            <code className="summary-rule-pair">
-                              <span className="summary-rule-module">
-                                {row.from}
-                              </span>{" "}
-                              <span className="summary-rule-target">
-                                →{" "}
-                                <span className="summary-rule-module">
-                                  {row.to}
-                                </span>
+                              ? "test-only"
+                              : "allowed";
+                      const mark =
+                        verdict === "held" ? undefined : ruleMarks[verdict];
+                      return (
+                        <tr key={row.from + "\n" + row.to + row.scope}>
+                          <td>
+                            {mark && (
+                              <span
+                                aria-hidden="true"
+                                style={{ color: mark.color }}
+                              >
+                                {mark.glyph}
+                                {"\u00a0"}
                               </span>
-                            </code>
-                          </Link>
-                        </td>
-                        <td>{number(row.references)}</td>
-                        <td className="summary-count-basis">
-                          {row.map_references === undefined
-                            ? t("선 없음", "No line")
-                            : BigInt(row.references) ===
-                                BigInt(row.map_references)
-                              ? t("같음", "Same")
-                              : number(row.map_references)}
-                        </td>
-                        <td>{number(row.unresolved ?? "0")}</td>
-                      </tr>
-                    ))}
+                            )}
+                            {verdict === "violation"
+                              ? copy.policyVerdict.violation +
+                                (row.scope === "test"
+                                  ? " · " + copy.policyVerdict["test-only"]
+                                  : "")
+                              : verdict === "held"
+                                ? t("보류", "Held")
+                                : verdict === "test-only"
+                                  ? t("테스트만", "Tests only")
+                                  : t("허용", "Allowed")}
+                          </td>
+                          <td>
+                            <Link
+                              onPress={() => policyDirection(row.from, row.to)}
+                            >
+                              <code className="summary-rule-pair">
+                                <span className="summary-rule-module">
+                                  {row.from}
+                                </span>{" "}
+                                <span className="summary-rule-target">
+                                  →{" "}
+                                  <span className="summary-rule-module">
+                                    {row.to}
+                                  </span>
+                                </span>
+                              </code>
+                            </Link>
+                          </td>
+                          <td>
+                            {row.references === undefined
+                              ? copy.countUnavailable
+                              : number(row.references)}
+                          </td>
+                          <td className="summary-count-basis">
+                            {row.map_references === undefined
+                              ? t("선 없음", "No line")
+                              : row.references !== undefined &&
+                                  BigInt(row.references) ===
+                                    BigInt(row.map_references)
+                                ? t("같음", "Same")
+                                : number(row.map_references)}
+                          </td>
+                          <td>
+                            {row.unresolved === undefined
+                              ? copy.countUnavailable
+                              : number(row.unresolved)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1155,7 +1236,7 @@ export function Dashboard({ openMap }: DashboardProps) {
                         : row.declared
                           ? t("참조", "References")
                           : t("규칙에 없음", "Undeclared")}{" "}
-                      {number(row.references)}
+                      {row.references !== undefined && number(row.references)}
                     </span>
                   </LinkRow>
                 ))}

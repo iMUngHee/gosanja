@@ -339,6 +339,7 @@ pub struct MapPolicyDirection {
     verdict: Option<MapPolicyVerdict>,
     references: Option<String>,
     unplaced: Option<String>,
+    forbidden_with_test_permission: bool,
     locations: Vec<Location>,
     remaining_sites: usize,
     observations: Vec<MapPolicyObservation>,
@@ -1066,6 +1067,15 @@ fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDir
         .declarations
         .iter()
         .find(|row| row.from == from && row.to == to);
+    let forbidden = policy.forbidden_direction_counts(from, to);
+    let (references, unplaced) = if let Some(counts) = forbidden {
+        (counts.references, counts.unresolved_references)
+    } else {
+        (
+            declared.map(|row| row.references),
+            declared.map(|row| row.unresolved_references),
+        )
+    };
     let matching = policy
         .violations
         .iter()
@@ -1099,8 +1109,9 @@ fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDir
     };
     MapPolicyDirection {
         verdict,
-        references: declared.map(|row| row.references.to_string()),
-        unplaced: declared.map(|row| row.unresolved_references.to_string()),
+        references: references.map(|count| count.to_string()),
+        unplaced: unplaced.map(|count| count.to_string()),
+        forbidden_with_test_permission: forbidden.is_some_and(|row| row.test_only_permission),
         locations,
         remaining_sites,
         observations: policy

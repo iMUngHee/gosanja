@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -370,7 +371,28 @@ test("a verified policy bundle reaches the same canvas and opens reported eviden
   await expect(
     panel(page).getByRole("region", { name: "Structure rule report" }),
   ).toBeVisible();
+  const permissions = await Promise.all(
+    [
+      ["Allowed", "✓"],
+      ["Tests only", "◐"],
+    ].map(async ([label, glyph]) => ({
+      label,
+      glyph,
+      color: await page
+        .locator(".map-legend")
+        .getByText(glyph + " " + label, { exact: true })
+        .evaluate((mark) => getComputedStyle(mark).color),
+    })),
+  );
   await showSummary(page);
+  for (const { label, glyph, color } of permissions) {
+    const mark = page
+      .locator(".summary-rules")
+      .getByRole("cell", { name: label, exact: true })
+      .locator('[aria-hidden="true"]');
+    await expect(mark).toHaveText(glyph);
+    await expect(mark).toHaveCSS("color", color);
+  }
   await page.evaluate(() => {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (
@@ -422,6 +444,78 @@ test("a verified policy bundle reaches the same canvas and opens reported eviden
     document.dispatchEvent(new Event("release-direction-evidence")),
   );
   await expect(evidence.locator(".map-evidence-rows li").first()).toBeVisible();
+});
+
+test("a forbidden dependency shows separate verified report and map counts", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  const policy = (
+    await readFile(resolve(attachment, "gosanja.toml"), "utf8")
+  ).replace('{ from = "entry", to = "views" }, ', "");
+  const report = JSON.parse(
+    await readFile(resolve(attachment, "expected/example-report.json"), "utf8"),
+  );
+  report["policy-id"] =
+    "sha256:" + createHash("sha256").update(policy).digest("hex");
+  report.status = "violation";
+  const [rule] = report.rules;
+  rule.status = "violation";
+  rule.allowed = rule.allowed.filter(
+    (row: { from: string }) => row.from !== "entry",
+  );
+  rule.directions.declared = rule.directions.declared.filter(
+    (row: { from: string }) => row.from !== "entry",
+  );
+  Object.assign(rule.directions.observed[0], { count: 5, declared: false });
+  rule.violations = [
+    {
+      kind: "forbidden-dependency",
+      from: "entry",
+      to: "views",
+      scope: "production",
+      sites: [{ file: "src/lib.rs", line: 3 }],
+      "remaining-sites": 0,
+      "remaining-cycle-edges": 0,
+    },
+  ];
+  await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+    route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+  );
+  await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+    route.fulfill({ body: policy }),
+  );
+  await page.route("**/snap/snapshot-bundle/structure-report.json", (route) =>
+    route.fulfill({ json: report }),
+  );
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  await page
+    .getByRole("link", { name: /Structure rule violations 1/ })
+    .press("Enter");
+  const evidence = panel(page).getByRole("region", {
+    name: "Structure rule report",
+  });
+  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+  const forbiddenColor = await page
+    .locator(".map-legend")
+    .getByText("× Forbidden", { exact: true })
+    .evaluate((mark) => getComputedStyle(mark).color);
+  await evidence.getByRole("button", { name: /^src\/lib\.rs:/ }).press("Enter");
+  await expect(source(page)).toContainText("SHA-256 verified");
+  await showSummary(page);
+  const row = page.locator(".summary-rules").getByRole("row", {
+    name: /Forbidden entry → views/,
+  });
+  const permission = row.getByRole("cell", { name: "Forbidden", exact: true });
+  await expect(permission).toHaveCSS("overflow-wrap", "normal");
+  const mark = permission.locator('[aria-hidden="true"]');
+  await expect(mark).toHaveText("×");
+  await expect(mark).toHaveCSS("color", forbiddenColor);
+  await expect(row.getByRole("cell").nth(2)).toHaveText("5");
+  await expect(row.getByRole("cell").nth(3)).toHaveText("3");
+  await row.getByRole("link", { name: "entry → views" }).press("Enter");
+  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
 });
 
 test("an expired cycle is explicit and its parent scope stays available", async ({
@@ -485,7 +579,10 @@ test("an actual cycle from Summary opens its exact files and restores the same i
   await page
     .locator(".summary-widget")
     .filter({ has: page.getByRole("heading", { name: "Cycles", exact: true }) })
-    .getByRole("link", { name: /Files 2.*src/ })
+    .getByRole("link", {
+      name: "Files 2 · src · lib.rs, views.rs",
+      exact: true,
+    })
     .click();
   await expect.poll(() => address(page).map.scope?.kind).toBe("cycle");
   const cycle = address(page).map.scope;
