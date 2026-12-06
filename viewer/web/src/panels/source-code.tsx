@@ -16,12 +16,15 @@ const rowHeight = 19.5;
 const overscan = 10;
 const maximumHeight = 12_000_000;
 
+export type SourceReferenceTarget = { href: string; open: () => void };
+
 type Props = {
   source: SourceText;
   revision: number;
   send: Send;
   anchor?: VisualAnchor;
   kind?: Location["kind"];
+  referenceTarget?: SourceReferenceTarget | null;
   match?: [start: number, length: number];
   jump?: { line: number };
   wrap: boolean;
@@ -35,6 +38,7 @@ export function SourceCode({
   send,
   anchor,
   kind,
+  referenceTarget,
   match,
   jump,
   wrap,
@@ -260,6 +264,8 @@ export function SourceCode({
                     kind,
                     found,
                     match?.[1],
+                    referenceTarget,
+                    messages.referenceTargetUnavailable,
                   )}
                 </code>
               </div>
@@ -302,6 +308,8 @@ function highlight(
   kind?: Location["kind"],
   found?: number,
   length = 0,
+  referenceTarget?: SourceReferenceTarget | null,
+  missingTarget?: string,
 ) {
   function paint(from: number, to: number) {
     let offset = from;
@@ -362,7 +370,32 @@ function highlight(
   return (
     <>
       {paint(0, start)}
-      <mark className={kind}>{paint(start, end)}</mark>
+      <mark
+        className={kind}
+        title={referenceTarget === null ? missingTarget : undefined}
+      >
+        {referenceTarget && line === anchor.line ? (
+          <a
+            className="source-reference-link"
+            href={referenceTarget.href}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              referenceTarget.open();
+            }}
+          >
+            {paint(start, end)}
+          </a>
+        ) : (
+          paint(start, end)
+        )}
+      </mark>
       {paint(end, text.length)}
     </>
   );

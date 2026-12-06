@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import type {
   CompoundMapInput,
@@ -22,12 +23,34 @@ import {
   type CompoundFrame,
 } from "./compound-painter.ts";
 import { loadMap } from "./structure-map.tsx";
+import {
+  paintDefinitionCard,
+  type DefinitionCard,
+  type DefinitionCameraControl,
+  type DefinitionFocus,
+} from "./definition-card.ts";
 
 type InputCard = CompoundMapInput["items"][number];
 type InputDirection = CompoundMapInput["directions"][number];
 type Position = [number, number];
 type Pins = NonNullable<CompoundMapInput["pins"]>;
 type Viewport = { width: number; height: number };
+function openCamera(
+  map: CompoundMapScene,
+  width: number,
+  height: number,
+  focus: DefinitionFocus | undefined,
+) {
+  if (!map.fit_initial(width, height) || !focus) return;
+  if (focus.opening) {
+    const fitted = map.view_state();
+    map.zoom_at(0, 0, focus.opening.zoom / fitted.zoom);
+    fitted.free();
+    map.align_item(focus.id, ...focus.opening.position);
+  } else {
+    map.reveal_item(focus.id, width, height);
+  }
+}
 type CountBox = {
   id: number;
   left: number;
@@ -105,6 +128,9 @@ export function CompoundMap({
   icon,
   describe,
   theme,
+  definitionCards,
+  definitionFocus,
+  definitionCamera,
 }: {
   items: InputCard[];
   directions: InputDirection[];
@@ -130,6 +156,9 @@ export function CompoundMap({
   icon: ReadonlyMap<number, HTMLImageElement>;
   describe: (item: MapItem) => string[];
   theme: string;
+  definitionCards?: ReadonlyMap<number, DefinitionCard>;
+  definitionFocus?: DefinitionFocus;
+  definitionCamera?: RefObject<DefinitionCameraControl | undefined>;
 }) {
   const items = useMemo(
     () =>
@@ -166,8 +195,40 @@ export function CompoundMap({
   const [zoom, setZoom] = useState(1);
   const [zoomInput, setZoomInput] = useState<string>();
   const [overview, setOverview] = useState(false);
+  const [offscreen, setOffscreen] = useState<[number, number][]>([]);
+  const focusRequest = useRef(definitionFocus);
+  focusRequest.current = definitionFocus;
   const [ghost, setGhost] = useState<{ origin: Position; size: Position }>();
   const unplacedLabels = useRef("");
+
+  useEffect(() => {
+    if (!definitionCamera) return;
+    definitionCamera.current = {
+      anchor(id) {
+        const map = active.current?.map;
+        const point = map?.item_anchor(id);
+        if (!map || !point) return undefined;
+        const { width, height } = viewport.current;
+        if (
+          point[0] < 0 ||
+          point[0] > width ||
+          point[1] < 0 ||
+          point[1] > height
+        )
+          return undefined;
+        const state = map.view_state();
+        const anchor = {
+          position: [point[0], point[1]] as Position,
+          zoom: state.zoom,
+        };
+        state.free();
+        return anchor;
+      },
+    };
+    return () => {
+      definitionCamera.current = undefined;
+    };
+  }, [definitionCamera]);
 
   useEffect(() => {
     const area = host.current;
@@ -178,16 +239,31 @@ export function CompoundMap({
       const previous = viewport.current;
       viewport.current = next;
       if (active.current && next.width && next.height) {
-        if (fitAll) active.current.map.fit(next.width, next.height);
-        else if (!previous.width || !previous.height)
-          active.current.map.fit_initial(next.width, next.height);
-        else if (paired && Math.abs(next.height - previous.height) >= 90)
-          active.current.map.fit(next.width, next.height);
-        else
-          active.current.map.pan(
+        const { map } = active.current;
+        const focus = focusRequest.current;
+        if (fitAll) map.fit(next.width, next.height);
+        else if (!previous.width || !previous.height) {
+          openCamera(map, next.width, next.height, focus);
+        } else if (paired && Math.abs(next.height - previous.height) >= 90) {
+          map.fit(next.width, next.height);
+        } else if (!focus) {
+          map.pan(
             (next.width - previous.width) / 2,
             (next.height - previous.height) / 2,
           );
+        } else if (
+          !focus.opening &&
+          (next.width < previous.width || next.height < previous.height)
+        ) {
+          const subject = Uint32Array.of(focus.id);
+          if (
+            !map.offscreen_items(subject, previous.width, previous.height)
+              .length &&
+            map.offscreen_items(subject, next.width, next.height).length
+          ) {
+            map.reveal_item(focus.id, next.width, next.height);
+          }
+        }
       }
       setPaint((value) => value + 1);
     });
@@ -267,7 +343,7 @@ export function CompoundMap({
         const { width, height } = viewport.current;
         const previous = active.current;
         if (fitAll) map.fit(width, height);
-        else map.fit_initial(width, height);
+        else openCamera(map, width, height, focusRequest.current);
         const saved =
           !fitAll &&
           previous &&
@@ -463,6 +539,24 @@ export function CompoundMap({
       mono,
     };
     const mini = map.minimap(size.width, size.height, 144, 96);
+    const peers = definitionFocus?.peers.length
+      ? [definitionFocus.id, ...definitionFocus.peers]
+      : undefined;
+    const missed = peers?.length
+      ? map.offscreen_items(Uint32Array.from(peers), size.width, size.height)
+      : [];
+    const peerPositions: [number, number][] = [];
+    for (let index = 0; index < missed.length; index += 2)
+      peerPositions.push([missed[index], missed[index + 1]]);
+    setOffscreen((previous) =>
+      previous.length === peerPositions.length &&
+      previous.every(
+        ([side, id], index) =>
+          side === peerPositions[index][0] && id === peerPositions[index][1],
+      )
+        ? previous
+        : peerPositions,
+    );
     const visibleCounts: CountBox[] = [];
     paintCompound(context, size, backing, displayFrame, state, colors, {
       hidden: history?.hiddenDirections ?? new Set(),
@@ -559,6 +653,27 @@ export function CompoundMap({
         if (!item) return;
         const selectedCard =
           !count && selected?.kind === "card" && selected.id === id;
+        const definition = definitionCards?.get(id);
+        if (definition) {
+          paintDefinitionCard(ctx, [x, y, width, height], definition, {
+            zoom: state.zoom,
+            mono,
+            label: colorText,
+            muted: css("--muted"),
+            base: container ? colors.background : colors.card,
+            border: accent,
+            edge: css("--map-kind-directory"),
+            selected: selectedCard,
+            connected: selectedOrNeighbor,
+            group: container,
+            viewport: [
+              -state.x / state.zoom,
+              (size.width - state.x) / state.zoom,
+            ],
+            formatNumber,
+          });
+          return;
+        }
         const change = history?.itemChange.get(id);
         const tint =
           change === "removed"
@@ -711,6 +826,8 @@ export function CompoundMap({
   }, [
     activeCount,
     alwaysLabels,
+    definitionCards,
+    definitionFocus,
     directions,
     formatNumber,
     hover,
@@ -987,6 +1104,36 @@ export function CompoundMap({
             if (picked?.kind === "card") enter(picked.id);
           }}
         />
+        {definitionFocus &&
+          [0, 1, 2, 3].map((side) => {
+            const candidates = offscreen.filter(([edge]) => edge === side);
+            const id = candidates.at(0)?.[1];
+            const item = id === undefined ? undefined : items[id];
+            if (id === undefined || !item) return null;
+            const returning = id === definitionFocus.id;
+            const description = returning
+              ? definitionFocus.returnLabel
+              : definitionFocus.revealLabel(candidates.length, item.label);
+            return (
+              <button
+                key={side}
+                type="button"
+                className="map-peer-reveal"
+                data-side={side}
+                aria-label={description}
+                title={description}
+                onClick={() => {
+                  const { width, height } = viewport.current;
+                  active.current?.map.reveal_item(id, width, height);
+                  setPaint((value) => value + 1);
+                  canvas.current?.focus();
+                }}
+              >
+                {returning ? "↩" : ["←", "→", "↑", "↓"][side]}
+                {!returning && " " + formatNumber(candidates.length)}
+              </button>
+            );
+          })}
         {countBoxes
           .filter(({ id }) => directions[id])
           .map(({ id, ...style }) => (

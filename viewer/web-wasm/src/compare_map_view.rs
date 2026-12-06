@@ -210,6 +210,7 @@ struct PairDirection {
 
 fn card(item: MapItem<'_>) -> MapCard {
     MapCard {
+        definition: None,
         key: item.id.into(),
         parent: item.parent.map(Into::into),
         expanded: item.expanded,
@@ -252,7 +253,7 @@ fn with_map<T>(
     };
     let previous = previous.comparison_view(request.scope.native(), filter)?;
     let current = current.comparison_view(request.scope.native(), filter)?;
-    let expanded: Vec<_> = request.expanded.iter().map(MapKey::native).collect();
+    let expanded: Vec<_> = request.expanded.iter().filter_map(MapKey::native).collect();
     let changes: Vec<_> = request
         .changes
         .iter()
@@ -283,8 +284,16 @@ pub(crate) fn direction_evidence(
     request: &PairedDirectionEvidenceRequest,
 ) -> Result<PairedDirectionEvidence, SummaryError> {
     with_map(snapshots, &request.map, |pair, _| {
-        let from = request.direction.from.native();
-        let to = request.direction.to.native();
+        let from = request
+            .direction
+            .from
+            .native()
+            .ok_or(SummaryError::UnknownScope)?;
+        let to = request
+            .direction
+            .to
+            .native()
+            .ok_or(SummaryError::UnknownScope)?;
         let row = pair
             .directions
             .into_iter()

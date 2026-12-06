@@ -34,7 +34,7 @@ pub use comparison::{
 pub use definitions::{
     DefinitionDirection, DefinitionEndpoint, DefinitionExpansion, DefinitionFilterImpact,
     DefinitionMap, DefinitionMapItem, DefinitionMapQuery, DefinitionMapView, DefinitionReference,
-    DefinitionTestImpact,
+    DefinitionTestImpact, definition_identity,
 };
 pub use dependencies::{
     Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencyRoleCount,
@@ -104,6 +104,7 @@ pub enum ReferenceBasis<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SummaryError {
+    AmbiguousDefinition,
     InvalidPolicyFiles,
     UnknownScope,
     UnknownPolicyRule,
@@ -114,6 +115,7 @@ pub enum SummaryError {
 impl fmt::Display for SummaryError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AmbiguousDefinition => out.write_str("definition identity matches multiple keys"),
             Self::InvalidPolicyFiles => {
                 out.write_str("policy membership contains invalid or duplicate entries")
             }

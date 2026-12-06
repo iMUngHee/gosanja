@@ -145,6 +145,14 @@ tests and roles and keep their observations when the line minimum changes.
 Use only rows with a recorded site for located-site totals, and keep peers
 without a primary definition explicit.
 
+The browser's file scope carries a parent scope and the Whole file or
+Selected definition view. Definition identities are full SHA-256 digests
+of the exact snapshot keys, encoded as unpadded URL-safe Base64. A focused
+address carries the anchor once. Expand and collapse state stays with the
+file and view in the current tab. The native projection supplies the
+original endpoints and the placed target for each reference site. The
+source pane can follow that target from the highlighted name.
+
 ## Loading attached policy evidence
 
 Use `ReportedSnapshotBuilder::begin(manifest_bytes, Limits)` to open a

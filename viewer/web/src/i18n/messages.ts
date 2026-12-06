@@ -372,6 +372,8 @@ const messages = {
   fullSource: "Full verified source",
   verifiedSource: "Verified source text",
   recordedSourcePoint: "Recorded source point",
+  referenceTargetUnavailable:
+    "The snapshot has no source location for the referenced definition.",
   sourceLine: "Line",
   sourceColumn: "Column",
   byteColumn: "Recorded column in UTF-8 bytes",

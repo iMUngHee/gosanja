@@ -255,6 +255,22 @@ export function MapDependencyEvidence({
                     {site.location && snippet !== undefined && (
                       <SitePreview line={snippet} location={site.location} />
                     )}
+                    {site.definition && (
+                      <small
+                        className="map-site-definition"
+                        title={
+                          site.from + " → " + site.to + " · " + site.provenance
+                        }
+                      >
+                        {site.definition.from_name} → {site.definition.to_name}
+                        {site.definition.roles.length
+                          ? " · " +
+                            site.definition.roles
+                              .map((role) => roles[role] ?? roles.unknown)
+                              .join(", ")
+                          : ""}
+                      </small>
+                    )}
                     {site.target && (
                       <button
                         className="map-site-target"

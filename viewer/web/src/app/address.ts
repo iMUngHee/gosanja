@@ -2,6 +2,7 @@ import type {
   Location,
   MapKey,
   MapParentScope,
+  MapScope,
   MapSelectionKey,
   Route,
 } from "../../bindings/gosanja_web.js";
@@ -163,7 +164,8 @@ function mapParentFrom(value: unknown): MapParentScope | undefined {
 }
 
 function mapKeyFrom(value: unknown): MapKey | undefined {
-  const { kind, path, module, name } = record(value);
+  const { kind, path, module, name, token } = record(value);
+  if (kind === "definition" && definitionToken(token)) return { kind, token };
   if ((kind === "directory" || kind === "file") && typeof path === "string")
     return { kind, path };
   if (kind === "policy-module" && typeof name === "string")
@@ -174,6 +176,20 @@ function mapKeyFrom(value: unknown): MapKey | undefined {
     typeof path === "string"
   )
     return { kind, module, path };
+}
+
+function definitionToken(value: unknown): value is string {
+  return typeof value === "string" && /^d:[A-Za-z0-9_-]{43}$/.test(value);
+}
+
+function enclosingMapScope(
+  value: unknown,
+): Exclude<MapScope, { kind: "file" }> | undefined {
+  const data = record(value);
+  const parent = mapParentFrom(data.parent);
+  return data.kind === "cycle" && typeof data.id === "string" && parent
+    ? { kind: "cycle", id: data.id, parent }
+    : mapParentFrom(value);
 }
 
 function mapSelectionFrom(value: unknown): MapSelectionKey | undefined {
@@ -193,6 +209,8 @@ function mapSelectionFrom(value: unknown): MapSelectionKey | undefined {
   }
   if (kind === "file" && typeof path === "string") return { kind, path };
   if (kind === "definition" && typeof key === "string") return { kind, key };
+  if (kind === "definition-group" && typeof key === "string")
+    return { kind, key };
   if (
     kind === "policy-direction" &&
     typeof rule === "string" &&
@@ -211,11 +229,25 @@ function mapSelectionFrom(value: unknown): MapSelectionKey | undefined {
 function mapFrom(value: unknown): MapBookmark | undefined {
   const saved = record(value);
   const data = record(saved.scope);
-  const parent = mapParentFrom(data.parent);
-  const scope =
-    data.kind === "cycle" && typeof data.id === "string" && parent
-      ? { kind: "cycle" as const, id: data.id, parent }
-      : mapParentFrom(saved.scope);
+  let scope: MapScope | undefined = enclosingMapScope(saved.scope);
+  if (data.kind === "file" && typeof data.path === "string" && data.path) {
+    const parent = enclosingMapScope(data.parent);
+    const view = record(data.view);
+    if (parent && view.kind === "whole")
+      scope = {
+        kind: "file",
+        path: data.path,
+        parent,
+        view: { kind: "whole" },
+      };
+    if (parent && view.kind === "focused" && definitionToken(view.anchor))
+      scope = {
+        kind: "file",
+        path: data.path,
+        parent,
+        view: { kind: "focused", anchor: view.anchor },
+      };
+  }
   if (!scope) return;
   const expanded = Array.isArray(saved.expanded)
     ? saved.expanded.map(mapKeyFrom)
@@ -235,9 +267,10 @@ function mapFrom(value: unknown): MapBookmark | undefined {
         ? saved.policyRule
         : undefined,
     selection: mapSelectionFrom(saved.selection),
-    expanded: expanded?.every((entry) => entry !== undefined)
-      ? expanded
-      : undefined,
+    expanded:
+      scope.kind !== "file" && expanded?.every((entry) => entry !== undefined)
+        ? expanded
+        : undefined,
     roles: mapRoles.filter((role) => roles.includes(role)),
     minimum: natural(saved.minimum),
     panel: panels.find((panel) => panel === saved.panel),

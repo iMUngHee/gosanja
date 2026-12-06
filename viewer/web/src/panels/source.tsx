@@ -19,7 +19,7 @@ import {
   sourceFolderFiles,
 } from "../data/input.js";
 import { ProblemNotice } from "./problem-notice.js";
-import { SourceCode } from "./source-code.js";
+import { SourceCode, type SourceReferenceTarget } from "./source-code.js";
 import { positionLabel, SourceText } from "../data/source-text.js";
 
 export type CachedSource = {
@@ -32,6 +32,7 @@ export type CachedSource = {
 type Props = {
   path: string;
   focus?: Location;
+  referenceTarget?: SourceReferenceTarget | null;
   send: Send;
   onEntity: (route: Route, focus?: Location) => void;
   cachedSource: RefObject<CachedSource | undefined>;
@@ -53,6 +54,7 @@ type Props = {
 export function SourcePane({
   path,
   focus,
+  referenceTarget,
   send,
   onEntity,
   cachedSource,
@@ -593,6 +595,7 @@ export function SourcePane({
               send={send}
               anchor={evidence?.anchor}
               kind={focus?.kind}
+              referenceTarget={referenceTarget}
               match={hit === undefined ? undefined : [hit, query.length]}
               jump={jump}
               wrap={wrap}

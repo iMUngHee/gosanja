@@ -2,12 +2,36 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::position::Site;
 use gosanja_schema::snapshot::{EntityRow, ExternalRow, RefRole, Rel};
+use sha2::{Digest, Sha256};
 
 use crate::snapshot_evidence::SnapshotEvidence;
 use crate::{Direction, PageRequest, SnapshotModel};
 
 use super::dependencies::matches_roles;
 use super::{MapFilter, ReferenceBasis, ReferenceFilter, SummaryError, SummaryPage, SummaryView};
+
+/// A full SHA-256 digest of a recorded key in unpadded URL-safe Base64.
+#[must_use]
+pub fn definition_identity(key: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let digit = |index: u8| char::from(ALPHABET[usize::from(index)]);
+    let mut identity = String::with_capacity(45);
+    identity.push_str("d:");
+    for chunk in Sha256::digest(key.as_bytes()).chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or_default();
+        identity.push(digit(first >> 2));
+        identity.push(digit((first & 3) << 4 | second >> 4));
+        if chunk.len() >= 2 {
+            let third = chunk.get(2).copied().unwrap_or_default();
+            identity.push(digit((second & 15) << 2 | third >> 6));
+            if chunk.len() == 3 {
+                identity.push(digit(third & 63));
+            }
+        }
+    }
+    identity
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DefinitionMapView<'a> {
@@ -103,16 +127,53 @@ pub struct DefinitionMap<'a> {
     pub file_hidden: bool,
     pub basis: ReferenceBasis<'a>,
     pub definition_count: usize,
+    pub gap_count: usize,
     /// Local definitions remaining after the test filter, before folding or focus.
     pub outline: Vec<DefinitionMapItem<'a>>,
     pub items: Vec<DefinitionMapItem<'a>>,
     pub directions: Vec<DefinitionDirection<'a>>,
     pub filter_impact: DefinitionFilterImpact,
+    direction_basis: [BTreeSet<Pair<'a>>; 3],
     references: Vec<DefinitionReference<'a>>,
     inside_groups: BTreeMap<&'a str, Vec<usize>>,
 }
 
 impl<'a> DefinitionMap<'a> {
+    /// Counts lines removed by tests and roles when a presentation groups
+    /// several exact directions onto one pair of visible items.
+    #[must_use]
+    pub fn dependency_filter_impact<T: Ord>(
+        &self,
+        project: impl Fn((&str, &str)) -> T,
+    ) -> [usize; 2] {
+        let [all, after_tests, after_roles] = self.direction_basis.each_ref().map(|pairs| {
+            pairs
+                .iter()
+                .copied()
+                .map(&project)
+                .collect::<BTreeSet<_>>()
+                .len()
+        });
+        [all - after_tests, after_tests - after_roles]
+    }
+
+    /// All retained located sites of a drawn direction, in evidence order.
+    pub fn direction_sites<'map>(
+        &'map self,
+        direction: &'map DefinitionDirection<'a>,
+    ) -> impl Iterator<Item = &'map DefinitionReference<'a>> + 'map {
+        direction.sites.iter().map(|&index| &self.references[index])
+    }
+
+    /// All retained located sites contained in a single folded group.
+    pub fn group_sites(&self, key: &str) -> impl Iterator<Item = &DefinitionReference<'a>> {
+        self.inside_groups
+            .get(key)
+            .into_iter()
+            .flatten()
+            .map(|&index| &self.references[index])
+    }
+
     /// The exact incoming or outgoing observations, independent of the line minimum
     /// and folding. Unplaced endpoints and unlocated evidence remain identifiable.
     pub fn neighbors<'map>(
@@ -472,10 +533,16 @@ impl<'a> Projection<'a> {
             file_hidden: self.tests.hides_file(self.file),
             basis,
             definition_count: ids.len(),
+            gap_count: self.model.file_structure(self.file).gaps,
             outline,
             items,
             directions,
             filter_impact,
+            direction_basis: [
+                observations.all_pairs,
+                observations.after_tests,
+                observations.after_roles,
+            ],
             references,
             inside_groups,
         }

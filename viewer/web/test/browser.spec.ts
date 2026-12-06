@@ -924,6 +924,10 @@ test("shortcut search, file tree and reference sequence share the selected locat
   const source = page.getByRole("region", { name: "Source evidence" });
   await expect(source).toContainText("src/lib.rs");
   await expect(source).toContainText("Choose the project folder");
+  await expect(
+    page.getByRole("button", { name: "Selected definition", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Parent scope", exact: true }).click();
   const arrow = page
     .locator(".map-accessible-items")
     .getByRole("button", { name: /lib\.rs → views\.rs/ });
@@ -1139,6 +1143,7 @@ test("directory input and URL bookmarks survive reload and switch in memory", as
   await expect(
     sourceEvidence.locator(".line-markers button").first(),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Parent scope", exact: true }).click();
   await openTreeFile(page, "src/lib.rs");
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await expect(page.getByLabel("Verified source text")).toContainText(

@@ -1,3 +1,5 @@
+mod reveal;
+
 use std::collections::BTreeSet;
 
 use crate::{Camera, LayerDirection, Point, Selection};

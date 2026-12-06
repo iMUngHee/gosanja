@@ -71,6 +71,11 @@ change may break compatibility, and an entry here says so when it does.
   card to save that position for the snapshot and scope, or reset the
   automatic layout. Settings can show reference counts on the map
   independently of card counts.
+- Enter a file in Map to see its definitions, contained members and reference
+  sites. Select a definition to see its callers and dependencies inside and
+  outside the file. A highlighted reference links to its target when the
+  snapshot records the target's source location. File scopes and focused
+  definitions can be bookmarked.
 - The internal flat `MapScene` bindings have been retired. Map, Compare
   and the Iced proof use `CompoundMapScene`.
 

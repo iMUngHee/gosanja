@@ -50,7 +50,11 @@ export function MapFilters({
     <div className="map-filters">
       {hideTests && scene && testFilesAvailable && (
         <button type="button" onClick={() => setHideTests(false)}>
-          {copy.hiddenTestFiles(formatNumber(scene.hidden_test_files))}
+          {scene.hidden_test_definitions === undefined
+            ? copy.hiddenTestFiles(formatNumber(scene.hidden_test_files))
+            : copy.hiddenDefinitions(
+                formatNumber(scene.hidden_test_definitions),
+              )}
         </button>
       )}
       {!!roles.length && (
@@ -89,10 +93,19 @@ export function MapFilters({
             )}
             {hideTests && scene && testFilesAvailable && (
               <p className="map-test-impact">
-                {copy.testImpact(
-                  formatNumber(scene.hidden_test_files),
-                  formatNumber(scene.hidden_snapshot_test_files),
-                )}
+                {scene.hidden_test_definitions === undefined
+                  ? copy.testImpact(
+                      formatNumber(scene.hidden_test_files),
+                      formatNumber(scene.hidden_snapshot_test_files),
+                    )
+                  : [
+                      copy.hiddenDefinitions(
+                        formatNumber(scene.hidden_test_definitions),
+                      ),
+                      copy.hiddenTestFiles(
+                        formatNumber(scene.hidden_test_files),
+                      ),
+                    ].join(" · ")}
               </p>
             )}
             <p>{roleLabel}</p>

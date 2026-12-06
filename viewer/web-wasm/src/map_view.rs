@@ -1,3 +1,5 @@
+mod definitions;
+
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -36,6 +38,7 @@ impl MapParentScope {
 #[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
 #[serde(untagged)]
 pub enum MapScope {
+    File(FileScope),
     Cycle(CycleScope),
     Parent(MapParentScope),
 }
@@ -46,9 +49,54 @@ pub enum CycleScope {
     Cycle { id: String, parent: MapParentScope },
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Deserialize, Serialize, Tsify)]
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(untagged)]
+pub enum FileMapParent {
+    Cycle(CycleScope),
+    Parent(MapParentScope),
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum FileScope {
+    File {
+        path: String,
+        parent: FileMapParent,
+        view: FileMapView,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum FileMapView {
+    Whole,
+    Focused { anchor: String },
+}
+
+type FileQuery<'a> = (&'a str, &'a FileMapView);
+
+impl MapScope {
+    fn parts(&self) -> (&MapParentScope, Option<&str>, Option<FileQuery<'_>>) {
+        match self {
+            Self::Cycle(CycleScope::Cycle { id, parent }) => (parent, Some(id), None),
+            Self::Parent(parent) => (parent, None, None),
+            Self::File(FileScope::File { path, parent, view }) => {
+                let (parent, cycle) = match parent {
+                    FileMapParent::Cycle(CycleScope::Cycle { id, parent }) => {
+                        (parent, Some(id.as_str()))
+                    }
+                    FileMapParent::Parent(parent) => (parent, None),
+                };
+                (parent, cycle, Some((path, view)))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, Tsify)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MapKey {
+    Definition { token: String },
     File { path: String },
     Directory { path: String },
     PolicyModule { name: String },
@@ -56,13 +104,14 @@ pub enum MapKey {
 }
 
 impl MapKey {
-    pub(crate) fn native(&self) -> MapItemId<'_> {
-        match self {
+    pub(crate) fn native(&self) -> Option<MapItemId<'_>> {
+        Some(match self {
+            Self::Definition { .. } => return None,
             Self::File { path } => MapItemId::File(path),
             Self::Directory { path } => MapItemId::Directory(path),
             Self::PolicyModule { name } => MapItemId::PolicyModule(name),
             Self::ModuleDirectory { module, path } => MapItemId::ModuleDirectory { module, path },
-        }
+        })
     }
 }
 
@@ -99,6 +148,9 @@ pub enum MapSelectionKey {
     Definition {
         key: String,
     },
+    DefinitionGroup {
+        key: String,
+    },
     Direction {
         direction: MapDirectionKey,
     },
@@ -109,7 +161,7 @@ pub enum MapSelectionKey {
     },
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Deserialize, Serialize, Tsify)]
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, Tsify)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MapDependencyGroupKey {
     File { path: Option<String> },
@@ -145,6 +197,10 @@ pub struct MapRequest {
     minimum_references: usize,
     #[serde(default)]
     expanded: Vec<MapKey>,
+    #[serde(default)]
+    collapsed_definitions: Option<Vec<String>>,
+    #[serde(default)]
+    collapsed_peer_files: Option<Vec<String>>,
     pub action: MapAction,
 }
 
@@ -175,6 +231,10 @@ pub enum MapAction {
         bookmark: MapLegacySelection,
     },
     Dependencies(MapDependencyRequest),
+    DefinitionIdentity {
+        path: String,
+        key: String,
+    },
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -224,6 +284,7 @@ pub struct MapCard {
     pub parent: Option<MapKey>,
     pub expanded: bool,
     pub counts: MapCounts,
+    pub(crate) definition: Option<definitions::MapDefinition>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -364,6 +425,8 @@ pub struct MapSiteRow {
     from: String,
     to: String,
     provenance: String,
+    target_identity: Option<String>,
+    definition: Option<definitions::MapDefinitionSite>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -377,6 +440,7 @@ pub enum MapReply {
         gap_kinds: Vec<MapGapPlace>,
         test_files_available: bool,
         hidden_test_files: usize,
+        hidden_test_definitions: Option<usize>,
         hidden_snapshot_test_files: usize,
         hidden_test_directions: usize,
         hidden_role_directions: usize,
@@ -387,6 +451,7 @@ pub enum MapReply {
         active_rule: Option<String>,
         policy_count_basis: Option<ReportCountBasis>,
         expired_cycle: bool,
+        definition_file: Option<definitions::MapDefinitionFile>,
     },
     Cycles {
         rows: Vec<MapCycleRow>,
@@ -433,6 +498,9 @@ pub enum MapReply {
         direction: Option<MapDirectionKey>,
         location: Option<Location>,
     },
+    DefinitionIdentity {
+        definition: definitions::MapDefinition,
+    },
 }
 
 pub(crate) fn project(
@@ -440,10 +508,10 @@ pub(crate) fn project(
     reported: Option<&ReportedSnapshot>,
     request: &MapRequest,
 ) -> Result<MapReply, SummaryError> {
-    let (parent, cycle) = match &request.scope {
-        MapScope::Cycle(CycleScope::Cycle { id, parent }) => (parent, Some(id.as_str())),
-        MapScope::Parent(parent) => (parent, None),
-    };
+    if let MapAction::DefinitionIdentity { path, key } = &request.action {
+        return definitions::identity(snapshot, path, key);
+    }
+    let (parent, cycle, file_scope) = request.scope.parts();
     let active_report =
         reported.filter(|report| report.policy_availability() == PolicyAvailability::Verified);
     let active_rule = active_report.and_then(|report| match parent {
@@ -468,6 +536,17 @@ pub(crate) fn project(
         let chosen_cycle = cycle.and_then(|id| parent_view.cycle_by_id(id));
         let cycle_view = chosen_cycle.as_ref().map(Cycle::view);
         let view = cycle_view.as_ref().unwrap_or(&parent_view);
+        if let Some((path, file)) = file_scope {
+            return definitions::project(
+                snapshot,
+                view,
+                summary.test_files_available(),
+                active_rule,
+                path,
+                file,
+                request,
+            );
+        }
         let grouping = if cycle_view.is_some() {
             MapGrouping::Files
         } else if active_rule.is_some() && matches!(parent, MapParentScope::Snapshot) {
@@ -475,7 +554,7 @@ pub(crate) fn project(
         } else {
             MapGrouping::Children
         };
-        let expanded: Vec<_> = request.expanded.iter().map(MapKey::native).collect();
+        let expanded: Vec<_> = request.expanded.iter().filter_map(MapKey::native).collect();
         let query = MapQuery {
             grouping,
             expanded: &expanded,
@@ -485,6 +564,7 @@ pub(crate) fn project(
             },
         };
         match &request.action {
+            MapAction::DefinitionIdentity { .. } => Err(SummaryError::UnknownScope),
             MapAction::Scene => scene(
                 &summary,
                 view,
@@ -744,6 +824,7 @@ fn scene(
                 parent: row.parent.map(Into::into),
                 expanded: row.expanded,
                 counts: row.counts.into(),
+                definition: None,
             })
             .collect(),
         directions: filtered
@@ -763,6 +844,7 @@ fn scene(
             })
             .collect(),
         hidden_test_files: filtered.hidden.tests.files,
+        hidden_test_definitions: None,
         hidden_snapshot_test_files,
         hidden_test_directions: filtered.hidden.tests.dependencies,
         hidden_role_directions: filtered.hidden.roles.dependencies,
@@ -775,6 +857,7 @@ fn scene(
             .and_then(|(report, name)| report.policy_count_basis(name))
             .map(ReportCountBasis::from),
         expired_cycle,
+        definition_file: None,
     };
     if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {
         report
@@ -792,11 +875,12 @@ fn neighborhood(
     item: &MapKey,
     incoming: bool,
 ) -> Result<MapReply, SummaryError> {
+    let native_item = item.native().ok_or(SummaryError::UnknownScope)?;
     let map = view.filtered_map(query);
     let mut rows: Vec<_> = map
         .dependencies
         .iter()
-        .filter(|row| (if incoming { row.to } else { row.from }) == item.native())
+        .filter(|row| (if incoming { row.to } else { row.from }) == native_item)
         .map(MapDirectionRow::from)
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.references));
@@ -902,6 +986,7 @@ fn apply_policy(
                 parent: None,
                 expanded: true,
                 counts: summary.view(Scope::Directory(path), tests)?.counts().into(),
+                definition: None,
             });
         }
     }
@@ -1000,11 +1085,13 @@ fn dependency_page(
         |selected| view.filtered_dependencies(selected, direction, grouping, query.filter.roles);
     let dependencies = match &request.selection {
         MapSelectionKey::Direction { direction } => {
+            let from = direction.from.native().ok_or(SummaryError::UnknownScope)?;
+            let to = direction.to.native().ok_or(SummaryError::UnknownScope)?;
             filtered = view.filtered_map(query);
             filtered
                 .dependencies
                 .iter()
-                .find(|row| row.from == direction.from.native() && row.to == direction.to.native())
+                .find(|row| row.from == from && row.to == to)
                 .ok_or(SummaryError::UnknownScope)?
                 .grouped(grouping)
         }
@@ -1013,7 +1100,7 @@ fn dependency_page(
         }
         MapSelectionKey::File { path } => standalone(DependencySelection::File(path))?,
         MapSelectionKey::Definition { key } => standalone(DependencySelection::Definition(key))?,
-        MapSelectionKey::PolicyDirection { .. } => {
+        MapSelectionKey::PolicyDirection { .. } | MapSelectionKey::DefinitionGroup { .. } => {
             return Err(SummaryError::UnknownScope);
         }
     };
@@ -1070,6 +1157,12 @@ pub(crate) fn paged_dependencies(
                             from: row.from.into(),
                             to: row.to.into(),
                             provenance: row.provenance.into(),
+                            target_identity: row.target.map(|_| {
+                                gosanja_viewer_model::structure::summary::definition_identity(
+                                    row.to,
+                                )
+                            }),
+                            definition: None,
                         })
                         .collect(),
                     next: sites.next_offset,

@@ -376,6 +376,32 @@ impl CompoundMapScene {
         self.view.zoom_at([x, y], multiplier);
     }
 
+    #[must_use]
+    pub fn item_anchor(&self, id: u32) -> Option<Float64Array> {
+        self.view
+            .item_anchor(&self.scene, id)
+            .map(|anchor| Float64Array::from(anchor.as_slice()))
+    }
+
+    pub fn align_item(&mut self, id: u32, x: f64, y: f64) -> bool {
+        self.view.align_item(&self.scene, id, [x, y])
+    }
+
+    pub fn reveal_item(&mut self, id: u32, width: f64, height: f64) -> bool {
+        self.view.reveal_item(&self.scene, id, [width, height])
+    }
+
+    #[must_use]
+    pub fn offscreen_items(&self, ids: &Uint32Array, width: f64, height: f64) -> Uint32Array {
+        let items: Vec<_> = self
+            .view
+            .offscreen_items(&self.scene, [width, height], ids.to_vec())
+            .into_iter()
+            .flat_map(|(side, id)| [side, id])
+            .collect();
+        Uint32Array::from(items.as_slice())
+    }
+
     pub fn select(&mut self, kind: MapSelection, id: u32) -> bool {
         let selection = match kind {
             MapSelection::None => None,

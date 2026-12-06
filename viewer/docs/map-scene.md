@@ -100,6 +100,9 @@ raising the scale to the floor prevents the whole scene from fitting, it
 aligns the leading edge along the flow. Across the flow it centers a
 scene that fits within the insets and aligns the leading edge otherwise.
 Use it when opening a scope or switching direction.
+Top-to-bottom placement wraps a sibling layer when adding another card
+would exceed 1,040 world units. A single wider group keeps its width.
+The scene assigns the resulting row order before routing its directions.
 `pan(dx, dy)`, `zoom_at(x, y, multiplier)` and `view_state()` share a
 CSS-pixel camera. Convert pointer coordinates through that camera to
 propose a pin. `hit(x, y)` reports an item ID or visible real direction IDs.
@@ -110,6 +113,13 @@ When two visible strokes have the same distance, the packed order
 chooses the winner. `select(kind, id)` supports explicit choices
 including groups and directions. `set_hidden_edges(ids)` updates focus and
 picking without replacing geometry.
+
+For a definition map, `reveal_item(id, width, height)` pans only far
+enough to show the card's label or group header. Use `item_anchor(id)`
+and `align_item(id, x, y)` to retain the selected label's CSS position
+across the Whole file and Selected definition layouts. Both operations
+preserve the current zoom. `offscreen_items(ids, width, height)` returns
+edge and item ID pairs for the caller's reveal controls.
 
 `focus()` returns one item code per packed item and one direction code
 per packed direction. Item codes are 0 other, 1 selected, 2 neighbour.

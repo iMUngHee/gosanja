@@ -87,10 +87,16 @@ export function restorePairedAddress(query = location.search): PairedRestore {
       ).navigation;
     const state = mapAddress();
     const parsed = state?.map;
-    if (parsed && parsed.scope.kind !== "cycle") {
+    if (
+      parsed &&
+      parsed.scope.kind !== "cycle" &&
+      parsed.scope.kind !== "file"
+    ) {
       const currentCard = card ? parsed.expanded?.[0] : undefined;
       const edge =
-        parsed.selection?.kind === "direction"
+        parsed.selection?.kind === "direction" &&
+        parsed.selection.direction.from.kind !== "definition" &&
+        parsed.selection.direction.to.kind !== "definition"
           ? parsed.selection.direction
           : undefined;
       const changes: unknown[] = Array.isArray(saved.changes)
@@ -108,12 +114,15 @@ export function restorePairedAddress(query = location.search): PairedRestore {
       }
       restored.bookmark = {
         scope: parsed.scope,
-        selection: currentCard
-          ? { kind: "card", card: currentCard }
-          : edge
-            ? { kind: "edge", direction: edge }
-            : undefined,
-        expanded: card ? parsed.expanded?.slice(1) : parsed.expanded,
+        selection:
+          currentCard && currentCard.kind !== "definition"
+            ? { kind: "card", card: currentCard }
+            : edge
+              ? { kind: "edge", direction: edge }
+              : undefined,
+        expanded: (card ? parsed.expanded?.slice(1) : parsed.expanded)?.filter(
+          (key) => key.kind !== "definition",
+        ),
         hideTests: state?.hideTests,
         roles: parsed.roles,
         minimum: parsed.minimum,

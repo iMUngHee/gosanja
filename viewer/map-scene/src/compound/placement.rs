@@ -11,6 +11,8 @@ const ROW_GAP: f64 = 30.0;
 const COLUMN_GAP: f64 = 24.0;
 const PADDING: f64 = 24.0;
 const LABEL_RUN_PADDING: f64 = 24.0;
+// At 70%, a full vertical row fits the 770 px map with its opening insets.
+const VERTICAL_ROW_WIDTH: f64 = 1040.0;
 
 pub(super) fn place(
     graph: &Graph,
@@ -55,23 +57,14 @@ pub(super) fn place(
             *from = indices[from];
             *to = indices[to];
         }
-        // Connected horizontal root containers need separate ranks so they can face each other.
-        let rows = if parent == root && ordered_root {
-            (0..children.len()).map(|index| vec![index]).collect()
-        } else if children.len() <= 4
-            && children.iter().all(|&child| graph.items[child].container)
-            && (parent != root || graph.flow == LayerDirection::Down || edges[parent].is_empty())
-        {
-            vec![(0..children.len()).collect()]
-        } else if edges[parent].is_empty() {
-            (0..children.len())
-                .collect::<Vec<_>>()
-                .chunks(4)
-                .map(<[_]>::to_vec)
-                .collect()
-        } else {
-            sibling_rows(&ids, &edges[parent])
-        };
+        let rows = sibling_layers(
+            graph,
+            &children,
+            &ids,
+            &edges[parent],
+            parent == root,
+            ordered_root,
+        );
         let width = if parent == root {
             0.0
         } else {
@@ -94,6 +87,14 @@ pub(super) fn place(
             } else {
                 add(padding, [0.0, HEADER])
             };
+            let column_gap = COLUMN_GAP + routing_space;
+            let rows = wrap_rows(
+                rows,
+                &children,
+                &sizes,
+                (graph.flow, column_gap),
+                padding[0],
+            );
             let gaps = layer_gaps(
                 &rows,
                 &edges[parent],
@@ -102,7 +103,7 @@ pub(super) fn place(
                 small_scope,
             );
             let content = pack(
-                (graph.flow, COLUMN_GAP + routing_space),
+                (graph.flow, column_gap),
                 &gaps,
                 &children,
                 &rows,
@@ -119,6 +120,62 @@ pub(super) fn place(
 
     let placed = place_rectangles(graph, &order, &local, &sizes)?;
     Ok((placed, local.into_iter().map(|(_, slot)| slot).collect()))
+}
+
+fn sibling_layers(
+    graph: &Graph,
+    children: &[usize],
+    ids: &[u32],
+    edges: &[(u32, usize, usize, i64)],
+    root: bool,
+    ordered_root: bool,
+) -> Vec<Vec<usize>> {
+    // Connected horizontal root containers need separate ranks to face each other.
+    if root && ordered_root {
+        (0..children.len()).map(|index| vec![index]).collect()
+    } else if children.len() <= 4
+        && children.iter().all(|&child| graph.items[child].container)
+        && (!root || graph.flow == LayerDirection::Down || edges.is_empty())
+    {
+        vec![(0..children.len()).collect()]
+    } else if edges.is_empty() {
+        (0..children.len())
+            .collect::<Vec<_>>()
+            .chunks(4)
+            .map(<[_]>::to_vec)
+            .collect()
+    } else {
+        sibling_rows(ids, edges)
+    }
+}
+
+fn wrap_rows(
+    rows: Vec<Vec<usize>>,
+    children: &[usize],
+    sizes: &[Point],
+    (flow, gap): (LayerDirection, f64),
+    padding: f64,
+) -> Vec<Vec<usize>> {
+    if flow == LayerDirection::Right {
+        return rows;
+    }
+    let available = VERTICAL_ROW_WIDTH - 2.0 * padding;
+    let mut wrapped = Vec::new();
+    for row in rows {
+        let mut band = Vec::new();
+        let mut used = 0.0;
+        for index in row {
+            let width = sizes[children[index]][0];
+            if !band.is_empty() && used + gap + width > available {
+                wrapped.push(std::mem::take(&mut band));
+                used = 0.0;
+            }
+            used += width + if band.is_empty() { 0.0 } else { gap };
+            band.push(index);
+        }
+        wrapped.push(band);
+    }
+    wrapped
 }
 
 fn pack(
@@ -391,4 +448,45 @@ pub(super) fn nearest(
         }
     }
     [best.1, best.2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CompoundDirection, CompoundInput, CompoundItem, CompoundScene};
+
+    #[test]
+    fn wide_vertical_layers_wrap_without_dropping_the_direction() {
+        let items = (0..14)
+            .map(|id| CompoundItem {
+                id,
+                parent: None,
+                container: false,
+                rank: 0,
+                ordinal: id,
+                label: id.to_string(),
+                kind: "function".into(),
+                language: "rust".into(),
+                width: Some(170.0),
+                files: 0,
+                definitions: 0,
+            })
+            .collect();
+        let graph = CompoundInput {
+            items,
+            directions: vec![CompoundDirection {
+                id: 0,
+                from: 0,
+                to: 1,
+                count: 1,
+                style_group: 0,
+            }],
+            flow: LayerDirection::Down,
+            ..CompoundInput::default()
+        };
+        let scene = CompoundScene::layout(graph).unwrap();
+        assert_eq!(scene.items().len(), 14);
+        assert_eq!(scene.routes().len(), 1);
+        assert!(scene.bounds().size()[0] <= 1040.0);
+    }
 }

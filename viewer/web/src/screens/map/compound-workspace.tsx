@@ -1,4 +1,8 @@
-import { compoundGraph, mapItemTitle as title } from "../../map/scene-data.js";
+import {
+  compoundGraph,
+  definitionFileLabels,
+  mapItemTitle,
+} from "../../map/scene-data.js";
 import {
   useCallback,
   useEffect,
@@ -20,6 +24,7 @@ import {
 } from "react-aria-components";
 import type {
   Location,
+  MapDefinition,
   MapDirectionKey,
   MapKey,
   MapGapKey,
@@ -50,6 +55,10 @@ import { useMapCopy } from "../../i18n/map-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { FileIcon, fileIconSource } from "../../icons/file-icon.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
+import type {
+  DefinitionCardAnchor,
+  DefinitionCameraControl,
+} from "../../map/definition-card.ts";
 import type { MapItem } from "../../map/compound-painter.ts";
 import { MapDependencyEvidence } from "../../panels/map-dependency-evidence.tsx";
 import { MapDefinitionOutline } from "../../panels/map-definition-outline.tsx";
@@ -60,13 +69,30 @@ import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
+import { DefinitionExplorer } from "./definition-explorer.tsx";
+import {
+  definitionAddress,
+  definitionExpansion,
+  fileDefinitionScope,
+  saveDefinitionExpansion,
+  type DefinitionReferenceTarget,
+} from "./definition-navigation.ts";
 import type { WorkspaceAction } from "./snapshot.tsx";
 import "./compound-workspace.css";
 
 type Scene = Extract<MapReply, { kind: "scene" }>;
-type DependencyTotals = { groups: number; references: number };
+type DependencyTotals = {
+  groups: number;
+  references: number;
+  unplaced: number;
+  unlocated: number;
+};
 type Neighborhood = Extract<MapReply, { kind: "neighborhood" }>;
-type SourceEntry = { path: string; focus?: Location };
+type SourceEntry = {
+  path: string;
+  focus?: Location;
+  reference?: DefinitionReferenceTarget | null;
+};
 type SourceHistory = { entries: SourceEntry[]; index: number };
 type Panel = NonNullable<MapBookmark["panel"]>;
 type Pin = NonNullable<CompoundMapInput["pins"]>[number];
@@ -136,7 +162,9 @@ function scopeTitle(scope: MapScope, home: string): string {
       ? scope.path
       : scope.kind === "policy-module"
         ? scope.name
-        : scopeTitle(scope.parent, home);
+        : scope.kind === "file"
+          ? scope.path
+          : scopeTitle(scope.parent, home);
 }
 
 export function CompoundWorkspace({
@@ -196,11 +224,13 @@ export function CompoundWorkspace({
   );
   const [selection, setSelection] = useState<MapSelectionKey | undefined>(
     initial?.map?.selection ??
-      (initialFile
-        ? { kind: "file", path: initialFile }
-        : initial?.route.kind === "entity"
-          ? { kind: "definition", key: initial.route.key }
-          : undefined),
+      (scope.kind === "file"
+        ? undefined
+        : initialFile
+          ? { kind: "file", path: initialFile }
+          : initial?.route.kind === "entity"
+            ? { kind: "definition", key: initial.route.key }
+            : undefined),
   );
   const [route, setRoute] = useState<Route | undefined>(
     initial &&
@@ -276,7 +306,9 @@ export function CompoundWorkspace({
   const [source, setSource] = useState<SourceHistory>(() => {
     const path =
       legacy?.site === undefined
-        ? (initial?.focus?.file ?? initialFile)
+        ? (initial?.focus?.file ??
+          initialFile ??
+          (scope.kind === "file" ? scope.path : undefined))
         : undefined;
     return path
       ? { entries: [{ path, focus: initial?.focus }], index: 0 }
@@ -288,6 +320,7 @@ export function CompoundWorkspace({
   const [legacyUnavailable, setLegacyUnavailable] = useState(
     legacy?.scope.kind === "group",
   );
+  const [expiredDefinition, setExpiredDefinition] = useState(false);
   const [shared, setShared] = useState<Scene["directions"]>([]);
   const sharedRequest = useRef<Omit<MapRequest, "action"> | undefined>(
     undefined,
@@ -324,6 +357,53 @@ export function CompoundWorkspace({
   const selectedCard = useRef<MapKey | undefined>(undefined);
   const scopeId = JSON.stringify(scope);
   const scene = projection?.scope === scopeId ? projection.model : undefined;
+  const fileScope = scope.kind === "file" ? scope : undefined;
+  const fileMap = scene?.definition_file;
+  const fileStateId = JSON.stringify([snapshotIdentity, policyRule, scope]);
+  const [, invalidateFileExpansion] = useState(0);
+  const fileExpansion = fileScope
+    ? definitionExpansion(fileStateId)
+    : undefined;
+  const definitionPick = useRef(0);
+  const definitionCamera = useRef<DefinitionCameraControl | undefined>(
+    undefined,
+  );
+  const definitionOpening = useRef<
+    | {
+        scope: string;
+        token: string;
+        frame: DefinitionCardAnchor;
+      }
+    | undefined
+  >(undefined);
+  const focused =
+    fileScope?.view.kind === "focused"
+      ? fileMap?.outline.find((row) => row.token === fileMap.anchor)
+      : undefined;
+  const activeDefinition =
+    selection?.kind === "definition" || selection?.kind === "definition-group"
+      ? (fileMap?.outline.find((row) => row.key === selection.key) ??
+        scene?.cards.find((card) => card.definition?.key === selection.key)
+          ?.definition)
+      : focused;
+  const titles = useMemo(
+    () =>
+      new Map(
+        scene?.cards.flatMap(({ key, definition }) =>
+          key.kind === "definition" && definition
+            ? [[key.token, definition.name] as const]
+            : [],
+        ),
+      ),
+    [scene],
+  );
+  const fileLabels = useMemo(() => definitionFileLabels(scene), [scene]);
+  const title = (key: MapKey) =>
+    key.kind === "definition"
+      ? (titles.get(key.token) ?? mapItemTitle(key))
+      : key.kind === "file"
+        ? (fileLabels.get(key.path) ?? mapItemTitle(key))
+        : mapItemTitle(key);
   const policySelection =
     selection?.kind === "policy-direction" ? selection : undefined;
   const policyMapDirection =
@@ -403,6 +483,8 @@ export function CompoundWorkspace({
       policy_rule:
         selection?.kind === "policy-direction" ? selection.rule : policyRule,
       expanded: expanded ?? noKeys,
+      collapsed_definitions: fileExpansion?.collapsed,
+      collapsed_peer_files: fileExpansion?.peers,
     }),
     [
       scope,
@@ -410,6 +492,7 @@ export function CompoundWorkspace({
       roles,
       minimum,
       expanded,
+      fileExpansion,
       selection?.kind === "policy-direction" ? selection.rule : policyRule,
     ],
   );
@@ -446,6 +529,21 @@ export function CompoundWorkspace({
   }, [query, send, scope.kind, scopeId, expanded]);
 
   useEffect(() => {
+    if (!focused || selection) return;
+    setSelection({ kind: "definition", key: focused.key });
+    if (!addressFocus) openSource(focused.location.file, focused.location);
+  }, [focused, selection, addressFocus]);
+
+  useEffect(() => {
+    if (!fileScope || !fileMap?.expired_anchor) return;
+    setExpiredDefinition(true);
+    setSelection(undefined);
+    setScope(
+      fileDefinitionScope(fileScope.path, fileScope.parent, { kind: "whole" }),
+    );
+  }, [fileScope, fileMap?.expired_anchor]);
+
+  useEffect(() => {
     setTotals(undefined);
     if (
       !selection ||
@@ -473,6 +571,8 @@ export function CompoundWorkspace({
         return {
           groups: reply.result.total,
           references: reply.result.references,
+          unplaced: reply.result.unplaced_targets,
+          unlocated: reply.result.unlocated,
         };
       throw new Error("Dependency summary unavailable");
     };
@@ -631,7 +731,15 @@ export function CompoundWorkspace({
 
   function chooseSite(site: MapSiteRow, index: number, publish = true) {
     setSiteIndex(index);
-    if (site.location) openSource(site.location.file, site.location, publish);
+    if (site.location)
+      openSource(
+        site.location.file,
+        site.location,
+        publish,
+        site.target && site.target_identity
+          ? { token: site.target_identity, key: site.to, location: site.target }
+          : null,
+      );
     else setSource((history) => ({ ...history, index: -1 }));
   }
 
@@ -662,11 +770,15 @@ export function CompoundWorkspace({
     setDefinitionDetail(undefined);
     setDirectoryFiles([]);
     const target: Route | undefined =
-      selection?.kind === "file"
-        ? { kind: "file", path: selection.path }
-        : route?.kind === "files" || route?.kind === "entity"
-          ? route
-          : undefined;
+      selection?.kind === "definition" && fileScope
+        ? { kind: "entity", key: selection.key }
+        : selection?.kind === "file"
+          ? { kind: "file", path: selection.path }
+          : fileScope
+            ? { kind: "file", path: fileScope.path }
+            : route?.kind === "files" || route?.kind === "entity"
+              ? route
+              : undefined;
     if (!target) return;
     void send({
       kind: "query",
@@ -694,7 +806,7 @@ export function CompoundWorkspace({
               row.label.id === "definitionBody",
           );
           const focus = (body ?? locations[0])?.location;
-          if (focus && !savedDefinitionFocus.current)
+          if (focus && !fileScope && !savedDefinitionFocus.current)
             openSource(focus.file, focus);
         }
         if (target.kind === "files") {
@@ -725,7 +837,7 @@ export function CompoundWorkspace({
     return () => {
       current = false;
     };
-  }, [selection, route, send, hideTests, resultOffset]);
+  }, [selection, route, send, hideTests, resultOffset, fileScope]);
 
   useEffect(() => {
     setResult(undefined);
@@ -760,7 +872,7 @@ export function CompoundWorkspace({
 
   useEffect(() => {
     setOutline(new Map());
-    if (panel !== "definitions" || !definitions.length) return;
+    if (fileScope || panel !== "definitions" || !definitions.length) return;
     let current = true;
     const keys = definitions.flatMap((row) =>
       row.route?.kind === "entity" ? [row.route.key] : [],
@@ -782,9 +894,12 @@ export function CompoundWorkspace({
     return () => {
       current = false;
     };
-  }, [panel, definitions, scope, hideTests, roles, send]);
+  }, [panel, definitions, scope, hideTests, roles, send, fileScope]);
 
-  const graph = useMemo(() => compoundGraph(scene), [scene]);
+  const graph = useMemo(
+    () => compoundGraph(scene, fileLabels),
+    [scene, fileLabels],
+  );
 
   const pins = useMemo(
     () =>
@@ -832,7 +947,12 @@ export function CompoundWorkspace({
     };
   }, [graph.items]);
 
-  function openSource(path: string, focus?: Location, publish = true) {
+  function openSource(
+    path: string,
+    focus?: Location,
+    publish = true,
+    reference?: DefinitionReferenceTarget | null,
+  ) {
     setReader(true);
     if (innerWidth < 960) setExplorer(false);
     if (publish) setAddressFocus(focus);
@@ -840,20 +960,24 @@ export function CompoundWorkspace({
       const current = entries[index];
       if (
         current?.path === path &&
-        JSON.stringify(current.focus) === JSON.stringify(focus)
+        JSON.stringify(current.focus) === JSON.stringify(focus) &&
+        JSON.stringify(current.reference) === JSON.stringify(reference)
       )
         return { entries, index };
       const next = [
         ...entries.slice(0, index < 0 ? entries.length : index + 1),
-        { path, focus },
+        { path, focus, reference },
       ];
       return { entries: next, index: next.length - 1 };
     });
   }
 
   function openScope(next: MapScope) {
+    definitionPick.current++;
+    definitionOpening.current = undefined;
     restoredLegacy.current = true;
     setLegacyUnavailable(false);
+    setExpiredDefinition(false);
     selectedCard.current = undefined;
     setScope(next);
     setSelection(undefined);
@@ -869,6 +993,200 @@ export function CompoundWorkspace({
     setPanel("source");
   }
 
+  function openFileScope(path: string) {
+    if (fileScope?.path === path) return;
+    const fileParent =
+      scope.kind !== "file" &&
+      graph.ids.has(JSON.stringify({ kind: "file", path }))
+        ? scope
+        : parent(path);
+    const next = fileDefinitionScope(path, fileParent, { kind: "whole" });
+    const id = JSON.stringify([snapshotIdentity, policyRule, next]);
+    saveDefinitionExpansion(id, {
+      ...definitionExpansion(id),
+      explicitWhole: false,
+    });
+    openScope(next);
+    setRoute({ kind: "file", path });
+    openSource(path);
+  }
+
+  function focusDefinition(
+    definition: Pick<MapDefinition, "key" | "token" | "location">,
+    explicit = false,
+  ) {
+    const { location, key, token } = definition;
+    if (fileScope && fileScope.path !== location.file && !explicit) {
+      openSource(location.file, location);
+      setPanel("source");
+      return;
+    }
+    if (
+      explicit ||
+      !fileScope ||
+      fileScope.view.kind === "focused" ||
+      !fileExpansion?.explicitWhole
+    ) {
+      const target = fileDefinitionScope(
+        location.file,
+        fileScope?.path === location.file
+          ? fileScope.parent
+          : parent(location.file),
+        { kind: "focused", anchor: token },
+      );
+      if (fileScope?.path === location.file) {
+        if (activeDefinition?.token === token)
+          rememberDefinitionAnchor(target, token);
+        setScope(target);
+      } else openScope(target);
+    }
+    setSelection({ kind: "definition", key });
+    setRoute({ kind: "entity", key });
+    selectedCard.current = { kind: "definition", token };
+    changeGroup();
+    setShared([]);
+    openSource(location.file, location);
+    setPanel("source");
+  }
+
+  function rememberDefinitionAnchor(next: MapScope, token: string) {
+    const id = graph.ids.get(JSON.stringify({ kind: "definition", token }));
+    const frame =
+      id === undefined ? undefined : definitionCamera.current?.anchor(id);
+    definitionOpening.current =
+      frame && frame.zoom >= 0.7
+        ? { scope: JSON.stringify([next, mapDirection]), token, frame }
+        : undefined;
+  }
+
+  function showWholeFile() {
+    if (!fileScope) return;
+    if (fileScope.view.kind === "whole") {
+      const current = definitionExpansion(fileStateId);
+      saveDefinitionExpansion(fileStateId, { ...current, explicitWhole: true });
+      invalidateFileExpansion((value) => value + 1);
+      return;
+    }
+    const next = fileDefinitionScope(fileScope.path, fileScope.parent, {
+      kind: "whole",
+    });
+    const id = JSON.stringify([snapshotIdentity, policyRule, next]);
+    const stored = definitionExpansion(id);
+    const outline = fileMap?.outline ?? [];
+    const parents = new Map(outline.map((row) => [row.token, row.parent]));
+    const ancestors = new Set<string>();
+    for (
+      let token = activeDefinition?.parent;
+      token;
+      token = parents.get(token)
+    )
+      ancestors.add(token);
+    const containers = new Set(
+      outline.flatMap((row) => (row.parent ? [row.parent] : [])),
+    );
+    const defaultClosed = outline
+      .filter(
+        (row) =>
+          containers.has(row.token) &&
+          ["struct", "enum", "union"].includes(row.raw_kind ?? ""),
+      )
+      .map((row) => row.token);
+    saveDefinitionExpansion(id, {
+      ...stored,
+      collapsed: (stored.collapsed ?? defaultClosed).filter(
+        (token) => !ancestors.has(token),
+      ),
+      explicitWhole: true,
+    });
+    if (activeDefinition) {
+      rememberDefinitionAnchor(next, activeDefinition.token);
+      setSelection({ kind: "definition", key: activeDefinition.key });
+      selectedCard.current = {
+        kind: "definition",
+        token: activeDefinition.token,
+      };
+    }
+    changeGroup();
+    setShared([]);
+    setScope(next);
+  }
+
+  function toggleDefinitionGroup(token: string) {
+    if (fileScope?.view.kind !== "whole" || !fileMap || !fileExpansion) return;
+    const closed = new Set(
+      fileExpansion.collapsed ??
+        fileMap.outline.filter((row) => row.collapsed).map((row) => row.token),
+    );
+    if (!closed.delete(token)) closed.add(token);
+    saveDefinitionExpansion(fileStateId, {
+      ...fileExpansion,
+      collapsed: [...closed],
+    });
+    invalidateFileExpansion((value) => value + 1);
+  }
+
+  function leaveFileScope() {
+    if (!fileScope) return;
+    openScope(fileScope.parent);
+    setSelection({ kind: "file", path: fileScope.path });
+    setRoute({ kind: "file", path: fileScope.path });
+    openSource(fileScope.path);
+  }
+
+  function togglePeerFile(path: string) {
+    if (!fileExpansion) return;
+    const closed = new Set(fileExpansion.peers);
+    if (!closed.delete(path)) closed.add(path);
+    saveDefinitionExpansion(fileStateId, {
+      ...fileExpansion,
+      peers: [...closed],
+    });
+    invalidateFileExpansion((value) => value + 1);
+  }
+
+  function locateDefinition(key: string, location: Location) {
+    const pick = ++definitionPick.current;
+    void send({
+      kind: "map",
+      query: {
+        ...query,
+        action: { kind: "definition-identity", path: location.file, key },
+      },
+    })
+      .then((reply) => {
+        if (
+          pick === definitionPick.current &&
+          reply.kind === "map" &&
+          reply.result.kind === "definition-identity"
+        )
+          focusDefinition(reply.result.definition, true);
+      })
+      .catch((error: unknown) => {
+        if (pick === definitionPick.current)
+          setProblem(problemFrom(error, "snapshotFailed"));
+      });
+  }
+
+  const sourceReference = currentSource?.reference;
+  const sourceTarget = sourceReference
+    ? {
+        href: definitionAddress(
+          fileDefinitionScope(
+            sourceReference.location.file,
+            fileScope?.path === sourceReference.location.file
+              ? fileScope.parent
+              : parent(sourceReference.location.file),
+            { kind: "focused", anchor: sourceReference.token },
+          ),
+          { policyRule, roles, minimum, panel: "source" },
+          sourceReference.location,
+          hideTests,
+        ),
+        open: () =>
+          locateDefinition(sourceReference.key, sourceReference.location),
+      }
+    : sourceReference;
+
   function openRow(row: Row, enter = false) {
     if (row.target) {
       openTarget(row);
@@ -877,6 +1195,16 @@ export function CompoundWorkspace({
     const next = row.route;
     if (!next) {
       if (row.location) openSource(row.location.file, row.location);
+      return;
+    }
+    if (next.kind === "file" && enter) {
+      openFileScope(next.path);
+      return;
+    }
+    if (next.kind === "entity" && row.location && (fileScope || enter)) {
+      const recorded = fileMap?.outline.find((item) => item.key === next.key);
+      if (recorded) focusDefinition(recorded);
+      else locateDefinition(next.key, row.location);
       return;
     }
     savedDefinitionFocus.current = undefined;
@@ -943,11 +1271,16 @@ export function CompoundWorkspace({
       setPanel("gaps");
     }
     if (action.kind === "up") {
+      if (fileScope) leaveFileScope();
       if (scope.kind === "directory") openScope(parent(scope.path));
       if (scope.kind === "cycle") openScope(scope.parent);
       if (scope.kind === "policy-module") openScope(root);
     }
     if (action.kind === "clear") {
+      if (fileScope?.view.kind === "focused") {
+        showWholeFile();
+        return;
+      }
       selectedCard.current = undefined;
       setRoute(undefined);
       setSelection(undefined);
@@ -957,7 +1290,8 @@ export function CompoundWorkspace({
       setSource((history) => ({ ...history, index: -1 }));
       setPanel("source");
     }
-    if (action.kind === "result") openRow(action.row);
+    if (action.kind === "result")
+      openRow(action.row, action.row.route?.kind === "entity");
     if (
       action.kind === "zoom-in" ||
       action.kind === "zoom-out" ||
@@ -986,18 +1320,33 @@ export function CompoundWorkspace({
       {
         section: "Structure",
         directory: scope.kind === "directory" ? scope.path : "",
-        route: route ?? rootRoute,
+        route: fileScope
+          ? { kind: "file", path: fileScope.path }
+          : (route ?? rootRoute),
         offset: resultOffset,
         hideTests,
         focus: addressFocus,
         parent: resultParent,
-        map: { scope, policyRule, selection, expanded, roles, minimum, panel },
+        map: {
+          scope,
+          policyRule,
+          selection:
+            fileScope?.view.kind === "focused" &&
+            selection?.kind === "definition"
+              ? undefined
+              : selection,
+          expanded: fileScope ? undefined : expanded,
+          roles,
+          minimum,
+          panel,
+        },
       },
       replace,
     );
   }, [
     onNavigate,
     scope,
+    fileScope,
     policyRule,
     route,
     selection,
@@ -1026,6 +1375,14 @@ export function CompoundWorkspace({
     const card = scene?.cards[item.id];
     if (!card) return;
     const key = card.key;
+    if (card.definition) {
+      focusDefinition(card.definition);
+      return;
+    }
+    if (fileScope && key.kind === "file") {
+      togglePeerFile(key.path);
+      return;
+    }
     if (key.kind === "file" || key.kind === "directory")
       openRow({
         label: title(key),
@@ -1069,7 +1426,22 @@ export function CompoundWorkspace({
   }
 
   function enter(id: number) {
-    const key = scene?.cards[id]?.key;
+    const card = scene?.cards[id];
+    const key = card?.key;
+    if (card?.definition) {
+      if (
+        fileScope?.path === card.definition.location.file &&
+        (card.expanded || card.definition.collapsed)
+      )
+        toggleDefinitionGroup(card.definition.token);
+      else focusDefinition(card.definition, true);
+      return;
+    }
+    if (key?.kind === "file") {
+      if (fileScope) togglePeerFile(key.path);
+      else openFileScope(key.path);
+      return;
+    }
     if (key?.kind === "directory" || key?.kind === "module-directory")
       openScope({ kind: "directory", path: key.path });
     if (key?.kind === "policy-module" && scene?.active_rule)
@@ -1081,7 +1453,9 @@ export function CompoundWorkspace({
   }
 
   const cardKey =
-    selectedCard.current ??
+    (fileScope && activeDefinition && selection?.kind !== "direction"
+      ? { kind: "definition", token: activeDefinition.token }
+      : selectedCard.current) ??
     (selection?.kind === "boundary"
       ? selection.scope.kind === "directory"
         ? { kind: "directory", path: selection.scope.path }
@@ -1111,8 +1485,78 @@ export function CompoundWorkspace({
         : undefined;
   const selectedModel =
     selectedId === undefined ? undefined : scene?.cards[selectedId];
+  const definitionCards = useMemo(
+    () =>
+      new Map(
+        scene?.cards.flatMap(({ definition }, id) =>
+          definition
+            ? [
+                [
+                  id,
+                  {
+                    ...definition,
+                    outside: definition.location.file !== fileMap?.path,
+                    fileLabel: fileLabels.get(definition.location.file),
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    [scene, fileMap?.path, fileLabels],
+  );
+  const definitionFocus = useMemo(() => {
+    if (!fileScope || !activeDefinition || !scene) return undefined;
+    const token = activeDefinition.token;
+    const id = graph.ids.get(JSON.stringify({ kind: "definition", token }));
+    if (id === undefined) return undefined;
+    const checkpoint = definitionOpening.current;
+    const opening =
+      checkpoint?.scope === JSON.stringify([fileScope, mapDirection]) &&
+      checkpoint.token === token
+        ? checkpoint.frame
+        : undefined;
+    const parents = new Set<string>();
+    const outline = new Map(
+      fileMap?.outline.map((row) => [row.token, row.parent]),
+    );
+    for (
+      let parent = activeDefinition.parent;
+      parent;
+      parent = outline.get(parent)
+    )
+      parents.add(parent);
+    const peers =
+      fileScope.view.kind === "focused"
+        ? scene.cards.flatMap(({ key }, peer) =>
+            peer !== id &&
+            (key.kind !== "definition" || !parents.has(key.token))
+              ? [peer]
+              : [],
+          )
+        : [];
+    return {
+      id,
+      opening,
+      peers,
+      revealLabel: (count: number, name: string) =>
+        copy.revealPeer(formatNumber(count), name),
+      returnLabel: copy.returnToDefinition(activeDefinition.name),
+    };
+  }, [
+    activeDefinition,
+    copy,
+    fileMap,
+    fileScope,
+    formatNumber,
+    graph.ids,
+    mapDirection,
+    scene,
+  ]);
   const neighborhoodKey =
-    selection?.kind === "definition" ? undefined : selectedModel?.key;
+    fileScope || selection?.kind === "definition"
+      ? undefined
+      : selectedModel?.key;
   useEffect(() => {
     setNeighborhood(undefined);
     if (!neighborhoodKey) return;
@@ -1146,7 +1590,12 @@ export function CompoundWorkspace({
     !currentSource &&
     shared.length === 0 &&
     panel === "source";
-  const selectedFile = selection?.kind === "file" ? selection.path : undefined;
+  const selectedFile =
+    selection?.kind === "file"
+      ? selection.path
+      : fileScope && !activeDefinition
+        ? fileScope.path
+        : undefined;
   const recordedLines = selectedFile
     ? definitionDetail?.facts.find(({ label }) => label.id === "recordedLines")
         ?.value
@@ -1164,15 +1613,17 @@ export function CompoundWorkspace({
         ? title(selection.direction.from) +
           " → " +
           title(selection.direction.to)
-        : selection?.kind === "definition" && definitionDetail
-          ? text(definitionDetail.title)
-          : selectedDirectory
-            ? leaf(selectedDirectory)
-            : selectedModel
-              ? title(selectedModel.key)
-              : scope.kind === "cycle"
-                ? cycleTitle
-                : scopeTitle(scope, copy.home);
+        : activeDefinition
+          ? activeDefinition.name
+          : selection?.kind === "definition" && definitionDetail
+            ? text(definitionDetail.title)
+            : selectedDirectory
+              ? leaf(selectedDirectory)
+              : selectedModel
+                ? title(selectedModel.key)
+                : scope.kind === "cycle"
+                  ? cycleTitle
+                  : scopeTitle(scope, copy.home);
   const ink = useMemo(() => {
     const colours = new Map<number, string>();
     scene?.directions.forEach((row, id) => {
@@ -1238,9 +1689,19 @@ export function CompoundWorkspace({
       data-explorer={explorer}
       data-reader={reader}
       data-reader-wide={wideReader}
+      data-file-map={!!fileScope}
       style={widths}
     >
-      {explorer && (
+      {explorer && fileScope && (
+        <DefinitionExplorer
+          path={fileScope.path}
+          outline={fileMap?.outline ?? []}
+          selected={activeDefinition?.token}
+          select={focusDefinition}
+          toggle={toggleDefinitionGroup}
+        />
+      )}
+      {explorer && !fileScope && (
         <MapExplorer
           send={send}
           hideTests={hideTests}
@@ -1255,7 +1716,7 @@ export function CompoundWorkspace({
           }
           label={copy.explorer}
           filterLabel={copy.filterTree}
-          onPick={openRow}
+          onPick={(row) => openRow(row, row.route?.kind === "entity")}
           onEnter={(row) => openRow(row, true)}
         />
       )}
@@ -1341,20 +1802,50 @@ export function CompoundWorkspace({
               type="button"
               aria-label={copy.up}
               onClick={() =>
-                openScope(
-                  scope.kind === "directory"
-                    ? parent(scope.path)
-                    : scope.kind === "cycle"
-                      ? scope.parent
-                      : root,
-                )
+                fileScope
+                  ? leaveFileScope()
+                  : openScope(
+                      scope.kind === "directory"
+                        ? parent(scope.path)
+                        : scope.kind === "cycle"
+                          ? scope.parent
+                          : root,
+                    )
               }
             >
               ↑
             </button>
           )}
+          {!fileScope && selection?.kind === "file" && (
+            <button type="button" onClick={() => openFileScope(selection.path)}>
+              {copy.enterDefinition}
+            </button>
+          )}
+          {fileScope && (
+            <div className="map-definition-modes">
+              <button
+                type="button"
+                onClick={showWholeFile}
+                aria-pressed={fileScope.view.kind === "whole"}
+              >
+                {copy.wholeFile}
+              </button>
+              <button
+                type="button"
+                disabled={!activeDefinition}
+                onClick={() => {
+                  if (activeDefinition) focusDefinition(activeDefinition, true);
+                }}
+                aria-pressed={fileScope.view.kind === "focused"}
+              >
+                {copy.selectedDefinition}
+              </button>
+            </div>
+          )}
           {(selectedDirectory ||
-            (selectedModel && selectedModel.key.kind !== "file")) && (
+            (selectedModel &&
+              !fileScope &&
+              selectedModel.key.kind !== "file")) && (
             <button
               type="button"
               onClick={() => {
@@ -1366,7 +1857,7 @@ export function CompoundWorkspace({
               {copy.show}
             </button>
           )}
-          {selectedModel && selectedModel.key.kind !== "file" && (
+          {!fileScope && selectedModel && selectedModel.key.kind !== "file" && (
             <button
               type="button"
               aria-pressed={selectedModel.expanded}
@@ -1424,6 +1915,15 @@ export function CompoundWorkspace({
           </p>
         )}
         {legacyUnavailable && <p role="status">{copy.expiredSite}</p>}
+        {expiredDefinition && <p role="status">{copy.expiredDefinition}</p>}
+        {fileMap?.hidden && (
+          <p role="status">
+            {copy.hiddenDefinitionFile}{" "}
+            <button type="button" onClick={() => setHideTests(false)}>
+              {copy.clearFilters}
+            </button>
+          </p>
+        )}
         {scene && (
           <CompoundMap
             items={graph.items}
@@ -1450,10 +1950,25 @@ export function CompoundWorkspace({
               if (item.kind === "card") {
                 const card = scene.cards[item.id];
                 if (!card) return [];
+                if (card.definition) {
+                  const { name, raw_kind, location, hidden_members } =
+                    card.definition;
+                  return [
+                    name,
+                    [raw_kind, location.file + ":" + (location.line + 1)]
+                      .filter(Boolean)
+                      .join(" · "),
+                    ...(hidden_members
+                      ? [copy.memberCount(formatNumber(hidden_members))]
+                      : []),
+                  ];
+                }
                 return [
                   card.key.kind === "policy-module"
                     ? card.key.name
-                    : card.key.path,
+                    : card.key.kind === "definition"
+                      ? card.key.token
+                      : card.key.path,
                   card.key.kind === "file"
                     ? copy.cardDefinitionCount(
                         formatNumber(card.counts.definitions),
@@ -1478,6 +1993,9 @@ export function CompoundWorkspace({
               return lines;
             }}
             theme={theme}
+            definitionCards={fileScope ? definitionCards : undefined}
+            definitionFocus={definitionFocus}
+            definitionCamera={definitionCamera}
           />
         )}
         <div className="map-accessible-items" aria-label={copy.map}>
@@ -1487,6 +2005,16 @@ export function CompoundWorkspace({
                 <button
                   type="button"
                   onClick={() => choose({ kind: "card", id: item.id })}
+                  onDoubleClick={() => enter(item.id)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      (fileScope || scene?.cards[item.id]?.key.kind === "file")
+                    ) {
+                      event.preventDefault();
+                      enter(item.id);
+                    }
+                  }}
                 >
                   {item.label}
                 </button>
@@ -1532,7 +2060,7 @@ export function CompoundWorkspace({
                 </li>
               </>
             )}
-            {scene.active_rule && (
+            {scene.active_rule && !fileScope && (
               <>
                 <li style={{ color: "var(--green)" }}>
                   ✓ {copy.policyVerdict.allowed}
@@ -1563,6 +2091,25 @@ export function CompoundWorkspace({
               </button>
             )}
           </header>
+          {fileScope?.view.kind === "whole" &&
+            !!activeDefinition?.internal_references && (
+              <button
+                type="button"
+                onClick={() => {
+                  changeGroup();
+                  setEvidenceGrouping("depending-file");
+                  setSelection({
+                    kind: "definition-group",
+                    key: activeDefinition.key,
+                  });
+                  setPanel("incoming");
+                }}
+              >
+                {copy.internalReferences(
+                  formatNumber(activeDefinition.internal_references),
+                )}
+              </button>
+            )}
           {selectedFile && (
             <div className="map-file-facts">
               <span title={selectedFile}>{selectedFile}</span>
@@ -1592,12 +2139,29 @@ export function CompoundWorkspace({
                 if (detail && !neighborhoodKey)
                   return (
                     <span key={tab}>
-                      {copy.dependencyTotal(
-                        copy[tab],
-                        formatNumber(detail.groups),
-                        formatNumber(detail.references),
-                        tab === "incoming",
-                      )}
+                      {fileScope
+                        ? [
+                            copy[tab],
+                            copy.siteCount(formatNumber(detail.references)),
+                            detail.unplaced
+                              ? formatNumber(detail.unplaced) +
+                                " " +
+                                copy.unplacedTargets
+                              : null,
+                            detail.unlocated
+                              ? formatNumber(detail.unlocated) +
+                                " " +
+                                copy.unlocated
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : copy.dependencyTotal(
+                            copy[tab],
+                            formatNumber(detail.groups),
+                            formatNumber(detail.references),
+                            tab === "incoming",
+                          )}
                     </span>
                   );
                 return null;
@@ -1778,7 +2342,9 @@ export function CompoundWorkspace({
                       {" "}
                       {formatNumber(
                         neighborhood?.outgoing.items ??
-                          totals?.outgoing.groups ??
+                          (fileScope
+                            ? totals?.outgoing.references
+                            : totals?.outgoing.groups) ??
                           0,
                       )}
                     </span>
@@ -1791,7 +2357,9 @@ export function CompoundWorkspace({
                       {" "}
                       {formatNumber(
                         neighborhood?.incoming.items ??
-                          totals?.incoming.groups ??
+                          (fileScope
+                            ? totals?.incoming.references
+                            : totals?.incoming.groups) ??
                           0,
                       )}
                     </span>
@@ -1876,7 +2444,23 @@ export function CompoundWorkspace({
                 )}
               </TabPanel>
               <TabPanel id="definitions">
-                {definitions.length ? (
+                {fileMap && !activeDefinition ? (
+                  <section aria-label={copy.fileDefinitions}>
+                    <ul className="map-detail-rows">
+                      {fileMap.outline.map((definition) => (
+                        <li key={definition.token}>
+                          <button
+                            type="button"
+                            onClick={() => focusDefinition(definition)}
+                          >
+                            {definition.name}{" "}
+                            <small>{definition.raw_kind}</small>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : definitions.length ? (
                   <section aria-label={copy.fileDefinitions}>
                     <MapDefinitionOutline
                       rows={definitions}
@@ -1979,7 +2563,9 @@ export function CompoundWorkspace({
                           const path =
                             endpoint.kind === "policy-module"
                               ? endpoint.name
-                              : endpoint.path;
+                              : endpoint.kind === "definition"
+                                ? label
+                                : endpoint.path;
                           const count = copy.siteCount(
                             formatNumber(references),
                           );
@@ -2096,6 +2682,7 @@ export function CompoundWorkspace({
                     key={currentSource.path}
                     path={currentSource.path}
                     focus={shared.length ? undefined : currentSource.focus}
+                    referenceTarget={shared.length ? undefined : sourceTarget}
                     send={send}
                     onEntity={(route, location) => {
                       if (location) openSource(location.file, location);

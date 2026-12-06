@@ -71,7 +71,7 @@ function parent(scope: MapParentScope): MapParentScope {
 }
 
 function cardScope(card: MapKey, rule?: string): MapParentScope | undefined {
-  if (card.kind === "file") return;
+  if (card.kind === "file" || card.kind === "definition") return;
   if (card.kind === "policy-module")
     return rule ? { kind: "policy-module", rule, name: card.name } : undefined;
   return { kind: "directory", path: card.path };

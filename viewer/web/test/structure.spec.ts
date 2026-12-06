@@ -226,7 +226,9 @@ test("file and definition selection opens verified source and the four tabs use 
   await expect(page.locator(".source-code mark").first()).toContainText(
     "render",
   );
-  await expect.poll(() => address(page).map.selection.kind).toBe("definition");
+  await expect.poll(() => address(page).map.scope.view.kind).toBe("focused");
+  expect(address(page).map.selection).toBeUndefined();
+  await page.getByRole("button", { name: "Parent scope", exact: true }).click();
   await explorer(page)
     .getByRole("row", { name: "views.rs", exact: true })
     .click();

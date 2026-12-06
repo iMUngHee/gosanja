@@ -224,6 +224,11 @@ test("keyboard controls keep source, zoom and directory navigation accessible", 
   await page.keyboard.press("Control+g");
   await expect(reader.locator("[data-source-line]")).toBeFocused();
   await canvas.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Whole file", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(reader).toBeVisible();
+  await canvas.press("Escape");
   await expect(reader).toBeHidden();
 });
 
@@ -265,11 +270,11 @@ test("moving through the explorer preserves source and gap selections", async ({
   const reader = page.getByRole("region", { name: "Source evidence" });
   await expect(reader).toContainText("SHA-256 verified");
   const tree = page.getByRole("treegrid", { name: "Explorer" });
-  const folder = tree.getByRole("row", { name: "src", exact: true });
-  await folder.press("ArrowDown");
+  const definition = tree.getByRole("row", { name: "render", exact: true });
+  await definition.press("ArrowUp");
   await expect(reader).toContainText("SHA-256 verified");
   await expect(reader).toContainText("src/views.rs:");
-  await expect(folder).not.toHaveAttribute("aria-selected", "true");
+  await expect(definition).toHaveAttribute("aria-selected", "true");
 
   await page.goto("/viewer/?lang=en");
   await openSnapshotUrl(page, "/snap/ts-flow/");
@@ -287,6 +292,7 @@ test("moving through the explorer preserves source and gap selections", async ({
   await page.keyboard.press("ArrowDown");
   await expect(gaps).toBeVisible();
 
+  const folder = tree.getByRole("row", { name: "src", exact: true });
   const packages = tree.getByRole("row", { name: "packages", exact: true });
   await packages.getByRole("button", { name: /^Expand packages/ }).click();
   await expect(packages).toHaveAttribute("aria-expanded", "true");

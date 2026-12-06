@@ -689,6 +689,14 @@ progress {
   background: transparent;
   text-decoration: underline solid var(--source-reference) 2px;
 }
+.source-reference-link {
+  color: inherit;
+  text-decoration: none;
+}
+.source-reference-link:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
 .source-code mark.gap {
   background: transparent;
   text-decoration: underline wavy var(--source-gap);

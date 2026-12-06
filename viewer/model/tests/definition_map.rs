@@ -4,7 +4,7 @@ use gosanja_schema::snapshot::RefRole;
 use gosanja_viewer_model::structure::summary::{
     DefinitionDirection, DefinitionEndpoint, DefinitionExpansion, DefinitionMap,
     DefinitionMapQuery, DefinitionMapView, MapFilter, PolicyTestFiles, ReferenceBasis,
-    ReferenceFilter, Scope, SummaryOptions,
+    ReferenceFilter, Scope, SummaryOptions, definition_identity,
 };
 use gosanja_viewer_model::{Direction, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table};
 use serde_json::json;
@@ -12,6 +12,14 @@ use serde_json::json;
 const MAIN: &str = "main.rs";
 const OTHER: &str = "other.rs";
 const POLICY_TEST: &str = "policy-test.rs";
+
+#[test]
+fn stable_definition_identity_encodes_the_full_key_digest() {
+    assert_eq!(
+        definition_identity("컴파일러::definition"),
+        "d:v44jQ1nAFcS_dPSW5ep2Pq8LaU_sgb51x8u2JhnQutc"
+    );
+}
 
 fn snapshot() -> SnapshotModel {
     let file = |name| json!({"path":name,"lines":30,"bytes":100,"sha256":"0".repeat(64)});

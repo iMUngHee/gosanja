@@ -10,6 +10,7 @@ import type { Key } from "react-aria-components";
 import type { Route, Row } from "../../bindings/gosanja_web.js";
 import type { Send } from "../data/browser-worker.ts";
 import { useDisplay } from "../i18n/display-text.ts";
+import { useMapCopy } from "../i18n/map-copy.ts";
 import { FileIcon } from "../icons/file-icon.tsx";
 
 type TreeRow = {
@@ -47,6 +48,7 @@ export function MapExplorer({
   onEnter: (row: Row) => void;
 }) {
   const { text, formatNumber, messages } = useDisplay();
+  const copy = useMapCopy();
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<Key>>(new Set());
   const [filterExpansion, setFilterExpansion] = useState<Set<Key>>(new Set());
@@ -232,6 +234,7 @@ export function MapExplorer({
         id={entry.id}
         data-path={definition ? undefined : path}
         data-folder={folder ? "" : undefined}
+        data-enter-scope={folder || file ? entry.id : undefined}
         textValue={entry.title}
         aria-label={entry.title}
         hasChildItems={folder || file}
@@ -271,6 +274,15 @@ export function MapExplorer({
                   {formatNumber(entry.count)}
                 </span>
               )}
+              {(folder || file) && (
+                <Button
+                  className="map-tree-enter"
+                  aria-label={copy.enterRow(entry.title)}
+                  onPress={() => onEnter(entry.row)}
+                >
+                  <span aria-hidden="true">↵</span>
+                </Button>
+              )}
             </>
           )}
         </TreeItemContent>
@@ -294,9 +306,10 @@ export function MapExplorer({
       onDoubleClick={(event) => {
         const target = event.target;
         if (!(target instanceof Element) || target.closest("button")) return;
-        const path = target.closest<HTMLElement>("[data-folder]")?.dataset.path;
-        if (path === undefined) return;
-        const entry = find(treeRows, "folder:" + path);
+        const id =
+          target.closest<HTMLElement>("[data-enter-scope]")?.dataset.enterScope;
+        if (id === undefined) return;
+        const entry = find(treeRows, id);
         if (entry) onEnter(entry.row);
       }}
     >

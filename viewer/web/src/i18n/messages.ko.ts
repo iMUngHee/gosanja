@@ -337,6 +337,8 @@ export function korean(): Catalog {
       fullSource: "검증된 전체 원문",
       verifiedSource: "검증된 원문",
       recordedSourcePoint: "기록된 원문 지점",
+      referenceTargetUnavailable:
+        "스냅샷에 이 참조가 가리키는 정의의 원문 위치가 없습니다.",
       sourceLine: "줄",
       sourceColumn: "열",
       byteColumn: "기록된 UTF-8 바이트 위치",
