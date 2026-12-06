@@ -7,6 +7,7 @@ import {
 } from "react-aria-components";
 import type { View } from "../../bindings/gosanja_web.js";
 import { useDisplay } from "../i18n/display-text.ts";
+import { useMapCopy } from "../i18n/map-copy.ts";
 import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
 
@@ -31,6 +32,8 @@ export function ViewerShell({
   scheme,
   language,
   hideTests,
+  testFilesAvailable,
+  toggleTests,
   drop,
   navigationAvailable,
   progress,
@@ -48,11 +51,14 @@ export function ViewerShell({
   scheme: string;
   language: string;
   hideTests: boolean;
+  testFilesAvailable?: boolean;
+  toggleTests?: () => void;
   drop: (data: DataTransfer) => void;
   navigationAvailable: boolean;
   progress?: { label: string; value?: number; maximum?: number };
 }) {
   const { text, messages } = useDisplay();
+  const mapCopy = useMapCopy();
   const fact = (id: string) =>
     overview?.facts.find(({ label }) => label.id === id)?.value;
   const gaps = fact("gaps");
@@ -200,8 +206,22 @@ export function ViewerShell({
           ) : null}
         </div>
         <div className="shell-status-preferences">
-          {overview && (
-            <span>{hideTests ? copy.excludesTests : copy.includesTests}</span>
+          {overview && testFilesAvailable !== undefined && (
+            <Button
+              className="shell-text-button"
+              isDisabled={!testFilesAvailable || !toggleTests}
+              aria-pressed={testFilesAvailable && !hideTests}
+              aria-description={
+                testFilesAvailable ? undefined : mapCopy.testFilesUnavailable
+              }
+              onPress={toggleTests}
+            >
+              {testFilesAvailable
+                ? hideTests
+                  ? copy.excludesTests
+                  : copy.includesTests
+                : mapCopy.testStatusUnavailable}
+            </Button>
           )}
           <Button className="shell-text-button" onPress={openSettings}>
             {scheme}

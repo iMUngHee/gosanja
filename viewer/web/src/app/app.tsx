@@ -170,6 +170,7 @@ function Viewer({
   const [statusHideTests, setStatusHideTests] = useState(
     bookmark.navigation?.hideTests ?? false,
   );
+  const [testFilesAvailable, setTestFilesAvailable] = useState<boolean>();
   const [overlay, setOverlay] = useState<"command" | "settings" | "url">();
   const [action, setAction] = useState<WorkspaceAction>();
   const actionId = useRef(0);
@@ -439,6 +440,7 @@ function Viewer({
         setInitialNavigation(start);
         setActiveSection(start.section);
         setStatusHideTests(start.hideTests ?? false);
+        setTestFilesAvailable(undefined);
         setAction(undefined);
         originalSelection.current = undefined;
         const knownIndex = history.findIndex((entry) => entry.input === next);
@@ -763,6 +765,12 @@ function Viewer({
       scheme={palette.name === "Custom" ? copy.custom : palette.name}
       language={locale === "ko" ? "한국어" : "English"}
       hideTests={statusHideTests}
+      testFilesAvailable={testFilesAvailable}
+      toggleTests={
+        activeSection === "Structure" && !navigation.current?.target
+          ? () => requestAction("tests")
+          : undefined
+      }
       drop={(data) => {
         void onDrop(data);
       }}
@@ -837,6 +845,7 @@ function Viewer({
               send={worker.current.send}
               initial={initialNavigation}
               onNavigate={navigate}
+              onTestFilesAvailable={setTestFilesAvailable}
               openMap={openMap}
               cachedSource={cachedSource}
               sourceFolder={sourceFolder}

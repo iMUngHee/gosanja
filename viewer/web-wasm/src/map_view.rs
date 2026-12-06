@@ -358,6 +358,7 @@ pub enum MapReply {
         counts: MapCounts,
         gaps: usize,
         gap_kinds: Vec<MapGapPlace>,
+        test_files_available: bool,
         hidden_test_files: usize,
         hidden_snapshot_test_files: usize,
         hidden_test_directions: usize,
@@ -440,7 +441,7 @@ pub(crate) fn project(
         } else {
             snapshot.summary(SummaryOptions::default())?
         };
-        let tests = if request.hide_tests {
+        let tests = if request.hide_tests && summary.test_files_available() {
             ReferenceFilter::ExcludeTests
         } else {
             ReferenceFilter::All
@@ -738,6 +739,7 @@ fn scene(
             .map(MapDirectionRow::from)
             .collect(),
         counts: view.counts().into(),
+        test_files_available: summary.test_files_available(),
         gaps: view.gap_kinds().iter().map(|row| row.rows).sum(),
         gap_kinds: view
             .gap_kinds()

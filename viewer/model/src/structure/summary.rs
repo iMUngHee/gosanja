@@ -287,6 +287,13 @@ impl SnapshotModel {
 }
 
 impl<'snapshot> Summary<'snapshot> {
+    /// A policy list is usable even when empty. Without one, filtering requires
+    /// recorded test-file evidence in the snapshot.
+    #[must_use]
+    pub fn test_files_available(&self) -> bool {
+        self.policy_tests.is_some() || !self.snapshot_tests.is_empty()
+    }
+
     /// Selects a whole snapshot, a directory or an explicitly placed policy module.
     ///
     /// # Errors
@@ -478,4 +485,57 @@ fn digest_label(prefix: &str, digest: Sha256) -> String {
         write!(label, "{byte:02x}").expect("writing to a string succeeds");
     }
     label
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Limits, SnapshotBuilder, Table};
+    use std::path::Path;
+
+    #[test]
+    fn test_filter_distinguishes_missing_empty_and_recorded_lists() {
+        let load = |fixture: &str| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures")
+                .join(fixture)
+                .join("expected");
+            let read = |name| std::fs::read(root.join(name)).unwrap();
+            let mut builder =
+                SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+            for table in Table::ALL {
+                builder.read_table(table, &read(table.file_name())).unwrap();
+            }
+            builder.finish().unwrap()
+        };
+        let unmarked = load("rust-basic");
+        assert!(
+            !unmarked
+                .summary(SummaryOptions::default())
+                .unwrap()
+                .test_files_available()
+        );
+        let declared_empty = unmarked
+            .summary(SummaryOptions {
+                modules: &[],
+                test_files: Some(PolicyTestFiles {
+                    rule: "structure",
+                    pattern: "^tests/",
+                    files: &[],
+                }),
+            })
+            .unwrap();
+        assert!(declared_empty.test_files_available());
+        let view = declared_empty
+            .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+            .unwrap();
+        assert_eq!(view.filtered_map(MapQuery::default()).hidden.tests.files, 0);
+        let marked = load("rust-targets");
+        assert!(
+            marked
+                .summary(SummaryOptions::default())
+                .unwrap()
+                .test_files_available()
+        );
+    }
 }

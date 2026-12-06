@@ -53,6 +53,7 @@ export type WorkspaceAction =
       kind:
         | "explorer"
         | "reader"
+        | "tests"
         | "gaps"
         | "zoom-in"
         | "zoom-out"
@@ -72,6 +73,7 @@ export function Snapshot({
   send,
   initial,
   onNavigate,
+  onTestFilesAvailable,
   openMap,
   cachedSource,
   sourceFolder,
@@ -91,6 +93,7 @@ export function Snapshot({
   send: Send;
   initial?: Navigation;
   onNavigate: (navigation: Navigation, replace?: boolean) => void;
+  onTestFilesAvailable: (available: boolean) => void;
   openMap: OpenMap;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
@@ -1135,6 +1138,7 @@ export function Snapshot({
             send={send}
             initial={initial}
             onNavigate={onNavigate}
+            onTestFilesAvailable={onTestFilesAvailable}
             cachedSource={cachedSource}
             sourceFolder={sourceFolder}
             hasOriginals={hasOriginals}

@@ -73,7 +73,7 @@ fn ordered_root_reserves_nine_disjoint_bands_without_directions() {
 
 #[test]
 fn a_shared_lateral_entry_reaches_the_first_target_without_backtracking() {
-    let scene = CompoundScene::layout(CompoundInput {
+    let input = CompoundInput {
         items: vec![
             item(0, None, true),
             item(1, Some(0), false),
@@ -83,27 +83,62 @@ fn a_shared_lateral_entry_reaches_the_first_target_without_backtracking() {
             item(5, Some(2), false),
             item(6, Some(2), false),
         ],
-        directions: [(1, 4), (1, 5), (3, 4), (3, 5), (3, 6), (4, 5), (6, 5)]
-            .into_iter()
-            .enumerate()
-            .map(|(id, (from, to))| direction(u32::try_from(id).unwrap(), from, to))
-            .collect(),
+        directions: [
+            (1, 4, 27),
+            (1, 5, 707),
+            (3, 4, 182),
+            (3, 5, 319),
+            (3, 6, 60),
+            (4, 5, 4546),
+            (6, 5, 31),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (from, to, count))| CompoundDirection {
+            count,
+            ..direction(u32::try_from(id).unwrap(), from, to)
+        })
+        .collect(),
         ..CompoundInput::default()
-    })
-    .unwrap();
-    let core = &scene.routes()[0];
-    let schema = &scene.routes()[1];
-    assert!(
-        core.strokes
-            .iter()
-            .any(|stroke| schema.strokes.contains(stroke))
-    );
-    for pair in core.points.array_windows::<2>() {
+    };
+    for (flow, axis) in [(LayerDirection::Down, 1), (LayerDirection::Right, 0)] {
+        let scene = CompoundScene::layout(CompoundInput {
+            flow,
+            ..input.clone()
+        })
+        .unwrap();
+        let core = &scene.routes()[0];
+        let schema = &scene.routes()[1];
         assert!(
-            pair[0][1] <= pair[1][1],
-            "route retraces the corridor: {:?}",
-            core.points
+            core.strokes
+                .iter()
+                .any(|stroke| schema.strokes.contains(stroke))
         );
+        for pair in core.points.array_windows::<2>() {
+            assert!(
+                pair[0][axis] <= pair[1][axis],
+                "{flow:?} route retraces the corridor: {:?}",
+                core.points
+            );
+        }
+        let labels = scene.routes().iter().map(|route| route.label.unwrap());
+        let requested = scene.requested_labels(&[0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(requested.len(), 7);
+        for label in labels.chain(requested.into_iter().map(|(_, label)| label)) {
+            for group in scene.items().iter().filter(|item| item.item.container) {
+                let bounds = group.bounds;
+                for border_axis in 0..2 {
+                    let across = 1 - border_axis;
+                    for border in [bounds.min[border_axis], bounds.max[border_axis]] {
+                        let crosses = label.bounds.min[border_axis] < border
+                            && border < label.bounds.max[border_axis]
+                            && label.bounds.min[across] < bounds.max[across]
+                            && bounds.min[across] < label.bounds.max[across];
+                        assert!(!crosses, "{flow:?} label covers a group border: {label:?}");
+                    }
+                }
+            }
+        }
     }
 }
 

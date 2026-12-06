@@ -28,6 +28,9 @@ when the initial placement cannot supply this clearance. A shared
 stroke or arrival names only its real members. An individual direction
 keeps its own ordered stroke indices.
 
+In horizontal flow, connected root containers use dependency ranks so a
+forward direction can cross between the facing group boundaries.
+
 A pin is an exact world origin for an item or container. Recreate the scene
 with that pin to accept a move. Recreate it with empty pins to reset. A
 conflict rejects the revision as a whole. `nearest_pin(id, x, y)` proposes a
@@ -53,6 +56,8 @@ Each direction can supply `label: { kind: "measured", size: [width, height] }`
 for localized text, or `label: { kind: "omit" }` when it draws no label.
 The size includes padding in world units. A missing override uses the
 scene's numeric count size.
+The placement keeps count boxes clear of card bodies, container headers and
+container borders, including counts requested after the scene is built.
 
 | Field | Element type | Stride and fields |
 | --- | --- | --- |

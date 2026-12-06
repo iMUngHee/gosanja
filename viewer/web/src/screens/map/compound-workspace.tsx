@@ -146,6 +146,7 @@ export function CompoundWorkspace({
   send,
   initial,
   onNavigate,
+  onTestFilesAvailable,
   cachedSource,
   sourceFolder,
   hasOriginals,
@@ -163,6 +164,7 @@ export function CompoundWorkspace({
   send: Send;
   initial?: Navigation;
   onNavigate: (entry: Navigation, replace?: boolean) => void;
+  onTestFilesAvailable: (available: boolean) => void;
   cachedSource: RefObject<CachedSource | undefined>;
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   hasOriginals: boolean;
@@ -319,9 +321,16 @@ export function CompoundWorkspace({
   const automaticExpansion = useRef(false);
   const workspace = useRef<HTMLElement>(null);
   const mapArea = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLElement>(null);
   const selectedCard = useRef<MapKey | undefined>(undefined);
   const scopeId = JSON.stringify(scope);
   const scene = projection?.scope === scopeId ? projection.model : undefined;
+  const testFilesAvailable = scene?.test_files_available;
+  useEffect(() => {
+    if (testFilesAvailable === undefined) return;
+    onTestFilesAvailable(testFilesAvailable);
+    if (!testFilesAvailable) setHideTests(false);
+  }, [testFilesAvailable, onTestFilesAvailable]);
   const pinScope = JSON.stringify([scene?.active_rule, scope, mapDirection]);
   const pinStorage = snapshotIdentity
     ? "gosanja:map-pins:" + snapshotIdentity + ":" + pinScope
@@ -907,6 +916,9 @@ export function CompoundWorkspace({
       setReader(!reader);
       if (!reader && innerWidth < 960) setExplorer(false);
     }
+    if (action.kind === "tests" && testFilesAvailable) {
+      setHideTests((value) => !value);
+    }
     if (action.kind === "gaps") {
       openScope(root);
       setReader(true);
@@ -1250,7 +1262,7 @@ export function CompoundWorkspace({
         />
       )}
       <section ref={mapArea} className="compound-workspace-center">
-        <header className="map-navigation">
+        <header ref={toolbar} className="map-navigation">
           <button
             type="button"
             aria-label={copy.explorer}
@@ -1357,12 +1369,14 @@ export function CompoundWorkspace({
             </button>
           )}
           <MapFilters
+            toolbar={toolbar}
             boundary={
               mapArea.current && mapArea.current.clientWidth >= 320
                 ? mapArea.current
                 : undefined
             }
             scene={projection?.request === query ? scene : undefined}
+            testFilesAvailable={testFilesAvailable}
             hideTests={hideTests}
             roles={roles}
             minimum={minimum}

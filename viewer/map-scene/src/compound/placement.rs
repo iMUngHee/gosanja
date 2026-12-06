@@ -49,11 +49,12 @@ pub(super) fn place(
             *from = indices[from];
             *to = indices[to];
         }
-        // The small root policy containers sit alongside one another. Their
-        // child layers still show the actual dependency order within each group.
+        // Connected horizontal root containers need separate ranks so they can face each other.
         let rows = if parent == root && ordered_root {
             (0..children.len()).map(|index| vec![index]).collect()
-        } else if children.len() <= 4 && children.iter().all(|&child| graph.items[child].container)
+        } else if children.len() <= 4
+            && children.iter().all(|&child| graph.items[child].container)
+            && (parent != root || graph.flow == LayerDirection::Down || edges[parent].is_empty())
         {
             vec![(0..children.len()).collect()]
         } else if edges[parent].is_empty() {

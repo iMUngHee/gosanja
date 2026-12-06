@@ -610,6 +610,23 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await expect(
     page.getByRole("button", { name: "2 test files hidden" }),
   ).toBeVisible();
+  const testStatus = page.locator(".shell-status-preferences");
+  const excluding = testStatus.getByRole("button", {
+    name: "Excludes test files",
+    exact: true,
+  });
+  await expect(excluding).toHaveAttribute("aria-pressed", "false");
+  await excluding.click();
+  await expect(
+    tree.getByRole("row", { name: "flow_test.go", exact: true }),
+  ).toBeVisible();
+  const including = testStatus.getByRole("button", {
+    name: "Includes test files",
+    exact: true,
+  });
+  await expect(including).toHaveAttribute("aria-pressed", "true");
+  await including.click();
+  await expect(excluding).toBeVisible();
   await showSummary(page);
   await expect
     .poll(async () =>

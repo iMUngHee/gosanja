@@ -238,18 +238,13 @@ impl CompoundScene {
                 Err(error) => return Err(error),
             }
         };
-        let obstacles: Vec<_> = graph
-            .items
-            .iter()
-            .zip(&rects)
-            .map(|(item, rect)| {
-                if item.container {
-                    Rect::at(rect.min, [rect.size()[0], HEADER])
-                } else {
-                    *rect
-                }
-            })
-            .collect();
+        let obstacles = label_obstacles(
+            graph
+                .items
+                .iter()
+                .zip(&rects)
+                .map(|(item, rect)| (item.container, *rect)),
+        );
         let (strokes, arrivals) = strokes::build(&mut routes, &obstacles, &options.labels);
         let bounds = if routes.len() <= 12 {
             routes
@@ -309,7 +304,11 @@ impl CompoundScene {
         for route in &mut routes {
             route.label = None;
         }
-        let obstacles: Vec<_> = self.items.iter().map(PlacedItem::hit_box).collect();
+        let obstacles = label_obstacles(
+            self.items
+                .iter()
+                .map(|placed| (placed.item.container, placed.bounds)),
+        );
         strokes::place_labels(
             &mut routes,
             &self.strokes,
@@ -390,6 +389,26 @@ impl CompoundScene {
             .ok()
             .map(|index| &self.items[index])
     }
+}
+
+fn label_obstacles(items: impl Iterator<Item = (bool, Rect)>) -> Vec<Rect> {
+    let mut obstacles = Vec::new();
+    for (container, rect) in items {
+        if !container {
+            obstacles.push(rect);
+            continue;
+        }
+        let [x, y] = rect.min;
+        let [right, bottom] = rect.max;
+        let [width, height] = rect.size();
+        obstacles.extend([
+            Rect::at([x - 1.0, y - 1.0], [width + 2.0, HEADER + 1.0]),
+            Rect::at([x - 1.0, y], [2.0, height]),
+            Rect::at([right - 1.0, y], [2.0, height]),
+            Rect::at([x - 1.0, bottom - 1.0], [width + 2.0, 2.0]),
+        ]);
+    }
+    obstacles
 }
 
 #[derive(Debug)]

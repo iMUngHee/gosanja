@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import type { MapReply, MapRequest } from "../../bindings/gosanja_web.js";
 import { mapRoles } from "../data/navigation.ts";
@@ -9,7 +10,9 @@ type Roles = NonNullable<MapRequest["roles"]>;
 
 export function MapFilters({
   scene,
+  testFilesAvailable,
   boundary,
+  toolbar,
   hideTests,
   roles,
   minimum,
@@ -19,7 +22,9 @@ export function MapFilters({
   onOpenChange,
 }: {
   scene?: Extract<MapReply, { kind: "scene" }>;
+  testFilesAvailable?: boolean;
   boundary?: Element;
+  toolbar: RefObject<HTMLElement | null>;
   hideTests: boolean;
   roles: Roles;
   minimum: number;
@@ -43,7 +48,7 @@ export function MapFilters({
 
   return (
     <div className="map-filters">
-      {hideTests && scene && (
+      {hideTests && scene && testFilesAvailable && (
         <button type="button" onClick={() => setHideTests(false)}>
           {copy.hiddenTestFiles(formatNumber(scene.hidden_test_files))}
         </button>
@@ -66,18 +71,23 @@ export function MapFilters({
         </Button>
         <Popover
           placement="bottom end"
+          triggerRef={toolbar}
           boundaryElement={boundary}
           className="compound-filter-popover"
         >
           <Dialog aria-label={filter}>
             <Button
               className="map-filter-tests"
-              aria-pressed={!hideTests}
+              aria-pressed={Boolean(testFilesAvailable && !hideTests)}
+              isDisabled={!testFilesAvailable}
               onPress={() => setHideTests(!hideTests)}
             >
               {messages.includeTests}
             </Button>
-            {hideTests && scene && (
+            {testFilesAvailable === false && (
+              <p className="map-test-impact">{copy.testFilesUnavailable}</p>
+            )}
+            {hideTests && scene && testFilesAvailable && (
               <p className="map-test-impact">
                 {copy.testImpact(
                   formatNumber(scene.hidden_test_files),

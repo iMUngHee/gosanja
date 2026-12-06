@@ -162,6 +162,7 @@ test("the tree opens a directory entry and browser history restores the entered 
 test("the grouped sites share the drawn direction's filter basis and preserve the open reader", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
   await openMap(page, "src");
   await pick(page, /lib\.rs → views\.rs/);
   const incoming = panel(page).getByRole("tabpanel");
@@ -181,9 +182,27 @@ test("the grouped sites share the drawn direction's filter basis and preserve th
     .getByRole("button", { name: "Filter", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Filter", exact: true });
+  await expect(
+    dialog.getByRole("button", { name: "Include tests", exact: true }),
+  ).toBeDisabled();
+  await expect(dialog).toContainText("This snapshot has no test file list.");
   await dialog.getByRole("checkbox", { name: "Read", exact: true }).click();
   await expect(dialog).toContainText("1 of 1 dependencies hidden");
+  await dialog.getByRole("slider").press("ArrowRight");
+  await expect(
+    scopeBar(page).getByText("Hide fewer than 2 sites", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => {
+      const bar = (await scopeBar(page).boundingBox())!;
+      const filters = (await dialog.boundingBox())!;
+      return filters.y - (bar.y + bar.height);
+    })
+    .toBeGreaterThanOrEqual(0);
   await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Test list unavailable", exact: true }),
+  ).toBeDisabled();
   await expect(
     mapRows(page).getByRole("button", { name: /lib\.rs → views\.rs/ }),
   ).toHaveCount(0);
