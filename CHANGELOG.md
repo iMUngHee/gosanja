@@ -6,6 +6,41 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.7.0
+
+Gosanja and its Rust adapter are 0.7.0. The Go adapter remains at 0.2.1
+and the TypeScript adapter at 0.1.1 because their changes were limited to
+tests.
+
+### Upgrading
+
+- `index` writes original source into its output by default. Sharing a
+  snapshot or `.gj` shares the indexed files' contents. Use
+  `--without-sources` to omit those contents and
+  `--without-structure-report` to omit the attached policy text.
+- Existing 0.9 directory snapshots and 0.8 diffs still open. To produce
+  those graph and diff profiles for older consumers, index each input
+  with the ordinary single-adapter or direct SCIP commands and diff the
+  resulting 0.9 snapshots. Use a 0.7.0 reader for composite graphs,
+  scoped diffs and their 1.1 bundles.
+- For a reader that consumes JSON structure reports, select the decoder by
+  `format-version`. Checks of ordinary snapshots use revision 2. Checks
+  and explanations that include a composite snapshot use revision 3.
+  For graph-only exports, pass `--without-structure-report` and
+  `--without-sources` to omit those attachments.
+- Rust callers that construct snapshot or diff rows with struct literals
+  must supply the new fields. For legacy rows use `None` for
+  `Scope::id`, `Scope::requested_adapter`, `FileRow::scope`,
+  `RelationRow::observed_symbol`, `diff::Manifest::coverage` and
+  `diff::Side::scopes`. Diff sides now expose optional `layers` and
+  `builds`; read `scopes` for composite inputs. Include
+  `ScopeUnavailable`, `AmbiguousScopeReference` and `BaseUnavailable`
+  when matching the corresponding schema enums exhaustively.
+- The flat map scene API is retired. Use `CompoundScene` for native
+  layout and `CompoundMapScene` from the generated browser bindings.
+  Supply the visible items, their parent IDs and dependency directions
+  as described in [Compound map scene](viewer/docs/map-scene.md).
+
 ### Multi-language snapshots
 
 - Repeat `gosanja index --scope ADAPTER=RELATIVE_ROOT` to index several
@@ -27,8 +62,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ### Snapshot bundles and sources
 
-- Introduce source-set 1.0 and bundle 1.0. The eight graph files stay at
-  snapshot schema 0.9. Existing directory graphs still open.
+- Introduce source-set 1.0 and bundle 1.0. Single-adapter snapshots
+  keep the eight graph files at snapshot schema 0.9. Existing directory
+  graphs still open.
 - `index` now includes original source by default. Sharing that output
   shares the indexed files' contents. Pass `--without-sources` to skip
   source capture and its limits.
@@ -72,7 +108,6 @@ change may break compatibility, and an entry here says so when it does.
   depended-on files and unresolved places. Choose a previous snapshot to
   compare those figures directly without a diff. Figures link to the evidence
   in the appropriate snapshot's Map.
-
 - Open a snapshot directly into Map. The command field (`Ctrl+K`) finds files
   and definitions and offers commands to open or compare snapshots.
 - Map keeps the previous drawing visible while it lays out a new scope,
@@ -109,8 +144,6 @@ change may break compatibility, and an entry here says so when it does.
 - Open definition maps from Summary file rankings and definition changes.
   Compare can open an earlier or later definition using the source from the
   corresponding verified snapshot. Browser Back restores the comparison.
-- The internal flat `MapScene` bindings have been retired. Map, Compare
-  and the Iced proof use `CompoundMapScene`.
 
 ## 0.6.0
 
