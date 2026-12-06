@@ -16,6 +16,7 @@ export function MapFilters({
   setHideTests,
   setRoles,
   setMinimum,
+  onOpenChange,
 }: {
   scene?: Extract<MapReply, { kind: "scene" }>;
   boundary?: Element;
@@ -25,6 +26,7 @@ export function MapFilters({
   setHideTests: (hideTests: boolean) => void;
   setRoles: (roles: Roles) => void;
   setMinimum: (minimum: number) => void;
+  onOpenChange: (open: boolean) => void;
 }) {
   const { messages, formatNumber } = useDisplay();
   const copy = useMapCopy();
@@ -58,7 +60,7 @@ export function MapFilters({
           {copy.hiddenBelow(formatNumber(minimum))}
         </button>
       )}
-      <DialogTrigger>
+      <DialogTrigger onOpenChange={onOpenChange}>
         <Button className="map-filter-trigger" aria-label={filter}>
           <AtlasIcon name="filter" />
         </Button>

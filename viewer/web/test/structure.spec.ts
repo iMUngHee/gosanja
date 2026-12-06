@@ -218,6 +218,15 @@ test("file and definition selection opens verified source and the four tabs use 
       .getByRole("tabpanel")
       .getByRole("button", { name: "render", exact: true }),
   ).toBeVisible();
+  const joined = panel(page)
+    .getByRole("tabpanel")
+    .getByRole("button", { name: "Joined", exact: true });
+  await expect(joined.locator('[data-kind="struct"]')).toBeVisible();
+  const field = joined
+    .locator("..")
+    .locator(".map-outline-fields")
+    .getByRole("button", { name: "items", exact: true });
+  await expect(field.locator('[data-kind="field"]')).toBeVisible();
   await panel(page).getByRole("tab", { name: "Incoming", exact: true }).click();
   await expect(panel(page)).toContainText("Incoming · 1 map item · 3 sites");
   const neighbors = panel(page).locator(".map-neighbor-rows");

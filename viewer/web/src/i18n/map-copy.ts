@@ -1,5 +1,8 @@
 import { useContext } from "react";
 import { DisplayLocale } from "./display-text.ts";
+import type { MapGapPlace } from "../../bindings/gosanja_web.js";
+
+type GapNames = Partial<Record<MapGapPlace["kind"], string>>;
 
 const en = {
   map: "Map",
@@ -64,6 +67,14 @@ const en = {
   unresolvedExternal: "Unresolved external",
   fileDefinitions: "Definitions in file",
   previousSource: "Previously opened source",
+  previousDependencies: "Previously selected dependencies",
+  gapNames: {
+    "opaque-region": "Unread region",
+    "open-call": "Call without a target",
+    "symbol-collision": "Definitions sharing a symbol",
+    "overlapping-bodies": "Overlapping bodies",
+    unanchored: "Record without a definition",
+  } as GapNames,
   largestDependencies: "Largest dependencies",
   gapKinds: "Unindexed places by kind",
   noGaps: "No unindexed places in this scope.",
@@ -88,6 +99,10 @@ const en = {
   emptyFilters: "No dependencies match these filters.",
   references: (count: string) => `${count} map references`,
   siteCount: (count: string) => `${count} sites`,
+  cardFileCount: (count: string) =>
+    `${count} ${count === "1" ? "file" : "files"}`,
+  cardDefinitionCount: (count: string) =>
+    `${count} ${count === "1" ? "definition" : "definitions"}`,
   mapDependencyTotal: (label: string, items: string, references: string) =>
     `${label} · ${items} map ${items === "1" ? "item" : "items"} · ${references} sites`,
   dependencyTotal: (
@@ -173,6 +188,14 @@ const ko: typeof en = {
   unresolvedExternal: "미배치 외부 참조",
   fileDefinitions: "파일의 정의",
   previousSource: "이전에 연 원문",
+  previousDependencies: "이전에 고른 의존",
+  gapNames: {
+    "opaque-region": "읽지 못한 구간",
+    "open-call": "대상을 찾지 못한 호출",
+    "symbol-collision": "심볼이 같은 정의",
+    "overlapping-bodies": "본문이 겹치는 정의",
+    unanchored: "정의를 찾지 못한 기록",
+  },
   largestDependencies: "참조가 많은 의존",
   gapKinds: "색인하지 못한 곳의 종류",
   noGaps: "이 범위에는 색인하지 못한 곳이 없습니다.",
@@ -196,6 +219,8 @@ const ko: typeof en = {
   emptyFilters: "필터에 맞는 의존이 없습니다.",
   references: (count) => `지도 참조 ${count}곳`,
   siteCount: (count) => `${count}곳`,
+  cardFileCount: (count) => `파일 ${count}개`,
+  cardDefinitionCount: (count) => `정의 ${count}개`,
   mapDependencyTotal: (label, items, references) =>
     `${label} · 지도 항목 ${items}개 · ${references}곳`,
   dependencyTotal: (label, groups, references, incoming) =>

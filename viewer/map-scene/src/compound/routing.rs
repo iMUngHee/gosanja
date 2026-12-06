@@ -403,7 +403,18 @@ fn place_ports(
                     .map(|&i| center(boxes[i])[cross])
                     .collect();
                 anchors.sort_by(f64::total_cmp);
-                (key, anchors[anchors.len() / 2])
+                // A forward route enters a lateral face before branching down
+                // to its targets. The median can put the entry past the first target.
+                let anchor = if graph.flow == LayerDirection::Down
+                    && cross == 1
+                    && key.mode == 3
+                    && !key.feedback
+                {
+                    anchors[0]
+                } else {
+                    anchors[anchors.len() / 2]
+                };
+                (key, anchor)
             })
             .collect();
         preferred.sort_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| a.cmp(b)));
@@ -482,5 +493,62 @@ fn axis(a: Point, b: Point) -> Option<usize> {
         Some(1)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CompoundInput, CompoundItem};
+
+    #[test]
+    fn other_group_ports_stay_centered_on_their_terminals() {
+        let boxes = [
+            Rect::at([0.0, 0.0], [240.0, 240.0]),
+            Rect::at([30.0, 30.0], [20.0, 20.0]),
+            Rect::at([110.0, 110.0], [20.0, 20.0]),
+        ];
+        let items: Vec<_> = (0..3)
+            .map(|id| CompoundItem {
+                id,
+                parent: (id != 0).then_some(0),
+                container: id == 0,
+                rank: 0,
+                ordinal: id,
+                label: id.to_string(),
+                kind: "folder".into(),
+                language: String::new(),
+                width: None,
+                files: 0,
+                definitions: 0,
+            })
+            .collect();
+        for (flow, side, mode, feedback, point) in [
+            (LayerDirection::Down, Side::Left, 2, false, [0.0, 120.0]),
+            (LayerDirection::Down, Side::Bottom, 3, false, [120.0, 240.0]),
+            (LayerDirection::Right, Side::Left, 3, false, [0.0, 120.0]),
+            (LayerDirection::Down, Side::Left, 3, true, [0.0, 120.0]),
+        ] {
+            let graph = Graph::new(CompoundInput {
+                items: items.clone(),
+                flow,
+                ..CompoundInput::default()
+            })
+            .unwrap();
+            let key = PortKey {
+                item: 0,
+                side,
+                mode,
+                member: 0,
+                style: 0,
+                feedback,
+            };
+            let ports = place_ports(&graph, &boxes, &[(key, vec![1, 2])].into());
+            assert!(
+                same(ports[&key], point),
+                "{flow:?} {key:?}: {:?}",
+                ports[&key]
+            );
+        }
     }
 }

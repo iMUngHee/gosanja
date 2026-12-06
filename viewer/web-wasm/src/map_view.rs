@@ -205,7 +205,6 @@ impl From<ItemCounts> for MapCounts {
 pub struct MapCard {
     pub key: MapKey,
     pub parent: Option<MapKey>,
-    pub language: Option<String>,
     pub expanded: bool,
     pub counts: MapCounts,
 }
@@ -304,6 +303,13 @@ pub struct MapOutlineRow {
     incoming: usize,
     outgoing: usize,
     location: Option<Location>,
+    parent: Option<MapOutlineParent>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapOutlineParent {
+    key: String,
+    name: String,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -461,7 +467,6 @@ pub(crate) fn project(
         };
         match &request.action {
             MapAction::Scene => scene(
-                snapshot,
                 &summary,
                 view,
                 query,
@@ -531,19 +536,36 @@ fn outline(
                     roles,
                 )?
                 .references;
-            let location = snapshot
-                .entity(key)
-                .detail
-                .and_then(|entry| entry.row.def.as_ref())
-                .map(|definition| {
-                    Location::range(&definition.file, definition.body.unwrap_or(definition.name))
-                        .with_kind(LocationKind::Definition)
+            let entity = snapshot.entity(key).detail.map(|detail| detail.row);
+            let location = entity.and_then(|row| row.def.as_ref()).map(|definition| {
+                Location::range(&definition.file, definition.body.unwrap_or(definition.name))
+                    .with_kind(LocationKind::Definition)
+            });
+            let parent = entity
+                .filter(|row| {
+                    row.kind
+                        .as_deref()
+                        .is_some_and(|kind| kind.ends_with(":field"))
+                })
+                .and_then(|row| row.parent.as_deref())
+                .and_then(|parent| snapshot.entity(parent).detail)
+                .filter(|detail| {
+                    detail
+                        .row
+                        .kind
+                        .as_deref()
+                        .is_some_and(|kind| kind.ends_with(":struct"))
+                })
+                .map(|detail| MapOutlineParent {
+                    key: detail.row.key.clone(),
+                    name: detail.row.name.clone(),
                 });
             Ok(MapOutlineRow {
                 key: key.clone(),
                 incoming,
                 outgoing,
                 location,
+                parent,
             })
         })
         .collect::<Result<_, SummaryError>>()?;
@@ -671,7 +693,6 @@ fn gap_evidence(
 }
 
 fn scene(
-    snapshot: &SnapshotModel,
     summary: &Summary<'_>,
     view: &SummaryView<'_, '_>,
     query: MapQuery<'_>,
@@ -705,12 +726,6 @@ fn scene(
             .items
             .into_iter()
             .map(|row| MapCard {
-                language: match row.id {
-                    MapItemId::File(path) => snapshot
-                        .file_row(path)
-                        .and_then(|file| file.language.clone()),
-                    _ => None,
-                },
                 key: row.id.into(),
                 parent: row.parent.map(Into::into),
                 expanded: row.expanded,
@@ -868,7 +883,6 @@ fn apply_policy(
             entry.insert(MapCard {
                 key,
                 parent: None,
-                language: None,
                 expanded: true,
                 counts: summary.view(Scope::Directory(path), tests)?.counts().into(),
             });

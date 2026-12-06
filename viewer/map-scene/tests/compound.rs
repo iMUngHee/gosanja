@@ -72,6 +72,42 @@ fn ordered_root_reserves_nine_disjoint_bands_without_directions() {
 }
 
 #[test]
+fn a_shared_lateral_entry_reaches_the_first_target_without_backtracking() {
+    let scene = CompoundScene::layout(CompoundInput {
+        items: vec![
+            item(0, None, true),
+            item(1, Some(0), false),
+            item(2, None, true),
+            item(3, Some(2), false),
+            item(4, Some(2), false),
+            item(5, Some(2), false),
+            item(6, Some(2), false),
+        ],
+        directions: [(1, 4), (1, 5), (3, 4), (3, 5), (3, 6), (4, 5), (6, 5)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (from, to))| direction(u32::try_from(id).unwrap(), from, to))
+            .collect(),
+        ..CompoundInput::default()
+    })
+    .unwrap();
+    let core = &scene.routes()[0];
+    let schema = &scene.routes()[1];
+    assert!(
+        core.strokes
+            .iter()
+            .any(|stroke| schema.strokes.contains(stroke))
+    );
+    for pair in core.points.array_windows::<2>() {
+        assert!(
+            pair[0][1] <= pair[1][1],
+            "route retraces the corridor: {:?}",
+            core.points
+        );
+    }
+}
+
+#[test]
 fn measured_labels_reserve_their_extent_and_omitted_labels_are_not_missing() {
     let input = CompoundInput {
         items: vec![item(1, None, false), item(2, None, false)],

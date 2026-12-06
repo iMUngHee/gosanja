@@ -27,13 +27,6 @@ type Position = [number, number];
 type Pins = NonNullable<CompoundMapInput["pins"]>;
 type Viewport = { width: number; height: number };
 
-const languageMarks: Readonly<Record<string, readonly [string, string]>> = {
-  rust: ["RS", "--map-incoming"],
-  typescript: ["TS", "--map-outgoing"],
-  javascript: ["JS", "--amber"],
-  go: ["GO", "--language-go"],
-};
-
 type Scene = {
   map: CompoundMapScene;
   frame: CompoundFrame;
@@ -438,19 +431,6 @@ export function CompoundMap({
             width - (showCardCounts ? 60 : 23),
           );
         }
-        const language = languageMarks[item.language?.toLowerCase() ?? ""];
-        if (language && !container) {
-          const [badge, color] = language;
-          ctx.fillStyle = css(color);
-          ctx.globalAlpha = 0.16;
-          ctx.beginPath();
-          ctx.roundRect(x + width - 28, y + 7, 19, 12, 3);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.font = `bold ${Math.min(10, Math.max(8.5, 6 / state.zoom))}px ${mono}`;
-          ctx.textAlign = "center";
-          ctx.fillText(badge, x + width - 18.5, y + 13, 16);
-        }
         if (showCardCounts && item.files !== undefined) {
           const count =
             container || item.kind !== "file" ? item.files : item.definitions;
@@ -851,13 +831,20 @@ export function CompoundMap({
         >
           {label.fit}
         </button>
-        <button
-          type="button"
-          onClick={toggleDirection}
-          aria-label={flow === "down" ? label.right : label.down}
-        >
-          {flow === "down" ? "↓" : "→"}
-        </button>
+        {(["down", "right"] as const).map((direction) => (
+          <button
+            key={direction}
+            type="button"
+            aria-pressed={flow === direction}
+            aria-label={label[direction]}
+            title={label[direction]}
+            onClick={() => {
+              if (flow !== direction) toggleDirection();
+            }}
+          >
+            {direction === "down" ? "↓" : "→"}
+          </button>
+        ))}
         {canReset && (
           <button type="button" onClick={() => run({ kind: "reset" })}>
             {label.reset}

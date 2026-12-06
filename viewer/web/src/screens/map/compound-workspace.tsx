@@ -51,6 +51,7 @@ import { FileIcon, fileIconSource } from "../../icons/file-icon.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
 import type { Camera, MapItem } from "../../map/compound-painter.ts";
 import { MapDependencyEvidence } from "../../panels/map-dependency-evidence.tsx";
+import { MapDefinitionOutline } from "../../panels/map-definition-outline.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
 import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
@@ -285,7 +286,11 @@ export function CompoundWorkspace({
   const [legacyUnavailable, setLegacyUnavailable] = useState(
     legacy?.scope.kind === "group",
   );
-  const [shared, setShared] = useState<number[]>([]);
+  const [shared, setShared] = useState<Scene["directions"]>([]);
+  const sharedRequest = useRef<Omit<MapRequest, "action"> | undefined>(
+    undefined,
+  );
+  const [filterOpen, setFilterOpen] = useState(false);
   const [explorer, setExplorer] = useState(() => innerWidth >= 960);
   const [reader, setReader] = useState(
     () => innerWidth >= 1280 || Boolean(initialFile || initial?.map?.panel),
@@ -721,7 +726,6 @@ export function CompoundWorkspace({
         parent: card.parent ? ids.get(JSON.stringify(card.parent)) : undefined,
         container: card.expanded,
         label: title(key),
-        language: card.language,
         kind:
           key.kind === "file"
             ? "file"
@@ -1024,7 +1028,12 @@ export function CompoundWorkspace({
     setRoute(undefined);
     changeGroup();
     setPanel("source");
-    setShared(ids);
+    sharedRequest.current = query;
+    setShared(
+      ids.flatMap((id) =>
+        scene?.directions[id] ? [scene.directions[id]] : [],
+      ),
+    );
     setReader(true);
   }
 
@@ -1360,6 +1369,7 @@ export function CompoundWorkspace({
             setHideTests={setHideTests}
             setRoles={setRoles}
             setMinimum={setMinimum}
+            onOpenChange={setFilterOpen}
           />
         </header>
         {problem && <ProblemNotice problem={problem} />}
@@ -1413,6 +1423,11 @@ export function CompoundWorkspace({
                   card.key.kind === "policy-module"
                     ? card.key.name
                     : card.key.path,
+                  card.key.kind === "file"
+                    ? copy.cardDefinitionCount(
+                        formatNumber(card.counts.definitions),
+                      )
+                    : copy.cardFileCount(formatNumber(card.counts.files)),
                 ];
               }
               const direction = scene.directions[item.id];
@@ -1652,20 +1667,30 @@ export function CompoundWorkspace({
           )}
           {!!shared.length && (
             <section className="map-shared-lines" aria-label={copy.shared}>
-              <h2>{copy.shared}</h2>
+              <h2>
+                {filterOpen || sharedRequest.current !== query
+                  ? copy.previousDependencies
+                  : copy.shared}
+              </h2>
               <ul>
-                {shared.map((id) => (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      onClick={() => choose({ kind: "edge", id })}
-                    >
-                      {graph.items[graph.directions[id]?.from]?.label} →{" "}
-                      {graph.items[graph.directions[id]?.to]?.label} ·{" "}
-                      {graph.directions[id]?.count}
-                    </button>
-                  </li>
-                ))}
+                {shared.map(({ key, references }) => {
+                  const id =
+                    scene?.directions.findIndex(
+                      (row) => JSON.stringify(row.key) === JSON.stringify(key),
+                    ) ?? -1;
+                  return (
+                    <li key={JSON.stringify(key)}>
+                      <button
+                        type="button"
+                        disabled={id < 0 || projection?.request !== query}
+                        onClick={() => choose({ kind: "edge", id })}
+                      >
+                        {title(key.from)} → {title(key.to)} ·{" "}
+                        {formatNumber(references)}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -1705,7 +1730,10 @@ export function CompoundWorkspace({
                   <ul className="map-scope-gap-kinds">
                     {scene.gap_kinds.map((row) => (
                       <li key={row.kind}>
-                        <span>{gapDescription(row.kind)}</span>
+                        <span>
+                          {copy.gapNames[row.kind] ?? gapDescription(row.kind)}{" "}
+                          <code className="map-gap-code">{row.kind}</code>
+                        </span>
                         <small>{copy.siteCount(formatNumber(row.rows))}</small>
                       </li>
                     ))}
@@ -1845,59 +1873,11 @@ export function CompoundWorkspace({
               <TabPanel id="definitions">
                 {definitions.length ? (
                   <section aria-label={copy.fileDefinitions}>
-                    <ul className="map-detail-rows">
-                      {definitions.map((row) => {
-                        const fact =
-                          row.route?.kind === "entity"
-                            ? outline.get(row.route.key)
-                            : undefined;
-                        const location = fact?.location ?? row.location;
-                        return (
-                          <li key={JSON.stringify(row.route)}>
-                            <button
-                              className="map-outline-row"
-                              type="button"
-                              onClick={() => openRow(row)}
-                            >
-                              {row.badge && (
-                                <span
-                                  className="map-outline-kind"
-                                  aria-hidden="true"
-                                >
-                                  {text(row.badge)}
-                                </span>
-                              )}
-                              <span>{text(row.label)}</span>
-                              {location && (
-                                <span
-                                  aria-hidden="true"
-                                  className="map-outline-location"
-                                >
-                                  {location.line + 1}
-                                  {location.end &&
-                                  location.end[0] > location.line
-                                    ? "–" + (location.end[0] + 1)
-                                    : ""}
-                                </span>
-                              )}
-                              {fact && (
-                                <span
-                                  aria-hidden="true"
-                                  className="map-outline-count"
-                                >
-                                  <span title={copy.incoming}>
-                                    ← {formatNumber(fact.incoming)}
-                                  </span>{" "}
-                                  <span title={copy.outgoing}>
-                                    → {formatNumber(fact.outgoing)}
-                                  </span>
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <MapDefinitionOutline
+                      rows={definitions}
+                      outline={outline}
+                      open={openRow}
+                    />
                     {(definitionDetail?.previous !== undefined ||
                       definitionDetail?.next !== undefined) && (
                       <nav
@@ -2065,7 +2045,9 @@ export function CompoundWorkspace({
                               setGapGroup({ kind: row.kind, file: row.file });
                             }}
                           >
-                            {gapDescription(row.kind)}
+                            {copy.gapNames[row.kind] ??
+                              gapDescription(row.kind)}{" "}
+                            <code className="map-gap-code">{row.kind}</code>
                             {row.file ? " · " + row.file : ""} ·{" "}
                             {formatNumber(row.rows)}
                           </button>
