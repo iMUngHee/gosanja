@@ -1,6 +1,9 @@
-use gosanja_schema::snapshot::{LayerState, RefRole};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use gosanja_schema::snapshot::{GapKind, LayerState, RefRole};
 use gosanja_viewer_model::structure::summary::{
-    ComparisonIssue, DependencyGrouping, MapChange, MapFilter, MapGrouping, MapItem,
+    ComparisonIssue, DependencyGrouping, GapKindCount, MapChange, MapFilter, MapGrouping, MapItem,
     MapObservation, MapQuery, PairedMap, PairedMapCounts, PolicyAvailability, ReferenceBasis,
     ReferenceFilter, Summary, SummaryError, SummaryOptions, SummaryView,
 };
@@ -9,6 +12,7 @@ use tsify::Tsify;
 
 use crate::compare_session::ComparisonSnapshot;
 use crate::compare_view::CompareSide;
+use crate::dto::GapKindSummary;
 use crate::map_view::{
     self, MapCard, MapDependencyGroupKey, MapDirectionKey, MapEvidenceGrouping, MapKey,
     MapParentScope, MapReply,
@@ -67,6 +71,7 @@ pub struct PairedMapReply {
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
     cycle_issues: Vec<PairedIssue>,
+    gap_kinds: Vec<PairedGapKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope_gaps: Option<[Vec<crate::dto::ScopeGap>; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,6 +89,73 @@ pub struct PairedMapReply {
     hidden_directions: usize,
     eligible_directions: usize,
     maximum_references: usize,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+struct PairedGapKind {
+    #[tsify(type = "string")]
+    kind: GapKind,
+    observations: [Option<GapKindSummary>; 2],
+}
+
+fn paired_gap_kinds(views: [Vec<GapKindCount>; 2]) -> Vec<PairedGapKind> {
+    let mut kinds: BTreeMap<GapKind, [Option<GapKindSummary>; 2]> = BTreeMap::new();
+    for (side, rows) in views.into_iter().enumerate() {
+        for row in rows {
+            let observations = kinds.entry(row.kind).or_default();
+            observations[side] = Some(row.into());
+        }
+    }
+    let mut rows: Vec<_> = kinds
+        .into_iter()
+        .map(|(kind, observations)| PairedGapKind { kind, observations })
+        .collect();
+    rows.sort_unstable_by_key(|row| {
+        let total = row
+            .observations
+            .iter()
+            .flatten()
+            .map(|gap| gap.rows)
+            .sum::<usize>();
+        (Reverse(total), row.kind)
+    });
+    rows
+}
+
+#[test]
+fn paired_gap_kinds_order_the_union_and_keep_absent_sides_empty() {
+    let count = |kind, rows| GapKindCount {
+        kind,
+        rows,
+        codes: Vec::new(),
+    };
+    let kinds = paired_gap_kinds([
+        vec![
+            count(GapKind::SymbolCollision, 2),
+            count(GapKind::OpaqueRegion, 4),
+        ],
+        vec![
+            count(GapKind::SkippedFile, 2),
+            count(GapKind::OpaqueRegion, 1),
+        ],
+    ]);
+    assert_eq!(
+        kinds.iter().map(|row| row.kind).collect::<Vec<_>>(),
+        [
+            GapKind::OpaqueRegion,
+            GapKind::SymbolCollision,
+            GapKind::SkippedFile
+        ],
+    );
+    let rows = |index: usize| {
+        kinds[index]
+            .observations
+            .each_ref()
+            .map(|gap| gap.as_ref().map(|gap| gap.rows))
+    };
+    assert_eq!(rows(0), [Some(4), Some(1)]);
+    assert_eq!(rows(1), [Some(2), None]);
+    assert_eq!(rows(2), [None, Some(2)]);
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -492,6 +564,7 @@ pub(crate) fn project(
                 .collect()
         });
         Ok(PairedMapReply {
+            gap_kinds: paired_gap_kinds(views.map(SummaryView::gap_kinds)),
             omitted_paths,
             scope_gaps: scope_gaps
                 .iter()

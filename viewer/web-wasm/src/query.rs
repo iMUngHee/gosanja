@@ -370,6 +370,13 @@ fn overview(
         M::Producer,
         DisplayText::recorded(format!("{} {}", manifest.tool.name, manifest.tool.version)),
     );
+    view.gap_kinds = Some(
+        model
+            .gap_kind_counts()
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    );
     let counts = manifest.counts;
     let relationships = visibility.relation_count();
     view.fact(M::Relationships, M::number(&relationships));
@@ -795,6 +802,7 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
     };
     let mut row = Row::new(label).with_provenance(&gap.src);
     row.gap_kind = Some(kind);
+    row.gap_info = Some(gap.into());
     if gap.gap == gosanja_schema::snapshot::GapKind::UnattributedReferences {
         row.gap_count = gap.count.map(|count| count.to_string());
     }
@@ -802,19 +810,7 @@ fn gap_row(model: &SnapshotModel, gap: &GapRow) -> Row {
         .iter()
         .filter_map(|entity| entity.def.as_ref())
         .find(|def| gap.file.as_ref().is_none_or(|file| *file == def.file));
-    row.location = gap
-        .range
-        .zip(gap.file.as_ref())
-        .map(|(range, file)| Location::range(file, range).with_kind(LocationKind::Gap))
-        .or_else(|| {
-            gap.anchor.as_ref().map(|anchor| Location {
-                file: anchor.file.clone(),
-                line: anchor.line,
-                column: anchor.col,
-                end: None,
-                kind: Some(LocationKind::Gap),
-            })
-        });
+    row.location = Location::gap(gap);
     if let Some(file) = row
         .location
         .as_ref()
@@ -889,6 +885,38 @@ mod tests {
         assert_eq!(row.detail, Some(DisplayText::recorded("src/shapes.ts")));
         assert!(matches!(row.route, Some(Route::File { path }) if path == "src/shapes.ts"));
         assert!(row.location.is_none());
+    }
+
+    #[test]
+    fn gap_locations_keep_only_normalized_anchor_precision() {
+        let mut gap = GapRow::new(GapKind::Unanchored, "adapter:rust/build");
+        gap.anchor = Some(Anchor {
+            file: "src/lib.rs".into(),
+            line: 1,
+            col: None,
+            name: Some("start".into()),
+        });
+        assert!(Location::gap(&gap).is_none());
+        assert_eq!(crate::dto::GapInfo::from(&gap).anchor, gap.anchor);
+        gap.gap = GapKind::UnresolvedRoot;
+        let line = Location::gap(&gap).unwrap();
+        assert_eq!(line.line, 1);
+        assert!(line.column.is_none());
+        assert!(line.end.is_none());
+        assert!(crate::dto::GapInfo::from(&gap).anchor.is_none());
+        gap.anchor.as_mut().unwrap().col = Some(5);
+        let point = Location::gap(&gap).unwrap();
+        assert_eq!(point.column, Some(5));
+        assert!(point.end.is_none());
+    }
+
+    #[test]
+    fn failed_layer_detail_does_not_require_a_diagnostic_code() {
+        let mut gap = GapRow::new(GapKind::FailedLayer, "adapter:rust/syntax");
+        gap.detail = Some(gosanja_schema::snapshot::FailedDetail::NoStatus);
+        let info = crate::dto::GapInfo::from(&gap);
+        assert_eq!(info.detail.as_deref(), Some("no-status"));
+        assert!(info.code.is_none());
     }
 
     #[test]

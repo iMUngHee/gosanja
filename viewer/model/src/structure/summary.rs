@@ -181,10 +181,30 @@ pub struct GapPlace<'a> {
     pub rows: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapKindCount {
     pub kind: GapKind,
     pub rows: usize,
+    pub codes: Vec<String>,
+}
+
+fn count_gap_kinds<'a>(rows: impl Iterator<Item = &'a GapRow>) -> Vec<GapKindCount> {
+    let mut counts = BTreeMap::new();
+    for row in rows {
+        let (count, codes): &mut (usize, BTreeSet<&str>) = counts.entry(row.gap).or_default();
+        *count += 1;
+        codes.extend(row.code.as_deref());
+    }
+    let mut kinds: Vec<_> = counts
+        .into_iter()
+        .map(|(kind, (rows, codes))| GapKindCount {
+            kind,
+            rows,
+            codes: codes.into_iter().map(str::to_owned).collect(),
+        })
+        .collect();
+    kinds.sort_unstable_by_key(|row| (Reverse(row.rows), row.kind));
+    kinds
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +262,12 @@ pub struct SummaryView<'a, 'snapshot> {
 }
 
 impl SnapshotModel {
+    /// Groups all recorded gap rows by kind and retains their distinct diagnostic codes.
+    #[must_use]
+    pub fn gap_kind_counts(&self) -> Vec<GapKindCount> {
+        count_gap_kinds(self.tables.gaps.iter())
+    }
+
     /// Builds the complete-site reference projection used by summary queries.
     ///
     /// # Errors
@@ -480,14 +506,7 @@ impl<'a> SummaryView<'a, '_> {
     /// Counts recorded gap rows by kind in the current scope.
     #[must_use]
     pub fn gap_kinds(&self) -> Vec<GapKindCount> {
-        let mut counts = BTreeMap::new();
-        for gap in self.gaps() {
-            *counts.entry(gap.row.gap).or_insert(0) += 1;
-        }
-        counts
-            .into_iter()
-            .map(|(kind, rows)| GapKindCount { kind, rows })
-            .collect()
+        count_gap_kinds(self.gaps().map(|gap| gap.row))
     }
 
     /// Counts gap rows by their recorded kind and place, folding unlocated rows into one bucket per kind.
@@ -615,6 +634,43 @@ mod tests {
     use super::*;
     use crate::{Limits, SnapshotBuilder, Table};
     use std::path::Path;
+
+    #[test]
+    fn gap_kind_counts_keep_distinct_codes_and_count_every_row() {
+        let diagnostic = |kind, code: Option<&str>| {
+            let mut row = GapRow::new(kind, "adapter:rust/syntax");
+            row.code = code.map(str::to_owned);
+            row
+        };
+        let rows = [
+            diagnostic(GapKind::SkippedFile, Some("z-code")),
+            diagnostic(GapKind::SkippedFile, Some("a-code")),
+            diagnostic(GapKind::FailedLayer, None),
+            diagnostic(GapKind::SkippedFile, Some("z-code")),
+            diagnostic(GapKind::SymbolCollision, None),
+        ];
+        let counts = count_gap_kinds(rows.iter());
+        assert_eq!(
+            counts.iter().map(|row| row.kind).collect::<Vec<_>>(),
+            [
+                GapKind::SkippedFile,
+                GapKind::SymbolCollision,
+                GapKind::FailedLayer
+            ],
+        );
+        let skipped = counts
+            .iter()
+            .find(|kind| kind.kind == GapKind::SkippedFile)
+            .unwrap();
+        assert_eq!(skipped.rows, 3);
+        assert_eq!(skipped.codes, ["a-code", "z-code"]);
+        let failed = counts
+            .iter()
+            .find(|kind| kind.kind == GapKind::FailedLayer)
+            .unwrap();
+        assert_eq!(failed.rows, 1);
+        assert_eq!(failed.codes, Vec::<String>::new());
+    }
 
     #[test]
     fn test_filter_distinguishes_missing_empty_and_recorded_lists() {

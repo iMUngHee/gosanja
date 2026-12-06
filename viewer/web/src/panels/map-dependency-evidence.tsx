@@ -39,6 +39,82 @@ type Props = {
   openTarget: (location: Location) => void;
 };
 
+export type SourcePreviewOptions = Pick<
+  Props,
+  "cachedSource" | "sourceFolder" | "sourceRevision" | "send"
+>;
+
+const emptyPreviews: ReadonlyMap<
+  string,
+  ReadonlyMap<number, string>
+> = new Map();
+
+export function useSourcePreviews(
+  rows: readonly { location?: Location | null }[] | undefined,
+  { cachedSource, sourceFolder, sourceRevision, send }: SourcePreviewOptions,
+) {
+  const [page, setPage] = useState<{
+    rows: typeof rows;
+    sourceRevision: typeof sourceRevision;
+    send: typeof send;
+    previews: typeof emptyPreviews;
+  }>();
+  const matchesPage = (value: typeof page) =>
+    value?.rows === rows &&
+    value?.sourceRevision === sourceRevision &&
+    value?.send === send;
+
+  useEffect(() => {
+    let current = true;
+    if (!rows?.length) return;
+    const requests = new Map<string, Set<number>>();
+    for (const { location } of rows) {
+      if (!location) continue;
+      const { file, line } = location;
+      const lines = requests.get(file) ?? new Set<number>();
+      lines.add(line);
+      requests.set(file, lines);
+    }
+    for (const [path, requested] of requests) {
+      const lines = [...requested];
+      const cached = cachedSource.current;
+      const update = (snippets: (string | null | undefined)[]) => {
+        if (!current) return;
+        const byLine = new Map<number, string>();
+        lines.forEach((line, index) => {
+          const snippet = snippets[index];
+          if (typeof snippet === "string") byLine.set(line, snippet);
+        });
+        setPage((previous) => {
+          const previews = new Map(
+            matchesPage(previous) ? previous?.previews : undefined,
+          );
+          previews.set(path, byLine);
+          return { rows, sourceRevision, send, previews };
+        });
+      };
+      if (cached?.path === path)
+        update(lines.map((line) => cached.text.previewLine(line)));
+      else {
+        void send({
+          kind: "source-lines",
+          path,
+          lines,
+          file: sourceFolder.current?.get(path),
+        })
+          .then((reply) => {
+            if (reply.kind === "source-lines") update(reply.snippets);
+          })
+          .catch(() => {});
+      }
+    }
+    return () => {
+      current = false;
+    };
+  }, [rows, cachedSource, sourceFolder, sourceRevision, send]);
+  return matchesPage(page) ? (page?.previews ?? emptyPreviews) : emptyPreviews;
+}
+
 export function MapDependencyEvidence({
   detail,
   unavailable,
@@ -60,53 +136,10 @@ export function MapDependencyEvidence({
   const { formatNumber, messages } = useDisplay();
   const copy = useMapCopy();
   const roles: Readonly<Record<string, string>> = messages.structure.roles;
-  const [previews, setPreviews] = useState<
-    ReadonlyMap<string, ReadonlyMap<number, string>>
-  >(new Map());
-
-  useEffect(() => {
-    let current = true;
-    setPreviews(new Map());
-    if (detail?.kind !== "sites") return;
-    const requests = new Map<string, Set<number>>();
-    for (const { location } of detail.rows) {
-      if (!location) continue;
-      const { file, line } = location;
-      const lines = requests.get(file) ?? new Set<number>();
-      lines.add(line);
-      requests.set(file, lines);
-    }
-    for (const [path, requested] of requests) {
-      const lines = [...requested];
-      const cached = cachedSource.current;
-      const update = (snippets: string[]) => {
-        if (current)
-          setPreviews((previous) =>
-            new Map(previous).set(
-              path,
-              new Map(lines.map((line, index) => [line, snippets[index]])),
-            ),
-          );
-      };
-      if (cached?.path === path)
-        update(lines.map((line) => cached.text.line(line)));
-      else {
-        void send({
-          kind: "source-lines",
-          path,
-          lines,
-          file: sourceFolder.current?.get(path),
-        })
-          .then((reply) => {
-            if (reply.kind === "source-lines") update(reply.snippets);
-          })
-          .catch(() => {});
-      }
-    }
-    return () => {
-      current = false;
-    };
-  }, [detail, cachedSource, sourceFolder, sourceRevision, send]);
+  const previews = useSourcePreviews(
+    detail?.kind === "sites" ? detail.rows : undefined,
+    { cachedSource, sourceFolder, sourceRevision, send },
+  );
   const basis = drawnDirection ? copy.drawnBasis : copy.dependencyBasis;
 
   return (
@@ -194,7 +227,7 @@ export function MapDependencyEvidence({
                   )}
                   {unplaced_targets > 0 && (
                     <small>
-                      {formatNumber(unplaced_targets)} {copy.unplacedTargets}
+                      {copy.unplacedTargetCount(formatNumber(unplaced_targets))}
                     </small>
                   )}
                 </li>

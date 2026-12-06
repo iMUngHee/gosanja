@@ -389,6 +389,15 @@ impl<'a> SourceView<'a> {
         })
     }
 
+    /// Returns the gap records associated with this verified file.
+    pub fn gaps(&self) -> impl Iterator<Item = &'a GapRow> {
+        let model = self.model;
+        model.files[self.file]
+            .gaps
+            .iter()
+            .map(|&id| &model.tables.gaps[id])
+    }
+
     /// Returns the recorded source layers for the attached file.
     #[must_use]
     pub fn spans(&self) -> Vec<SourceSpan<'a>> {
@@ -476,8 +485,7 @@ impl<'a> SourceView<'a> {
                 }
             }
         }
-        for &id in &links.gaps {
-            let gap = &model.tables.gaps[id];
+        for gap in self.gaps() {
             let range = gap.range.or_else(|| {
                 let anchor = gap.anchor.as_ref()?;
                 if gap.gap != GapKind::UnresolvedRoot || anchor.file != path {

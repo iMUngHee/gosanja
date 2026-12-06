@@ -157,6 +157,9 @@ test("source row indexes include empty and trailing lines and restore CRLF after
     ["x🦀", "", "z", ""],
   );
   assert.equal(source.lineAt(source.text.length), 3);
+  assert.equal(source.previewLine(1), "");
+  assert.equal(source.previewLine(3), "");
+  assert.equal(source.previewLine(4), undefined);
   assert.deepEqual(new SourceText("").starts, [0]);
   assert.equal(source.copiedSelection(0, 4), "x🦀\r\n");
   assert.equal(source.copiedSelection(4, 6), "\r\nz");

@@ -219,10 +219,19 @@ try {
     session.source_lines("src/lib.rs", library, Uint32Array.of(2)),
     [longLine],
   );
+  assert.deepEqual(
+    session.source_line_previews("src/lib.rs", library, Uint32Array.of(1, 2, 200))
+      .snippets,
+    ["", longLine, undefined],
+  );
   const changed = Uint8Array.from(library);
   changed[0] ^= 1;
   assert.throws(
     () => session.source_lines("src/lib.rs", changed, Uint32Array.of(0)),
+    { kind: "source", message: { id: "sourceDigestMismatch" } },
+  );
+  assert.throws(
+    () => session.source_line_previews("src/lib.rs", changed, Uint32Array.of(0)),
     { kind: "source", message: { id: "sourceDigestMismatch" } },
   );
   assert(

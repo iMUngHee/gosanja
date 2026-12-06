@@ -43,6 +43,10 @@ import { mapItemTitle } from "../../map/scene-data.ts";
 import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
+import {
+  GapKindComparison,
+  GapKindDisclosure,
+} from "../../panels/gap-help.tsx";
 import { StatePanel } from "../../ui/notice.tsx";
 import { MapWorkspace } from "../../ui/map-workspace.tsx";
 import { PairedDirectionPanel } from "./paired-direction.tsx";
@@ -1244,6 +1248,14 @@ export function PairedWorkspace({
           </header>
           {pair && (
             <div className="paired-panel-summary">
+              {pair.gap_kinds.length > 0 && (
+                <GapKindDisclosure>
+                  <GapKindComparison
+                    kinds={pair.gap_kinds}
+                    sideLabels={[labels.old, labels.new]}
+                  />
+                </GapKindDisclosure>
+              )}
               {pair.scope_gaps?.flatMap((gaps, index) =>
                 gaps.map((gap) => (
                   <p

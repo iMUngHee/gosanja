@@ -8,6 +8,7 @@ import {
 import type { View } from "../../bindings/gosanja_web.js";
 import { useDisplay } from "../i18n/display-text.ts";
 import { useMapCopy } from "../i18n/map-copy.ts";
+import { GapKindDisclosure, GapKindList } from "../panels/gap-help.tsx";
 import { useCompareText } from "../i18n/compare-messages.ts";
 import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import type { ShellCopy } from "../i18n/shell-copy.ts";
@@ -255,6 +256,11 @@ export function ViewerShell({
                 >
                   <AtlasIcon name="gap" /> {copy.gaps} {text(gaps)}
                 </Button>
+              )}
+              {overview.gap_kinds && overview.gap_kinds.length > 0 && (
+                <GapKindDisclosure className="shell-text-button">
+                  <GapKindList kinds={overview.gap_kinds} />
+                </GapKindDisclosure>
               )}
             </>
           ) : screen !== "compare" ? (

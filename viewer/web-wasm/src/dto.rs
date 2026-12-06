@@ -1,6 +1,8 @@
 use gosanja_schema::position::Range;
+use gosanja_schema::snapshot::{GapKind, GapRow};
 use gosanja_viewer_model::structure::summary::{
-    PolicyCountBasis, PolicyGrouping, PolicyReferenceSite, PolicyRelation, PolicyTargetPlacement,
+    GapKindCount, PolicyCountBasis, PolicyGrouping, PolicyReferenceSite, PolicyRelation,
+    PolicyTargetPlacement,
 };
 use gosanja_viewer_model::{
     Coverage, CoverageIssue, CoverageStatus, LoadError, LoadErrorKind, PositionError, QueryError,
@@ -480,6 +482,8 @@ pub struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unplaced_gaps: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_kinds: Option<Vec<GapKindSummary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub representative_file: Option<String>,
 }
 
@@ -499,6 +503,7 @@ impl View {
             excluded: None,
             target_label: None,
             unplaced_gaps: None,
+            gap_kinds: None,
             representative_file: None,
         }
     }
@@ -526,6 +531,10 @@ pub struct Row {
     pub badge: Option<DisplayText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_info: Option<GapInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_display: Option<crate::source::VisualAnchor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope_gaps: Option<Vec<ScopeGap>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -557,6 +566,8 @@ impl Row {
             label: label.into(),
             badge: None,
             gap_kind: None,
+            gap_info: None,
+            gap_display: None,
             scope_gaps: None,
             recorded_language: None,
             provenance: Vec::new(),
@@ -599,6 +610,56 @@ impl Row {
     }
 }
 
+#[derive(Debug, Serialize, Tsify)]
+pub struct GapKindSummary {
+    #[tsify(type = "string")]
+    pub kind: GapKind,
+    pub rows: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<String>,
+}
+
+impl From<GapKindCount> for GapKindSummary {
+    fn from(value: GapKindCount) -> Self {
+        Self {
+            kind: value.kind,
+            rows: value.rows,
+            codes: value.codes,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Tsify)]
+pub struct GapInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[tsify(type = "{ file: string; line: number; col?: number; name?: string }")]
+    pub anchor: Option<gosanja_schema::contract::Anchor>,
+}
+
+impl From<&GapRow> for GapInfo {
+    fn from(gap: &GapRow) -> Self {
+        Self {
+            code: gap.code.clone(),
+            scope: gap.scope.clone(),
+            layer: gap.layer.map(word),
+            detail: gap.detail.map(word),
+            anchor: if gap.gap == GapKind::Unanchored {
+                gap.anchor.clone()
+            } else {
+                None
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Tsify)]
 pub struct ScopeGap {
     path: String,
@@ -629,6 +690,22 @@ pub struct Location {
 }
 
 impl Location {
+    pub(crate) fn gap(gap: &GapRow) -> Option<Self> {
+        if let Some((file, range)) = gap.file.as_deref().zip(gap.range) {
+            return Some(Self::range(file, range).with_kind(LocationKind::Gap));
+        }
+        if gap.gap != GapKind::UnresolvedRoot {
+            return None;
+        }
+        gap.anchor.as_ref().map(|anchor| Self {
+            file: anchor.file.clone(),
+            line: anchor.line,
+            kind: Some(LocationKind::Gap),
+            column: anchor.col,
+            end: None,
+        })
+    }
+
     pub(crate) fn range(file: &str, range: Range) -> Self {
         let [line, column, end_line, end_column] = range.0;
         Self {

@@ -35,6 +35,10 @@ export class SourceText {
     return this.text.slice(start, end).replace(/\r?\n$/, "");
   }
 
+  previewLine(number: number): string | undefined {
+    return this.starts[number] === undefined ? undefined : this.line(number);
+  }
+
   lineAt(offset: number): number {
     let first = 0;
     let last = this.starts.length;

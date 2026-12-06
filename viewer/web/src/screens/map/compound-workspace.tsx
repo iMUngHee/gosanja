@@ -71,6 +71,7 @@ import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapPolicyEvidence } from "../../panels/map-policy-evidence.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
+import { GapHelp } from "../../panels/gap-help.tsx";
 import { Notice, StatePanel } from "../../ui/notice.js";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
@@ -2786,16 +2787,18 @@ export function CompoundWorkspace({
                     {scene.gap_kinds.length > 0 ? (
                       <ul className="map-scope-gap-kinds">
                         {scene.gap_kinds.map((row) => (
-                          <li key={row.kind}>
-                            <span>
-                              {copy.gapNames[row.kind] ??
-                                gapDescription(row.kind)}{" "}
-                              <code className="map-gap-code">{row.kind}</code>
-                            </span>
-                            <small>
-                              {copy.siteCount(formatNumber(row.rows))}
-                            </small>
-                          </li>
+                          <GapHelp entry={row} key={row.kind}>
+                            <li tabIndex={0}>
+                              <span>
+                                {copy.gapNames[row.kind] ??
+                                  gapDescription(row.kind)}{" "}
+                                <code className="map-gap-code">{row.kind}</code>
+                              </span>
+                              <small>
+                                {copy.siteCount(formatNumber(row.rows))}
+                              </small>
+                            </li>
+                          </GapHelp>
                         ))}
                       </ul>
                     ) : (
@@ -3110,6 +3113,12 @@ export function CompoundWorkspace({
                     file={gapGroup}
                     detail={detail}
                     unavailable={detailUnavailable}
+                    preview={{
+                      cachedSource,
+                      sourceFolder,
+                      sourceRevision,
+                      send,
+                    }}
                     paging={detailPaging}
                     toggleKind={(kind) => {
                       changeGroup();

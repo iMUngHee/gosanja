@@ -727,7 +727,12 @@ impl CompareSession {
         let side = side.to_rust().map_err(invalid_request)?;
         let model = self.snapshot(side)?;
         let source = source::verify(model, path, bytes)?;
-        source::lines(model, &source, lines).map_err(Into::into)
+        let preview = source::lines(model, &source, lines)?;
+        Ok(preview
+            .snippets
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect())
     }
 
     #[expect(

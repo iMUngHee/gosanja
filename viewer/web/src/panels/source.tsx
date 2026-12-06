@@ -1,3 +1,4 @@
+import { useGapPresentation } from "./gap-help.js";
 import type { Problem } from "../data/input.js";
 import { useDisplay } from "../i18n/display-text.js";
 import { useMapCopy } from "../i18n/map-copy.ts";
@@ -69,6 +70,7 @@ export function SourcePane({
   mapReader,
 }: Props) {
   const { messages, text: display } = useDisplay();
+  const { sourceToggle: gapNotesLabel } = useGapPresentation();
   const copy = useMapCopy();
   const scopeCopy = useScopeCopy();
   const [observation, setObservation] = useState<{
@@ -96,6 +98,21 @@ export function SourcePane({
   const [copyMessage, setCopyMessage] = useState<string>();
   const [jump, setJump] = useState<{ line: number }>();
   const [markers, setMarkers] = useState<SourceEvidence["matches"]>([]);
+  const [showGapNotes, setShowGapNotes] = useState(true);
+  const hasGapNotes = markers.some((row) => row.gap_display !== undefined);
+  const gapNotesToggle = hasGapNotes && !selectable && (
+    <button
+      type="button"
+      className={mapReader ? undefined : "quiet"}
+      aria-label={gapNotesLabel}
+      title={gapNotesLabel}
+      aria-pressed={showGapNotes}
+      onClick={() => setShowGapNotes(!showGapNotes)}
+    >
+      <AtlasIcon name="gap" />
+      {!mapReader && gapNotesLabel}
+    </button>
+  );
   const textArea = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const text = attachment?.text;
@@ -399,6 +416,7 @@ export function SourcePane({
             >
               <span aria-hidden="true">↵</span>
             </button>
+            {gapNotesToggle}
             <button
               type="button"
               aria-label={copy.widen}
@@ -468,6 +486,7 @@ export function SourcePane({
               {messages.detach}
             </button>
           )}
+          {!mapReader && gapNotesToggle}
           {!mapReader && text && !selectable && (
             <button
               type="button"
@@ -608,9 +627,14 @@ export function SourcePane({
               match={hit === undefined ? undefined : [hit, query.length]}
               jump={jump}
               wrap={wrap}
+              showGapNotes={showGapNotes}
               markers={
                 mapReader
-                  ? markers.filter((row) => row.location?.line === focus?.line)
+                  ? markers.filter(
+                      (row) =>
+                        row.location?.kind === "gap" ||
+                        row.location?.line === focus?.line,
+                    )
                   : markers
               }
               onEntity={onEntity}

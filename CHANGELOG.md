@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Snapshot viewer
+
+- Map, Summary, Compare, and the status bar explain each kind of unindexed
+  place and show diagnostic codes when available. Gap locations show each
+  file path once, with recorded coordinates and excerpts from verified
+  source. The source reader can display inline explanations beneath the
+  affected lines and underline the recorded ranges.
+
 ## 0.7.0
 
 Gosanja and its Rust adapter are 0.7.0. The Go adapter remains at 0.2.1

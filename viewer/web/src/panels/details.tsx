@@ -16,6 +16,7 @@ import type { RefObject } from "react";
 import type { Navigation } from "../data/navigation.js";
 import type { CachedSource } from "./source.js";
 import { fileLine, positionLabel } from "../data/source-text.js";
+import { GapHelp, useGapPresentation } from "./gap-help.js";
 
 export type Screen = {
   route: Route;
@@ -76,8 +77,8 @@ export function Details({
   stepSite: (direction: -1 | 1) => void;
   close?: () => void;
 }) {
-  const { messages, text, gapDescription, kindDescription, formatNumber } =
-    useDisplay();
+  const { messages, text, kindDescription, formatNumber } = useDisplay();
+  const gapCopy = useGapPresentation();
   const directory =
     screen.route.kind === "files" ? screen.route.directory : undefined;
   const sites =
@@ -320,15 +321,32 @@ export function Details({
                         )}
                         {row.gap_kind && (
                           <>
-                            <span
-                              className="kind-badge"
-                              title={gapDescription(row.gap_kind)}
+                            <GapHelp
+                              entry={{
+                                kind: row.gap_kind,
+                                rows: 1,
+                                codes: row.gap_info?.code
+                                  ? [row.gap_info.code]
+                                  : undefined,
+                              }}
                             >
-                              {row.gap_kind}
-                            </span>
-                            {typeof row.label === "string" && (
+                              <span className="kind-badge" tabIndex={0}>
+                                {gapCopy.label(row.gap_kind)}
+                              </span>
+                            </GapHelp>
+                            {row.gap_info?.code && (
+                              <code className="row-detail">
+                                {row.gap_info.code}
+                              </code>
+                            )}
+                            {row.gap_info?.anchor && (
                               <span className="row-detail">
-                                {gapDescription(row.gap_kind)}
+                                {gapCopy.anchorText(row.gap_info.anchor)}
+                              </span>
+                            )}
+                            {row.gap_info?.detail && (
+                              <span className="row-detail">
+                                {gapCopy.recordedDetail(row.gap_info.detail)}
                               </span>
                             )}
                           </>

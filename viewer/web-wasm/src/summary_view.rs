@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::{GapKind, LayerState};
+use gosanja_schema::snapshot::LayerState;
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, CycleGroupChange, CycleSide, DirectionName, EvidenceScope, Figure,
     InventoryItem, InventoryModule, MapGrouping, MapItem, MapItemId, MapQuery, ObservationKind,
@@ -12,7 +12,7 @@ use gosanja_viewer_model::{PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{ReportCountBasis, ScopeGap};
+use crate::dto::{GapKindSummary, ReportCountBasis, ScopeGap};
 use crate::map_view::MapParentScope;
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -264,7 +264,7 @@ pub struct SummarySnapshot {
     largest_cycle: usize,
     cycles: SummaryRows<SummaryCycle>,
     gaps: usize,
-    gap_kinds: Vec<SummaryGapKind>,
+    gap_kinds: Vec<GapKindSummary>,
     group_gaps: Vec<SummaryGroupGaps>,
     fan_in: SummaryRows<SummaryRank>,
     rules: Vec<String>,
@@ -275,13 +275,6 @@ pub struct SummarySnapshot {
 pub struct ScopeGaps {
     count: usize,
     scopes: Vec<ScopeGap>,
-}
-
-#[derive(Debug, Serialize, Tsify)]
-pub struct SummaryGapKind {
-    #[tsify(type = "string")]
-    kind: GapKind,
-    rows: usize,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -648,6 +641,7 @@ fn snapshot(
         count: missing.len(),
         scopes: missing.into_iter().map(ScopeGap::from).collect(),
     });
+    let gap_kinds = view.gap_kinds();
     Ok(SummarySnapshot {
         scope_gaps,
         project: manifest.project.name.clone(),
@@ -712,23 +706,8 @@ fn snapshot(
         cycles: SummaryRows::project(view.cycles(page)?, |cycle| {
             SummaryCycle::from(CycleSide::from(&cycle))
         }),
-        gaps: view
-            .gap_rows(
-                None,
-                PageRequest {
-                    offset: 0,
-                    limit: 1,
-                },
-            )?
-            .total,
-        gap_kinds: view
-            .gap_kinds()
-            .into_iter()
-            .map(|kind| SummaryGapKind {
-                kind: kind.kind,
-                rows: kind.rows,
-            })
-            .collect(),
+        gaps: gap_kinds.iter().map(|kind| kind.rows).sum(),
+        gap_kinds: gap_kinds.into_iter().map(Into::into).collect(),
         group_gaps: group_gaps(summary, &map.items, rule)?,
         fan_in: SummaryRows::project(view.file_fan_in(page)?, |row| SummaryRank {
             item: row.item.into(),

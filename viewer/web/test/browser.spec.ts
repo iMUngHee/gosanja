@@ -141,7 +141,8 @@ test("a Korean Summary gap tile opens the localized reason and full file path", 
   });
   await file.click();
   await expect(panel).toContainText("src/Badge.svelte");
-  await expect(panel).toContainText("adapter:typescript/base");
+  await expect(panel).toContainText("TypeScript 어댑터 · 기본 계층");
+  await expect(panel).toContainText("unsupported-document");
 });
 
 test("gap descriptions fit a narrow evidence panel", async ({ page }) => {

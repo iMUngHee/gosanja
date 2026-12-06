@@ -8,9 +8,12 @@ const adapterNames = new Map([
   ["typescript", "TypeScript"],
 ]);
 
+export function adapterName(adapter: string): string {
+  return adapterNames.get(adapter) ?? adapter;
+}
+
 export function useScopeCopy() {
   const korean = useContext(DisplayLocale) === "ko";
-  const adapterName = (adapter: string) => adapterNames.get(adapter) ?? adapter;
   function reasonText(reason: string) {
     switch (reason) {
       case "scope-root-missing":

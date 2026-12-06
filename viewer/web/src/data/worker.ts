@@ -10,6 +10,7 @@ import type {
   MapRequest,
   Request,
   SourceRequest,
+  SourceLinePreviews,
   SourceEvidence,
   StructureReply,
   StructureRequest,
@@ -122,7 +123,7 @@ export type SnapshotReply = { id: number } & (
   | { kind: "source-unavailable" }
   | { kind: "syntax"; tokens: Tokens }
   | { kind: "markers"; rows: Row[] }
-  | { kind: "source-lines"; snippets: string[] }
+  | { kind: "source-lines"; snippets: SourceLinePreviews["snippets"] }
   | { kind: "detached" }
   | { kind: "error"; problem: Problem }
 );
@@ -515,7 +516,11 @@ async function dispatch(
         }
         send({
           kind: "source-lines",
-          snippets: session.source_lines(path, bytes, Uint32Array.from(lines)),
+          snippets: session.source_line_previews(
+            path,
+            bytes,
+            Uint32Array.from(lines),
+          ).snippets,
         });
         break;
       }

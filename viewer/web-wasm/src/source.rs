@@ -40,13 +40,18 @@ pub struct SourceEvidence {
     pub anchor_error: Option<crate::dto::DisplayMessage>,
 }
 
-#[derive(Debug, Serialize, Tsify)]
+#[derive(Clone, Debug, Serialize, Tsify)]
 pub struct VisualAnchor {
     pub line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utf16: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<[u32; 2]>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct SourceLinePreviews {
+    pub snippets: Vec<Option<String>>,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -79,20 +84,21 @@ pub(crate) fn lines(
     model: &SnapshotModel,
     verified: &VerifiedSource,
     lines: &[u32],
-) -> Result<Vec<String>, Problem> {
+) -> Result<SourceLinePreviews, Problem> {
     let source = model.verified_source(verified).map_err(Problem::from)?;
-    Ok(lines
+    let snippets = lines
         .iter()
         .map(|&line| {
-            let Ok(position) = source.position(line, Column::Utf8(0)) else {
-                return String::new();
-            };
+            let position = source.position(line, Column::Utf8(0)).ok()?;
             let rest = &source.text()[position.offset..];
-            rest.split_once('\n')
-                .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line))
-                .to_owned()
+            Some(
+                rest.split_once('\n')
+                    .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line))
+                    .to_owned(),
+            )
         })
-        .collect())
+        .collect();
+    Ok(SourceLinePreviews { snippets })
 }
 
 impl Attachment {
@@ -131,12 +137,29 @@ impl Attachment {
                 SourceLayer::Relation { id, .. } if visibility.includes_relation(id) => {
                     (Row::new(M::Reference), LocationKind::Reference)
                 }
-                SourceLayer::Gap(gap) if visibility.includes_gap(gap) => {
-                    (Row::new(M::Gap), LocationKind::Gap)
-                }
                 _ => continue,
             };
             row.location = Some(Location::range(path, span.recorded).with_kind(kind));
+            rows.push(row);
+        }
+        for gap in source.gaps() {
+            let Some(location) = Location::gap(gap) else {
+                continue;
+            };
+            if location.file != path
+                || !visibility.includes_gap(gap)
+                || !visibility.includes_position(path, Some(location.line))
+            {
+                continue;
+            }
+            let Ok(display) = resolve_anchor(&source, &location) else {
+                continue;
+            };
+            let mut row = Row::new(M::Gap).with_provenance(&gap.src);
+            row.gap_kind = Some(crate::dto::word(gap.gap));
+            row.gap_info = Some(gap.into());
+            row.gap_display = Some(display);
+            row.location = Some(location);
             rows.push(row);
         }
         for observation in source.call_observations() {

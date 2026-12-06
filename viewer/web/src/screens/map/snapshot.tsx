@@ -360,9 +360,11 @@ export function Snapshot({
         try {
           const reply = await send({ kind: "source-lines", path, file, lines });
           if (current && reply.kind === "source-lines") {
-            const values = new Map(
-              lines.map((line, index) => [line, reply.snippets[index]]),
-            );
+            const values = new Map<number, string>();
+            lines.forEach((line, index) => {
+              const snippet = reply.snippets[index];
+              if (typeof snippet === "string") values.set(line, snippet);
+            });
             setPreviews((previous) => new Map(previous).set(path, values));
           }
         } catch {

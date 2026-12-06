@@ -1,3 +1,4 @@
+import { GapKindDisclosure, GapKindList } from "../../panels/gap-help.tsx";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import {
   Button,
@@ -1390,6 +1391,11 @@ export function Dashboard({ openMap }: DashboardProps) {
               <span>{number(row.gaps)}</span>
             </LinkRow>
           ))}
+          {current.gap_kinds.length > 0 && (
+            <GapKindDisclosure className="summary-more">
+              <GapKindList kinds={current.gap_kinds} />
+            </GapKindDisclosure>
+          )}
           {current.group_gaps.length === 0 && (
             <p className="summary-note">
               {rule

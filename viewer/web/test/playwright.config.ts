@@ -30,6 +30,7 @@ export default defineConfig({
   testMatch: [
     "browser.spec.ts",
     "structure.spec.ts",
+    "gap-help.spec.ts",
     "definition-map.spec.ts",
     "compare.spec.ts",
     "shell.spec.ts",

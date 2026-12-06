@@ -1,6 +1,5 @@
 mod definitions;
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, RefRole};
@@ -397,6 +396,8 @@ pub struct MapGapPlace {
     kind: GapKind,
     file: Option<String>,
     rows: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    codes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -409,6 +410,7 @@ pub struct MapGapKey {
 #[derive(Debug, Serialize, Tsify)]
 pub struct MapGapEvidence {
     file: Option<String>,
+    gap_info: crate::dto::GapInfo,
     location: Option<Location>,
     provenance: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -816,6 +818,7 @@ fn gap_page(
                 kind: row.kind,
                 file: row.file.map(str::to_owned),
                 rows: row.rows,
+                codes: Vec::new(),
             })
             .collect(),
         next: page.next_offset,
@@ -837,11 +840,9 @@ fn gap_evidence(
             .into_iter()
             .map(|row| MapGapEvidence {
                 file: row.file.map(str::to_owned),
-                location: row
-                    .file
-                    .zip(row.row.range)
-                    .map(|(file, range)| Location::range(file, range).with_kind(LocationKind::Gap)),
+                location: Location::gap(row.row),
                 provenance: row.row.src.clone(),
+                gap_info: row.row.into(),
                 scope_gap: row
                     .row
                     .scope
@@ -881,8 +882,7 @@ fn scene(
         .map(FilteredDependency::references)
         .max()
         .unwrap_or(1);
-    let mut gap_kinds = view.gap_kinds();
-    gap_kinds.sort_unstable_by_key(|row| (Reverse(row.rows), row.kind));
+    let gap_kinds = view.gap_kinds();
     let details = view.map_card_details(query);
     let card_details = filtered
         .items
@@ -915,6 +915,7 @@ fn scene(
                 kind: row.kind,
                 file: None,
                 rows: row.rows,
+                codes: row.codes,
             })
             .collect(),
         hidden_test_files: filtered.hidden.tests.files,

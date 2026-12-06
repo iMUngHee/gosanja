@@ -15,7 +15,7 @@ use wasm_bindgen::prelude::*;
 use crate::dto::{Problem, Request, View};
 use crate::map_view::{self, MapReply, MapRequest};
 use crate::query;
-use crate::source::{Attachment, SourceEvidence, SourceMarkers, SourceRequest};
+use crate::source::{Attachment, SourceEvidence, SourceLinePreviews, SourceMarkers, SourceRequest};
 use crate::structure_view::{self, StructureCache, StructureReply, StructureRequest};
 use crate::summary_view::{self, SummaryReply, SummaryRequest};
 
@@ -317,7 +317,29 @@ impl Session {
     ) -> Result<Vec<String>, JsValue> {
         let model = self.model()?;
         let verified = crate::source::verify(model, path, bytes)?;
-        crate::source::lines(model, &verified, lines).map_err(Into::into)
+        let preview = crate::source::lines(model, &verified, lines)?;
+        Ok(preview
+            .snippets
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect())
+    }
+
+    pub fn source_line_previews(
+        &self,
+        path: String,
+        bytes: Vec<u8>,
+        lines: &[u32],
+    ) -> Result<Ts<SourceLinePreviews>, JsValue> {
+        let model = self.model()?;
+        let verified = self.verify(path, bytes)?;
+        crate::source::lines(model, &verified, lines)?
+            .into_ts()
+            .map_err(|error| {
+                Problem::new("binding", M::BindingFailed)
+                    .with_diagnostic(error.to_string())
+                    .into()
+            })
     }
 
     #[expect(
