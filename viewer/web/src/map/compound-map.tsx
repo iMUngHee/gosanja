@@ -1,4 +1,5 @@
 import {
+  startTransition,
   useEffect,
   useId,
   useLayoutEffect,
@@ -24,6 +25,7 @@ import {
   type CompoundFrame,
 } from "./compound-painter.ts";
 import { loadMap } from "./structure-map.tsx";
+import { CompoundLayoutWorker } from "./compound-layout.ts";
 import {
   paintDefinitionCard,
   placePeerCue,
@@ -62,6 +64,17 @@ function openCamera(
   }
 }
 type CountBox = CssBox & { id: number };
+type PaintData = {
+  items: InputCard[];
+  directions: InputDirection[];
+  history?: HistoricalPresentation;
+  gapCards?: ReadonlySet<number>;
+  definitionCards?: ReadonlyMap<number, DefinitionCard>;
+  definitionFocus?: DefinitionFocus;
+  icon: ReadonlyMap<number, HTMLImageElement>;
+  ink: ReadonlyMap<number, string>;
+  verdicts: ReadonlyMap<number, string>;
+};
 type PeerCue = {
   side: number;
   id: number;
@@ -74,11 +87,43 @@ type Scene = {
   map: CompoundMapScene;
   frame: CompoundFrame;
   kinds: Awaited<ReturnType<typeof loadMap>>["MapSelection"];
-  input: CompoundMapInput;
-  constructor: Awaited<ReturnType<typeof loadMap>>["CompoundMapScene"];
+  request: object;
+  pins: string;
+  presentation: PaintData;
+  selected?: MapItem;
+  alternate?: {
+    map: CompoundMapScene;
+    frame: CompoundFrame;
+    preferred: boolean;
+  };
   areas?: HistoricalAreas["areas"];
   counts?: { request: string; labels: Uint32Array; label_boxes: Float64Array };
 };
+
+function freeScene(scene: Scene | undefined) {
+  scene?.map.free();
+  scene?.alternate?.map.free();
+}
+
+function fitPreview(scene: Scene, { width, height }: Viewport) {
+  scene.map.fit(width, height);
+  const other = scene.alternate;
+  if (!other) return;
+  other.map.fit(width, height);
+  const current = scene.map.view_state();
+  const alternative = other.map.view_state();
+  if (
+    alternative.zoom > current.zoom ||
+    (alternative.zoom === current.zoom && other.preferred)
+  ) {
+    [scene.map, other.map] = [other.map, scene.map];
+    [scene.frame, other.frame] = [other.frame, scene.frame];
+    other.preferred = !other.preferred;
+    scene.counts = undefined;
+  }
+  current.free();
+  alternative.free();
+}
 
 type CanvasAction =
   { kind: "zoom"; multiplier: number } | { kind: "fit" } | { kind: "reset" };
@@ -87,6 +132,7 @@ type Labels = {
   map: string;
   loading: string;
   unavailable: string;
+  retry?: string;
   fit: string;
   zoomIn: string;
   zoomOut: string;
@@ -111,6 +157,7 @@ type Gesture = {
   last: Position;
   item?: number;
   origin?: Position;
+  preview?: { at: Position; size: Position; label: string };
   moved: boolean;
 };
 
@@ -123,7 +170,7 @@ export function CompoundMap({
   pins,
   canReset,
   scope,
-  selected,
+  selected: selection,
   fitAll = false,
   showCardCounts,
   gapCards,
@@ -143,6 +190,8 @@ export function CompoundMap({
   definitionCards,
   definitionFocus,
   definitionCamera,
+  projectionPending = false,
+  onLayout,
 }: {
   items: InputCard[];
   directions: InputDirection[];
@@ -172,7 +221,18 @@ export function CompoundMap({
   definitionCards?: ReadonlyMap<number, DefinitionCard>;
   definitionFocus?: DefinitionFocus;
   definitionCamera?: RefObject<DefinitionCameraControl | undefined>;
+  projectionPending?: boolean;
+  onLayout?: (ready: boolean) => void;
 }) {
+  const selectionKind = selection?.kind;
+  const selectionId = selection?.id;
+  const selected = useMemo(
+    () =>
+      selectionKind !== undefined && selectionId !== undefined
+        ? { kind: selectionKind, id: selectionId }
+        : undefined,
+    [selectionKind, selectionId],
+  );
   const items = useMemo(
     () =>
       history ? [...currentItems, ...history.geometry.items] : currentItems,
@@ -190,12 +250,88 @@ export function CompoundMap({
   const canvas = useRef<HTMLCanvasElement>(null);
   const minimap = useRef<HTMLCanvasElement>(null);
   const active = useRef<Scene | undefined>(undefined);
+  const layoutWorker = useRef<CompoundLayoutWorker | undefined>(undefined);
+  const layoutRequest = useMemo(
+    () => ({
+      scope,
+      flow,
+      currentItems,
+      currentDirections,
+      history,
+      verdicts,
+      fitAll,
+      formatNumber,
+    }),
+    [
+      scope,
+      flow,
+      currentItems,
+      currentDirections,
+      history,
+      verdicts,
+      fitAll,
+      formatNumber,
+    ],
+  );
+  const requested = useRef(layoutRequest);
+  requested.current = layoutRequest;
+  const pendingZoom = useRef<typeof layoutRequest | undefined>(undefined);
+  const pendingProjection = useRef(projectionPending);
+  pendingProjection.current = projectionPending;
+  const presentation = useRef<PaintData>({
+    items,
+    directions,
+    history,
+    gapCards,
+    definitionCards,
+    definitionFocus,
+    icon,
+    ink,
+    verdicts,
+  });
+  presentation.current = {
+    items,
+    directions,
+    history,
+    gapCards,
+    definitionCards,
+    definitionFocus,
+    icon,
+    ink,
+    verdicts,
+  };
+  const pinHandler = useRef(onPins);
+  pinHandler.current = onPins;
+  const layoutHandler = useRef(onLayout);
+  layoutHandler.current = onLayout;
+  const [drop, setDrop] = useState<{
+    request: typeof layoutRequest;
+    pins: Pins;
+    reset?: boolean;
+  }>();
+  const currentDrop = drop?.request === layoutRequest ? drop : undefined;
+  const layoutPins = currentDrop?.pins ?? pins;
+  const pinKey = JSON.stringify(layoutPins);
+  const [layoutPending, setLayoutPending] = useState(true);
+  const [layoutRetry, setLayoutRetry] = useState(0);
+  const pending = projectionPending || layoutPending;
+  const interactive = !pending && active.current?.request === layoutRequest;
   const lastScope = useRef<string | undefined>(undefined);
-  const resetCamera = useRef(false);
   const viewport = useRef<Viewport>({ width: 0, height: 0 });
   const gesture = useRef<Gesture | undefined>(undefined);
   const hoverTimer = useRef<number | undefined>(undefined);
   const [hover, setHover] = useState<MapItem>();
+  const hoverKind = hover?.kind;
+  const hoverId = hover?.id;
+  const hoverEmphasis = useMemo(
+    () =>
+      hoverKind !== undefined &&
+      hoverId !== undefined &&
+      (hoverKind !== selectionKind || hoverId !== selectionId)
+        ? { kind: hoverKind, id: hoverId }
+        : undefined,
+    [hoverKind, hoverId, selectionKind, selectionId],
+  );
   const [countBoxes, setCountBoxes] = useState<CountBox[]>([]);
   const [hoveredCount, setHoveredCount] = useState<number>();
   const [focusedCount, setFocusedCount] = useState<number>();
@@ -203,7 +339,6 @@ export function CompoundMap({
   const hoverPoint = useRef<Position>([0, 0]);
   const tooltipId = useId();
   const [paint, setPaint] = useState(0);
-  const [previewResize, setPreviewResize] = useState(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -212,8 +347,33 @@ export function CompoundMap({
   const [peerCues, setPeerCues] = useState<PeerCue[]>([]);
   const focusRequest = useRef(definitionFocus);
   focusRequest.current = definitionFocus;
-  const [ghost, setGhost] = useState<{ origin: Position; size: Position }>();
+  const preview = useRef<HTMLSpanElement>(null);
+  const previewFrame = useRef<number | undefined>(undefined);
+  const localSelection = useRef<
+    | {
+        request: object;
+        before?: MapItem;
+        item: MapItem;
+      }
+    | undefined
+  >(undefined);
   const unplacedLabels = useRef("");
+
+  function hidePreview() {
+    if (previewFrame.current !== undefined)
+      cancelAnimationFrame(previewFrame.current);
+    previewFrame.current = undefined;
+    if (preview.current) preview.current.hidden = true;
+  }
+
+  useLayoutEffect(() => {
+    gesture.current = undefined;
+    hidePreview();
+    setDrop(undefined);
+    setHover(undefined);
+    setHoveredCount(undefined);
+    setFocusedCount(undefined);
+  }, [layoutRequest, projectionPending]);
 
   useEffect(() => {
     if (!definitionCamera) return;
@@ -252,15 +412,10 @@ export function CompoundMap({
       const next = { width: bounds.width, height: bounds.height };
       const previous = viewport.current;
       viewport.current = next;
-      if (
-        fitAll &&
-        (next.width !== previous.width || next.height !== previous.height)
-      )
-        setPreviewResize((value) => value + 1);
       if (active.current && next.width && next.height) {
         const { map } = active.current;
         const focus = focusRequest.current;
-        if (fitAll) map.fit(next.width, next.height);
+        if (fitAll) fitPreview(active.current, next);
         else if (!previous.width || !previous.height) {
           openCamera(map, next.width, next.height, focus);
         } else if (paired && Math.abs(next.height - previous.height) >= 90) {
@@ -291,8 +446,19 @@ export function CompoundMap({
   }, [fitAll, paired]);
 
   useEffect(() => {
+    if (projectionPending) return;
+    if (
+      active.current?.request === layoutRequest &&
+      active.current.pins === pinKey
+    ) {
+      setLayoutPending(false);
+      return;
+    }
     let live = true;
+    setLayoutPending(true);
     const rebuild = async () => {
+      layoutWorker.current ??= new CompoundLayoutWorker();
+      layoutWorker.current.warm();
       const bindings = await loadMap();
       if (!live) return;
       const context = canvas.current?.getContext("2d");
@@ -344,84 +510,103 @@ export function CompoundMap({
             }
           : undefined,
         flow,
-        pins,
+        pins: layoutPins,
         inline_labels: true,
       };
-      let map = new bindings.CompoundMapScene(input);
+      const layouts = await layoutWorker.current.layout({
+        input,
+        alternate: fitAll,
+      });
+      if (
+        !live ||
+        requested.current !== layoutRequest ||
+        (currentDrop && pendingProjection.current)
+      )
+        return;
+      const maps: CompoundMapScene[] = [];
       try {
+        for (const bytes of layouts)
+          maps.push(
+            bindings.CompoundMapScene.from_layout(bytes, input.revision),
+          );
         const { width, height } = viewport.current;
-        if (fitAll && width && height) {
-          const otherFlow = flow === "down" ? "right" : "down";
-          const alternate = new bindings.CompoundMapScene({
-            ...input,
-            flow: otherFlow,
-          });
-          map.fit(width, height);
-          alternate.fit(width, height);
-          const fitted = map.view_state();
-          const alternativeFit = alternate.view_state();
-          const chooseAlternate = alternativeFit.zoom > fitted.zoom;
-          fitted.free();
-          alternativeFit.free();
-          if (chooseAlternate) {
-            map.free();
-            map = alternate;
-            input.flow = otherFlow;
-          } else alternate.free();
-        }
-        if (history)
-          map.set_hidden_edges(Uint32Array.from(history.hiddenDirections));
-        const packed = map.take_packed();
-        if (!packed) throw new Error("Missing map geometry");
-        let frame: CompoundFrame;
-        try {
-          frame = readCompoundFrame(packed);
-        } finally {
-          packed.free();
-        }
+        const [first, alternate] = maps.map((map) => {
+          if (history)
+            map.set_hidden_edges(Uint32Array.from(history.hiddenDirections));
+          const packed = map.take_packed();
+          if (!packed) throw new Error("Missing map geometry");
+          try {
+            return { map, frame: readCompoundFrame(packed) };
+          } finally {
+            packed.free();
+          }
+        });
+        const { map } = first;
         const previous = active.current;
         if (!fitAll) openCamera(map, width, height, focusRequest.current);
+        const sameScope = lastScope.current === scope;
         const saved =
           !fitAll &&
           previous &&
-          !resetCamera.current &&
-          lastScope.current === scope
+          !currentDrop?.reset &&
+          (sameScope || pendingZoom.current === layoutRequest)
             ? previous.map.view_state()
             : undefined;
         if (saved) {
           const fitted = map.view_state();
-          map.zoom_at(0, 0, saved.zoom / fitted.zoom);
-          const scaled = map.view_state();
-          map.pan(saved.x - scaled.x, saved.y - scaled.y);
+          if (sameScope) {
+            map.zoom_at(0, 0, saved.zoom / fitted.zoom);
+            const scaled = map.view_state();
+            map.pan(saved.x - scaled.x, saved.y - scaled.y);
+            scaled.free();
+          } else {
+            map.zoom_at(width / 2, height / 2, saved.zoom / fitted.zoom);
+          }
           fitted.free();
-          scaled.free();
           saved.free();
         }
-        active.current = {
-          map,
-          frame,
+        if (pendingZoom.current === layoutRequest)
+          pendingZoom.current = undefined;
+        const next: Scene = {
+          ...first,
+          alternate: alternate && { ...alternate, preferred: false },
           areas: history ? map.historical_areas().areas : undefined,
           kinds: bindings.MapSelection,
-          input,
-          constructor: bindings.CompoundMapScene,
+          request: layoutRequest,
+          pins: pinKey,
+          presentation: presentation.current,
         };
-        resetCamera.current = false;
+        if (fitAll && width && height) fitPreview(next, { width, height });
+        active.current = next;
         if (lastScope.current !== scope) {
           setHoveredCount(undefined);
           setFocusedCount(undefined);
         }
         lastScope.current = scope;
-        previous?.map.free();
+        freeScene(previous);
+        if (currentDrop) {
+          pinHandler.current(currentDrop.pins, currentDrop.reset);
+          setDrop(undefined);
+          hidePreview();
+        }
         setReady(true);
         setFailed(false);
+        setLayoutPending(false);
         setPaint((value) => value + 1);
+        layoutHandler.current?.(true);
       } catch (error) {
-        map.free();
+        for (const map of maps) map.free();
         throw error;
       }
     };
     void rebuild().catch(() => {
-      if (live) setFailed(true);
+      if (!live || requested.current !== layoutRequest) return;
+      if (currentDrop) {
+        setDrop(undefined);
+        hidePreview();
+      } else layoutHandler.current?.(false);
+      setFailed(true);
+      setLayoutPending(false);
     });
     return () => {
       live = false;
@@ -433,22 +618,28 @@ export function CompoundMap({
     history,
     flow,
     formatNumber,
-    pins,
-    previewResize,
+    currentDrop,
+    layoutPins,
+    layoutRequest,
+    layoutRetry,
+    pinKey,
+    projectionPending,
     scope,
     verdicts,
   ]);
 
   useEffect(
     () => () => {
-      active.current?.map.free();
+      freeScene(active.current);
       active.current = undefined;
+      layoutWorker.current?.close();
+      hidePreview();
       window.clearTimeout(hoverTimer.current);
     },
     [],
   );
 
-  useLayoutEffect(() => {
+  function draw(time: number) {
     const current = active.current;
     const surface = canvas.current;
     const context = surface?.getContext("2d");
@@ -461,14 +652,45 @@ export function CompoundMap({
       size.height === 0
     )
       return;
+    const matching = current.request === layoutRequest && !projectionPending;
+    if (matching) {
+      current.presentation = presentation.current;
+      const optimistic = localSelection.current;
+      current.selected =
+        optimistic?.request === layoutRequest &&
+        optimistic.before?.kind === selected?.kind &&
+        optimistic.before?.id === selected?.id
+          ? optimistic.item
+          : selected;
+      if (optimistic && current.selected === selected)
+        localSelection.current = undefined;
+    }
+    const {
+      items,
+      directions,
+      history,
+      gapCards,
+      definitionCards,
+      definitionFocus,
+      icon,
+      ink,
+      verdicts,
+    } = current.presentation;
+    const paintedSelection = current.selected;
     const style = getComputedStyle(surface);
-    const css = (name: string) => style.getPropertyValue(name).trim();
+    const colorsByName = new Map<string, string>();
+    const css = (name: string) => {
+      const value =
+        colorsByName.get(name) ?? style.getPropertyValue(name).trim();
+      colorsByName.set(name, value);
+      return value;
+    };
     const { map, frame, kinds } = current;
     const count =
       activeCount === undefined
         ? undefined
         : { kind: "edge" as const, id: activeCount };
-    const emphasis = selected ?? hover;
+    const emphasis = paintedSelection ?? hoverEmphasis;
     map.select(
       emphasis?.kind === "card"
         ? kinds.Card
@@ -486,7 +708,9 @@ export function CompoundMap({
     const focused = focus.directions;
     const labelled = labelFocus.directions;
     const focusedDirection =
-      history && selected?.kind === "edge" ? selected.id : undefined;
+      history && paintedSelection?.kind === "edge"
+        ? paintedSelection.id
+        : undefined;
     const sparseLabels = Boolean(
       history && state.zoom < 0.5 && focusedDirection === undefined,
     );
@@ -497,7 +721,7 @@ export function CompoundMap({
         (directions.length <= 12 && !sparseLabels) ||
         labelled[index] !== 0 ||
         activeCount === id ||
-        (hover?.kind === "edge" && hover.id === id)) &&
+        (hoverEmphasis?.kind === "edge" && hoverEmphasis.id === id)) &&
       (focusedDirection === undefined || focusedDirection === id)
         ? (history?.directionCounts.get(id) ??
           (verdicts.get(id) ?? "") + formatNumber(count))
@@ -588,11 +812,14 @@ export function CompoundMap({
       : [];
     const visibleCounts: CountBox[] = [];
     const cardBoxes: CssBox[] = [];
+    const kindWidths = new Map<string, number>();
     paintCompound(context, size, backing, displayFrame, state, colors, {
       hidden: history?.hiddenDirections ?? new Set(),
       muted: new Set(),
-      selected: count ? undefined : selected,
-      hovered: count?.id ?? (hover?.kind === "edge" ? hover.id : undefined),
+      selected: count ? undefined : paintedSelection,
+      hovered:
+        count?.id ??
+        (hoverEmphasis?.kind === "edge" ? hoverEmphasis.id : undefined),
       labelText: labels,
       directionInk,
       inlineLabels: true,
@@ -682,7 +909,9 @@ export function CompoundMap({
         const item = items[id];
         if (!item) return;
         const selectedCard =
-          !count && selected?.kind === "card" && selected.id === id;
+          !count &&
+          paintedSelection?.kind === "card" &&
+          paintedSelection.id === id;
         if (missed.length)
           cardBoxes.push({
             left: state.x + x * state.zoom,
@@ -780,12 +1009,17 @@ export function CompoundMap({
                 : "";
         const kind = mark + item.kind.toUpperCase();
         const kindX = glyph ? 30 : 11;
-        const kindWidth = Math.min(ctx.measureText(kind).width, width * 0.4);
+        let textWidth = kindWidths.get(kind);
+        if (textWidth === undefined) {
+          textWidth = ctx.measureText(kind).width;
+          kindWidths.set(kind, textWidth);
+        }
+        const kindWidth = Math.min(textWidth, width * 0.4);
         ctx.fillText(kind, x + kindX, y + 14, kindWidth);
         const showName =
           !mini?.show ||
           state.zoom >= 0.6 ||
-          (hover?.kind === "card" && hover.id === id) ||
+          (hoverEmphasis?.kind === "card" && hoverEmphasis.id === id) ||
           selectedCard;
         if (container && showName) {
           const nameX = kindX + kindWidth + 8;
@@ -914,6 +1148,19 @@ export function CompoundMap({
     if (count) labelFocus.free();
     focus.free();
     state.free();
+    surface.dataset.paintedFrame = String(time);
+    const painted = paintedSelection
+      ? paintedSelection.kind + ":" + paintedSelection.id
+      : "";
+    if (surface.dataset.paintedSelection !== painted) {
+      surface.dataset.paintedSelection = painted;
+      surface.dataset.selectionFrame = String(time);
+    }
+  }
+
+  useLayoutEffect(() => {
+    const frameId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frameId);
   }, [
     activeCount,
     alwaysLabels,
@@ -923,15 +1170,17 @@ export function CompoundMap({
     fitAll,
     formatNumber,
     gapCards,
-    hover,
+    hoverEmphasis,
     hoveredCount,
     history,
     focusedCount,
     icon,
     ink,
     items,
+    layoutRequest,
     onUnplacedLabels,
     paint,
+    projectionPending,
     selected,
     scope,
     showCardCounts,
@@ -948,13 +1197,17 @@ export function CompoundMap({
     const current = active.current;
     if (!current) return;
     const { width, height } = viewport.current;
-    if (action.kind === "zoom")
+    if (action.kind === "zoom") {
+      if (current.request !== layoutRequest)
+        pendingZoom.current = layoutRequest;
       current.map.zoom_at(width / 2, height / 2, action.multiplier);
-    if (action.kind === "fit") current.map.fit(width, height);
-    if (action.kind === "reset") {
-      resetCamera.current = true;
-      onPins([], true);
     }
+    if (action.kind === "fit") {
+      pendingZoom.current = undefined;
+      current.map.fit(width, height);
+    }
+    if (action.kind === "reset" && interactive)
+      setDrop({ request: layoutRequest, pins: [], reset: true });
     setPaint((value) => value + 1);
   }
 
@@ -972,12 +1225,12 @@ export function CompoundMap({
     );
   }
 
-  const countTarget = countBoxes.find(
-    ({ id }) => id === activeCount && directions[id],
-  );
+  const countTarget =
+    interactive &&
+    countBoxes.find(({ id }) => id === activeCount && directions[id]);
   const hoverText = countTarget
     ? [countText(countTarget.id)]
-    : hover
+    : hover && interactive
       ? describe(hover)
       : [];
   const tooltipPoint = countTarget
@@ -1017,6 +1270,8 @@ export function CompoundMap({
       event.preventDefault();
       const rect = surface.getBoundingClientRect();
       if (event.ctrlKey || event.metaKey) {
+        if (current.request !== requested.current)
+          pendingZoom.current = requested.current;
         current.map.zoom_at(
           event.clientX - rect.left,
           event.clientY - rect.top,
@@ -1031,11 +1286,20 @@ export function CompoundMap({
     return () => surface.removeEventListener("wheel", wheel);
   }, []);
 
+  function selectCanvas(item: MapItem) {
+    if (!interactive) return;
+    localSelection.current = { request: layoutRequest, before: selected, item };
+    setPaint((value) => value + 1);
+    startTransition(() => onSelect(item));
+  }
+
   function finish(event: PointerEvent<HTMLCanvasElement>) {
     const drag = gesture.current;
     gesture.current = undefined;
-    setGhost(undefined);
-    if (!drag) return;
+    if (!drag || !interactive) {
+      hidePreview();
+      return;
+    }
     const position = point(event);
     if (drag.moved) {
       const current = active.current;
@@ -1056,22 +1320,18 @@ export function CompoundMap({
             ...pins.filter((pin) => pin.id !== drag.item),
             { id: drag.item, origin: [nearest[0], nearest[1]] },
           ];
-          const trial = new current.constructor({
-            ...current.input,
-            pins: next,
-          });
-          trial.free();
-          onPins(next);
+          setDrop({ request: layoutRequest, pins: next });
         } catch {
-          setPaint((value) => value + 1);
+          hidePreview();
         }
       }
       return;
     }
+    hidePreview();
     const picked = hit(position);
-    if (picked?.kind === "card") onSelect(picked);
+    if (picked?.kind === "card") selectCanvas(picked);
     else if (picked?.kind === "directions" && picked.ids.length === 1)
-      onSelect({ kind: "edge", id: picked.ids[0] });
+      selectCanvas({ kind: "edge", id: picked.ids[0] });
     else if (picked?.kind === "directions") onShared(picked.ids);
   }
 
@@ -1109,6 +1369,7 @@ export function CompoundMap({
       className="compound-map"
       aria-label={label.map}
       data-overflow={overview}
+      data-map-update={pending ? "" : undefined}
     >
       <div className="compound-map-surface" ref={host}>
         <canvas
@@ -1119,17 +1380,22 @@ export function CompoundMap({
           }
           tabIndex={0}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && selected?.kind === "card") {
+            if (
+              interactive &&
+              event.key === "Enter" &&
+              selected?.kind === "card"
+            ) {
               event.preventDefault();
               enter(selected.id);
             }
           }}
           data-ready={ready}
+          aria-busy={pending}
           data-zoom={zoom}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             const start = point(event);
-            const picked = hit(start);
+            const picked = interactive ? hit(start) : undefined;
             const id = picked?.kind === "card" ? picked.id : undefined;
             const frame = active.current?.frame;
             const slot =
@@ -1142,11 +1408,30 @@ export function CompoundMap({
               frame && slot >= 0
                 ? [frame.boxes[slot * 4], frame.boxes[slot * 4 + 1]]
                 : undefined;
+            const state =
+              id === undefined ? undefined : active.current?.map.view_state();
+            const cardPreview =
+              state && origin && frame && id !== undefined
+                ? {
+                    at: [
+                      state.x + origin[0] * state.zoom,
+                      state.y + origin[1] * state.zoom,
+                    ] as Position,
+                    size: [
+                      frame.boxes[slot * 4 + 2] * state.zoom,
+                      frame.boxes[slot * 4 + 3] * state.zoom,
+                    ] as Position,
+                    label: items[id].label,
+                  }
+                : undefined;
+            state?.free();
+            if (cardPreview) setHover(undefined);
             gesture.current = {
               start,
               last: start,
               item: id,
               origin,
+              preview: cardPreview,
               moved: false,
             };
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -1161,30 +1446,22 @@ export function CompoundMap({
                   position[1] - drag.start[1],
                 ) > 4;
               if (!drag.moved) return;
-              if (drag.origin && drag.item !== undefined && active.current) {
-                const { map, frame } = active.current;
-                const state = map.view_state();
-                const slot =
-                  frame.items.findIndex(
-                    (value, index) => index % 8 === 0 && value === drag.item,
-                  ) / 8;
-                setGhost({
-                  origin: [
-                    state.x +
-                      drag.origin[0] * state.zoom +
-                      position[0] -
-                      drag.start[0],
-                    state.y +
-                      drag.origin[1] * state.zoom +
-                      position[1] -
-                      drag.start[1],
-                  ],
-                  size: [
-                    frame.boxes[slot * 4 + 2] * state.zoom,
-                    frame.boxes[slot * 4 + 3] * state.zoom,
-                  ],
-                });
-                state.free();
+              if (drag.preview) {
+                if (previewFrame.current === undefined)
+                  previewFrame.current = requestAnimationFrame((time) => {
+                    previewFrame.current = undefined;
+                    const image = preview.current;
+                    if (!image || !drag.preview) return;
+                    const { at, size, label } = drag.preview;
+                    const x = at[0] + drag.last[0] - drag.start[0];
+                    const y = at[1] + drag.last[1] - drag.start[1];
+                    image.textContent = label;
+                    image.style.width = size[0] + "px";
+                    image.style.height = size[1] + "px";
+                    image.style.transform = `translate(${x}px, ${y}px)`;
+                    image.dataset.paintedFrame = String(time);
+                    image.hidden = false;
+                  });
               } else {
                 active.current?.map.pan(
                   position[0] - drag.last[0],
@@ -1196,6 +1473,7 @@ export function CompoundMap({
               return;
             }
             window.clearTimeout(hoverTimer.current);
+            if (!interactive) return;
             hoverPoint.current = position;
             hoverTimer.current = window.setTimeout(() => {
               const picked = hit(position);
@@ -1215,9 +1493,10 @@ export function CompoundMap({
           onPointerUp={finish}
           onPointerCancel={() => {
             gesture.current = undefined;
-            setGhost(undefined);
+            hidePreview();
           }}
           onDoubleClick={(event) => {
+            if (!interactive) return;
             const bounds = event.currentTarget.getBoundingClientRect();
             const picked = hit([
               event.clientX - bounds.left,
@@ -1226,36 +1505,32 @@ export function CompoundMap({
             if (picked?.kind === "card") enter(picked.id);
           }}
         />
-        {peerCues.filter(({ position }) => position).map(renderPeerCue)}
-        {countBoxes
-          .filter(({ id }) => directions[id])
-          .map(({ id, ...style }) => (
-            <button
-              key={id}
-              type="button"
-              className="compound-map-count"
-              aria-label={countText(id)}
-              style={style}
-              onPointerEnter={() => setHoveredCount(id)}
-              onPointerLeave={() => setHoveredCount(undefined)}
-              onFocus={() => setFocusedCount(id)}
-              onBlur={() => setFocusedCount(undefined)}
-              onClick={() => onSelect({ kind: "edge", id })}
-            />
-          ))}
-        {ghost && (
-          <span
-            className="compound-map-ghost"
-            aria-hidden="true"
-            style={{
-              left: ghost.origin[0],
-              top: ghost.origin[1],
-              width: ghost.size[0],
-              height: ghost.size[1],
-            }}
-          />
-        )}
-        {!!hoverText.length && !ghost && (
+        {interactive &&
+          peerCues.filter(({ position }) => position).map(renderPeerCue)}
+        {interactive &&
+          countBoxes
+            .filter(({ id }) => directions[id])
+            .map(({ id, ...style }) => (
+              <button
+                key={id}
+                type="button"
+                className="compound-map-count"
+                aria-label={countText(id)}
+                style={style}
+                onPointerEnter={() => setHoveredCount(id)}
+                onPointerLeave={() => setHoveredCount(undefined)}
+                onFocus={() => setFocusedCount(id)}
+                onBlur={() => setFocusedCount(undefined)}
+                onClick={() => selectCanvas({ kind: "edge", id })}
+              />
+            ))}
+        <span
+          ref={preview}
+          className="compound-map-ghost"
+          aria-hidden="true"
+          hidden
+        />
+        {!!hoverText.length && (
           <div
             className="compound-map-tooltip"
             id={tooltipId}
@@ -1275,11 +1550,6 @@ export function CompoundMap({
               <div key={line}>{line}</div>
             ))}
           </div>
-        )}
-        {(!ready || failed) && (
-          <p className="compound-map-notice" role="status">
-            {failed ? label.unavailable : label.loading}
-          </p>
         )}
       </div>
       <canvas
@@ -1312,7 +1582,23 @@ export function CompoundMap({
           peerCues.some(({ position }) => !position) || undefined
         }
       >
-        {peerCues.filter(({ position }) => !position).map(renderPeerCue)}
+        {(pending || failed) && (
+          <div className="compound-map-notice">
+            <span role="status">
+              {pending ? label.loading : label.unavailable}
+            </span>
+            {failed && !pending && label.retry && (
+              <button
+                type="button"
+                onClick={() => setLayoutRetry((value) => value + 1)}
+              >
+                {label.retry}
+              </button>
+            )}
+          </div>
+        )}
+        {interactive &&
+          peerCues.filter(({ position }) => !position).map(renderPeerCue)}
         <button
           type="button"
           aria-label={label.zoomOut}
@@ -1371,7 +1657,11 @@ export function CompoundMap({
           </button>
         ))}
         {canReset && (
-          <button type="button" onClick={() => run({ kind: "reset" })}>
+          <button
+            type="button"
+            disabled={!interactive}
+            onClick={() => run({ kind: "reset" })}
+          >
             {label.reset}
           </button>
         )}

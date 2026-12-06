@@ -1,5 +1,95 @@
 import { expect, type Page } from "@playwright/test";
 
+type WorkerMatch = {
+  kind?: string;
+  actions?: string[];
+  scope?: string;
+  flow?: string;
+};
+
+export async function controlWorker(page: Page) {
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    let match: WorkerMatch | undefined;
+    const deferred: ((reject: boolean) => void)[] = [];
+    const sent: (string | undefined)[] = [];
+    Reflect.set(window, "workerControl", {
+      hold(value: WorkerMatch) {
+        match = value;
+      },
+      count: () => deferred.length,
+      flows: () => sent.filter((flow) => flow !== undefined),
+      release(reject: boolean) {
+        match = undefined;
+        for (const deliver of deferred.splice(0)) deliver(reject);
+      },
+    });
+    window.Worker = class extends NativeWorker {
+      override postMessage(
+        message: {
+          id?: number;
+          kind?: string;
+          input?: { flow?: string };
+          query?: { action?: { kind?: string }; scope?: { kind?: string } };
+          request?: { scope?: { kind?: string } };
+        },
+        options?: StructuredSerializeOptions,
+      ) {
+        const flow = message.input?.flow;
+        if (flow) sent.push(flow);
+        const action = message.query?.action?.kind;
+        const scope =
+          message.query?.scope?.kind ?? message.request?.scope?.kind;
+        const send = () => super.postMessage(message, options);
+        if (
+          match &&
+          (!match.kind || match.kind === message.kind) &&
+          (!match.actions || (action && match.actions.includes(action))) &&
+          (!match.scope || match.scope === scope) &&
+          (!match.flow || match.flow === flow)
+        ) {
+          deferred.push((reject) => {
+            if (!reject) send();
+            else {
+              this.dispatchEvent(
+                new MessageEvent("message", {
+                  data: {
+                    id: message.id,
+                    kind:
+                      message.kind === "comparePairedMap"
+                        ? "compareError"
+                        : "error",
+                    problem: {
+                      kind: "worker",
+                      message: { label: "requestFailed" },
+                    },
+                  },
+                }),
+              );
+            }
+          });
+        } else send();
+      }
+    };
+  });
+  return {
+    hold: (match: WorkerMatch) =>
+      page.evaluate(
+        (criteria) => Reflect.get(window, "workerControl").hold(criteria),
+        match,
+      ),
+    count: (): Promise<number> =>
+      page.evaluate(() => Reflect.get(window, "workerControl").count()),
+    flows: (): Promise<string[]> =>
+      page.evaluate(() => Reflect.get(window, "workerControl").flows()),
+    release: (reject = false) =>
+      page.evaluate(
+        (reason) => Reflect.get(window, "workerControl").release(reason),
+        reject,
+      ),
+  };
+}
+
 export async function openSnapshotUrl(page: Page, url: string) {
   const direct = page.getByRole("button", {
     name: /^(Open snapshot URL|주소로 열기)$/,
@@ -103,3 +193,58 @@ export async function showOpenProblem(page: Page) {
   if ((await details.getAttribute("aria-expanded")) !== "true")
     await details.click();
 }
+
+type Point = { x: number; y: number };
+
+export async function observeCard(page: Page, name: string) {
+  await page.evaluate(async (label) => {
+    const resource = performance
+      .getEntriesByType("resource")
+      .find((entry) => /\/gosanja_map-[^/]+\.js$/.test(entry.name));
+    if (!resource) throw new Error("Map binding did not load");
+    const { CompoundMapScene } = (await import(
+      resource.name
+    )) as typeof import("../bindings/gosanja_map.js");
+    const prototype = CompoundMapScene.prototype;
+    const pack = prototype.take_packed;
+    const state = prototype.view_state;
+    const points = new WeakMap<object, [number, number]>();
+    prototype.take_packed = function () {
+      const geometry = pack.call(this);
+      if (geometry) {
+        const index =
+          geometry.text.findIndex(
+            (text, index) => index % 3 === 0 && text === label,
+          ) / 3;
+        if (index >= 0) {
+          const [x, y, width, height] = geometry.boxes.slice(
+            index * 4,
+            index * 4 + 4,
+          );
+          points.set(this, [x + width / 2, y + height / 2]);
+        }
+      }
+      return geometry;
+    };
+    prototype.view_state = function () {
+      const view = state.call(this);
+      const point = points.get(this);
+      const rect = document
+        .querySelector(".compound-map-surface > canvas")
+        ?.getBoundingClientRect();
+      if (point && rect)
+        Reflect.set(window, "observedCard", {
+          x: rect.left + view.x + point[0] * view.zoom,
+          y: rect.top + view.y + point[1] * view.zoom,
+        });
+      return view;
+    };
+  }, name);
+  await page
+    .getByRole("button", { name: "Left to right", exact: true })
+    .click();
+  await page.waitForFunction(() => Reflect.has(window, "observedCard"));
+}
+
+export const cardPoint = (page: Page): Promise<Point> =>
+  page.evaluate(() => Reflect.get(window, "observedCard"));

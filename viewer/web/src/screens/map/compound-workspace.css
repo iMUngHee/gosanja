@@ -89,6 +89,15 @@
   grid-area: reader;
   border-inline-start: 1px solid var(--line);
 }
+.map-selection > .map-panel-title {
+  block-size: 36px;
+}
+.map-selection > .map-panel-title h2 {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .map-panel-title,
 .map-navigation {
   display: flex;
@@ -547,16 +556,48 @@
 }
 .compound-map-ghost {
   position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
   pointer-events: none;
+  display: grid;
+  align-items: center;
+  padding-inline: 10px;
   border: 2px solid var(--indigo);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--indigo) 15%, transparent);
+  background: color-mix(in srgb, var(--indigo) 15%, var(--surface));
+  color: var(--text);
+  font: 12px var(--mono);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.compound-map-ghost[hidden] {
+  display: none;
 }
 .compound-map-notice {
   position: absolute;
-  inset-block-start: 12px;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  inline-size: max-content;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--chrome);
+  color: var(--text);
+}
+.map-projection-error {
+  position: absolute;
+  inset-block-start: 48px;
   inset-inline-start: 12px;
-  color: var(--muted);
+  z-index: 3;
+  max-inline-size: calc(100% - 24px);
+  padding: 8px;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: 5px;
 }
 .compound-map-tooltip {
   position: absolute;
@@ -656,17 +697,17 @@
   z-index: 3;
   inset-block-start: 44px;
   inset-inline-start: 8px;
+  inline-size: min(300px, calc(100% - 16px));
 }
 .map-accessible-items:not(:focus-within) {
-  inline-size: 1px;
   block-size: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  white-space: nowrap;
 }
 .map-accessible-items:focus-within {
   display: flex;
   flex-direction: column;
-  inline-size: min(300px, calc(100% - 16px));
   max-block-size: min(260px, calc(100% - 52px));
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -696,16 +737,29 @@
 }
 .map-selection .react-aria-TabList {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   flex: none;
   gap: 4px;
   padding-inline: 8px;
   border-block-end: 1px solid var(--line);
+  overflow-x: auto;
 }
 .map-selection .react-aria-Tab {
+  flex: none;
+  box-sizing: border-box;
   padding: 10px 6px;
   border-block-end: 2px solid transparent;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-tab-count {
+  display: inline-block;
+  inline-size: 3ch;
+  margin-inline-start: 3px;
+  font: 11px var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 .map-selection .react-aria-Tab[data-selected] {
   border-color: var(--indigo);
@@ -732,6 +786,44 @@
 .map-selection .map-inspector-tabs[data-source="true"] {
   flex: 0 1 auto;
   max-block-size: 38%;
+}
+.map-inspector-metadata {
+  flex: none;
+  max-block-size: 45%;
+  overflow: auto;
+}
+.map-source-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-block-size: 100%;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+}
+.map-source-empty h3 {
+  margin: 0;
+  font-size: clamp(17px, 2vw, 22px);
+  color: var(--text);
+}
+.map-source-empty p {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.map-source-empty .map-source-prompt {
+  margin: 0;
+  font-size: 14px;
+}
+.map-selection .map-source-empty button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.map-scope-count-placeholder {
+  inline-size: 16ch;
+  block-size: 0.85em;
+  border-radius: 3px;
+  background: var(--line);
 }
 .map-selection-totals {
   display: flex;

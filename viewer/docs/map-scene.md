@@ -50,6 +50,15 @@ and directions by their respective IDs. All indices and offsets are in
 records or elements of the named table. World boxes use left, top, width,
 height. CSS pixels belong to the view API.
 
+The browser builds each requested layout in a dedicated worker and transfers
+the immutable result to the interactive canvas. `layout_bytes()` and
+`CompoundMapScene.from_layout(bytes, revision)` are private to two instances
+of the same viewer build. Keep the camera, hit testing, and focus with the
+displayed scene. Publish new geometry and a successful pin change together.
+While a replacement is pending, the displayed scene remains available for
+panning and zooming. A cancelled or rejected replacement cannot alter the
+displayed geometry or persisted pins.
+
 Compare sets `ordered_root` for captioned groups. Each root item gets
 a separate band along the flow, ordered by rank, ordinal and ID.
 Use the packed container box for the caption and the legend's scroll

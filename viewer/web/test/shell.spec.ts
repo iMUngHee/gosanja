@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import {
+  controlWorker,
   openSnapshotUrl,
   searchDefinition,
   showSummary,
@@ -263,7 +264,7 @@ test("opens a hosted bundle, searches definitions and edits a scheme under CSP",
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/viewer/?lang=en");
   await expect(
-    page.getByRole("heading", { name: "Open snapshot" }),
+    page.getByRole("heading", { name: "Choose files" }),
   ).toBeVisible();
   await openSnapshotUrl(page, "/bundle/example.gj");
   await expect(
@@ -314,6 +315,7 @@ test("opens a hosted bundle, searches definitions and edits a scheme under CSP",
 test("keyboard controls keep source, zoom and directory navigation accessible", async ({
   page,
 }) => {
+  const worker = await controlWorker(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/viewer/?lang=en");
   await openSnapshotUrl(page, "/bundle/example.gj");
@@ -324,11 +326,16 @@ test("keyboard controls keep source, zoom and directory navigation accessible", 
   await expect(explorer).toBeHidden();
   await canvas.press("Control+b");
   await expect(explorer).toBeVisible();
+  await worker.hold({ flow: "right" });
   await canvas.press("d");
   await expect(page).toHaveURL(/map-direction=right/);
+  await expect.poll(worker.count).toBe(1);
   const zoom = page.getByRole("textbox", { name: "Map zoom percentage" });
   await zoom.fill("125");
   await zoom.press("Enter");
+  await expect(zoom).toHaveValue("125");
+  await worker.release();
+  await expect(canvas).toHaveAttribute("aria-busy", "false");
   await expect(zoom).toHaveValue("125");
   await canvas.press("+");
   await expect(zoom).toHaveValue("150");

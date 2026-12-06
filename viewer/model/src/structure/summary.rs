@@ -12,6 +12,7 @@ mod report;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
+use std::sync::{Arc, OnceLock};
 
 use sha2::{Digest, Sha256};
 
@@ -21,7 +22,7 @@ use crate::coverage::{gap_file, relative_to};
 use crate::query::page_window;
 use crate::{PageRequest, QueryError, SnapshotModel};
 
-use super::{NodeId, SiteBasis, StructureError, StructureModel, StructureOptions};
+use super::{NodeId, SiteBasis, StructureData, StructureError, StructureModel, StructureOptions};
 
 pub use compare_map::{
     MapChange, MapObservation, PairedMap, PairedMapCounts, PairedMapDirection, PairedMapItem,
@@ -213,14 +214,21 @@ struct TestFiles {
     files: BTreeSet<NodeId>,
 }
 
+#[derive(Debug)]
+pub(crate) struct SummaryBasis {
+    data: Arc<StructureData>,
+    pairs: Vec<references::ReferencePair>,
+    snapshot_tests: BTreeSet<NodeId>,
+}
+
 /// Reusable projection of a loaded snapshot on the Summary reference basis.
 #[derive(Debug)]
 pub struct Summary<'a> {
     graph: StructureModel<'a>,
-    pairs: Vec<references::ReferencePair>,
+    pairs: &'a [references::ReferencePair],
     modules: BTreeMap<String, ModuleFiles>,
     policy_tests: Option<TestFiles>,
-    snapshot_tests: BTreeSet<NodeId>,
+    snapshot_tests: &'a BTreeSet<NodeId>,
 }
 
 /// A query scope and selected test reference basis, tied to its originating model.
@@ -238,12 +246,35 @@ impl SnapshotModel {
     /// # Errors
     /// Returns an error for invalid policy module or test-file membership.
     pub fn summary(&self, options: SummaryOptions<'_>) -> Result<Summary<'_>, SummaryError> {
-        let graph = self
-            .structure(&StructureOptions {
-                sites: SiteBasis::All,
-                ..StructureOptions::default()
+        let basis = self
+            .summary_basis
+            .get_or_init(|| {
+                let graph = self.structure(&StructureOptions {
+                    sites: SiteBasis::All,
+                    ..StructureOptions::default()
+                })?;
+                let pairs = references::reference_pairs(&graph);
+                let snapshot_tests = graph
+                    .data
+                    .tree
+                    .files
+                    .iter()
+                    .copied()
+                    .filter(|node| graph.data.tree.nodes[node.0].files.production == 0)
+                    .collect();
+                Ok(SummaryBasis {
+                    data: graph.data,
+                    pairs,
+                    snapshot_tests,
+                })
             })
-            .map_err(SummaryError::Projection)?;
+            .as_ref()
+            .map_err(|error| SummaryError::Projection(*error))?;
+        let graph = StructureModel {
+            snapshot: self,
+            data: Arc::clone(&basis.data),
+            evidence: OnceLock::new(),
+        };
         let files = |paths: &[&str]| -> Result<BTreeSet<NodeId>, SummaryError> {
             let mut members = BTreeSet::new();
             for path in paths {
@@ -284,21 +315,12 @@ impl SnapshotModel {
         } else {
             None
         };
-        let snapshot_tests = graph
-            .data
-            .tree
-            .files
-            .iter()
-            .copied()
-            .filter(|node| graph.data.tree.nodes[node.0].files.production == 0)
-            .collect();
-        let pairs = references::reference_pairs(&graph);
         Ok(Summary {
             graph,
-            pairs,
+            pairs: &basis.pairs,
             modules,
             policy_tests,
-            snapshot_tests,
+            snapshot_tests: &basis.snapshot_tests,
         })
     }
 }
@@ -563,7 +585,7 @@ impl<'a> SummaryView<'a, '_> {
             .summary
             .policy_tests
             .as_ref()
-            .map_or(&self.summary.snapshot_tests, |test| &test.files);
+            .map_or(self.summary.snapshot_tests, |test| &test.files);
         !tests.contains(&node)
     }
 }

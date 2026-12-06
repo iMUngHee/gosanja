@@ -991,7 +991,7 @@ test("opening the first snapshot creates a browser entry and restores the choose
   await expect(page.locator(".shell-project-name")).toBeVisible();
   await page.goBack();
   await expect(
-    page.getByRole("heading", { name: "Open snapshot" }),
+    page.getByRole("heading", { name: "Choose files" }),
   ).toBeVisible();
   await page.goForward();
   await expect(page.locator(".shell-project-name")).toBeVisible();
@@ -1001,7 +1001,7 @@ test("opening the first snapshot creates a browser entry and restores the choose
   await expect(page.locator(".shell-project-name")).toBeVisible();
   await page.goBack();
   await expect(
-    page.getByRole("heading", { name: "Open snapshot" }),
+    page.getByRole("heading", { name: "Choose files" }),
   ).toBeVisible();
   await page.goForward();
   await expect(page.locator(".shell-project-name")).toBeVisible();
@@ -1297,7 +1297,7 @@ for (const locale of ["en", "ko"] as const) {
       await page.goto("/viewer/");
       await expect(
         page.getByRole("heading", {
-          name: ko ? "스냅샷 열기" : "Open snapshot",
+          name: ko ? "파일을 고르세요" : "Choose files",
         }),
       ).toBeVisible();
       await expectLanguage(page, locale);

@@ -56,6 +56,12 @@ change may break compatibility, and an entry here says so when it does.
 
 - Open a snapshot directly into Map. The command field (`Ctrl+K`) finds files
   and definitions and offers commands to open or compare snapshots.
+- Map keeps the previous drawing visible while it lays out a new scope,
+  filter, or orientation. Selection and dragging update on the canvas
+  independently of inspector evidence. When a snapshot has no verified
+  policy, its root opens with directories collapsed. Use the existing
+  expand control or enter a directory to see its files. Dependency counts
+  on a selected group include lines crossing the group's boundary.
 - Open Settings (`Ctrl+,`) to change language, map direction and card counts
   or to edit, import and export a custom colour scheme. The browser address
   carries the current scheme, language and map preferences.

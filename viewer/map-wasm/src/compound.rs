@@ -103,6 +103,75 @@ impl From<ItemInput> for CompoundItem {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_layout_round_trip_keeps_historical_geometry_for_local_interaction() {
+        let item = |id| CompoundItem {
+            id,
+            parent: None,
+            container: false,
+            rank: 0,
+            ordinal: id,
+            label: id.to_string(),
+            kind: "file".into(),
+            language: "rust".into(),
+            width: Some(158.125),
+            files: 1,
+            definitions: 1,
+        };
+        let direction = |id, from, to| CompoundDirection {
+            id,
+            from,
+            to,
+            count: 4,
+            style_group: 0,
+        };
+        let scene = CompoundScene::layout_with_history(
+            CompoundInput {
+                items: vec![item(1), item(2)],
+                directions: vec![direction(0, 1, 2)],
+                ..CompoundInput::default()
+            },
+            CompoundOptions {
+                labels: BTreeMap::from([(0, LabelSize::Measured([21.8, 7.2]))]),
+                inline_labels: true,
+                ..CompoundOptions::default()
+            },
+            HistoricalInput {
+                items: vec![item(3)],
+                directions: vec![direction(1, 1, 3)],
+                labels: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let mut direct = CompoundMapScene {
+            scene,
+            view: CompoundView::default(),
+            revision: Some(1),
+        };
+        let mut received =
+            CompoundMapScene::from_layout(&direct.layout_bytes().unwrap(), 2).unwrap();
+        assert_eq!(received.revision, Some(2));
+        assert_eq!(received.scene, direct.scene);
+        for layout in [&mut direct, &mut received] {
+            layout.view.fit(&layout.scene, [800.0, 600.0]);
+            layout.view.set_hidden_edges([1]);
+            assert!(layout.view.select(&layout.scene, Some(Selection::Card(1))));
+        }
+        assert_eq!(
+            direct.view.hit(&direct.scene, [400.0, 300.0]),
+            received.view.hit(&received.scene, [400.0, 300.0]),
+        );
+        assert_eq!(
+            direct.scene.nearest_pin(1, [60.0, 90.0]),
+            received.scene.nearest_pin(1, [60.0, 90.0]),
+        );
+    }
+}
+
 fn unpack_directions(
     input: Vec<DirectionInput>,
 ) -> (Vec<CompoundDirection>, BTreeMap<u32, LabelSize>) {
@@ -330,6 +399,28 @@ impl CompoundMapScene {
             scene,
             view: CompoundView::default(),
             revision: Some(input.revision),
+        })
+    }
+
+    /// Encodes the layout for transfer between this bundle's map instances.
+    ///
+    /// # Errors
+    /// Reports an encoding failure.
+    pub fn layout_bytes(&self) -> Result<Vec<u8>, JsError> {
+        serde_json::to_vec(&self.scene).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Restores a layout produced by this bundle with a new local viewport.
+    ///
+    /// # Errors
+    /// Reports a decoding failure.
+    pub fn from_layout(bytes: &[u8], revision: u32) -> Result<CompoundMapScene, JsError> {
+        let scene =
+            serde_json::from_slice(bytes).map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self {
+            scene,
+            view: CompoundView::default(),
+            revision: Some(revision),
         })
     }
 

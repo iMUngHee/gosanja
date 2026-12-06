@@ -9,6 +9,7 @@ use super::{CompoundDirection, CompoundError, Rect, axis, same};
 
 const GRID_LIMIT: usize = 120_000;
 const TURN_COST: f64 = 8.0;
+const SHARED_DISCOUNT: f64 = 0.25;
 pub(super) const LANE_PITCH: f64 = 8.0;
 
 #[derive(Clone, Copy)]
@@ -230,7 +231,7 @@ impl Compartment {
             .filter(|lane| compatible(edge, lane, a[run] < b[run]))
             .map(|lane| (hi.min(lane.span[1]) - lo.max(lane.span[0])).max(0.0))
             .fold(0.0, f64::max);
-        length - 0.25 * shared
+        length - SHARED_DISCOUNT * shared
     }
 
     fn search(
@@ -256,6 +257,11 @@ impl Compartment {
         let (Some(start), Some(end)) = (vertex(from), vertex(to)) else {
             return Ok(None);
         };
+        // Even a wholly shared remainder costs at least this much before turns.
+        let estimate = |vertex, cost: Cost| Cost {
+            length: cost.length + (1.0 - SHARED_DISCOUNT) * distance(point(vertex), to),
+            ..cost
+        };
         let mut states = vec![None; size * 2];
         let mut queue = BinaryHeap::new();
         let initial = Cost {
@@ -265,9 +271,9 @@ impl Compartment {
         for arrival in 0..2 {
             let state = start * 2 + arrival;
             states[state] = Some((initial, state));
-            queue.push(Reverse((initial, state)));
+            queue.push(Reverse((estimate(start, initial), initial, state)));
         }
-        while let Some(Reverse((cost, state))) = queue.pop() {
+        while let Some(Reverse((_, cost, state))) = queue.pop() {
             if states[state].is_some_and(|(existing, _)| existing != cost) {
                 continue;
             }
@@ -306,7 +312,7 @@ impl Compartment {
                 };
                 if states[to_state].is_none_or(|(old, _)| next_cost < old) {
                     states[to_state] = Some((next_cost, state));
-                    queue.push(Reverse((next_cost, to_state)));
+                    queue.push(Reverse((estimate(next, next_cost), next_cost, to_state)));
                 }
             }
         }
@@ -423,6 +429,35 @@ mod tests {
         room.connect(EDGE, from, to, &mut route).unwrap();
         assert_eq!(route.last(), Some(&to));
         assert!(route.iter().all(|point| (30.0..=70.0).contains(&point[0])));
+    }
+
+    #[test]
+    fn search_prefers_the_cheaper_shared_detour_and_breaks_ties_consistently() {
+        let mut room = Compartment::new(
+            Rect::at([0.0, 0.0], [60.0, 60.0]),
+            vec![Rect::at([20.0, 21.0], [20.0, 18.0])],
+        );
+        let axes = std::array::from_fn(|_| vec![0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+        let (from, to) = ([0.0, 30.0], [60.0, 30.0]);
+        let route = |room: &Compartment| room.search(EDGE, from, to, &axes).unwrap().unwrap();
+        let first = route(&room);
+        assert_eq!(first, route(&room));
+        assert!(
+            first
+                .iter()
+                .any(|p| same(*p, [30.0, 20.0]) || same(*p, [30.0, 40.0]))
+        );
+
+        room.claim([0.0, 40.0], [60.0, 40.0], Some(EDGE));
+        let shared = route(&room);
+        assert_eq!(shared[1], [0.0, 40.0]);
+        assert_eq!(shared[shared.len() - 2], [60.0, 40.0]);
+        assert!(shared.array_windows().all(|&[a, b]| room.clear(EDGE, a, b)));
+        let cost: f64 = shared
+            .array_windows()
+            .map(|&[a, b]| room.run_cost(EDGE, a, b))
+            .sum();
+        assert!((cost - 65.0).abs() < f64::EPSILON);
     }
 
     #[test]

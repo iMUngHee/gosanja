@@ -6,6 +6,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,13 +87,22 @@ type DependencyTotals = {
   unplaced: number;
   unlocated: number;
 };
-type Neighborhood = Extract<MapReply, { kind: "neighborhood" }>;
+type Neighborhood = Extract<MapReply, { kind: "neighborhoods" }>["incoming"];
 type SourceEntry = {
   path: string;
   focus?: Location;
   reference?: DefinitionReferenceTarget | null;
 };
 type SourceHistory = { entries: SourceEntry[]; index: number };
+type MapLocation = {
+  navigation: Navigation & { map: MapBookmark };
+  basis: string;
+  selection: MapSelectionKey | undefined;
+  route: Route | undefined;
+  source: SourceHistory;
+  card: MapKey | undefined;
+  direction: MapDirection;
+};
 type Panel = NonNullable<MapBookmark["panel"]>;
 type Pin = NonNullable<CompoundMapInput["pins"]>[number];
 type StoredPin = [key: string, x: number, y: number];
@@ -264,7 +274,7 @@ export function CompoundWorkspace({
   const [projection, setProjection] = useState<{
     scope: string;
     model: Scene;
-    request: Omit<MapRequest, "action">;
+    key: string;
   }>();
   const [detail, setDetail] = useState<MapReply>();
   const [totals, setTotals] = useState<{
@@ -353,6 +363,10 @@ export function CompoundWorkspace({
     "--shell-reader": readerWidth + "px",
   } as CSSProperties;
   const [problem, setProblem] = useState<Problem>();
+  const [retry, setRetry] = useState<{ target: MapLocation; basis: string }>();
+  const [retryRevision, setRetryRevision] = useState(0);
+  const latestNavigation = useRef<MapLocation | undefined>(undefined);
+  const acceptedNavigation = useRef<MapLocation | undefined>(undefined);
   const [savedPins, setSavedPins] = useState(new Map<string, StoredPin[]>());
   const [unplacedLabels, setUnplacedLabels] = useState<number[]>([]);
   const [icons, setIcons] = useState(new Map<number, HTMLImageElement>());
@@ -362,15 +376,15 @@ export function CompoundWorkspace({
   );
   const restoredLegacy = useRef(false);
   const firstAddress = useRef(true);
-  const automaticExpansion = useRef(false);
   const workspace = useRef<HTMLElement>(null);
   const mapArea = useRef<HTMLElement>(null);
   const toolbar = useRef<HTMLElement>(null);
   const selectedCard = useRef<MapKey | undefined>(undefined);
   const scopeId = JSON.stringify(scope);
-  const scene = projection?.scope === scopeId ? projection.model : undefined;
+  const scene = projection?.model;
   const fileScope = scope.kind === "file" ? scope : undefined;
-  const fileMap = scene?.definition_file;
+  const fileMap =
+    projection?.scope === scopeId ? scene?.definition_file : undefined;
   const fileStateId = JSON.stringify([snapshotIdentity, policyRule, scope]);
   const [, invalidateFileExpansion] = useState(0);
   const fileExpansion = fileScope
@@ -522,37 +536,54 @@ export function CompoundWorkspace({
       selection?.kind === "policy-direction" ? selection.rule : policyRule,
     ],
   );
+  const queryKey = JSON.stringify(query);
+  const desiredProjection = useRef(queryKey);
+  desiredProjection.current = queryKey;
+  const installedProjection = useRef(projection);
+  installedProjection.current = projection;
+  const renderedProjection = useRef(projection);
+  const [paintedProjection, setPaintedProjection] =
+    useState<typeof projection>();
+  const projectionPending = projection?.key !== queryKey;
+  const scopeCountsReady =
+    !projectionPending && paintedProjection === projection;
+  const retryBasis = JSON.stringify([
+    scope,
+    expanded,
+    roles,
+    minimum,
+    hideTests,
+    mapDirection,
+  ]);
 
   useEffect(() => {
+    if (retry && retry.basis !== retryBasis) setRetry(undefined);
+  }, [retry, retryBasis]);
+
+  useEffect(() => {
+    if (installedProjection.current?.key === queryKey) return;
     let current = true;
     setProblem(undefined);
     void send({ kind: "map", query: { ...query, action: { kind: "scene" } } })
       .then((reply) => {
-        if (!current || reply.kind !== "map" || reply.result.kind !== "scene")
-          return;
         if (
-          scope.kind === "snapshot" &&
-          expanded === undefined &&
-          !reply.result.active_rule
-        ) {
-          const directories = reply.result.cards.flatMap(({ key }) =>
-            key.kind === "directory" ? [key] : [],
-          );
-          if (directories.length) {
-            automaticExpansion.current = true;
-            setExpanded(directories);
-            return;
-          }
-        }
-        setProjection({ scope: scopeId, model: reply.result, request: query });
+          !current ||
+          desiredProjection.current !== queryKey ||
+          reply.kind !== "map" ||
+          reply.result.kind !== "scene"
+        )
+          return;
+        setProjection({ scope: scopeId, model: reply.result, key: queryKey });
       })
       .catch((error: unknown) => {
-        if (current) setProblem(problemFrom(error, "snapshotFailed"));
+        if (!current || desiredProjection.current !== queryKey) return;
+        setProblem(problemFrom(error, "snapshotFailed"));
+        recoverNavigation();
       });
     return () => {
       current = false;
     };
-  }, [query, send, scope.kind, scopeId, expanded]);
+  }, [queryKey, retryRevision, send, scopeId]);
 
   useEffect(() => {
     if (!focused || selection) return;
@@ -568,49 +599,6 @@ export function CompoundWorkspace({
       fileDefinitionScope(fileScope.path, fileScope.parent, { kind: "whole" }),
     );
   }, [fileScope, fileMap?.expired_anchor]);
-
-  useEffect(() => {
-    setTotals(undefined);
-    if (
-      !selection ||
-      !["file", "definition", "boundary"].includes(selection.kind)
-    )
-      return;
-    let current = true;
-    const count = async (incoming: boolean): Promise<DependencyTotals> => {
-      const reply = await send({
-        kind: "map",
-        query: {
-          scope,
-          roles,
-          hide_tests: hideTests,
-          action: {
-            kind: "dependencies",
-            selection,
-            incoming,
-            offset: 0,
-            group: undefined,
-          },
-        },
-      });
-      if (reply.kind === "map" && reply.result.kind === "dependencies")
-        return {
-          groups: reply.result.total,
-          references: reply.result.references,
-          unplaced: reply.result.unplaced_targets,
-          unlocated: reply.result.unlocated,
-        };
-      throw new Error("Dependency summary unavailable");
-    };
-    void Promise.all([count(true), count(false)])
-      .then(([incoming, outgoing]) => {
-        if (current) setTotals({ incoming, outgoing });
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [send, scope, roles, hideTests, selection]);
 
   useEffect(() => {
     if (!scene || !legacy?.edge || restoredLegacy.current) return;
@@ -668,6 +656,7 @@ export function CompoundWorkspace({
     let current = true;
     setDetail(undefined);
     setDetailUnavailable(false);
+    if (projectionPending) return;
     const request: MapRequest["action"] | undefined =
       panel === "gaps"
         ? gapGroup
@@ -722,6 +711,7 @@ export function CompoundWorkspace({
   }, [
     send,
     query,
+    projectionPending,
     selection,
     panel,
     group,
@@ -1334,55 +1324,111 @@ export function CompoundWorkspace({
     }
   }, [action]);
 
-  useEffect(() => {
-    const replace = firstAddress.current || automaticExpansion.current;
-    firstAddress.current = false;
-    automaticExpansion.current = false;
-    onNavigate(
-      {
-        section: "Structure",
-        directory: scope.kind === "directory" ? scope.path : "",
-        route: fileScope
-          ? { kind: "file", path: fileScope.path }
-          : (route ?? rootRoute),
-        offset: resultOffset,
-        hideTests,
-        focus: addressFocus,
-        parent: resultParent,
-        map: {
-          scope,
-          policyRule,
-          selection:
-            fileScope?.view.kind === "focused" &&
-            selection?.kind === "definition"
-              ? undefined
-              : selection,
-          expanded: fileScope ? undefined : expanded,
-          roles,
-          minimum,
-          panel,
-        },
+  const navigation = useMemo<MapLocation["navigation"]>(
+    () => ({
+      section: "Structure",
+      directory: scope.kind === "directory" ? scope.path : "",
+      route: fileScope
+        ? { kind: "file", path: fileScope.path }
+        : (route ?? rootRoute),
+      offset: resultOffset,
+      hideTests,
+      focus: addressFocus,
+      parent: resultParent,
+      map: {
+        scope,
+        policyRule,
+        selection:
+          fileScope?.view.kind === "focused" && selection?.kind === "definition"
+            ? undefined
+            : selection,
+        expanded: fileScope ? undefined : expanded,
+        roles,
+        minimum,
+        panel,
       },
-      replace,
-    );
+    }),
+    [
+      scope,
+      fileScope,
+      policyRule,
+      route,
+      selection,
+      expanded,
+      roles,
+      minimum,
+      panel,
+      hideTests,
+      addressFocus,
+      resultParent,
+      resultOffset,
+    ],
+  );
+  useLayoutEffect(() => {
+    const location = {
+      navigation,
+      basis: retryBasis,
+      route,
+      selection,
+      source,
+      card: selectedCard.current,
+      direction: mapDirection,
+    };
+    latestNavigation.current = location;
+    if (!projectionPending && renderedProjection.current === projection)
+      acceptedNavigation.current = location;
   }, [
-    onNavigate,
-    scope,
-    fileScope,
-    policyRule,
+    navigation,
+    retryBasis,
     route,
     selection,
-    expanded,
-    roles,
-    minimum,
-    panel,
-    hideTests,
-    addressFocus,
-    resultParent,
-    resultOffset,
+    source,
+    projection,
+    projectionPending,
+    mapDirection,
   ]);
+  useEffect(() => {
+    const replace = firstAddress.current;
+    firstAddress.current = false;
+    onNavigate(navigation, replace);
+  }, [navigation, onNavigate]);
+
+  function restoreNavigation(location: MapLocation, replace: boolean) {
+    const { navigation, route, selection, source, card } = location;
+    const { map } = navigation;
+    if (replace) firstAddress.current = true;
+    if (location.direction !== mapDirection) toggleDirection();
+    definitionPick.current++;
+    selectedCard.current = card;
+    setScope(map.scope);
+    setExpanded(map.expanded);
+    setRoles(map.roles ?? []);
+    setMinimum(map.minimum ?? 1);
+    setHideTests(navigation.hideTests ?? false);
+    setPanel(map.panel ?? "source");
+    setSelection(selection);
+    setRoute(route);
+    setSource(source);
+    setAddressFocus(navigation.focus);
+    setResultParent(navigation.parent);
+    setResultOffset(navigation.offset);
+    setShared([]);
+    changeGroup();
+  }
+
+  function recoverNavigation() {
+    const target = latestNavigation.current;
+    if (!target) return;
+    const previous = acceptedNavigation.current;
+    setRetry({ target, basis: previous?.basis ?? target.basis });
+    if (previous) {
+      setProjection(renderedProjection.current);
+      restoreNavigation(previous, true);
+    }
+  }
 
   function choose(item: MapItem) {
+    if (projectionPending) return;
     setShared([]);
     changeGroup();
     setReader(true);
@@ -1443,6 +1489,7 @@ export function CompoundWorkspace({
   }
 
   function showShared(ids: number[]) {
+    if (projectionPending) return;
     selectedCard.current = undefined;
     setSelection(undefined);
     setRoute(undefined);
@@ -1458,6 +1505,7 @@ export function CompoundWorkspace({
   }
 
   function enter(id: number) {
+    if (projectionPending) return;
     const card = scene?.cards[id];
     const key = card?.key;
     if (card?.definition) {
@@ -1607,33 +1655,89 @@ export function CompoundWorkspace({
       ? undefined
       : selectedModel?.key;
   useEffect(() => {
-    setNeighborhood(undefined);
-    if (!neighborhoodKey) return;
+    setTotals(undefined);
+    if (
+      projectionPending ||
+      neighborhoodKey ||
+      !selection ||
+      !["file", "definition", "boundary"].includes(selection.kind)
+    )
+      return;
     let current = true;
-    const load = async (incoming: boolean) => {
+    const count = async (incoming: boolean): Promise<DependencyTotals> => {
       const reply = await send({
         kind: "map",
         query: {
-          ...query,
-          action: { kind: "neighborhood", item: neighborhoodKey, incoming },
+          scope,
+          roles,
+          hide_tests: hideTests,
+          action: {
+            kind: "dependencies",
+            selection,
+            incoming,
+            offset: 0,
+            group: undefined,
+          },
         },
       });
-      return reply.kind === "map" && reply.result.kind === "neighborhood"
-        ? reply.result
-        : undefined;
+      if (reply.kind === "map" && reply.result.kind === "dependencies")
+        return {
+          groups: reply.result.total,
+          references: reply.result.references,
+          unplaced: reply.result.unplaced_targets,
+          unlocated: reply.result.unlocated,
+        };
+      throw new Error("Dependency summary unavailable");
     };
-    void Promise.all([load(true), load(false)])
+    void Promise.all([count(true), count(false)])
       .then(([incoming, outgoing]) => {
-        if (current && incoming && outgoing)
-          setNeighborhood({ incoming, outgoing });
+        if (current) setTotals({ incoming, outgoing });
       })
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [neighborhoodKey, query, send]);
+  }, [
+    send,
+    scope,
+    roles,
+    hideTests,
+    selection,
+    neighborhoodKey,
+    projectionPending,
+  ]);
+
+  useEffect(() => {
+    setNeighborhood(undefined);
+    if (projectionPending || !neighborhoodKey) return;
+    let current = true;
+    void send({
+      kind: "map",
+      query: {
+        ...query,
+        action: { kind: "neighborhoods", item: neighborhoodKey },
+      },
+    })
+      .then((reply) => {
+        if (
+          !current ||
+          reply.kind !== "map" ||
+          reply.result.kind !== "neighborhoods"
+        )
+          return;
+        setNeighborhood({
+          incoming: reply.result.incoming,
+          outgoing: reply.result.outgoing,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [neighborhoodKey, projectionPending, query, send]);
   const scopeSummary =
     scene &&
+    projection?.scope === scopeId &&
     !selection &&
     !route &&
     !currentSource &&
@@ -1950,7 +2054,7 @@ export function CompoundWorkspace({
                 ? mapArea.current
                 : undefined
             }
-            scene={projection?.request === query ? scene : undefined}
+            scene={!projectionPending ? scene : undefined}
             testFilesAvailable={testFilesAvailable}
             hideTests={hideTests}
             roles={roles}
@@ -1961,7 +2065,24 @@ export function CompoundWorkspace({
             onOpenChange={setFilterOpen}
           />
         </header>
-        {problem && <ProblemNotice problem={problem} />}
+        {problem && (
+          <div className="map-projection-error">
+            <ProblemNotice problem={problem} />
+            {retry?.basis === retryBasis && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = retry.target;
+                  setRetry(undefined);
+                  restoreNavigation(target, false);
+                  setRetryRevision((previous) => previous + 1);
+                }}
+              >
+                {copy.retry}
+              </button>
+            )}
+          </div>
+        )}
         {!problem && !scene && (
           <p className="map-scope-loading" role="status">
             {copy.loadingScope}
@@ -2004,7 +2125,12 @@ export function CompoundWorkspace({
             gapCards={gapCards}
             alwaysLabels={alwaysMapLabels}
             formatNumber={formatNumber}
-            label={{ map: copy.map, sites: copy.siteCount, ...copy.canvas }}
+            label={{
+              map: copy.map,
+              sites: copy.siteCount,
+              retry: copy.retry,
+              ...copy.canvas,
+            }}
             onPins={savePins}
             onUnplacedLabels={setUnplacedLabels}
             onSelect={choose}
@@ -2068,6 +2194,22 @@ export function CompoundWorkspace({
             theme={theme}
             definitionCards={fileScope ? definitionCards : undefined}
             definitionFocus={definitionFocus}
+            projectionPending={projectionPending}
+            onLayout={(ready) => {
+              if (ready) {
+                renderedProjection.current = projection;
+                setPaintedProjection(projection);
+                acceptedNavigation.current = latestNavigation.current;
+              } else if (renderedProjection.current) {
+                setProblem(
+                  problemFrom(
+                    new Error(copy.canvas.unavailable),
+                    "snapshotFailed",
+                  ),
+                );
+                recoverNavigation();
+              }
+            }}
             definitionCamera={definitionCamera}
           />
         )}
@@ -2171,7 +2313,7 @@ export function CompoundWorkspace({
       {reader && (
         <aside className="map-selection" aria-label={activeTitle}>
           <header className="map-panel-title">
-            <h2>{activeTitle}</h2>
+            <h2 title={activeTitle}>{activeTitle}</h2>
             {!currentSource && !scopeSummary && (
               <button
                 type="button"
@@ -2183,591 +2325,625 @@ export function CompoundWorkspace({
               </button>
             )}
           </header>
-          {fileScope?.view.kind === "whole" &&
-            !!activeDefinition?.internal_references && (
-              <button
-                type="button"
-                onClick={() => {
-                  changeGroup();
-                  setEvidenceGrouping("depending-file");
-                  setSelection({
-                    kind: "definition-group",
-                    key: activeDefinition.key,
-                  });
-                  setPanel("incoming");
-                }}
-              >
-                {copy.internalReferences(
-                  formatNumber(activeDefinition.internal_references),
-                )}
-              </button>
-            )}
-          {selectedFile && (
-            <div className="map-file-facts">
-              <span title={selectedFile}>{selectedFile}</span>
-              {recordedLines !== undefined && (
-                <span>
-                  {text(recordedLines)}
-                  {copy.lineUnit}
-                </span>
-              )}
-            </div>
-          )}
-          {(neighborhood || totals) && (
-            <div className="map-selection-totals">
-              {(["incoming", "outgoing"] as const).map((tab) => {
-                const drawn = neighborhood?.[tab];
-                const detail = totals?.[tab];
-                if (drawn)
-                  return (
-                    <span key={tab}>
-                      {copy.mapDependencyTotal(
-                        copy[tab],
-                        formatNumber(drawn.items),
-                        formatNumber(drawn.references),
-                      )}
-                    </span>
-                  );
-                if (detail && !neighborhoodKey)
-                  return (
-                    <span key={tab}>
-                      {fileScope
-                        ? [
-                            copy[tab],
-                            copy.siteCount(formatNumber(detail.references)),
-                            detail.unplaced
-                              ? formatNumber(detail.unplaced) +
-                                " " +
-                                copy.unplacedTargets
-                              : null,
-                            detail.unlocated
-                              ? formatNumber(detail.unlocated) +
-                                " " +
-                                copy.unlocated
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : copy.dependencyTotal(
-                            copy[tab],
-                            formatNumber(detail.groups),
-                            formatNumber(detail.references),
-                            tab === "incoming",
-                          )}
-                    </span>
-                  );
-                return null;
-              })}
-            </div>
-          )}
-          {policy?.kind === "unavailable" && (
-            <p className="map-panel-notice" role="status">
-              {copy.policyUnavailable}
-            </p>
-          )}
-          {scene &&
-            selection?.kind !== "direction" &&
-            selection?.kind !== "policy-direction" && (
-              <div className="map-scope-facts">
-                {selection && <span>{copy.scope}</span>}
-                <span className="map-scope-counts">
-                  {formatNumber(scene.counts.files)} {copy.files}
-                </span>
-                <span>
-                  {formatNumber(scene.counts.definitions)} {copy.definitions}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    changeGroup();
-                    setPanel("gaps");
-                  }}
-                >
-                  {countGaps(scene.gaps, scene.hidden_test_files)}
-                </button>
-              </div>
-            )}
-          {!!unplacedLabels.length && (
-            <section
-              className="map-unplaced-counts"
-              aria-label={copy.unplacedCounts}
-            >
-              <h3>{copy.unplacedCounts}</h3>
-              <ul className="map-evidence-rows compound-map-unplaced">
-                {unplacedLabels.map((id) => {
-                  const direction = graph.directions[id];
-                  return (
-                    direction && (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          onClick={() => choose({ kind: "edge", id })}
-                        >
-                          <AtlasIcon name="reference" />
-                          <span>
-                            {graph.items[direction.from]?.label} →{" "}
-                            {graph.items[direction.to]?.label}
-                          </span>
-                          <small>{formatNumber(direction.count)}</small>
-                          <span aria-hidden="true">▸</span>
-                        </button>
-                      </li>
-                    )
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-          {ruleEvidence && (
-            <MapPolicyEvidence
-              rule={policySelection?.rule ?? scene?.active_rule}
-              evidence={ruleEvidence}
-              mapReferences={
-                directionId === undefined
-                  ? undefined
-                  : scene?.directions[directionId]?.references
-              }
-              basis={scene?.policy_count_basis}
-              openSource={(location) => {
-                openSource(location.file, location);
-                setPanel("source");
-              }}
-            />
-          )}
-          {!!shared.length && (
-            <section className="map-shared-lines" aria-label={copy.shared}>
-              <h2>
-                {filterOpen || sharedRequest.current !== query
-                  ? copy.previousDependencies
-                  : copy.shared}
-              </h2>
-              <ul>
-                {shared.map(({ key, references }) => {
-                  const id =
-                    scene?.directions.findIndex(
-                      (row) => JSON.stringify(row.key) === JSON.stringify(key),
-                    ) ?? -1;
-                  return (
-                    <li key={JSON.stringify(key)}>
-                      <button
-                        type="button"
-                        disabled={id < 0 || projection?.request !== query}
-                        onClick={() => choose({ kind: "edge", id })}
-                      >
-                        {title(key.from)} → {title(key.to)} ·{" "}
-                        {formatNumber(references)}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-          {scopeSummary ? (
-            <div className="map-scope-summary">
-              {scene.directions.length > 0 && (
-                <section aria-label={copy.largestDependencies}>
-                  <h3>{copy.largestDependencies}</h3>
-                  <ul className="map-evidence-rows">
-                    {scene.directions
-                      .map((row, id) => ({ row, id }))
-                      .sort((a, b) => b.row.references - a.row.references)
-                      .slice(0, showAllDependencies ? undefined : 4)
-                      .map(({ row, id }) => (
-                        <li key={JSON.stringify(row.key)}>
-                          <button
-                            type="button"
-                            onClick={() => choose({ kind: "edge", id })}
-                          >
-                            <AtlasIcon name="outgoing" />
-                            <span>
-                              {title(row.key.from)} → {title(row.key.to)}
-                            </span>
-                            <small>
-                              {copy.siteCount(formatNumber(row.references))}
-                            </small>
-                            <AtlasIcon name="forward" />
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                  {scene.directions.length > 4 && (
-                    <button
-                      type="button"
-                      className="map-more-dependencies"
-                      aria-expanded={showAllDependencies}
-                      onClick={() =>
-                        setShowAllDependencies(!showAllDependencies)
-                      }
-                    >
-                      {showAllDependencies
-                        ? copy.showFewerDependencies
-                        : copy.showAllDependencies}
-                    </button>
-                  )}
-                </section>
-              )}
-              <section aria-label={copy.gapKinds}>
-                <h3>{copy.gapKinds}</h3>
-                {scene.gap_kinds.length > 0 ? (
-                  <ul className="map-scope-gap-kinds">
-                    {scene.gap_kinds.map((row) => (
-                      <li key={row.kind}>
-                        <span>
-                          {copy.gapNames[row.kind] ?? gapDescription(row.kind)}{" "}
-                          <code className="map-gap-code">{row.kind}</code>
-                        </span>
-                        <small>{copy.siteCount(formatNumber(row.rows))}</small>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>{copy.noGaps}</p>
-                )}
-              </section>
-            </div>
-          ) : (
-            <Tabs
-              className="react-aria-Tabs map-inspector-tabs"
-              data-source={Boolean(currentSource)}
-              selectedKey={panel}
-              onSelectionChange={(value) => {
-                setPanel(value as Panel);
-                setEvidenceGrouping(undefined);
-                changeGroup();
-              }}
-            >
-              <TabList aria-label={activeTitle}>
-                <Tab id="source">{copy.source}</Tab>
-                <Tab id="definitions" aria-label={copy.definitions}>
-                  {copy.definitions}
+          <Tabs
+            className="react-aria-Tabs map-inspector-tabs"
+            data-source={Boolean(currentSource)}
+            selectedKey={panel}
+            onSelectionChange={(value) => {
+              setPanel(value as Panel);
+              setEvidenceGrouping(undefined);
+              changeGroup();
+            }}
+          >
+            <TabList aria-label={activeTitle}>
+              <Tab id="source">{copy.source}</Tab>
+              <Tab id="definitions" aria-label={copy.definitions}>
+                {copy.definitions}
+                <span className="map-tab-count" aria-hidden="true">
                   {selection?.kind === "file" &&
-                    definitionDetail?.total !== undefined && (
-                      <span aria-hidden="true">
-                        {" "}
-                        {formatNumber(definitionDetail.total)}
-                      </span>
-                    )}
+                  definitionDetail?.total !== undefined
+                    ? formatNumber(definitionDetail.total)
+                    : ""}
+                </span>
+              </Tab>
+              {(["outgoing", "incoming"] as const).map((tab) => (
+                <Tab key={tab} id={tab} aria-label={copy[tab]}>
+                  {copy[tab]}
+                  <span className="map-tab-count" aria-hidden="true">
+                    {neighborhood || (totals && !neighborhoodKey)
+                      ? formatNumber(
+                          neighborhood?.[tab].items ??
+                            (fileScope
+                              ? totals?.[tab].references
+                              : totals?.[tab].groups) ??
+                            0,
+                        )
+                      : ""}
+                  </span>
                 </Tab>
-                <Tab id="outgoing" aria-label={copy.outgoing}>
-                  {copy.outgoing}
-                  {(neighborhood || (totals && !neighborhoodKey)) && (
-                    <span aria-hidden="true">
-                      {" "}
-                      {formatNumber(
-                        neighborhood?.outgoing.items ??
-                          (fileScope
-                            ? totals?.outgoing.references
-                            : totals?.outgoing.groups) ??
-                          0,
-                      )}
-                    </span>
-                  )}
-                </Tab>
-                <Tab id="incoming" aria-label={copy.incoming}>
-                  {copy.incoming}
-                  {(neighborhood || (totals && !neighborhoodKey)) && (
-                    <span aria-hidden="true">
-                      {" "}
-                      {formatNumber(
-                        neighborhood?.incoming.items ??
-                          (fileScope
-                            ? totals?.incoming.references
-                            : totals?.incoming.groups) ??
-                          0,
-                      )}
-                    </span>
-                  )}
-                </Tab>
-                {panel === "gaps" && <Tab id="gaps">{copy.gaps}</Tab>}
-              </TabList>
-              <TabPanel
-                id="source"
-                className="react-aria-TabPanel map-source-tab"
-              >
-                {result && (
-                  <section
-                    className="map-result-rows"
-                    aria-label={text(result.title)}
+              ))}
+              {panel === "gaps" && <Tab id="gaps">{copy.gaps}</Tab>}
+            </TabList>
+            <div className="map-inspector-metadata">
+              {fileScope?.view.kind === "whole" &&
+                !!activeDefinition?.internal_references && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      changeGroup();
+                      setEvidenceGrouping("depending-file");
+                      setSelection({
+                        kind: "definition-group",
+                        key: activeDefinition.key,
+                      });
+                      setPanel("incoming");
+                    }}
                   >
-                    <header>
-                      {resultParent && (
+                    {copy.internalReferences(
+                      formatNumber(activeDefinition.internal_references),
+                    )}
+                  </button>
+                )}
+              {selectedFile && (
+                <div className="map-file-facts">
+                  <span title={selectedFile}>{selectedFile}</span>
+                  {recordedLines !== undefined && (
+                    <span>
+                      {text(recordedLines)}
+                      {copy.lineUnit}
+                    </span>
+                  )}
+                </div>
+              )}
+              {(neighborhood || totals) && (
+                <div className="map-selection-totals">
+                  {(["incoming", "outgoing"] as const).map((tab) => {
+                    const drawn = neighborhood?.[tab];
+                    const detail = totals?.[tab];
+                    if (drawn)
+                      return (
+                        <span key={tab}>
+                          {copy.mapDependencyTotal(
+                            copy[tab],
+                            formatNumber(drawn.items),
+                            formatNumber(drawn.references),
+                          )}
+                        </span>
+                      );
+                    if (detail && !neighborhoodKey)
+                      return (
+                        <span key={tab}>
+                          {fileScope
+                            ? [
+                                copy[tab],
+                                copy.siteCount(formatNumber(detail.references)),
+                                detail.unplaced
+                                  ? formatNumber(detail.unplaced) +
+                                    " " +
+                                    copy.unplacedTargets
+                                  : null,
+                                detail.unlocated
+                                  ? formatNumber(detail.unlocated) +
+                                    " " +
+                                    copy.unlocated
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                            : copy.dependencyTotal(
+                                copy[tab],
+                                formatNumber(detail.groups),
+                                formatNumber(detail.references),
+                                tab === "incoming",
+                              )}
+                        </span>
+                      );
+                    return null;
+                  })}
+                </div>
+              )}
+              {policy?.kind === "unavailable" && (
+                <p className="map-panel-notice" role="status">
+                  {copy.policyUnavailable}
+                </p>
+              )}
+              {scene &&
+                selection?.kind !== "direction" &&
+                selection?.kind !== "policy-direction" && (
+                  <div className="map-scope-facts">
+                    {!scopeCountsReady ? (
+                      <span
+                        className="map-scope-count-placeholder"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <>
+                        {selection && <span>{copy.scope}</span>}
+                        <span className="map-scope-counts">
+                          {formatNumber(scene.counts.files)} {copy.files}
+                        </span>
+                        <span>
+                          {formatNumber(scene.counts.definitions)}{" "}
+                          {copy.definitions}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
-                            setRoute(resultParent.route);
-                            setResultOffset(resultParent.offset);
-                            setResultParent(undefined);
+                            changeGroup();
+                            setPanel("gaps");
                           }}
                         >
-                          {messages.back}
+                          {countGaps(scene.gaps, scene.hidden_test_files)}
                         </button>
-                      )}
-                      <strong>{text(result.title)}</strong>
-                    </header>
-                    <ul>
-                      {[...result.links, ...result.rows].map((row, index) => (
-                        <li key={index}>
-                          <button type="button" onClick={() => openRow(row)}>
-                            {text(row.label)}{" "}
-                            {row.detail && <small>{text(row.detail)}</small>}
+                      </>
+                    )}
+                  </div>
+                )}
+              {!!unplacedLabels.length && (
+                <section
+                  className="map-unplaced-counts"
+                  aria-label={copy.unplacedCounts}
+                >
+                  <h3>{copy.unplacedCounts}</h3>
+                  <ul className="map-evidence-rows compound-map-unplaced">
+                    {unplacedLabels.map((id) => {
+                      const direction = graph.directions[id];
+                      return (
+                        direction && (
+                          <li key={id}>
+                            <button
+                              type="button"
+                              onClick={() => choose({ kind: "edge", id })}
+                            >
+                              <AtlasIcon name="reference" />
+                              <span>
+                                {graph.items[direction.from]?.label} →{" "}
+                                {graph.items[direction.to]?.label}
+                              </span>
+                              <small>{formatNumber(direction.count)}</small>
+                              <span aria-hidden="true">▸</span>
+                            </button>
+                          </li>
+                        )
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {ruleEvidence && (
+                <MapPolicyEvidence
+                  rule={policySelection?.rule ?? scene?.active_rule}
+                  evidence={ruleEvidence}
+                  mapReferences={
+                    directionId === undefined
+                      ? undefined
+                      : scene?.directions[directionId]?.references
+                  }
+                  basis={scene?.policy_count_basis}
+                  openSource={(location) => {
+                    openSource(location.file, location);
+                    setPanel("source");
+                  }}
+                />
+              )}
+              {!!shared.length && (
+                <section className="map-shared-lines" aria-label={copy.shared}>
+                  <h2>
+                    {filterOpen || sharedRequest.current !== query
+                      ? copy.previousDependencies
+                      : copy.shared}
+                  </h2>
+                  <ul>
+                    {shared.map(({ key, references }) => {
+                      const id =
+                        scene?.directions.findIndex(
+                          (row) =>
+                            JSON.stringify(row.key) === JSON.stringify(key),
+                        ) ?? -1;
+                      return (
+                        <li key={JSON.stringify(key)}>
+                          <button
+                            type="button"
+                            disabled={id < 0 || projectionPending}
+                            onClick={() => choose({ kind: "edge", id })}
+                          >
+                            {title(key.from)} → {title(key.to)} ·{" "}
+                            {formatNumber(references)}
                           </button>
                         </li>
-                      ))}
-                    </ul>
-                    {(result.previous !== undefined ||
-                      result.next !== undefined) && (
-                      <nav>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+            </div>
+            <TabPanel
+              id="source"
+              className="react-aria-TabPanel map-source-tab"
+            >
+              {scopeSummary && (
+                <div className="map-scope-summary">
+                  {scene.directions.length > 0 && (
+                    <section aria-label={copy.largestDependencies}>
+                      <h3>{copy.largestDependencies}</h3>
+                      <ul className="map-evidence-rows">
+                        {scene.directions
+                          .map((row, id) => ({ row, id }))
+                          .sort((a, b) => b.row.references - a.row.references)
+                          .slice(0, showAllDependencies ? undefined : 4)
+                          .map(({ row, id }) => (
+                            <li key={JSON.stringify(row.key)}>
+                              <button
+                                type="button"
+                                onClick={() => choose({ kind: "edge", id })}
+                              >
+                                <AtlasIcon name="outgoing" />
+                                <span>
+                                  {title(row.key.from)} → {title(row.key.to)}
+                                </span>
+                                <small>
+                                  {copy.siteCount(formatNumber(row.references))}
+                                </small>
+                                <AtlasIcon name="forward" />
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                      {scene.directions.length > 4 && (
                         <button
                           type="button"
-                          disabled={result.previous === undefined}
-                          onClick={() => setResultOffset(result.previous ?? 0)}
+                          className="map-more-dependencies"
+                          aria-expanded={showAllDependencies}
+                          onClick={() =>
+                            setShowAllDependencies(!showAllDependencies)
+                          }
                         >
-                          {messages.previousPaths}
+                          {showAllDependencies
+                            ? copy.showFewerDependencies
+                            : copy.showAllDependencies}
                         </button>
-                        <button
-                          type="button"
-                          disabled={result.next === undefined}
-                          onClick={() => setResultOffset(result.next ?? 0)}
-                        >
-                          {messages.morePaths}
-                        </button>
-                      </nav>
+                      )}
+                    </section>
+                  )}
+                  <section aria-label={copy.gapKinds}>
+                    <h3>{copy.gapKinds}</h3>
+                    {scene.gap_kinds.length > 0 ? (
+                      <ul className="map-scope-gap-kinds">
+                        {scene.gap_kinds.map((row) => (
+                          <li key={row.kind}>
+                            <span>
+                              {copy.gapNames[row.kind] ??
+                                gapDescription(row.kind)}{" "}
+                              <code className="map-gap-code">{row.kind}</code>
+                            </span>
+                            <small>
+                              {copy.siteCount(formatNumber(row.rows))}
+                            </small>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>{copy.noGaps}</p>
                     )}
                   </section>
-                )}
-                {!!directoryFiles.length && (
-                  <ul className="map-directory-files">
-                    {directoryFiles.map((row) => (
-                      <li key={text(row.label)}>
+                </div>
+              )}
+              {result && (
+                <section
+                  className="map-result-rows"
+                  aria-label={text(result.title)}
+                >
+                  <header>
+                    {resultParent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoute(resultParent.route);
+                          setResultOffset(resultParent.offset);
+                          setResultParent(undefined);
+                        }}
+                      >
+                        {messages.back}
+                      </button>
+                    )}
+                    <strong>{text(result.title)}</strong>
+                  </header>
+                  <ul>
+                    {[...result.links, ...result.rows].map((row, index) => (
+                      <li key={index}>
+                        <button type="button" onClick={() => openRow(row)}>
+                          {text(row.label)}{" "}
+                          {row.detail && <small>{text(row.detail)}</small>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {(result.previous !== undefined ||
+                    result.next !== undefined) && (
+                    <nav>
+                      <button
+                        type="button"
+                        disabled={result.previous === undefined}
+                        onClick={() => setResultOffset(result.previous ?? 0)}
+                      >
+                        {messages.previousPaths}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={result.next === undefined}
+                        onClick={() => setResultOffset(result.next ?? 0)}
+                      >
+                        {messages.morePaths}
+                      </button>
+                    </nav>
+                  )}
+                </section>
+              )}
+              {!!directoryFiles.length && (
+                <ul className="map-directory-files">
+                  {directoryFiles.map((row) => (
+                    <li key={text(row.label)}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          row.route?.kind === "file" &&
+                          openSource(row.route.path)
+                        }
+                      >
+                        {text(row.label)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!currentSource &&
+                !scopeSummary &&
+                (noRepresentative || (!directoryFiles.length && !result)) && (
+                  <div className="map-source-empty">
+                    {!scopeCountsReady ? (
+                      <span
+                        className="map-scope-count-placeholder"
+                        aria-hidden="true"
+                      />
+                    ) : noRepresentative ? (
+                      <>
+                        <h3>{copy.chooseSourceFile}</h3>
+                        <p>{copy.noRepresentativeFile}</p>
                         <button
                           type="button"
-                          onClick={() =>
-                            row.route?.kind === "file" &&
-                            openSource(row.route.path)
-                          }
+                          onClick={() => {
+                            setExplorer(true);
+                            if (innerWidth < 960) setReader(false);
+                            requestAnimationFrame(() =>
+                              workspace.current
+                                ?.querySelector<HTMLInputElement>(
+                                  ".map-explorer input[type=search]",
+                                )
+                                ?.focus(),
+                            );
+                          }}
+                        >
+                          {copy.chooseInExplorer}
+                        </button>
+                      </>
+                    ) : (
+                      <p className="map-source-prompt">{copy.select}</p>
+                    )}
+                  </div>
+                )}
+            </TabPanel>
+            <TabPanel id="definitions">
+              {fileMap && !activeDefinition ? (
+                <section aria-label={copy.fileDefinitions}>
+                  <ul className="map-detail-rows">
+                    {fileMap.outline.map((definition) => (
+                      <li key={definition.token}>
+                        <button
+                          type="button"
+                          onClick={() => focusDefinition(definition)}
+                        >
+                          {definition.name} <small>{definition.raw_kind}</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : definitions.length ? (
+                <section aria-label={copy.fileDefinitions}>
+                  <MapDefinitionOutline
+                    rows={definitions}
+                    outline={outline}
+                    open={openRow}
+                  />
+                  {(definitionDetail?.previous !== undefined ||
+                    definitionDetail?.next !== undefined) && (
+                    <nav
+                      className="map-detail-paging"
+                      aria-label={copy.definitions}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setResultOffset(definitionDetail?.previous ?? 0)
+                        }
+                        disabled={definitionDetail?.previous === undefined}
+                      >
+                        {messages.previousResults}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setResultOffset(definitionDetail?.next ?? 0)
+                        }
+                        disabled={definitionDetail?.next === undefined}
+                      >
+                        {messages.moreResults}
+                      </button>
+                    </nav>
+                  )}
+                </section>
+              ) : selection?.kind === "definition" && definitionDetail ? (
+                <ul className="map-detail-rows">
+                  {definitionDetail.rows
+                    .filter((row) => row.location)
+                    .map((row, index) => (
+                      <li key={index}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!row.location) return;
+                            openSource(row.location.file, row.location);
+                            setPanel("source");
+                          }}
                         >
                           {text(row.label)}
                         </button>
                       </li>
                     ))}
-                  </ul>
-                )}
-                {!currentSource && noRepresentative && (
-                  <p>{copy.noRepresentativeFile}</p>
-                )}
-                {!currentSource &&
-                  !noRepresentative &&
-                  !directoryFiles.length &&
-                  !result && <p>{copy.select}</p>}
-              </TabPanel>
-              <TabPanel id="definitions">
-                {fileMap && !activeDefinition ? (
-                  <section aria-label={copy.fileDefinitions}>
-                    <ul className="map-detail-rows">
-                      {fileMap.outline.map((definition) => (
-                        <li key={definition.token}>
-                          <button
-                            type="button"
-                            onClick={() => focusDefinition(definition)}
-                          >
-                            {definition.name}{" "}
-                            <small>{definition.raw_kind}</small>
-                          </button>
-                        </li>
-                      ))}
+                </ul>
+              ) : (
+                <p>{copy.noEntries}</p>
+              )}
+            </TabPanel>
+            {(["incoming", "outgoing"] as const).map((tab) => {
+              const evidence = (
+                <MapDependencyEvidence
+                  detail={detail}
+                  unavailable={detailUnavailable}
+                  drawnDirection={drawnDirection || !!neighborDirection}
+                  filesOnly={!!neighborDirection}
+                  grouping={
+                    evidenceGrouping ??
+                    (tab === "incoming" || drawnDirection
+                      ? "depending-file"
+                      : "referenced-definition")
+                  }
+                  setGrouping={(grouping) => {
+                    setEvidenceGrouping(grouping);
+                    changeGroup();
+                  }}
+                  offset={detailOffset}
+                  paging={detailPaging}
+                  selectedSite={siteIndex}
+                  cachedSource={cachedSource}
+                  sourceFolder={sourceFolder}
+                  sourceRevision={sourceRevision}
+                  send={send}
+                  changeGroup={changeGroup}
+                  chooseSite={chooseSite}
+                  openTarget={(location) => {
+                    openSource(location.file, location);
+                    setPanel("source");
+                  }}
+                />
+              );
+              return (
+                <TabPanel id={tab} key={tab}>
+                  {neighborhood && (
+                    <ul className="map-evidence-rows map-neighbor-rows">
+                      {neighborhood[tab].rows.map(({ key, references }) => {
+                        const endpoint = tab === "incoming" ? key.from : key.to;
+                        const inside = tab === "incoming" ? key.to : key.from;
+                        const active =
+                          JSON.stringify(key) ===
+                          JSON.stringify(neighborDirection);
+                        const label = title(endpoint);
+                        const crossesChild =
+                          neighborhoodKey?.kind === "directory" &&
+                          (inside.kind !== "directory" ||
+                            inside.path !== neighborhoodKey.path);
+                        const directionLabel = crossesChild
+                          ? title(key.from) + " → " + title(key.to)
+                          : label;
+                        const path =
+                          endpoint.kind === "policy-module"
+                            ? endpoint.name
+                            : endpoint.kind === "definition"
+                              ? label
+                              : endpoint.path;
+                        const count = copy.siteCount(formatNumber(references));
+                        return (
+                          <li key={JSON.stringify(key)}>
+                            <button
+                              type="button"
+                              aria-label={
+                                (crossesChild ? directionLabel : path) +
+                                " · " +
+                                count
+                              }
+                              aria-expanded={active}
+                              onClick={() => {
+                                changeGroup();
+                                setNeighbor(
+                                  active
+                                    ? undefined
+                                    : { basis: neighborBasis, key },
+                                );
+                              }}
+                            >
+                              <FileIcon
+                                path={path}
+                                directory={endpoint.kind !== "file"}
+                              />
+                              <span>{directionLabel}</span>
+                              <small>{count}</small>
+                              <span aria-hidden="true">
+                                {active ? "▾" : "▸"}
+                              </span>
+                            </button>
+                            {active && (
+                              <div className="map-neighbor-evidence">
+                                {evidence}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
-                  </section>
-                ) : definitions.length ? (
-                  <section aria-label={copy.fileDefinitions}>
-                    <MapDefinitionOutline
-                      rows={definitions}
-                      outline={outline}
-                      open={openRow}
-                    />
-                    {(definitionDetail?.previous !== undefined ||
-                      definitionDetail?.next !== undefined) && (
-                      <nav
-                        className="map-detail-paging"
-                        aria-label={copy.definitions}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setResultOffset(definitionDetail?.previous ?? 0)
-                          }
-                          disabled={definitionDetail?.previous === undefined}
-                        >
-                          {messages.previousResults}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setResultOffset(definitionDetail?.next ?? 0)
-                          }
-                          disabled={definitionDetail?.next === undefined}
-                        >
-                          {messages.moreResults}
-                        </button>
-                      </nav>
-                    )}
-                  </section>
-                ) : selection?.kind === "definition" && definitionDetail ? (
-                  <ul className="map-detail-rows">
-                    {definitionDetail.rows
-                      .filter((row) => row.location)
-                      .map((row, index) => (
-                        <li key={index}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!row.location) return;
-                              openSource(row.location.file, row.location);
-                              setPanel("source");
-                            }}
-                          >
-                            {text(row.label)}
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                ) : (
-                  <p>{copy.noEntries}</p>
-                )}
-              </TabPanel>
-              {(["incoming", "outgoing"] as const).map((tab) => {
-                const evidence = (
-                  <MapDependencyEvidence
+                  )}
+                  {neighborhood?.[tab].outside_references !== undefined && (
+                    <p className="map-outside-dependencies">
+                      {copy.outsideDependencies(
+                        copy[tab],
+                        formatNumber(neighborhood[tab].outside_references ?? 0),
+                      )}
+                    </p>
+                  )}
+                  {neighborhood && !neighborDirection && (
+                    <p className="map-detail-basis">{copy.drawnBasis}</p>
+                  )}
+                  {!neighborhoodKey && evidence}
+                </TabPanel>
+              );
+            })}
+            {panel === "gaps" && (
+              <TabPanel id="gaps">
+                {scene && (
+                  <GapReader
+                    kinds={scene.gap_kinds}
+                    openKind={openGapKind}
+                    file={gapGroup}
                     detail={detail}
                     unavailable={detailUnavailable}
-                    drawnDirection={drawnDirection || !!neighborDirection}
-                    filesOnly={!!neighborDirection}
-                    grouping={
-                      evidenceGrouping ??
-                      (tab === "incoming" || drawnDirection
-                        ? "depending-file"
-                        : "referenced-definition")
-                    }
-                    setGrouping={(grouping) => {
-                      setEvidenceGrouping(grouping);
-                      changeGroup();
-                    }}
-                    offset={detailOffset}
                     paging={detailPaging}
-                    selectedSite={siteIndex}
-                    cachedSource={cachedSource}
-                    sourceFolder={sourceFolder}
-                    sourceRevision={sourceRevision}
-                    send={send}
-                    changeGroup={changeGroup}
-                    chooseSite={chooseSite}
-                    openTarget={(location) => {
-                      openSource(location.file, location);
-                      setPanel("source");
+                    toggleKind={(kind) => {
+                      changeGroup();
+                      setGapKind(kind === openGapKind ? null : kind);
                     }}
+                    selectFile={(key) => {
+                      changeGroup();
+                      setGapGroup(key);
+                      pendingGapFile.current = key;
+                    }}
+                    closeFile={() => changeGroup()}
+                    openLocation={(location) =>
+                      openSource(location.file, location)
+                    }
                   />
-                );
-                return (
-                  <TabPanel id={tab} key={tab}>
-                    {neighborhood && (
-                      <ul className="map-evidence-rows map-neighbor-rows">
-                        {neighborhood[tab].rows.map(({ key, references }) => {
-                          const endpoint =
-                            tab === "incoming" ? key.from : key.to;
-                          const active =
-                            JSON.stringify(key) ===
-                            JSON.stringify(neighborDirection);
-                          const label = title(endpoint);
-                          const path =
-                            endpoint.kind === "policy-module"
-                              ? endpoint.name
-                              : endpoint.kind === "definition"
-                                ? label
-                                : endpoint.path;
-                          const count = copy.siteCount(
-                            formatNumber(references),
-                          );
-                          return (
-                            <li key={JSON.stringify(key)}>
-                              <button
-                                type="button"
-                                aria-label={path + " · " + count}
-                                aria-expanded={active}
-                                onClick={() => {
-                                  changeGroup();
-                                  setNeighbor(
-                                    active
-                                      ? undefined
-                                      : { basis: neighborBasis, key },
-                                  );
-                                }}
-                              >
-                                <FileIcon
-                                  path={path}
-                                  directory={endpoint.kind !== "file"}
-                                />
-                                <span>{label}</span>
-                                <small>{count}</small>
-                                <span aria-hidden="true">
-                                  {active ? "▾" : "▸"}
-                                </span>
-                              </button>
-                              {active && (
-                                <div className="map-neighbor-evidence">
-                                  {evidence}
-                                </div>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                    {neighborhood?.[tab].outside_references !== undefined && (
-                      <p className="map-outside-dependencies">
-                        {copy.outsideDependencies(
-                          copy[tab],
-                          formatNumber(
-                            neighborhood[tab].outside_references ?? 0,
-                          ),
-                        )}
-                      </p>
-                    )}
-                    {neighborhood && !neighborDirection && (
-                      <p className="map-detail-basis">{copy.drawnBasis}</p>
-                    )}
-                    {!neighborhoodKey && evidence}
-                  </TabPanel>
-                );
-              })}
-              {panel === "gaps" && (
-                <TabPanel id="gaps">
-                  {scene && (
-                    <GapReader
-                      kinds={scene.gap_kinds}
-                      openKind={openGapKind}
-                      file={gapGroup}
-                      detail={detail}
-                      unavailable={detailUnavailable}
-                      paging={detailPaging}
-                      toggleKind={(kind) => {
-                        changeGroup();
-                        setGapKind(kind === openGapKind ? null : kind);
-                      }}
-                      selectFile={(key) => {
-                        changeGroup();
-                        setGapGroup(key);
-                        pendingGapFile.current = key;
-                      }}
-                      closeFile={() => changeGroup()}
-                      openLocation={(location) =>
-                        openSource(location.file, location)
-                      }
-                    />
-                  )}
-                </TabPanel>
-              )}
-            </Tabs>
-          )}
+                )}
+              </TabPanel>
+            )}
+          </Tabs>
           {currentSource && (
             <div className="map-reader-source">
               {siteIndex !== undefined && detail?.kind === "sites" && (

@@ -227,6 +227,9 @@ pub enum MapAction {
         item: MapKey,
         incoming: bool,
     },
+    Neighborhoods {
+        item: MapKey,
+    },
     RestoreLegacy {
         bookmark: MapLegacySelection,
     },
@@ -496,6 +499,10 @@ pub enum MapReply {
         references: usize,
         outside_references: Option<usize>,
     },
+    Neighborhoods {
+        incoming: MapNeighborhood,
+        outgoing: MapNeighborhood,
+    },
     Dependencies {
         rows: Vec<MapGroupRow>,
         references: usize,
@@ -523,6 +530,14 @@ pub enum MapReply {
     },
 }
 
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapNeighborhood {
+    rows: Vec<MapDirectionRow>,
+    items: usize,
+    references: usize,
+    outside_references: Option<usize>,
+}
+
 pub(crate) fn project(
     snapshot: &SnapshotModel,
     reported: Option<&ReportedSnapshot>,
@@ -541,6 +556,7 @@ pub(crate) fn project(
             .as_deref()
             .or_else(|| report.policy_rule_names().next()),
     });
+    let report = active_report.zip(active_rule);
     {
         let summary = if let Some((report, rule)) = active_report.zip(active_rule) {
             report.summary(rule)?
@@ -590,7 +606,7 @@ pub(crate) fn project(
                 view,
                 query,
                 tests,
-                active_report.zip(active_rule),
+                report,
                 cycle.is_some() && chosen_cycle.is_none(),
             ),
             MapAction::Cycles { offset } => {
@@ -604,8 +620,9 @@ pub(crate) fn project(
             MapAction::GapEvidence { offset, group } => gap_evidence(view, group, *offset),
             MapAction::Outline { keys } => outline(snapshot, view, keys, &request.roles),
             MapAction::Neighborhood { item, incoming } => {
-                neighborhood(view, query, item, *incoming)
+                neighborhood(view, query, item, Some(*incoming), report)
             }
+            MapAction::Neighborhoods { item } => neighborhood(view, query, item, None, report),
             MapAction::RestoreLegacy { bookmark } => {
                 restore_legacy(snapshot, view, query, request.hide_tests, bookmark)
             }
@@ -903,15 +920,88 @@ fn neighborhood(
     view: &SummaryView<'_, '_>,
     query: MapQuery<'_>,
     item: &MapKey,
-    incoming: bool,
+    incoming: Option<bool>,
+    report: Option<(&ReportedSnapshot, &str)>,
 ) -> Result<MapReply, SummaryError> {
     let native_item = item.native().ok_or(SummaryError::UnknownScope)?;
     let map = view.filtered_map(query);
-    let mut rows: Vec<_> = map
-        .dependencies
+    let summarize = |policy: Option<PolicyRule<'_>>| {
+        let mut parents: BTreeMap<_, _> = map
+            .items
+            .iter()
+            .filter_map(|row| row.parent.map(|parent| (row.id, parent)))
+            .collect();
+        if let Some(policy) = policy {
+            parents.extend(
+                policy_directories(policy).into_iter().map(|(name, path)| {
+                    (MapItemId::PolicyModule(name), MapItemId::Directory(path))
+                }),
+            );
+        }
+        let inside: BTreeSet<_> = map
+            .items
+            .iter()
+            .map(|row| row.id)
+            .filter(|&id| {
+                std::iter::successors(Some(id), |id| parents.get(id).copied())
+                    .any(|ancestor| ancestor == native_item)
+            })
+            .collect();
+        let describe =
+            |incoming| neighborhood_rows(view, query, item, incoming, &map.dependencies, &inside);
+        if let Some(incoming) = incoming {
+            let MapNeighborhood {
+                rows,
+                items,
+                references,
+                outside_references,
+            } = describe(incoming)?;
+            Ok(MapReply::Neighborhood {
+                rows,
+                items,
+                references,
+                outside_references,
+            })
+        } else {
+            Ok(MapReply::Neighborhoods {
+                incoming: describe(true)?,
+                outgoing: describe(false)?,
+            })
+        }
+    };
+    if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {
+        report
+            .with_policy_rule(rule, |policy| summarize(Some(policy)))
+            .ok_or(SummaryError::UnknownPolicyRule)?
+    } else {
+        summarize(None)
+    }
+}
+
+fn neighborhood_rows(
+    view: &SummaryView<'_, '_>,
+    query: MapQuery<'_>,
+    item: &MapKey,
+    incoming: bool,
+    directions: &[FilteredDependency<'_>],
+    inside: &BTreeSet<MapItemId<'_>>,
+) -> Result<MapNeighborhood, SummaryError> {
+    let mut outside_items = BTreeSet::new();
+    let mut rows: Vec<_> = directions
         .iter()
-        .filter(|row| (if incoming { row.to } else { row.from }) == native_item)
-        .map(MapDirectionRow::from)
+        .filter_map(|row| {
+            let (selected, outside) = if incoming {
+                (row.to, row.from)
+            } else {
+                (row.from, row.to)
+            };
+            if inside.contains(&selected) && !inside.contains(&outside) {
+                outside_items.insert(outside);
+                Some(MapDirectionRow::from(row))
+            } else {
+                None
+            }
+        })
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.references));
     let references = rows.iter().map(|row| row.references).sum();
@@ -965,12 +1055,30 @@ fn neighborhood(
     } else {
         None
     };
-    Ok(MapReply::Neighborhood {
-        items: rows.len(),
+    Ok(MapNeighborhood {
+        items: outside_items.len(),
         rows,
         references,
         outside_references,
     })
+}
+
+fn policy_directories(policy: PolicyRule<'_>) -> BTreeMap<&str, &str> {
+    policy
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let (path, _) = group.files.first()?.split_once('/')?;
+            group
+                .files
+                .iter()
+                .all(|file| {
+                    file.split_once('/')
+                        .is_some_and(|(folder, _)| folder == path)
+                })
+                .then_some((group.name, path))
+        })
+        .collect()
 }
 
 fn apply_policy(
@@ -988,21 +1096,7 @@ fn apply_policy(
     else {
         return Ok(());
     };
-    let groups: BTreeMap<_, _> = policy
-        .groups
-        .iter()
-        .filter_map(|group| {
-            let (path, _) = group.files.first()?.split_once('/')?;
-            group
-                .files
-                .iter()
-                .all(|file| {
-                    file.split_once('/')
-                        .is_some_and(|(folder, _)| folder == path)
-                })
-                .then_some((group.name, path))
-        })
-        .collect();
+    let groups = policy_directories(policy);
     let mut frames = BTreeSet::new();
     let mut directories = BTreeMap::new();
     for (index, MapCard { key, parent, .. }) in cards.iter_mut().enumerate() {
@@ -1287,14 +1381,57 @@ mod tests {
     use std::{fs, path::Path};
 
     use gosanja_viewer_model::structure::summary::{
-        GroupMembership, PolicyModule, PolicyRuleKind, PolicyStatus,
+        FilteredDependency, GroupMembership, PolicyModule, PolicyRuleKind, PolicyStatus,
     };
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
     use super::{
         MapGrouping, MapItemId, MapKey, MapPolicyFrame, MapQuery, MapReply, PolicyRule,
-        ReferenceFilter, Scope, SummaryOptions, apply_policy, scene,
+        ReferenceFilter, Scope, SummaryOptions, apply_policy, neighborhood, scene,
     };
+
+    #[test]
+    fn a_directory_neighborhood_counts_lines_that_cross_its_children() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-flow/expected");
+        let read = |name| fs::read(fixtures.join(name)).unwrap();
+        let mut builder =
+            SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+        for table in Table::ALL {
+            builder.read_table(table, &read(table.file_name())).unwrap();
+        }
+        let snapshot = builder.finish().unwrap();
+        let summary = snapshot.summary(SummaryOptions::default()).unwrap();
+        let view = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+        let expanded = [MapItemId::Directory("app"), MapItemId::Directory("kit")];
+        let query = MapQuery {
+            expanded: &expanded,
+            ..MapQuery::default()
+        };
+        let map = view.filtered_map(query);
+        let expected: usize = map
+            .dependencies
+            .iter()
+            .filter(|edge| {
+                edge.from == MapItemId::Directory("app/src")
+                    && edge.to == MapItemId::Directory("kit/src")
+            })
+            .map(FilteredDependency::references)
+            .sum();
+        assert!(expected > 0);
+        let MapReply::Neighborhoods { incoming, .. } = neighborhood(
+            &view,
+            query,
+            &MapKey::Directory { path: "kit".into() },
+            None,
+            None,
+        )
+        .unwrap() else {
+            panic!("the query must return both directions")
+        };
+        assert_eq!(incoming.references, expected);
+        assert_eq!(incoming.items, 1);
+    }
 
     #[test]
     fn policy_frame_keeps_the_native_directory_and_its_expansion() {

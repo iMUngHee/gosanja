@@ -29,6 +29,7 @@ const CLEARANCE: f64 = 20.0;
 
 /// A closed, axis-aligned rectangle in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rect {
     pub min: Point,
     pub max: Point,
@@ -74,6 +75,7 @@ impl Rect {
 
 /// The caller owns the identity, ancestry and display metadata of each visible item.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompoundItem {
     pub id: u32,
     pub parent: Option<u32>,
@@ -91,6 +93,7 @@ pub struct CompoundItem {
 
 /// An original dependency. Style groups with different values keep separate strokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompoundDirection {
     pub id: u32,
     pub from: u32,
@@ -125,6 +128,7 @@ pub struct HistoricalInput {
 
 /// An outlined area holding removed items which could not fit inside their group.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct HistoricalArea {
     pub group: u32,
     pub items: Vec<u32>,
@@ -144,6 +148,7 @@ pub struct CompoundOptions {
 
 /// A direction's label extent in world units, or its deliberate omission.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub enum LabelSize {
     Measured(Point),
     Omit,
@@ -183,6 +188,7 @@ impl fmt::Display for CompoundError {
 impl Error for CompoundError {}
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct PlacedItem {
     pub item: CompoundItem,
     pub bounds: Rect,
@@ -205,6 +211,7 @@ impl PlacedItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 struct HistoricalLabels {
     directions: BTreeSet<u32>,
     current_obstacles: Vec<Rect>,
@@ -212,6 +219,7 @@ struct HistoricalLabels {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct CompoundScene {
     items: Vec<PlacedItem>,
     directions: Vec<CompoundDirection>,

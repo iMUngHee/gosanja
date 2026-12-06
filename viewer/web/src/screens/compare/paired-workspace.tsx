@@ -128,6 +128,7 @@ export function PairedWorkspace({
   bundle,
   visible,
   bookmark,
+  bookmarkRevision,
   openSide,
   onNavigation,
   archiveVerified,
@@ -145,6 +146,7 @@ export function PairedWorkspace({
   bundle: string;
   visible: boolean;
   bookmark?: PairedBookmark;
+  bookmarkRevision?: number;
   openSide?: (
     side: Side,
     target: SourceTarget | undefined,
@@ -162,7 +164,7 @@ export function PairedWorkspace({
   const copy = useMapCopy();
   const text = labels.paired;
   const [scope, setScope] = useState<MapParentScope>(bookmark?.scope ?? root);
-  const policyRule = bookmark?.policyRule;
+  const [policyRule, setPolicyRule] = useState(bookmark?.policyRule);
   const [selection, select] = useState<PairedSelection | undefined>(
     bookmark?.selection,
   );
@@ -171,7 +173,9 @@ export function PairedWorkspace({
   >(bookmark?.sources);
   const [expanded, setExpanded] = useState<MapKey[]>(bookmark?.expanded ?? []);
   const [hideTests, setHideTests] = useState(bookmark?.hideTests ?? false);
-  const summaryTestBasis = bookmark?.summaryTestBasis ?? false;
+  const [summaryTestBasis, setSummaryTestBasis] = useState(
+    bookmark?.summaryTestBasis ?? false,
+  );
   const [roles, setRoles] = useState<Roles>(bookmark?.roles ?? []);
   const [minimum, setMinimum] = useState(bookmark?.minimum ?? 1);
   const [changes, setChanges] = useState<PairedChange[]>(
@@ -184,48 +188,51 @@ export function PairedWorkspace({
   );
   const [diff, setDiff] = useState<DiffBookmark | undefined>(bookmark?.diff);
   const firstNavigation = useRef(true);
+  const appliedBookmark = useRef(bookmarkRevision);
   const recordNavigation = useEffectEvent(onNavigation);
+  const navigation = useMemo<PairedBookmark>(
+    () => ({
+      scope,
+      policyRule,
+      selection,
+      expanded,
+      hideTests,
+      summaryTestBasis,
+      roles,
+      minimum,
+      changes,
+      sources,
+      cycle,
+      collection,
+      directoryEvidence,
+      diff,
+    }),
+    [
+      scope,
+      policyRule,
+      selection,
+      expanded,
+      hideTests,
+      summaryTestBasis,
+      roles,
+      minimum,
+      changes,
+      sources,
+      cycle,
+      collection,
+      directoryEvidence,
+      diff,
+    ],
+  );
   useEffect(() => {
-    if (!visible) return;
-    recordNavigation(
-      {
-        scope,
-        policyRule,
-        selection,
-        expanded,
-        hideTests,
-        summaryTestBasis,
-        roles,
-        minimum,
-        changes,
-        sources,
-        cycle,
-        collection,
-        directoryEvidence,
-        diff,
-      },
-      !firstNavigation.current,
-    );
+    if (!visible || appliedBookmark.current !== bookmarkRevision) return;
+    recordNavigation(navigation, !firstNavigation.current);
     firstNavigation.current = false;
-  }, [
-    visible,
-    scope,
-    policyRule,
-    selection,
-    expanded,
-    hideTests,
-    summaryTestBasis,
-    roles,
-    minimum,
-    changes,
-    sources,
-    cycle,
-    collection,
-    directoryEvidence,
-    diff,
-  ]);
+  }, [visible, navigation, bookmarkRevision]);
   const [flow, setFlow] = useState<CompoundMapInput["flow"]>("down");
-  const [pins, setPins] = useState<Pins>([]);
+  const [positions, setPositions] = useState<
+    { key: MapKey; origin: Pins[number]["origin"] }[]
+  >([]);
   const [shared, setShared] = useState<number[]>([]);
   const [unplaced, setUnplaced] = useState<number[]>([]);
   const [allDirections, setAllDirections] = useState(false);
@@ -246,9 +253,52 @@ export function PairedWorkspace({
   const [problem, setProblem] = useState<Problem>();
   const [result, setResult] = useState<{
     request: PairedMapRequest;
+    key: string;
+    collection: boolean;
     pair: PairedMapReply;
     scene: Scene;
   }>();
+  const lastResult = useRef(result);
+  lastResult.current = result;
+  const renderedResult = useRef(result);
+  const admittedBookmark = useRef<PairedBookmark | undefined>(undefined);
+  const admittedFlow = useRef(flow);
+  const pinsScope = useRef<string | undefined>(undefined);
+  const [retry, setRetry] = useState<{
+    bookmark: PairedBookmark;
+    basis: string;
+    flow: typeof flow;
+  }>();
+  function applyBookmark(saved: PairedBookmark, replace: boolean) {
+    if (replace) firstNavigation.current = true;
+    sourceRequest.current++;
+    setScope(saved.scope);
+    setPolicyRule(saved.policyRule);
+    select(saved.selection);
+    setSources(saved.sources);
+    setExpanded(saved.expanded ?? []);
+    setHideTests(saved.hideTests ?? false);
+    setSummaryTestBasis(saved.summaryTestBasis ?? false);
+    setRoles(saved.roles ?? []);
+    setMinimum(saved.minimum ?? 1);
+    setChanges(saved.changes ?? []);
+    setCycle(saved.cycle);
+    setCollection(saved.collection);
+    setDirectoryEvidence(saved.directoryEvidence);
+    setDiff(saved.diff);
+    setShared([]);
+    setUnplaced([]);
+  }
+  const restoreBookmark = useEffectEvent(applyBookmark);
+  useEffect(() => {
+    if (appliedBookmark.current === bookmarkRevision) return;
+    appliedBookmark.current = bookmarkRevision;
+    setRetry(undefined);
+    setProblem(undefined);
+    setPositions([]);
+    setFlow("down");
+    restoreBookmark(bookmark ?? { scope: root }, true);
+  }, [bookmarkRevision, bookmark]);
   const setTestFilter = useCallback((value: boolean) => {
     setCollection(undefined);
     setHideTests(value);
@@ -345,24 +395,60 @@ export function PairedWorkspace({
       changes,
     ],
   );
-  const active = result?.request === request ? result : undefined;
+  const requestKey = JSON.stringify(request);
+  const desiredRequest = useRef(requestKey);
+  desiredRequest.current = requestKey;
+  const active = result?.key === requestKey ? result : undefined;
+  const retryBasis = JSON.stringify([
+    scope,
+    expanded,
+    hideTests,
+    roles,
+    minimum,
+    changes,
+    policyRule,
+    summaryTestBasis,
+    flow,
+  ]);
+  const restoredRetry = retry?.basis === retryBasis ? retry : undefined;
+  useEffect(() => {
+    if (retry && retry.basis !== retryBasis) setRetry(undefined);
+  }, [retry, retryBasis]);
+  const currentNavigation = useEffectEvent(() => navigation);
+  useEffect(() => {
+    if (active && renderedResult.current === active)
+      admittedBookmark.current = navigation;
+  }, [active, navigation]);
   const graph = useMemo(
     () =>
-      active &&
+      result &&
       pairedScene(
-        active.scene,
-        collection
+        result.scene,
+        result.collection
           ? {
-              ...active.pair,
-              directions: active.pair.summary_directions
+              ...result.pair,
+              directions: result.pair.summary_directions
                 .filter((row) => row.map_line)
                 .map((row) => row.direction),
             }
-          : active.pair,
+          : result.pair,
         formatNumber,
         text.attachArea,
       ),
-    [active, collection, formatNumber, text.attachArea],
+    [result, formatNumber, text.attachArea],
+  );
+  const displayedScope = result
+    ? JSON.stringify(result.request.scope)
+    : undefined;
+  const pins = useMemo(
+    () =>
+      (pinsScope.current === displayedScope ? positions : []).flatMap(
+        ({ key, origin }) => {
+          const id = graph?.ids.get(JSON.stringify(key));
+          return id === undefined ? [] : [{ id, origin }];
+        },
+      ),
+    [positions, graph, displayedScope],
   );
   const pair = active?.pair;
   const filterScene = active && {
@@ -403,11 +489,17 @@ export function PairedWorkspace({
       : undefined;
 
   useEffect(() => {
+    if (lastResult.current?.key === requestKey) return;
     let current = true;
     setProblem(undefined);
     async function load() {
       const reply = await send({ kind: "comparePairedMap", request });
-      if (!current || reply.kind !== "comparePairedMapResult") return;
+      if (
+        !current ||
+        desiredRequest.current !== requestKey ||
+        reply.kind !== "comparePairedMapResult"
+      )
+        return;
       const map = await newSend({
         kind: "map",
         query: { ...request, minimum_references: 1, action: { kind: "scene" } },
@@ -420,18 +512,54 @@ export function PairedWorkspace({
         if (old.kind !== "map" || old.result.kind !== "scene") throw error;
         return { ...old, result: { ...old.result, cards: [], directions: [] } };
       });
-      if (current && map.kind === "map" && map.result.kind === "scene") {
-        setResult({ request, pair: reply.map, scene: map.result });
+      if (
+        current &&
+        desiredRequest.current === requestKey &&
+        map.kind === "map" &&
+        map.result.kind === "scene"
+      ) {
+        setResult({
+          request,
+          key: requestKey,
+          collection: !!currentNavigation().collection,
+          pair: reply.map,
+          scene: map.result,
+        });
         performance.mark("gosanja.compare.paired");
       }
     }
     void load().catch((error) => {
-      if (current) setProblem(problemFrom(error, "requestFailed"));
+      if (!current || desiredRequest.current !== requestKey) return;
+      setProblem(problemFrom(error, "requestFailed"));
+      recover(currentNavigation(), flow);
     });
     return () => {
       current = false;
     };
-  }, [send, request, newSend, oldSend]);
+  }, [send, requestKey, newSend, oldSend]);
+
+  function recover(target: PairedBookmark, targetFlow: typeof flow) {
+    const previous = admittedBookmark.current;
+    if (!previous) return;
+    setRetry({
+      bookmark: target,
+      flow: targetFlow,
+      basis: JSON.stringify([
+        previous.scope,
+        previous.expanded ?? [],
+        previous.hideTests ?? false,
+        previous.roles ?? [],
+        previous.minimum ?? 1,
+        previous.changes ?? [],
+        previous.policyRule,
+        previous.summaryTestBasis ?? false,
+        admittedFlow.current,
+      ]),
+    });
+    setResult(renderedResult.current);
+    setFlow(admittedFlow.current);
+    applyBookmark(previous, true);
+  }
 
   useEffect(() => {
     let current = true;
@@ -466,7 +594,6 @@ export function PairedWorkspace({
     setSources(undefined);
     setShared([]);
     setUnplaced([]);
-    setPins([]);
     setCycles({});
     setCycle(undefined);
     setCollection(undefined);
@@ -762,9 +889,33 @@ export function PairedWorkspace({
         setFlow((value) => (value === "down" ? "right" : "down"))
       }
       pins={pins}
-      onPins={setPins}
+      onPins={(next) =>
+        setPositions(
+          next.flatMap(({ id, origin }) => {
+            const key = graph.cards[id];
+            return key ? [{ key, origin }] : [];
+          }),
+        )
+      }
       canReset={pins.length > 0}
-      scope={JSON.stringify(scope)}
+      scope={displayedScope ?? ""}
+      projectionPending={!active}
+      onLayout={(ready) => {
+        if (ready) {
+          renderedResult.current = result;
+          admittedBookmark.current = navigation;
+          admittedFlow.current = flow;
+          if (pinsScope.current !== displayedScope) {
+            pinsScope.current = displayedScope;
+            setPositions([]);
+          }
+        } else if (renderedResult.current) {
+          setProblem(
+            problemFrom(new Error(copy.canvas.unavailable), "requestFailed"),
+          );
+          recover(navigation, flow);
+        }
+      }}
       selected={selected}
       showCardCounts
       alwaysLabels
@@ -959,7 +1110,24 @@ export function PairedWorkspace({
             </button>
           </div>
         </header>
-        {problem && <ProblemNotice problem={problem} />}
+        {problem && (
+          <div className="map-projection-error">
+            <ProblemNotice problem={problem} />
+            {restoredRetry && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRetry(undefined);
+                  setProblem(undefined);
+                  setFlow(restoredRetry.flow);
+                  applyBookmark(restoredRetry.bookmark, false);
+                }}
+              >
+                {copy.retry}
+              </button>
+            )}
+          </div>
+        )}
         {!graph && !problem && <p role="status">{copy.loadingScope}</p>}
         {canvas && (
           <div className="paired-map">

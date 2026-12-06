@@ -6,6 +6,7 @@ use super::{LabelSize, Rect, add, routing::RoutedDirection, sub};
 
 /// A line or quadratic arc, with the real directed IDs using that paint.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stroke {
     pub from: Point,
     pub to: Point,
@@ -17,6 +18,7 @@ pub struct Stroke {
 
 /// One arrow for a physical arrival, possibly shared by several directions.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct Arrival {
     pub target: u32,
     pub tip: Point,
@@ -42,6 +44,7 @@ impl Arrival {
 
 /// The reserved world rectangle for a direction's reference count.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct LabelAnchor {
     pub at: Point,
     pub attach: Point,

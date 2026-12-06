@@ -1,4 +1,7 @@
 import {
+  controlWorker,
+  observeCard,
+  cardPoint,
   openComparison,
   chooseSetting,
   chooseLanguage,
@@ -282,6 +285,65 @@ test("Compare keeps the legend inside the map and the filter on its title row", 
     .toBe(0);
   await filter.press("Enter");
   await expect(page.getByRole("dialog", { name: "Filter" })).toBeVisible();
+});
+
+test("a failed paired scope restores the admitted graph and can be retried", async ({
+  page,
+}) => {
+  const worker = await controlWorker(page);
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(archiveFixture);
+  const compare = page.locator(".paired-workspace");
+  const map = compare.locator(".compound-map-surface canvas");
+  await expect(map).toHaveAttribute("data-ready", "true");
+  await observeCard(page, "src");
+  const original = await map.elementHandle();
+  const bounds = await map.boundingBox();
+  await worker.hold({ kind: "comparePairedMap", scope: "directory" });
+  const src = compare.getByRole("row", { name: "src", exact: true });
+  await src.getByText("src", { exact: true }).dblclick();
+  await expect.poll(worker.count).toBe(1);
+  await expect(map).toHaveAttribute("aria-busy", "true");
+  await expect(map).toHaveAttribute("data-ready", "true");
+  expect(await map.boundingBox()).toEqual(bounds);
+  const pendingHistory = await page.evaluate(() => history.length);
+  await worker.release(true);
+  await expect(map).toHaveAttribute("aria-busy", "false");
+  await expect
+    .poll(() => pairedAddress(page.url()).bookmark.scope)
+    .toEqual({ kind: "snapshot" });
+  expect(await page.evaluate(() => history.length)).toBe(pendingHistory);
+  const retry = compare.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await src.click();
+  await expect(retry).toBeVisible();
+  const point = await cardPoint(page);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 42, point.y + 20);
+  await page.mouse.up();
+  const reset = compare.getByRole("button", { name: "Reset layout" });
+  await expect(reset).toBeVisible();
+  await expect(retry).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) =>
+        key.startsWith("gosanja:map-pins:"),
+      ),
+    ),
+  ).toEqual([]);
+  await retry.click();
+  await expect(map).toHaveAttribute("aria-busy", "false");
+  await expect(reset).toHaveCount(0);
+  await expect
+    .poll(() => pairedAddress(page.url()).bookmark.scope)
+    .toEqual({
+      kind: "directory",
+      path: "src",
+    });
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
 });
 
 test("the Compare cycle tile follows the test basis switch", async ({

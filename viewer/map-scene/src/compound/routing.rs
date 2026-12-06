@@ -60,6 +60,7 @@ struct Chain {
 
 /// A crossing of an enclosing group border. The order follows the real direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderPort {
     pub container: u32,
     pub point: Point,
@@ -67,6 +68,7 @@ pub struct BorderPort {
 
 /// A complete directed path in ordinary world coordinates.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub struct RoutedDirection {
     pub direction: CompoundDirection,
     pub points: Vec<Point>,

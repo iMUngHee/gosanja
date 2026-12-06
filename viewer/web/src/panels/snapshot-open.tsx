@@ -141,7 +141,7 @@ export function SnapshotOpen({
               <span className="shell-entry-mark">
                 <AtlasIcon name="upload" />
               </span>
-              <h1>{copy.openSnapshot}</h1>
+              <h1>{copy.choosePrompt}</h1>
               <p>{copy.drop}</p>
               <div className="shell-open-actions">
                 <Button className="shell-button shell-primary" onPress={files}>

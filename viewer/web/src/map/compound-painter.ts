@@ -146,6 +146,33 @@ export function paintCompound(
   },
 ): number {
   const { x, y, zoom } = camera;
+  const leftEdge = (-x - 12) / zoom;
+  const topEdge = (-y - 12) / zoom;
+  const rightEdge = (size.width - x + 12) / zoom;
+  const bottomEdge = (size.height - y + 12) / zoom;
+  const visible = (left: number, top: number, right: number, bottom: number) =>
+    right >= leftEdge &&
+    bottom >= topEdge &&
+    left <= rightEdge &&
+    top <= bottomEdge;
+  const visiblePath = (
+    points: Float64Array,
+    offset: number,
+    middle: number,
+  ) => {
+    const x = points[offset],
+      y = points[offset + 1];
+    const endX = points[offset + 4],
+      endY = points[offset + 5];
+    const controlX = points[offset + middle],
+      controlY = points[offset + middle + 1];
+    return visible(
+      Math.min(x, controlX, endX),
+      Math.min(y, controlY, endY),
+      Math.max(x, controlX, endX),
+      Math.max(y, controlY, endY),
+    );
+  };
   const backingX = backing.width / size.width;
   const backingY = backing.height / size.height;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -227,27 +254,21 @@ export function paintCompound(
       if (!(frame.items[index * 8 + 2] & 1)) continue;
       const at = index * 4;
       const id = frame.items[index * 8];
-      paintCard(
-        context,
-        [
-          frame.boxes[at],
-          frame.boxes[at + 1],
-          frame.boxes[at + 2],
-          frame.boxes[at + 3],
-        ],
-        {
-          id,
-          active: activeCards.has(id),
-          container: true,
-        },
-      );
+      const [left, top, width, height] = frame.boxes.subarray(at, at + 4);
+      if (!visible(left, top, left + width, top + height)) continue;
+      paintCard(context, [left, top, width, height], {
+        id,
+        active: activeCards.has(id),
+        container: true,
+      });
     }
   }
   for (let i = 0; i < frame.strokes.length; i += 4) {
     const offset = (i / 4) * 6;
+    const flags = frame.strokes[i + 2];
+    if (!visiblePath(frame.curves, offset, flags & 1 ? 2 : 4)) continue;
     const ink = edgeInk(frame.strokes[i], frame.strokes[i + 1]);
     if (!ink) continue;
-    const flags = frame.strokes[i + 2];
     context.strokeStyle = ink;
     context.setLineDash(flags & 2 ? [4 / zoom, 3 / zoom] : []);
     context.beginPath();
@@ -267,6 +288,7 @@ export function paintCompound(
   context.setLineDash([]);
   for (let i = 0; i < frame.arrivals.length; i += 5) {
     const offset = (i / 5) * 6;
+    if (!visiblePath(frame.triangles, offset, 2)) continue;
     const ink = edgeInk(frame.arrivals[i], frame.arrivals[i + 1]);
     if (!ink) continue;
     context.fillStyle = ink;
@@ -289,6 +311,7 @@ export function paintCompound(
       index * 4,
       index * 4 + 4,
     );
+    if (!visible(left, top, left + width, top + height)) continue;
     const active = activeCards.has(id);
     if (paintCard) {
       paintCard(context, [left, top, width, height], {
@@ -330,6 +353,17 @@ export function paintCompound(
     const height = Math.min(gapHeight, Math.ceil(labelFontSize(zoom) + 6));
     const left = centerX - width / 2;
     const top = centerY - height / 2;
+    if (
+      !visible(
+        inlineLabels ? left : Math.min(left, attachX),
+        inlineLabels ? top : Math.min(top, attachY),
+        inlineLabels ? left + width : Math.max(left + width, attachX),
+        inlineLabels ? top + height : Math.max(top + height, attachY),
+      )
+    ) {
+      shown++;
+      continue;
+    }
     context.strokeStyle = focus.has(id) ? colors.active : colors.border;
     if (!inlineLabels) {
       context.beginPath();

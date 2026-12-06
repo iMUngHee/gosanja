@@ -6,6 +6,9 @@ import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import {
   openSnapshotUrl,
+  controlWorker,
+  observeCard,
+  cardPoint,
   openWholeSnapshotGaps,
   openGapKind,
   searchDefinition,
@@ -25,62 +28,12 @@ const mapRows = (page: Page) => page.locator(".map-accessible-items");
 const source = (page: Page) =>
   page.getByRole("region", { name: "Source evidence" });
 
-type Point = { x: number; y: number };
-
-async function observeCard(page: Page, name: string) {
-  await page.evaluate(async (label) => {
-    const resource = performance
-      .getEntriesByType("resource")
-      .find((entry) => /\/gosanja_map-[^/]+\.js$/.test(entry.name));
-    if (!resource) throw new Error("Map binding did not load");
-    const { CompoundMapScene } = (await import(
-      resource.name
-    )) as typeof import("../bindings/gosanja_map.js");
-    const prototype = CompoundMapScene.prototype;
-    const pack = prototype.take_packed;
-    const state = prototype.view_state;
-    const points = new WeakMap<object, [number, number]>();
-    prototype.take_packed = function () {
-      const geometry = pack.call(this);
-      if (geometry) {
-        const index =
-          geometry.text.findIndex(
-            (text, index) => index % 3 === 0 && text === label,
-          ) / 3;
-        if (index >= 0) {
-          const [x, y, width, height] = geometry.boxes.slice(
-            index * 4,
-            index * 4 + 4,
-          );
-          points.set(this, [x + width / 2, y + height / 2]);
-        }
-      }
-      return geometry;
-    };
-    prototype.view_state = function () {
-      const view = state.call(this);
-      const point = points.get(this);
-      const rect = document
-        .querySelector(".compound-map-surface > canvas")
-        ?.getBoundingClientRect();
-      if (point && rect)
-        Reflect.set(window, "observedCard", {
-          x: rect.left + view.x + point[0] * view.zoom,
-          y: rect.top + view.y + point[1] * view.zoom,
-        });
-      return view;
-    };
-  }, name);
-  await page
-    .getByRole("button", { name: "Left to right", exact: true })
-    .click();
-  await page.waitForFunction(() => Reflect.has(window, "observedCard"));
-}
-
-const cardPoint = (page: Page): Promise<Point> =>
-  page.evaluate(() => Reflect.get(window, "observedCard"));
-
-async function openMap(page: Page, directory = "", fixture = "rust-basic") {
+async function openMap(
+  page: Page,
+  directory = "",
+  fixture = "rust-basic",
+  expanded?: string[],
+) {
   const scope = directory
     ? { kind: "directory", path: directory }
     : { kind: "snapshot" };
@@ -92,7 +45,10 @@ async function openMap(page: Page, directory = "", fixture = "rust-basic") {
       directory,
       route: { kind: "files", directory },
       offset: 0,
-      map: { scope },
+      map: {
+        scope,
+        expanded: expanded?.map((path) => ({ kind: "directory", path })),
+      },
     }),
   });
   await page.goto("/viewer/?" + query.toString());
@@ -114,28 +70,143 @@ function address(page: Page) {
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 
-test("a physical root opens its first directory level and restores explicit collapse", async ({
+test("a physical root keeps directories collapsed and restores explicit expansion", async ({
   page,
 }) => {
   await openMap(page);
   await expect(
     mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
+  ).toHaveCount(0);
+  await pick(page, "src");
+  await scopeBar(page).getByRole("button", { name: "+", exact: true }).click();
+  await expect(
+    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
   ).toHaveCount(1);
+  await page.reload();
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
   expect(address(page).map.expanded).toContainEqual({
     kind: "directory",
     path: "src",
   });
+  await expect(
+    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
+  ).toHaveCount(1);
   await pick(page, "src");
-  await scopeBar(page).getByRole("button", { name: "−", exact: true }).click();
+  await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
+  await expect
+    .poll(() => address(page).map.scope)
+    .toEqual({ kind: "directory", path: "src" });
   await expect(
     mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
-  ).toHaveCount(0);
-  await page.reload();
-  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
-  expect(address(page).map.expanded).toEqual([]);
+  ).toHaveCount(1);
+});
+
+test("selection paints in its first frame while the inspector waits for dependencies", async ({
+  page,
+}) => {
+  const worker = await controlWorker(page);
+  await openMap(page);
+  await observeCard(page, "src");
+  await worker.hold({
+    kind: "map",
+    actions: ["dependencies", "neighborhoods"],
+  });
+  const tabs = panel(page).getByRole("tablist");
+  const position = await tabs.boundingBox();
+  const buttons = tabs.getByRole("tab");
+  const tabPositions = await Promise.all(
+    (await buttons.all()).map((tab) => tab.boundingBox()),
+  );
+  await page.evaluate(() =>
+    window.addEventListener(
+      "pointerup",
+      () =>
+        requestAnimationFrame((time) =>
+          Reflect.set(window, "selectionFrame", time),
+        ),
+      { capture: true, once: true },
+    ),
+  );
+  const point = await cardPoint(page);
+  await page.mouse.click(point.x, point.y);
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
+  expect(
+    await canvas(page).evaluate((surface) =>
+      Number(surface.getAttribute("data-selection-frame")),
+    ),
+  ).toBe(await page.evaluate(() => Reflect.get(window, "selectionFrame")));
+  expect(await tabs.boundingBox()).toEqual(position);
+  await expect.poll(worker.count).toBeGreaterThan(0);
+  const selectedFrame = await canvas(page).getAttribute("data-painted-frame");
+  await worker.release();
+  await expect(panel(page).locator(".map-selection-totals")).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(await canvas(page).getAttribute("data-painted-frame")).toBe(
+    selectedFrame,
+  );
+  expect(await tabs.boundingBox()).toEqual(position);
+  expect(
+    await Promise.all((await buttons.all()).map((tab) => tab.boundingBox())),
+  ).toEqual(tabPositions);
+});
+
+test("the map retains its canvas while projection and layout are pending", async ({
+  page,
+}) => {
+  const worker = await controlWorker(page);
+  await openMap(page);
+  const surface = canvas(page);
+  await expect(surface).toHaveAttribute("aria-busy", "false");
+  const initial = await surface.boundingBox();
+  const element = await surface.elementHandle();
+  await pick(page, "src");
+  const controls = page.locator(".compound-map-controls");
+  const controlsBefore = await controls.boundingBox();
+  await worker.hold({ kind: "map", actions: ["scene"], scope: "directory" });
+  await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
+  await expect.poll(worker.count).toBe(1);
+  await expect(surface).toHaveAttribute("aria-busy", "true");
+  await expect(surface).toHaveAttribute("data-ready", "true");
+  await expect(controls.getByRole("status")).toHaveText("Opening map");
+  expect(await controls.boundingBox()).toEqual(controlsBefore);
+  await expect(panel(page).locator(".map-scope-counts")).toHaveCount(0);
+  await expect(
+    panel(page).locator(".map-scope-facts .map-scope-count-placeholder"),
+  ).toBeVisible();
+  await expect(
+    panel(page).locator(".map-source-tab .map-scope-count-placeholder"),
+  ).toBeVisible();
+  expect(await surface.boundingBox()).toEqual(initial);
+  await worker.release();
+  await expect(surface).toHaveAttribute("aria-busy", "false");
   await expect(
     mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
+  expect(await element.evaluate((node) => node.isConnected)).toBe(true);
+
+  const before = (await worker.flows()).length;
+  await worker.hold({ flow: "right" });
+  await page
+    .getByRole("button", { name: "Left to right", exact: true })
+    .click();
+  await expect.poll(worker.count).toBe(1);
+  await page
+    .getByRole("button", { name: "Top to bottom", exact: true })
+    .click();
+  await expect(surface).toHaveAttribute("data-ready", "true");
+  expect((await worker.flows()).slice(before)).toEqual(["right"]);
+  await worker.release();
+  await expect(surface).toHaveAttribute("aria-busy", "false");
+  expect((await worker.flows()).slice(before)).toEqual(["right", "down"]);
+  expect(await element.evaluate((node) => node.isConnected)).toBe(true);
 });
 
 test("the tree opens a directory entry and browser history restores the entered scope", async ({
@@ -600,6 +671,7 @@ test("an actual cycle from Summary opens its exact files and restores the same i
 test("moving fewer than four pixels selects; an accepted drag persists until reset", async ({
   page,
 }) => {
+  const worker = await controlWorker(page);
   await openMap(page, "src");
   await observeCard(page, "views.rs");
   const point = await cardPoint(page);
@@ -612,11 +684,39 @@ test("moving fewer than four pixels selects; an accepted drag persists until res
     .poll(() => address(page).map.selection?.path)
     .toBe("src/views.rs");
   await expect(reset).toHaveCount(0);
+  const before = (await worker.flows()).length;
+  await worker.hold({ flow: "right" });
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
-  await page.mouse.move(point.x + 48, point.y + 30, { steps: 6 });
+  const preview = page.locator(".compound-map-ghost");
+  for (const step of [12, 24, 48]) {
+    await page.evaluate(() => {
+      window.addEventListener(
+        "pointermove",
+        () => {
+          requestAnimationFrame((time) =>
+            Reflect.set(window, "dragFrame", time),
+          );
+        },
+        { capture: true, once: true },
+      );
+    });
+    await page.mouse.move(point.x + step, point.y + step / 2);
+    await expect(preview).toBeVisible();
+    await expect
+      .poll(async () =>
+        Number(await preview.getAttribute("data-painted-frame")),
+      )
+      .toBe(await page.evaluate(() => Reflect.get(window, "dragFrame")));
+  }
   await page.mouse.up();
+  await expect.poll(worker.count).toBe(1);
+  await expect(preview).toBeVisible();
+  await expect(reset).toHaveCount(0);
+  await worker.release();
   await expect(reset).toBeVisible();
+  await expect(preview).toBeHidden();
+  expect((await worker.flows()).slice(before)).toEqual(["right"]);
   await expect.poll(() => cardPoint(page)).not.toEqual(point);
   await page.reload();
   await expect(canvas(page)).toHaveAttribute("data-ready", "true");
@@ -650,7 +750,7 @@ test("the horizontal root opens at readable zoom with the first card in view", a
   await page.addInitScript(() =>
     localStorage.setItem("gosanja-width-reader", "650"),
   );
-  await openMap(page, "", "rust-flow");
+  await openMap(page, "", "rust-flow", ["app", "kit"]);
   await observeCard(page, "app");
   const surface = canvas(page);
   const zoom = page.getByRole("textbox", { name: "Map zoom percentage" });
@@ -774,7 +874,7 @@ test("focusing the map items opens a styled list over the unchanged canvas", asy
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await openMap(page);
+  await openMap(page, "src");
   const surface = canvas(page);
   const original = await surface.boundingBox();
   const list = mapRows(page);
@@ -820,6 +920,15 @@ test("choosing a policy module opens its verified representative and restores it
   await expect(
     panel(page).getByText(/No representative file could be determined/),
   ).toBeVisible();
+  await expect(
+    panel(page).getByRole("heading", { name: "Choose a file" }),
+  ).toBeVisible();
+  await panel(page)
+    .getByRole("button", { name: "Choose a file in Explorer" })
+    .click();
+  await expect(
+    page.locator(".map-explorer").getByRole("searchbox"),
+  ).toBeFocused();
   await expect(source(page)).toBeHidden();
 });
 

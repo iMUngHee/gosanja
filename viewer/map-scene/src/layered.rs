@@ -6,6 +6,7 @@ const ORDER_WORK: usize = 3_000_000;
 
 /// Direction in which successive dependency layers are displayed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "transport", derive(serde::Serialize, serde::Deserialize))]
 pub enum LayerDirection {
     /// Lay out layers from top to bottom.
     #[default]

@@ -99,6 +99,7 @@ export function CompareEntry({
     PairedHistoryReceipt & {
       worker: BrowserWorker;
       revision: number;
+      bookmarkRevision?: number;
       view?: CompareOverview;
       fromArchive: boolean;
       hasOriginals: Record<Side, boolean>;
@@ -225,12 +226,13 @@ export function CompareEntry({
   function restore() {
     const saved = pairedHistory.read();
     if (saved.id !== undefined && comparison?.id === saved.id) {
+      cancel();
+      sideRequest.current++;
       setComparison({
         ...comparison,
         bookmark: saved.bookmark,
-        revision: ++revision.current,
+        bookmarkRevision: (comparison.bookmarkRevision ?? 0) + 1,
       });
-      setChoosing(false);
       return;
     }
     const receipt =
@@ -306,6 +308,7 @@ export function CompareEntry({
             send={comparison.worker.compare}
             theme={theme}
             bookmark={comparison.bookmark}
+            bookmarkRevision={comparison.bookmarkRevision}
             archiveVerified={comparison.fromArchive}
             hasOriginals={comparison.hasOriginals}
             onStatus={onStatus}

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
@@ -8,6 +9,7 @@ use gosanja_schema::snapshot::{
 };
 
 use crate::load::{LoadError, LoadErrorKind, Table, valid_path};
+use crate::structure::{StructureError, summary::SummaryBasis};
 
 #[derive(Debug, Default)]
 pub(crate) struct Tables {
@@ -32,6 +34,7 @@ pub struct SnapshotModel {
     pub(crate) inbound_external: Vec<Vec<usize>>,
     pub(crate) root_entities: Vec<usize>,
     pub(crate) order: RowOrder,
+    pub(crate) summary_basis: OnceLock<Result<SummaryBasis, StructureError>>,
 }
 
 #[derive(Debug, Default)]
@@ -135,6 +138,7 @@ impl SnapshotModel {
             tables,
             source_limit,
             order,
+            summary_basis: OnceLock::new(),
         };
         model.check_files()?;
         model.link_entities()?;
