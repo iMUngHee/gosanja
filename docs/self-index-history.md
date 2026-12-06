@@ -662,3 +662,163 @@ is an entity with a definition site.
 The composed graph contains 11,794 entities, 4,956 externals and
 106,495 relations. The viewer web scope contributes 1,849 `open-call`
 and three `symbol-collision` gaps.
+
+## diff (0.7.0 -> 0.7.1, tool-version: 0.7.1)
+
+Measured on 2026-12-07 on Linux x86-64. The old source is `v0.7.0`,
+`1ff95b472c471c40604e92a38158827d0cf156ab`. The new source is the
+0.7.1 preparation commit `a088626c5924a62227a150016c7c3b92d24ff51a`.
+Both archives used Gosanja 0.7.1 and explicit adapters from that
+commit. Every input was indexed twice with fresh outputs and caches,
+requesting base and syntax without embedded source or a structure report.
+
+All 20 snapshots validated with schema 0.9 against their source roots
+and contained the base and syntax layers. Within each of the ten inputs,
+the two runs produced byte-identical relation and gap tables. Each of the
+five schema 0.8 diff manifests and its four JSONL tables passed schema
+validation.
+
+### Rust workspace (0.7.0 to 0.7.1)
+
+Both sides used Rust adapter 0.7.1 (contract 0.8), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.358+gosanja.3`. The separate viewer
+workspace and vendored analyser contributed zero indexed files. The diff
+lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.7.0 | 0.7.1 |
+| --- | ---: | ---: |
+| Indexed files | 216 | 216 |
+| Entities | 5,466 | 5,466 |
+| Externals | 2,037 | 2,037 |
+| Relations | 78,768 | 78,768 |
+| Source module pairs | 218 | 218 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 6 | 6 |
+| Gaps | 5,790 | 5,790 |
+| Open calls | 624 | 624 |
+
+The diff emits one removal and one addition for the `support` module in
+`crates/cli/tests/structure_policy/support.rs`, with its 13 import
+relations removed and added at the same endpoints. The module has the
+same key (`cargo:gosanja:support/~2`), kind, and definition range in both
+snapshots. Its compiler symbol names the corresponding package version.
+The one-character synthetic manifest update changes the file's SHA-256.
+The [diff pairing rule](../spec/diff.md#identity-across-the-two-snapshots)
+pairs members of collision groups only when their file digest, kind, and
+name range match. The repeated comparison produced the same diff bytes.
+
+Rechecking the 0.6.0 to 0.7.0 Rust pair with the same pairing code
+reproduced the published totals and found the same removal and addition
+for this module and its 13 import relations. All gap counts are stable
+in the 0.7.1 comparison, including 5,123 opaque regions and 27
+symbol-collision groups.
+
+### Go adapter (0.7.0 to 0.7.1)
+
+Both sides used Go adapter 0.2.1 (contract 0.8), Go
+`go1.27.3-X:nodwarf5`, and embedded `scip-go 0.2.10+gosanja.1`. The embedded
+indexer and vendor directories contributed zero indexed files. The diff
+lists `calls` under `not_compared`.
+
+| Measure | 0.7.0 | 0.7.1 |
+| --- | ---: | ---: |
+| Indexed files | 46 | 46 |
+| Entities | 548 | 548 |
+| Externals | 507 | 507 |
+| Relations | 6,711 | 6,711 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 159 | 159 |
+| Open calls | 101 | 101 |
+
+The diff has zero changed rows. Files, entities, externals, relations,
+syntax, and gaps matched byte for byte between releases. The gap rows
+include 46 unattributed references, 11 overlapping bodies, and one
+skipped file alongside the open calls. Both sides dropped 7,868 local
+references.
+
+### TypeScript adapter (0.7.0 to 0.7.1)
+
+Both sides used TypeScript adapter 0.1.1 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3, and `scip-typescript 0.6.2+gosanja.9`.
+Each input used its own lock. Dependency files and indexer patches
+contributed zero indexed files. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.7.0 | 0.7.1 |
+| --- | ---: | ---: |
+| Indexed files | 57 | 57 |
+| Entities | 1,777 | 1,777 |
+| Externals | 705 | 705 |
+| Relations | 6,267 | 6,267 |
+| Source module pairs | 35 | 35 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps and open calls | 141 | 141 |
+
+The diff has zero changed rows. Files, entities, externals, relations,
+syntax, and gaps matched byte for byte between releases. Each side
+dropped 5,243 local references.
+
+### Viewer Rust workspace (reference)
+
+The input root was `viewer/` on each side. Both inputs used the Rust
+toolchain and adapter above. The 97 indexed files belong to the five
+viewer packages. The diff lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.7.0 | 0.7.1 |
+| --- | ---: | ---: |
+| Indexed files | 97 | 97 |
+| Entities | 5,352 | 5,397 |
+| Primary definitions | 4,994 | 5,034 |
+| Externals | 1,520 | 1,526 |
+| Relations | 54,487 | 55,020 |
+| Source directory pairs | 56 | 56 |
+| Unreferenced definition candidates | 4 | 4 |
+| Gaps | 3,516 | 3,571 |
+| Open calls | 1,132 | 1,152 |
+
+The diff added 48 entities, removed three, and changed 86. It added six
+external rows and added 652 relation rows while removing 119. The two
+rename candidates are alternatives for the former `SummaryGapKind.kind`
+field. The source directory pairs and unreferenced candidate keys stayed
+the same.
+
+Opaque regions rose from 2,368 to 2,403, led by the map routing search
+(14 more) and the viewer query bindings (10 more). Open calls rose by 20,
+including 12 in `web-wasm/src/session.rs`. The six overlapping bodies
+and ten symbol-collision groups stayed the same in count. Dropped local
+references increased from 24,985 to 25,202.
+
+### Viewer web package (reference)
+
+The input root was `viewer/web` on each side. Both inputs used the
+TypeScript tool described above and installed their own package locks.
+Each archive's locked viewer build supplied its own production web and
+map WebAssembly bindings, generated with `wasm-bindgen 0.2.130`.
+The dependencies and generated bindings contributed zero indexed files.
+The diff lists `calls` under `not_compared`.
+
+| Measure | 0.7.0 | 0.7.1 |
+| --- | ---: | ---: |
+| Indexed files | 79 | 82 |
+| Entities | 4,003 | 4,201 |
+| Primary definitions | 3,729 | 3,910 |
+| Externals | 1,707 | 1,754 |
+| Relations | 14,749 | 15,458 |
+| Source module pairs | 17 | 18 |
+| Unreferenced definition candidates | 1,287 | 1,372 |
+| Gaps | 1,852 | 1,895 |
+| Open calls | 1,849 | 1,892 |
+
+The diff added 346 entities, removed 148, and changed 66. It added 50
+external rows and removed three, added 1,065 relation rows and removed
+356, and produced 349 rename candidates. The new indexed files are
+`src/i18n/gap-help-copy.ts`, `src/panels/gap-help.tsx`, and
+`src/ui/shortcut.ts`. The additional module pair runs from `src/app`
+to `src/ui`.
+
+Open calls accounted for all 43 additional gaps. The source reader's
+`src/panels/source-code.tsx` gained 16, the new
+`src/panels/gap-help.tsx` contributed 13, and the compound-map workspace
+gained seven. Symbol collisions stayed at three. Dropped local references
+increased from 27,525 to 28,374.
