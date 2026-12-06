@@ -161,6 +161,13 @@ fn append_routes(
         bounds,
     )?;
     let (strokes, arrivals) = strokes::build(&mut routes);
+    for route in &mut routes {
+        for stroke in &mut route.strokes {
+            *stroke += scene.strokes.len();
+        }
+        route.arrival += scene.arrivals.len();
+    }
+    scene.strokes.extend(strokes);
     let mut obstacles = label_obstacles(
         graph
             .items
@@ -176,7 +183,7 @@ fn append_routes(
     );
     if routes.len() <= 128 {
         let small = routes.len() <= 12;
-        strokes::place_labels(&mut routes, &strokes, &obstacles, labels, small, true);
+        strokes::place_labels(&mut routes, &scene.strokes, &obstacles, labels, small, true);
     }
     scene.bounds = routes.iter().fold(bounds, |area, route| {
         let area = route
@@ -185,17 +192,10 @@ fn append_routes(
             .fold(area, |area, &point| area.include(Rect::at(point, [0.0; 2])));
         route.label.map_or(area, |label| area.include(label.bounds))
     });
-    for route in &mut routes {
-        for stroke in &mut route.strokes {
-            *stroke += scene.strokes.len();
-        }
-        route.arrival += scene.arrivals.len();
-    }
     scene.routes.extend(routes);
     scene
         .routes
         .sort_unstable_by_key(|route| route.direction.id);
-    scene.strokes.extend(strokes);
     scene.arrivals.extend(arrivals);
     Ok(())
 }

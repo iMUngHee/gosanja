@@ -68,7 +68,19 @@ type Pins = NonNullable<CompoundMapInput["pins"]>;
 type Roles = NonNullable<PairedMapRequest["roles"]>;
 const root: MapParentScope = { kind: "snapshot" };
 const sides: Side[] = ["old", "new"];
-const changeKinds: PairedChange[] = ["added", "changed", "removed", "retained"];
+const directionGroups = [
+  ["added", "addedDirections"],
+  ["removed", "removedDirections"],
+  ["changed", "changedDirections"],
+  ["sites-moved", "movedDirections"],
+] as const;
+const changeKinds: PairedChange[] = [
+  "added",
+  "changed",
+  "removed",
+  "sites-moved",
+  "retained",
+];
 const emptyAppearance = new Map();
 const bundleCommand = "gosanja diff OLD NEW --bundle --out comparison.gj";
 
@@ -690,11 +702,42 @@ export function PairedWorkspace({
     : selectedDirectory !== undefined
       ? { kind: "files", directory: selectedDirectory }
       : undefined;
-  const issues = new Map(
-    [...(pair?.item_issues ?? []), ...(pair?.direction_issues ?? [])].map(
-      (issue) => [JSON.stringify(issue), issue],
-    ),
-  );
+  const comparisonIssue = (issues: PairedMapReply["direction_issues"]) =>
+    issues.length ? (
+      <span className="paired-comparison-issue">
+        <strong>{text.notComparable}</strong>
+        {issues.map((issue) => {
+          const path =
+            "path" in issue && issue.path !== "." ? " · " + issue.path : "";
+          let reason = text.issues[issue.kind];
+          if (issue.kind === "layer") {
+            const layer = issue.layer.toLowerCase();
+            const states = [issue.previous, issue.current];
+            const present = states.indexOf("present");
+            if (
+              present >= 0 &&
+              states.some(
+                (state) => state === "absent" || state === "not-requested",
+              )
+            ) {
+              reason = text.layerOnly(layer, title[sides[present]]);
+            } else {
+              reason = text.layerIssue(
+                layer,
+                `${title.old} ${text.layerStates[issue.previous]}`,
+                `${title.new} ${text.layerStates[issue.current]}`,
+              );
+            }
+          }
+          return (
+            <span key={JSON.stringify(issue)}>
+              {reason}
+              {path}
+            </span>
+          );
+        })}
+      </span>
+    ) : null;
   const edgeRows = (kind?: PairedChange) =>
     pair?.directions
       .filter((row) => !kind || row.change === kind)
@@ -792,7 +835,7 @@ export function PairedWorkspace({
       )}
       <section className="compound-workspace-center">
         <header className="paired-scope">
-          <div className="paired-title">
+          <div className="map-navigation paired-toolbar" ref={toolbar}>
             <button
               type="button"
               aria-label={copy.explorer}
@@ -804,14 +847,9 @@ export function PairedWorkspace({
             >
               <AtlasIcon name="folder" />
             </button>
-            <h1>
+            <h1 title={`${title.old} → ${title.new}`}>
               {title.old} → {title.new}
             </h1>
-            <button type="button" onClick={onOpenAnother}>
-              {labels.openAnother}
-            </button>
-          </div>
-          <div className="map-navigation paired-toolbar" ref={toolbar}>
             {scope.kind !== "snapshot" && (
               <button
                 type="button"
@@ -825,7 +863,12 @@ export function PairedWorkspace({
               {copy.home}
             </button>
             {scope.kind !== "snapshot" && (
-              <span>{scopeTitle(scope, copy.home)}</span>
+              <span
+                className="paired-scope-path"
+                title={scopeTitle(scope, copy.home)}
+              >
+                {scopeTitle(scope, copy.home)}
+              </span>
             )}
             {selection?.kind === "card" && selection.card.kind !== "file" && (
               <>
@@ -892,45 +935,49 @@ export function PairedWorkspace({
             <button
               type="button"
               className="paired-panel-toggle"
+              aria-label={text.changes}
               aria-pressed={readerOpen}
+              title={text.changes}
               onClick={() => {
                 setReaderOpen(!readerOpen);
                 if (!readerOpen && innerWidth <= 760) setExplorer(false);
               }}
             >
-              {text.changes}
+              <span
+                className="shell-panel-icon"
+                data-panel-side="right"
+                aria-hidden="true"
+              />
+            </button>
+            <button
+              type="button"
+              aria-label={labels.openAnother}
+              title={labels.openAnother}
+              onClick={onOpenAnother}
+            >
+              <AtlasIcon name="open" />
             </button>
           </div>
-          {issues.size > 0 && (
-            <div className="paired-compatibility" role="status">
-              <strong>{text.notComparable}</strong>
-              <ul>
-                {[...issues].map(([key, issue]) => (
-                  <li key={key}>
-                    {text.issues[issue.kind]}
-                    {"path" in issue && " · " + issue.path}
-                    {"layer" in issue && " · " + issue.layer}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </header>
         {problem && <ProblemNotice problem={problem} />}
         {!graph && !problem && <p role="status">{copy.loadingScope}</p>}
-        {pair && issues.size === 0 && (
-          <ul aria-label={copy.legend} className="paired-legend">
-            {(["added", "changed", "removed"] as const).map((kind) => (
-              <li key={kind} data-change={kind}>
-                <span aria-hidden="true">
-                  {{ added: "+", changed: "∼", removed: "−" }[kind]}
-                </span>
-                {text[kind]}
-              </li>
-            ))}
-          </ul>
+        {canvas && (
+          <div className="paired-map">
+            {canvas}
+            {pair?.item_issues.length === 0 && (
+              <ul aria-label={copy.legend} className="paired-legend">
+                {(["added", "changed", "removed"] as const).map((kind) => (
+                  <li key={kind} data-change={kind}>
+                    <span aria-hidden="true">
+                      {{ added: "+", changed: "∼", removed: "−" }[kind]}
+                    </span>
+                    {text[kind]}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
-        {canvas}
       </section>
       {readerOpen && (
         <aside
@@ -975,9 +1022,7 @@ export function PairedWorkspace({
                         pair.item_issues.length === 0,
                       )}
                     </dd>
-                    {pair.item_issues.length > 0 && (
-                      <small>{text.observed}</small>
-                    )}
+                    {comparisonIssue(pair.item_issues)}
                   </div>
                   <div>
                     <dt>{text.directions}</dt>
@@ -988,14 +1033,13 @@ export function PairedWorkspace({
                         pair.direction_issues.length === 0,
                       )}
                     </dd>
-                    {pair.direction_issues.length > 0 && (
-                      <small>{text.observed}</small>
-                    )}
+                    {comparisonIssue(pair.direction_issues)}
                     {pair.direction_counts.added !== undefined && (
                       <small>
                         {pair.direction_counts.added === 0 &&
                         pair.direction_counts.removed === 0 &&
-                        pair.direction_counts.changed === 0
+                        pair.direction_counts.changed === 0 &&
+                        pair.direction_counts.sites_moved === 0
                           ? text.noDirectionChanges
                           : text.directionDelta(
                               count(pair.direction_counts.added),
@@ -1004,20 +1048,37 @@ export function PairedWorkspace({
                             )}
                       </small>
                     )}
+                    {!!pair.direction_counts.sites_moved && (
+                      <small className="paired-moved-total">
+                        {text.movedSiteTotal(
+                          count(pair.direction_counts.sites_moved),
+                        )}
+                      </small>
+                    )}
                   </div>
                   <div>
                     <dt>{text.cycles}</dt>
                     <dd>
                       {range(
                         ...pair.cycle_files,
-                        pair.direction_issues.every(
-                          (issue) => issue.kind === "policy",
-                        ),
+                        pair.cycle_issues.length === 0,
                       )}
                     </dd>
-                    {pair.direction_issues.some(
-                      (issue) => issue.kind !== "policy",
-                    ) && <small>{text.observed}</small>}
+                    <small className="paired-cycle-basis">
+                      {pair.cycle_test_basis[0] === pair.cycle_test_basis[1]
+                        ? text.cycleTestBasis[pair.cycle_test_basis[0]]
+                        : sides.map((side, index) => (
+                            <span key={side}>
+                              {title[side]} ·{" "}
+                              {
+                                text.cycleTestBasis[
+                                  pair.cycle_test_basis[index]
+                                ]
+                              }
+                            </span>
+                          ))}
+                    </small>
+                    {comparisonIssue(pair.cycle_issues)}
                   </div>
                 </dl>
               )}
@@ -1171,64 +1232,74 @@ export function PairedWorkspace({
                       )}
                     </section>
                   )}
-                  {(["added", "removed", "changed"] as const).map((kind) => {
-                    const rows = edgeRows(kind);
-                    const expanded = openGroups.includes(kind);
-                    return rows?.length ? (
-                      <section key={kind} data-change={kind}>
-                        <h3>
-                          {
-                            text[
-                              (kind + "Directions") as
-                                | "addedDirections"
-                                | "removedDirections"
-                                | "changedDirections"
-                            ]
-                          }
-                        </h3>
-                        <ul>{expanded ? rows : rows.slice(0, 4)}</ul>
-                        {rows.length > 4 && (
-                          <button
-                            type="button"
-                            aria-expanded={expanded}
-                            onClick={() =>
-                              setOpenGroups((open) =>
-                                open.includes(kind)
-                                  ? open.filter((value) => value !== kind)
-                                  : [...open, kind],
-                              )
-                            }
-                          >
-                            {expanded ? text.showLess : labels.displayMore}
-                          </button>
-                        )}
-                      </section>
-                    ) : null;
-                  })}
-                  {!!itemRows?.length && (
+                  {pair.direction_issues.length > 0 ? (
                     <section>
-                      <h3>{text.changedItems}</h3>
-                      <ul>
-                        {itemRows.map((row) => (
-                          <li
-                            key={JSON.stringify(row.key)}
-                            data-change={row.change}
-                          >
+                      <h3>{text.changedDirections}</h3>
+                      {comparisonIssue(pair.direction_issues)}
+                    </section>
+                  ) : (
+                    directionGroups.map(([kind, heading]) => {
+                      const rows = edgeRows(kind);
+                      const expanded = openGroups.includes(kind);
+                      return rows?.length ? (
+                        <section
+                          key={kind}
+                          data-change={
+                            kind === "sites-moved" ? undefined : kind
+                          }
+                        >
+                          <h3>{text[heading]}</h3>
+                          <ul>{expanded ? rows : rows.slice(0, 4)}</ul>
+                          {rows.length > 4 && (
                             <button
                               type="button"
-                              onClick={() => chooseCard(row.key)}
+                              aria-expanded={expanded}
+                              onClick={() =>
+                                setOpenGroups((open) =>
+                                  open.includes(kind)
+                                    ? open.filter((value) => value !== kind)
+                                    : [...open, kind],
+                                )
+                              }
                             >
-                              <span>{mapItemTitle(row.key)}</span>
-                              <small>
-                                {row.change && text[row.change]}
-                                {row["key"].kind === "file" &&
-                                  ` · ${fileDefinitionCounts(row)}`}
-                              </small>
+                              {expanded ? text.showLess : labels.displayMore}
                             </button>
-                          </li>
-                        ))}
-                      </ul>
+                          )}
+                        </section>
+                      ) : null;
+                    })
+                  )}
+                  {pair.item_issues.length > 0 ? (
+                    <section>
+                      <h3>{text.changedItems}</h3>
+                      {comparisonIssue(pair.item_issues)}
                     </section>
+                  ) : (
+                    !!itemRows?.length && (
+                      <section>
+                        <h3>{text.changedItems}</h3>
+                        <ul>
+                          {itemRows.map((row) => (
+                            <li
+                              key={JSON.stringify(row.key)}
+                              data-change={row.change}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => chooseCard(row.key)}
+                              >
+                                <span>{mapItemTitle(row.key)}</span>
+                                <small>
+                                  {row.change && text[row.change]}
+                                  {row["key"].kind === "file" &&
+                                    ` · ${fileDefinitionCounts(row)}`}
+                                </small>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )
                   )}
                   <button
                     type="button"
@@ -1257,7 +1328,15 @@ export function PairedWorkspace({
                 (selectedDirection || directoryEvidence) && (
                   <>
                     {selectedDirection ? (
-                      <p data-change={selectedDirection.change}>
+                      <p
+                        data-change={
+                          selectedDirection.change === "sites-moved"
+                            ? undefined
+                            : selectedDirection.change
+                        }
+                      >
+                        {selectedDirection.change === "sites-moved" &&
+                          `${text["sites-moved"]} · `}
                         {directionCounts(selectedDirection, formatNumber)}
                       </p>
                     ) : null}

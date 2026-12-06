@@ -252,6 +252,81 @@ test("the shared snapshot file dialog opens a comparison bundle", async ({
   ).toBeVisible();
 });
 
+test("Compare keeps the legend inside the map and the filter on its title row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot files", { exact: true })
+    .setInputFiles(archiveFixture);
+  const compare = page.locator(".paired-workspace");
+  const title = compare.getByRole("heading", { level: 1 });
+  const filter = compare.getByRole("button", { name: "Filter", exact: true });
+  const legend = compare.locator(".paired-legend");
+  const map = compare.locator("canvas[data-ready=true]").first();
+  await expect(map).toBeVisible();
+  const [titleBox, filterBox, legendBox, mapBox] = await Promise.all(
+    [title, filter, legend, map].map((locator) => locator.boundingBox()),
+  );
+  expect(filterBox!.y).toBeLessThan(titleBox!.y + titleBox!.height);
+  expect(legendBox!.y).toBeGreaterThanOrEqual(mapBox!.y);
+  await compare
+    .getByRole("row", { name: "src", exact: true })
+    .getByText("src", { exact: true })
+    .dblclick();
+  await expect(compare.locator(".paired-scope-path")).toHaveText("src");
+  const toolbar = compare.locator(".paired-toolbar");
+  await expect
+    .poll(() => toolbar.evaluate((row) => row.scrollWidth - row.clientWidth))
+    .toBe(0);
+  await filter.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Filter" })).toBeVisible();
+});
+
+test("the Compare cycle tile follows the test basis switch", async ({
+  page,
+}) => {
+  const snapshotWithTests = resolve(fixtures, "rust-targets", "expected");
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot folder", { exact: true })
+    .setInputFiles(snapshotWithTests);
+  await openComparison(page);
+  await page
+    .getByRole("button", { name: "Choose the previous snapshot" })
+    .click();
+  await page
+    .getByLabel("Previous snapshot folder")
+    .setInputFiles(snapshotWithTests);
+  const cycle = page
+    .locator(".paired-figures > div")
+    .filter({ hasText: "Files in cycles" });
+  await expect(cycle).toContainText("Includes test files");
+  await page
+    .locator(".shell-status")
+    .getByRole("button", { name: "Includes test files", exact: true })
+    .press("Enter");
+  await expect(cycle).toContainText("Excludes test files");
+});
+
+test("Korean comparison spells out the newly added dependencies", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=ko");
+  await page
+    .getByLabel("스냅샷 파일 고르기", { exact: true })
+    .setInputFiles(archiveFixture);
+  const tree = page.getByRole("treegrid");
+  await tree
+    .getByRole("row", { name: "src", exact: true })
+    .getByText("src", { exact: true })
+    .dblclick();
+  await expect(page.locator(".paired-figures")).toContainText(
+    /새로 생김 \d+ · 없어짐 \d+ · 바뀜 \d+/,
+  );
+});
+
 test("the previous snapshot picker opens the matching pair from Map", async ({
   page,
 }) => {

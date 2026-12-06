@@ -52,6 +52,17 @@ a change is unavailable. It supplies cycle files and observed directions
 that enter or leave when their scope and evidence are comparable. The
 Compare binding keeps both graphs in its worker and reuses those native
 queries for scoped comparisons.
+Reference figures check both the Base and Syntax layers because syntax can
+change the attribution of a base reference. They also check Build when a
+recorded test file list filters the graph. The paired map checks Build for
+direction changes even when tests are included, since the compared records
+include the per-site test flag. An unavailable comparison still carries the
+observed values and its reasons.
+Paired map directions distinguish moved reference locations from changed
+reference facts. The source and destination keys and files, roles, test
+flags, provenance and multiplicity must match. A changed reference or
+target definition range within the same file then counts as a location
+change, with both original reference lists available.
 An opened bundle can provide its policy and report with the snapshot, with
 source byte identity checked before the report becomes query evidence.
 

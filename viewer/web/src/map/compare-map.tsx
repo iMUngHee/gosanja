@@ -43,7 +43,7 @@ export function directionCounts(
     return format(direction.current.value);
   return (
     observationText(direction.previous, format) +
-    " → " +
+    (direction.change === undefined ? " / " : " → ") +
     observationText(direction.current, format)
   );
 }
@@ -84,7 +84,12 @@ export function pairedScene(
       ids.set(key, id);
       pending.push({ id, card: row.previous.value });
     }
-    if (id !== undefined && row.change && row.change !== "retained")
+    if (
+      id !== undefined &&
+      (row.change === "added" ||
+        row.change === "removed" ||
+        row.change === "changed")
+    )
       itemChange.set(id, row.change);
   }
   for (const { id, card } of pending) {

@@ -187,6 +187,7 @@ pub(super) fn place_labels(
     margin: bool,
     inline: bool,
 ) {
+    const INLINE_OVERHANG: f64 = 4.0;
     let mut reserved = Vec::new();
     let distances: &[f64] = if inline {
         &[
@@ -214,17 +215,30 @@ pub(super) fn place_labels(
             Vec::new()
         };
         let mut result = None;
-        'search: for segments in [&mut exclusive, &mut segments] {
+        'search: for (dedicated, segments) in [(true, &mut exclusive), (false, &mut segments)] {
             segments.sort_by(|a, b| length(sub(b[1], b[0])).total_cmp(&length(sub(a[1], a[0]))));
             for &distance in distances {
                 for &[from, to] in &*segments {
                     let delta = sub(to, from);
+                    let span_length = length(delta);
                     let run = axis(from, to);
                     let across = 1 - run;
-                    if length(delta) < if distance > 0.0 { 3.0 } else { size[run] + 4.0 } {
+                    let needed = if dedicated || distance > 0.0 {
+                        3.0
+                    } else {
+                        size[run] + 4.0
+                    };
+                    if span_length < needed {
                         continue;
                     }
                     for fraction in [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9] {
+                        // An exclusive line can use a little of the empty space past its ends.
+                        if dedicated
+                            && span_length * f64::min(fraction, 1.0 - fraction) + INLINE_OVERHANG
+                                < size[run] / 2.0
+                        {
+                            continue;
+                        }
                         let attach = add(from, delta.map(|v| v * fraction));
                         for side in [-1.0, 1.0] {
                             let mut at = attach;
@@ -244,6 +258,7 @@ pub(super) fn place_labels(
                                     .any(|&side| overlaps(region, side))
                                     || strokes.iter().any(|stroke| {
                                         if stroke.members.binary_search(&route.direction.id).is_ok()
+                                            && (!dedicated || stroke.members.len() == 1)
                                         {
                                             return false;
                                         }
@@ -448,6 +463,47 @@ mod tests {
             assert!(label.attach[0] < 100.0, "{label:?}");
             assert!(label.bounds.contains(label.attach));
         }
+    }
+
+    #[test]
+    fn a_measured_count_uses_its_branch_when_the_badge_can_overhang_the_join() {
+        let mut routes = [[20.0, 40.0], [60.0, 40.0]].map(|[start, end]| {
+            let id = u32::from(start > 20.0);
+            RoutedDirection {
+                direction: CompoundDirection {
+                    id,
+                    from: id,
+                    to: 2,
+                    count: 60,
+                    style_group: 0,
+                },
+                points: vec![[0.0, start], [100.0, start], [100.0, end], [260.0, end]],
+                borders: vec![],
+                feedback: false,
+                strokes: vec![],
+                arrival: 0,
+                label: None,
+            }
+        });
+        let (strokes, _) = build(&mut routes);
+        let sizes = BTreeMap::from([
+            (0, LabelSize::Measured([102.0, 23.0])),
+            (1, LabelSize::Measured([102.0, 23.0])),
+        ]);
+        place_labels(&mut routes, &strokes, &[], &sizes, true, true);
+        for (route, y) in routes.iter().zip([20.0_f64, 60.0]) {
+            let label = route.label.unwrap();
+            assert_eq!(label.attach[1].to_bits(), y.to_bits(), "{label:?}");
+            assert!(label.attach[0] < 100.0, "{label:?}");
+        }
+        let above_limit = BTreeMap::from([
+            (0, LabelSize::Measured([104.0, 23.0])),
+            (1, LabelSize::Omit),
+        ]);
+        place_labels(&mut routes, &strokes, &[], &above_limit, true, true);
+        let label = routes[0].label.unwrap();
+        assert!(label.attach[0] > 100.0, "{label:?}");
+        assert_eq!(label.attach[1].to_bits(), 40.0_f64.to_bits());
     }
 
     #[test]

@@ -65,6 +65,10 @@ change may break compatibility, and an entry here says so when it does.
   layout and adds change marks, removed items and routes, and a paired source
   reader. A checked diff supplies definition and rename changes, with commit
   evidence available in the selection panel.
+- Compare explains which figures cannot be compared when capture tools or
+  layers differ. Reference location changes have their own count and expose
+  both sets of source evidence. The cycle tile states its test-file basis,
+  and dependency counts prefer their own segment of a shared route.
 - Map opens folders and files in a nested scene with an expandable file
   tree, verified source and grouped reference evidence. Test, role and
   minimum-count filters use the same projected directions as the map.

@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::Layer;
+use gosanja_schema::snapshot::{Layer, RefRole};
 
 use super::map::{DirectionSites, MapProjection};
 use super::{
     ComparisonIssue, FilterTally, FilteredDependency, ItemCounts, MapGrouping, MapItem, MapItemId,
-    MapQuery, ReferenceBasis, ReferenceFilter, SummaryView,
+    MapQuery, ReferenceFilter, SummaryView,
 };
+use crate::structure::EdgeReferenceSite;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapChange {
     Added,
     Removed,
     Changed,
+    SitesMoved,
     Retained,
 }
 
@@ -48,6 +50,7 @@ pub struct PairedMapCounts {
     pub added: Option<usize>,
     pub removed: Option<usize>,
     pub changed: Option<usize>,
+    pub sites_moved: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -56,6 +59,7 @@ pub struct PairedMap<'a> {
     pub directions: Vec<PairedMapDirection<'a>>,
     pub item_issues: Vec<ComparisonIssue<'a>>,
     pub direction_issues: Vec<ComparisonIssue<'a>>,
+    pub cycle_issues: Vec<ComparisonIssue<'a>>,
     pub hidden: FilterTally,
     pub hidden_change_items: usize,
     pub hidden_change_directions: usize,
@@ -93,7 +97,14 @@ impl SummaryView<'_, '_> {
             test_filter[i] != ReferenceFilter::ExcludeTests || test_files[i]
         });
 
-        let mut item_issues = self.capture_issues(current, &[Layer::Base], false);
+        let item_layers: &[_] = if self.uses_snapshot_test_files(current) {
+            &[Layer::Base, Layer::Build]
+        } else {
+            &[Layer::Base]
+        };
+        let mut item_issues = self.capture_issues(current, item_layers, false);
+        let mut direction_issues = self.reference_issues(current, false, true);
+        let mut cycle_issues = self.reference_issues(current, false, false);
         if query.grouping == MapGrouping::PolicyModules
             && !self
                 .summary
@@ -107,17 +118,14 @@ impl SummaryView<'_, '_> {
                     .map(|(name, m)| (name, &m.declaration)))
         {
             item_issues.push(ComparisonIssue::PolicyModules);
+            direction_issues.push(ComparisonIssue::PolicyModules);
         }
         if available != [true; 2] || self.basis() != current.basis() {
             item_issues.push(ComparisonIssue::ReferenceBasis);
         }
-        let mut direction_issues = item_issues.clone();
-        if [self.basis(), current.basis()].contains(&ReferenceBasis::SnapshotTestFiles) {
-            direction_issues.extend(
-                self.capture_issues(current, &[Layer::Build], false)
-                    .into_iter()
-                    .filter(|issue| matches!(issue, ComparisonIssue::Layer { .. })),
-            );
+        if available != [true; 2] && self.basis() == current.basis() {
+            direction_issues.push(ComparisonIssue::ReferenceBasis);
+            cycle_issues.push(ComparisonIssue::ReferenceBasis);
         }
 
         let [before, after] = [self.map_projection(query), current.map_projection(query)];
@@ -143,32 +151,26 @@ impl SummaryView<'_, '_> {
         if !changes.is_empty() {
             let wanted =
                 |change: Option<MapChange>| change.is_some_and(|kind| changes.contains(&kind));
-            items.retain(|item| wanted(item.change));
-            directions.retain(|direction| wanted(direction.change));
+            if item_issues.is_empty() {
+                items.retain(|item| wanted(item.change));
+            }
+            if direction_issues.is_empty() {
+                directions.retain(|direction| wanted(direction.change));
+            }
         }
         let item_counts = counts(
-            items.iter().map(|item| {
-                (
-                    [
-                        matches!(item.previous, MapObservation::Value(map_item) if map_item.counts.files > 0),
-                        matches!(item.current, MapObservation::Value(map_item) if map_item.counts.files > 0),
-                    ],
-                    item.change,
-                )
-            }),
+            items
+                .iter()
+                .map(|item| ([&item.previous, &item.current], item.change)),
+            |item| item.counts.files > 0,
             available,
             item_issues.is_empty(),
         );
         let direction_counts = counts(
-            directions.iter().map(|direction| {
-                (
-                    [
-                        matches!(&direction.previous, MapObservation::Value(edge) if edge.references() > 0),
-                        matches!(&direction.current, MapObservation::Value(edge) if edge.references() > 0),
-                    ],
-                    direction.change,
-                )
-            }),
+            directions
+                .iter()
+                .map(|edge| ([&edge.previous, &edge.current], edge.change)),
+            |edge| edge.references() > 0,
             available,
             direction_issues.is_empty(),
         );
@@ -179,6 +181,7 @@ impl SummaryView<'_, '_> {
             directions,
             item_issues,
             direction_issues,
+            cycle_issues,
             hidden,
             item_counts,
             direction_counts,
@@ -188,8 +191,9 @@ impl SummaryView<'_, '_> {
     }
 }
 
-fn counts(
-    rows: impl Iterator<Item = ([bool; 2], Option<MapChange>)>,
+fn counts<'a, T: 'a>(
+    rows: impl Iterator<Item = ([&'a MapObservation<T>; 2], Option<MapChange>)>,
+    nonempty: impl Fn(&T) -> bool,
     available: [bool; 2],
     comparable: bool,
 ) -> PairedMapCounts {
@@ -197,12 +201,16 @@ fn counts(
     let mut added = 0;
     let mut removed = 0;
     let mut changed = 0;
-    for ([previous, current], change) in rows {
-        values[0] += usize::from(previous);
-        values[1] += usize::from(current);
+    let mut sites_moved = 0;
+    for (observations, change) in rows {
+        for (count, observation) in values.iter_mut().zip(observations) {
+            *count +=
+                usize::from(matches!(observation, MapObservation::Value(value) if nonempty(value)));
+        }
         added += usize::from(change == Some(MapChange::Added));
         removed += usize::from(change == Some(MapChange::Removed));
         changed += usize::from(change == Some(MapChange::Changed));
+        sites_moved += usize::from(change == Some(MapChange::SitesMoved));
     }
     PairedMapCounts {
         previous: available[0].then_some(values[0]),
@@ -210,6 +218,7 @@ fn counts(
         added: comparable.then_some(added),
         removed: comparable.then_some(removed),
         changed: comparable.then_some(changed),
+        sites_moved: comparable.then_some(sites_moved),
     }
 }
 
@@ -373,14 +382,15 @@ fn compare_directions<'a>(
                 side.sites.sort();
             }
             let [old, new] = sides;
-            let change = comparable.then(|| {
-                compare_presence(
-                    old.is_some(),
-                    new.is_some(),
-                    old.as_ref()
-                        .zip(new.as_ref())
-                        .is_some_and(|(old, new)| old.sites != new.sites),
-                )
+            let change = comparable.then(|| match (&old, &new) {
+                (Some(old), Some(new)) if old.sites != new.sites => {
+                    if same_reference_facts(&old.sites, &new.sites) {
+                        MapChange::SitesMoved
+                    } else {
+                        MapChange::Changed
+                    }
+                }
+                _ => compare_presence(old.is_some(), new.is_some(), false),
             });
             let side_observation = |side: Option<DirectionSites<'a>>, available: bool| {
                 observation(available, comparable, side.is_some(), || {
@@ -403,6 +413,39 @@ fn compare_directions<'a>(
         })
         .collect();
     (directions, maximum)
+}
+
+type ReferenceFacts<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+    Option<&'a [RefRole]>,
+    &'a str,
+    bool,
+);
+
+fn same_reference_facts(old: &[EdgeReferenceSite<'_>], new: &[EdgeReferenceSite<'_>]) -> bool {
+    fn facts<'a>(sites: &[EdgeReferenceSite<'a>]) -> Vec<ReferenceFacts<'a>> {
+        let mut rows: Vec<_> = sites
+            .iter()
+            .map(|row| {
+                (
+                    row.from,
+                    row.to,
+                    row.site.site.file(),
+                    row.site.target.map(|target| target.file),
+                    row.roles,
+                    row.provenance,
+                    row.site.test,
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
+    old.len() == new.len() && facts(old) == facts(new)
 }
 
 fn observation<T>(
@@ -428,5 +471,77 @@ fn compare_presence(previous: bool, current: bool, different: bool) -> MapChange
         (true, false, _) => MapChange::Removed,
         (_, _, true) => MapChange::Changed,
         _ => MapChange::Retained,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::structure::{DefinitionLocation, ReferenceSite};
+    use gosanja_schema::position::{Range, Site};
+
+    #[test]
+    fn moving_reference_ranges_does_not_change_a_direction() {
+        let source = |line| Site::new("a.rs", Range::new(line, 0, line, 1));
+        let [one, two, three, four] = [1, 2, 3, 4].map(source);
+        let edge = |site, to, line| EdgeReferenceSite {
+            site: ReferenceSite {
+                site,
+                target: Some(DefinitionLocation {
+                    file: "b.rs",
+                    range: Range::new(line, 0, line, 1),
+                }),
+                test: false,
+            },
+            from: "a",
+            to,
+            roles: Some(&[RefRole::Read]),
+            provenance: "core:reference-in-body",
+        };
+        let before = [edge(&one, "b", 1), edge(&two, "b", 1), edge(&three, "c", 2)];
+        let shifted = [
+            edge(&two, "b", 2),
+            edge(&three, "b", 2),
+            edge(&four, "c", 3),
+        ];
+        let key = (MapItemId::File("a.rs"), MapItemId::File("b.rs"));
+        let projection = |sites: &[_]| {
+            BTreeMap::from([(
+                key,
+                DirectionSites {
+                    after_tests: sites.len(),
+                    sites: sites.to_vec(),
+                },
+            )])
+        };
+        let compare = |current: &[_]| {
+            compare_directions(
+                projection(&before),
+                projection(current),
+                [true; 2],
+                0,
+                true,
+                &mut FilterTally::default(),
+            )
+            .0[0]
+                .change
+        };
+        assert_eq!(compare(&before), Some(MapChange::Retained));
+        assert_eq!(compare(&shifted), Some(MapChange::SitesMoved));
+        let target_moved = [edge(&one, "b", 3), edge(&two, "b", 3), edge(&three, "c", 2)];
+        assert_eq!(compare(&target_moved), Some(MapChange::SitesMoved));
+        let mut replaced = shifted;
+        replaced[1].to = "c";
+        assert_eq!(compare(&replaced), Some(MapChange::Changed));
+        let mut changed_role = shifted;
+        changed_role[0].roles = Some(&[RefRole::Write]);
+        assert_eq!(compare(&changed_role), Some(MapChange::Changed));
+        let mut changed_origin = shifted;
+        changed_origin[0].provenance = "fixture:other";
+        assert_eq!(compare(&changed_origin), Some(MapChange::Changed));
+        let mut changed_test = shifted;
+        changed_test[0].site.test = true;
+        assert_eq!(compare(&changed_test), Some(MapChange::Changed));
+        assert_eq!(compare(&shifted[..2]), Some(MapChange::Changed));
     }
 }

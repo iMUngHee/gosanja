@@ -958,6 +958,54 @@ fn historical_geometry_keeps_current_boxes_and_routes_in_both_flows() {
 }
 
 #[test]
+fn a_historical_count_cannot_cover_a_current_stroke() {
+    use gosanja_viewer_map_scene::{HistoricalInput, LabelAnchor};
+
+    for flow in [LayerDirection::Down, LayerDirection::Right] {
+        let scene = CompoundScene::layout_with_history(
+            CompoundInput {
+                items: vec![item(1, None, false), item(2, None, false)],
+                directions: vec![direction(1, 1, 2)],
+                flow,
+                ..CompoundInput::default()
+            },
+            CompoundOptions {
+                inline_labels: true,
+                labels: [(1, LabelSize::Omit)].into(),
+                ..CompoundOptions::default()
+            },
+            HistoricalInput {
+                directions: vec![direction(2, 1, 2)],
+                ..HistoricalInput::default()
+            },
+        )
+        .unwrap();
+        let [current, historical] = scene.routes() else {
+            panic!("one current and one historical route");
+        };
+        assert_eq!(current.points, historical.points);
+        let clears_current = |label: LabelAnchor| {
+            current.strokes.iter().all(|&index| {
+                let stroke = &scene.strokes()[index];
+                (0..2).any(|axis| {
+                    let start = stroke.from[axis].min(stroke.to[axis]);
+                    let end = stroke.from[axis].max(stroke.to[axis]);
+                    label.bounds.min[axis] >= end || label.bounds.max[axis] <= start
+                })
+            })
+        };
+        let initial = historical.label.expect("room beside the current stroke");
+        assert!(clears_current(initial), "{initial:?}");
+        let measured = scene
+            .requested_labels_with_sizes(&[2], &[(2, LabelSize::Measured([28.0, 21.0]))].into());
+        let [(2, measured)] = measured.as_slice() else {
+            panic!("expected a measured label for the historical direction: {measured:?}");
+        };
+        assert!(clears_current(*measured), "{measured:?}");
+    }
+}
+
+#[test]
 fn blocked_container_extension_keeps_its_logical_child_in_a_visible_attached_area() {
     use gosanja_viewer_map_scene::HistoricalInput;
 

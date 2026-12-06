@@ -508,9 +508,13 @@ fn comparison_applies_compatibility_to_the_figures_that_use_the_changed_layer() 
         .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
         .unwrap();
     let comparison = prior.compare(&now);
-    assert_eq!(comparison.cycle_files.as_ref().unwrap().added, [C]);
-    assert_eq!(comparison.cycle_files.as_ref().unwrap().removed.len(), 0);
-    assert!(comparison.cycles.comparable());
+    assert_eq!(comparison.cycles.previous.files_in_cycles, 2);
+    assert_eq!(comparison.cycles.current.files_in_cycles, 3);
+    assert!(comparison.cycle_files.is_none());
+    assert!(!comparison.cycles.comparable());
+    assert!(comparison.directory_directions.changes.is_none());
+    assert!(comparison.module_directions.changes.is_none());
+    assert!(comparison.file_fan_in_growth.is_none());
     assert_eq!(comparison.gaps.previous, 3);
     assert_eq!(comparison.gaps.current, 3);
     assert!(matches!(
@@ -1061,6 +1065,76 @@ fn pair_keeps_a_recorded_direction_filtered_to_zero_and_uses_either_side_for_min
             .all(|edge| (edge.from, edge.to) != key)
     );
     assert_eq!(pair.hidden.minimum_references.dependencies, 3);
+}
+
+#[test]
+fn pair_does_not_compare_directions_from_different_syntax_layers() {
+    use gosanja_viewer_model::structure::summary::MapObservation;
+
+    let [before, after] =
+        ["not-requested", "present"].map(|syntax| fixture(false, "fixture", syntax));
+    let [before, after] =
+        [&before, &after].map(|snapshot| snapshot.summary(SummaryOptions::default()).unwrap());
+    let [before, after] = [&before, &after]
+        .map(|summary| summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap());
+    let pair = before.compare_map(
+        &after,
+        MapQuery {
+            grouping: MapGrouping::Files,
+            ..MapQuery::default()
+        },
+    );
+    assert_eq!(pair.item_issues, []);
+    assert_eq!(
+        pair.direction_issues,
+        [ComparisonIssue::Layer {
+            path: ".",
+            layer: Layer::Syntax,
+            previous: LayerState::NotRequested,
+            current: LayerState::Present,
+        }]
+    );
+    assert_eq!(pair.direction_counts.changed, None);
+    assert!(!pair.directions.is_empty());
+    assert!(pair.directions.iter().all(|row| {
+        row.change.is_none()
+            && matches!(row.previous, MapObservation::Value(_))
+            && matches!(row.current, MapObservation::Value(_))
+    }));
+}
+
+#[test]
+fn pair_checks_build_for_site_flags_even_when_tests_are_included() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-basic/expected");
+    let read = |name| std::fs::read(root.join(name)).unwrap();
+    let [before, after] = ["absent", "not-requested"].map(|state| {
+        let mut manifest: Value = serde_json::from_slice(&read("manifest.json")).unwrap();
+        manifest["scopes"][0]["layers"]["build"] = json!(state);
+        let mut builder =
+            SnapshotBuilder::begin(&serde_json::to_vec(&manifest).unwrap(), Limits::default())
+                .unwrap();
+        for table in Table::ALL {
+            builder.read_table(table, &read(table.file_name())).unwrap();
+        }
+        builder.finish().unwrap()
+    });
+    let [before, after] =
+        [&before, &after].map(|snapshot| snapshot.summary(SummaryOptions::default()).unwrap());
+    let [before, after] = [&before, &after]
+        .map(|summary| summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap());
+    let pair = before.compare_map(&after, MapQuery::default());
+    assert_eq!(pair.item_issues, []);
+    assert_eq!(
+        pair.direction_issues,
+        [ComparisonIssue::Layer {
+            path: ".",
+            layer: Layer::Build,
+            previous: LayerState::Absent,
+            current: LayerState::NotRequested,
+        }]
+    );
+    assert!(before.compare(&after).cycles.comparable());
 }
 
 #[test]

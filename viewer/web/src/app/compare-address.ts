@@ -26,6 +26,7 @@ const pairedChanges: PairedChange[] = [
   "added",
   "changed",
   "removed",
+  "sites-moved",
   "retained",
 ];
 

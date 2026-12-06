@@ -122,18 +122,8 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
             &[Layer::Base, Layer::Syntax, Layer::Calls, Layer::Build],
             false,
         );
-        let mut reference_layers = vec![Layer::Base];
-        if self.basis() == ReferenceBasis::SnapshotTestFiles
-            || current.basis() == ReferenceBasis::SnapshotTestFiles
-        {
-            reference_layers.push(Layer::Build);
-        }
-        let mut graph_issues = self.capture_issues(current, &reference_layers, false);
-        let mut fan_in_issues = self.capture_issues(current, &reference_layers, true);
-        if self.basis() != current.basis() {
-            graph_issues.push(ComparisonIssue::ReferenceBasis);
-            fan_in_issues.push(ComparisonIssue::ReferenceBasis);
-        }
+        let graph_issues = self.reference_issues(current, false, false);
+        let fan_in_issues = self.reference_issues(current, true, false);
         let mut module_issues = graph_issues.clone();
         let mut module_fan_in_issues = fan_in_issues.clone();
         let previous_modules = self
@@ -299,6 +289,29 @@ impl<'summary, 'snapshot> SummaryView<'summary, 'snapshot> {
             .filter_map(|&node| snapshot.file_scope(self.summary.path(node)))
             .map(|id| (scopes[id].path.as_str(), &scopes[id]))
             .collect()
+    }
+
+    pub(super) fn uses_snapshot_test_files(&self, current: &SummaryView<'_, '_>) -> bool {
+        [self.basis(), current.basis()].contains(&ReferenceBasis::SnapshotTestFiles)
+    }
+
+    pub(super) fn reference_issues<'a>(
+        &'a self,
+        current: &'a SummaryView<'_, '_>,
+        all: bool,
+        compare_site_test_flags: bool,
+    ) -> Vec<ComparisonIssue<'a>> {
+        // Syntax bodies can change the owner or presence of a base reference.
+        let layers: &[_] = if compare_site_test_flags || self.uses_snapshot_test_files(current) {
+            &[Layer::Base, Layer::Syntax, Layer::Build]
+        } else {
+            &[Layer::Base, Layer::Syntax]
+        };
+        let mut issues = self.capture_issues(current, layers, all);
+        if self.basis() != current.basis() {
+            issues.push(ComparisonIssue::ReferenceBasis);
+        }
+        issues
     }
 
     pub(super) fn capture_issues<'a>(

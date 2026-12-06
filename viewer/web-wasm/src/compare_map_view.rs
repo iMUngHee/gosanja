@@ -1,8 +1,8 @@
-use gosanja_schema::snapshot::RefRole;
+use gosanja_schema::snapshot::{LayerState, RefRole};
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, DependencyGrouping, MapChange, MapFilter, MapGrouping, MapItem,
-    MapObservation, MapQuery, PairedMap, PairedMapCounts, PolicyAvailability, ReferenceFilter,
-    Summary, SummaryError, SummaryOptions, SummaryView,
+    MapObservation, MapQuery, PairedMap, PairedMapCounts, PolicyAvailability, ReferenceBasis,
+    ReferenceFilter, Summary, SummaryError, SummaryOptions, SummaryView,
 };
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
@@ -66,6 +66,8 @@ pub struct PairedMapReply {
     cycle_files: [Option<usize>; 2],
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
+    cycle_issues: Vec<PairedIssue>,
+    cycle_test_basis: [CycleTestBasis; 2],
     test_files: [bool; 2],
     tools_match: bool,
     layers_match: bool,
@@ -87,6 +89,7 @@ struct PairedCounts {
     added: Option<usize>,
     removed: Option<usize>,
     changed: Option<usize>,
+    sites_moved: Option<usize>,
 }
 
 impl From<PairedMapCounts> for PairedCounts {
@@ -97,8 +100,17 @@ impl From<PairedMapCounts> for PairedCounts {
             added: counts.added,
             removed: counts.removed,
             changed: counts.changed,
+            sites_moved: counts.sites_moved,
         }
     }
+}
+
+#[derive(Debug, Serialize, Tsify)]
+#[serde(rename_all = "kebab-case")]
+enum CycleTestBasis {
+    IncludesTests,
+    ExcludesTests,
+    Unavailable,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -119,8 +131,10 @@ enum PairedIssue {
     Layer {
         path: String,
         layer: String,
-        previous: String,
-        current: String,
+        #[tsify(type = "'present' | 'absent' | 'failed' | 'not-requested' | 'unknown'")]
+        previous: LayerState,
+        #[tsify(type = "'present' | 'absent' | 'failed' | 'not-requested' | 'unknown'")]
+        current: LayerState,
     },
     ReferenceBasis,
     Policy,
@@ -143,8 +157,8 @@ impl From<ComparisonIssue<'_>> for PairedIssue {
             } => Self::Layer {
                 path: path.into(),
                 layer: format!("{layer:?}"),
-                previous: format!("{previous:?}"),
-                current: format!("{current:?}"),
+                previous,
+                current,
             },
             ComparisonIssue::ReferenceBasis => Self::ReferenceBasis,
             ComparisonIssue::PolicyModules
@@ -160,6 +174,7 @@ enum PairedChange {
     Added,
     Removed,
     Changed,
+    SitesMoved,
     Retained,
 }
 
@@ -169,6 +184,7 @@ impl From<MapChange> for PairedChange {
             MapChange::Added => Self::Added,
             MapChange::Removed => Self::Removed,
             MapChange::Changed => Self::Changed,
+            MapChange::SitesMoved => Self::SitesMoved,
             MapChange::Retained => Self::Retained,
         }
     }
@@ -180,6 +196,7 @@ impl From<PairedChange> for MapChange {
             PairedChange::Added => Self::Added,
             PairedChange::Removed => Self::Removed,
             PairedChange::Changed => Self::Changed,
+            PairedChange::SitesMoved => Self::SitesMoved,
             PairedChange::Retained => Self::Retained,
         }
     }
@@ -417,6 +434,10 @@ pub(crate) fn project(
             pair.direction_issues.is_empty(),
             &directions,
         );
+        let cycle_files = std::array::from_fn(|side| {
+            (!request.hide_tests || request.summary_test_basis || pair.test_files[side])
+                .then(|| views[side].cycle_counts().files_in_cycles)
+        });
         Ok(PairedMapReply {
             items: pair
                 .items
@@ -432,12 +453,19 @@ pub(crate) fn project(
             summary_directions,
             item_counts: pair.item_counts.into(),
             direction_counts: pair.direction_counts.into(),
-            cycle_files: std::array::from_fn(|side| {
-                (!request.hide_tests || request.summary_test_basis || pair.test_files[side])
-                    .then(|| views[side].cycle_counts().files_in_cycles)
-            }),
+            cycle_files,
             item_issues: pair.item_issues.into_iter().map(Into::into).collect(),
             direction_issues: pair.direction_issues.into_iter().map(Into::into).collect(),
+            cycle_issues: pair.cycle_issues.into_iter().map(Into::into).collect(),
+            cycle_test_basis: std::array::from_fn(|side| {
+                if cycle_files[side].is_none() {
+                    CycleTestBasis::Unavailable
+                } else if views[side].basis() == ReferenceBasis::All {
+                    CycleTestBasis::IncludesTests
+                } else {
+                    CycleTestBasis::ExcludesTests
+                }
+            }),
             test_files: pair.test_files,
             tools_match,
             layers_match,
@@ -485,25 +513,19 @@ fn summary_map_directions(
             };
             let previous = observe(0);
             let current = observe(1);
-            let change = match (&previous, &current) {
-                (Observation::Absent, Observation::Value(_)) => Some(PairedChange::Added),
-                (Observation::Value(_), Observation::Absent) => Some(PairedChange::Removed),
-                (Observation::Value(old), Observation::Value(new)) if comparable => {
-                    Some(if old == new {
-                        PairedChange::Retained
-                    } else {
-                        PairedChange::Changed
-                    })
-                }
-                _ => None,
-            };
             // The exact directory sites are a subset of the map line's sites.
-            let map_line = drawn.iter().any(|edge| {
+            let map_line = drawn.iter().find(|edge| {
                 edge.key.from == key.from
                     && edge.key.to == key.to
                     && edge.previous == previous
                     && edge.current == current
             });
+            let change = match (map_line, &previous, &current) {
+                (Some(edge), _, _) => edge.change,
+                (_, Observation::Absent, Observation::Value(_)) => Some(PairedChange::Added),
+                (_, Observation::Value(_), Observation::Absent) => Some(PairedChange::Removed),
+                _ => None,
+            };
             Some(SummaryMapDirection {
                 direction: PairDirection {
                     key: key.clone(),
@@ -511,7 +533,7 @@ fn summary_map_directions(
                     current,
                     change,
                 },
-                map_line,
+                map_line: map_line.is_some(),
             })
         })
         .collect()
