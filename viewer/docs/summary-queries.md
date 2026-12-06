@@ -34,7 +34,9 @@ definition. Scope selections report directions crossing their boundary.
 File and definition selections refer to separate identities. Definition
 neighbours include references involving owned members and retain
 unlocated observations and unplaced targets separately. Open a returned dependency group to
-page its source sites.
+page its source sites. Role totals describe the roles carried by those
+retained observations and can overlap. Unlocated observations and targets
+without a primary definition stay explicit.
 
 Policy queries accept typed rule evidence from the CLI projection.
 Declarations, observations, external unresolved evidence and violations
@@ -85,7 +87,11 @@ hidden counts describe the resulting visible directions.
 `hidden` attributes each removed dependency to the first filter that removed it.
 Files hidden by tests are counted separately. Items remain visible when
 their references disappear. Call the filtered direction's `evidence` to page
-the exact sites used in its `references()` count.
+the exact sites used in its `references()` count. Use the direction's
+`grouped(DependencyGrouping)` to consume those same sites by source file or
+referenced definition. For standalone file, definition or scope panels, use
+`SummaryView::filtered_dependencies` with the chosen roles. These panels
+use the view's test basis and the selected roles, with no minimum arrow size.
 
 Use the parent scope route, reference filter and `Cycle::id() -> String` in
 an address. Resolve the ID with `SummaryView::cycle_by_id(&str)` after opening

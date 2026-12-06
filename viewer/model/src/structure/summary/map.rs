@@ -7,8 +7,12 @@ use crate::coverage::relative_to;
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId};
+use super::dependencies::matches_roles;
 use super::references::directory;
-use super::{ItemCounts, ReferenceBasis, Selection, SummaryError, SummaryPage, SummaryView};
+use super::{
+    Dependencies, DependencyGrouping, DependencySite, ItemCounts, ReferenceBasis, Selection,
+    SummaryError, SummaryPage, SummaryView,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MapGrouping {
@@ -76,6 +80,17 @@ impl<'a> FilteredDependency<'a> {
     #[must_use]
     pub fn references(&self) -> usize {
         self.sites.len()
+    }
+
+    /// Groups the same retained sites by depending file or referenced definition.
+    #[must_use]
+    pub fn grouped(&self, grouping: DependencyGrouping) -> Dependencies<'a> {
+        let mut result = Dependencies::default();
+        for &site in &self.sites {
+            result.push(DependencySite::from(site), grouping);
+        }
+        result.sort_groups();
+        result
     }
 
     /// Opens the exact observations that contribute to the displayed direction.
@@ -163,11 +178,7 @@ impl SummaryView<'_, '_> {
                     continue;
                 }
                 direction.after_tests += 1;
-                if query.filter.roles.is_empty()
-                    || row.roles.is_some_and(|roles| {
-                        roles.iter().any(|role| query.filter.roles.contains(role))
-                    })
-                {
+                if matches_roles(row.roles, query.filter.roles) {
                     direction.sites.push(row);
                 }
             }

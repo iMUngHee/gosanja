@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use gosanja_schema::position::Site;
-use gosanja_schema::snapshot::{Rel, Role};
+use gosanja_schema::snapshot::{RefRole, Rel, Role};
 
 use crate::query::page_window;
 use crate::{Direction, PageRequest, SnapshotModel};
@@ -54,11 +54,17 @@ pub struct DefinitionNeighbors<'a> {
 #[derive(Debug)]
 struct Neighbor<'a> {
     item: DefinitionNeighbor<'a>,
-    evidence: Vec<NeighborEvidence<'a>>,
+    evidence: Vec<Observation<'a>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Observation<'a> {
+    pub evidence: NeighborEvidence<'a>,
+    pub roles: Option<&'a [RefRole]>,
 }
 
 impl<'a> DefinitionNeighbors<'a> {
-    pub(super) fn observations(&self) -> impl Iterator<Item = NeighborEvidence<'a>> + '_ {
+    pub(super) fn observations(&self) -> impl Iterator<Item = Observation<'a>> + '_ {
         self.neighbors
             .values()
             .flat_map(|neighbor| neighbor.evidence.iter().copied())
@@ -108,7 +114,10 @@ impl<'a> DefinitionNeighbors<'a> {
         let (range, next_offset) = page_window(neighbor.evidence.len(), request)
             .map_err(|_| StructureError::InvalidLimit)?;
         Ok(NeighborEvidencePage {
-            items: neighbor.evidence[range].to_vec(),
+            items: neighbor.evidence[range]
+                .iter()
+                .map(|row| row.evidence)
+                .collect(),
             relations: neighbor.item.relations,
             sites: neighbor.item.sites,
             next_offset,
@@ -177,12 +186,15 @@ impl StructureModel<'_> {
                 let endpoint_test = tests_by_location.relation_endpoints_are_test(row);
                 let from = snapshot.tables.entities[row.from as usize].key.as_str();
                 let (to, _, _) = endpoint(snapshot, row.to as usize);
-                let evidence = |site, test| NeighborEvidence {
-                    site,
-                    from,
-                    to,
-                    provenance: &row.src,
-                    test,
+                let evidence = |site, test| Observation {
+                    evidence: NeighborEvidence {
+                        site,
+                        from,
+                        to,
+                        provenance: &row.src,
+                        test,
+                    },
+                    roles: row.roles.as_deref(),
                 };
                 let sites = row.sites.as_deref().unwrap_or_default();
                 let mut visible = false;

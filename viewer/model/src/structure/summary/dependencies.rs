@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
 use gosanja_schema::position::Site;
+use gosanja_schema::snapshot::RefRole;
 
 use crate::{Direction, PageRequest};
 
-use super::super::{StructureError, TestView};
+use super::super::{DefinitionLocation, EdgeReferenceSite, StructureError, TestView};
 use super::{ItemCounts, SummaryError, SummaryPage, SummaryView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,28 @@ pub struct DependencySite<'a> {
     pub from: &'a str,
     pub to: &'a str,
     pub provenance: &'a str,
+    pub target: Option<DefinitionLocation<'a>>,
+    pub roles: Option<&'a [RefRole]>,
+}
+
+impl<'a> From<EdgeReferenceSite<'a>> for DependencySite<'a> {
+    fn from(row: EdgeReferenceSite<'a>) -> Self {
+        Self {
+            site: Some(row.site.site),
+            from: row.from,
+            to: row.to,
+            provenance: row.provenance,
+            target: row.site.target,
+            roles: row.roles,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencyRoleCount {
+    pub role: Option<RefRole>,
+    pub references: usize,
+    pub unlocated: usize,
 }
 
 #[derive(Debug)]
@@ -40,10 +63,17 @@ pub struct DependencyGroup<'a> {
     pub item: DependencyItem<'a>,
     pub references: usize,
     pub unlocated: usize,
+    pub unplaced_targets: usize,
     sites: &'a [DependencySite<'a>],
 }
 
 impl<'a> DependencyGroup<'a> {
+    /// Counts every recorded role carried by the retained observations.
+    #[must_use]
+    pub fn role_counts(&self) -> Vec<DependencyRoleCount> {
+        role_counts(self.sites.iter())
+    }
+
     /// Lists the group's observations under its originating selection and filter.
     ///
     /// # Errors
@@ -56,14 +86,43 @@ impl<'a> DependencyGroup<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Dependencies<'a> {
     pub references: usize,
     pub unlocated: usize,
+    pub unplaced_targets: usize,
     groups: BTreeMap<DependencyItem<'a>, Vec<DependencySite<'a>>>,
 }
 
-impl Dependencies<'_> {
+impl<'a> Dependencies<'a> {
+    pub(super) fn push(&mut self, row: DependencySite<'a>, grouping: DependencyGrouping) {
+        let item = match grouping {
+            DependencyGrouping::DependingFile => {
+                DependencyItem::DependingFile(row.site.map(Site::file))
+            }
+            DependencyGrouping::ReferencedDefinition if row.target.is_some() => {
+                DependencyItem::ReferencedDefinition(row.to)
+            }
+            DependencyGrouping::ReferencedDefinition => DependencyItem::UnplacedTarget(row.to),
+        };
+        self.references += usize::from(row.site.is_some());
+        self.unlocated += usize::from(row.site.is_none());
+        self.unplaced_targets += usize::from(row.target.is_none());
+        self.groups.entry(item).or_default().push(row);
+    }
+
+    pub(super) fn sort_groups(&mut self) {
+        for group in self.groups.values_mut() {
+            group.sort();
+        }
+    }
+
+    /// Counts every recorded role across all groups in this query.
+    #[must_use]
+    pub fn role_counts(&self) -> Vec<DependencyRoleCount> {
+        role_counts(self.groups.values().flatten())
+    }
+
     /// Lists groups by located reference count and then their recorded identity.
     ///
     /// # Errors
@@ -81,6 +140,7 @@ impl Dependencies<'_> {
                     item,
                     references: sites.len() - unlocated,
                     unlocated,
+                    unplaced_targets: sites.iter().filter(|row| row.target.is_none()).count(),
                     sites,
                 }
             })
@@ -135,51 +195,54 @@ impl<'a> SummaryView<'a, '_> {
         direction: Direction,
         grouping: DependencyGrouping,
     ) -> Result<Dependencies<'a>, SummaryError> {
-        let mut result = Dependencies {
-            references: 0,
-            unlocated: 0,
-            groups: BTreeMap::new(),
-        };
-        let mut push = |row: DependencySite<'a>, placed_target| {
-            let item = match grouping {
-                DependencyGrouping::DependingFile => {
-                    DependencyItem::DependingFile(row.site.map(Site::file))
-                }
-                DependencyGrouping::ReferencedDefinition if placed_target => {
-                    DependencyItem::ReferencedDefinition(row.to)
-                }
-                DependencyGrouping::ReferencedDefinition => DependencyItem::UnplacedTarget(row.to),
-            };
-            result.references += usize::from(row.site.is_some());
-            result.unlocated += usize::from(row.site.is_none());
-            result.groups.entry(item).or_default().push(row);
-        };
+        self.filtered_dependencies(selection, direction, grouping, &[])
+    }
+
+    /// Groups dependencies under the view's test basis and any selected reference roles.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is outside the scope or has no recorded definition.
+    pub fn filtered_dependencies(
+        &self,
+        selection: DependencySelection<'_>,
+        direction: Direction,
+        grouping: DependencyGrouping,
+        roles: &[RefRole],
+    ) -> Result<Dependencies<'a>, SummaryError> {
+        let mut result = Dependencies::default();
         if let DependencySelection::Definition(key) = selection {
             self.definition_file(key)?;
             let graph = &self.summary.graph;
             let neighbors = graph
                 .definition_neighbors(key, direction, TestView::Include)
                 .map_err(SummaryError::Projection)?;
-            for row in neighbors.observations() {
-                let target = graph
+            for observation in neighbors.observations() {
+                if !matches_roles(observation.roles, roles) {
+                    continue;
+                }
+                let row = observation.evidence;
+                let definition = graph
                     .snapshot
                     .entity_index(row.to)
-                    .and_then(|id| graph.snapshot.tables.entities[id].def.as_ref());
+                    .and_then(|id| graph.snapshot.tables.entities[id].def.as_ref())
+                    .map(DefinitionLocation::from);
                 let source = row.site.and_then(|site| self.summary.node(site.file()));
-                let target = target.and_then(|def| self.summary.node(&def.file));
+                let target = definition.and_then(|def| self.summary.node(def.file));
                 if source
                     .into_iter()
                     .chain(target)
                     .all(|node| self.includes(node))
                 {
-                    push(
+                    result.push(
                         DependencySite {
                             site: row.site,
                             from: row.from,
                             to: row.to,
                             provenance: row.provenance,
+                            target: definition,
+                            roles: observation.roles,
                         },
-                        target.is_some(),
+                        grouping,
                     );
                 }
             }
@@ -203,22 +266,14 @@ impl<'a> SummaryView<'a, '_> {
                 };
                 if selected(inside) && !selected(outside) {
                     for row in pair.evidence(self.summary) {
-                        push(
-                            DependencySite {
-                                site: Some(row.site.site),
-                                from: row.from,
-                                to: row.to,
-                                provenance: row.provenance,
-                            },
-                            true,
-                        );
+                        if matches_roles(row.roles, roles) {
+                            result.push(DependencySite::from(row), grouping);
+                        }
                     }
                 }
             }
         }
-        for group in result.groups.values_mut() {
-            group.sort();
-        }
+        result.sort_groups();
         Ok(result)
     }
 
@@ -232,4 +287,40 @@ impl<'a> SummaryView<'a, '_> {
             .then_some(definition.file.as_str())
             .ok_or(SummaryError::UnknownScope)
     }
+}
+
+pub(super) fn matches_roles(actual: Option<&[RefRole]>, selected: &[RefRole]) -> bool {
+    selected.is_empty()
+        || actual.is_some_and(|roles| roles.iter().any(|role| selected.contains(role)))
+}
+
+fn role_counts<'a, 'row>(
+    rows: impl Iterator<Item = &'row DependencySite<'a>>,
+) -> Vec<DependencyRoleCount>
+where
+    'a: 'row,
+{
+    let mut counts = BTreeMap::<_, (usize, usize)>::new();
+    for row in rows {
+        let roles = row.roles.unwrap_or_default();
+        let roles = roles
+            .iter()
+            .enumerate()
+            .filter(|(index, role)| !roles[..*index].contains(role))
+            .map(|(_, &role)| Some(role))
+            .chain(roles.is_empty().then_some(None));
+        for role in roles {
+            let count = counts.entry(role).or_default();
+            count.0 += usize::from(row.site.is_some());
+            count.1 += usize::from(row.site.is_none());
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(role, (references, unlocated))| DependencyRoleCount {
+            role,
+            references,
+            unlocated,
+        })
+        .collect()
 }

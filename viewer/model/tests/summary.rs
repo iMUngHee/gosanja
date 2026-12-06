@@ -332,6 +332,19 @@ fn selection_counts_and_dependency_groups_keep_the_site_and_target_identity() {
         sources.items[1].item,
         DependencyItem::DependingFile(Some(B))
     );
+    let import = view
+        .filtered_dependencies(
+            DependencySelection::File(C),
+            Direction::Incoming,
+            DependencyGrouping::DependingFile,
+            &[gosanja_schema::snapshot::RefRole::Import],
+        )
+        .unwrap();
+    assert_eq!(import.references, 2);
+    assert_eq!(
+        import.groups(PageRequest::default()).unwrap().items[0].item,
+        DependencyItem::DependingFile(Some(B))
+    );
     let targets = view
         .dependencies(
             DependencySelection::File(A),
@@ -620,6 +633,25 @@ fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
     assert_eq!(evidence.next_offset, Some(1));
     assert_eq!(evidence.items[0].roles.unwrap().len(), 2);
 
+    let grouped_evidence = edge.grouped(DependencyGrouping::DependingFile);
+    assert_eq!(grouped_evidence.references, edge.references());
+    let sources = grouped_evidence.groups(PageRequest::default()).unwrap();
+    let counts = sources.items[0].role_counts();
+    assert_eq!(
+        counts
+            .iter()
+            .map(|row| (row.role, row.references))
+            .collect::<Vec<_>>(),
+        [(Some(RefRole::Write), 2), (Some(RefRole::Read), 2)]
+    );
+    assert_eq!(
+        sources.items[0]
+            .evidence(PageRequest::default())
+            .unwrap()
+            .total,
+        2
+    );
+
     let grouped = root.filtered_map(MapQuery {
         filter: MapFilter {
             roles: &[RefRole::Read, RefRole::Write, RefRole::Import],
@@ -813,4 +845,11 @@ fn expanded_map_keeps_unplaced_targets_on_the_original_aggregate() {
     expanded_sites.append(&mut residual_sites);
     expanded_sites.sort();
     assert_eq!(original.evidence(page).unwrap().items, expanded_sites);
+    let grouped = residual.grouped(DependencyGrouping::ReferencedDefinition);
+    let items = grouped.groups(page).unwrap();
+    assert_eq!(items.items[0].item, DependencyItem::UnplacedTarget("ghost"));
+    assert_eq!(
+        (grouped.unplaced_targets, items.items[0].unplaced_targets),
+        (1, 1)
+    );
 }

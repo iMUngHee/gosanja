@@ -21,8 +21,8 @@ pub use comparison::{
     Comparison, ComparisonIssue, DirectionChange, DirectionName, Figure, SetChange,
 };
 pub use dependencies::{
-    Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencySelection,
-    DependencySite,
+    Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencyRoleCount,
+    DependencySelection, DependencySite,
 };
 pub use map::{
     FilterHidden, FilterTally, FilteredDependency, FilteredMap, MapFilter, MapGrouping, MapItem,
