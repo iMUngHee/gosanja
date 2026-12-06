@@ -2,6 +2,7 @@
 
 mod comparison;
 mod dependencies;
+mod map;
 mod policy;
 mod references;
 
@@ -22,6 +23,10 @@ pub use comparison::{
 pub use dependencies::{
     Dependencies, DependencyGroup, DependencyGrouping, DependencyItem, DependencySelection,
     DependencySite,
+};
+pub use map::{
+    FilterHidden, FilterTally, FilteredDependency, FilteredMap, MapFilter, MapGrouping, MapItem,
+    MapItemId,
 };
 pub use policy::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
@@ -117,6 +122,19 @@ impl<T> SummaryPage<T> {
             .collect();
         Ok(Self {
             items,
+            total,
+            next_offset,
+        })
+    }
+
+    fn from_slice(items: &[T], request: PageRequest) -> Result<Self, SummaryError>
+    where
+        T: Clone,
+    {
+        let total = items.len();
+        let (range, next_offset) = page_window(total, request).map_err(SummaryError::Query)?;
+        Ok(Self {
+            items: items[range].to_vec(),
             total,
             next_offset,
         })

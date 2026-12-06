@@ -72,6 +72,23 @@ the originating query.
 | `SummaryView::compare` | The other `SummaryView<'_, '_>` → `Comparison<'_>` with figure values and compatibility reasons. |
 | `SummaryView::policy`, `compare_policy` | Typed `PolicyRule<'_>` evidence → `PolicyView<'_>` or `PolicyComparison<'_>`. Policy pages are optional when the selected scope cannot be attributed from the report. |
 
+For the map, call `view.filtered_map(grouping: MapGrouping, filter: MapFilter<'_>)`
+and use its `FilteredMap<'_>` as the source for cards, directions and filter
+chips. The view supplies the test file basis. Set the selected reference roles
+and the minimum number of sites in `MapFilter`. Roles are an OR selection.
+One site contributes once, including when it carries several selected roles.
+The minimum is applied to the grouped direction after tests and roles.
+`hidden` attributes each removed dependency to the first filter that removed it.
+Files hidden by tests are counted separately. Items remain visible when
+their references disappear. Call the filtered direction's `evidence` to page
+the exact sites used in its `references()` count.
+
+Use the parent scope route, reference filter and `Cycle::id() -> String` in
+an address. Resolve the ID with `SummaryView::cycle_by_id(&str)` after opening
+the snapshot. The ID is safe to use in a URL and is stable across reloads
+when the ordered membership remains the same. If the membership is no
+longer a cycle in the current view, retain the parent scope.
+
 The query's origin comprises the loaded snapshot, selected scope and
 reference basis. Include that information in a binding handle for a cycle
 or dependency group and validate it on the next request. Do not put a

@@ -59,7 +59,13 @@ fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
             .iter()
             .map(|&line| json!([path, line, 0, line, 1]))
             .collect();
-        json!({"from":from,"to":to,"rel":"ref","src":"core:reference-in-body","sites":sites})
+        let roles: &[&str] = match (from, to) {
+            ("a", "b") => &["write", "read"],
+            ("b", "a") | ("a", "c2") => &["write"],
+            ("b", "c") => &["import"],
+            _ => &["read"],
+        };
+        json!({"from":from,"to":to,"rel":"ref","src":"core:reference-in-body","sites":sites,"roles":roles})
     };
     let mut relations = vec![
         relation("a", "a", A, &[1]),
@@ -547,4 +553,116 @@ fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() 
             .issues
             .contains(&ComparisonIssue::PolicyCoverage)
     );
+}
+
+#[test]
+fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
+    use gosanja_schema::snapshot::RefRole;
+    use gosanja_viewer_model::structure::summary::{
+        FilterHidden, MapFilter, MapGrouping, MapItemId,
+    };
+
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let map = root.filtered_map(
+        MapGrouping::Files,
+        MapFilter {
+            roles: &[RefRole::Read, RefRole::Write],
+            minimum_references: 2,
+        },
+    );
+    assert_eq!(
+        map.hidden.tests,
+        FilterHidden {
+            files: 3,
+            dependencies: 4
+        }
+    );
+    assert_eq!(
+        map.hidden.roles,
+        FilterHidden {
+            files: 0,
+            dependencies: 1
+        }
+    );
+    assert_eq!(
+        map.hidden.minimum_references,
+        FilterHidden {
+            files: 0,
+            dependencies: 2
+        }
+    );
+    assert_eq!(map.items.len(), 4);
+    assert!(
+        map.items
+            .iter()
+            .any(|item| item.id == MapItemId::File(UNUSED))
+    );
+    assert_eq!(map.dependencies.len(), 2);
+    let edge = map
+        .dependencies
+        .iter()
+        .find(|edge| edge.to == MapItemId::File(B))
+        .unwrap();
+    assert_eq!(edge.references(), 2);
+    let evidence = edge
+        .evidence(PageRequest {
+            offset: 0,
+            limit: 1,
+        })
+        .unwrap();
+    assert_eq!(evidence.total, edge.references());
+    assert_eq!(evidence.next_offset, Some(1));
+    assert_eq!(evidence.items[0].roles.unwrap().len(), 2);
+
+    let grouped = root.filtered_map(
+        MapGrouping::Children,
+        MapFilter {
+            roles: &[RefRole::Read, RefRole::Write, RefRole::Import],
+            minimum_references: 4,
+        },
+    );
+    assert_eq!(grouped.dependencies.len(), 1);
+    let direction = &grouped.dependencies[0];
+    assert_eq!(direction.from, MapItemId::Directory("app"));
+    assert_eq!(direction.to, MapItemId::Directory("lib"));
+    assert_eq!(direction.references(), 4);
+    let policy = root.filtered_map(MapGrouping::PolicyModules, MapFilter::default());
+    assert!(
+        policy
+            .items
+            .iter()
+            .any(|item| item.id == MapItemId::PolicyModule("service"))
+    );
+}
+
+#[test]
+fn cycle_identifier_reopens_the_same_membership_after_a_new_load() {
+    let first = fixture(true, "fixture", "present");
+    let second = fixture(true, "fixture", "present");
+    let earlier = fixture(false, "fixture", "present");
+    let one = summary(&first, Some(&TEST_PATHS));
+    let two = summary(&second, Some(&TEST_PATHS));
+    let three = summary(&earlier, Some(&TEST_PATHS));
+    let view = one
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let cycles = view.cycles(PageRequest::default()).unwrap();
+    let id = cycles.items[0].id();
+    assert_eq!(id.strip_prefix("cycle-").unwrap().len(), 64);
+    let same = two
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert_eq!(same.cycle_by_id(&id).unwrap().files(), [A, B, C]);
+    let different = three
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert!(different.cycle_by_id(&id).is_none());
+    let nested = one
+        .view(Scope::Directory("app"), ReferenceFilter::ExcludeTests)
+        .unwrap();
+    assert!(nested.cycle_by_id(&id).is_none());
 }

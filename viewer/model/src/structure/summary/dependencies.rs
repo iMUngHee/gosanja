@@ -52,15 +52,7 @@ impl<'a> DependencyGroup<'a> {
         &self,
         request: PageRequest,
     ) -> Result<SummaryPage<DependencySite<'a>>, SummaryError> {
-        let total = self.sites.len();
-        let (range, next_offset) =
-            crate::query::page_window(total, request).map_err(SummaryError::Query)?;
-        let items = self.sites[range].to_vec();
-        Ok(SummaryPage {
-            items,
-            total,
-            next_offset,
-        })
+        SummaryPage::from_slice(self.sites, request)
     }
 }
 

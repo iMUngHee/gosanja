@@ -1,4 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+use sha2::{Digest, Sha256};
 
 use gosanja_structure_graph::{LayoutEdge, order};
 
@@ -91,6 +94,24 @@ pub struct Cycle<'a, 'snapshot> {
 }
 
 impl<'a, 'snapshot> Cycle<'a, 'snapshot> {
+    /// A URL-safe identity derived from the ordered, framed member paths.
+    ///
+    /// Resolve it in a view of the same parent scope and reference basis.
+    #[must_use]
+    pub fn id(&self) -> String {
+        let mut hash = Sha256::new();
+        for &node in &self.members {
+            let path = self.summary.path(node).as_bytes();
+            hash.update((path.len() as u64).to_be_bytes());
+            hash.update(path);
+        }
+        let mut id = String::from("cycle-");
+        for byte in hash.finalize() {
+            write!(id, "{byte:02x}").expect("writing to a string succeeds");
+        }
+        id
+    }
+
     /// Returns member paths in canonical order.
     #[must_use]
     pub fn files(&self) -> Vec<&'a str> {
@@ -169,6 +190,22 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
             })
             .collect();
         SummaryPage::new(items, request)
+    }
+
+    /// Reopens a cycle in this view by the identity returned from `Cycle::id`.
+    ///
+    /// Returns `None` if that membership is no longer a cycle in the selected view.
+    #[must_use]
+    pub fn cycle_by_id(&self, id: &str) -> Option<Cycle<'a, 'snapshot>> {
+        self.components()
+            .1
+            .into_iter()
+            .map(|members| Cycle {
+                summary: self.summary,
+                members,
+                filter: self.filter,
+            })
+            .find(|cycle| cycle.id() == id)
     }
 
     pub(super) fn components(&self) -> (usize, Vec<BTreeSet<NodeId>>) {
