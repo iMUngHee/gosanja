@@ -63,6 +63,7 @@ fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
             ("a", "b") => &["write", "read"],
             ("b", "a") | ("a", "c2") => &["write"],
             ("b", "c") => &["import"],
+            ("a", "ghost") => &["forward-definition"],
             _ => &["read"],
         };
         json!({"from":from,"to":to,"rel":"ref","src":"core:reference-in-body","sites":sites,"roles":roles})
@@ -71,7 +72,7 @@ fn fixture(join_cycle: bool, tool: &str, syntax: &str) -> SnapshotModel {
         relation("a", "a", A, &[1]),
         relation("a", "b", A, &[2, 3]),
         relation("b", "a", B, &[2]),
-        relation("b", "c", B, &[3]),
+        relation("b", "c", B, &[3, 4]),
         relation("a", "c", A, &[4, 5]),
         relation("a", "c2", A, &[6]),
         relation("a", "ghost", A, &[7]),
@@ -320,7 +321,7 @@ fn selection_counts_and_dependency_groups_keep_the_site_and_target_identity() {
             DependencyGrouping::DependingFile,
         )
         .unwrap();
-    assert_eq!(incoming.references, 4);
+    assert_eq!(incoming.references, 5);
     let sources = incoming.groups(PageRequest::default()).unwrap();
     assert_eq!(
         sources.items[0].item,
@@ -559,7 +560,7 @@ fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() 
 fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
     use gosanja_schema::snapshot::RefRole;
     use gosanja_viewer_model::structure::summary::{
-        FilterHidden, MapFilter, MapGrouping, MapItemId,
+        FilterHidden, MapFilter, MapGrouping, MapItemId, MapQuery,
     };
 
     let snapshot = fixture(true, "fixture", "present");
@@ -567,13 +568,14 @@ fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
     let root = summary
         .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
         .unwrap();
-    let map = root.filtered_map(
-        MapGrouping::Files,
-        MapFilter {
+    let map = root.filtered_map(MapQuery {
+        grouping: MapGrouping::Files,
+        filter: MapFilter {
             roles: &[RefRole::Read, RefRole::Write],
             minimum_references: 2,
         },
-    );
+        ..MapQuery::default()
+    });
     assert_eq!(
         map.hidden.tests,
         FilterHidden {
@@ -585,7 +587,7 @@ fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
         map.hidden.roles,
         FilterHidden {
             files: 0,
-            dependencies: 1
+            dependencies: 2
         }
     );
     assert_eq!(
@@ -618,19 +620,22 @@ fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
     assert_eq!(evidence.next_offset, Some(1));
     assert_eq!(evidence.items[0].roles.unwrap().len(), 2);
 
-    let grouped = root.filtered_map(
-        MapGrouping::Children,
-        MapFilter {
+    let grouped = root.filtered_map(MapQuery {
+        filter: MapFilter {
             roles: &[RefRole::Read, RefRole::Write, RefRole::Import],
             minimum_references: 4,
         },
-    );
+        ..MapQuery::default()
+    });
     assert_eq!(grouped.dependencies.len(), 1);
     let direction = &grouped.dependencies[0];
     assert_eq!(direction.from, MapItemId::Directory("app"));
     assert_eq!(direction.to, MapItemId::Directory("lib"));
-    assert_eq!(direction.references(), 4);
-    let policy = root.filtered_map(MapGrouping::PolicyModules, MapFilter::default());
+    assert_eq!(direction.references(), 5);
+    let policy = root.filtered_map(MapQuery {
+        grouping: MapGrouping::PolicyModules,
+        ..MapQuery::default()
+    });
     assert!(
         policy
             .items
@@ -665,4 +670,147 @@ fn cycle_identifier_reopens_the_same_membership_after_a_new_load() {
         .view(Scope::Directory("app"), ReferenceFilter::ExcludeTests)
         .unwrap();
     assert!(nested.cycle_by_id(&id).is_none());
+}
+
+#[test]
+fn expanded_map_filters_actual_arrows() {
+    use gosanja_schema::snapshot::RefRole;
+    use gosanja_viewer_model::structure::summary::{MapFilter, MapItemId, MapQuery};
+
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let app = MapItemId::Directory("app");
+    let library = MapItemId::Directory("lib");
+    let filter = MapFilter {
+        roles: &[RefRole::Read, RefRole::Write, RefRole::Import],
+        minimum_references: 0,
+    };
+
+    let collapsed = root.filtered_map(MapQuery {
+        filter,
+        ..MapQuery::default()
+    });
+    let collapsed_arrow = collapsed
+        .dependencies
+        .iter()
+        .find(|edge| edge.from == app && edge.to == library)
+        .unwrap();
+    let children = root.filtered_map(MapQuery {
+        expanded: &[app],
+        filter,
+        ..MapQuery::default()
+    });
+    let outward: Vec<_> = children
+        .dependencies
+        .iter()
+        .filter(|edge| edge.to == library)
+        .collect();
+    assert_eq!(
+        outward
+            .iter()
+            .map(|edge| edge.references())
+            .collect::<Vec<_>>(),
+        [3, 2]
+    );
+    assert_eq!(
+        outward.iter().map(|edge| edge.references()).sum::<usize>(),
+        collapsed_arrow.references()
+    );
+    let child = children
+        .items
+        .iter()
+        .find(|item| item.id == MapItemId::File(A))
+        .unwrap();
+    assert_eq!(child.parent, Some(app));
+    assert!(
+        children
+            .items
+            .iter()
+            .any(|item| item.id == app && item.expanded)
+    );
+    assert!(
+        children
+            .dependencies
+            .iter()
+            .any(|edge| edge.from == MapItemId::File(A) && edge.to == MapItemId::File(B))
+    );
+
+    let minimum = MapFilter {
+        minimum_references: 4,
+        ..filter
+    };
+    let collapsed_above_minimum = root.filtered_map(MapQuery {
+        filter: minimum,
+        ..MapQuery::default()
+    });
+    assert!(
+        collapsed_above_minimum
+            .dependencies
+            .iter()
+            .any(|edge| edge.from == app && edge.to == library)
+    );
+    let expanded_below_minimum = root.filtered_map(MapQuery {
+        expanded: &[app],
+        filter: minimum,
+        ..MapQuery::default()
+    });
+    assert_eq!(expanded_below_minimum.dependencies.len(), 0);
+    assert_eq!(
+        expanded_below_minimum
+            .hidden
+            .minimum_references
+            .dependencies,
+        5
+    );
+}
+
+#[test]
+fn expanded_map_keeps_unplaced_targets_on_the_original_aggregate() {
+    use gosanja_viewer_model::structure::summary::{MapItemId, MapQuery};
+
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let app = MapItemId::Directory("app");
+    let library = MapItemId::Directory("lib");
+    let collapsed = root.filtered_map(MapQuery::default());
+    let original = collapsed
+        .dependencies
+        .iter()
+        .find(|edge| edge.from == app && edge.to == library)
+        .unwrap();
+    let expanded = root.filtered_map(MapQuery {
+        expanded: &[library],
+        ..MapQuery::default()
+    });
+    let placed = expanded
+        .dependencies
+        .iter()
+        .find(|edge| edge.from == app && edge.to == MapItemId::File(C))
+        .unwrap();
+    let residual = expanded
+        .dependencies
+        .iter()
+        .find(|edge| edge.from == app && edge.to == library)
+        .unwrap();
+    assert_eq!(
+        (
+            original.references(),
+            placed.references(),
+            residual.references()
+        ),
+        (6, 5, 1)
+    );
+    let page = PageRequest::default();
+    let mut expanded_sites = placed.evidence(page).unwrap().items;
+    let mut residual_sites = residual.evidence(page).unwrap().items;
+    assert!(residual_sites[0].site.target.is_none());
+    expanded_sites.append(&mut residual_sites);
+    expanded_sites.sort();
+    assert_eq!(original.evidence(page).unwrap().items, expanded_sites);
 }

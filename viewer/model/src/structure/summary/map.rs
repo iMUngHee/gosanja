@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::RefRole;
 
@@ -33,11 +33,21 @@ pub enum MapItemId<'a> {
     File(&'a str),
     Directory(&'a str),
     PolicyModule(&'a str),
+    ModuleDirectory { module: &'a str, path: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MapQuery<'a> {
+    pub grouping: MapGrouping,
+    pub expanded: &'a [MapItemId<'a>],
+    pub filter: MapFilter<'a>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapItem<'a> {
     pub id: MapItemId<'a>,
+    pub parent: Option<MapItemId<'a>>,
+    pub expanded: bool,
     pub counts: ItemCounts,
 }
 
@@ -97,46 +107,68 @@ struct DirectionSites<'a> {
 impl SummaryView<'_, '_> {
     /// Projects visible items and their internal dependencies using one ordered filter sequence.
     ///
-    /// Test-file exclusion precedes any selected role and minimum direction size. Items can remain
-    /// visible without dependencies. The counts attribute each hidden direction to its first filter.
+    /// Test-file exclusion precedes any selected role and minimum direction size. The threshold
+    /// applies to directions between their actual visible endpoints after expanding containers.
+    /// A target without a recorded definition remains on its original aggregate endpoint.
     #[must_use]
-    pub fn filtered_map(&self, grouping: MapGrouping, filter: MapFilter<'_>) -> FilteredMap<'_> {
-        let cards = self.map_cards(grouping);
+    pub fn filtered_map(&self, query: MapQuery<'_>) -> FilteredMap<'_> {
+        let paths = self.map_cards(query.grouping, query.expanded);
         let snapshot = self.summary.graph.snapshot;
-        let mut items = BTreeMap::<_, ItemCounts>::new();
+        let mut items = BTreeMap::<_, MapItem<'_>>::new();
         let mut hidden = FilterTally::default();
-        for (&node, &id) in &cards {
-            if self.includes(node) {
-                let entry = items.entry(id).or_default();
-                entry.files += 1;
-                entry.definitions += snapshot
-                    .definitions_in_file(self.summary.path(node))
-                    .count();
-            } else {
+        for (&node, path) in &paths {
+            if !self.includes(node) {
                 hidden.tests.files += 1;
+                continue;
+            }
+            let definitions = snapshot
+                .definitions_in_file(self.summary.path(node))
+                .count();
+            let mut parent = None;
+            for (index, &id) in path.iter().enumerate() {
+                let entry = items.entry(id).or_insert(MapItem {
+                    id,
+                    parent,
+                    expanded: index + 1 < path.len(),
+                    counts: ItemCounts::default(),
+                });
+                entry.counts.files += 1;
+                entry.counts.definitions += definitions;
+                parent = Some(id);
             }
         }
 
         let mut directions = BTreeMap::<_, DirectionSites<'_>>::new();
-        for pair in &self.summary.pairs {
-            let (Some(&from), Some(&to)) = (cards.get(&pair.from), cards.get(&pair.to)) else {
+        for pair in &self.summary.graph.data.projection.edges {
+            let (Some(source), Some(target)) = (paths.get(&pair.from), paths.get(&pair.to)) else {
                 continue;
             };
-            if from == to {
+            if pair.from == pair.to {
                 continue;
             }
-            let direction = directions.entry((from, to)).or_default();
-            if !self.includes(pair.from) || !self.includes(pair.to) {
-                continue;
-            }
-            for site in pair.evidence(self.summary) {
+            let from = source[source.len() - 1];
+            let visible = self.includes(pair.from) && self.includes(pair.to);
+            for site in &pair.sites {
+                let row = site.reference(snapshot);
+                let to = if row.site.target.is_some() {
+                    target[target.len() - 1]
+                } else {
+                    target[0]
+                };
+                if from == to {
+                    continue;
+                }
+                let direction = directions.entry((from, to)).or_default();
+                if !visible {
+                    continue;
+                }
                 direction.after_tests += 1;
-                if filter.roles.is_empty()
-                    || site
-                        .roles
-                        .is_some_and(|roles| roles.iter().any(|role| filter.roles.contains(role)))
+                if query.filter.roles.is_empty()
+                    || row.roles.is_some_and(|roles| {
+                        roles.iter().any(|role| query.filter.roles.contains(role))
+                    })
                 {
-                    direction.sites.push(site);
+                    direction.sites.push(row);
                 }
             }
         }
@@ -148,7 +180,7 @@ impl SummaryView<'_, '_> {
                     hidden.tests.dependencies += 1;
                 } else if direction.sites.is_empty() {
                     hidden.roles.dependencies += 1;
-                } else if direction.sites.len() < filter.minimum_references {
+                } else if direction.sites.len() < query.filter.minimum_references {
                     hidden.minimum_references.dependencies += 1;
                 } else {
                     direction.sites.sort();
@@ -164,34 +196,31 @@ impl SummaryView<'_, '_> {
 
         FilteredMap {
             basis: self.basis(),
-            items: items
-                .into_iter()
-                .map(|(id, counts)| MapItem { id, counts })
-                .collect(),
+            items: items.into_values().collect(),
             dependencies,
             hidden,
         }
     }
 
-    fn map_cards(&self, grouping: MapGrouping) -> BTreeMap<NodeId, MapItemId<'_>> {
+    fn map_cards(
+        &self,
+        grouping: MapGrouping,
+        expanded: &[MapItemId<'_>],
+    ) -> BTreeMap<NodeId, Vec<MapItemId<'_>>> {
         let base = match &self.selection {
             Selection::Snapshot | Selection::Cycle => ".",
             Selection::Directory(path) => path,
-            Selection::PolicyModule(_) => {
-                let mut dirs = self
-                    .members
-                    .iter()
-                    .map(|&node| directory(self.summary.path(node)));
-                dirs.next()
-                    .map_or(".", |first| dirs.fold(first, common_directory))
-            }
+            Selection::PolicyModule(_) => self.map_directory(&self.members),
         };
+        let expanded: BTreeSet<_> = expanded.iter().copied().collect();
         let mut modules = BTreeMap::new();
+        let mut module_dirs = BTreeMap::new();
         if grouping == MapGrouping::PolicyModules && self.selection != Selection::Cycle {
             for (name, module) in &self.summary.modules {
                 if !module.files.is_subset(&self.members) {
                     continue;
                 }
+                module_dirs.insert(name.as_str(), self.map_directory(&module.files));
                 for &node in &module.files {
                     modules
                         .entry(node)
@@ -204,21 +233,50 @@ impl SummaryView<'_, '_> {
             .iter()
             .map(|&node| {
                 let path = self.summary.path(node);
-                let id = if grouping == MapGrouping::Files || self.selection == Selection::Cycle {
+                let mut id = if grouping == MapGrouping::Files || self.selection == Selection::Cycle
+                {
                     MapItemId::File(path)
                 } else if let Some(Some(module)) = modules.get(&node) {
                     MapItemId::PolicyModule(module)
                 } else {
-                    relative_to(path, base)
-                        .and_then(|relative| {
-                            relative
-                                .find('/')
-                                .map(|end| &path[..path.len() - relative.len() + end])
-                        })
-                        .map_or(MapItemId::File(path), MapItemId::Directory)
+                    child(path, base, None)
                 };
-                (node, id)
+                let mut cards = vec![id];
+                while expanded.contains(&id) {
+                    id = match id {
+                        MapItemId::File(_) => break,
+                        MapItemId::Directory(directory) => child(path, directory, None),
+                        MapItemId::PolicyModule(module) => {
+                            child(path, module_dirs[module], Some(module))
+                        }
+                        MapItemId::ModuleDirectory {
+                            module,
+                            path: directory,
+                        } => child(path, directory, Some(module)),
+                    };
+                    cards.push(id);
+                }
+                (node, cards)
             })
             .collect()
     }
+
+    fn map_directory(&self, nodes: &BTreeSet<NodeId>) -> &str {
+        let mut dirs = nodes.iter().map(|&node| directory(self.summary.path(node)));
+        dirs.next()
+            .map_or(".", |first| dirs.fold(first, common_directory))
+    }
+}
+
+fn child<'a>(path: &'a str, base: &str, module: Option<&'a str>) -> MapItemId<'a> {
+    let directory = relative_to(path, base).and_then(|relative| {
+        relative
+            .find('/')
+            .map(|end| &path[..path.len() - relative.len() + end])
+    });
+    directory.map_or(MapItemId::File(path), |path| {
+        module.map_or(MapItemId::Directory(path), |module| {
+            MapItemId::ModuleDirectory { module, path }
+        })
+    })
 }

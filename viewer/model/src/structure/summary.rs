@@ -26,7 +26,7 @@ pub use dependencies::{
 };
 pub use map::{
     FilterHidden, FilterTally, FilteredDependency, FilteredMap, MapFilter, MapGrouping, MapItem,
-    MapItemId,
+    MapItemId, MapQuery,
 };
 pub use policy::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,

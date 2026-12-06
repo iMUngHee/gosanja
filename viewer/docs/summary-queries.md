@@ -72,12 +72,16 @@ the originating query.
 | `SummaryView::compare` | The other `SummaryView<'_, '_>` → `Comparison<'_>` with figure values and compatibility reasons. |
 | `SummaryView::policy`, `compare_policy` | Typed `PolicyRule<'_>` evidence → `PolicyView<'_>` or `PolicyComparison<'_>`. Policy pages are optional when the selected scope cannot be attributed from the report. |
 
-For the map, call `view.filtered_map(grouping: MapGrouping, filter: MapFilter<'_>)`
-and use its `FilteredMap<'_>` as the source for cards, directions and filter
-chips. The view supplies the test file basis. Set the selected reference roles
-and the minimum number of sites in `MapFilter`. Roles are an OR selection.
+For the map, call `view.filtered_map(query: MapQuery<'_>)` and use its `FilteredMap<'_>` as the source for cards, directions and filter
+chips. The view supplies the test file basis. Set the grouping and expanded item IDs
+in `MapQuery`, and the selected roles and minimum site count in `MapFilter`. Roles are an OR selection.
 One site contributes once, including when it carries several selected roles.
-The minimum is applied to the grouped direction after tests and roles.
+The minimum is applied to each actual direction after tests and roles. Expand
+a shown parent by including its `MapItemId` in the next request. A child
+carries the parent ID for layout. Sites move to visible descendants when
+their endpoint location identifies the descendant. A site without a placed
+target definition stays on its original aggregate endpoint. Thresholds and
+hidden counts describe the resulting visible directions.
 `hidden` attributes each removed dependency to the first filter that removed it.
 Files hidden by tests are counted separately. Items remain visible when
 their references disappear. Call the filtered direction's `evidence` to page
