@@ -39,7 +39,7 @@ impl Schemas {
                 .expect("schema registers");
             count += 1;
         }
-        assert_eq!(count, 22, "the specification names twenty-two schemas");
+        assert_eq!(count, 23, "the specification names twenty-three schemas");
         Self {
             registry: registry
                 .prepare()

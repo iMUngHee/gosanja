@@ -35,7 +35,7 @@ impl std::error::Error for PublishError {}
 
 /// Whether `out` may be used: it is missing, an empty directory, or an earlier output whose
 /// manifest has `format` equal to `marker`. `Ok(true)` means there is something to replace.
-fn replaceable(out: &Path, marker: &str) -> Result<bool, PublishError> {
+fn replaceable(out: &Path, marker: Option<&str>) -> Result<bool, PublishError> {
     let meta = match fs::symlink_metadata(out) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
@@ -45,7 +45,8 @@ fn replaceable(out: &Path, marker: &str) -> Result<bool, PublishError> {
             return Ok(true);
         }
         let manifest = out.join("manifest.json");
-        if fs::symlink_metadata(&manifest).is_ok_and(|m| m.is_file())
+        if let Some(marker) = marker
+            && fs::symlink_metadata(&manifest).is_ok_and(|m| m.is_file())
             && fs::File::open(manifest)
                 .ok()
                 .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
@@ -54,8 +55,12 @@ fn replaceable(out: &Path, marker: &str) -> Result<bool, PublishError> {
             return Ok(true);
         }
     }
+    let expected = marker.map_or_else(
+        || "an empty directory".to_owned(),
+        |marker| format!("an empty directory or an earlier {marker}"),
+    );
     Err(PublishError::Refused(format!(
-        "{} is not an empty directory or an earlier {marker}",
+        "{} is not {expected}",
         out.display()
     )))
 }
@@ -86,14 +91,28 @@ pub fn publish_guarded(
     out: &Path,
     write: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), PublishError> {
-    publish_with(protected, marker, out, write, |a, b| fs::rename(a, b))
+    publish_with(
+        protected,
+        Some(marker),
+        out,
+        |stage| Ok(write(stage)?),
+        |a, b| fs::rename(a, b),
+    )
+}
+
+pub(crate) fn publish_empty(
+    protected: &[&Path],
+    out: &Path,
+    write: impl FnOnce(&Path) -> Result<(), PublishError>,
+) -> Result<(), PublishError> {
+    publish_with(protected, None, out, write, |a, b| fs::rename(a, b))
 }
 
 fn publish_with(
     protected: &[&Path],
-    marker: &str,
+    marker: Option<&str>,
     out: &Path,
-    write: impl FnOnce(&Path) -> io::Result<()>,
+    write: impl FnOnce(&Path) -> Result<(), PublishError>,
     install: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<(), PublishError> {
     let out = guarded_path(protected, out, "directory")?;
@@ -314,9 +333,9 @@ mod tests {
         fs::write(out.join("data"), [0, 255]).unwrap();
         let err = publish_with(
             &[&root],
-            FORMAT,
+            Some(FORMAT),
             &out,
-            |stage| fs::write(stage.join("new"), "new"),
+            |stage| Ok(fs::write(stage.join("new"), "new")?),
             |_, destination| {
                 assert!(!destination.exists());
                 Err(io::Error::other("injected install failure"))
@@ -343,9 +362,9 @@ mod tests {
         fs::write(out.join("entities.jsonl"), [0, 255, b'\n']).unwrap();
         let err = publish_with(
             &[&old, &new],
-            "gosanja-diff",
+            Some("gosanja-diff"),
             &out,
-            |stage| fs::write(stage.join("manifest.json"), "replacement"),
+            |stage| Ok(fs::write(stage.join("manifest.json"), "replacement")?),
             |_, destination| {
                 assert!(!destination.exists(), "the earlier diff was moved aside");
                 Err(io::Error::other("injected install failure"))

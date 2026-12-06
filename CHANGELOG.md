@@ -27,6 +27,12 @@ change may break compatibility, and an entry here says so when it does.
 - Core callers can use `bundle::write_archive_with_options` to preserve,
   omit, or supply a checked attachment. The existing `write_archive`
   signature preserves any complete valid attachment.
+- Bundle 1.0 has a comparison profile for two ordered snapshots, their
+  attachments and the diff. Use `diff OLD NEW --bundle --out FILE.gj`
+  to export it. Shared originals occupy one ZIP member. Validation
+  recomputes the diff. Unpack restores `old/`, `new/` and `diff/`, and
+  `pack --comparison` restores their canonical ZIP. Native readers can use
+  `gosanja_core::bundle::open_comparison`.
 - The Snapshot viewer opens local and hosted `.gj` bundles and automatically
   shows verified originals from a bundle or a sourceful directory. Choose
   **Open snapshot URL** from the command field to open either hosted format.

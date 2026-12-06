@@ -5,7 +5,7 @@ These documents define the normative interfaces of gosanja.
 | Document | Interface | Version |
 | --- | --- | --- |
 | [snapshot.md](snapshot.md) | the snapshot the engine writes | schema 0.9 |
-| [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and single-file transport | source-set 1.0, bundle 1.0 |
+| [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle 1.0 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
 | [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schema 0.8 |
 | [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1 and 0.2 |
@@ -38,7 +38,7 @@ same commit as the specification, schemas, goldens and changelog.
 | gosanja release | the workspace package version, semver | the command line and the Rust API |
 | snapshot schema | `schema` in `manifest.json` | the eight graph files |
 | source-set schema | `schema` in `sources.json` | the declaration and original bytes keyed by digest |
-| bundle schema | `schema` in `bundle.json` | the archive profile, member names and envelope |
+| bundle schema | `schema` in `bundle.json` or `comparison.json` | the archive profile, member names and envelope |
 | adapter contract | `contract` in an adapter's manifest and `result.json` | `describe`, `index` and every file an adapter writes |
 | diff schema | `schema` in a diff's `manifest.json` | every file of a diff |
 | structure report schema | `format-version` in a JSON report, 2 for current check and 1 for explain and archived checks | `structure` JSON and command exit codes |

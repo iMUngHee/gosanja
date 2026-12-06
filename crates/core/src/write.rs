@@ -252,13 +252,7 @@ pub fn write_snapshot(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
 }
 
 /// The five files of a diff, in the order `spec/diff.md` lists them.
-pub const DIFF_FILES: [&str; 5] = [
-    "manifest.json",
-    "entities.jsonl",
-    "externals.jsonl",
-    "relations.jsonl",
-    "candidates.jsonl",
-];
+pub const DIFF_FILES: [&str; 5] = gosanja_schema::bundle::DIFF_NAMES;
 
 /// Writes the five files of `comparison` into `dir`.
 ///

@@ -8,12 +8,15 @@ const USAGE: &str = "usage:
   gosanja index --scip <file> --root <dir> --out <dir>
   gosanja pack <snapshot-dir> --out <file.gj> [--without-sources]
                 [--config <path> | --without-structure-report]
-  gosanja unpack <file.gj> --out <snapshot-dir>
+  gosanja pack --comparison <comparison-dir> --out <file.gj>
+  gosanja unpack <file.gj> --out <directory>
   gosanja adapter list
   gosanja adapter describe <name or path>
   gosanja llms
   gosanja validate <snapshot> [--root <dir>]
+  gosanja validate <comparison.gj>
   gosanja diff <old> <new> --out <dir>
+  gosanja diff <old> <new> --bundle --out <file.gj>
   gosanja structure check <snapshot> [--previous <snapshot>]
                           [--config <path>] [--format text|json] [--timings]
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]

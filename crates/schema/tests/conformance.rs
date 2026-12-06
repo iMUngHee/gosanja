@@ -38,3 +38,16 @@ fn source_attachment_descriptors_match_their_closed_schemas() {
     check_sources_descriptor(br#"{"format":"gosanja-snapshot-sources","schema":"1.0","extra":1}"#)
         .unwrap_err();
 }
+
+#[test]
+fn comparison_declaration_matches_the_schema_and_fixed_wire_format() {
+    let path = support::repository().join("fixtures/comparison-bundle/expected/comparison.json");
+    let bytes = std::fs::read(path).unwrap();
+    let descriptor = gosanja_schema::bundle::ComparisonDescriptor::read(&bytes).unwrap();
+    assert_eq!(descriptor.bytes(), bytes);
+    let schema = support::Schemas::load();
+    let mut document = serde_json::from_slice(&bytes).unwrap();
+    schema.assert_valid("comparison-bundle", &document);
+    document["new-snapshot-id"] = serde_json::json!("sha256:000");
+    schema.assert_invalid("comparison-bundle", &document);
+}

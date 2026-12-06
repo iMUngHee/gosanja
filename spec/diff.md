@@ -46,7 +46,7 @@ Every file is always present. The conventions for paths, ranges and versions are
 
 ## Inputs
 
-Each input is a snapshot directory. It is read under the reader rules of
+Each input is a snapshot directory or a single-snapshot ZIP. It is read under the reader rules of
 [README.md](README.md) and checked with the validator without sources. A snapshot of another
 schema version, one with no scope or several, or one with any diagnostic is refused before
 anything is written. That includes the snapshots kept frozen in `fixtures/diff-public`, which
@@ -54,6 +54,11 @@ stay at schema 0.2, the schema they were measured at. A snapshot reader of 0.9 r
 scratch copies whose `schema` is re-stamped are compared in the repository's tests.
 
 A diff reader of schema 0.3 refuses a diff written with schema 0.2.
+
+An output directory keeps the five files listed above. With `--bundle`,
+`gosanja diff` writes the same diff with both input snapshots in one
+[comparison ZIP](snapshot-bundle.md#comparison-profile). Comparison
+admission makes the ordered input byte identities explicit.
 
 ## Identity across the two snapshots
 

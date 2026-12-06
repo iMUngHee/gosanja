@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use gosanja_core::bundle::Input;
+use gosanja_core::bundle::{Input, SnapshotInputRefused};
 use gosanja_core::validate::{self, ReadSnapshot};
 
 use crate::command::{Failure, INPUT_FAILED, REFUSED, fail};
@@ -16,8 +16,14 @@ pub(super) struct Checked {
 
 pub(super) fn checked(path: &Path) -> Result<Checked, Failure> {
     let mut phase = Instant::now();
-    let mut input = Input::open(path)
-        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
+    let mut input = Input::open(path).map_err(|error| {
+        let code = if SnapshotInputRefused::matches(&error) {
+            REFUSED
+        } else {
+            INPUT_FAILED
+        };
+        fail(code, format!("{}: {error}", path.display()))
+    })?;
     let mut files = input.read_manifest();
     let manifest_read = phase.elapsed();
     let refuse = |error| fail(REFUSED, format!("{}: {error}", path.display()));

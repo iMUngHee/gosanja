@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "comparison-bundle.schema.json",
+  "title": "Gosanja comparison bundle declaration",
+  "type": "object",
+  "properties": {
+    "format": {"const": "gosanja-comparison-bundle"},
+    "schema": {"const": "1.0"},
+    "old-snapshot-id": {"$ref": "#/$defs/sha256"},
+    "new-snapshot-id": {"$ref": "#/$defs/sha256"},
+    "diff-id": {"$ref": "#/$defs/sha256"}
+  },
+  "required": ["format", "schema", "old-snapshot-id", "new-snapshot-id", "diff-id"],
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {"type": "string", "minLength": 71, "maxLength": 71, "pattern": "^sha256:[0-9a-f]{64}$"}
+  }
+}

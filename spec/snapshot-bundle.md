@@ -63,9 +63,11 @@ a bundle, and verify the attachment before using its evidence.
 ## ZIP envelope
 
 The archive is a canonical single-disk ZIP32 profile with stored entries
-(method 0). It contains only `bundle.json`, the eight graph files, and,
-if declared, `sources.json` and exactly the source members above.
-It can also contain the complete structure attachment. `bundle.json` holds exactly the following UTF-8 bytes with a final LF.
+(method 0). This version defines a snapshot profile and a comparison
+profile. A snapshot ZIP contains `bundle.json`, the eight graph files,
+and, if declared, `sources.json` and exactly its source members. It
+can also contain the complete structure attachment.
+`bundle.json` holds exactly the following UTF-8 bytes with a final LF.
 
 ```json
 {"format":"gosanja-snapshot-bundle","schema":"1.0"}
@@ -96,6 +98,70 @@ is at most 8 MiB, with at most 65,534 entries. One graph file is at most
 128 MiB, and the eight together are at most 256 MiB. Descriptors are at most
 4 KiB each. The source-set limits also apply. A reader checks lengths,
 names, offsets and allocation limits before reading bodies.
+
+## Comparison profile
+
+A comparison is the second ZIP profile of bundle schema 1.0. It uses
+`comparison.json` as its first member and declares format
+`gosanja-comparison-bundle`. The
+[comparison declaration schema](schema/comparison-bundle.schema.json)
+requires `format`, `schema`, `old-snapshot-id`, `new-snapshot-id` and
+`diff-id`. Its canonical form writes those exact fields in that order
+as compact UTF-8 JSON followed by LF. IDs are `sha256:` followed by 64
+lowercase hexadecimal digits. Use the graph framing in
+[structure report inputs](structure.md#inputs) for snapshot IDs. For
+the diff ID use the same name, presence and byte-length framing with
+each of the five required [diff files](diff.md) in its specification
+order. Feed the logical filenames into these hashes. Equal snapshot
+IDs are valid for a comparison of a graph with itself.
+
+The physical member names are restricted to the following set.
+
+| Members | Content |
+| --- | --- |
+| `comparison.json` | The comparison declaration. |
+| `old-` and `new-` plus the eight graph filenames per side | The old and new snapshots, respectively. |
+| `old-sources.json`, `new-sources.json` | The original source-set declaration for each side that carries one. |
+| `old-` and `new-` plus each name in the structure triplet | The complete structure attachment for each side that carries one. |
+| `diff-` plus each of the five diff filenames | The diff of the ordered old and new snapshots. |
+| `source-<sha256>` | Exactly the union of source members declared by the two sides. |
+
+All local and central names are flat. Use the same canonical ZIP records,
+sorting, local-header and CRC validation as snapshot ZIPs. A comparison
+is at most 1 GiB including headers. The same ZIP entry count and central
+directory limits apply. Each graph and the diff independently have a
+128 MiB per-table limit and a 256 MiB aggregate. Declare comparisons in
+at most 4 KiB. Source-set and structure limits apply to each side. The
+unique source pool is also at most 768 MiB. Admission checks the required
+members, per-side all-or-none structure triplets and byte limits before
+loading bodies.
+
+A side declares originals exactly as a single snapshot does. Resolve
+the required digests from that side's graph and declaration. A shared
+payload occupies one ZIP member, and all declaring rows must have the
+same size. Readers verify exact size and SHA-256. A side without its
+source declaration exposes none of the pool. Writers verify the bytes
+of every declaring input, including both copies of an original shared
+by two independently supplied snapshots. Unpack restores a separate
+copy for each declaring side. Each structure attachment is verified
+against its own side by the rules above.
+
+Transport verification checks both graph IDs, the diff ID and the
+verified source and structure payloads. Native Gosanja additionally
+recomputes the diff under the diff 0.8 comparator on the exact ordered
+graph bytes carried by this profile. Both graphs pass the usual
+single-scope diff admission. For a supplied diff, require a valid
+manifest with `tool.name` equal to `gosanja` and compare the five
+canonical files after using only its recorded `tool.version` in the
+recomputed manifest. The ordinary comparator handles differing
+recorded layers and provenance through `not_compared` and side
+metadata. If the content fails derivation with matching hashes,
+regenerate it using `gosanja diff OLD NEW --bundle`. Transport hashes
+alone establish the identity of the carried bytes. The commit evidence
+format has its own filename-and-hash list. Once published, readers of
+profile 1.0 retain its verification rules for existing canonical diffs.
+Incompatible new graph, diff or comparison derivation rules require
+a new profile revision.
 
 ## Compatibility and commands
 
@@ -143,6 +209,43 @@ existing file, export to a supported filesystem and copy the completed
 file. Capture and export can require temporary space beside the
 destination. `validate`, `diff` and `structure` admit bundles and
 directories. Graph-only queries read graph members.
+
+### Comparison commands
+
+```sh
+gosanja diff old-snapshot new-snapshot --bundle --out comparison.gj
+gosanja validate comparison.gj
+gosanja unpack comparison.gj --out restored
+gosanja pack --comparison restored --out repacked.gj
+```
+
+The bundled diff command accepts two individual snapshot directories or
+snapshot ZIP files and calculates the diff it writes. Directory inputs
+must contain regular recognized members with complete attachments and
+declared source sets. To attach a bare policy, first pack that snapshot
+separately. Unbundled diff continues to read only the two graph inputs.
+Ordinary snapshot commands refuse a comparison as a stand-in for one
+side. Validate checks a comparison without checkout roots and refuses
+`--root` for a comparison.
+
+Unpack admits the container and declaration, then checks the destination
+before loading comparison component bodies. It restores exactly the
+`old`, `new` and `diff` directories with their member bytes and requires
+an absent or empty destination. With `--comparison`, pack expects
+exactly those three component directories and preserves the supplied
+matching canonical diff. Pack refuses snapshot-specific policy or
+capture options in this mode. A later pack reproduces the canonical
+comparison ZIP byte for byte.
+
+Bundle writers require a fresh output filename and refuse overlaps or
+existing filenames before reading comparison data. Usage, wrong input
+kind, unsupported version, or destination refusals exit 2. Invalid or
+unreadable input and write failures exit 3 for write and unpack.
+Validate exits 1 for invalid admitted comparison payloads and 3 for
+metadata or I/O failures before admission. A failed stage leaves the
+existing destination intact. If a comparison exceeds the aggregate
+archive limit, use three directories or pack the two snapshots without
+originals before exporting a comparison.
 
 Open a local `.gj` in Snapshot through the file chooser or drop target.
 A directory hosted at a static base URL can serve the source set beside

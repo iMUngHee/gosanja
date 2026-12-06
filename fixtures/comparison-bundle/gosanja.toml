@@ -1,0 +1,11 @@
+# The new side of the comparison fixture records this policy.
+format-version = 1
+
+[scope]
+include = ["src/"]
+
+[[rule]]
+name = "file-dependencies"
+kind = "allowed-dependencies"
+group-by = "file"
+allowed = []

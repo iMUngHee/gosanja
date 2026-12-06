@@ -53,11 +53,19 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         Some("pack") => snapshot::pack(&Options::parse_with_switches(
             rest,
             &["--out", "--config"],
-            &["--without-sources", "--without-structure-report"],
+            &[
+                "--comparison",
+                "--without-sources",
+                "--without-structure-report",
+            ],
         )?),
         Some("unpack") => snapshot::unpack(&Options::parse(rest, &["--out"])?),
         Some("validate") => snapshot::validate(&Options::parse(rest, &["--root"])?),
-        Some("diff") => snapshot::diff(&Options::parse(rest, &["--out"])?),
+        Some("diff") => snapshot::diff(&Options::parse_with_switches(
+            rest,
+            &["--out"],
+            &["--bundle"],
+        )?),
         Some("structure") => structure::run(rest),
         Some("llms") if rest.is_empty() => {
             let mut stdout = io::stdout().lock();

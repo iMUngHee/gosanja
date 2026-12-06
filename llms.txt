@@ -24,6 +24,10 @@ attachment or evaluates a bare policy in the input directory, or one
 selected with `--config` when there are no structure members. Use
 `--without-structure-report` to skip the policy and report on either
 export. See [snapshot bundles](spec/snapshot-bundle.md).
+Use `diff OLD NEW --bundle --out comparison.gj` to carry both snapshots
+and their diff in one file. `validate comparison.gj` checks the ordered
+pair and recomputes the diff. `unpack` restores `old/`, `new/` and
+`diff/`. Use `pack --comparison` on that directory to reproduce it.
 `structure` with `--format json` writes one JSON report to stdout. Its
 policy is a TOML file, `gosanja.toml` by default. Snapshot explain reads an
 indexed module or file. Declaration-only explain reads the policy for a

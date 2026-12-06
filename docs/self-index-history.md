@@ -102,6 +102,18 @@ Record the measurement platform and tool versions alongside the results.
 The numbers describe observed structure and evidence coverage. Read changes in
 counts alongside the gap kinds and the scope of the two inputs.
 
+### Carrying one comparison as a ZIP
+
+When the measurement needs portable originals, build a comparison-capable
+engine and matching adapters. Index each chosen old and new source with
+the same tools and layers, leaving source capture and root policy capture
+enabled. Validate both snapshot directories against their respective roots.
+Export the pair with `gosanja diff OLD NEW --bundle --out comparison.gj`,
+then run `gosanja validate comparison.gj`. Record the archive size, member
+count, and the overlap in original digests between the two snapshots.
+To audit the copy, unpack and compare both restored snapshots and their
+diff to the original measured directories.
+
 ## diff (0.1.0 -> 0.2.0, tool-version: 0.2.0)
 
 Measured on 2026-11-27 on Linux x86-64. Both sources were untagged. The old

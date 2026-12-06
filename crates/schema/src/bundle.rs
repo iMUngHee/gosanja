@@ -6,6 +6,19 @@ use serde::Deserialize;
 
 use crate::snapshot::FileRow;
 
+mod comparison;
+
+pub use comparison::{
+    COMPARISON_NAME, ComparisonArchive, ComparisonDescriptor, ComparisonSide, DIFF_NAMES,
+};
+
+/// The kind admitted by a canonical ZIP directory.
+#[derive(Debug)]
+pub enum ArchiveProfile {
+    Snapshot(Archive),
+    Comparison(ComparisonArchive),
+}
+
 pub const GRAPH_NAMES: [&str; 8] = [
     "manifest.json",
     "files.jsonl",
@@ -64,17 +77,29 @@ const DATE: u16 = 33;
 
 /// An archive or source set that does not meet its format contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Invalid(String);
+pub struct Invalid {
+    reason: String,
+    unsupported_comparison: bool,
+}
 
 impl Invalid {
     fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+        Self {
+            reason: reason.into(),
+            unsupported_comparison: false,
+        }
+    }
+
+    /// Whether the comparison declaration names an unsupported format or revision.
+    #[must_use]
+    pub const fn is_unsupported_comparison(&self) -> bool {
+        self.unsupported_comparison
     }
 }
 
 impl fmt::Display for Invalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.reason)
     }
 }
 
@@ -221,7 +246,55 @@ impl Directory {
     /// # Errors
     ///
     /// Rejects unexpected metadata, entries, names, lengths or local record positions.
-    pub fn read(self, mut bytes: &[u8]) -> Result<Archive, Invalid> {
+    pub fn read(self, bytes: &[u8]) -> Result<Archive, Invalid> {
+        let entries = self.read_entries(bytes, Entry::new)?;
+        let archive = Archive::new(entries)?;
+        self.check_local_extent(archive.directory().offset)?;
+        Ok(archive)
+    }
+
+    /// Admits a comparison directory without opening its members.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid ZIP metadata or an incomplete comparison layout.
+    pub fn read_comparison(self, bytes: &[u8]) -> Result<ComparisonArchive, Invalid> {
+        let entries = self.read_entries(bytes, Entry::comparison)?;
+        let archive = ComparisonArchive::new(entries)?;
+        self.check_local_extent(archive.directory_offset())?;
+        Ok(archive)
+    }
+
+    /// Admits a supported ZIP profile using its first canonical member.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unsupported or malformed ZIP metadata.
+    pub fn read_any(self, bytes: &[u8]) -> Result<ArchiveProfile, Invalid> {
+        let comparison = bytes.get(..CENTRAL_LEN).is_some_and(|record| {
+            usize::from(read_u16(record, 28)) == COMPARISON_NAME.len()
+                && bytes.get(CENTRAL_LEN..CENTRAL_LEN + COMPARISON_NAME.len())
+                    == Some(COMPARISON_NAME.as_bytes())
+        });
+        if comparison {
+            self.read_comparison(bytes).map(ArchiveProfile::Comparison)
+        } else {
+            self.read(bytes).map(ArchiveProfile::Snapshot)
+        }
+    }
+
+    fn check_local_extent(self, offset: u32) -> Result<(), Invalid> {
+        if offset != self.offset {
+            return Err(Invalid::new("ZIP directory and local records disagree"));
+        }
+        Ok(())
+    }
+
+    fn read_entries(
+        self,
+        mut bytes: &[u8],
+        entry: fn(&str, u32, u32, u32) -> Result<Entry, Invalid>,
+    ) -> Result<Vec<Entry>, Invalid> {
         if bytes.len() != self.size as usize {
             return Err(Invalid::new("truncated ZIP directory"));
         }
@@ -237,7 +310,7 @@ impl Directory {
             let name = std::str::from_utf8(&record[CENTRAL_LEN..]).map_err(|error| {
                 Invalid::new(format!("invalid ZIP member name encoding: {error}"))
             })?;
-            let entry = Entry::new(
+            let entry = entry(
                 name,
                 read_u32(record, 42),
                 read_u32(record, 24),
@@ -251,11 +324,12 @@ impl Directory {
             bytes = &bytes[end..];
             entries.push(entry);
         }
-        let archive = Archive::new(entries)?;
-        if !bytes.is_empty() || archive.directory().offset != self.offset {
-            return Err(Invalid::new("ZIP directory and local records disagree"));
+        if !bytes.is_empty() {
+            return Err(Invalid::new(
+                "ZIP directory has bytes after the last member",
+            ));
         }
-        Ok(archive)
+        Ok(entries)
     }
 }
 
@@ -275,19 +349,12 @@ impl Entry {
     ///
     /// Rejects names outside the bundle contract and exceeded size or position limits.
     pub fn new(name: &str, offset: u32, size: u32, crc: u32) -> Result<Self, Invalid> {
-        let limit = if GRAPH_NAMES.contains(&name) {
-            MAX_TABLE
-        } else if matches!(name, BUNDLE_NAME | SOURCES_NAME | STRUCTURE_NAME) {
-            MAX_DESCRIPTOR
-        } else if name == STRUCTURE_POLICY_NAME {
-            MAX_STRUCTURE_POLICY
-        } else if name == STRUCTURE_REPORT_NAME {
-            MAX_STRUCTURE_REPORT
-        } else if is_source_name(name) {
-            MAX_SOURCE
-        } else {
-            return Err(Invalid::new(format!("unexpected ZIP member {name:?}")));
-        };
+        let limit = snapshot_member_limit(name)
+            .ok_or_else(|| Invalid::new(format!("unexpected ZIP member {name:?}")))?;
+        Self::bounded(name, offset, size, crc, limit)
+    }
+
+    fn bounded(name: &str, offset: u32, size: u32, crc: u32, limit: u32) -> Result<Self, Invalid> {
         if size > limit
             || u64::from(offset) + LOCAL_LEN as u64 + name.len() as u64 + u64::from(size)
                 > u64::from(MAX_BUNDLE)
@@ -391,10 +458,27 @@ impl Entry {
         if self.name == BUNDLE_NAME && bytes != BUNDLE_DESCRIPTOR {
             return Err(Invalid::new("unsupported or noncanonical bundle.json"));
         }
-        if self.name == STRUCTURE_NAME {
+        if self.name == STRUCTURE_NAME || comparison::side_structure_descriptor(&self.name) {
             check_structure_descriptor(bytes)?;
         }
+        if self.name == COMPARISON_NAME {
+            ComparisonDescriptor::read(bytes)?;
+        }
         Ok(())
+    }
+}
+
+fn snapshot_member_limit(name: &str) -> Option<u32> {
+    if GRAPH_NAMES.contains(&name) {
+        Some(MAX_TABLE)
+    } else if matches!(name, BUNDLE_NAME | SOURCES_NAME | STRUCTURE_NAME) {
+        Some(MAX_DESCRIPTOR)
+    } else if name == STRUCTURE_POLICY_NAME {
+        Some(MAX_STRUCTURE_POLICY)
+    } else if name == STRUCTURE_REPORT_NAME {
+        Some(MAX_STRUCTURE_REPORT)
+    } else {
+        is_source_name(name).then_some(MAX_SOURCE)
     }
 }
 
@@ -409,30 +493,24 @@ impl Archive {
     ///
     /// Rejects gaps, duplicates, absent required graph files and exceeded limits.
     pub fn new(entries: Vec<Entry>) -> Result<Self, Invalid> {
-        let mut end = 0;
-        let mut previous = "";
         let mut graph = 0;
         let mut sources = 0;
         for entry in &entries {
-            if entry.name() <= previous || entry.offset != end {
-                return Err(Invalid::new(
-                    "ZIP members must be distinct, sorted and contiguous",
-                ));
+            if snapshot_member_limit(entry.name()).is_none_or(|limit| entry.size > limit) {
+                return Err(Invalid::new(format!(
+                    "unexpected ZIP member {:?}",
+                    entry.name()
+                )));
             }
-            previous = entry.name();
-            end = entry.tail();
             if GRAPH_NAMES.contains(&entry.name()) {
                 graph += u64::from(entry.size);
             } else if is_source_name(entry.name()) {
                 sources += u64::from(entry.size);
             }
         }
-        let archive = Self(entries);
-        if archive.0.len() > usize::from(MAX_ENTRIES) || graph > MAX_GRAPH || sources > MAX_SOURCES
-        {
-            return Err(Invalid::new(
-                "ZIP membership or aggregate payload size exceeds limit",
-            ));
+        let archive = Self::layout(entries)?;
+        if graph > MAX_GRAPH || sources > MAX_SOURCES {
+            return Err(Invalid::new("ZIP aggregate payload size exceeds limit"));
         }
         if GRAPH_NAMES
             .iter()
@@ -455,6 +533,25 @@ impl Archive {
                 "ZIP structure attachment requires structure.json, structure-report.json and gosanja.toml",
             ));
         }
+        Ok(archive)
+    }
+
+    fn layout(entries: Vec<Entry>) -> Result<Self, Invalid> {
+        if entries.len() > usize::from(MAX_ENTRIES) {
+            return Err(Invalid::new("ZIP membership exceeds limit"));
+        }
+        let mut end = 0;
+        let mut previous = "";
+        for entry in &entries {
+            if entry.name() <= previous || entry.offset != end {
+                return Err(Invalid::new(
+                    "ZIP members must be distinct, sorted and contiguous",
+                ));
+            }
+            previous = entry.name();
+            end = entry.tail();
+        }
+        let archive = Self(entries);
         let directory = archive.directory();
         if directory.size > MAX_DIRECTORY
             || u64::from(directory.offset) + u64::from(directory.size) + u64::from(END_LEN)

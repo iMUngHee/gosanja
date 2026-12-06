@@ -228,7 +228,7 @@ this entry when the adapter's policy and witnesses exist.
 ## What is deliberately not here
 
 - No query interface in the engine and no storage engine. A snapshot is files.
-- The eight graph files carry paths, sizes and digests. The [source set and structure attachment](../spec/snapshot-bundle.md) carry exact originals and the policy with its input-bound report. The bundle transports these optional members with the graph.
+- The eight graph files carry paths, sizes and digests. The [source set and structure attachment](../spec/snapshot-bundle.md) carry exact originals and the policy with its input-bound report. The snapshot bundle transports these optional members with the graph. A comparison bundle carries the ordered snapshot graphs, their attachments and the diff, sharing originals by content digest. The native reader recomputes the diff from the carried graphs.
 - No incremental indexing. Every row is tied to a file, which keeps that possible later.
 - No adapter for a language other than Rust, Go, TypeScript and JavaScript, and no calls layer
   for Go or TypeScript (see [adapters/go.md](adapters/go.md) and

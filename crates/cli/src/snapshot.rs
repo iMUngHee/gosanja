@@ -1,4 +1,6 @@
-use gosanja_core::bundle::{ArchiveOptions, StructureExport, StructureLayout};
+use gosanja_core::bundle::{
+    ArchiveOptions, Opened, SnapshotInputRefused, StructureExport, StructureLayout,
+};
 use gosanja_core::write::{self, FsSource, SourceReader};
 use gosanja_core::{bundle, publish, validate};
 use gosanja_schema::bundle::STRUCTURE_POLICY_NAME;
@@ -8,12 +10,35 @@ use crate::structure::AttachmentPolicy;
 
 pub(super) fn validate(options: &Options) -> Result<(), Failure> {
     let [snapshot] = options.positional.as_slice() else {
-        return Err(usage("validate takes one snapshot"));
+        return Err(usage("validate takes one snapshot or comparison bundle"));
     };
     // The version is decided from the manifest alone, before any table is opened and before
     // the root is resolved; unreadable tables become diagnostics, reported after that.
-    let mut input = bundle::Input::open(snapshot)
-        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", snapshot.display())))?;
+    let mut input = match bundle::admit(snapshot).map_err(|error| {
+        fail(
+            error.exit_code(),
+            format!("{}: {error}", snapshot.display()),
+        )
+    })? {
+        Opened::Snapshot(input) => input,
+        Opened::Comparison(_) if options.get("--root").is_some() => {
+            return Err(usage("--root requires a single snapshot"));
+        }
+        Opened::Comparison(comparison) => {
+            return comparison.verify().map(drop).map_err(|error| {
+                let code = match &error {
+                    publish::PublishError::Refused(_) => REFUSED,
+                    publish::PublishError::Io(error)
+                        if error.kind() == std::io::ErrorKind::InvalidData =>
+                    {
+                        VALIDATION_FAILED
+                    }
+                    publish::PublishError::Io(_) => INPUT_FAILED,
+                };
+                fail(code, format!("{}: {error}", snapshot.display()))
+            });
+        }
+    };
     let mut files = input.read_manifest();
     validate::check_version(&files)
         .map_err(|refusal| fail(REFUSED, format!("{}: {refusal}", snapshot.display())))?;
@@ -57,6 +82,23 @@ pub(super) fn pack(options: &Options) -> Result<(), Failure> {
     let out = options.require("--out")?;
     let config = options.get("--config");
     let omit = options.has("--without-structure-report");
+    let without_sources = options.has("--without-sources");
+    if options.has("--comparison") {
+        if config.is_some() || omit || without_sources {
+            return Err(usage(
+                "--comparison cannot be combined with snapshot pack options",
+            ));
+        }
+        return publish::publish_bundle(&[directory], out, |_, file| {
+            if directory.is_file() && matches!(bundle::admit(directory)?, Opened::Comparison(_)) {
+                return Err(publish::PublishError::Refused(
+                    "comparison pack expects the directory restored by unpack".into(),
+                ));
+            }
+            bundle::pack_comparison(directory, file)
+        })
+        .map_err(|error| fail(error.exit_code(), error.to_string()));
+    }
     if omit && config.is_some() {
         return Err(usage(
             "--config and --without-structure-report cannot be combined",
@@ -65,14 +107,20 @@ pub(super) fn pack(options: &Options) -> Result<(), Failure> {
     let mut decided = None;
     publish::publish_bundle(&[directory], out, |_, file| {
         let mut export = ArchiveOptions {
-            without_sources: options.has("--without-sources"),
+            without_sources,
             structure: StructureExport::Preserve,
         };
+        let mut input = bundle::Input::open(directory).map_err(|error| {
+            if SnapshotInputRefused::matches(&error) {
+                publish::PublishError::Refused(error.to_string())
+            } else {
+                error.into()
+            }
+        })?;
         let attachment;
         if omit {
             export.structure = StructureExport::Omit;
         } else {
-            let mut input = bundle::Input::open(directory)?;
             if config.is_some() && input.has_structure_members()? {
                 return Err(publish::PublishError::Refused(
                     "--config requires a directory without reserved structure members".into(),
@@ -115,9 +163,19 @@ pub(super) fn diff(options: &Options) -> Result<(), Failure> {
         return Err(usage("diff takes two snapshots"));
     };
     let out = options.require("--out")?;
+    if options.has("--bundle") {
+        return publish::publish_bundle(&[old, new], out, |_, file| {
+            bundle::write_comparison(old, new, file)
+        })
+        .map_err(|error| fail(error.exit_code(), error.to_string()));
+    }
     let comparison = gosanja_core::diff::compare(old, new).map_err(|e| {
-        let code = match e {
-            gosanja_core::diff::CompareError::Invalid(_) => INPUT_FAILED,
+        let code = match &e {
+            gosanja_core::diff::CompareError::Invalid(diagnostic)
+                if diagnostic.code != "comparison-kind" =>
+            {
+                INPUT_FAILED
+            }
             _ => REFUSED,
         };
         fail(code, e.to_string())

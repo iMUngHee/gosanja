@@ -5,8 +5,8 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use gosanja_schema::bundle::{
-    self, Archive, BUNDLE_DESCRIPTOR, BUNDLE_NAME, END_LEN, Entry, GRAPH_NAMES, MAX_BUNDLE,
-    MAX_DESCRIPTOR, MAX_GRAPH, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, MAX_TABLE,
+    self, Archive, ArchiveProfile, BUNDLE_DESCRIPTOR, BUNDLE_NAME, END_LEN, Entry, GRAPH_NAMES,
+    MAX_BUNDLE, MAX_DESCRIPTOR, MAX_GRAPH, MAX_STRUCTURE_POLICY, MAX_STRUCTURE_REPORT, MAX_TABLE,
     SOURCES_DESCRIPTOR, SOURCES_NAME, STRUCTURE_NAME, STRUCTURE_NAMES, STRUCTURE_POLICY_NAME,
     STRUCTURE_REPORT_NAME,
 };
@@ -15,10 +15,15 @@ use sha2::{Digest, Sha256};
 
 use crate::graph::{hex, is_valid_path};
 use crate::publish::{self, PublishError};
-use crate::validate::{self, ReadSnapshot};
+use crate::validate::{self, ReadSnapshot, SymbolIndex};
 use crate::write::{FsSource, SnapshotFiles};
 
+mod comparison;
 mod structure;
+
+pub use comparison::{
+    ComparisonFile, VerifiedComparison, open_comparison, pack_comparison, write_comparison,
+};
 
 pub use structure::{StructureAttachment, StructureLayout, policy_id};
 
@@ -36,6 +41,74 @@ fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Er
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
+/// An admitted snapshot directory, snapshot ZIP, or comparison ZIP.
+#[derive(Debug)]
+pub enum Opened {
+    Snapshot(Input),
+    Comparison(ComparisonFile),
+}
+
+/// A single-snapshot entry point was given a comparison or unsupported comparison revision.
+#[derive(Debug)]
+pub struct SnapshotInputRefused(String);
+
+impl std::fmt::Display for SnapshotInputRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SnapshotInputRefused {}
+
+impl SnapshotInputRefused {
+    /// Whether a single-snapshot entry point refused the archive profile.
+    #[must_use]
+    pub fn matches(error: &io::Error) -> bool {
+        matches!(error.get_ref(), Some(cause) if cause.is::<Self>())
+    }
+}
+
+/// Identifies a directory or verifies a ZIP's layout and declaration.
+///
+/// # Errors
+///
+/// Returns file-opening and malformed or unsupported archive errors.
+pub fn admit(path: &Path) -> Result<Opened, PublishError> {
+    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(Opened::Snapshot(Input(Storage::Directory(path.to_owned()))));
+    }
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    if !(u64::from(END_LEN)..=u64::from(MAX_BUNDLE)).contains(&length) {
+        return Err(invalid(format!("{}: invalid bundle size", path.display())).into());
+    }
+    let tail = range(&mut file, length - u64::from(END_LEN), END_LEN)?;
+    let directory = bundle::read_end(length, &tail).map_err(invalid)?;
+    let central = range(&mut file, u64::from(directory.offset), directory.size)?;
+    match directory.read_any(&central).map_err(invalid)? {
+        ArchiveProfile::Snapshot(archive) => {
+            let mut input = Input(Storage::Bundle { file, archive });
+            input.read_member(BUNDLE_NAME, u64::from(MAX_DESCRIPTOR))?;
+            Ok(Opened::Snapshot(input))
+        }
+        ArchiveProfile::Comparison(archive) => {
+            ComparisonFile::admit(path.to_owned(), file, archive)
+                .map(Opened::Comparison)
+                .map_err(|error| {
+                    if error
+                        .get_ref()
+                        .and_then(|cause| cause.downcast_ref::<bundle::Invalid>())
+                        .is_some_and(bundle::Invalid::is_unsupported_comparison)
+                    {
+                        PublishError::Refused(error.to_string())
+                    } else {
+                        error.into()
+                    }
+                })
+        }
+    }
+}
+
 impl Input {
     /// Identifies a local snapshot and admits a bundle's container metadata.
     ///
@@ -43,21 +116,14 @@ impl Input {
     ///
     /// Returns file-opening errors, unsupported bundle profiles and malformed ZIP metadata.
     pub fn open(path: &Path) -> io::Result<Self> {
-        if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-            return Ok(Self(Storage::Directory(path.to_owned())));
+        match admit(path) {
+            Ok(Opened::Snapshot(input)) => Ok(input),
+            Ok(Opened::Comparison(_)) => Err(invalid(SnapshotInputRefused(
+                "a comparison bundle cannot be used as a single snapshot".into(),
+            ))),
+            Err(PublishError::Refused(reason)) => Err(invalid(SnapshotInputRefused(reason))),
+            Err(PublishError::Io(error)) => Err(error),
         }
-        let mut file = File::open(path)?;
-        let length = file.metadata()?.len();
-        if !(u64::from(END_LEN)..=u64::from(MAX_BUNDLE)).contains(&length) {
-            return Err(invalid(format!("{}: invalid bundle size", path.display())));
-        }
-        let tail = range(&mut file, length - u64::from(END_LEN), END_LEN)?;
-        let directory = bundle::read_end(length, &tail).map_err(invalid)?;
-        let central = range(&mut file, u64::from(directory.offset), directory.size)?;
-        let archive = directory.read(&central).map_err(invalid)?;
-        let mut input = Self(Storage::Bundle { file, archive });
-        input.read_member(BUNDLE_NAME, u64::from(MAX_DESCRIPTOR))?;
-        Ok(input)
     }
 
     /// Reads the manifest alone so callers can check the graph version first.
@@ -76,15 +142,7 @@ impl Input {
             Storage::Directory(dir) => regular_bytes(&dir.join(name), limit),
             Storage::Bundle { file, archive } => {
                 let entry = archive.get(name).ok_or(io::ErrorKind::NotFound)?;
-                if u64::from(entry.size()) > limit {
-                    return Err(invalid(format!("{name}: ZIP member exceeds {limit} bytes")));
-                }
-                let offset = u64::from(entry.offset());
-                let header = range(file, offset, entry.header_size())?;
-                entry.check_header(&header).map_err(invalid)?;
-                let bytes = range(file, offset + u64::from(entry.header_size()), entry.size())?;
-                entry.check_body(&bytes).map_err(invalid)?;
-                Ok(bytes)
+                read_entry(file, entry, limit)
             }
         }
     }
@@ -149,17 +207,7 @@ impl Input {
     }
 
     fn read_structure(&mut self, files: &SnapshotFiles) -> io::Result<StructureAttachment> {
-        let descriptor = self.read_member(STRUCTURE_NAME, u64::from(MAX_DESCRIPTOR))?;
-        bundle::check_structure_descriptor(&descriptor).map_err(invalid)?;
-        let policy = self.read_structure_payload(STRUCTURE_POLICY_NAME, MAX_STRUCTURE_POLICY)?;
-        let report = self.read_structure_payload(STRUCTURE_REPORT_NAME, MAX_STRUCTURE_REPORT)?;
-        StructureAttachment::new(files, policy, report)
-    }
-
-    fn read_structure_payload(&mut self, name: &str, limit: u32) -> io::Result<Vec<u8>> {
-        self.read_member(name, u64::from(limit)).map_err(|error| {
-            invalid(format!("{name}: {error}; use --without-structure-report to omit structure members when exporting"))
-        })
+        read_structure(files, |name, limit| self.read_member(name, limit))
     }
 
     /// Checks the attachment, if present, against the supplied graph bytes.
@@ -201,12 +249,12 @@ impl Input {
             };
         }
         let descriptor = self.read_member(SOURCES_NAME, u64::from(MAX_DESCRIPTOR))?;
-        bundle::check_sources_descriptor(&descriptor).map_err(invalid)?;
-        let members = bundle::source_members(rows.iter().map(|(_, row)| row)).map_err(invalid)?;
+        let sources = SourceSet::new(descriptor, rows)?;
+        let members = &sources.members;
         if let Some(name) = actual.iter().find(|name| !members.contains_key(*name)) {
             return Err(invalid(format!("{name}: orphaned source member")));
         }
-        for (name, size) in &members {
+        for (name, size) in members {
             if !actual.contains(name) {
                 return Err(invalid(format!("{name}: missing declared source member")));
             }
@@ -220,10 +268,7 @@ impl Input {
                 return Err(invalid(format!("{name}: declared source size mismatch")));
             }
         }
-        Ok(Some(SourceSet {
-            descriptor,
-            members,
-        }))
+        Ok(Some(sources))
     }
 
     fn read_source(&mut self, name: &str, size: u64) -> io::Result<Vec<u8>> {
@@ -252,6 +297,48 @@ impl Input {
 struct SourceSet {
     descriptor: Vec<u8>,
     members: BTreeMap<String, u64>,
+}
+
+impl SourceSet {
+    fn new(descriptor: Vec<u8>, rows: &[(usize, FileRow)]) -> io::Result<Self> {
+        bundle::check_sources_descriptor(&descriptor).map_err(invalid)?;
+        let members = bundle::source_members(rows.iter().map(|(_, row)| row)).map_err(invalid)?;
+        Ok(Self {
+            descriptor,
+            members,
+        })
+    }
+}
+
+fn read_structure(
+    files: &SnapshotFiles,
+    mut read: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+) -> io::Result<StructureAttachment> {
+    let descriptor = read(STRUCTURE_NAME, u64::from(MAX_DESCRIPTOR))?;
+    bundle::check_structure_descriptor(&descriptor).map_err(invalid)?;
+    let mut payload = |name, limit| {
+        read(name, u64::from(limit)).map_err(|error| {
+            invalid(format!("{name}: {error}; use --without-structure-report to omit structure members when exporting"))
+        })
+    };
+    let policy = payload(STRUCTURE_POLICY_NAME, MAX_STRUCTURE_POLICY)?;
+    let report = payload(STRUCTURE_REPORT_NAME, MAX_STRUCTURE_REPORT)?;
+    StructureAttachment::new(files, policy, report)
+}
+
+fn read_entry(file: &mut File, entry: &Entry, limit: u64) -> io::Result<Vec<u8>> {
+    if u64::from(entry.size()) > limit {
+        return Err(invalid(format!(
+            "{}: ZIP member exceeds {limit} bytes",
+            entry.name()
+        )));
+    }
+    let offset = u64::from(entry.offset());
+    let header = range(file, offset, entry.header_size())?;
+    entry.check_header(&header).map_err(invalid)?;
+    let bytes = range(file, offset + u64::from(entry.header_size()), entry.size())?;
+    entry.check_body(&bytes).map_err(invalid)?;
+    Ok(bytes)
 }
 
 fn range(file: &mut File, offset: u64, size: u32) -> io::Result<Vec<u8>> {
@@ -324,6 +411,15 @@ fn checked(
     input: &mut Input,
     bounded: bool,
 ) -> Result<(SnapshotFiles, ReadSnapshot), PublishError> {
+    let (files, snapshot, _) =
+        checked_graph(bounded, |name, limit| input.read_member(name, limit))?;
+    Ok((files, snapshot))
+}
+
+fn checked_graph(
+    bounded: bool,
+    mut read_member: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
+) -> Result<(SnapshotFiles, ReadSnapshot, SymbolIndex), PublishError> {
     let mut remaining = MAX_GRAPH;
     let mut read = |name| {
         let limit = if bounded {
@@ -331,7 +427,7 @@ fn checked(
         } else {
             u64::MAX
         };
-        let bytes = input.read_member(name, limit)?;
+        let bytes = read_member(name, limit)?;
         if bounded {
             remaining -= bytes.len() as u64;
         }
@@ -340,12 +436,13 @@ fn checked(
     let mut files = SnapshotFiles::from_manifest(&mut read);
     validate::check_version(&files).map_err(|error| PublishError::Refused(error.to_string()))?;
     files.read_tables_from(read);
-    let snapshot = validate::read_checked(&files, None)
+    let snapshot = validate::read(&files, gosanja_schema::snapshot::SCHEMA_VERSION)
         .map_err(|error| PublishError::Refused(error.to_string()))?;
+    let (snapshot, symbols) = validate::checked(snapshot, &files, None);
     if let Some(diagnostic) = snapshot.diagnostics.first() {
         return Err(invalid(diagnostic.to_string()).into());
     }
-    Ok((files, snapshot))
+    Ok((files, snapshot, symbols))
 }
 
 /// How a canonical archive obtains its optional structure attachment.
@@ -492,10 +589,13 @@ pub fn write_archive_with_options(
 ///
 /// Refuses unsupported input and unsafe publication and reports format and I/O errors.
 pub fn unpack(source: &Path, out: &Path) -> Result<(), PublishError> {
-    let mut input = Input::open(source)?;
-    if !matches!(input.0, Storage::Bundle { .. }) {
-        return Err(PublishError::Refused("unpack needs a bundle file".into()));
-    }
+    let mut input = match admit(source)? {
+        Opened::Comparison(comparison) => return comparison.unpack(out),
+        Opened::Snapshot(input) if matches!(input.0, Storage::Bundle { .. }) => input,
+        Opened::Snapshot(_) => {
+            return Err(PublishError::Refused("unpack needs a bundle file".into()));
+        }
+    };
     let (files, snapshot) = checked(&mut input, false)?;
     let names = input.names(false)?;
     let sources = input.sources(&names, &snapshot.files)?;

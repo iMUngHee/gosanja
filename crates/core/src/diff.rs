@@ -7,7 +7,7 @@ mod relations;
 mod similarity;
 #[cfg(test)]
 mod tests;
-use crate::bundle::Input;
+use crate::bundle::{Input, SnapshotInputRefused};
 use crate::validate::{Diagnostic, ReadSnapshot};
 use crate::write::SnapshotFiles;
 use gosanja_schema::{
@@ -122,7 +122,11 @@ fn compare_inputs(
             CompareError::Invalid(Diagnostic {
                 file: "bundle.json",
                 line: None,
-                code: "bundle",
+                code: if SnapshotInputRefused::matches(&error) {
+                    "comparison-kind"
+                } else {
+                    "bundle"
+                },
                 detail: error.to_string(),
             })
         })?;
@@ -205,7 +209,7 @@ fn not_compared(
     excluded
 }
 
-fn compare_rows(
+pub(crate) fn compare_rows(
     old_snapshot: &ReadSnapshot,
     new_snapshot: &ReadSnapshot,
     old_symbols: &crate::validate::SymbolIndex,

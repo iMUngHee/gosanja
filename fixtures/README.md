@@ -33,6 +33,16 @@ together. Generate the directory outside the fixture root with `gosanja index
 --scip fixtures/snapshot-bundle/index.scip --root fixtures/snapshot-bundle
 --out <scratch>/expected`, then pack it as `example.gj`.
 
+The `comparison-bundle` fixture reuses the two `diff-basic` source
+trees and SCIP indexes. In a scratch directory, copy each `src/` into
+`old/` and `new/`, and copy `comparison-bundle/gosanja.toml` into
+the scratch `new/` only. Run `gosanja index` once per scratch root,
+passing its `fixtures/diff-basic/<side>/index.scip` and an output
+outside that root. Pass the two outputs to `gosanja diff --bundle`.
+Validate the resulting `example.gj` and retain its `comparison.json`
+in `expected/`. The identical `src/main.rs` has one physical ZIP
+member, and only the new graph carries a structure attachment.
+
 ## Regenerating the indexes
 
 The tests read the checked-in indexes and need none of the indexers. The Rust indexes are
