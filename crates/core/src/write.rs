@@ -67,6 +67,10 @@ impl FsSource {
         })
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn resolve(&self, path: &str) -> io::Result<PathBuf> {
         let resolved = self.root.join(path).canonicalize()?;
         if !resolved.starts_with(&self.root) {

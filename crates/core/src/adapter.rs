@@ -582,6 +582,15 @@ impl Described {
         scratch_parent: &Path,
         options: &RunOptions,
     ) -> Result<AdapterOutput, AdapterError> {
+        self.run_at(root, scratch_parent, options)
+    }
+
+    pub(crate) fn run_at(
+        &self,
+        root: &Path,
+        scratch_parent: &Path,
+        options: &RunOptions,
+    ) -> Result<AdapterOutput, AdapterError> {
         let cache = options
             .cache
             .as_deref()
@@ -590,7 +599,7 @@ impl Described {
     }
 
     fn index(
-        self,
+        &self,
         root: &Path,
         scratch_parent: &Path,
         request: LayerRequest,
@@ -653,8 +662,8 @@ impl Described {
             .chain(layer_diagnostics(base, Layer::Base, &src))
             .collect();
         let optional = read_optional(
-            &manifest,
-            acceptance,
+            manifest,
+            *acceptance,
             request,
             dir.path(),
             &result,
@@ -664,7 +673,7 @@ impl Described {
         let merged = base.merged.clone().unwrap_or_default();
         Ok(AdapterOutput {
             index,
-            manifest,
+            manifest: manifest.clone(),
             builds,
             layers: Layers {
                 base: LayerState::Present,

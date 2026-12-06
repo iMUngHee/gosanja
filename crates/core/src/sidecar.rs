@@ -1,9 +1,10 @@
 //! Joins adapter facts to definitions and derives calls backed by concrete observations.
 use crate::{
+    adapter::{AdapterError, Described, RunOptions},
     anchor::{Anchors, Column},
     graph::{self, LineIndex, Snapshot},
     token_sites::Tokens,
-    write::{Location, SourceReader},
+    write::{FsSource, Location, SourceReader},
 };
 use gosanja_schema::{
     contract::{
@@ -16,7 +17,58 @@ use gosanja_schema::{
         Mechanism, OutlineKind, OutlineNode, Rel, RelationRow, Resolution, SyntaxRow,
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    path::Path,
+};
+
+/// An adapter run failed, or its base index could not be decoded.
+#[derive(Debug)]
+pub enum IndexError {
+    Adapter(AdapterError),
+    Decode(graph::BuildError),
+}
+
+impl fmt::Display for IndexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Adapter(error) => error.fmt(f),
+            Self::Decode(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for IndexError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Adapter(error) => Some(error),
+            Self::Decode(error) => Some(error),
+        }
+    }
+}
+
+/// Runs an accepted adapter and joins its facts against the sources it was asked to index.
+///
+/// The same described invocation can index another root without running `describe` again.
+/// The caller supplies the scratch parent and a checked persistent cache, if requested.
+///
+/// # Errors
+///
+/// Returns an adapter error if the run or its protocol fails, or a decode error if the
+/// returned SCIP cannot be read.
+pub fn index_scope(
+    adapter: &Described,
+    sources: &FsSource,
+    scratch_parent: &Path,
+    options: &RunOptions,
+    project_name: &str,
+) -> Result<Snapshot, IndexError> {
+    let output = adapter
+        .run_at(sources.root(), scratch_parent, options)
+        .map_err(IndexError::Adapter)?;
+    build(output, sources, project_name).map_err(IndexError::Decode)
+}
 
 fn unanchored(anchor: &Anchor, layer: Layer, src: &str) -> GapRow {
     let mut gap = GapRow::new(GapKind::Unanchored, src);

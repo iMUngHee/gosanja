@@ -107,25 +107,27 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         run_options.cache = adapter_dir;
         let sources = FsSource::new(root)?;
         fs::create_dir_all(&cache)?;
-        let adapter_output = described
-            .run_with_options(root, &cache, &run_options)
-            .map_err(io::Error::other)?;
-        let snapshot = sidecar::build(adapter_output, &sources, &project_name(root))
-            .map_err(io::Error::other)?;
+        let snapshot = sidecar::index_scope(
+            &described,
+            &sources,
+            &cache,
+            &run_options,
+            &project_name(root),
+        )
+        .map_err(|error| {
+            let code = match &error {
+                sidecar::IndexError::Adapter(error) => error.exit_code(),
+                sidecar::IndexError::Decode(_) => INPUT_FAILED,
+            };
+            decide(fail(code, error.to_string()))
+        })?;
         output.save(stage, &snapshot, &sources, policy)
     });
     published.map_err(|e| {
         if let Some(failure) = decided {
             return failure;
         }
-        let code = match &e {
-            publish::PublishError::Io(error) => error
-                .get_ref()
-                .and_then(|cause| cause.downcast_ref::<adapter::AdapterError>())
-                .map_or(INPUT_FAILED, adapter::AdapterError::exit_code),
-            publish::PublishError::Refused(_) => REFUSED,
-        };
-        fail(code, e.to_string())
+        fail(e.exit_code(), e.to_string())
     })
 }
 
