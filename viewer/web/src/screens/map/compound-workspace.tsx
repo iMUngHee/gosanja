@@ -4,6 +4,7 @@ import {
   mapItemTitle,
 } from "../../map/scene-data.js";
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -112,6 +113,7 @@ const root: MapParentScope = { kind: "snapshot" };
 const rootRoute: Route = { kind: "files", directory: "" };
 const noKeys: MapKey[] = [];
 const noPins: StoredPin[] = [];
+const concurrentProjectionRows = 256;
 const explorerLimits = { initial: 262, minimum: 200, maximum: 460 };
 const readerLimits = { initial: 500, minimum: 340, maximum: 880 };
 
@@ -584,7 +586,15 @@ export function CompoundWorkspace({
           reply.result.kind !== "scene"
         )
           return;
-        setProjection({ scope: scopeId, model: reply.result, key: queryKey });
+        const model = reply.result;
+        const next = { scope: scopeId, model, key: queryKey };
+        // Let React yield while reconciling the keyboard-accessible list.
+        if (
+          model.cards.length + model.directions.length >=
+          concurrentProjectionRows
+        )
+          startTransition(() => setProjection(next));
+        else setProjection(next);
       })
       .catch((error: unknown) => {
         if (!current || desiredProjection.current !== queryKey) return;
