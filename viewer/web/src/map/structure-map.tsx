@@ -12,3 +12,5 @@ export function loadMap() {
     });
   return loading;
 }
+
+if (typeof window !== "undefined") void loadMap().catch(() => {});

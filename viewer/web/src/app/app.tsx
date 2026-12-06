@@ -182,6 +182,7 @@ function Viewer({
   const [problemDetails, setProblemDetails] = useState(false);
   const [mapDirection, setMapDirection] = useState(bookmark.mapDirection);
   const worker = useRef<BrowserWorker | undefined>(undefined);
+  const preparedWorker = useRef<Worker | undefined>(undefined);
   const candidate = useRef<BrowserWorker | undefined>(undefined);
   const [parked, setParked] = useState(false);
   const generation = useRef(0);
@@ -382,13 +383,30 @@ function Viewer({
     [theme, documentId, comparing, parked],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    if (!bookmark.snapshot && !comparing) {
+      try {
+        const prepared = makeSnapshotWorker();
+        preparedWorker.current = prepared;
+        prepared.addEventListener(
+          "error",
+          () => {
+            if (preparedWorker.current !== prepared) return;
+            preparedWorker.current = undefined;
+            prepared.terminate();
+          },
+          { once: true },
+        );
+      } catch {
+        // Opening an input retries worker construction and reports any error.
+      }
+    }
+    return () => {
+      preparedWorker.current?.terminate();
       worker.current?.close();
       candidate.current?.close();
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     if (!bookmark.snapshot) return;
     try {
@@ -566,15 +584,12 @@ function Viewer({
     performance.clearMarks("gosanja:snapshot-ready");
     performance.mark("gosanja:snapshot-start");
     try {
-      const browser = new BrowserWorker(
-        new Worker(new URL("../data/worker.ts", import.meta.url), {
-          type: "module",
-        }),
-        (reply) => {
-          if (current === generation.current && reply.slot !== "previous")
-            setProgress(reply);
-        },
-      );
+      const snapshotWorker = preparedWorker.current ?? makeSnapshotWorker();
+      preparedWorker.current = undefined;
+      const browser = new BrowserWorker(snapshotWorker, (reply) => {
+        if (current === generation.current && reply.slot !== "previous")
+          setProgress(reply);
+      });
       candidate.current = browser;
       const reply = await browser.send({
         kind: "open",
@@ -1287,4 +1302,10 @@ function Viewer({
       )}
     </ViewerShell>
   );
+}
+
+function makeSnapshotWorker() {
+  return new Worker(new URL("../data/worker.ts", import.meta.url), {
+    type: "module",
+  });
 }

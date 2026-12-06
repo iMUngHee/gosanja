@@ -15,6 +15,23 @@ const fixtures =
   env.GOSANJA_FIXTURES ??
   fileURLToPath(new URL("../../../fixtures", import.meta.url));
 
+test("opening a snapshot retries after the prepared worker fails", async ({
+  page,
+}) => {
+  const workerScript = /\/assets\/worker-[^/]+\.js$/;
+  await page.route(workerScript, (route) => route.abort(), { times: 1 });
+  const failed = page.context().waitForEvent("requestfailed", {
+    predicate: (request) => workerScript.test(request.url()),
+  });
+  await page.goto("/viewer/?lang=en");
+  await failed;
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await expect(page.locator(".compound-map-surface canvas")).toHaveAttribute(
+    "data-ready",
+    "true",
+  );
+});
+
 test("Summary opens a second snapshot without a diff and restores its pair after visiting Map", async ({
   page,
 }) => {

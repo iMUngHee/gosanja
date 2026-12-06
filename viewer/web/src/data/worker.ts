@@ -45,6 +45,17 @@ import {
   type CompareReply,
 } from "./compare/worker.ts";
 
+let initializing: ReturnType<typeof init> | undefined;
+function initialize() {
+  initializing ??= init().catch((error: unknown) => {
+    initializing = undefined;
+    throw error;
+  });
+  return initializing;
+}
+
+void initialize().catch(() => {});
+
 export type Payload<T> = T extends { id: number } ? Omit<T, "id"> : never;
 
 export type SnapshotCommand = { id: number } & (
@@ -263,7 +274,7 @@ async function loadSnapshot(
   progress: (reply: Progress) => void,
   signal?: AbortSignal,
 ) {
-  const instance = await init();
+  const instance = await initialize();
   signal?.throwIfAborted();
   const session = new Session();
   let bundle: BundleFile | undefined;
@@ -383,7 +394,7 @@ async function dispatch(
           await previousWork;
           if (!command.inspectComparison)
             return await loadSnapshot(command.input, send);
-          await init();
+          await initialize();
           const source = await localSnapshotInput(command.input, send);
           const file = await comparisonFile(
             source,

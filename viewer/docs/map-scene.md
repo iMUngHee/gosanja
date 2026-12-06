@@ -50,8 +50,10 @@ and directions by their respective IDs. All indices and offsets are in
 records or elements of the named table. World boxes use left, top, width,
 height. CSS pixels belong to the view API.
 
-The browser builds each requested layout in a dedicated worker and transfers
-the immutable result to the interactive canvas. `layout_bytes()` and
+The browser can build the first layout on the canvas thread when it has at
+most 12 items and 16 directions and needs neither historical geometry nor
+both flow directions. A dedicated worker builds the other layouts and
+transfers the immutable result to the interactive canvas. `layout_bytes()` and
 `CompoundMapScene.from_layout(bytes, revision)` are private to two instances
 of the same viewer build. Keep the camera, hit testing, and focus with the
 displayed scene. Publish new geometry and a successful pin change together.

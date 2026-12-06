@@ -1,5 +1,6 @@
 import {
   startTransition,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -47,6 +48,16 @@ type InputDirection = CompoundMapInput["directions"][number];
 type Position = [number, number];
 type Pins = NonNullable<CompoundMapInput["pins"]>;
 type Viewport = { width: number; height: number };
+const smallScene = (items: InputCard[], directions: InputDirection[]) =>
+  items.length <= 12 && directions.length <= 16;
+
+function hasOverview(map: CompoundMapScene, { width, height }: Viewport) {
+  const overview = map.minimap(width, height, 144, 96);
+  const show = Boolean(overview?.show);
+  overview?.free();
+  return show;
+}
+
 function openCamera(
   map: CompoundMapScene,
   width: number,
@@ -253,6 +264,8 @@ export function CompoundMap({
   const canvas = useRef<HTMLCanvasElement>(null);
   const minimap = useRef<HTMLCanvasElement>(null);
   const active = useRef<Scene | undefined>(undefined);
+  const lastPainted = useRef<Scene | undefined>(undefined);
+  const correctedOverview = useRef<Scene | undefined>(undefined);
   const layoutWorker = useRef<CompoundLayoutWorker | undefined>(undefined);
   const layoutRequest = useMemo(
     () => ({
@@ -360,6 +373,32 @@ export function CompoundMap({
       }
     | undefined
   >(undefined);
+  const optimistic = localSelection.current;
+  const currentSelection =
+    optimistic?.request === layoutRequest &&
+    optimistic.before?.kind === selectionKind &&
+    optimistic.before?.id === selectionId
+      ? optimistic.item
+      : selected;
+  const paintKind = currentSelection?.kind;
+  const paintId = currentSelection?.id;
+  const paintSelection = useMemo(
+    () =>
+      paintKind !== undefined && paintId !== undefined
+        ? { kind: paintKind, id: paintId }
+        : undefined,
+    [paintKind, paintId],
+  );
+  useLayoutEffect(() => {
+    const optimistic = localSelection.current;
+    if (
+      optimistic &&
+      (optimistic.request !== layoutRequest ||
+        optimistic.before?.kind !== selectionKind ||
+        optimistic.before?.id !== selectionId)
+    )
+      localSelection.current = undefined;
+  }, [layoutRequest, selectionKind, selectionId]);
   const unplacedLabels = useRef("");
 
   function hidePreview() {
@@ -407,13 +446,12 @@ export function CompoundMap({
     };
   }, [definitionCamera]);
 
-  useEffect(() => {
-    const area = host.current;
-    if (!area) return;
-    const observer = new ResizeObserver(() => {
-      const bounds = area.getBoundingClientRect();
-      const next = { width: bounds.width, height: bounds.height };
+  const resizeViewport = useCallback(
+    ({ width, height }: Viewport, invalidate = true) => {
+      const next = { width, height };
       const previous = viewport.current;
+      if (previous.width === next.width && previous.height === next.height)
+        return;
       viewport.current = next;
       if (active.current && next.width && next.height) {
         const { map } = active.current;
@@ -446,11 +484,28 @@ export function CompoundMap({
           }
         }
       }
-      setPaint((value) => value + 1);
-    });
+      if (invalidate) setPaint((value) => value + 1);
+    },
+    [fitAll, paired],
+  );
+
+  const measureBeforePaint =
+    !history && !fitAll && smallScene(items, directions);
+  useLayoutEffect(() => {
+    // Preserve the final mini-map reservation without forcing large views to reflow.
+    if (measureBeforePaint && host.current)
+      resizeViewport(host.current.getBoundingClientRect(), false);
+  }, [measureBeforePaint, overview, resizeViewport]);
+
+  useEffect(() => {
+    const area = host.current;
+    if (!area) return;
+    const observer = new ResizeObserver(([entry]) =>
+      resizeViewport(entry.contentRect),
+    );
     observer.observe(area);
     return () => observer.disconnect();
-  }, [fitAll, paired]);
+  }, [resizeViewport]);
 
   useEffect(() => {
     if (projectionPending) return;
@@ -464,8 +519,18 @@ export function CompoundMap({
     let live = true;
     setLayoutPending(true);
     const rebuild = async () => {
-      layoutWorker.current ??= new CompoundLayoutWorker();
-      layoutWorker.current.warm();
+      // Subsequent layouts use the queue so one gesture owns one admission.
+      const local =
+        !active.current &&
+        !history &&
+        !fitAll &&
+        smallScene(currentItems, currentDirections);
+      let worker: CompoundLayoutWorker | undefined;
+      if (!local) {
+        layoutWorker.current ??= new CompoundLayoutWorker();
+        worker = layoutWorker.current;
+        worker.warm();
+      }
       const bindings = await loadMap();
       if (!live) return;
       const context = canvas.current?.getContext("2d");
@@ -520,7 +585,7 @@ export function CompoundMap({
         pins: layoutPins,
         inline_labels: true,
       };
-      const layouts = await layoutWorker.current.layout({
+      const layouts = await worker?.layout({
         input,
         alternate: fitAll,
       });
@@ -532,10 +597,12 @@ export function CompoundMap({
         return;
       const maps: CompoundMapScene[] = [];
       try {
-        for (const bytes of layouts)
-          maps.push(
-            bindings.CompoundMapScene.from_layout(bytes, input.revision),
-          );
+        if (layouts) {
+          for (const bytes of layouts)
+            maps.push(
+              bindings.CompoundMapScene.from_layout(bytes, input.revision),
+            );
+        } else maps.push(new bindings.CompoundMapScene(input));
         const { width, height } = viewport.current;
         const [first, alternate] = maps.map((map) => {
           if (history)
@@ -585,6 +652,7 @@ export function CompoundMap({
           cameraAdjusted: !!saved && !!previous?.cameraAdjusted,
         };
         if (fitAll && width && height) fitPreview(next, { width, height });
+        setOverview(hasOverview(next.map, { width, height }));
         active.current = next;
         if (lastScope.current !== scope) {
           setHoveredCount(undefined);
@@ -602,6 +670,19 @@ export function CompoundMap({
         setLayoutPending(false);
         setPaint((value) => value + 1);
         layoutHandler.current?.(true);
+        if (local) {
+          requestAnimationFrame(() => {
+            if (!live || active.current !== next || layoutWorker.current)
+              return;
+            const worker = new CompoundLayoutWorker();
+            try {
+              worker.warm();
+              layoutWorker.current = worker;
+            } catch {
+              // The next background layout can retry worker construction.
+            }
+          });
+        }
       } catch (error) {
         for (const map of maps) map.free();
         throw error;
@@ -663,15 +744,7 @@ export function CompoundMap({
     const matching = current.request === layoutRequest && !projectionPending;
     if (matching) {
       current.presentation = presentation.current;
-      const optimistic = localSelection.current;
-      current.selected =
-        optimistic?.request === layoutRequest &&
-        optimistic.before?.kind === selected?.kind &&
-        optimistic.before?.id === selected?.id
-          ? optimistic.item
-          : selected;
-      if (optimistic && current.selected === selected)
-        localSelection.current = undefined;
+      current.selected = paintSelection;
     }
     const {
       items,
@@ -1077,7 +1150,21 @@ export function CompoundMap({
         }
       },
     });
-    setCountBoxes(visibleCounts);
+    setCountBoxes((previous) =>
+      previous.length === visibleCounts.length &&
+      previous.every(({ id, left, top, width, height }, index) => {
+        const next = visibleCounts[index];
+        return (
+          id === next.id &&
+          left === next.left &&
+          top === next.top &&
+          width === next.width &&
+          height === next.height
+        );
+      })
+        ? previous
+        : visibleCounts,
+    );
     if (definitionFocus && missed.length) {
       const occupied = [...visibleCounts, ...cardBoxes];
       const bySide: number[][] = [[], [], [], []];
@@ -1158,6 +1245,7 @@ export function CompoundMap({
     if (count) labelFocus.free();
     focus.free();
     state.free();
+    lastPainted.current = current;
     surface.dataset.paintedFrame = String(time);
     const painted = paintedSelection
       ? paintedSelection.kind + ":" + paintedSelection.id
@@ -1169,6 +1257,26 @@ export function CompoundMap({
   }
 
   useLayoutEffect(() => {
+    const scene = active.current;
+    if (
+      scene &&
+      scene !== lastPainted.current &&
+      !scene.presentation.history &&
+      !fitAll &&
+      smallScene(scene.presentation.items, scene.presentation.directions)
+    ) {
+      if (host.current)
+        resizeViewport(host.current.getBoundingClientRect(), false);
+      const show = hasOverview(scene.map, viewport.current);
+      if (show !== overview && correctedOverview.current !== scene) {
+        // An automatic fit can change whether the mini-map needs space.
+        correctedOverview.current = scene;
+        setOverview(show);
+        return;
+      }
+      draw(performance.now());
+      return;
+    }
     const frameId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frameId);
   }, [
@@ -1190,9 +1298,11 @@ export function CompoundMap({
     items,
     layoutRequest,
     onUnplacedLabels,
+    overview,
     paint,
     projectionPending,
-    selected,
+    paintSelection,
+    resizeViewport,
     scope,
     showCardCounts,
     theme,
