@@ -523,28 +523,29 @@ export function PairedWorkspace({
     setShared([]);
   }
 
-  function openSource(side: Side, location: Location) {
+  async function openSource(side: Side, location: Location) {
     const pending = ++sourceRequest.current;
     const other = side === "old" ? "new" : "old";
-    setSources((prior) => ({
-      ...prior,
-      [side]: { path: location.file, focus: location },
-    }));
-    if (sources?.[other]?.path === location.file) return;
-    void send({ kind: "compareHasFile", side: other, path: location.file })
-      .then((reply) => {
-        if (
-          pending === sourceRequest.current &&
-          reply.kind === "compareHasFileResult"
-        )
-          setSources((prior) => ({
-            ...prior,
-            [other]: reply.recorded ? { path: location.file } : undefined,
-          }));
-      })
-      .catch((error) => {
+    let counterpart = sources?.[other];
+    if (counterpart?.path !== location.file) {
+      counterpart = undefined;
+      try {
+        const reply = await send({
+          kind: "compareHasFile",
+          side: other,
+          path: location.file,
+        });
+        if (reply.kind === "compareHasFileResult" && reply.recorded)
+          counterpart = { path: location.file };
+      } catch (error) {
         if (pending === sourceRequest.current)
           setProblem(problemFrom(error, "requestFailed"));
+      }
+    }
+    if (pending === sourceRequest.current)
+      setSources({
+        [side]: { path: location.file, focus: location },
+        [other]: counterpart,
       });
   }
 
@@ -639,7 +640,7 @@ export function PairedWorkspace({
   }
 
   function onEntity(side: Side, route: Route, focus?: Location) {
-    if (focus) openSource(side, focus);
+    if (focus) void openSource(side, focus);
     else if (route.kind === "file")
       chooseCard({ kind: "file", path: route.path });
   }
@@ -1309,7 +1310,13 @@ export function PairedWorkspace({
           aria-label={copy.source}
         >
           <div className="paired-source-toolbar">
-            <button type="button" onClick={() => setSources(undefined)}>
+            <button
+              type="button"
+              onClick={() => {
+                sourceRequest.current++;
+                setSources(undefined);
+              }}
+            >
               {text.closeSource}
             </button>
           </div>

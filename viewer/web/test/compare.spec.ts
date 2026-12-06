@@ -919,6 +919,22 @@ test("a comparison bundle shows model counts for the selected scope", async ({
   await page.goBack();
   await expect(readers).toHaveCount(0);
   await expect(directions).toHaveText("3 → 3");
+  await changes
+    .getByRole("button", { name: "All dependencies", exact: true })
+    .click();
+  await changes
+    .getByRole("button", { name: /^bin → lib\.rs/ })
+    .first()
+    .click();
+  const previous = changes.getByRole("region", { name: "old", exact: true });
+  await previous.locator(".map-evidence-rows button").first().click();
+  await previous.locator(".map-site-place").first().click();
+  await expect(readers).toHaveCount(2);
+  await page.goBack();
+  await expect(readers).toHaveCount(0);
+  await expect(
+    changes.getByRole("heading", { name: "bin → lib.rs" }),
+  ).toBeVisible();
 });
 
 test("Summary opens the same pair and shows all three added directory directions", async ({
