@@ -7,7 +7,7 @@ These documents define the normative interfaces of gosanja.
 | [snapshot.md](snapshot.md) | the snapshot the engine writes | schemas 0.9 and 0.10 |
 | [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle profiles 1.0 and 1.1 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
-| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.8 and 0.9 |
+| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.10 and 0.11 |
 | [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1, 0.2 and 0.3 |
 
 The JSON Schemas under [schema/](schema/) define the shapes of files and command reports.
@@ -66,9 +66,9 @@ The composite profiles were classified this way:
 - **Snapshot schema 0.10.** Scope identifiers and explicit file ownership
   are required, and keys carry a scope frame. The new profile uses a minor
   version under major 0 and keeps the 0.9 reader profile.
-- **Diff schema 0.9.** Comparisons that include composite input require
-  coverage by scope and use scoped keys. The 0.8 profile remains for two
-  legacy inputs.
+- **Diff schema 0.9, now 0.11.** Comparisons that include composite input
+  require coverage by scope and use scoped keys. Two ordinary inputs keep
+  the other profile, 0.8 and now 0.10.
 - **Bundle profile 1.1.** This minor identifies a bundle with composite
   graph payloads. The source-set format stays at 1.0.
 - **Structure report schema 0.3.** Wire revision 3 identifies composite
@@ -80,8 +80,11 @@ Other current profiles were classified this way:
 - **Adapter contract 0.8 and snapshot schema 0.9.** The closed outline kind enumeration
   gains `jsx`, a JSX element with a `tag` token and a `target` naming a local closure in
   the same outline (minor). The engine requires a 0.8 adapter and a 0.9 snapshot.
-- **Diff schema 0.8.** A side's `schema` is 0.9 (minor under major 0). The existing
-  outline count map can include `jsx`. A 0.8 reader refuses a 0.7 diff.
+- **Diff schemas 0.10 and 0.11.** They replace 0.8 and 0.9, for two ordinary inputs and for a
+  comparison with composite input. In a changed file, the only member of a kind that a collision
+  group has there on each side is a pair, where it was a removed and an added row. The fields are
+  the same. A reader that derives the pairs again would find other rows in a diff of the earlier
+  rule, so neither side reads the other's (minor under major 0).
 - **Snapshot schemas 0.9 and 0.10, a container and its only child of one extent.** The child
   owns the references that were unattributed before, and the pair has no `overlapping-bodies`
   row. Fields, values and what a row says are the same, so the versions stay. A reader of 0.10
@@ -94,6 +97,8 @@ Other current profiles were classified this way:
 
 Previous changes:
 
+- **Diff schema 0.8.** A side's `schema` is 0.9 (minor under major 0). The existing
+  outline count map can include `jsx`. A 0.8 reader refuses a 0.7 diff.
 - **Adapter contract 0.7.** A `closure` node can carry its binding's `name` range, a `call`
   can carry that range as its local `target`, and `syntax.jsonl` accepts tagged identity and
   render rows with exact value symbols. The result can carry unresolved module sites (minor).
@@ -196,7 +201,7 @@ reads a snapshot or a diff.
 The engine implements rules 2 to 5 in one function, `gosanja_schema::compat`.
 
 **Explicit backward reader profiles.** The composite snapshot 0.10 reader also implements
-snapshot 0.9. The scoped diff 0.9 reader also implements diff 0.8. Each reader selects the
+snapshot 0.9. The scoped diff 0.11 reader also implements diff 0.10. Each reader selects the
 declared profile before applying its checks. The ordinary indexing and comparison routes
 still write their original profile. These are named exceptions to rule 2. They introduce
 no other 0.x compatibility, and no exception for adapter contracts.

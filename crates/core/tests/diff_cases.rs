@@ -1296,7 +1296,7 @@ fn token_sites_refuse_old_snapshot_and_publish_new_diff() {
         compare(old.path(), &current),
         Err(CompareError::SchemaVersion(_))
     ));
-    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.8");
+    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.10");
 }
 
 #[test]

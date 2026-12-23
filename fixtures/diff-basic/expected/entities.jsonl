@@ -7,9 +7,9 @@
 {"change":"removed","old":"cargo:diff-basic:lib/removed().","kind":"rust:function","role":"callable","name":"removed","parent":"cargo:diff-basic:lib/","file":"src/lib.rs"}
 {"change":"changed","old":"cargo:diff-basic:lib/util/","new":"cargo:diff-basic:lib/util/","properties":{"lines":{"old":3,"new":7}}}
 {"change":"removed","old":"cargo:diff-basic:lib/wander().","kind":"rust:function","role":"callable","name":"wander","parent":"cargo:diff-basic:lib/","file":"src/lib.rs"}
-{"change":"removed","old":"cargo:diff-basic:shared/crate/~1","kind":"rust:module","role":"container","name":"crate","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/crate/","file":"src/bin/tool.rs"}
+{"change":"changed","old":"cargo:diff-basic:shared/crate/~1","new":"cargo:diff-basic:shared/crate/~2","properties":{"lines":{"old":3,"new":4}}}
 {"change":"rekeyed","old":"cargo:diff-basic:shared/crate/~2","new":"cargo:diff-basic:shared/crate/~3"}
-{"change":"removed","old":"cargo:diff-basic:shared/main().~1","kind":"rust:function","role":"callable","name":"main","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/main().","file":"src/bin/tool.rs"}
+{"change":"rekeyed","old":"cargo:diff-basic:shared/main().~1","new":"cargo:diff-basic:shared/main().~2"}
 {"change":"rekeyed","old":"cargo:diff-basic:shared/main().~2","new":"cargo:diff-basic:shared/main().~3"}
 {"change":"added","new":"cargo:diff-basic:lib/added().","kind":"rust:function","role":"callable","name":"added","parent":"cargo:diff-basic:lib/","file":"src/lib.rs"}
 {"change":"added","new":"cargo:diff-basic:lib/inner/","kind":"rust:module","role":"container","name":"inner","parent":"cargo:diff-basic:lib/","file":"src/lib.rs"}
@@ -19,6 +19,4 @@
 {"change":"added","new":"cargo:diff-basic:lib/util/mover().","kind":"rust:function","role":"callable","name":"mover","parent":"cargo:diff-basic:lib/util/","file":"src/util.rs"}
 {"change":"added","new":"cargo:diff-basic:lib/width().","kind":"rust:function","role":"callable","name":"width","parent":"cargo:diff-basic:lib/","file":"src/lib.rs"}
 {"change":"added","new":"cargo:diff-basic:shared/crate/~1","kind":"rust:module","role":"container","name":"crate","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/crate/","file":"src/bin/extra.rs"}
-{"change":"added","new":"cargo:diff-basic:shared/crate/~2","kind":"rust:module","role":"container","name":"crate","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/crate/","file":"src/bin/tool.rs"}
 {"change":"added","new":"cargo:diff-basic:shared/main().~1","kind":"rust:function","role":"callable","name":"main","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/main().","file":"src/bin/extra.rs"}
-{"change":"added","new":"cargo:diff-basic:shared/main().~2","kind":"rust:function","role":"callable","name":"main","parent":"cargo:diff-basic:shared/","member_of":"cargo:diff-basic:shared/main().","file":"src/bin/tool.rs"}

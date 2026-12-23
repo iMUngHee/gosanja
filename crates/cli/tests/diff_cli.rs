@@ -272,7 +272,7 @@ fn a_diff_counts_the_layer_diagnostics_of_each_side() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let manifest: Value =
         serde_json::from_slice(&fs::read(out.join("manifest.json")).expect("read")).expect("JSON");
-    assert_eq!(manifest["schema"], "0.8");
+    assert_eq!(manifest["schema"], "0.10");
     for (side, count) in [("old", 2), ("new", 3)] {
         assert_eq!(manifest[side]["schema"], "0.9", "{side}");
         assert_eq!(manifest[side]["gaps"]["layer-diagnostic"], count, "{side}");
@@ -595,14 +595,9 @@ fn a_diff_of_the_previous_schema_at_the_output_is_replaced() {
     copy(&repo("fixtures/diff-basic/expected"), &out);
     let manifest = out.join("manifest.json");
     let text = fs::read_to_string(&manifest).expect("read");
-    // A diff written before this schema: diff 0.7 over snapshot 0.8 sides.
-    let previous = text
-        .replacen(r#""schema":"0.8""#, r#""schema":"0.7""#, 1)
-        .replace(r#""schema":"0.9""#, r#""schema":"0.8""#);
-    for stamp in [r#""schema":"0.7""#, r#""schema":"0.8""#] {
-        let expected = if stamp.contains("0.7") { 1 } else { 2 };
-        assert_eq!(previous.matches(stamp).count(), expected, "{stamp}");
-    }
+    // A diff written before this schema: diff 0.8 over the same snapshot sides.
+    let previous = text.replace(r#""schema":"0.10""#, r#""schema":"0.8""#);
+    assert_eq!(previous.matches(r#""schema":"0.8""#).count(), 1);
     fs::write(&manifest, previous).expect("write");
     let prior_manifest: Value =
         serde_json::from_slice(&fs::read(&manifest).expect("read")).expect("JSON");

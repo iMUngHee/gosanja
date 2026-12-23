@@ -352,11 +352,11 @@ add a group rule.
 
 ## Diff queries
 
-Load both snapshots with the snapshot builder. Start a diff::DiffBuilder from the diff 0.8 manifest
+Load both snapshots with the snapshot builder. Start a diff::DiffBuilder from the diff 0.10 manifest
 and supply entities, externals, relations and candidates in DiffTable::ALL order. The tables can be
 empty. Call finish with both snapshot handles and a DiffOptions reference. Finish checks single-scope
 metadata, counts and the keys recorded on each side and returns an owned DiffModel. The two source
-models can then be released. Diff 0.8 has no snapshot or Git revision fingerprint. The host establishes
+models can then be released. Diff 0.10 has no snapshot or Git revision fingerprint. The host establishes
 that the three supplied bundles belong together.
 
 The model retains all diff rows. By default queries include tests, small internal changes and every

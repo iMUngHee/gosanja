@@ -151,7 +151,7 @@ pub fn example() -> (Packet<7>, Packet<7>, Packet<4>) {
             "file":950_000,"parents":1_000_000,"size":950_000,"outgoing":0,"incoming":0})
     };
     let mut diff = Packet {
-        manifest: json!({"format":"gosanja-diff","schema":"0.8","tool":{"name":"gosanja","version":"test"},
+        manifest: json!({"format":"gosanja-diff","schema":"0.10","tool":{"name":"gosanja","version":"test"},
             "weights":{"name":30,"file":18,"parents":18,"size":12,"outgoing":13,"incoming":9,"threshold":440_000},
             "old":manifest_side(&old),"new":manifest_side(&new),
             "counts":{"entities":{"added":4,"removed":1,"changed":2,"rekeyed":0},

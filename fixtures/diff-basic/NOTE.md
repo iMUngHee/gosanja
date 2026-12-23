@@ -25,8 +25,8 @@ file for file to `spec/examples/diff-basic`, where the derivation of every row i
 | new external package | - | `width` uses `std::mem::size_of` |
 | second version of a dependency that requalifies a key | `dep` 0.1.0 | `dep` 0.1.0 and, as `dep2`, 0.2.0 (`uses_dep2`); the 0.1.0 keys gain `@0.1.0` |
 | one function seen in two versions of a package | `uses_f` calls `pair1::f`; `both_g` calls the `g` of both | `uses_f` calls `pair2::f`; `both_g` unchanged |
-| a member in a changed file, at A on one side and B on the other | `src/bin/tool.rs` `main` on line 0 | a comment line above it moves `main` to line 1 |
-| a member spanning a changed file | the root module of `src/bin/tool.rs` | the same, grown |
+| the one member of its kind in a changed file, at A on one side and B on the other | `src/bin/tool.rs` `main` on line 0 | a comment line above it moves `main` to line 1 |
+| the one module member spanning a changed file | the root module of `src/bin/tool.rs` | the same, grown |
 | a module that grew | the crate root `lib/`, 49 lines | 57 lines |
 | a collision group gains a member in another file | `shared/crate/` and `shared/main()` with 2 members each | `src/bin/extra.rs` adds one to each; `src/main.rs` is unchanged |
 | build contexts that differ | five targets built: the library and two for each of the two binary files | `src/bin/extra.rs` adds two, so the build and calls layers are not compared (`not_compared: ["build","calls"]`) |

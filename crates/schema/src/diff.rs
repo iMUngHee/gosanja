@@ -12,8 +12,8 @@ pub mod pairing;
 pub mod properties;
 
 pub const FORMAT: &str = "gosanja-diff";
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 8);
-pub const SCOPED_DIFF_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 10);
+pub const SCOPED_DIFF_VERSION: crate::compat::Version = crate::compat::Version::new(0, 11);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {

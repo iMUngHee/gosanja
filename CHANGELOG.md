@@ -14,6 +14,22 @@ change may break compatibility, and an entry here says so when it does.
 - The Go adapter links calls to local closures in the same outline when the
   binding is unambiguous. These calls no longer appear as `open-call` gaps.
 
+### Diff schemas 0.10 and 0.11: collision-group members in a changed file
+
+A member of a collision group pairs with the other side's member in the same
+file also after the file changed, when the group has exactly one member of its
+kind there on each side. Such a member was reported as removed and added with
+all its relations after any edit to the file; it now has a row only for what
+changed. Files with several members of a kind, and members that move to another
+file, are reported as before.
+
+The diff schema goes from 0.8 to 0.10, and from 0.9 to 0.11 for a comparison
+with composite input. No field changes. Readers derive the pairs again to check
+a comparison bundle, so this release refuses diffs and comparison bundles
+written with 0.8 or 0.9, and an older reader refuses these. To migrate, run
+`gosanja diff` again on the two snapshots; the snapshots need no new index for
+this change.
+
 ### Rust keys name the Cargo target
 
 Every Rust symbol and snapshot key changes. After the package, a key now

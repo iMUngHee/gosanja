@@ -94,7 +94,7 @@ impl Fixture {
         let packet = temp.path().join("diff");
         fs::create_dir(&packet).unwrap();
         fs::write(packet.join("manifest.json"), serde_json::to_vec(&json!({
-            "format":"gosanja-diff","schema":"0.8","tool":{"name":"gosanja","version":"test"},
+            "format":"gosanja-diff","schema":"0.10","tool":{"name":"gosanja","version":"test"},
             "weights":{"name":30,"file":18,"parents":18,"size":12,"outgoing":13,"incoming":9,"threshold":440_000},
             "old":old_side,"new":new_side,
             "counts":{"entities":{"added":1,"removed":1,"changed":1,"rekeyed":0},

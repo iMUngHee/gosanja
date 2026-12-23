@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "format": {"const": "gosanja-diff"},
-    "schema": {"description": "Diff schema version. A scoped comparison uses 0.9.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
+    "schema": {"description": "Diff schema version. A scoped comparison uses 0.11.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
     "tool": {"$ref": "adapter-result.schema.json#/$defs/tool"},
     "weights": {
       "type": "object",
@@ -98,7 +98,7 @@
     "packages_removed",
     "not_compared"
   ],
-  "if": {"properties": {"schema": {"const": "0.9"}}},
+  "if": {"properties": {"schema": {"const": "0.11"}}},
   "then": {
     "properties": {
       "old": {"required": ["scopes"], "properties": {"adapter": false, "layers": false, "builds": false}},

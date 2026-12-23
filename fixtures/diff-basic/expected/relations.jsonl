@@ -23,9 +23,6 @@
 {"change":"added","from":{"old":"cargo:diff-basic:lib/uses_moved().","new":"cargo:diff-basic:lib/uses_moved()."},"to":{"new":"cargo:diff-basic:lib/util/mover()."},"endpoint":"to","rel":"call","mechanism":"unknown","resolution":"declared","src":"adapter:rust/syntax"}
 {"change":"added","from":{"old":"cargo:diff-basic:lib/uses_moved().","new":"cargo:diff-basic:lib/uses_moved()."},"to":{"new":"cargo:diff-basic:lib/util/mover()."},"endpoint":"to","rel":"ref","roles":[]}
 {"change":"removed","from":{"old":"cargo:diff-basic:lib/wander()."},"to":{"old":"cargo:core:lib/ops/arith/impl#[u8][`Sub<Self>`]sub().","new":"cargo:core:lib/ops/arith/impl#[u8][`Sub<Self>`]sub()."},"endpoint":"from","rel":"ref","roles":[]}
-{"change":"removed","from":{"old":"cargo:diff-basic:shared/main().~1"},"to":{"old":"cargo:diff-basic:lib/","new":"cargo:diff-basic:lib/"},"endpoint":"from","rel":"ref","roles":[]}
-{"change":"removed","from":{"old":"cargo:diff-basic:shared/main().~1"},"to":{"old":"cargo:diff-basic:lib/callee().","new":"cargo:diff-basic:lib/callee()."},"endpoint":"from","rel":"call","mechanism":"unknown","resolution":"declared","src":"adapter:rust/syntax"}
-{"change":"removed","from":{"old":"cargo:diff-basic:shared/main().~1"},"to":{"old":"cargo:diff-basic:lib/callee().","new":"cargo:diff-basic:lib/callee()."},"endpoint":"from","rel":"ref","roles":[]}
 {"change":"added","from":{"new":"cargo:diff-basic:lib/inner/meander()."},"to":{"old":"cargo:core:lib/ops/arith/impl#[u8][`Sub<Self>`]sub().","new":"cargo:core:lib/ops/arith/impl#[u8][`Sub<Self>`]sub()."},"endpoint":"from","rel":"ref","roles":[]}
 {"change":"added","from":{"new":"cargo:diff-basic:lib/new_name()."},"to":{"old":"cargo:core:lib/ops/arith/impl#[u8][`Add<Self>`]add().","new":"cargo:core:lib/ops/arith/impl#[u8][`Add<Self>`]add()."},"endpoint":"from","rel":"ref","roles":[]}
 {"change":"added","from":{"new":"cargo:diff-basic:lib/uses_dep2()."},"to":{"new":"cargo:dep:lib/@0.2.0"},"endpoint":"both","rel":"ref","roles":[]}
@@ -39,6 +36,3 @@
 {"change":"added","from":{"new":"cargo:diff-basic:shared/main().~1"},"to":{"old":"cargo:diff-basic:lib/","new":"cargo:diff-basic:lib/"},"endpoint":"from","rel":"ref","roles":[]}
 {"change":"added","from":{"new":"cargo:diff-basic:shared/main().~1"},"to":{"new":"cargo:diff-basic:lib/width()."},"endpoint":"both","rel":"call","mechanism":"unknown","resolution":"declared","src":"adapter:rust/syntax"}
 {"change":"added","from":{"new":"cargo:diff-basic:shared/main().~1"},"to":{"new":"cargo:diff-basic:lib/width()."},"endpoint":"both","rel":"ref","roles":[]}
-{"change":"added","from":{"new":"cargo:diff-basic:shared/main().~2"},"to":{"old":"cargo:diff-basic:lib/","new":"cargo:diff-basic:lib/"},"endpoint":"from","rel":"ref","roles":[]}
-{"change":"added","from":{"new":"cargo:diff-basic:shared/main().~2"},"to":{"old":"cargo:diff-basic:lib/callee().","new":"cargo:diff-basic:lib/callee()."},"endpoint":"from","rel":"call","mechanism":"unknown","resolution":"declared","src":"adapter:rust/syntax"}
-{"change":"added","from":{"new":"cargo:diff-basic:shared/main().~2"},"to":{"old":"cargo:diff-basic:lib/callee().","new":"cargo:diff-basic:lib/callee()."},"endpoint":"from","rel":"ref","roles":[]}

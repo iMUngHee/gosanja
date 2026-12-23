@@ -30,7 +30,7 @@ evidence: calls that a build of the project emitted and that a reference in the 
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
 and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
 projects of TypeScript and JavaScript code. The snapshot is at version 0.9, the
-adapter contract at 0.8 and the diff at 0.8.
+adapter contract at 0.8 and the diff at 0.10.
 
 The structure policy is experimental. Its JSON reports and exit codes follow the
 [structure report specification](spec/structure.md). `gosanja structure check` applies

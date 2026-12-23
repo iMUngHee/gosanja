@@ -33,35 +33,37 @@ tool.rs `8b1c...` -> `a34e...` (changed), main.rs `47935a88...` on both sides. e
 
 | Group | old member | new member | Result |
 | --- | --- | --- | --- |
-| `S:crate/` | `~1` tool.rs | `~2` tool.rs | file changed: both unpaired, though both span the file |
+| `S:crate/` | `~1` tool.rs | `~2` tool.rs | file changed, the one module there on each side: pair |
 | `S:crate/` | `~2` main.rs `[0,0,3,0]` | `~3` main.rs `[0,0,3,0]` | same digest, kind, range: pair |
 | `S:crate/` | - | `~1` extra.rs | unpaired |
-| `S:main()` | `~1` tool.rs `[0,3,0,7]` | `~2` tool.rs `[1,3,1,7]` | file changed: both unpaired |
+| `S:main()` | `~1` tool.rs `[0,3,0,7]` | `~2` tool.rs `[1,3,1,7]` | file changed, the one function there on each side: pair |
 | `S:main()` | `~2` main.rs | `~3` main.rs | same digest and range: pair |
 | `S:main()` | - | `~1` extra.rs | unpaired |
 
 Step 4: the one row without `symbol` on each side is the virtual container `cargo:diff-basic:shared/`,
 with equal keys: pair.
 
-Totals: 16 entity pairs (13, 2 and 1 by steps 1, 3 and 4); old 22 = 16 + 6 unpaired, new 27 = 16 +
-11. 9 external pairs; old 10 = 9 + 1, new 15 = 9 + 6.
+Totals: 18 entity pairs (13, 4 and 1 by steps 1, 3 and 4); old 22 = 18 + 4 unpaired, new 27 = 18 +
+9. 9 external pairs; old 10 = 9 + 1, new 15 = 9 + 6.
 
-## entities.jsonl (24 rows)
+## entities.jsonl (22 rows)
 
-- removed (6): `mover`, `old_name`, `removed`, `wander` (rust:function, callable, parent `L:`,
-  src/lib.rs); `S:crate/~1` and `S:main().~1` (tool.rs, parent `cargo:diff-basic:shared/`).
-- added (11): `added`, `new_name`, `uses_dep2`, `width` (parent `L:`, src/lib.rs); `inner/`
+- removed (4): `mover`, `old_name`, `removed`, `wander` (rust:function, callable, parent `L:`,
+  src/lib.rs).
+- added (9): `added`, `new_name`, `uses_dep2`, `width` (parent `L:`, src/lib.rs); `inner/`
   (rust:module, container, parent `L:`, src/lib.rs); `inner/meander` (parent `L:inner/`);
-  `util/mover` (parent `L:util/`, src/util.rs); `S:crate/~1` (extra.rs), `S:crate/~2` (tool.rs);
-  `S:main().~1` (extra.rs), `S:main().~2` (tool.rs).
-- changed (5), the only differing properties of the pairs:
+  `util/mover` (parent `L:util/`, src/util.rs); `S:crate/~1` and `S:main().~1` (extra.rs, parent
+  `cargo:diff-basic:shared/`).
+- changed (6), the only differing properties of the pairs:
   - `L:`: lines 49 -> 57 (`[0,0,49,0]`: 49 - 0 + 1 - 1, end column 0; `[0,0,57,0]`: 57).
   - `caller`: outline `{"call":1}` -> `{"call":2}`.
   - `grows`: lines 3 -> 5 (`[22,0,24,1]`: 24 - 22 + 1; `[20,0,24,1]`: 24 - 20 + 1).
   - `hidden`: visibility absent -> `pub`.
   - `util/`: lines 3 -> 7 (`[0,0,3,0]`: 3 - 0 + 1 - 1, end column 0; `[0,0,7,0]`: 7).
-- rekeyed (2): the main.rs members `S:crate/~2` -> `S:crate/~3` and `S:main().~2` ->
-  `S:main().~3` (no differing property: lines 3 and 3, the `main` syntax rows equal).
+  - `S:crate/~1` -> `S:crate/~2` (tool.rs): lines 3 -> 4 (`[0,0,3,0]` and `[0,0,4,0]`).
+- rekeyed (3): the tool.rs member `S:main().~1` -> `S:main().~2`, one line further down, and the
+  main.rs members `S:crate/~2` -> `S:crate/~3` and `S:main().~2` -> `S:main().~3` (no differing
+  property: equal lines and `main` syntax rows).
 - No row: `both_g`, `callee`, `uses_dep`, `uses_f`, `uses_moved`, `util/stays`, both groups and
   the virtual container, although most of the functions moved lines; their lines, visibility and
   outline counts are equal.
@@ -74,36 +76,34 @@ Totals: 16 entity pairs (13, 2 and 1 by steps 1, 3 and 4); old 22 = 16 + 6 unpai
 - added: new `cargo:pair:lib/f().` (2.0.0), `cargo:core:lib/mem/`, `cargo:core:lib/mem/size_of().`,
   `cargo:dep:lib/@0.2.0`, `cargo:dep:lib/helper().@0.2.0`, `cargo:std:lib/`.
 
-## relations.jsonl (44 rows)
+## relations.jsonl (38 rows)
 
-Old has 30 relations and new 48. With the mapping above, 17 identities are in both: the seven of
+Old has 30 relations and new 48. With the mapping above, 20 identities are in both: the seven of
 `both_g` (the `g` and `pair lib/` targets pair by exact symbol), `caller -> hidden` (ref, call),
-the main.rs `S:main()` member's three (`-> caller` ref and call, `-> L:` ref), `uses_dep`'s
-three (the `dep` 0.1.0 targets are paired, so the new `@0.1.0` keys change nothing),
+the main.rs `S:main()` member's three (`-> caller` ref and call, `-> L:` ref), the tool.rs
+`S:main()` member's three (`-> callee` ref and call, `-> L:` ref), `uses_dep`'s three (the `dep` 0.1.0 targets are paired, so the new `@0.1.0` keys change nothing),
 `uses_moved -> Add`, and the library root's `L: -> util/`. Each remaining relation is one row.
 
-removed (13):
+removed (10):
 
-- `endpoint: from`: tool.rs `S:main().~1 -> callee` (call, ref) and `-> L:`; `mover -> Mul`;
-  `old_name -> Add`; `wander -> Sub`.
+- `endpoint: from`: `mover -> Mul`; `old_name -> Add`; `wander -> Sub`.
 - `endpoint: to`: `uses_f -> f()` 1.0.0 (call, ref); `uses_moved -> mover` and `-> wander`
   (call, ref each).
 - no endpoint: `uses_f -> pair lib/@1.0.0`.
 
-added (31):
+added (28):
 
 - no endpoint: `caller -> callee` (call, ref), `caller -> Add`; `grows -> Add`, `-> Mul`,
   `-> Sub`; `uses_f -> pair lib/@2.0.0`; `uses_moved -> util/` (paired module).
-- `endpoint: from`: tool.rs `S:main().~2 -> callee` (call, ref) and `-> L:`; extra.rs
-  `S:main().~1 -> L:`; `inner/meander -> Sub`; `new_name -> Add`; `util/mover -> Mul`.
+- `endpoint: from`: extra.rs `S:main().~1 -> L:`; `inner/meander -> Sub`; `new_name -> Add`;
+  `util/mover -> Mul`.
 - `endpoint: to`: `uses_f -> f()` 2.0.0 (call, ref); `uses_moved -> inner/meander` (call, ref),
   `-> util/mover` (call, ref), `-> inner/`.
 - `endpoint: both`: extra.rs `S:main().~1 -> width` (call, ref); `uses_dep2 -> helper()@0.2.0`
   (call, ref) and `-> dep lib/@0.2.0`; `width -> size_of` (call, ref), `-> mem/`, `-> std lib/`.
 
 The `f` case: the two `f` rows stay unpaired, and `uses_f`'s call and ref are
-removed to the 1.0.0 row and added to the 2.0.0 row, which have the same key text. The tool.rs
-members are written as removed and added with their outgoing relations, and none cancels.
+removed to the 1.0.0 row and added to the 2.0.0 row, which have the same key text.
 
 ## Manifest
 
@@ -189,6 +189,6 @@ Rows not written, below the threshold: `old_name` with `meander` 427500 and `uti
 - Every key in the rows exists in the snapshot of its side, and so does every `parent` and
   `member_of`.
 - A second pass took only the pairing table above. It reduced each side's relations to
-  identities and compared the sets, giving 44 rows, equal to the rows here with nothing
+  identities and compared the sets, giving 38 rows, equal to the rows here with nothing
   found by one pass only. Every `endpoint` matches the unpaired ends.
 - The five files pass the five diff schemas.

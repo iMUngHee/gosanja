@@ -235,17 +235,19 @@ fn diff_loader_rejects_invalid_packets() {
     let (old, new, mut packet) = example();
     let old = snapshot(&old);
     let new = snapshot(&new);
-    packet.manifest["schema"] = json!("0.7");
-    assert_eq!(
-        DiffBuilder::begin(
-            &serde_json::to_vec(&packet.manifest).unwrap(),
-            Limits::default()
-        )
-        .unwrap_err()
-        .kind,
-        LoadErrorKind::Version
-    );
-    packet.manifest["schema"] = json!("0.8");
+    for refused in ["0.8", "0.9"] {
+        packet.manifest["schema"] = json!(refused);
+        assert_eq!(
+            DiffBuilder::begin(
+                &serde_json::to_vec(&packet.manifest).unwrap(),
+                Limits::default()
+            )
+            .unwrap_err()
+            .kind,
+            LoadErrorKind::Version
+        );
+    }
+    packet.manifest["schema"] = json!("0.10");
     let manifest = serde_json::to_vec(&packet.manifest).unwrap();
     assert_eq!(
         DiffBuilder::begin(

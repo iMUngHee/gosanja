@@ -49,5 +49,5 @@ fn build_not_compared_on_the_command_line() {
     }
     let manifest = manifest(&diff);
     assert_eq!(manifest["not_compared"], json!(["build", "test"]));
-    assert_eq!(manifest["schema"], "0.8");
+    assert_eq!(manifest["schema"], "0.10");
 }

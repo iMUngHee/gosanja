@@ -11,7 +11,7 @@ use super::support::{Schemas, repository, to_value};
 
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
-const DIFF_SCHEMA: &str = "0.8";
+const DIFF_SCHEMA: &str = "0.10";
 
 #[test]
 fn the_interfaces_are_at_their_current_versions() {
@@ -102,11 +102,11 @@ fn only_optional_layers_may_be_not_requested() {
 }
 
 #[test]
-fn diff_schema_version_accepts_0_8_and_refuses_0_7() {
+fn diff_schema_version_accepts_0_10_and_refuses_0_8_and_0_9() {
     use gosanja_schema::diff::SCHEMA_VERSION as DIFF_VERSION;
     let path = repository().join("spec/examples/diff-basic/manifest.json");
     let current: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(current["schema"], "0.8");
+    assert_eq!(current["schema"], "0.10");
     assert_eq!(current["old"]["schema"], "0.9");
     assert_eq!(current["new"]["schema"], "0.9");
     let writer = |manifest: &Value| {
@@ -121,15 +121,17 @@ fn diff_schema_version_accepts_0_8_and_refuses_0_7() {
         Ok(compat::Acceptance::Full)
     );
     let mut previous = current;
-    previous["schema"] = json!("0.7");
-    let writer = writer(&previous);
-    assert_eq!(
-        compat::accept(DIFF_VERSION, writer),
-        Err(compat::Refusal::UnstableMinor {
-            reader: DIFF_VERSION,
-            writer
-        })
-    );
+    for version in ["0.8", "0.9"] {
+        previous["schema"] = json!(version);
+        let writer = writer(&previous);
+        assert_eq!(
+            compat::accept(DIFF_VERSION, writer),
+            Err(compat::Refusal::UnstableMinor {
+                reader: DIFF_VERSION,
+                writer
+            })
+        );
+    }
 }
 
 /// What a directory with a `manifest.json` holds, told by the manifest's `format`.

@@ -180,9 +180,7 @@ pub fn pairs<'snapshot>(
     let member_buckets = |snapshot: &PairRows<'snapshot>, old_side: bool| {
         let mut buckets = BTreeMap::<_, Vec<_>>::new();
         for entity in &snapshot.entities {
-            if let (Some(group), Some(def)) = (entity.member_of.as_deref(), entity.def.as_ref())
-                && unchanged.contains(def.file.as_str())
-            {
+            if let (Some(group), Some(def)) = (entity.member_of.as_deref(), entity.def.as_ref()) {
                 let paired_group = if old_side {
                     pairs.get(group).copied()
                 } else {
@@ -194,7 +192,8 @@ pub fn pairs<'snapshot>(
                             paired_group,
                             def.file.as_str(),
                             entity.kind.as_deref(),
-                            def.name.0,
+                            // An edit moves ranges, so in a changed file they tell nothing.
+                            unchanged.contains(def.file.as_str()).then_some(def.name.0),
                         ))
                         .or_default()
                         .push(entity.key.as_str());

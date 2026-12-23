@@ -143,7 +143,7 @@ fn versions_seen_only_in_old_externals_or_members_block_fallback() {
 }
 
 #[test]
-fn member_kind_and_unchanged_file_discriminate_occurrences() {
+fn member_kind_and_file_discriminate_occurrences() {
     let mut old = empty();
     let mut group = entity("g", "ra m p 1 g.");
     group.group = true;
@@ -174,36 +174,146 @@ fn member_kind_and_unchanged_file_discriminate_occurrences() {
         ])
     );
     assert_eq!(result.relations, []);
+    // The one member of its kind in a file is the same one after an edit, wherever it lies.
     for whole in [true, false] {
         let mut new = old.clone();
-        let file = new
-            .files
-            .iter_mut()
-            .find(|(_, file)| file.path == "src/lib.rs")
-            .unwrap();
-        file.1.sha256 = "0".repeat(64);
-        let end = u32::try_from(file.1.lines).unwrap();
+        let end = change(&mut new, "src/lib.rs");
         let span = if whole { [0, 0, end, 0] } else { [0, 0, 0, 1] };
         old.entities[1].1.def.as_mut().unwrap().name = gosanja_schema::position::Range(span);
         new.entities[1].1.def.as_mut().unwrap().name =
             gosanja_schema::position::Range(if whole { span } else { [1, 0, 1, 1] });
         let result = compare(&old, &new).unwrap();
-        assert_eq!(
-            to_value(result.entities).unwrap(),
-            json!([
-                described("removed", "g~1", Some("g"), false),
-                described("added", "g~1", Some("g"), false)
-            ])
-        );
-        let target = json!({"old":"g","new":"g"});
-        assert_eq!(
-            to_value(result.relations).unwrap(),
-            json!([
-                ref_change("removed", json!({"old":"g~1"}), target.clone(), "from"),
-                ref_change("added", json!({"new":"g~1"}), target, "from")
-            ])
-        );
+        assert_eq!(result.pairs.get("g~1").unwrap(), "g~1");
+        assert_eq!(result.entities, []);
+        assert_eq!(result.relations, []);
     }
+}
+
+/// Gives a file another digest and returns its line count.
+fn change(snapshot: &mut ReadSnapshot, path: &str) -> u32 {
+    let (_, file) = snapshot
+        .files
+        .iter_mut()
+        .find(|(_, file)| file.path == path)
+        .unwrap();
+    file.sha256 = "0".repeat(64);
+    u32::try_from(file.lines).unwrap()
+}
+
+#[test]
+fn a_changed_file_pairs_only_the_one_member_of_a_kind_on_each_side() {
+    let mut base = empty();
+    let mut group = entity("g", "ra m p 1 g.");
+    group.group = true;
+    group.def = None;
+    group.kind = None;
+    base.entities.push((1, group));
+    let member = |key: &str, kind: &str, file: &str| {
+        let mut row = entity(key, "ra m p 1 g.");
+        row.member_of = Some("g".into());
+        row.kind = Some(kind.into());
+        row.def.as_mut().unwrap().file = file.into();
+        (2, row)
+    };
+    let (function, module) = ("rust:function", "rust:module");
+    let sides = [
+        // Members of another kind or in another file do not count.
+        (
+            vec![("a", function, "src/lib.rs"), ("m", module, "src/lib.rs")],
+            vec![
+                ("x", function, "src/lib.rs"),
+                ("y", module, "src/lib.rs"),
+                ("z", function, "src/views.rs"),
+            ],
+            vec![("a", "x"), ("m", "y")],
+        ),
+        // Two on either side leave nothing to tell which one stayed.
+        (
+            vec![("a", function, "src/lib.rs")],
+            vec![("x", function, "src/lib.rs"), ("y", function, "src/lib.rs")],
+            vec![],
+        ),
+        (
+            vec![("a", function, "src/lib.rs"), ("b", function, "src/lib.rs")],
+            vec![("x", function, "src/lib.rs")],
+            vec![],
+        ),
+        // The file is the identity: a member that moved is another member.
+        (
+            vec![("a", function, "src/lib.rs")],
+            vec![("x", function, "src/views.rs")],
+            vec![],
+        ),
+    ];
+    for (left, right, expected) in sides {
+        let rows = |members: &[(&str, &str, &str)]| {
+            let mut snapshot = base.clone();
+            snapshot.entities.extend(
+                members
+                    .iter()
+                    .map(|&(key, kind, file)| member(key, kind, file)),
+            );
+            snapshot
+        };
+        let (old, mut new) = (rows(&left), rows(&right));
+        for file in ["src/lib.rs", "src/views.rs"] {
+            change(&mut new, file);
+        }
+        let mut pairs = compare(&old, &new).unwrap().pairs;
+        assert_eq!(pairs.remove("g").as_deref(), Some("g"));
+        let pairs: Vec<_> = pairs.iter().map(|(old, new)| (&**old, &**new)).collect();
+        assert_eq!(pairs, expected);
+    }
+}
+
+#[test]
+fn a_group_with_a_member_in_a_file_with_a_loss_gives_no_member_pair() {
+    let mut base = read(
+        &SnapshotFiles::read(&fixture("multi-language").join("expected")),
+        gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION,
+    )
+    .unwrap();
+    base.entities.clear();
+    base.externals.clear();
+    base.relations.clear();
+    base.syntax.clear();
+    base.gaps.clear();
+    let scoped = |key: &str| format!("scope:6:rust@.:{key}");
+    let mut group = entity(&scoped("g"), "ra m p 1 g.");
+    group.group = true;
+    group.def = None;
+    group.kind = None;
+    base.entities.push((1, group));
+    let with = |members: [(&str, &str); 2]| {
+        let mut snapshot = base.clone();
+        for (key, file) in members {
+            let mut row = entity(&scoped(key), "ra m p 1 g.");
+            row.member_of = Some(scoped("g"));
+            row.def.as_mut().unwrap().file = file.into();
+            snapshot.entities.push((2, row));
+        }
+        snapshot
+    };
+    let old = with([("a", "src/lib.rs"), ("b", "src/views.rs")]);
+    let mut new = with([("x", "src/lib.rs"), ("y", "src/views.rs")]);
+    for file in ["src/lib.rs", "src/views.rs"] {
+        change(&mut new, file);
+    }
+    let whole = compare(&old, &new).unwrap();
+    let expected = [("a", "x"), ("b", "y"), ("g", "g")].map(|(a, b)| (scoped(a), scoped(b)));
+    assert_eq!(whole.pairs, expected.into());
+    assert_eq!(whole.entities.len(), 2, "two members are rekeyed");
+
+    new.gaps.push((
+        1,
+        test_row(json!({
+            "gap": "position-out-of-range", "file": "src/views.rs", "scope": "rust@.",
+            "src": "scip:ra"
+        })),
+    ));
+    let partly = compare(&old, &new).unwrap();
+    assert_eq!(partly.pairs, [].into());
+    assert_eq!(partly.entities, []);
 }
 
 #[test]
@@ -385,7 +495,7 @@ fn schemes_and_unnamed_ancestors_follow_paired_children() {
 }
 
 #[test]
-fn member_pairing_requires_equal_file_digest_kind_and_range() {
+fn members_of_one_kind_in_a_file_pair_by_range_while_the_file_is_unchanged() {
     let mut old = empty();
     let mut group = entity("group", "ra m p 1 group.");
     group.group = true;

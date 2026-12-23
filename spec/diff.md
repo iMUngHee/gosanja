@@ -1,4 +1,4 @@
-# Diff, schemas 0.8 and 0.9
+# Diff, schemas 0.10 and 0.11
 
 A row of a diff says that one snapshot holds a statement and the other does not. It never says
 that the code changed. A snapshot that observed less, because a file was skipped, an anchor did
@@ -23,8 +23,8 @@ Every file is always present. The conventions for paths, ranges and versions are
 
 ## Scoped comparison
 
-Two 0.9 graphs use diff 0.8. Any comparison including a 0.10 graph uses diff
-0.9. In 0.9 the sides carry their exact ordered `scopes` arrays in place of
+Two 0.9 graphs use diff 0.10. Any comparison including a 0.10 graph uses diff
+0.11. In 0.11 the sides carry their exact ordered `scopes` arrays in place of
 the single `adapter`, `layers` and `builds` fields. Actual graph counts and
 gap counts remain comparable to the two inputs. The manifest's `coverage`
 records ordered scope pairs and their exclusion counts by layer and reason.
@@ -115,9 +115,13 @@ a scheme in the other. The steps, in order, over entities and externals together
    rows of both tables. Where two versions of a package are seen on a side, a row that changed
    its version is a change of dependency and stays unpaired.
 3. **Members**, only of two groups that are paired. A member is identified within its group by
-   its file. If the file's `sha256` is the same digest on both sides, compared as a value so
-   that upper- and lowercase hex are equal, members of equal kind pair when their name ranges
-   are equal. If the file changed, its members stay unpaired, whatever their ranges.
+   its file and its kind. If the file's `sha256` is the same digest on both sides, compared as a
+   value so that upper- and lowercase hex are equal, members of equal kind pair when their name
+   ranges are equal. If the file changed, the two members of a kind pair when the group has
+   exactly one of that kind in the file on each side. Where a side has several, or the file's path
+   differs, the members stay unpaired, whatever their ranges. As in step 1, a definition deleted
+   and another written under the same symbol, here with the same kind in the same file, are one
+   pair.
 4. **Unnamed virtual containers** (no `symbol`). Two with equal keys pair when at least one
    child of the one is paired with a child of the other, by any step, members included. This is
    repeated until nothing changes, so that a chain of unnamed containers pairs from its paired
@@ -140,7 +144,7 @@ An unpaired row never equals a row of the other side that has the same key text.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-diff"` | marks the directory as a diff; see Publication |
-| `schema` | version | diff schema version, `0.8` |
+| `schema` | version | diff schema version, `0.10`, or `0.11` for a scoped comparison |
 | `tool` | `{name, version}` | the engine that wrote the diff |
 | `weights` | object | the weights and the threshold of candidates, below |
 | `old` | side | the old snapshot |
