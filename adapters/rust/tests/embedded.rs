@@ -24,6 +24,9 @@ mod compiler_toolchain;
 #[path = "embedded/macro_loading.rs"]
 mod macro_loading;
 
+#[path = "embedded/local_closures.rs"]
+mod local_closures;
+
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;

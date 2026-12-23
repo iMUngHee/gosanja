@@ -79,6 +79,11 @@ fn named(mut node: Value, name: [u32; 4]) -> Value {
     node
 }
 
+fn linked(mut node: Value, target: [u32; 4]) -> Value {
+    node["target"] = json!(target);
+    node
+}
+
 fn call(
     line: u32,
     start: u32,

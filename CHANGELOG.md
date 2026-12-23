@@ -33,6 +33,15 @@ reports every Rust definition as removed and added, so index both sources
 with this release. Stored keys, bookmarked viewer links to a definition and
 structure policies or scripts that name Rust keys need the new form.
 
+### Rust adapter: calls of local closures
+
+An outline `call` of a closure now has the name the closure is bound to as its
+`target` and no `open-call` gap, as in TypeScript snapshots. The closure must be
+the written initializer of a single `let` name in the same function, and a
+`let mut` binding with a written type is left out. The link follows the index's
+own resolution of the name. No key, relation or schema changes; a reader that
+counts `open-call` gaps sees fewer.
+
 ### Rust adapter: rust-analyzer 0.0.373
 
 The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer

@@ -24,7 +24,6 @@
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[511,8,511,21],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[517,8,517,21],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[525,8,525,16],"src":"adapter:rust/syntax"}
-{"gap":"open-call","file":"calls-lib/src/lib.rs","range":[583,8,583,16],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[595,16,595,21],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[605,16,605,21],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"calls-lib/src/lib.rs","range":[617,16,617,33],"src":"adapter:rust/syntax"}

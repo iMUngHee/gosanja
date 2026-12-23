@@ -4,6 +4,7 @@ pub(crate) mod call_facts;
 mod proc_macro_root;
 pub use proc_macro_root::declares_its_macros;
 mod items;
+mod locals;
 mod outline;
 pub(crate) mod position;
 mod test_gate;
@@ -22,6 +23,7 @@ use scip::types::occurrence::{Typed_enclosing_range, Typed_range};
 use scip::types::{Occurrence, SymbolRole};
 use sha2::{Digest, Sha256};
 
+use locals::Locals;
 use position::Lines;
 
 /// The syntax layer of one run.
@@ -80,6 +82,7 @@ struct Parsed {
     items: Vec<items::Item>,
     tokens: Vec<SyntaxLine>,
     gates: Vec<(u32, u32)>,
+    replaceable: BTreeSet<Range>,
 }
 
 fn parsed(file: &str, text: &str) -> Result<Parsed, Skip> {
@@ -94,6 +97,7 @@ fn parsed(file: &str, text: &str) -> Result<Parsed, Skip> {
                 items,
                 tokens,
                 gates: test_gate::positions(&f),
+                replaceable: locals::replaceable(&f),
             }
         })
         .ok_or(Skip::ParseFailed);
@@ -148,6 +152,7 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
             items,
             tokens,
             gates,
+            replaceable,
         } = match parsed(file, &text) {
             Ok(parsed) => parsed,
             Err(skip) => {
@@ -157,6 +162,7 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
         };
         let lines = Lines::new(&text);
         let extents = Extents::of(index, file, &lines);
+        let locals = Locals::of(index, file, &lines);
         layer.tests.extend(test_rows(file, index, &lines, gates));
         layer.tokens.extend(tokens);
         for mut item in items {
@@ -171,6 +177,9 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
                 ));
                 item.outline = None;
                 skipped.insert((file.to_owned(), code));
+            }
+            if let Some(outline) = &mut item.outline {
+                locals.link(outline, &replaceable);
             }
             layer.rows.push(fact(file, item));
         }

@@ -11,7 +11,6 @@
 {"gap":"opaque-region","file":"kit/src/lib.rs","range":[16,4,16,12],"keys":["cargo:flow-kit:lib/Adjust#"],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"app/src/main.rs","range":[34,4,34,13],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"app/src/main.rs","range":[35,4,35,13],"src":"adapter:rust/syntax"}
-{"gap":"open-call","file":"app/src/main.rs","range":[38,9,38,10],"src":"adapter:rust/syntax"}
 {"gap":"open-call","file":"kit/src/lib.rs","range":[20,41,20,52],"src":"adapter:rust/syntax"}
 {"gap":"skipped-file","file":"kit/src/lib.rs","layer":"calls","code":"indirect-call","src":"adapter:rust/calls"}
 {"gap":"unanchored","layer":"syntax","anchor":{"file":"kit/src/lib.rs","line":46,"col":3},"src":"adapter:rust/syntax"}

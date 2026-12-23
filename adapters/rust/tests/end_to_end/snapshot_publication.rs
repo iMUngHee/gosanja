@@ -247,7 +247,8 @@ fn assert_calls(relations: &[Value]) {
 fn assert_syntax_gaps(gaps: &[Value]) {
     let flow = "cargo:flow-app:bin/flow-app/flow().";
     // Every gap of the syntax layer: the open calls (the outer call of `make()(x)`, `(op.f)(x)`,
-    // the local closure `f`, `(self.f)(x)` in `apply`) and the opaque regions.
+    // `(self.f)(x)` in `apply`) and the opaque regions. The call of the local closure `f` names its
+    // target in the outline, so it is none.
     let syntax_gaps: BTreeSet<String> = gaps
         .iter()
         .filter(|g| g["src"] == "adapter:rust/syntax" && g["gap"] != "unanchored")
@@ -268,7 +269,6 @@ fn assert_syntax_gaps(gaps: &[Value]) {
         BTreeSet::from([
             gap("open-call", APP, [34, 4, 34, 13], None),
             gap("open-call", APP, [35, 4, 35, 13], None),
-            gap("open-call", APP, [38, 9, 38, 10], None),
             gap("open-call", KIT, [20, 41, 20, 52], None),
             gap("opaque-region", APP, [6, 0, 6, 10], app_module), // top-level invocation
             gap("opaque-region", APP, [10, 4, 10, 14], app_module), // inside the impl block

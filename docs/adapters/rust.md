@@ -341,7 +341,16 @@ carries the binding's `name` range. A typed or mutable identifier binding also q
 A call names its callee by the callee's name token. The engine turns it into a `declared`
 call when the index has a reference exactly there. A call whose callee is not a name, such as
 `make()(x)`, is reported without one and becomes an `open-call` gap.
-The Rust adapter leaves outline call `target` fields unset.
+
+A call of a local closure gets the closure's `name` as its `target`, and no gap, when the index
+refers the callee token to that binding. The adapter compares positions and never names, so a
+shadowed name leads to the binding in force at the call. When the builds of a file refer one
+token to different definitions, the call gets no target. A `let mut` binding with a written type
+gives none either: it can hold a function pointer that is later given other code. A `let mut`
+binding without one has the type of its closure, which no other closure has. A parameter, a name
+bound by a pattern, by a macro or after its declaration, and a name bound to a value other than a
+written closure keep the `open-call` gap. Like the rest of the outline, the link is about the code
+as written: an attribute macro can replace what the binding holds, and the target does not show it.
 
 The adapter also reports the written tokens of `use` trees, including re-exports and
 block-local uses. For a positive impl with named members, it reports the direct member

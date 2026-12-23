@@ -149,7 +149,10 @@ fn the_function_with_every_construct_has_the_literal_outline() {
             4,
             14,
             Some((4, 8)),
-            vec![call(38, 9, 13, Some((9, 10)), vec![])]
+            vec![linked(
+                call(38, 9, 13, Some((9, 10)), vec![]),
+                [28, 8, 28, 9]
+            )]
         ),
     ]);
     assert_eq!(outline(at(&layer.rows, APP, 16, 9)), expected);
@@ -160,6 +163,63 @@ fn the_function_with_every_construct_has_the_literal_outline() {
         json!([call(17, 18, 26, Some((18, 23)), vec![])])
     );
     assert_eq!(at(&layer.rows, APP, 18, 17).outline, None);
+}
+
+#[test]
+fn a_call_is_linked_only_where_all_occurrences_of_its_name_agree() {
+    let text = "fn f() { let a = |x: u8| x; let b = |x: u8| x; a(b(1)); }\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().canonicalize().expect("the directory");
+    std::fs::write(root.join("lib.rs"), text).expect("the source");
+    let occurrence = |symbol: &str, col: i32, roles: i32| scip::types::Occurrence {
+        range: vec![0, col, col + 1],
+        symbol: symbol.to_owned(),
+        symbol_roles: roles,
+        ..Default::default()
+    };
+    let view = |a: &str, b: &str| {
+        let mut document = document(
+            "lib.rs",
+            vec![
+                occurrence("local 0", 13, 1),
+                occurrence("local 1", 32, 1),
+                occurrence(a, 47, 0),
+                occurrence(b, 49, 0),
+            ],
+        );
+        document.position_encoding =
+            scip::types::PositionEncoding::UTF8CodeUnitOffsetFromLineStart.into();
+        document
+    };
+    let targets = |documents| {
+        let layer = syntax::layer(&root, &index_of(documents));
+        let outer = outline(&layer.rows[0])[2].clone();
+        [
+            outer["target"].clone(),
+            outer["children"][0]["target"].clone(),
+        ]
+    };
+    let (a, b) = (json!([0, 13, 0, 14]), json!([0, 32, 0, 33]));
+    assert_eq!(
+        targets(vec![view("local 0", "local 1")]),
+        [a.clone(), b.clone()]
+    );
+    // Another build of the file can bind the second name to something else, in a document of
+    // its own or, as the merged builds of a split index have it, in the same one.
+    for other in ["local 0", "x cargo a 1.0.0 b()."] {
+        let mut merged = view("local 0", "local 1");
+        merged.occurrences.push(occurrence(other, 49, 0));
+        for documents in [
+            vec![view("local 0", "local 1"), view("local 0", other)],
+            vec![merged],
+        ] {
+            assert_eq!(targets(documents), [a.clone(), Value::Null]);
+        }
+    }
+    assert_eq!(
+        targets(vec![document("lib.rs", vec![])]),
+        [Value::Null, Value::Null]
+    );
 }
 
 #[test]
