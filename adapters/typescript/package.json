@@ -1,6 +1,6 @@
 {
   "name": "gosanja-adapter-typescript",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The TypeScript adapter of gosanja: base, syntax and build layers for TypeScript and JavaScript projects.",
   "private": true,
   "license": "MIT OR Apache-2.0",

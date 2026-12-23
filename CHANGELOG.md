@@ -6,16 +6,45 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.8.0
+
+Gosanja and its Rust adapter are 0.8.0. This release includes the Go adapter
+0.3.0 and the TypeScript adapter 0.2.0. The snapshot schemas and the adapter
+contract keep their versions, and snapshots written by 0.7 still open.
+
+### Upgrading
+
+- Index both revisions again before you compare them. Every Rust key changes,
+  and the adapters record facts that older snapshots lack.
+- Run `gosanja diff` again for diffs and comparison bundles written by an
+  older release. This release refuses their schemas, 0.8 and 0.9.
+- Update stored Rust keys, bookmarked viewer links to a Rust definition, and
+  structure policies or scripts that name Rust keys.
+- Rust callers of `gosanja-schema` replace `overlapping_bodies` with
+  `owning_bodies`.
+
+The sections below give the details of each change.
+
+### Command line
+
 - `gosanja --help`, `-h` and `help` print usage. A command or subcommand followed by
   `--help` or `-h` prints the same guide. `--version`, `-V` and `version` print the
   workspace release. These requests write to stdout and exit 0.
+
+### Snapshot viewer
+
 - In Map, selecting a folder shows incoming and outgoing reference counts beyond
   the current scope with the same role and test filters as a file selection.
 - The added and removed definitions of a Summary comparison no longer list a
   collision-group member because its file was edited. As in a diff, it matches when
   the file has one member of its kind on each side.
-- The Go adapter links calls to local closures in the same outline when the
-  binding is unambiguous. These calls no longer appear as `open-call` gaps.
+- The filter in Map and Compare keeps its width and its controls stay in place
+  when it is opened while a scope is loading.
+
+### Go adapter: calls of local closures
+
+The Go adapter links calls to local closures in the same outline when the
+binding is unambiguous. These calls no longer appear as `open-call` gaps.
 
 ### Diff schemas 0.10 and 0.11: collision-group members in a changed file
 
