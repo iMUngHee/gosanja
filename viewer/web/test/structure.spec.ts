@@ -920,8 +920,8 @@ test("an actual cycle from Summary opens its exact files and restores the same i
             data +
             JSON.stringify({
               rel: "ref",
-              from: "cargo:demo:views/",
-              to: "cargo:demo:crate/",
+              from: "cargo:demo:lib/views/",
+              to: "cargo:demo:lib/",
               roles: ["import"],
               sites: [["src/views.rs", 0, 0, 0, 3]],
               src: "fixture",

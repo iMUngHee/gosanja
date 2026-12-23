@@ -25,7 +25,8 @@ bound to that declaration, and nothing is claimed about what runs.
 
 `src/index/load.rs` loads the analyser database and supplies files to the
 SCIP scheduler in `src/index/scip.rs`. Part emission and symbol construction
-live in `src/index/scip/part.rs` and `src/index/scip/symbols.rs`. Ordered
+live in `src/index/scip/part.rs` and `src/index/scip/symbols.rs`. The names of definitions
+are decided in `src/index/scip/names.rs`, with the targets' part in `src/target.rs`. Ordered
 publication and decisions about ownership across views live in
 `src/index/scip/merge.rs` and `src/index/scip/scoped.rs`. The build module
 owns the private cache under `src/build/cache.rs` and `src/build/cache/`.
@@ -78,8 +79,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.373 with five patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.1`, the last number counting the patch sets. It reads the
+0.0.373 with four patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.373+gosanja.2`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -367,6 +368,55 @@ be: a reference from project code to one of them is kept, its files have no rows
 of it that the compiler places in a member's object code gives no call facts and no
 `uncorroborated` gap.
 
+## How definitions are named
+
+The SCIP symbol of a Rust definition, and the snapshot key made from it, holds the package, the
+Cargo target that compiles the definition and its path in that target:
+
+| Compiled by | Starts with | Example key |
+| --- | --- | --- |
+| the library | `lib/` | `cargo:app:lib/config/load().` |
+| a procedural macro crate | `proc-macro/` | `cargo:derive:proc-macro/expand().` |
+| the build script | `build/` | `cargo:app:build/main().` |
+| a binary | `bin/<name>/` | `cargo:app:bin/server/main().` |
+| an integration test, a benchmark, an example | `test/<name>/`, `bench/<name>/`, `example/<name>/` | `cargo:app:test/api/starts().` |
+| two or more targets of the package | `shared/` | `cargo:app:shared/support/setup().` |
+
+`<name>` is the target's name as Cargo gives it, with its hyphens. A target's root module is
+the prefix alone, `lib/` or `bin/server/`, and is the parent of the definitions at the top of the
+crate. The part before a target's name, such as `bin/`, is a virtual container in the snapshot,
+and so is `shared/`. Definitions of dependencies and of the standard library are named the same
+way, `cargo:core:lib/mem/`.
+
+`shared/` stands for the case that two or more targets of one package mount one file at the same
+module path, for example `mod support;` in several integration tests, and a file that several
+targets take in with `include!`. The definition is then one entity that every target's references
+name. Its key does not list the targets. The rules at the edges:
+
+- Sharing is a property of the file and its module path, read from the module trees of all
+  targets and not from who refers to what. An item of a shared file that `#[cfg]` leaves in
+  one target only is still under `shared/`.
+- One file at two module paths is not shared. Its definitions are recorded once, under one of
+  the targets, and a reference from the other target names a symbol that the snapshot lists as
+  external.
+- rust-analyzer gives an item of an `extern` block without its modules. It is named by the file:
+  `bin/server/outside().` when one target compiles the file, `shared/outside().` when several do.
+- Code in a shared file can name something that differs between the targets, such as `crate`,
+  the root of each. The reference is then there once for each thing it names.
+- A library and its unit test build are one target.
+- When two targets have the same root file, their common root module is `shared/crate/`, and the
+  definitions at its top have the parent `shared/`. Unrelated files can share a path under `shared/`, for example two `support` modules, each
+  mounted by two other tests. They then have one symbol and form a collision group.
+
+A key therefore changes when a second target starts to compile a file and when only one is left:
+`test/api/support/setup().` becomes `shared/support/setup().`. A third target changes nothing.
+Moving code from `src/main.rs` into the library changes its key from `bin/<name>/` to `lib/`. A
+diff shows such a definition as removed and added, and as a candidate pair when enough else about
+it stayed the same.
+
+The adapter writes the package, the target and the separators itself and takes the names along
+the path from rust-analyzer.
+
 ## Cargo build configurations
 
 The base layer records the units that Cargo actually checks. If Cargo emits multiple build
@@ -385,9 +435,9 @@ reports split configurations and the adapter cannot reconstruct the compiler uni
 layer reports `indexer-failed`. Indexing split configurations requires the analysed
 toolchain's `rust-src` component.
 
-Every unit publishes its symbols under its package's name, as a build in one configuration
-does: a symbol names its package, version and path and has no part for the configuration or
-the target. What the snapshot then holds for code that is compiled more than once:
+Every unit publishes its symbols under its package and Cargo target, as a build in one
+configuration does. A symbol has no part for the configuration. What the snapshot then holds for
+code that several units of one target compile:
 
 - an item that is the same in two configurations is one entity, with the references both
   configurations make from it;
@@ -398,9 +448,7 @@ the target. What the snapshot then holds for code that is compiled more than onc
   each place, and a reference to it from elsewhere names the group;
 - an item at one place whose signature differs between configurations is one entity.
 
-So a snapshot does not say which configuration a definition or a reference comes from. And
-as in any build, two targets of one package that define the same path, two binaries' `main`
-or a module file that a library and a binary both declare, share its symbols.
+So a snapshot does not say which configuration a definition or a reference comes from.
 
 ### Items declared within a function
 
@@ -721,9 +769,9 @@ its root file.
 
 - **The callee** is the definition at the position the compiler names. The base layer's
   reference on the site's line shows that the source calls something of that symbol there.
-  When two definitions share the symbol, as a helper of one name in each of two binaries of a
-  package does, the snapshot's `ref` points to the group of both, and the call relation to the
-  one the compiler named.
+  When two definitions share the symbol, as items of one name in two functions of a module can,
+  the snapshot's `ref` points to the group of both, and the call relation to the one the
+  compiler named.
 - **The caller** is the definition whose body holds the reference and in which the compiler
   compiled the instruction. For a call written in a closure, an `async` block, an `async`
   closure or the body of an `async fn`, that is the function it is written in. The row then says that the call is

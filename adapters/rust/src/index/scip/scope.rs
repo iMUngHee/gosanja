@@ -5,10 +5,20 @@ use std::path::{Path, PathBuf};
 use ra_ap_vfs::AbsPath;
 use scip::types::Metadata;
 
+use crate::target::Target;
+
+/// What a unit of a split index is published as.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Published {
+    pub package: String,
+    pub target: Target,
+}
+
 /// The names and files that retain their identities when the split index is restored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SplitScope {
-    pub package_names: BTreeMap<String, String>,
+    /// By the name each unit has in the graph.
+    pub units: BTreeMap<String, Published>,
     pub documents: BTreeMap<String, BTreeSet<PathBuf>>,
 }
 
@@ -17,7 +27,7 @@ impl SplitScope {
         let mut fields = raw.splitn(4, ' ');
         if let (Some("rust-analyzer"), Some("cargo"), Some(name), Some(tail)) =
             (fields.next(), fields.next(), fields.next(), fields.next())
-            && let Some(package) = self.package_names.get(name)
+            && let Some(Published { package, .. }) = self.units.get(name)
         {
             return Cow::Owned(format!("rust-analyzer cargo {package} {tail}"));
         }

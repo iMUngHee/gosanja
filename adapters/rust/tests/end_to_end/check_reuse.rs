@@ -52,7 +52,7 @@ pub(super) fn write_index(case: &Case, files: &[&str]) {
         language: "rust".into(),
         position_encoding: PositionEncoding::UTF8CodeUnitOffsetFromLineStart.into(),
         occurrences: vec![definition(
-            "rust-analyzer cargo probe 0.1.0 crate/",
+            "rust-analyzer cargo probe 0.1.0 lib/",
             [0, 0, 0],
             [0, 0, 0],
         )],

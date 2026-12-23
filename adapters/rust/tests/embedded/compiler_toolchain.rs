@@ -129,7 +129,7 @@ fn a_compiler_the_analyser_was_not_checked_on_is_noted_and_used() {
         assert!(defines(
             &published(&case),
             "src/lib.rs",
-            "rust-analyzer cargo plain 0.1.0 made()."
+            "rust-analyzer cargo plain 0.1.0 lib/made()."
         ));
     }
 }
@@ -189,7 +189,7 @@ fn a_sysroot_without_sources_is_noted_or_refused_and_nothing_is_installed() {
         assert_eq!(layer["status"], "ok", "{name}: {log}");
         assert_eq!(codes(&layer), ["sysroot-sources-missing"], "{name}");
         let index = published(&case);
-        let made = format!("rust-analyzer cargo {package} 0.1.0 made().");
+        let made = format!("rust-analyzer cargo {package} 0.1.0 lib/made().");
         assert!(defines(&index, "src/lib.rs", &made), "{name}");
         assert!(!refers(&index, "src/lib.rs", STRING_NEW), "{name}");
         let asked = fs::read_to_string(&calls).unwrap_or_default();
@@ -255,6 +255,6 @@ fn macros_that_cannot_be_loaded_fail_the_layer_whatever_else_holds() {
     assert!(refers(
         &published(&case),
         "src/lib.rs",
-        "rust-analyzer cargo user 0.1.0 unset()."
+        "rust-analyzer cargo user 0.1.0 lib/unset()."
     ));
 }

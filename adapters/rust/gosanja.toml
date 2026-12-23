@@ -63,8 +63,16 @@ name = "scip-shared"
 paths = ["adapters/rust/src/index/scip/scope.rs", "adapters/rust/src/index/scip/source.rs"]
 
 [[module]]
+name = "scip-names"
+paths = ["adapters/rust/src/index/scip/names.rs"]
+
+[[module]]
 name = "scip-merge"
 paths = ["adapters/rust/src/index/scip/merge.rs", "adapters/rust/src/index/scip/scoped.rs"]
+
+[[module]]
+name = "target"
+paths = ["adapters/rust/src/target.rs"]
 
 [[rule]]
 name = "rust-adapter-module-layering"
@@ -98,18 +106,25 @@ allowed = [
   { from = "base", to = "result" },
   { from = "base", to = "scip-shared" },
   { from = "base", to = "syntax" },
+  { from = "base", to = "target" },
   { from = "build", to = "project" },
   { from = "build", to = "result" },
   { from = "build", to = "syntax" },
+  { from = "build", to = "target" },
   { from = "calls", to = "ownership" },
   { from = "calls", to = "syntax" },
   { from = "index-load", to = "scip" },
   { from = "index-load", to = "scip-part" },
   { from = "index-load", to = "scip-shared" },
   { from = "scip", to = "scip-merge" },
+  { from = "scip", to = "scip-names" },
   { from = "scip", to = "scip-part" },
   { from = "scip", to = "scip-shared" },
+  { from = "scip-part", to = "scip-names" },
   { from = "scip-part", to = "scip-shared" },
   { from = "scip-merge", to = "scip-part" },
   { from = "scip-merge", to = "scip-shared" },
+  { from = "scip-names", to = "scip-shared" },
+  { from = "scip-names", to = "target" },
+  { from = "scip-shared", to = "target" },
 ]

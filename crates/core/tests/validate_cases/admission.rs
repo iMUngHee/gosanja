@@ -94,8 +94,8 @@ fn rows_out_of_order_and_repeated_keys_are_reported() {
 /// Two `ref` rows that differ only in `roles` share their sort key, so their bytes decide.
 #[test]
 fn ties_in_the_sort_key_are_broken_by_the_bytes_of_the_row() {
-    let read = r#"{"from":"cargo:demo:crate/","to":"cargo:demo:views/","rel":"ref","roles":["read"],"sites":[["src/lib.rs",3,0,3,1]],"src":"core:reference-in-body"}"#;
-    let plain = r#"{"from":"cargo:demo:crate/","to":"cargo:demo:views/","rel":"ref","roles":[],"sites":[["src/lib.rs",2,8,2,13],["src/lib.rs",4,8,4,13]],"src":"core:reference-in-body"}"#;
+    let read = r#"{"from":"cargo:demo:lib/","to":"cargo:demo:lib/views/","rel":"ref","roles":["read"],"sites":[["src/lib.rs",3,0,3,1]],"src":"core:reference-in-body"}"#;
+    let plain = r#"{"from":"cargo:demo:lib/","to":"cargo:demo:lib/views/","rel":"ref","roles":[],"sites":[["src/lib.rs",2,8,2,13],["src/lib.rs",4,8,4,13]],"src":"core:reference-in-body"}"#;
     let ordered = with(golden(), "relations.jsonl", |t| {
         t.replacen(plain, &format!("{read}\n{plain}"), 1)
     });

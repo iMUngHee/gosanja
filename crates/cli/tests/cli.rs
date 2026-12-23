@@ -90,7 +90,7 @@ fn corrupted_goldens_fail_validation_with_a_named_diagnostic() {
             "relations.jsonl",
             Box::new(|t| {
                 t.replacen(
-                    r#""to":"cargo:demo:views/""#,
+                    r#""to":"cargo:demo:lib/views/""#,
                     r#""to":"cargo:demo:nowhere/""#,
                     1,
                 )
@@ -117,8 +117,8 @@ fn corrupted_goldens_fail_validation_with_a_named_diagnostic() {
             "entities.jsonl",
             Box::new(|t| {
                 t.replace(
-                    r#""name":"render","parent":"cargo:demo:views/","#,
-                    r#""name":"render","parent":"cargo:demo:views/","member_of":"cargo:demo:views/","#,
+                    r#""name":"render","parent":"cargo:demo:lib/views/","#,
+                    r#""name":"render","parent":"cargo:demo:lib/views/","member_of":"cargo:demo:lib/views/","#,
                 )
             }),
             1,

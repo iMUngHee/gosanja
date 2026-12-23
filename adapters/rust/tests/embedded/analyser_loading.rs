@@ -36,7 +36,7 @@ fn a_name_written_in_a_format_string_refers_to_its_definition() {
     assert_eq!(
         inside,
         [
-            (vec![3, 14, 18], "rust-analyzer cargo plain 0.1.0 NAME."),
+            (vec![3, 14, 18], "rust-analyzer cargo plain 0.1.0 lib/NAME."),
             (vec![3, 30, 35], "local 0"),
         ]
     );
@@ -54,12 +54,12 @@ fn the_analyser_is_loaded_as_rust_analyzers_scip_command_loads_it() {
     assert!(refers(
         &index,
         "tests/it.rs",
-        "rust-analyzer cargo plain 0.1.0 made()."
+        "rust-analyzer cargo plain 0.1.0 lib/made()."
     ));
     assert!(defines(
         &index,
         "src/lib.rs",
-        "rust-analyzer cargo plain 0.1.0 in_tests()."
+        "rust-analyzer cargo plain 0.1.0 lib/in_tests()."
     ));
     // The child had the one allocator arena the adapter gives it.
     assert!(log.contains("MALLOC_ARENA_MAX=1\n"), "{log}");
@@ -250,11 +250,15 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
     // The call of `which` in the dependency: one document, both builds' answers.
     let which = symbols_at("dep/src/lib.rs", 11);
     assert!(
-        which.iter().any(|symbol| symbol.ends_with(" a/which().")),
+        which
+            .iter()
+            .any(|symbol| symbol.ends_with(" lib/a/which().")),
         "{which:?}"
     );
     assert!(
-        which.iter().any(|symbol| symbol.ends_with(" b/which().")),
+        which
+            .iter()
+            .any(|symbol| symbol.ends_with(" lib/b/which().")),
         "{which:?}"
     );
 
@@ -268,7 +272,7 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
         defines(
             &index,
             "real/inner.rs",
-            "rust-analyzer cargo user 0.1.0 inner/inside()."
+            "rust-analyzer cargo user 0.1.0 lib/inner/inside()."
         ),
         "{paths:?}"
     );
@@ -280,7 +284,7 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
     assert!(!paths.contains(&"src/only_analyser.rs"), "{paths:?}");
     assert_eq!(
         symbols_at("src/lib.rs", 3),
-        ["rust-analyzer cargo user 0.1.0 only_analyser/"]
+        ["rust-analyzer cargo user 0.1.0 lib/only_analyser/"]
     );
     // A module under a cfg nothing sets is not declared at all.
     assert!(!paths.contains(&"src/only_miri.rs"), "{paths:?}");

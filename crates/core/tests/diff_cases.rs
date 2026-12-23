@@ -124,22 +124,24 @@ fn fixture_change_rows_match_the_hand_derived_rows_byte_for_byte() {
         .collect();
     for expected in [
         (
-            "cargo:diff-basic:mover().",
-            "cargo:diff-basic:util/mover().",
-            [1_000_000, 0, 0, 1_000_000, 1_000_000, 1_000_000, 640_000],
+            "cargo:diff-basic:lib/mover().",
+            "cargo:diff-basic:lib/util/mover().",
+            [
+                1_000_000, 0, 500_000, 1_000_000, 1_000_000, 1_000_000, 730_000,
+            ],
         ),
         (
-            "cargo:diff-basic:old_name().",
-            "cargo:diff-basic:new_name().",
+            "cargo:diff-basic:lib/old_name().",
+            "cargo:diff-basic:lib/new_name().",
             [
                 625_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 0, 797_500,
             ],
         ),
         (
-            "cargo:diff-basic:wander().",
-            "cargo:diff-basic:inner/meander().",
+            "cargo:diff-basic:lib/wander().",
+            "cargo:diff-basic:lib/inner/meander().",
             [
-                714_285, 1_000_000, 0, 1_000_000, 1_000_000, 1_000_000, 734_285,
+                714_285, 1_000_000, 500_000, 1_000_000, 1_000_000, 1_000_000, 824_285,
             ],
         ),
     ] {
@@ -259,9 +261,9 @@ fn public_compare_returns_the_validator_diagnostic_on_either_side() {
     use serde_json::{Value, json};
     let valid = fixture("rust-basic").join("expected");
     for (field, value, code) in [
-        ("key", json!("cargo:demo:views/"), "duplicate-key"),
+        ("key", json!("cargo:demo:lib/views/"), "duplicate-key"),
         ("parent", json!("cargo:demo:missing/"), "dangling-key"),
-        ("parent", json!("cargo:demo:crate/"), "parent-cycle"),
+        ("parent", json!("cargo:demo:lib/"), "parent-cycle"),
         ("symbol", json!("malformed"), "invalid-symbol"),
         ("body", json!([5, 0, 2, 0]), "position-outside-file"),
     ] {
@@ -362,12 +364,12 @@ fn diff_packages_follow_the_symbol_and_a_disagreeing_row_is_refused() {
             .iter_mut()
             .find(|row| row["package"]["name"] == "std")
             .unwrap();
-        row["symbol"] = format!("ra {manager} {name} 1 crate/").into();
+        row["symbol"] = format!("ra {manager} {name} 1 lib/").into();
         row["package"] = json!({"manager":manager,"name":name,"version":"1"});
         let mut disagreeing = rows.clone();
         if let Some(row) = disagreeing
             .iter_mut()
-            .find(|row| row["symbol"] == format!("ra {manager} {name} 1 crate/"))
+            .find(|row| row["symbol"] == format!("ra {manager} {name} 1 lib/"))
         {
             row["package"]["name"] = "wrong".into();
         }
@@ -400,7 +402,7 @@ fn diff_packages_follow_the_symbol_and_a_disagreeing_row_is_refused() {
                 .unwrap()
                 .as_array()
                 .unwrap()
-                .contains(&json!({"change":"added","new":"cargo:std:crate/","package":expected}))
+                .contains(&json!({"change":"added","new":"cargo:std:lib/","package":expected}))
         );
         let removed = compare(new.path(), &old).unwrap();
         assert_eq!(removed.manifest.packages_removed, [expected]);
@@ -409,7 +411,7 @@ fn diff_packages_follow_the_symbol_and_a_disagreeing_row_is_refused() {
                 .unwrap()
                 .as_array()
                 .unwrap()
-                .contains(&json!({"change":"removed","old":"cargo:std:crate/","package":expected}))
+                .contains(&json!({"change":"removed","old":"cargo:std:lib/","package":expected}))
         );
     }
 }

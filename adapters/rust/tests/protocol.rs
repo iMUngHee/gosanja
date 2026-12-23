@@ -154,8 +154,8 @@ fn occurrence(
 
 /// `leaf` and `caller` of `PROBE_LIB`, and the reference on `caller`'s body line.
 fn probe_document() -> Vec<scip::types::Occurrence> {
-    let leaf = "rust-analyzer cargo probe 0.1.0 leaf().";
-    let caller = "rust-analyzer cargo probe 0.1.0 caller().";
+    let leaf = "rust-analyzer cargo probe 0.1.0 lib/leaf().";
+    let caller = "rust-analyzer cargo probe 0.1.0 lib/caller().";
     vec![
         occurrence(leaf, [0, 7, 11], Some([0, 0, 2, 1])),
         occurrence(caller, [4, 7, 13], Some([4, 0, 6, 1])),

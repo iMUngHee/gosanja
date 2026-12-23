@@ -1,9 +1,11 @@
 use super::units::{Unit, cargo_units, crate_vars, flag, invalid, sources, text, unmatched};
 use super::{Failures, Graph, UNIT};
 use crate::base::capture::Capture;
+use crate::index::scip::Published;
 use crate::ownership::Ownership;
 use crate::project::Project;
 use crate::syntax::declares_its_macros;
+use crate::target::{Target, normalize_kind};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -175,9 +177,8 @@ pub(super) fn sysroot(
     Ok((sysroot, sysroot_src))
 }
 
-/// A name for each unit that no other unit of the graph has, and the package name each
-/// stands for.
-fn index_names(units: &[Unit<'_>]) -> io::Result<(Vec<String>, BTreeMap<String, String>)> {
+/// A name for each unit that no other unit of the graph has, and what each is published as.
+fn index_names(units: &[Unit<'_>]) -> io::Result<(Vec<String>, BTreeMap<String, Published>)> {
     let mut names = Vec::new();
     let mut published = BTreeMap::new();
     for unit in units {
@@ -188,7 +189,22 @@ fn index_names(units: &[Unit<'_>]) -> io::Result<(Vec<String>, BTreeMap<String, 
             .and_then(|part| part.to_str())
             .ok_or_else(|| invalid("missing compiler artifact stem"))?;
         let name = format!("{package}__gosanja_unit_{}", stem.replace('-', "_"));
-        published.insert(name.clone(), package.to_owned());
+        let kinds: Vec<_> = unit.target["kind"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        published.insert(
+            name.clone(),
+            Published {
+                package: package.to_owned(),
+                target: Target::new(
+                    normalize_kind(&kinds).unwrap_or("other"),
+                    text(unit.target, "name")?,
+                ),
+            },
+        );
         names.push(name);
     }
     Ok((names, published))
@@ -230,11 +246,11 @@ pub(in crate::base) fn write(
     let (sysroot, sysroot_src) = sysroot(project, capture, compiler)?;
     let root = work.join("rust-project");
     fs::create_dir(&root)?;
-    let (names, package_names) = index_names(&units)?;
+    let (names, published) = index_names(&units)?;
     let mut graph = Graph {
         root,
         documents: BTreeMap::new(),
-        package_names,
+        units: published,
         members: BTreeSet::new(),
         roots: BTreeSet::new(),
         failures,

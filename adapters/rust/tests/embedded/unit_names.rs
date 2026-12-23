@@ -58,12 +58,12 @@ fn an_item_compiled_in_two_configurations_is_one_symbol_with_both_configurations
         symbols.sort_unstable();
         symbols
     };
-    assert_eq!(at(10, true), ["rust-analyzer cargo dep 0.1.0 given()."]);
+    assert_eq!(at(10, true), ["rust-analyzer cargo dep 0.1.0 lib/given()."]);
     assert_eq!(
         at(11, false),
         [
-            "rust-analyzer cargo dep 0.1.0 a/which().",
-            "rust-analyzer cargo dep 0.1.0 b/which()."
+            "rust-analyzer cargo dep 0.1.0 lib/a/which().",
+            "rust-analyzer cargo dep 0.1.0 lib/b/which()."
         ]
     );
     // The name a unit has in the graph the analyser reads stays there.
@@ -106,20 +106,20 @@ fn the_engine_gives_one_entity_its_references_from_every_configuration() {
         keys
     };
     // The same item at one place: one entity, also where its type differs.
-    assert_eq!(keys("given"), ["cargo:dep:given()."]);
-    assert_eq!(keys("shaped"), ["cargo:dep:shaped()."]);
+    assert_eq!(keys("given"), ["cargo:dep:lib/given()."]);
+    assert_eq!(keys("shaped"), ["cargo:dep:lib/shaped()."]);
     // One name at two places: a group and a member for each place.
     assert_eq!(
         keys("pick"),
         [
-            "cargo:dep:pick().",
-            "cargo:dep:pick().~1",
-            "cargo:dep:pick().~2"
+            "cargo:dep:lib/pick().",
+            "cargo:dep:lib/pick().~1",
+            "cargo:dep:lib/pick().~2"
         ]
     );
     let places: Vec<_> = entities
         .iter()
-        .filter(|entity| entity["member_of"] == "cargo:dep:pick().")
+        .filter(|entity| entity["member_of"] == "cargo:dep:lib/pick().")
         .map(|entity| entity["def"]["name"][0].as_i64())
         .collect();
     assert_eq!(places, [Some(16), Some(20)]);
@@ -143,26 +143,26 @@ fn the_engine_gives_one_entity_its_references_from_every_configuration() {
     };
     // What the item refers to in either configuration.
     assert_eq!(
-        from("cargo:dep:given().", "ref", "core:reference-in-body"),
+        from("cargo:dep:lib/given().", "ref", "core:reference-in-body"),
         [
-            "cargo:dep:a/which().",
-            "cargo:dep:b/which().",
-            "cargo:dep:helper()."
+            "cargo:dep:lib/a/which().",
+            "cargo:dep:lib/b/which().",
+            "cargo:dep:lib/helper()."
         ]
     );
     // The compiler's own evidence of the calls, from the build the calls layer makes.
     assert_eq!(
-        from("cargo:dep:given().", "call", "adapter:rust/calls"),
-        ["cargo:dep:a/which().", "cargo:dep:helper()."]
+        from("cargo:dep:lib/given().", "call", "adapter:rust/calls"),
+        ["cargo:dep:lib/a/which().", "cargo:dep:lib/helper()."]
     );
     // A caller outside names the group where the configurations define the name apart.
-    for caller in ["cargo:user:made().", "cargo:user:main()."] {
+    for caller in ["cargo:user:lib/made().", "cargo:user:build/main()."] {
         assert_eq!(
             from(caller, "ref", "core:reference-in-body"),
             [
-                "cargo:dep:crate/",
-                "cargo:dep:given().",
-                "cargo:dep:pick()."
+                "cargo:dep:lib/",
+                "cargo:dep:lib/given().",
+                "cargo:dep:lib/pick()."
             ],
             "{caller}"
         );

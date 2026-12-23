@@ -27,12 +27,13 @@ mod macro_loading;
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Output;
 use support::{Case, shipped_binary};
 
-const TOOL: &str = "0.0.373+gosanja.1";
+const TOOL: &str = "0.0.373+gosanja.2";
 
 /// One run of the analyser at a time, across the test programs of a run: each takes about half
 /// a gibibyte, and a test runner starts as many tests as the host has threads.
@@ -206,7 +207,7 @@ const SPLIT: &[(&str, &str)] = &[
     ("dep/src/lib.rs", "pub fn given() {}\n"),
 ];
 
-const STRING_NEW: &str = "rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc string/impl#[String]new().";
+const STRING_NEW: &str = "rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/string/impl#[String]new().";
 
 #[test]
 fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
@@ -248,7 +249,7 @@ fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
 
             // A definition, a reference into the standard library, and who made the index.
             let index = published(&case);
-            let made = format!("rust-analyzer cargo {package} 0.1.0 made().");
+            let made = format!("rust-analyzer cargo {package} 0.1.0 lib/made().");
             assert!(defines(&index, "src/lib.rs", &made), "{name}");
             assert!(refers(&index, "src/lib.rs", STRING_NEW), "{name}");
             let root = case.root.canonicalize().expect("resolvable");
@@ -273,6 +274,88 @@ fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
                 "{name}"
             );
         }
+    }
+}
+
+/// Every occurrence of a global symbol: where it is, whether it defines, and the symbol.
+fn occurrences(index: &Index) -> BTreeSet<(String, Vec<i32>, bool, String)> {
+    let mut all = BTreeSet::new();
+    for document in &index.documents {
+        for occurrence in &document.occurrences {
+            if !occurrence.symbol.starts_with("local ") {
+                all.insert((
+                    document.relative_path.clone(),
+                    occurrence.range.clone(),
+                    occurrence.symbol_roles & SymbolRole::Definition as i32 != 0,
+                    occurrence.symbol.clone(),
+                ));
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn a_split_build_names_every_target_as_a_build_in_one_configuration_does() {
+    // The package has a target of each kind, and a module file two of them compile.
+    let manifest = |build: &str| {
+        format!(
+            "[workspace]\nmembers = [\"dep\"]\nresolver = \"3\"\n[package]\nname = \"user\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ndep = {{ path = \"dep\", features = [\"normal\"] }}\n[build-dependencies]\ndep = {{ path = \"dep\", features = [\"{build}\"] }}\n"
+        )
+    };
+    let [one, split] = [("normal", "replay"), ("build", "split")].map(|(features, path)| {
+        let manifest = manifest(features);
+        let case = project(&[
+            ("Cargo.toml", &manifest),
+            (
+                "src/lib.rs",
+                "pub mod both;\npub fn made() {\n    dep::given();\n    both::run();\n}\n",
+            ),
+            (
+                "src/both.rs",
+                "unsafe extern \"C\" {\n    fn outside();\n}\npub fn run() {\n    unsafe { outside() }\n}\n",
+            ),
+            (
+                "src/main.rs",
+                "mod both;\nfn main() {\n    both::run();\n    user::made();\n}\n",
+            ),
+            (
+                "src/bin/two-words.rs",
+                "fn main() {\n    user::made();\n}\n",
+            ),
+            ("examples/show.rs", "fn main() {\n    user::made();\n}\n"),
+            (
+                "tests/it.rs",
+                "#[test]\nfn uses() {\n    user::made();\n}\n",
+            ),
+            SPLIT[2],
+            SPLIT[3],
+            SPLIT[4],
+        ]);
+        let output = index(&case);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{path}: {log}");
+        assert_eq!(base(&case)["status"], "ok", "{path}: {log}");
+        assert_eq!(path_taken(&case), path);
+        occurrences(&published(&case))
+    });
+    assert_eq!(one, split);
+    for symbol in [
+        "lib/made().",
+        "shared/both/run().",
+        "shared/outside().",
+        "bin/user/main().",
+        "bin/two-words/main().",
+        "example/show/main().",
+        "test/it/uses().",
+        "build/main().",
+    ] {
+        let symbol = format!("rust-analyzer cargo user 0.1.0 {symbol}");
+        assert!(
+            one.iter()
+                .any(|(_, _, defines, name)| *defines && *name == symbol),
+            "{symbol}"
+        );
     }
 }
 

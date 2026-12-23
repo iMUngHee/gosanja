@@ -921,8 +921,8 @@ test("shortcut search, file tree and reference sequence share the selected locat
     .getByRole("dialog", { name: "Find" })
     .getByRole("textbox");
   await expect(search).toBeFocused();
-  await search.fill("crate");
-  const match = page.getByRole("option", { name: /MOD crate src\/lib\.rs/ });
+  await search.fill("lib");
+  const match = page.getByRole("option", { name: /MOD lib src\/lib\.rs/ });
   await expect(match).toBeVisible();
   await search.press("Enter");
   const pane = page.locator(".map-selection");
@@ -1045,7 +1045,7 @@ test("file definitions page in source order without pushing down entity details"
   const definitions = Array.from({ length: 111 }, (_, index) => {
     const name = "sample" + String(110 - index).padStart(3, "0");
     return {
-      key: "cargo:demo:" + name + "().",
+      key: "cargo:demo:lib/" + name + "().",
       kind: "rust:function",
       name,
       def: {

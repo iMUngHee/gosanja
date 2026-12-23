@@ -10,3 +10,29 @@ dep = { path = "../deps/dep-0.1" }
 dep2 = { package = "dep", path = "../deps/dep-0.2" }
 pair1 = { package = "pair", path = "../deps/pair-1" }
 pair2 = { package = "pair", path = "../deps/pair-2" }
+
+# Two targets compile each binary's file, so its definitions are shared and collide with
+# those of the other files.
+[[bin]]
+name = "diff-basic"
+path = "src/main.rs"
+
+[[bin]]
+name = "diff-basic-twin"
+path = "src/main.rs"
+
+[[bin]]
+name = "tool"
+path = "src/bin/tool.rs"
+
+[[bin]]
+name = "tool-twin"
+path = "src/bin/tool.rs"
+
+[[bin]]
+name = "extra"
+path = "src/bin/extra.rs"
+
+[[bin]]
+name = "extra-twin"
+path = "src/bin/extra.rs"

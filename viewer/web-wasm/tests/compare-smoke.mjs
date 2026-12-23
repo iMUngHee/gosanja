@@ -22,7 +22,7 @@ try {
   compare.finish();
   const view = compare.query(overview);
   assert.equal(view.kind, "overview");
-  assert.deepEqual(view.overview.selected, { added: 12, removed: 7, changed: 4, rekeyed: 2 });
+  assert.deepEqual(view.overview.selected, { added: 11, removed: 6, changed: 5, rekeyed: 2 });
   assert.throws(() => compare.query({ route: { kind: "sites", side: "old", from: 2 ** 32 - 1, to: 0 } }), { kind: "request" });
   assert.equal(compare.has_file("old", "src/lib.rs"), true);
 
@@ -162,7 +162,7 @@ try {
   assert.throws(() => mismatched.finish(), { kind: "bundle", diagnostic: "diff-id does not match comparison.json" });
   assert.deepEqual(
     checked.query({ route: { kind: "overview" } }).overview.selected,
-    { added: 12, removed: 7, changed: 2, rekeyed: 2 },
+    { added: 11, removed: 6, changed: 3, rekeyed: 2 },
   );
   const scope = { kind: "directory", path: "src" };
   const map = checked.paired_map({ scope });

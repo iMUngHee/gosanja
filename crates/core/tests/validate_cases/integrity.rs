@@ -10,8 +10,8 @@ use crate::support::{
 fn an_external_that_is_also_an_entity_is_reported() {
     let files = with(golden(), "externals.jsonl", |t| {
         t.replace(
-            r#""key":"cargo:std:crate/""#,
-            r#""key":"cargo:demo:views/render().""#,
+            r#""key":"cargo:std:lib/""#,
+            r#""key":"cargo:demo:lib/views/render().""#,
         )
     });
     assert!(check(&files).contains(&("externals.jsonl", "duplicate-key")));
@@ -120,7 +120,7 @@ fn each_entity_variant_needs_its_own_fields() {
 fn parents_and_groups_must_exist() {
     let files = with(golden(), "entities.jsonl", |t| {
         t.replacen(
-            r#""parent":"cargo:demo:views/""#,
+            r#""parent":"cargo:demo:lib/views/""#,
             r#""parent":"cargo:demo:gone/""#,
             1,
         )
@@ -209,8 +209,8 @@ fn every_row_of_a_repeated_symbol_is_compared() {
 fn a_parent_cycle_is_diagnosed() {
     let files = with(golden(), "entities.jsonl", |s| {
         s.replacen(
-            r#""name":"views","#,
-            r#""name":"views","parent":"cargo:demo:views/Joined#","#,
+            r#""name":"views","parent":"cargo:demo:lib/","#,
+            r#""name":"views","parent":"cargo:demo:lib/views/Joined#","#,
             1,
         )
     });
@@ -222,8 +222,8 @@ fn a_member_edge_closes_a_parent_cycle() {
     let files = read_dir(&fixture("diff-basic").join("old/expected"));
     let files = with(files, "entities.jsonl", |text| {
         text.replacen(
-            r#""key":"cargo:diff-basic:crate/","#,
-            r#""key":"cargo:diff-basic:crate/","parent":"cargo:diff-basic:crate/~1","#,
+            r#""parent":"cargo:diff-basic:shared/","group":true"#,
+            r#""parent":"cargo:diff-basic:shared/crate/~1","group":true"#,
             1,
         )
     });

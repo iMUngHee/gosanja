@@ -1095,11 +1095,11 @@ mod tests {
         let mut relations = String::new();
         for line in rows.lines() {
             let mut row: Value = serde_json::from_str(line).unwrap();
-            if row["rel"] == "ref" && row["from"] == "cargo:demo:crate/" {
+            if row["rel"] == "ref" && row["from"] == "cargo:demo:lib/" {
                 let site = row["sites"][0].clone();
                 match row["to"].as_str() {
-                    Some("cargo:demo:views/") => row["sites"] = json!(vec![site; 205]),
-                    Some("cargo:demo:views/render().") => {
+                    Some("cargo:demo:lib/views/") => row["sites"] = json!(vec![site; 205]),
+                    Some("cargo:demo:lib/views/render().") => {
                         row["roles"] = json!(["read", "write"]);
                         row["sites"] = json!(vec![site; 205]);
                     }

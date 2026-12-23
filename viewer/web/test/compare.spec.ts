@@ -202,7 +202,7 @@ for (const admission of ["archive", "triplet"] as const) {
     expect(view.map.scope.view.anchor).toBe(
       "d:" +
         createHash("sha256")
-          .update("cargo:diff-basic:old_name().")
+          .update("cargo:diff-basic:lib/old_name().")
           .digest("base64url"),
     );
     const reader = page.getByRole("region", { name: "Source evidence" });
@@ -802,8 +802,8 @@ test("direction rows and details share exact site evidence and preserve selectio
       items: [
         {
           side: "new",
-          from: "cargo:diff-basic:main().~1",
-          to: "cargo:diff-basic:width().",
+          from: "cargo:diff-basic:shared/main().~1",
+          to: "cargo:diff-basic:lib/width().",
           roles: [],
           path: "src/bin/extra.rs",
           range: [1, 24, 1, 29],
@@ -1162,7 +1162,7 @@ test("definition evidence shows distinct attachment, request, record and competi
     entries: [
       {
         side: "old",
-        entity_key: "cargo:diff-basic:old_name().",
+        entity_key: "cargo:diff-basic:lib/old_name().",
         anchor: null,
         status: "unavailable",
         reason: "file_missing",

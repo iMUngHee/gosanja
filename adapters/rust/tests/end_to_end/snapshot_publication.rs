@@ -3,7 +3,7 @@ use super::*;
 /// Every item the adapter describes in the fixture except the inactive one: file, name,
 /// entity kind and the position of its name token (all columns here are ASCII).
 const ITEMS: [(&str, &str, &str, u32, u32); 53] = [
-    (APP, "crate", "rust:module", 0, 0),
+    (APP, "flow-app", "rust:module", 0, 0),
     (APP, "marker", "rust:macro", 5, 13),
     (APP, "Shell", "rust:struct", 8, 7),
     (APP, "INNER_VALUE", "rust:constant", 13, 6),
@@ -12,7 +12,7 @@ const ITEMS: [(&str, &str, &str, u32, u32); 53] = [
     (APP, "nested", "rust:function", 17, 7),
     (APP, "item", "rust:macro", 18, 17),
     (APP, "main", "rust:function", 41, 3),
-    (KIT, "crate", "rust:module", 0, 0),
+    (KIT, "lib", "rust:module", 0, 0),
     (KIT, "slot", "rust:macro", 2, 13),
     (KIT, "Op", "rust:struct", 5, 11),
     (KIT, "Flag", "rust:enum", 6, 9),
@@ -81,8 +81,11 @@ fn assert_joined(snapshot: &Path) {
             "{file}:{line}:{col}"
         );
         if (file, name) == (APP, "nested") {
-            assert_eq!(entity["key"], "cargo:flow-app:flow().nested().");
-            assert_eq!(entity["parent"], "cargo:flow-app:flow().");
+            assert_eq!(
+                entity["key"],
+                "cargo:flow-app:bin/flow-app/flow().nested()."
+            );
+            assert_eq!(entity["parent"], "cargo:flow-app:bin/flow-app/flow().");
         }
         let key = entity["key"].as_str().expect("a key");
         assert!(syntax.contains(key), "no syntax row for {key}");
@@ -99,7 +102,7 @@ fn assert_joined(snapshot: &Path) {
         ("tests/narrow_limit().", "EXPECTED."),
         ("tests/wide_limit().", "EXPECTED."),
     ] {
-        let parent = format!("cargo:flow-kit:function_items/{owner}");
+        let parent = format!("cargo:flow-kit:lib/function_items/{owner}");
         let key = format!("{parent}{item}");
         let entity = entities
             .iter()
@@ -141,9 +144,9 @@ fn assert_calls(relations: &[Value]) {
     assert_eq!(
         compiled,
         [
-            &json!({"from": "cargo:flow-kit:function_items/narrow().", "to": "cargo:flow-kit:function_items/narrow().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
-            &json!({"from": "cargo:flow-kit:function_items/wide().", "to": "cargo:flow-kit:function_items/wide().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
-            &json!({"from": "cargo:flow-kit:ping().", "to": "cargo:flow-kit:pong().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": KIT, "line": 53, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"})
+            &json!({"from": "cargo:flow-kit:lib/function_items/narrow().", "to": "cargo:flow-kit:lib/function_items/narrow().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
+            &json!({"from": "cargo:flow-kit:lib/function_items/wide().", "to": "cargo:flow-kit:lib/function_items/wide().adjust().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"}),
+            &json!({"from": "cargo:flow-kit:lib/ping().", "to": "cargo:flow-kit:lib/pong().", "rel": "call", "mechanism": "static", "resolution": "direct", "evidence": [{"file": KIT, "line": 53, "col": 4, "build": "flow-kit-lib-flow_kit"}], "src": "adapter:rust/calls"})
         ]
     );
     let calls: Vec<_> = relations
@@ -160,7 +163,8 @@ fn assert_calls(relations: &[Value]) {
             .iter()
             .any(|r| r["rel"] == "ref" && r["from"] == from && r["to"] == to)
     };
-    let flow = "cargo:flow-app:flow().";
+    let flow = "cargo:flow-app:bin/flow-app/flow().";
+    let outer = "cargo:flow-app:bin/flow-app/outer().";
     // Every call the syntax layer gives the fixture, with the byte column of its callee token:
     // by path across the member crates after `/*é*/` (byte 29), by method syntax, `outer`
     // twice (in the closure and in `outer(INNER_VALUE)`, which calls no constant), `make` in
@@ -189,39 +193,39 @@ fn assert_calls(relations: &[Value]) {
         found,
         BTreeSet::from([
             (
-                "cargo:flow-kit:ping().".to_owned(),
-                "cargo:flow-kit:pong().".to_owned(),
+                "cargo:flow-kit:lib/ping().".to_owned(),
+                "cargo:flow-kit:lib/pong().".to_owned(),
                 json!([{"file": KIT, "line": 53, "col": 4, "end": [53, 8]}]).to_string()
             ),
-            call(flow, "cargo:core:option/Option#Some#", &[(38, 4, 8)]),
-            call(flow, "cargo:flow-app:outer().", &[(28, 16, 21), (33, 4, 9)]),
-            call(flow, "cargo:flow-kit:impl#[Op]apply().", &[(32, 7, 12)]),
-            call(flow, "cargo:flow-kit:make().", &[(34, 4, 8)]),
-            call(flow, "cargo:flow-kit:step().", &[(31, 29, 33)]),
+            call(flow, "cargo:core:lib/option/Option#Some#", &[(38, 4, 8)]),
+            call(flow, outer, &[(28, 16, 21), (33, 4, 9)]),
+            call(flow, "cargo:flow-kit:lib/impl#[Op]apply().", &[(32, 7, 12)]),
+            call(flow, "cargo:flow-kit:lib/make().", &[(34, 4, 8)]),
+            call(flow, "cargo:flow-kit:lib/step().", &[(31, 29, 33)]),
             call(
-                "cargo:flow-app:flow().nested().",
-                "cargo:flow-app:outer().",
+                "cargo:flow-app:bin/flow-app/flow().nested().",
+                outer,
                 &[(17, 18, 23)]
             ),
             (
-                "cargo:flow-kit:function_items/narrow().".to_owned(),
-                "cargo:flow-kit:function_items/narrow().adjust().".to_owned(),
+                "cargo:flow-kit:lib/function_items/narrow().".to_owned(),
+                "cargo:flow-kit:lib/function_items/narrow().adjust().".to_owned(),
                 json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "end": [6, 10]}]).to_string()
             ),
             (
-                "cargo:flow-kit:function_items/narrow().".to_owned(),
-                "cargo:core:cmp/Ord#min().".to_owned(),
+                "cargo:flow-kit:lib/function_items/narrow().".to_owned(),
+                "cargo:core:lib/cmp/Ord#min().".to_owned(),
                 json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 18, "end": [6, 21]}]).to_string()
             ),
             (
-                "cargo:flow-kit:function_items/wide().".to_owned(),
-                "cargo:flow-kit:function_items/wide().adjust().".to_owned(),
+                "cargo:flow-kit:lib/function_items/wide().".to_owned(),
+                "cargo:flow-kit:lib/function_items/wide().adjust().".to_owned(),
                 json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "end": [14, 10]}])
                     .to_string()
             ),
             (
-                "cargo:flow-kit:function_items/wide().".to_owned(),
-                "cargo:core:cmp/Ord#min().".to_owned(),
+                "cargo:flow-kit:lib/function_items/wide().".to_owned(),
+                "cargo:core:lib/cmp/Ord#min().".to_owned(),
                 json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 18, "end": [14, 21]}])
                     .to_string()
             ),
@@ -229,11 +233,11 @@ fn assert_calls(relations: &[Value]) {
     );
     // Each call keeps its reference; the constant passed to `outer` is a reference only.
     for to in [
-        "cargo:flow-kit:step().",
-        "cargo:flow-kit:impl#[Op]apply().",
-        "cargo:flow-app:outer().",
-        "cargo:flow-kit:make().",
-        "cargo:flow-app:INNER_VALUE.",
+        "cargo:flow-kit:lib/step().",
+        "cargo:flow-kit:lib/impl#[Op]apply().",
+        outer,
+        "cargo:flow-kit:lib/make().",
+        "cargo:flow-app:bin/flow-app/INNER_VALUE.",
     ] {
         assert!(has_ref(flow, to), "{to}");
     }
@@ -241,7 +245,7 @@ fn assert_calls(relations: &[Value]) {
 
 /// Every gap of the syntax layer but the unanchored one.
 fn assert_syntax_gaps(gaps: &[Value]) {
-    let flow = "cargo:flow-app:flow().";
+    let flow = "cargo:flow-app:bin/flow-app/flow().";
     // Every gap of the syntax layer: the open calls (the outer call of `make()(x)`, `(op.f)(x)`,
     // the local closure `f`, `(self.f)(x)` in `apply`) and the opaque regions.
     let syntax_gaps: BTreeSet<String> = gaps
@@ -257,8 +261,8 @@ fn assert_syntax_gaps(gaps: &[Value]) {
         g["src"] = json!("adapter:rust/syntax");
         g.to_string()
     };
-    let app_module = Some("cargo:flow-app:crate/");
-    let kit_module = Some("cargo:flow-kit:crate/");
+    let app_module = Some("cargo:flow-app:bin/flow-app/");
+    let kit_module = Some("cargo:flow-kit:lib/");
     assert_eq!(
         syntax_gaps,
         BTreeSet::from([
@@ -278,19 +282,19 @@ fn assert_syntax_gaps(gaps: &[Value]) {
                 "opaque-region",
                 FUNCTION_ITEMS,
                 [41, 8, 41, 39],
-                Some("cargo:flow-kit:function_items/tests/narrow_limit().")
+                Some("cargo:flow-kit:lib/function_items/tests/narrow_limit().")
             ),
             gap(
                 "opaque-region",
                 FUNCTION_ITEMS,
                 [47, 8, 47, 37],
-                Some("cargo:flow-kit:function_items/tests/wide_limit().")
+                Some("cargo:flow-kit:lib/function_items/tests/wide_limit().")
             ),
             gap(
                 "opaque-region",
                 KIT,
                 [16, 4, 16, 12],
-                Some("cargo:flow-kit:Adjust#")
+                Some("cargo:flow-kit:lib/Adjust#")
             ),
         ])
     );
@@ -414,7 +418,7 @@ fn selecting_base_and_syntax_keeps_declared_calls_without_the_calls_layer() {
         assert_eq!(compiled, Vec::<&Value>::new());
     }
     let syntax_call = json!({
-        "from":"cargo:flow-kit:ping().","to":"cargo:flow-kit:pong().","rel":"call",
+        "from":"cargo:flow-kit:lib/ping().","to":"cargo:flow-kit:lib/pong().","rel":"call",
         "mechanism":"unknown","resolution":"declared","src":"adapter:rust/syntax",
         "evidence":[{"file":KIT,"line":53,"col":4,"end":[53,8]}]
     });

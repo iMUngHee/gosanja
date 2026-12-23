@@ -1,4 +1,5 @@
-use gosanja_adapter_rust::build::{dep_info, normalize_kind};
+use gosanja_adapter_rust::build::dep_info;
+use gosanja_adapter_rust::target::normalize_kind;
 
 #[test]
 fn build_targets_normalize_cargo_kinds() {

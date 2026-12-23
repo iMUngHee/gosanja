@@ -53,7 +53,7 @@ fn a_path_dependency_outside_the_root_is_an_external() {
     assert!(
         table(&snap, "relations.jsonl")
             .iter()
-            .any(|r| r["from"] == "cargo:user:uses()." && r["to"] == letter["key"]),
+            .any(|r| r["from"] == "cargo:user:lib/uses()." && r["to"] == letter["key"]),
         "no relation to {letter}"
     );
 }
@@ -126,7 +126,7 @@ fn assert_the_copy_is_a_dependency(snap: &Path) {
     assert!(
         table(snap, "relations.jsonl")
             .iter()
-            .any(|relation| relation["from"] == "cargo:app:run()."
+            .any(|relation| relation["from"] == "cargo:app:lib/run()."
                 && relation["to"] == provided["key"]),
         "no relation to {provided}"
     );

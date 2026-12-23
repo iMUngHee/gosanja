@@ -43,7 +43,7 @@ fn index_run(case: &Case, root: &Path, out: &Path) -> Output {
 fn a_local_definition_at_an_anchor_does_not_let_an_outline_past_the_extent() {
     // `f()` lies at 0:12-15; the index gives `wide` the extent 0:0-10, and a local symbol a
     // wider one at the same name range, which the engine does not make an entity of.
-    let symbol = "rust-analyzer cargo flow-app 0.1.0 probe/wide().";
+    let symbol = "rust-analyzer cargo flow-app 0.1.0 bin/flow-app/probe/wide().";
     let (_case, out) = probe(
         "fn wide() { f(); }\n",
         vec![
@@ -55,7 +55,7 @@ fn a_local_definition_at_an_anchor_does_not_let_an_outline_past_the_extent() {
     // The engine joined the row, without its outline.
     let row = table(&out, "syntax.jsonl")
         .into_iter()
-        .find(|r| r["key"] == "cargo:flow-app:probe/wide().")
+        .find(|r| r["key"] == "cargo:flow-app:bin/flow-app/probe/wide().")
         .expect("the row of `wide`");
     assert_eq!(row.get("outline"), None);
     let gaps = table(&out, "gaps.jsonl");
@@ -66,7 +66,7 @@ fn a_local_definition_at_an_anchor_does_not_let_an_outline_past_the_extent() {
     // Another function keeps its outline.
     let flow = table(&out, "syntax.jsonl")
         .into_iter()
-        .find(|r| r["key"] == "cargo:flow-app:flow().")
+        .find(|r| r["key"] == "cargo:flow-app:bin/flow-app/flow().")
         .expect("the row of `flow`");
     assert!(flow["outline"].is_array());
 }
@@ -123,7 +123,7 @@ fn files_the_layer_cannot_read_become_skipped_file_gaps() {
 
 #[test]
 fn a_closure_s_types_reach_the_snapshot_as_opaque_regions() {
-    let symbol = "rust-analyzer cargo flow-app 0.1.0 probe/f().";
+    let symbol = "rust-analyzer cargo flow-app 0.1.0 bin/flow-app/probe/f().";
     let source = "fn f() { let c = |v: ty!()| -> ty!() { id(v) }; }\n";
     let (_case, out) = probe(source, vec![definition(symbol, [0, 3, 4], [0, 0, 49])]);
     assert_eq!(syntax_state(&out), "present");
@@ -132,7 +132,7 @@ fn a_closure_s_types_reach_the_snapshot_as_opaque_regions() {
         .filter(|g| g["gap"] == "opaque-region" && g["file"] == "app/src/probe.rs")
         .map(|g| (g["range"].to_string(), g["keys"].to_string()))
         .collect();
-    let key = json!(["cargo:flow-app:probe/f()."]).to_string();
+    let key = json!(["cargo:flow-app:bin/flow-app/probe/f()."]).to_string();
     assert_eq!(
         opaque,
         BTreeSet::from([
@@ -198,7 +198,7 @@ fn an_outline_too_deep_is_withheld_and_the_layer_kept() {
             "app/src/chain.rs",
             chain,
             vec![definition(
-                "rust-analyzer cargo flow-app 0.1.0 chain/chain().",
+                "rust-analyzer cargo flow-app 0.1.0 bin/flow-app/chain/chain().",
                 [0, 3, 8],
                 [0, 0, width],
             )],
@@ -207,7 +207,7 @@ fn an_outline_too_deep_is_withheld_and_the_layer_kept() {
             "app/src/plain.rs",
             plain,
             vec![definition(
-                "rust-analyzer cargo flow-app 0.1.0 plain/plain().",
+                "rust-analyzer cargo flow-app 0.1.0 bin/flow-app/plain/plain().",
                 [0, 3, 8],
                 [0, 0, 19],
             )],
@@ -221,8 +221,11 @@ fn an_outline_too_deep_is_withheld_and_the_layer_kept() {
             .unwrap_or_else(|| panic!("no row {key}"))
             .clone()
     };
-    assert_eq!(row("cargo:flow-app:chain/chain().").get("outline"), None);
-    assert!(row("cargo:flow-app:plain/plain().")["outline"].is_array());
+    assert_eq!(
+        row("cargo:flow-app:bin/flow-app/chain/chain().").get("outline"),
+        None
+    );
+    assert!(row("cargo:flow-app:bin/flow-app/plain/plain().")["outline"].is_array());
     let skipped: Vec<_> = table(&out, "gaps.jsonl")
         .into_iter()
         .filter(|g| g["gap"] == "skipped-file" && g["layer"] == "syntax")

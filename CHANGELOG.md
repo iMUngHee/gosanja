@@ -6,22 +6,44 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Rust keys name the Cargo target
+
+Every Rust symbol and snapshot key changes. After the package, a key now
+names the Cargo target that compiles the definition: `cargo:app:main().`
+becomes `cargo:app:bin/server/main().`, and `cargo:app:config/load().`
+becomes `cargo:app:lib/config/load().`. The snapshot schema and the adapter
+contract stay the same. `docs/adapters/rust.md` has the full rule.
+
+- `main` functions, helpers and crate roots of different targets are
+  separate definitions with their own references and parents. Before, they
+  shared one key and formed a collision group.
+- Code that two or more targets compile from one file at one module path is
+  under `shared/`, for example `shared/support/setup().`, and stays one
+  definition. Its key changes when a second target starts or stops
+  compiling the file.
+- A crate root is `lib/` or `bin/<name>/` where it was `crate/`, and it is
+  the parent of the items at the top of the crate. A root file that two
+  targets share is `shared/crate/`. `bin/`, `test/`, `shared/` and the like
+  are virtual containers.
+- Dependencies and the standard library follow the same rule:
+  `cargo:core:mem/` becomes `cargo:core:lib/mem/`.
+
+To migrate, index again. A diff against a snapshot of an older release
+reports every Rust definition as removed and added, so index both sources
+with this release. Stored keys, bookmarked viewer links to a definition and
+structure policies or scripts that name Rust keys need the new form.
+
 ### Rust adapter: rust-analyzer 0.0.373
 
 The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer
-0.0.373+gosanja.1`, and an index and `result.json` name it so. No interface
-changes.
+0.0.373+gosanja.2`, and an index and `result.json` name it so.
 
 - An overloaded operator is one reference, at the operator. The older
   analyser also recorded the white space on either side, so `a + b` gave
   three. A fresh index of a Rust project loses those extra reference
   sites, and its reference counts drop accordingly.
-- Snapshot keys stay the same. rust-analyzer now puts the Cargo target in
-  its symbols; the adapter's copy leaves it out, because a file that two
-  targets compile would lose the references of one of them.
-
-To compare with a snapshot of an older release, index both sources with
-this one; otherwise the removed sites show as changes.
+- The adapter writes the package and target part of a symbol itself and no
+  longer patches rust-analyzer for it.
 
 ## 0.7.1
 

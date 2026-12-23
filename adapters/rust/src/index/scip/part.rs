@@ -8,6 +8,7 @@ use ra_ap_vfs::{AbsPath, Vfs};
 use rustc_hash::FxHashSet;
 use scip::types::{Document, Occurrence, PositionEncoding, SymbolInformation, SymbolRole};
 
+use super::names::Names;
 use super::source::{location, relative_path};
 use super::symbols::{ScopeProposal, SymbolGenerator, TokenSymbols, information};
 
@@ -60,6 +61,7 @@ pub(super) fn index_part(
     vfs: &Vfs,
     root: &AbsPath,
     part: &Part,
+    names: &Names<'_>,
 ) -> Output {
     let mut si = match &part.unit {
         Some((krate, _)) => StaticIndex::compute_files_in_crate(analysis, *krate, &part.files),
@@ -73,7 +75,7 @@ pub(super) fn index_part(
     // Tokens that an occurrence refers to, and tokens whose information is with a document.
     let mut referenced: FxHashSet<TokenId> = FxHashSet::default();
     let mut emitted: FxHashSet<TokenId> = FxHashSet::default();
-    let mut symbols = SymbolGenerator::default();
+    let mut symbols = SymbolGenerator::new(names);
 
     for StaticIndexedFile {
         file_id, tokens, ..
@@ -179,7 +181,7 @@ pub(super) fn index_part(
 /// The symbols that a part's files refer to and do not define, with where each is defined.
 fn undefined(
     si: &StaticIndex<'_>,
-    symbols: &mut SymbolGenerator,
+    symbols: &mut SymbolGenerator<'_>,
     referenced: &FxHashSet<TokenId>,
     emitted: &FxHashSet<TokenId>,
 ) -> Vec<(FileId, SymbolInformation, TextRange)> {

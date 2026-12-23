@@ -2,6 +2,7 @@ use super::part::{IndexedDocument, ItemOccurrence};
 use super::scoped::{rewrite, scoped_symbols};
 use super::symbols::ScopeProposal;
 use super::*;
+use crate::target::Target;
 use protobuf::Message as _;
 use ra_ap_ide::{FileRange, StaticIndex, TextRange};
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
@@ -198,7 +199,7 @@ fn the_index_holds_definitions_references_and_local_symbols() {
     let (index, _) = project.index(PART, 1);
     assert_eq!(index.documents.len(), MODULES + 2);
 
-    let callee = "rust-analyzer cargo probe 0.1.0 m001/f001().";
+    let callee = "rust-analyzer cargo probe 0.1.0 lib/m001/f001().";
     let defining = document(&index, "src/m001.rs");
     assert!(defining.occurrences.iter().any(|occurrence| {
         occurrence.symbol == callee
@@ -230,7 +231,7 @@ fn the_index_holds_definitions_references_and_local_symbols() {
         .expect("the local's information");
     assert_eq!(
         local.enclosing_symbol,
-        "rust-analyzer cargo probe 0.1.0 m000/f000()."
+        "rust-analyzer cargo probe 0.1.0 lib/m000/f000()."
     );
     // Its use on the next line refers to it and defines nothing.
     assert!(calling.occurrences.iter().any(|occurrence| {
@@ -255,7 +256,7 @@ fn the_index_holds_definitions_references_and_local_symbols() {
             .collect()
     };
     assert_eq!(
-        of("rust-analyzer cargo probe 0.1.0 common/shared().")[0].documentation,
+        of("rust-analyzer cargo probe 0.1.0 lib/common/shared().")[0].documentation,
         ["Shared by all."]
     );
     // Two inherent impls of one type: the first one's information only. Two types that share
@@ -268,10 +269,10 @@ fn the_index_holds_definitions_references_and_local_symbols() {
         .collect();
     assert_eq!(
         impls,
-        ["rust-analyzer cargo probe 0.1.0 common/impl#[Twice]"]
+        ["rust-analyzer cargo probe 0.1.0 lib/common/impl#[Twice]"]
     );
     assert_eq!(
-        of("rust-analyzer cargo probe 0.1.0 common/Nested#").len(),
+        of("rust-analyzer cargo probe 0.1.0 lib/common/Nested#").len(),
         2
     );
     // Locals are numbered through the document.
@@ -331,29 +332,185 @@ pub fn total(left: Sum, right: Sum) -> Sum {
     assert_eq!(sites, [[17, 9, 10]]);
 }
 
+/// The symbol at a name, and whether it is defined there.
+fn named(index: &Index, file: &str, start: [i32; 2]) -> (String, bool) {
+    let occurrence = document(index, file)
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.range[..2] == start && occurrence.range[2] > start[1])
+        .unwrap_or_else(|| panic!("no occurrence at {start:?} in {file}"));
+    let symbol = occurrence
+        .symbol
+        .strip_prefix("rust-analyzer cargo probe 0.1.0 ")
+        .expect("a symbol of the package");
+    (
+        symbol.to_owned(),
+        occurrence.symbol_roles == SymbolRole::Definition as i32,
+    )
+}
+
+/// A test target that calls `go` of its module `support`.
+const CALLS_SUPPORT: &str = "mod support;\nfn run() { support::go() }\n";
+const SUPPORT: &str = "pub fn go() {}\n";
+
 #[test]
-fn test_targets_that_share_a_file_refer_to_its_one_definition() {
-    let test = "mod support;\nfn run() { support::go() }\n";
+fn a_definition_is_named_with_the_one_target_that_compiles_it() {
+    let other = "#[path = \"other.rs\"]\nmod support;\nfn run() { support::go() }\n";
     let (index, _) = package(&[
-        ("src/lib.rs", ""),
-        ("tests/support/mod.rs", "pub fn go() {}\n"),
-        ("tests/first.rs", test),
-        ("tests/second.rs", test),
+        ("src/lib.rs", "pub mod test;\n"),
+        ("src/test.rs", "pub fn f() {}\n"),
+        ("src/main.rs", "fn main() {}\n"),
+        ("src/bin/two-words.rs", "fn main() {}\n"),
+        ("src/bin/two_words.rs", "fn main() {}\n"),
+        ("build.rs", "fn main() {}\n"),
+        ("tests/first.rs", CALLS_SUPPORT),
+        ("tests/support/mod.rs", SUPPORT),
+        ("tests/second/main.rs", other),
+        ("tests/second/other.rs", SUPPORT),
     ])
     .index(PART, 1);
-    let named = |file: &str, line: i32, start: i32| {
-        document(&index, file)
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.range[..2] == [line, start])
-            .map(|occurrence| (occurrence.symbol.clone(), occurrence.symbol_roles))
-            .expect("an occurrence at the name")
-    };
-    let (definition, role) = named("tests/support/mod.rs", 0, 7);
-    assert_eq!(role, SymbolRole::Definition as i32);
-    for file in ["tests/first.rs", "tests/second.rs"] {
-        assert_eq!(named(file, 1, 20), (definition.clone(), 0), "{file}");
+    for (file, start, symbol) in [
+        ("src/test.rs", [0, 7], "lib/test/f()."),
+        ("src/main.rs", [0, 3], "bin/probe/main()."),
+        ("src/bin/two-words.rs", [0, 3], "bin/two-words/main()."),
+        ("src/bin/two_words.rs", [0, 3], "bin/two_words/main()."),
+        ("build.rs", [0, 3], "build/main()."),
+        ("tests/support/mod.rs", [0, 7], "test/first/support/go()."),
+        ("tests/second/other.rs", [0, 7], "test/second/support/go()."),
+    ] {
+        assert_eq!(named(&index, file, start), (symbol.into(), true), "{file}");
     }
+    for (file, line, symbol) in [
+        ("tests/first.rs", 1, "test/first/support/go()."),
+        ("tests/second/main.rs", 2, "test/second/support/go()."),
+    ] {
+        assert_eq!(
+            named(&index, file, [line, 20]),
+            (symbol.into(), false),
+            "{file}"
+        );
+    }
+    let roots: Vec<&str> = index
+        .documents
+        .iter()
+        .flat_map(|document| &document.occurrences)
+        .filter(|occurrence| occurrence.range[..2] == [0, 0] && occurrence.range.len() == 4)
+        .filter_map(|occurrence| occurrence.symbol.rsplit(' ').next())
+        .collect();
+    for root in [
+        "lib/",
+        "bin/probe/",
+        "bin/two-words/",
+        "build/",
+        "test/first/",
+    ] {
+        assert!(roots.contains(&root), "{root} in {roots:?}");
+    }
+}
+
+#[test]
+fn a_shared_definition_keeps_its_name_as_further_targets_come_to_share_it() {
+    // The third sorts before the others.
+    for (tests, target) in [
+        (&["first"][..], "test/first"),
+        (&["first", "second"], "shared"),
+        (&["first", "second", "added"], "shared"),
+    ] {
+        let paths: Vec<String> = tests
+            .iter()
+            .map(|name| format!("tests/{name}.rs"))
+            .collect();
+        let mut files = vec![("src/lib.rs", ""), ("tests/support/mod.rs", SUPPORT)];
+        files.extend(paths.iter().map(|path| (path.as_str(), CALLS_SUPPORT)));
+        let (index, _) = package(&files).index(1, 2);
+        let symbol = format!("{target}/support/go().");
+        assert_eq!(
+            named(&index, "tests/support/mod.rs", [0, 7]),
+            (symbol.clone(), true)
+        );
+        for path in &paths {
+            assert_eq!(named(&index, path, [1, 20]), (symbol.clone(), false));
+        }
+    }
+}
+
+#[test]
+fn a_file_that_targets_mount_as_different_modules_is_not_shared() {
+    let mount = |name: &str| {
+        format!("#[path = \"support/mod.rs\"]\nmod {name};\nfn run() {{ {name}::go() }}\n")
+    };
+    let (one, two) = (mount("one"), mount("two"));
+    let (index, _) = package(&[
+        ("src/lib.rs", ""),
+        ("tests/first.rs", &one),
+        ("tests/second.rs", &two),
+        ("tests/support/mod.rs", SUPPORT),
+    ])
+    .index(PART, 1);
+    for (file, symbol) in [
+        ("tests/first.rs", "test/first/one/go()."),
+        ("tests/second.rs", "test/second/two/go()."),
+    ] {
+        assert_eq!(named(&index, file, [2, 16]), (symbol.into(), false));
+    }
+    // The file has one document, with the names one of the targets gives it.
+    assert_eq!(
+        named(&index, "tests/support/mod.rs", [0, 7]),
+        ("test/first/one/go().".into(), true)
+    );
+}
+
+#[test]
+fn an_included_file_and_a_crate_root_can_be_shared() {
+    let manifest = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"
+[[test]]\nname = \"left\"\npath = \"tests/root.rs\"
+[[test]]\nname = \"right\"\npath = \"tests/root.rs\"
+[[test]]\nname = \"first\"\npath = \"tests/first.rs\"
+[[test]]\nname = \"second\"\npath = \"tests/second.rs\"
+";
+    let includes = "include!(\"parts/go.rs\");
+fn run() { go() }
+#[rustc_builtin_macro]
+macro_rules! include { ($file:expr) => {}; }
+";
+    let (index, _) = package(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("tests/root.rs", "fn run() {}\n"),
+        ("tests/first.rs", includes),
+        ("tests/second.rs", includes),
+        ("tests/parts/go.rs", SUPPORT),
+    ])
+    .index(PART, 1);
+    assert_eq!(
+        named(&index, "tests/root.rs", [0, 0]),
+        ("shared/crate/".into(), true)
+    );
+    assert_eq!(
+        named(&index, "tests/root.rs", [0, 3]),
+        ("shared/run().".into(), true)
+    );
+    for file in ["tests/first.rs", "tests/second.rs"] {
+        assert_eq!(
+            named(&index, file, [1, 11]),
+            ("shared/go().".into(), false),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn an_item_of_an_extern_block_is_named_with_its_target() {
+    let foreign = "unsafe extern \"C\" { fn outside(); }\nfn main() { unsafe { outside() } }\n";
+    let (index, _) = package(&[("src/lib.rs", ""), ("src/bin/tool.rs", foreign)]).index(PART, 1);
+    assert_eq!(
+        named(&index, "src/bin/tool.rs", [0, 23]),
+        ("bin/tool/outside().".into(), true)
+    );
+    assert_eq!(
+        named(&index, "src/bin/tool.rs", [1, 21]),
+        ("bin/tool/outside().".into(), false)
+    );
 }
 
 #[test]
@@ -364,7 +521,7 @@ fn direct_function_items_follow_their_owners() {
     let roles = |descriptor: &str| {
         roles(
             common,
-            &format!("rust-analyzer cargo probe 0.1.0 common/{descriptor}"),
+            &format!("rust-analyzer cargo probe 0.1.0 lib/common/{descriptor}"),
         )
     };
     let definition = SymbolRole::Definition as i32;
@@ -382,7 +539,7 @@ fn direct_function_items_follow_their_owners() {
         .expect("the local binding inside a qualified function");
     assert_eq!(
         here.enclosing_symbol,
-        "rust-analyzer cargo probe 0.1.0 common/one().nested()."
+        "rust-analyzer cargo probe 0.1.0 lib/common/one().nested()."
     );
 }
 
@@ -488,7 +645,7 @@ fn only_written_body_items_and_the_builtin_test_owner_qualify() {
     let symbols = |descriptor: &str| {
         roles(
             common,
-            &format!("rust-analyzer cargo probe 0.1.0 common/{descriptor}"),
+            &format!("rust-analyzer cargo probe 0.1.0 lib/common/{descriptor}"),
         )
     };
     let definition = SymbolRole::Definition as i32;
@@ -547,7 +704,7 @@ fn builtin_test_expansion_without_test_cfg_emits_no_body() {
     assert_eq!(
         roles(
             common,
-            "rust-analyzer cargo probe 0.1.0 common/ordinary().CONTROL."
+            "rust-analyzer cargo probe 0.1.0 lib/common/ordinary().CONTROL."
         ),
         [SymbolRole::Definition as i32, 0]
     );
@@ -666,7 +823,7 @@ fn real_procedural_attributes_keep_the_legacy_symbols() {
     let symbols = |descriptor: &str| {
         roles(
             source,
-            &format!("rust-analyzer cargo fixture_user 0.1.0 {descriptor}"),
+            &format!("rust-analyzer cargo fixture_user 0.1.0 lib/{descriptor}"),
         )
     };
     for descriptor in [
@@ -695,6 +852,13 @@ fn real_procedural_attributes_keep_the_legacy_symbols() {
         "the derive's generated constant has no written occurrence"
     );
     assert_eq!(symbols("written().CONTROL."), [definition, 0]);
+}
+
+fn library(package: &str) -> Published {
+    Published {
+        package: package.into(),
+        target: Target::new("lib", package),
+    }
 }
 
 fn scoped_item_document(package: &str, proves_owner: bool) -> IndexedDocument {
@@ -750,13 +914,9 @@ fn scoped_item_document(package: &str, proves_owner: bool) -> IndexedDocument {
 #[test]
 fn observations_fall_back_only_in_the_disagreeing_cargo_package() {
     let split = SplitScope {
-        package_names: [
-            ("a-first".into(), "a".into()),
-            ("a-second".into(), "a".into()),
-            ("b".into(), "other".into()),
-        ]
-        .into_iter()
-        .collect(),
+        units: [("a-first", "a"), ("a-second", "a"), ("b", "other")]
+            .map(|(name, package)| (name.into(), library(package)))
+            .into(),
         ..SplitScope::default()
     };
     let mut documents = vec![
@@ -893,8 +1053,8 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
         cut.extend(parts(Some(&(krate, label)), &vfs, &files));
     }
     let split = SplitScope {
-        package_names: units
-            .map(|(name, package, _)| (name.into(), package.into()))
+        units: units
+            .map(|(name, package, _)| (name.into(), library(package)))
             .into(),
         documents: units
             .map(|(name, _, source)| (name.into(), [source.into()].into()))
@@ -916,14 +1076,14 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
     assert_eq!(
         roles(
             document(&index, "first/shared.rs"),
-            "rust-analyzer cargo first 0.1.0 VALUE."
+            "rust-analyzer cargo first 0.1.0 lib/VALUE."
         ),
         [definition, 0]
     );
     assert_eq!(
         roles(
             document(&index, "third/shared.rs"),
-            "rust-analyzer cargo third 0.1.0 owner().VALUE."
+            "rust-analyzer cargo third 0.1.0 lib/owner().VALUE."
         ),
         [definition, 0]
     );
@@ -973,10 +1133,13 @@ fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
     assert_eq!(
         externals,
         [
-            ("rust-analyzer cargo probe 0.1.0 common/", "common"),
-            ("rust-analyzer cargo probe 0.1.0 common/shared().", "shared"),
-            ("rust-analyzer cargo probe 0.1.0 m001/", "m001"),
-            ("rust-analyzer cargo probe 0.1.0 m001/f001().", "f001"),
+            ("rust-analyzer cargo probe 0.1.0 lib/common/", "common"),
+            (
+                "rust-analyzer cargo probe 0.1.0 lib/common/shared().",
+                "shared"
+            ),
+            ("rust-analyzer cargo probe 0.1.0 lib/m001/", "m001"),
+            ("rust-analyzer cargo probe 0.1.0 lib/m001/f001().", "f001"),
         ]
     );
 }
@@ -997,7 +1160,7 @@ fn a_file_outside_the_root_gives_no_document_and_no_external_symbol() {
         document(&index, "src/m000.rs")
             .occurrences
             .iter()
-            .any(|occurrence| occurrence.symbol == "rust-analyzer cargo dep 0.3.0 outside().")
+            .any(|occurrence| occurrence.symbol == "rust-analyzer cargo dep 0.3.0 lib/outside().")
     );
 }
 

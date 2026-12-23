@@ -20,7 +20,7 @@ fn build_selection_matrix() {
         "good.jsonl",
         &[
             json!({"row": "target", "key": "cargo:demo:lib:demo", "kind": "lib", "name": "demo",
-                   "root": {"symbol": "rust-analyzer cargo demo 0.1.0 crate/",
+                   "root": {"symbol": "rust-analyzer cargo demo 0.1.0 lib/",
                             "anchor": {"file": "src/lib.rs", "line": 0, "col": 0}}})
             .to_string(),
             json!({"row": "file", "file": "src/views.rs", "targets": ["cargo:demo:lib:demo"], "test": "target"})
@@ -78,7 +78,7 @@ fn build_selection_matrix() {
                     );
                 }
             }
-            let marked = entity(&out, "cargo:demo:views/empty().");
+            let marked = entity(&out, "cargo:demo:lib/views/empty().");
             if wants_syntax {
                 assert_eq!(marked["test"], "cfg", "{case}");
             } else if expected == "present" {
@@ -254,9 +254,9 @@ fn build_test_evidence_keeps_anchor_only_rows() {
     );
     assert_eq!(rows(&plain, "syntax.jsonl").len(), 3);
     for key in [
-        "cargo:demo:views/render().",
-        "cargo:demo:views/empty().",
-        "cargo:demo:views/badge().",
+        "cargo:demo:lib/views/render().",
+        "cargo:demo:lib/views/empty().",
+        "cargo:demo:lib/views/badge().",
     ] {
         assert_eq!(entity(&marked, key)["test"], "cfg", "{key}");
         assert_eq!(entity(&plain, key)["test"], "file", "{key}");

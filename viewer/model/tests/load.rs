@@ -331,7 +331,8 @@ fn call_evidence_rejects_incomplete_or_reversed_locations() {
 
     let mut fixture = fixture("rust-calls");
     mutate_first(fixture.relations.as_mut().unwrap(), |row| {
-        row["evidence"][0]["end"] = serde_json::json!([1, 23]);
+        let start = &row["evidence"][0];
+        row["evidence"][0]["end"] = serde_json::json!([start["line"], start["col"]]);
     });
     assert_eq!(
         load(&fixture, Limits::default())

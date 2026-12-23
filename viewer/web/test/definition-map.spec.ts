@@ -67,7 +67,7 @@ test("a file opens its definition scope and Esc retains the chosen definition", 
   await expect(
     page.getByRole("button", { name: "Selected definition", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  const key = "cargo:demo:views/badge().";
+  const key = "cargo:demo:lib/views/badge().";
   const token = "d:" + createHash("sha256").update(key).digest("base64url");
   expect(navigation(page).map.scope.view).toEqual({
     kind: "focused",
@@ -187,7 +187,7 @@ test("folding outside peers preserves distinct sites across the visible line and
     .getByRole("button", { name: "lib.rs", exact: true })
     .press("Enter");
   await cards(page)
-    .getByRole("button", { name: "crate", exact: true })
+    .getByRole("button", { name: "lib", exact: true })
     .press("Space");
   await expect(
     page.getByRole("button", { name: "Selected definition", exact: true }),
@@ -196,7 +196,7 @@ test("folding outside peers preserves distinct sites across the visible line and
     .getByRole("button", { name: "views.rs", exact: true })
     .press("Space");
   const folded = cards(page).getByRole("button", {
-    name: /^crate → views\.rs · 3$/,
+    name: /^lib → views\.rs · 3$/,
   });
   await expect(folded).toHaveCount(1);
   await expect(panel(page).locator(".map-selection-totals")).toContainText(

@@ -84,10 +84,10 @@ fn build_roots_resolve_to_crate_members() {
         assert_eq!(entity["def"]["file"], anchor["file"], "{entity}");
         assert_eq!(entity["symbol"], target["root"]["symbol"], "{entity}");
         if target["kind"] == "lib" && target["name"] == "rust_targets" {
-            assert_eq!(target["entity"], "cargo:rust-targets:crate/~7");
+            assert_eq!(target["entity"], "cargo:rust-targets:lib/");
         }
         if target["name"] == "indep" {
-            assert_eq!(target["entity"], "cargo:indep:crate/");
+            assert_eq!(target["entity"], "cargo:indep:lib/");
         }
     }
     assert!(
@@ -110,12 +110,12 @@ fn build_root_omitted_by_the_indexer() {
     assert!(
         file.occurrences
             .iter()
-            .any(|occ| occ.symbol.ends_with(" crate/"))
+            .any(|occ| occ.symbol.ends_with(" bin/feat/"))
     );
     file.occurrences
-        .retain(|occ| !occ.symbol.ends_with(" crate/"));
+        .retain(|occ| !occ.symbol.ends_with(" bin/feat/"));
     file.occurrences.push(Occurrence {
-        symbol: "rust-analyzer cargo rust-targets 0.1.0 crate/".into(),
+        symbol: "rust-analyzer cargo rust-targets 0.1.0 bin/feat/".into(),
         range: vec![0, 0, 1],
         ..Occurrence::default()
     });
@@ -460,7 +460,7 @@ fn build_root_requires_one_symbol_at_its_start() {
     let root = file
         .occurrences
         .iter()
-        .find(|occ| occ.symbol.ends_with(" crate/"))
+        .find(|occ| occ.symbol.ends_with(" lib/"))
         .unwrap()
         .clone();
     file.occurrences.push(root.clone());
@@ -471,7 +471,7 @@ fn build_root_requires_one_symbol_at_its_start() {
         .iter()
         .find(|row| row["name"] == "rust_targets")
         .unwrap();
-    assert_eq!(lib["entity"], "cargo:rust-targets:crate/~7");
+    assert_eq!(lib["entity"], "cargo:rust-targets:lib/");
 
     let file = index
         .documents
@@ -479,7 +479,7 @@ fn build_root_requires_one_symbol_at_its_start() {
         .find(|doc| doc.relative_path == "src/lib.rs")
         .unwrap();
     file.occurrences.push(Occurrence {
-        symbol: "rust-analyzer cargo ambiguous 0.1.0 crate/".into(),
+        symbol: "rust-analyzer cargo ambiguous 0.1.0 lib/".into(),
         ..root
     });
     fs::write(path, index.write_to_bytes().unwrap()).unwrap();
@@ -749,7 +749,7 @@ pub fn production_can_call_the_copy() {
     let col = i32::try_from(text.find("run").unwrap()).unwrap();
     let line = i32::try_from(line).unwrap();
     file.occurrences.push(definition(
-        "rust-analyzer cargo rust-targets 0.1.0 Host#run().",
+        "rust-analyzer cargo rust-targets 0.1.0 lib/Host#run().",
         [line, col, col + 3],
         [line, 4, i32::try_from(text.len()).unwrap()],
     ));

@@ -8,7 +8,7 @@ upstream_commit = "93f48034d8e96a3428438ad77da548025550bf84"
 lock_sha256 = "ea3744dbc41f77be445741ec0d5e91c85a13ced18c9eebc1fae1a1884e5f7177"
 # Counts the patch sets applied to this version; an index names the analyser as
 # `rust-analyzer <version>+gosanja.<patch_set>`.
-patch_set = "1"
+patch_set = "2"
 # The compiler releases whose procedural-macro server these libraries were seen to expand a
 # macro with; 1.85 did not.
 toolchain_lowest = "1.90"
@@ -25,14 +25,13 @@ ra_ap_hir = "f50979a8650679889fdfa9f00654bb7bc96a2a4e3e69327d80afd415115632fd"
 ra_ap_ide = "cb03894626e468ea6436c8a3776fc081ce3ace1d1dcfcd1167cbfd66d3c7e8c6"
 
 # SHA-256 of each patch. The files a patch changes are modified from the published crate:
-# ra_ap_hir src/semantics.rs and src/semantics/source_to_def.rs, ra_ap_ide src/moniker.rs and
+# ra_ap_hir src/semantics.rs and src/semantics/source_to_def.rs, and ra_ap_ide
 # src/static_index.rs.
 [patches]
 "ra_ap_hir-1-file-in-crate.patch" = "536ee845037ae88ef4bbfc1b5b7f5ba7cc6b50db6f4473c1b43c1e6727639ad6"
 "ra_ap_ide-1-static-index-files.patch" = "1cadb53532bbe4e78d6901e0ea4c01e3032841a8d9a235ef4c54c0aa5ad7ee96"
 "ra_ap_ide-2-format-string-references.patch" = "9cda2cdcbd6ffb84e34ac92bb3c7dd81c6054b84dec959bc8c10a247933f4fe2"
 "ra_ap_ide-3-function-item-scope.patch" = "1fa821ff7d02e155bd875b90d27f36a2786a16d7785c705902701cba3ace355c"
-"ra_ap_ide-4-target-free-symbols.patch" = "1b8dc1f3c081a98c2d123944a7751b55e798f620c20b2be2a309fb69600ed173"
 
 # SHA-256 of the licence texts, copied from the upstream commit.
 [licences]

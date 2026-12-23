@@ -18,7 +18,7 @@ fn gated_in(index: &Index, package: &str, file: &str) -> Vec<&'static str> {
     GATED_NAMES
         .into_iter()
         .filter(|function| {
-            let symbol = format!("rust-analyzer cargo {package} 0.1.0 {function}().");
+            let symbol = format!("rust-analyzer cargo {package} 0.1.0 lib/{function}().");
             defines(index, file, &symbol)
         })
         .collect()

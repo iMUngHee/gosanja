@@ -260,7 +260,7 @@ fn one_index_preserves_normal_and_build_dependency_contexts() {
         doc
     };
     let reference = |path: &str, name: &str| {
-        let suffix = format!(" {name}().");
+        let suffix = format!(" lib/{name}().");
         let matches: std::collections::BTreeSet<_> = document(path)
             .occurrences
             .iter()
@@ -423,7 +423,7 @@ fn a_proc_macro_member_checked_on_its_own_keeps_the_split_index() {
     assert!(
         consumer.occurrences.iter().any(|occ| {
             occ.symbol_roles & SymbolRole::Definition as i32 == 0
-                && occ.symbol.ends_with(" made().")
+                && occ.symbol.ends_with(" lib/made().")
         }),
         "the call into the expanded function has no reference"
     );
@@ -557,7 +557,7 @@ fn an_outside_proc_macro_loses_only_the_dependencies_it_cannot_use() {
         .find(|doc| doc.relative_path == "src/lib.rs")
         .expect("the consumer's document");
     for name in ["direct_made", "gen_made"] {
-        let suffix = format!(" {name}().");
+        let suffix = format!(" lib/{name}().");
         assert!(
             consumer.occurrences.iter().any(|occ| {
                 occ.symbol_roles & SymbolRole::Definition as i32 == 0
@@ -612,7 +612,7 @@ fn a_macro_is_expanded_at_both_ends_of_the_checked_releases() {
         let index =
             Index::parse_from_bytes(&fs::read(out.path().join("index.scip")).expect("an index"))
                 .expect("SCIP");
-        let helper = "rust-analyzer cargo user 0.1.0 helper().";
+        let helper = "rust-analyzer cargo user 0.1.0 lib/helper().";
         let called = index.documents.iter().any(|document| {
             document.relative_path == "src/lib.rs"
                 && document

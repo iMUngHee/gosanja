@@ -1075,8 +1075,8 @@ mod tests {
         let visibility = model.test_visibility(TestView::HideTests);
         let mut inline_tests = GapRow::new(GapKind::SymbolCollision, "test");
         inline_tests.keys = Some(vec![
-            "cargo:calls-lib:only_in_test().".into(),
-            "cargo:calls-lib:call_only_in_test().".into(),
+            "cargo:calls-lib:lib/only_in_test().".into(),
+            "cargo:calls-lib:lib/call_only_in_test().".into(),
         ]);
         assert!(visibility.includes_position("calls-lib/src/lib.rs", None));
         assert!(!visibility.includes_gap(&inline_tests));

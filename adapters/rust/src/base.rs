@@ -288,7 +288,7 @@ fn embedded(
         set_test: graph.is_none(),
         unit: graph.map(|_| graph::UNIT.to_owned()),
         split: graph.map_or_else(Default::default, |graph| crate::index::scip::SplitScope {
-            package_names: graph.package_names.clone(),
+            units: graph.units.clone(),
             documents: graph.documents.clone(),
         }),
     };

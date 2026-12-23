@@ -18,6 +18,7 @@
 //! in a segmentation fault.
 
 mod merge;
+mod names;
 mod part;
 mod scope;
 mod scoped;
@@ -33,9 +34,10 @@ use ra_ap_vfs::{AbsPath, Vfs};
 use scip::types::Index;
 
 use merge::Merge;
+use names::Names;
 pub use part::Part;
 use part::{Output, index_part};
-pub use scope::{Options, SplitScope};
+pub use scope::{Options, Published, SplitScope};
 
 /// The most files one part holds, and so the most a worker has in flight.
 pub const PART: usize = 25;
@@ -92,6 +94,7 @@ pub fn index(
     observe: &mut dyn FnMut(Batch),
 ) -> Index {
     let workers = workers.clamp(1, WORKERS);
+    let names = Names::read(host.raw_database(), options.split);
     let mut merge = Merge::default();
     let mut next = 0;
     while next < parts.len() {
@@ -104,7 +107,7 @@ pub fn index(
         let batch = &parts[next..end];
         next = end;
         let gauge = Gauge::default();
-        for output in run(host, vfs, root, batch, workers, &gauge) {
+        for output in run(host, vfs, root, batch, workers, &gauge, &names) {
             merge.add(output);
         }
         host.trigger_garbage_collection();
@@ -158,6 +161,7 @@ fn run(
     batch: &[Part],
     workers: usize,
     gauge: &Gauge,
+    names: &Names<'_>,
 ) -> Vec<Output> {
     let cursor = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<Output>>> = batch.iter().map(|_| Mutex::new(None)).collect();
@@ -173,7 +177,7 @@ fn run(
             }
             let output = {
                 let _held = Held::new(gauge, part.files.len());
-                index_part(analysis, db, vfs, root, part)
+                index_part(analysis, db, vfs, root, part, names)
             };
             *slot.lock().expect("no worker panicked holding a slot") = Some(output);
         }

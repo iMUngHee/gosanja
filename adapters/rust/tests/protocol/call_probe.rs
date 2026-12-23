@@ -336,10 +336,10 @@ fn probe_two(c: &Case, other_path: &str) {
     )
     .unwrap();
     let at = |line: i32| line + shift;
-    let leaf = "rust-analyzer cargo probe 0.1.0 leaf().";
-    let caller = "rust-analyzer cargo probe 0.1.0 caller().";
-    let other_leaf = "rust-analyzer cargo probe 0.1.0 other/other_leaf().";
-    let other_caller = "rust-analyzer cargo probe 0.1.0 other/other_caller().";
+    let leaf = "rust-analyzer cargo probe 0.1.0 lib/leaf().";
+    let caller = "rust-analyzer cargo probe 0.1.0 lib/caller().";
+    let other_leaf = "rust-analyzer cargo probe 0.1.0 lib/other/other_leaf().";
+    let other_caller = "rust-analyzer cargo probe 0.1.0 lib/other/other_caller().";
     write_index(
         c,
         &[

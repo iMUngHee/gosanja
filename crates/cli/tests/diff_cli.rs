@@ -284,7 +284,7 @@ type Edit = Box<dyn Fn(&str) -> String>;
 
 #[test]
 fn an_invalid_input_is_refused_with_its_diagnostic() {
-    let stays = r#"{"key":"cargo:diff-basic:util/stays()."#;
+    let stays = r#"{"key":"cargo:diff-basic:lib/util/stays()."#;
     let cases: [(&str, &str, Edit, &str); 5] = [
         (
             "duplicate",
@@ -300,7 +300,11 @@ fn an_invalid_input_is_refused_with_its_diagnostic() {
             "dangling",
             "relations.jsonl",
             Box::new(|t: &str| {
-                t.replacen("cargo:diff-basic:hidden().", "cargo:diff-basic:gone().", 1)
+                t.replacen(
+                    "cargo:diff-basic:lib/hidden().",
+                    "cargo:diff-basic:lib/gone().",
+                    1,
+                )
             }),
             "dangling-key",
         ),
@@ -309,8 +313,8 @@ fn an_invalid_input_is_refused_with_its_diagnostic() {
             "entities.jsonl",
             Box::new(|t: &str| {
                 t.replacen(
-                    r#""name":"util","def""#,
-                    r#""name":"util","parent":"cargo:diff-basic:util/stays().","def""#,
+                    r#""name":"util","parent":"cargo:diff-basic:lib/","def""#,
+                    r#""name":"util","parent":"cargo:diff-basic:lib/util/stays().","def""#,
                     1,
                 )
             }),

@@ -74,19 +74,13 @@ Both commands exit 0 with no warnings. `calls-app` and `calls-twin` exit 0.
 `index.scip` is made by `fixtures/regenerate.sh rust-calls`, which copies the fixture to
 `/tmp/gosanja-fixtures/rust-calls`, runs the Rust adapter's base layer there in the
 environment the script makes, and copies the index back; the same run makes `expected/`. The
-analyser was the adapter's own, `rust-analyzer 0.0.373+gosanja.1`. The index is 115 904
-bytes, with sha256 `3b21d43e5e1532609c65904472c9bb4b1a7336fca2d3f34803e539ae9d12ca95`. A
+analyser was the adapter's own, `rust-analyzer 0.0.373+gosanja.2`. The index is 121 792
+bytes, with sha256 `6dc6480b2715407130cbfc9206c1d58f17fca69f93aa62d009ac5b9ef0d9426a`. A
 second run gave the same bytes.
 
-On stderr, rust-analyzer reports duplicate symbols for:
-- the crate roots of the three binaries;
-- `main()` in `extra.rs` and `main.rs`;
-- `helper()` in `main.rs`;
-- the function-local `drops/Token#`.
-
-It also prints `Bug: definition at calls-lib/src/shared.rs:6:7-6:18 should have been in an
-SCIP document but was not`. This concerns the integration test's copy of `shared.rs`. The
-index holds `shared.rs` once, as calls-lib's module `shared`.
+On stderr, the adapter reports one symbol that more than one definition carries, the
+function-local `drops/Token#`. The index holds `shared.rs` once, although the integration test
+`mount` compiles it too.
 
 ## How part one was derived
 
@@ -130,32 +124,36 @@ Three sites differed, and each was checked again against the source and the inde
 `drops.rs` 77:21 and `lib.rs` 45:5 are rows that part one had missed, and `lib.rs` 604:83 is
 withheld by step 4, which part one had not applied. The table rows say `corrected` and why.
 
-## Shared symbols
+## Equal names and shared symbols
 
-Definitions in two places share a symbol in two cases. Both are in calls-app, whose binaries
-rust-analyzer gives one symbol namespace:
+calls-app has a `helper` in each of two binaries. The symbols name the binary, so they differ:
 
-| Symbol | Collision group key in the snapshot | Members |
-| --- | --- | --- |
-| `rust-analyzer cargo calls-app 0.1.0 helper().` | `cargo:calls-app:helper().` | `~1` `calls-app/src/bin/twin.rs` [0,3,0,9]; `~2` `calls-app/src/main.rs` [6,3,6,9] |
-| `rust-analyzer cargo calls-app 0.1.0 main().` | `cargo:calls-app:main().` | `~1` `calls-app/src/bin/extra.rs` [0,3,0,7]; `~2` `calls-app/src/bin/twin.rs` [4,3,4,7]; `~3` `calls-app/src/main.rs` [10,3,10,7] |
+| Symbol | Definition |
+| --- | --- |
+| `rust-analyzer cargo calls-app 0.1.0 bin/calls-twin/helper().` | `calls-app/src/bin/twin.rs` [0,3,0,9] |
+| `rust-analyzer cargo calls-app 0.1.0 bin/calls-app/helper().` | `calls-app/src/main.rs` [6,3,6,9] |
 
 How each `helper` call reads:
 
 | Call | Reference in the index | May reach, from the source alone |
 | --- | --- | --- |
-| `main.rs` 17:13 | [16,12,16,18], to the shared symbol | `helper` of `main.rs`, line 7 (member `~2`) |
-| `twin.rs` 6:13 | [5,12,5,18], to the shared symbol | `helper` of `twin.rs`, line 1 (member `~1`) |
+| `main.rs` 17:13 | [16,12,16,18], to `bin/calls-app/helper().` | `helper` of `main.rs`, line 7 |
+| `twin.rs` 6:13 | [5,12,5,18], to `bin/calls-twin/helper().` | `helper` of `twin.rs`, line 1 |
 
-Each binary can call only its own `helper`. Which member the compiler names is observed in
-part two. The adapter's end-to-end test then asserts the two results in the snapshot:
-- the base `ref` points to the group;
-- the calls layer's relation goes to the member.
+Each binary can call only its own `helper`. Which one the compiler names is observed in part two.
+The adapter's end-to-end test asserts that the base `ref` and the calls layer's relation both
+point to the calling binary's own.
 
 `main` is never a callee. It is a caller of rows, compared by position.
 
-`drops/Token#` is defined twice in `drops.rs` (lines 62 and 70). The two are different local
-structs, which rust-analyzer gives one symbol. They are constructors, not calls.
+`calls-lib/src/shared.rs` is compiled by the library and by the integration test `mount`, as the
+module `shared` of both. Its definitions are under `shared/` and are one entity each, which the
+calls of both targets refer to: `shared/shared/shared_call().`.
+
+Definitions in two places share a symbol once. `drops/Token#` is defined twice in `drops.rs`
+(lines 62 and 70), and the snapshot holds the collision group `cargo:calls-lib:lib/drops/Token#`.
+The two are different local structs, which rust-analyzer gives one path. They are constructors,
+not calls.
 
 ## Totals
 
@@ -299,14 +297,14 @@ The symbol ids refer to the table "Symbols" at the end.
 | **calls-app/src/bin/extra.rs** | | | | | | | | |
 | 2:24b/24u | index, call node | `[1, 23, 1, 27]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | no instruction: `calls-extra` needs the feature `extra`, which `default` does not enable; not built |
 | **calls-app/src/bin/twin.rs** | | | | | | | | |
-| 6:13b/13u | index, call node | `[5, 12, 5, 18]` | S2 `helper().` | yes / 1 (1) | its own binary's `helper` (calls-app/src/bin/twin.rs:1), the member of the group in the calling file | row | 1 |  |
+| 6:13b/13u | index, call node | `[5, 12, 5, 18]` | S2 `helper().` | yes / 1 (1) | its own binary's `helper` (calls-app/src/bin/twin.rs:1) | row | 1 |  |
 | **calls-app/src/main.rs** | | | | | | | | |
 | 12:28b/28u | index, call node | `[11, 27, 11, 33]` | S3 `direct().` | yes / 1 (1) | calls-lib/src/lib.rs:16 `direct().` | none | - | step 2: calls-app's IR only declares `direct`; `callee-unresolved` in main.rs if the symbol is `v0` [part 2] |
 | 13:21b/21u | index, call node | `[12, 20, 12, 32]` | S4 `shared_entry().` | yes / 1 (1) | calls-lib's `#[unsafe(no_mangle)] shared_entry` (lib.rs 138) | none | - | step 2, no code: calls-app declares `shared_entry` in its `extern` block; the symbol is not `v0` |
 | 14:24b/24u | index, call node | `[13, 23, 13, 30]` | S5 `generic().` | yes / 1 (1) | calls-lib/src/lib.rs:20 `generic().` | row | 1 |  |
 | 15:24b/24u | index, call node | `[14, 23, 14, 29]` | S6 `hinted().` | yes / 1 (1) | calls-lib/src/lib.rs:558 `hinted().` | row? [part 2] | 1 |  |
 | 16:13b/13u | index, call node | `[15, 12, 15, 17]` | S7 `_Read().` | yes / 1 (1) | calls-lib's `read_value`, exported as `_Read` (lib.rs 563) | none | - | step 2, no code: calls-app declares `_Read` in its `extern` block; `_Read` begins with `_R` and is no `v0` symbol |
-| 17:13b/13u | index, call node | `[16, 12, 16, 18]` | S2 `helper().` | yes / 1 (1) | its own binary's `helper` (calls-app/src/main.rs:7), the member of the group in the calling file | row | 1 |  |
+| 17:13b/13u | index, call node | `[16, 12, 16, 18]` | S129 `helper().` | yes / 1 (1) | its own binary's `helper` (calls-app/src/main.rs:7) | row | 1 |  |
 | **calls-derive/src/lib.rs** | | | | | | | | |
 | 6:16b/16u | index, call node | `[5, 15, 5, 26]` | S8 `struct_name().` | yes / 1 (1) | calls-derive/src/lib.rs:11 `struct_name().` | none | - | step 4: no function or method definition holds the counted references on 6 |
 | 8:10b/10u | index, call node | `[7, 9, 7, 14]` | S9 `str/impl#[str]parse().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -572,7 +570,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 564:5b/5u | index, call node | `[563, 4, 563, 8]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 579:11b/11u | index | `[578, 10, 578, 14]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 584:9b/9u | call node only | `[583, 8, 583, 16]` | S117 `local 48` | yes / 1 (1) | a closure's body | none | - | closure: step 3: the callee is the closure's body |
-| 586:17b/17u | index, call node | `[585, 16, 585, 21]` | S118 `inner().` | yes / 1 (1) | calls-lib/src/lib.rs:580 `inner().` | row | 1 |  |
+| 586:17b/17u | index, call node | `[585, 16, 585, 21]` | S118 `saver().inner().` | yes / 1 (1) | calls-lib/src/lib.rs:580 `inner().` | row | 1 |  |
 | 587:11b/11u | index | `[586, 10, 586, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 587:13b/13u | index, call node | `[586, 12, 586, 18]` | S3 `direct().` | yes / 1 (1) | calls-lib/src/lib.rs:16 `direct().` | row | 1 |  |
 | 594:13b/13u | parser only | none | - | - | a closure's body | none | - | closure: step 3: the callee is the body of the closure in the nested `run`, which has no definition |
@@ -584,7 +582,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 604:48b/48u | index | `[603, 47, 603, 51]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | none | - | corrected reason (the outcome was already none): step 4: the line's two references to `leaf` lie in `nested` and in the outer `run` |
 | 604:56b/56u | call node only | `[603, 55, 603, 58]` | S121 `const_run/run.` | yes / 1 (1) | any function of that type passed in | none | - | indirect: no direct callee: the constant `run` is a function pointer |
 | 604:83b/83u | index, call node | `[603, 82, 603, 86]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | none | - | corrected: step 4: the line's two references to `leaf` lie in `nested` and in the outer `run`, so neither instruction has a row |
-| 605:34b/34u | index | `[604, 33, 604, 39]` | S122 `const_run/nested().` | no / 1 (0) | - | not a call | - | `nested` taken as a value |
+| 605:34b/34u | index | `[604, 33, 604, 39]` | S122 `const_run/run().nested().` | no / 1 (0) | - | not a call | - | `nested` taken as a value |
 | 606:15b/15u | index | `[605, 14, 605, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 606:17b/17u | call node only | `[605, 16, 605, 21]` | S123 `local 53` | yes / 1 (1) | any function of that type passed in | none | - | indirect: no direct callee: a call through a function pointer |
 | 614:28b/28u | index, call node | `[613, 27, 613, 31]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: the site's line 614 is taken (macro_rules! definition) |
@@ -717,7 +715,7 @@ Ends are given as the file, line and column (1-based, bytes) of the name token.
 | `read_value().` calls-lib/src/lib.rs:563:19 | `leaf().` calls-lib/src/lib.rs:12:8 | 1 | 564:5 |
 | `saver().` calls-lib/src/lib.rs:578:8 | `leaf().` calls-lib/src/lib.rs:12:8 | 1 | 579:11 |
 | `saver().` calls-lib/src/lib.rs:578:8 | `direct().` calls-lib/src/lib.rs:16:8 | 1 | 587:13 |
-| `saver().` calls-lib/src/lib.rs:578:8 | `inner().` calls-lib/src/lib.rs:580:8 | 1 | 586:17 |
+| `saver().` calls-lib/src/lib.rs:578:8 | `saver().inner().` calls-lib/src/lib.rs:580:8 | 1 | 586:17 |
 | `nested_run/run().` calls-lib/src/lib.rs:591:12 | `leaf().` calls-lib/src/lib.rs:12:8 | 1 | 594:55 |
 | `templated/run().` calls-lib/src/lib.rs:613:12 | `leaf().` calls-lib/src/lib.rs:12:8 | 1 | 615:29 |
 | `templated/run().` calls-lib/src/lib.rs:613:12 | `templated/inner/run().` calls-lib/src/lib.rs:617:20 | 1 | 621:33 |
@@ -731,144 +729,146 @@ Ends are given as the file, line and column (1-based, bytes) of the name token.
 ## Symbols
 
 Every symbol a site refers to, in full, with its kind as the index gives it. The
-definitions are counted by place.
+definitions are counted by place. The tables above write a symbol without its package and
+Cargo target.
 
 | Id | SCIP symbol | Kind | Definitions (file:line:col of the name token) | Collision group in the snapshot |
 | --- | --- | --- | --- | --- |
-| S1 | `rust-analyzer cargo calls-lib 0.1.0 leaf().` | 17 | calls-lib/src/lib.rs:12:8 |  |
-| S2 | `rust-analyzer cargo calls-app 0.1.0 helper().` | 17 | calls-app/src/bin/twin.rs:1:4, calls-app/src/main.rs:7:4 | `cargo:calls-app:helper().`: `cargo:calls-app:helper().~1` (calls-app/src/bin/twin.rs:1:4), `cargo:calls-app:helper().~2` (calls-app/src/main.rs:7:4) |
-| S3 | `rust-analyzer cargo calls-lib 0.1.0 direct().` | 17 | calls-lib/src/lib.rs:16:8 |  |
-| S4 | `rust-analyzer cargo calls-app 0.1.0 shared_entry().` | 17 | calls-app/src/main.rs:2:13 |  |
-| S5 | `rust-analyzer cargo calls-lib 0.1.0 generic().` | 17 | calls-lib/src/lib.rs:20:8 |  |
-| S6 | `rust-analyzer cargo calls-lib 0.1.0 hinted().` | 17 | calls-lib/src/lib.rs:558:8 |  |
-| S7 | `rust-analyzer cargo calls-app 0.1.0 _Read().` | 17 | calls-app/src/main.rs:4:13 |  |
-| S8 | `rust-analyzer cargo calls-derive 0.1.0 struct_name().` | 17 | calls-derive/src/lib.rs:11:4 |  |
-| S9 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core str/impl#[str]parse().` | - | none |  |
-| S10 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core result/impl#[`Result<T, E>`]unwrap(). `` | - | none |  |
-| S11 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro token_stream/impl#[TokenStream][IntoIterator]into_iter().` | - | none |  |
-| S12 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro token_stream/impl#[IntoIter][Iterator]next().` | - | none |  |
-| S13 | `rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc string/impl#[T][ToString]to_string().` | - | none |  |
-| S14 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc string/impl#[String][`PartialEq<&str>`]eq(). `` | - | none |  |
-| S15 | `rust-analyzer cargo calls-derive 0.1.0 impl_parts().` | 17 | calls-derive/src/lib.rs:36:4 |  |
-| S16 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[TokenStream][Clone]clone().` | - | none |  |
-| S17 | `rust-analyzer cargo calls-derive 0.1.0 respan().` | 17 | calls-derive/src/lib.rs:64:4 |  |
-| S18 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core iter/traits/iterator/Iterator#chain().` | - | none |  |
-| S19 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core iter/traits/iterator/Iterator#collect().` | - | none |  |
-| S20 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core option/Option#Some#` | - | none |  |
-| S21 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core option/impl#[`Option<T>`]expect(). `` | - | none |  |
-| S22 | `rust-analyzer cargo calls-derive 0.1.0 fn_span().` | 17 | calls-derive/src/lib.rs:53:4 |  |
-| S23 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Group]stream().` | - | none |  |
-| S24 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Ident]span().` | - | none |  |
-| S25 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc vec/impl#[`Vec<T>`]new(). `` | - | none |  |
-| S26 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Group]new().` | - | none |  |
-| S27 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Group]delimiter().` | - | none |  |
-| S28 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Group]set_span().` | - | none |  |
-| S29 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro TokenTree#Group#` | - | none |  |
-| S30 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[TokenTree]set_span().` | - | none |  |
-| S31 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc vec/impl#[`Vec<T, A>`]push(). `` | - | none |  |
-| S32 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc vec/impl#[`Vec<T, A>`][IntoIterator]into_iter(). `` | - | none |  |
-| S33 | `rust-analyzer cargo calls-derive 0.1.0 trait_impl_parts().` | 17 | calls-derive/src/lib.rs:106:4 |  |
-| S34 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc vec/impl#[`Vec<T, A>`][`Extend<T>`]extend(). `` | - | none |  |
-| S35 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core iter/traits/iterator/Iterator#last().` | - | none |  |
-| S36 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Group]span_close().` | - | none |  |
-| S37 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[TokenTree]span().` | - | none |  |
-| S38 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro impl#[Span]call_site().` | - | none |  |
-| S39 | `rust-analyzer cargo calls-lib 0.1.0 bom/bom_leaf().` | 17 | calls-lib/src/bom.rs:3:8 |  |
-| S40 | `rust-analyzer cargo calls-lib 0.1.0 drops/helpers/drop().` | 17 | calls-lib/src/drops.rs:36:12 |  |
-| S41 | `rust-analyzer cargo calls-lib 0.1.0 drops/Guard#` | 49 | calls-lib/src/drops.rs:3:12 |  |
-| S42 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core mem/drop().` | - | none |  |
-| S43 | `rust-analyzer cargo calls-lib 0.1.0 drops/Outer#` | 49 | calls-lib/src/drops.rs:47:12 |  |
-| S44 | `rust-analyzer cargo calls-lib 0.1.0 drops/Token#` | 49 | calls-lib/src/drops.rs:62:12, calls-lib/src/drops.rs:70:16 | `cargo:calls-lib:drops/Token#`: `cargo:calls-lib:drops/Token#~1` (calls-lib/src/drops.rs:62:12), `cargo:calls-lib:drops/Token#~2` (calls-lib/src/drops.rs:70:16) |
-| S45 | `rust-analyzer cargo fake-core 0.1.0 mem/drop().` | 17 | fake-core/src/lib.rs:4:12 |  |
-| S46 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_at_end().` | 17 | calls-lib/src/drops.rs:23:8 |  |
-| S47 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_holder().` | 17 | calls-lib/src/drops.rs:27:8 |  |
-| S48 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_none().` | 17 | calls-lib/src/drops.rs:39:8 |  |
-| S49 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_now().` | 17 | calls-lib/src/drops.rs:18:8 |  |
-| S50 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_outer().` | 17 | calls-lib/src/drops.rs:57:8 |  |
-| S51 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_lookalike().` | 17 | calls-lib/src/drops.rs:76:8 |  |
-| S52 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_pair().` | 17 | calls-lib/src/drops.rs:31:8 |  |
-| S53 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_shadowed().` | 17 | calls-lib/src/drops.rs:61:8 |  |
-| S54 | `rust-analyzer cargo calls-lib 0.1.0 drops/drop_some().` | 17 | calls-lib/src/drops.rs:43:8 |  |
-| S55 | `rust-analyzer cargo calls-lib 0.1.0 twice().` | 17 | calls-lib/src/lib.rs:28:8 |  |
-| S56 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | - | none |  |
-| S57 | `rust-analyzer cargo calls-lib 0.1.0 make_adder().` | 17 | calls-lib/src/lib.rs:37:8 |  |
-| S58 | `rust-analyzer cargo calls-lib 0.1.0 ready().` | 17 | calls-lib/src/lib.rs:48:14 |  |
-| S59 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core future/future/Future#poll().` | - | none |  |
-| S60 | `rust-analyzer cargo calls-lib 0.1.0 after_await().` | 17 | calls-lib/src/lib.rs:52:14 |  |
-| S61 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core task/wake/impl#[Waker]noop().` | - | none |  |
-| S62 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core pin/impl#[`Pin<Ptr>`]as_mut(). `` | - | none |  |
-| S63 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core task/wake/impl#[`Context<'a>`]from_waker(). `` | - | none |  |
-| S64 | `rust-analyzer cargo calls-lib 0.1.0 always().` | 17 | calls-lib/src/lib.rs:67:8 |  |
-| S65 | `rust-analyzer cargo calls-lib 0.1.0 Shape#area().` | 70 | calls-lib/src/lib.rs:76:8 |  |
-| S66 | `rust-analyzer cargo calls-lib 0.1.0 dyn_call().` | 17 | calls-lib/src/lib.rs:87:8 |  |
-| S67 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Named]describe().` | 80 | none |  |
-| S68 | `rust-analyzer cargo calls-lib 0.1.0 real/made().` | 17 | calls-lib/src/lib.rs:110:23 |  |
-| S69 | `rust-analyzer cargo calls-lib 0.1.0 made_by_macro/made().` | 17 | calls-lib/src/lib.rs:110:90 |  |
-| S70 | `rust-analyzer cargo calls-lib 0.1.0 fill().` | 17 | calls-lib/src/lib.rs:116:8 |  |
-| S71 | `rust-analyzer cargo calls-lib 0.1.0 Wrapper#` | 49 | calls-lib/src/lib.rs:124:12 |  |
-| S72 | `` rust-analyzer cargo calls-lib 0.1.0 impl#[`Wrapper<T>`]get(). `` | 26 | calls-lib/src/lib.rs:127:12 |  |
-| S73 | `rust-analyzer cargo calls-lib 0.1.0 split().` | 17 | calls-lib/src/lib.rs:143:1 |  |
-| S74 | `` rust-analyzer cargo calls-lib 0.1.0 impl#[`Wrapper<i16>`]concrete(). `` | 26 | calls-lib/src/lib.rs:154:12 |  |
-| S75 | `rust-analyzer cargo calls-lib 0.1.0 Greeter#greet().` | 26 | calls-lib/src/lib.rs:164:8 |  |
-| S76 | `rust-analyzer cargo calls-lib 0.1.0 first/same().` | 17 | calls-lib/src/lib.rs:177:24 |  |
-| S77 | `rust-analyzer cargo calls-lib 0.1.0 second/same().` | 17 | calls-lib/src/lib.rs:178:1 |  |
+| S1 | `rust-analyzer cargo calls-lib 0.1.0 lib/leaf().` | 17 | calls-lib/src/lib.rs:12:8 |  |
+| S2 | `rust-analyzer cargo calls-app 0.1.0 bin/calls-twin/helper().` | 17 | calls-app/src/bin/twin.rs:1:4 |  |
+| S3 | `rust-analyzer cargo calls-lib 0.1.0 lib/direct().` | 17 | calls-lib/src/lib.rs:16:8 |  |
+| S4 | `rust-analyzer cargo calls-app 0.1.0 bin/calls-app/shared_entry().` | 17 | calls-app/src/main.rs:2:13 |  |
+| S5 | `rust-analyzer cargo calls-lib 0.1.0 lib/generic().` | 17 | calls-lib/src/lib.rs:20:8 |  |
+| S6 | `rust-analyzer cargo calls-lib 0.1.0 lib/hinted().` | 17 | calls-lib/src/lib.rs:558:8 |  |
+| S7 | `rust-analyzer cargo calls-app 0.1.0 bin/calls-app/_Read().` | 17 | calls-app/src/main.rs:4:13 |  |
+| S8 | `rust-analyzer cargo calls-derive 0.1.0 proc-macro/struct_name().` | 17 | calls-derive/src/lib.rs:11:4 |  |
+| S9 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/str/impl#[str]parse().` | - | none |  |
+| S10 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/result/impl#[`Result<T, E>`]unwrap(). `` | - | none |  |
+| S11 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/token_stream/impl#[TokenStream][IntoIterator]into_iter().` | - | none |  |
+| S12 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/token_stream/impl#[IntoIter][Iterator]next().` | - | none |  |
+| S13 | `rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/string/impl#[T][ToString]to_string().` | - | none |  |
+| S14 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/string/impl#[String][`PartialEq<&str>`]eq(). `` | - | none |  |
+| S15 | `rust-analyzer cargo calls-derive 0.1.0 proc-macro/impl_parts().` | 17 | calls-derive/src/lib.rs:36:4 |  |
+| S16 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[TokenStream][Clone]clone().` | - | none |  |
+| S17 | `rust-analyzer cargo calls-derive 0.1.0 proc-macro/respan().` | 17 | calls-derive/src/lib.rs:64:4 |  |
+| S18 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/iter/traits/iterator/Iterator#chain().` | - | none |  |
+| S19 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/iter/traits/iterator/Iterator#collect().` | - | none |  |
+| S20 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/option/Option#Some#` | - | none |  |
+| S21 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/option/impl#[`Option<T>`]expect(). `` | - | none |  |
+| S22 | `rust-analyzer cargo calls-derive 0.1.0 proc-macro/fn_span().` | 17 | calls-derive/src/lib.rs:53:4 |  |
+| S23 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Group]stream().` | - | none |  |
+| S24 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Ident]span().` | - | none |  |
+| S25 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/vec/impl#[`Vec<T>`]new(). `` | - | none |  |
+| S26 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Group]new().` | - | none |  |
+| S27 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Group]delimiter().` | - | none |  |
+| S28 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Group]set_span().` | - | none |  |
+| S29 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/TokenTree#Group#` | - | none |  |
+| S30 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[TokenTree]set_span().` | - | none |  |
+| S31 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/vec/impl#[`Vec<T, A>`]push(). `` | - | none |  |
+| S32 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/vec/impl#[`Vec<T, A>`][IntoIterator]into_iter(). `` | - | none |  |
+| S33 | `rust-analyzer cargo calls-derive 0.1.0 proc-macro/trait_impl_parts().` | 17 | calls-derive/src/lib.rs:106:4 |  |
+| S34 | `` rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/vec/impl#[`Vec<T, A>`][`Extend<T>`]extend(). `` | - | none |  |
+| S35 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/iter/traits/iterator/Iterator#last().` | - | none |  |
+| S36 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Group]span_close().` | - | none |  |
+| S37 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[TokenTree]span().` | - | none |  |
+| S38 | `rust-analyzer cargo proc_macro https://github.com/rust-lang/rust/library/proc_macro lib/impl#[Span]call_site().` | - | none |  |
+| S39 | `rust-analyzer cargo calls-lib 0.1.0 lib/bom/bom_leaf().` | 17 | calls-lib/src/bom.rs:3:8 |  |
+| S40 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/helpers/drop().` | 17 | calls-lib/src/drops.rs:36:12 |  |
+| S41 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Guard#` | 49 | calls-lib/src/drops.rs:3:12 |  |
+| S42 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/mem/drop().` | - | none |  |
+| S43 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Outer#` | 49 | calls-lib/src/drops.rs:47:12 |  |
+| S44 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Token#` | 49 | calls-lib/src/drops.rs:62:12, calls-lib/src/drops.rs:70:16 | `cargo:calls-lib:lib/drops/Token#`: `cargo:calls-lib:lib/drops/Token#~1` (calls-lib/src/drops.rs:62:12), `cargo:calls-lib:lib/drops/Token#~2` (calls-lib/src/drops.rs:70:16) |
+| S45 | `rust-analyzer cargo fake-core 0.1.0 lib/mem/drop().` | 17 | fake-core/src/lib.rs:4:12 |  |
+| S46 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_at_end().` | 17 | calls-lib/src/drops.rs:23:8 |  |
+| S47 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_holder().` | 17 | calls-lib/src/drops.rs:27:8 |  |
+| S48 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_none().` | 17 | calls-lib/src/drops.rs:39:8 |  |
+| S49 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_now().` | 17 | calls-lib/src/drops.rs:18:8 |  |
+| S50 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_outer().` | 17 | calls-lib/src/drops.rs:57:8 |  |
+| S51 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_lookalike().` | 17 | calls-lib/src/drops.rs:76:8 |  |
+| S52 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_pair().` | 17 | calls-lib/src/drops.rs:31:8 |  |
+| S53 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_shadowed().` | 17 | calls-lib/src/drops.rs:61:8 |  |
+| S54 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_some().` | 17 | calls-lib/src/drops.rs:43:8 |  |
+| S55 | `rust-analyzer cargo calls-lib 0.1.0 lib/twice().` | 17 | calls-lib/src/lib.rs:28:8 |  |
+| S56 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | - | none |  |
+| S57 | `rust-analyzer cargo calls-lib 0.1.0 lib/make_adder().` | 17 | calls-lib/src/lib.rs:37:8 |  |
+| S58 | `rust-analyzer cargo calls-lib 0.1.0 lib/ready().` | 17 | calls-lib/src/lib.rs:48:14 |  |
+| S59 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/future/future/Future#poll().` | - | none |  |
+| S60 | `rust-analyzer cargo calls-lib 0.1.0 lib/after_await().` | 17 | calls-lib/src/lib.rs:52:14 |  |
+| S61 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/task/wake/impl#[Waker]noop().` | - | none |  |
+| S62 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/pin/impl#[`Pin<Ptr>`]as_mut(). `` | - | none |  |
+| S63 | `` rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/task/wake/impl#[`Context<'a>`]from_waker(). `` | - | none |  |
+| S64 | `rust-analyzer cargo calls-lib 0.1.0 lib/always().` | 17 | calls-lib/src/lib.rs:67:8 |  |
+| S65 | `rust-analyzer cargo calls-lib 0.1.0 lib/Shape#area().` | 70 | calls-lib/src/lib.rs:76:8 |  |
+| S66 | `rust-analyzer cargo calls-lib 0.1.0 lib/dyn_call().` | 17 | calls-lib/src/lib.rs:87:8 |  |
+| S67 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Named]describe().` | 80 | none |  |
+| S68 | `rust-analyzer cargo calls-lib 0.1.0 lib/real/made().` | 17 | calls-lib/src/lib.rs:110:23 |  |
+| S69 | `rust-analyzer cargo calls-lib 0.1.0 lib/made_by_macro/made().` | 17 | calls-lib/src/lib.rs:110:90 |  |
+| S70 | `rust-analyzer cargo calls-lib 0.1.0 lib/fill().` | 17 | calls-lib/src/lib.rs:116:8 |  |
+| S71 | `rust-analyzer cargo calls-lib 0.1.0 lib/Wrapper#` | 49 | calls-lib/src/lib.rs:124:12 |  |
+| S72 | `` rust-analyzer cargo calls-lib 0.1.0 lib/impl#[`Wrapper<T>`]get(). `` | 26 | calls-lib/src/lib.rs:127:12 |  |
+| S73 | `rust-analyzer cargo calls-lib 0.1.0 lib/split().` | 17 | calls-lib/src/lib.rs:143:1 |  |
+| S74 | `` rust-analyzer cargo calls-lib 0.1.0 lib/impl#[`Wrapper<i16>`]concrete(). `` | 26 | calls-lib/src/lib.rs:154:12 |  |
+| S75 | `rust-analyzer cargo calls-lib 0.1.0 lib/Greeter#greet().` | 26 | calls-lib/src/lib.rs:164:8 |  |
+| S76 | `rust-analyzer cargo calls-lib 0.1.0 lib/first/same().` | 17 | calls-lib/src/lib.rs:177:24 |  |
+| S77 | `rust-analyzer cargo calls-lib 0.1.0 lib/second/same().` | 17 | calls-lib/src/lib.rs:178:1 |  |
 | S78 | `local 19` | 61 | none |  |
-| S79 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Engine]run().` | 26 | calls-lib/src/lib.rs:203:12 |  |
-| S80 | `rust-analyzer cargo calls-lib 0.1.0 impl#[EngineProxy]run().` | 26 | none |  |
-| S81 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Engine]beside().` | 26 | calls-lib/src/lib.rs:207:12 |  |
-| S82 | `rust-analyzer cargo calls-lib 0.1.0 impl#[GenProxy]run().` | 26 | none |  |
-| S83 | `rust-analyzer cargo calls-lib 0.1.0 Slot#` | 49 | calls-lib/src/lib.rs:237:12 |  |
-| S84 | `` rust-analyzer cargo calls-lib 0.1.0 impl#[`Slot<u8>`]run(). `` | 26 | calls-lib/src/lib.rs:241:12 |  |
-| S85 | `` rust-analyzer cargo calls-lib 0.1.0 impl#[`Slot<u16>`]run(). `` | 26 | none |  |
-| S86 | `rust-analyzer cargo calls-lib 0.1.0 impl#[T][Tagged]tag().` | 26 | calls-lib/src/lib.rs:255:8 |  |
-| S87 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Aliased]via_alias().` | 26 | calls-lib/src/lib.rs:269:12 |  |
-| S88 | `rust-analyzer cargo calls-lib 0.1.0 under_test/mounted().` | 17 | calls-lib/src/mounted.rs:3:8 |  |
-| S89 | `rust-analyzer cargo calls-lib 0.1.0 plain/plain().` | 17 | calls-lib/src/plain.rs:3:8 |  |
-| S90 | `rust-analyzer cargo calls-lib 0.1.0 only_with_flag().` | 17 | calls-lib/src/lib.rs:303:8 |  |
-| S91 | `rust-analyzer cargo calls-lib 0.1.0 Meters#` | 49 | calls-lib/src/lib.rs:315:12 |  |
-| S92 | `` rust-analyzer cargo calls-lib 0.1.0 impl#[Meters][`Add<Self>`]add(). `` | 26 | calls-lib/src/lib.rs:320:8 |  |
-| S93 | `rust-analyzer cargo calls-lib 0.1.0 shared_entry().` | 17 | calls-lib/src/lib.rs:138:19 |  |
-| S94 | `rust-analyzer cargo calls-lib 0.1.0 only_in_test().` | 17 | calls-lib/src/lib.rs:334:8 |  |
-| S95 | `rust-analyzer cargo calls-lib 0.1.0 after_accent().` | 17 | calls-lib/src/lib.rs:357:22 |  |
-| S96 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Local][Task]work().` | 26 | calls-lib/src/lib.rs:389:8 |  |
-| S97 | `rust-analyzer cargo calls-lib 0.1.0 alt().` | 17 | calls-lib/src/lib.rs:403:21 |  |
+| S79 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Engine]run().` | 26 | calls-lib/src/lib.rs:203:12 |  |
+| S80 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[EngineProxy]run().` | 26 | none |  |
+| S81 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Engine]beside().` | 26 | calls-lib/src/lib.rs:207:12 |  |
+| S82 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[GenProxy]run().` | 26 | none |  |
+| S83 | `rust-analyzer cargo calls-lib 0.1.0 lib/Slot#` | 49 | calls-lib/src/lib.rs:237:12 |  |
+| S84 | `` rust-analyzer cargo calls-lib 0.1.0 lib/impl#[`Slot<u8>`]run(). `` | 26 | calls-lib/src/lib.rs:241:12 |  |
+| S85 | `` rust-analyzer cargo calls-lib 0.1.0 lib/impl#[`Slot<u16>`]run(). `` | 26 | none |  |
+| S86 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[T][Tagged]tag().` | 26 | calls-lib/src/lib.rs:255:8 |  |
+| S87 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Aliased]via_alias().` | 26 | calls-lib/src/lib.rs:269:12 |  |
+| S88 | `rust-analyzer cargo calls-lib 0.1.0 lib/under_test/mounted().` | 17 | calls-lib/src/mounted.rs:3:8 |  |
+| S89 | `rust-analyzer cargo calls-lib 0.1.0 lib/plain/plain().` | 17 | calls-lib/src/plain.rs:3:8 |  |
+| S90 | `rust-analyzer cargo calls-lib 0.1.0 lib/only_with_flag().` | 17 | calls-lib/src/lib.rs:303:8 |  |
+| S91 | `rust-analyzer cargo calls-lib 0.1.0 lib/Meters#` | 49 | calls-lib/src/lib.rs:315:12 |  |
+| S92 | `` rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Meters][`Add<Self>`]add(). `` | 26 | calls-lib/src/lib.rs:320:8 |  |
+| S93 | `rust-analyzer cargo calls-lib 0.1.0 lib/shared_entry().` | 17 | calls-lib/src/lib.rs:138:19 |  |
+| S94 | `rust-analyzer cargo calls-lib 0.1.0 lib/only_in_test().` | 17 | calls-lib/src/lib.rs:334:8 |  |
+| S95 | `rust-analyzer cargo calls-lib 0.1.0 lib/after_accent().` | 17 | calls-lib/src/lib.rs:357:22 |  |
+| S96 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Local][Task]work().` | 26 | calls-lib/src/lib.rs:389:8 |  |
+| S97 | `rust-analyzer cargo calls-lib 0.1.0 lib/alt().` | 17 | calls-lib/src/lib.rs:403:21 |  |
 | S98 | `local 35` | 61 | none |  |
-| S99 | `rust-analyzer cargo calls-lib 0.1.0 apply().` | 17 | calls-lib/src/lib.rs:409:8 |  |
-| S100 | `rust-analyzer cargo calls-lib 0.1.0 shared/shared_call().` | 17 | calls-lib/src/shared.rs:7:8 |  |
-| S101 | `rust-analyzer cargo calls-lib 0.1.0 kept().` | 17 | calls-lib/src/lib.rs:424:8 |  |
-| S102 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Kept]kept_method().` | 26 | calls-lib/src/lib.rs:432:12 |  |
-| S103 | `rust-analyzer cargo calls-lib 0.1.0 plain_beside().` | 17 | calls-lib/src/lib.rs:437:8 |  |
-| S104 | `rust-analyzer cargo calls-lib 0.1.0 spelled/impl#[ByTest]by_test().` | 26 | calls-lib/src/lib.rs:456:16 |  |
-| S105 | `rust-analyzer cargo calls-lib 0.1.0 impl#[ByClippy]by_clippy().` | 26 | calls-lib/src/lib.rs:470:12 |  |
-| S106 | `rust-analyzer cargo calls-lib 0.1.0 maybe_inline().` | 17 | calls-lib/src/lib.rs:480:8 |  |
-| S107 | `rust-analyzer cargo calls-lib 0.1.0 maybe_kept().` | 17 | calls-lib/src/lib.rs:485:8 |  |
-| S108 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Shared][First]go().` | 26 | calls-lib/src/lib.rs:504:8 |  |
-| S109 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Shared][Second]go().` | 26 | calls-lib/src/lib.rs:505:57 |  |
-| S110 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Apart][First]go().` | 26 | calls-lib/src/lib.rs:511:8 |  |
-| S111 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Apart][Second]go().` | 26 | calls-lib/src/lib.rs:517:8 |  |
-| S112 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Joined][First]go().` | 26 | calls-lib/src/lib.rs:525:8 |  |
-| S113 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Joined][Second]go().` | 26 | calls-lib/src/lib.rs:526:50 |  |
-| S114 | `rust-analyzer cargo calls-lib 0.1.0 helper().` | 17 | calls-lib/src/lib.rs:549:8 |  |
-| S115 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Original]work().` | 26 | calls-lib/src/lib.rs:546:12 |  |
-| S116 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Copied]work().` | 26 | none |  |
+| S99 | `rust-analyzer cargo calls-lib 0.1.0 lib/apply().` | 17 | calls-lib/src/lib.rs:409:8 |  |
+| S100 | `rust-analyzer cargo calls-lib 0.1.0 shared/shared/shared_call().` | 17 | calls-lib/src/shared.rs:7:8 |  |
+| S101 | `rust-analyzer cargo calls-lib 0.1.0 lib/kept().` | 17 | calls-lib/src/lib.rs:424:8 |  |
+| S102 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Kept]kept_method().` | 26 | calls-lib/src/lib.rs:432:12 |  |
+| S103 | `rust-analyzer cargo calls-lib 0.1.0 lib/plain_beside().` | 17 | calls-lib/src/lib.rs:437:8 |  |
+| S104 | `rust-analyzer cargo calls-lib 0.1.0 lib/spelled/impl#[ByTest]by_test().` | 26 | calls-lib/src/lib.rs:456:16 |  |
+| S105 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[ByClippy]by_clippy().` | 26 | calls-lib/src/lib.rs:470:12 |  |
+| S106 | `rust-analyzer cargo calls-lib 0.1.0 lib/maybe_inline().` | 17 | calls-lib/src/lib.rs:480:8 |  |
+| S107 | `rust-analyzer cargo calls-lib 0.1.0 lib/maybe_kept().` | 17 | calls-lib/src/lib.rs:485:8 |  |
+| S108 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Shared][First]go().` | 26 | calls-lib/src/lib.rs:504:8 |  |
+| S109 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Shared][Second]go().` | 26 | calls-lib/src/lib.rs:505:57 |  |
+| S110 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Apart][First]go().` | 26 | calls-lib/src/lib.rs:511:8 |  |
+| S111 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Apart][Second]go().` | 26 | calls-lib/src/lib.rs:517:8 |  |
+| S112 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Joined][First]go().` | 26 | calls-lib/src/lib.rs:525:8 |  |
+| S113 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Joined][Second]go().` | 26 | calls-lib/src/lib.rs:526:50 |  |
+| S114 | `rust-analyzer cargo calls-lib 0.1.0 lib/helper().` | 17 | calls-lib/src/lib.rs:549:8 |  |
+| S115 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Original]work().` | 26 | calls-lib/src/lib.rs:546:12 |  |
+| S116 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Copied]work().` | 26 | none |  |
 | S117 | `local 48` | 61 | none |  |
-| S118 | `rust-analyzer cargo calls-lib 0.1.0 inner().` | 17 | calls-lib/src/lib.rs:580:8 |  |
-| S119 | `rust-analyzer cargo calls-lib 0.1.0 nested_run/run().` | 17 | calls-lib/src/lib.rs:591:12 |  |
+| S118 | `rust-analyzer cargo calls-lib 0.1.0 lib/saver().inner().` | 17 | calls-lib/src/lib.rs:580:8 |  |
+| S119 | `rust-analyzer cargo calls-lib 0.1.0 lib/nested_run/run().` | 17 | calls-lib/src/lib.rs:591:12 |  |
 | S120 | `local 51` | 61 | none |  |
-| S121 | `rust-analyzer cargo calls-lib 0.1.0 const_run/run.` | 8 | calls-lib/src/lib.rs:604:19 |  |
-| S122 | `rust-analyzer cargo calls-lib 0.1.0 const_run/nested().` | 17 | calls-lib/src/lib.rs:602:12 |  |
+| S121 | `rust-analyzer cargo calls-lib 0.1.0 lib/const_run/run.` | 8 | calls-lib/src/lib.rs:604:19 |  |
+| S122 | `rust-analyzer cargo calls-lib 0.1.0 lib/const_run/run().nested().` | 17 | calls-lib/src/lib.rs:602:12 |  |
 | S123 | `local 53` | 61 | none |  |
-| S124 | `rust-analyzer cargo calls-lib 0.1.0 templated/inner/run().` | 17 | calls-lib/src/lib.rs:617:20 |  |
-| S125 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Panel]label().` | 80 | calls-lib/src/lib.rs:634:70 |  |
-| S126 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Sheet]label().` | 80 | calls-lib/src/lib.rs:640:41 |  |
-| S127 | `rust-analyzer cargo calls-lib 0.1.0 impl#[Card]label().` | 80 | calls-lib/src/lib.rs:645:12 |  |
-| S128 | `rust-analyzer cargo calls-lib 0.1.0 shared/shared_leaf().` | 17 | calls-lib/src/shared.rs:3:8 |  |
+| S124 | `rust-analyzer cargo calls-lib 0.1.0 lib/templated/inner/run().` | 17 | calls-lib/src/lib.rs:617:20 |  |
+| S125 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Panel]label().` | 80 | calls-lib/src/lib.rs:634:70 |  |
+| S126 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Sheet]label().` | 80 | calls-lib/src/lib.rs:640:41 |  |
+| S127 | `rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Card]label().` | 80 | calls-lib/src/lib.rs:645:12 |  |
+| S128 | `rust-analyzer cargo calls-lib 0.1.0 shared/shared/shared_leaf().` | 17 | calls-lib/src/shared.rs:3:8 |  |
+| S129 | `rust-analyzer cargo calls-app 0.1.0 bin/calls-app/helper().` | 17 | calls-app/src/main.rs:7:4 |  |
 
 ## Part two
 
 Recorded from the raw IR of the pinned toolchain. For each call above it gives:
 - whether an instruction exists, at what site and how many;
-- the member of the `helper` group the compiler names;
+- which `helper` the compiler names;
 - the `[part 2]` readings;
 - the control relation.
 

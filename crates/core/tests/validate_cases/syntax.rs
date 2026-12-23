@@ -7,7 +7,7 @@ fn only_a_call_node_may_name_a_callee_and_it_may_leave_it_out() {
             golden(),
             "syntax.jsonl",
             &[&format!(
-                r#"{{"key":"cargo:demo:views/render().","outline":[{outline}],"src":"adapter:x/syntax"}}"#
+                r#"{{"key":"cargo:demo:lib/views/render().","outline":[{outline}],"src":"adapter:x/syntax"}}"#
             )],
         );
         with(files, "manifest.json", |t| {
@@ -35,7 +35,7 @@ fn a_local_target_must_name_one_closure_in_its_outline() {
             golden(),
             "syntax.jsonl",
             &[&format!(
-                r#"{{"key":"cargo:demo:views/render().","outline":[{outline}],"src":"adapter:x/syntax"}}"#
+                r#"{{"key":"cargo:demo:lib/views/render().","outline":[{outline}],"src":"adapter:x/syntax"}}"#
             )],
         );
         with(files, "manifest.json", |t| {
@@ -84,7 +84,7 @@ fn a_syntax_row_must_describe_an_entity() {
             t.replace(r#""syntax":0"#, r#""syntax":1"#)
         })
     };
-    assert_eq!(check(&row("cargo:demo:views/render().")), []);
+    assert_eq!(check(&row("cargo:demo:lib/views/render().")), []);
     assert_eq!(
         check(&row("cargo:demo:nowhere/")),
         [("syntax.jsonl", "dangling-key")]
@@ -100,7 +100,7 @@ fn outline_directives_are_valid_only_on_closures() {
             golden(),
             "syntax.jsonl",
             &[&format!(
-                r#"{{"key":"cargo:demo:views/render().","outline":[{{"k":"exit","range":[6,4,6,40],"children":[{node}]}}],"src":"adapter:x/syntax"}}"#
+                r#"{{"key":"cargo:demo:lib/views/render().","outline":[{{"k":"exit","range":[6,4,6,40],"children":[{node}]}}],"src":"adapter:x/syntax"}}"#
             )],
         );
         with(files, "manifest.json", |t| {

@@ -32,14 +32,14 @@ exception.
 | `ra_ap_hir-1-file-in-crate.patch` | a file that several crates compile is resolved in the crate asked for | not sent |
 | `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717, closed without merging |
 | `ra_ap_ide-3-function-item-scope.patch` | the compiler-proven owner of a const or free function declared directly in a named function body | not sent |
-| `ra_ap_ide-4-target-free-symbols.patch` | a symbol does not name its Cargo target, as before rust-analyzer f074879d | not for upstream |
 
-rust-analyzer f074879d puts the Cargo target in front of every symbol (`lib/`, `bin/<name>/`,
-`test/<name>/`). A file that two targets compile is then defined under one target's name and
-referred to under both, so the other target's references lose their definition; and a crate
-of a `rust-project.json`, which the split index uses, is always a `lib/`.
-`ra_ap_ide-4-target-free-symbols.patch` keeps the target out of the symbols. It can go once
-the adapter names definitions itself in a way that settles both cases.
+The symbols are not rust-analyzer's own. The adapter takes a definition's package and path from
+its moniker and spells the symbol in `../src/index/scip/names.rs` and `../src/target.rs`, with the rule in
+`docs/adapters/rust.md`. rust-analyzer's spelling names a file that two targets compile after one
+of them where it is defined and after each where it is referred to, and calls every crate of a
+`rust-project.json` a `lib/`. When a new version
+writes the target in front of a path in another way, `target_and_path` in `names.rs` has to
+follow; the tests beside it name each kind of target.
 
 ## Moving the pin
 

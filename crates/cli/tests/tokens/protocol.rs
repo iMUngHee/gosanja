@@ -100,7 +100,7 @@ fn token_sites_reader_rejects_marks_outside_reference_sites() {
             .map(|line| {
                 let mut row: Value = serde_json::from_str(line).unwrap();
                 if row["rel"] == "ref"
-                    && row["to"] == "cargo:demo:views/render()."
+                    && row["to"] == "cargo:demo:lib/views/render()."
                     && row["sites"] == json!([site])
                 {
                     row["roles"] = json!(["import"]);

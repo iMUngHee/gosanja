@@ -20,7 +20,7 @@ fn what_the_analyser_starts_does_not_inherit_the_childs_allocator_setting() {
         .filter(|occurrence| occurrence.range[0] == 2 && occurrence.symbol.ends_with("()."))
         .map(|occurrence| occurrence.symbol.as_str())
         .collect();
-    assert_eq!(used, ["rust-analyzer cargo user 0.1.0 unset()."]);
+    assert_eq!(used, ["rust-analyzer cargo user 0.1.0 lib/unset()."]);
 }
 
 /// A workspace whose bench does not compile, so that the adapter's own check fails and the
@@ -63,7 +63,7 @@ fn a_macro_crate_nothing_uses_or_that_exports_nothing_does_not_fail_the_layer() 
     assert!(defines(
         &index,
         "src/lib.rs",
-        "rust-analyzer cargo user 0.1.0 made()."
+        "rust-analyzer cargo user 0.1.0 lib/made()."
     ));
     // The member nothing depends on is indexed all the same, from its source.
     assert!(index.documents.iter().any(|document| {

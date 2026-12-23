@@ -1,12 +1,13 @@
 use ra_ap_ide::{
-    FileRange, Moniker, MonikerDescriptorKind, MonikerIdentifier, MonikerResult,
-    SymbolInformationKind, TokenId, TokenStaticData,
+    FileRange, Moniker, MonikerDescriptorKind, MonikerResult, SymbolInformationKind, TokenId,
+    TokenStaticData,
 };
 use rustc_hash::FxHashMap;
 use scip::types::{
-    Descriptor, Package, PositionEncoding, Signature, Symbol, SymbolInformation,
-    descriptor::Suffix, symbol_information::Kind,
+    PositionEncoding, Signature, Symbol, SymbolInformation, symbol_information::Kind,
 };
+
+use super::names::Names;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ScopeProposal {
@@ -92,23 +93,33 @@ pub(super) struct TokenSymbols {
 }
 
 /// The symbol of each token of one part; local symbols are numbered within a document.
-#[derive(Default)]
-pub(super) struct SymbolGenerator {
+pub(super) struct SymbolGenerator<'a> {
+    names: &'a Names<'a>,
     known: FxHashMap<TokenId, Option<TokenSymbols>>,
     pub(super) local_count: usize,
 }
 
-impl SymbolGenerator {
+impl<'a> SymbolGenerator<'a> {
+    pub(super) fn new(names: &'a Names<'a>) -> Self {
+        Self {
+            names,
+            known: FxHashMap::default(),
+            local_count: 0,
+        }
+    }
+
     pub(super) fn of(&mut self, id: TokenId, token: &TokenStaticData) -> Option<TokenSymbols> {
+        let names = self.names;
         let local_count = &mut self.local_count;
+        let file = token.definition.map(|site| site.file_id);
         self.known
             .entry(id)
             .or_insert_with(|| {
                 Some(match token.moniker.as_ref()? {
                     MonikerResult::Moniker(moniker) => TokenSymbols {
-                        symbol: scip::symbol::format_symbol(symbol(moniker)),
+                        symbol: scip::symbol::format_symbol(names.symbol(moniker, file)),
                         enclosing_symbol: None,
-                        proposal: scope_proposal(moniker, token),
+                        proposal: scope_proposal(names, moniker, token),
                         enclosing_definition: None,
                         // An inherent impl is `impl#[SelfType]`.
                         inherent_impl: matches!(
@@ -125,7 +136,7 @@ impl SymbolGenerator {
                             symbol: scip::symbol::format_symbol(local),
                             enclosing_symbol: enclosing_moniker
                                 .as_ref()
-                                .map(symbol)
+                                .map(|moniker| names.symbol(moniker, file))
                                 .map(scip::symbol::format_symbol),
                             inherent_impl: false,
                             proposal: None,
@@ -141,10 +152,14 @@ impl SymbolGenerator {
     }
 }
 
-fn scope_proposal(item: &Moniker, token: &TokenStaticData) -> Option<ScopeProposal> {
+fn scope_proposal(
+    names: &Names<'_>,
+    item: &Moniker,
+    token: &TokenStaticData,
+) -> Option<ScopeProposal> {
     let (owner_site, owner) = token.lexical_parent.as_ref()?;
-    let item_symbol = symbol(item);
-    let mut parent = symbol(owner);
+    let item_symbol = names.symbol(item, token.definition.map(|site| site.file_id));
+    let mut parent = names.symbol(owner, Some(owner_site.file_id));
     if parent.package != item_symbol.package {
         return None;
     }
@@ -157,45 +172,4 @@ fn scope_proposal(item: &Moniker, token: &TokenStaticData) -> Option<ScopePropos
         owner_symbol,
         symbol: scip::symbol::format_symbol(parent),
     })
-}
-
-fn symbol(moniker: &Moniker) -> Symbol {
-    Symbol {
-        scheme: "rust-analyzer".into(),
-        package: Some(Package {
-            manager: "cargo".to_owned(),
-            name: moniker.package_information.name.clone(),
-            version: moniker
-                .package_information
-                .version
-                .clone()
-                .unwrap_or_else(|| ".".to_owned()),
-            ..Package::default()
-        })
-        .into(),
-        descriptors: descriptors(&moniker.identifier),
-        ..Symbol::default()
-    }
-}
-
-fn descriptors(identifier: &MonikerIdentifier) -> Vec<Descriptor> {
-    identifier
-        .description
-        .iter()
-        .map(|descriptor| Descriptor {
-            name: descriptor.name.clone(),
-            suffix: match descriptor.desc {
-                MonikerDescriptorKind::Namespace => Suffix::Namespace,
-                MonikerDescriptorKind::Type => Suffix::Type,
-                MonikerDescriptorKind::Term => Suffix::Term,
-                MonikerDescriptorKind::Method => Suffix::Method,
-                MonikerDescriptorKind::TypeParameter => Suffix::TypeParameter,
-                MonikerDescriptorKind::Parameter => Suffix::Parameter,
-                MonikerDescriptorKind::Macro => Suffix::Macro,
-                MonikerDescriptorKind::Meta => Suffix::Meta,
-            }
-            .into(),
-            ..Descriptor::default()
-        })
-        .collect()
 }

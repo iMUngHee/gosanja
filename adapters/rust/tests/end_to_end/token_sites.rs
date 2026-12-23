@@ -224,10 +224,10 @@ fn token_sites_join_rust_calls_index() {
             .any(|site| site[0] == file && (site[1] == 291 || site[1] == 109))
     );
     assert!(!rows.iter().any(|row| {
-        (row["rel"] == "impl-self-type" && row["from"] == "cargo:calls-lib:impl#[T][Tagged]")
+        (row["rel"] == "impl-self-type" && row["from"] == "cargo:calls-lib:lib/impl#[T][Tagged]")
             || (row["rel"] == "impl-trait"
-                && row["from"] == "cargo:calls-lib:impl#[Local][Task]"
-                && row["to"] == "cargo:calls-lib:b/Task#")
+                && row["from"] == "cargo:calls-lib:lib/impl#[Local][Task]"
+                && row["to"] == "cargo:calls-lib:lib/b/Task#")
     }));
     let implementations = |relations: &[Value]| {
         relations
@@ -279,18 +279,14 @@ fn token_sites_survive_unavailable_test_evidence() {
             i32::try_from(text.lines().nth(line).unwrap().len()).unwrap(),
         ]
     };
-    let model = "rust-analyzer cargo probe 0.1.0 model/";
-    let token = "rust-analyzer cargo probe 0.1.0 model/Token#";
+    let model = "rust-analyzer cargo probe 0.1.0 lib/model/";
+    let token = "rust-analyzer cargo probe 0.1.0 lib/model/Token#";
     let reference = |symbol: &str, range: [i32; 3]| Occurrence {
         symbol: symbol.into(),
         range: range.to_vec(),
         ..Occurrence::default()
     };
-    let mut module = definition(
-        "rust-analyzer cargo probe 0.1.0 crate/",
-        [0, 0, 0],
-        [0, 0, 0],
-    );
+    let mut module = definition("rust-analyzer cargo probe 0.1.0 lib/", [0, 0, 0], [0, 0, 0]);
     module.enclosing_range = vec![0, 0, 5, 0];
     let mut index =
         Index::parse_from_bytes(&fs::read(fixture().join("index.scip")).unwrap()).unwrap();
@@ -306,12 +302,12 @@ fn token_sites_survive_unavailable_test_evidence() {
             reference(token, name(1, "Token")),
             reference(token, name(2, "Token")),
             definition(
-                "rust-analyzer cargo probe 0.1.0 impl#[Token]method().",
+                "rust-analyzer cargo probe 0.1.0 lib/impl#[Token]method().",
                 name(2, "method"),
                 body(2),
             ),
             definition(
-                "rust-analyzer cargo probe 0.1.0 probe_harness_test().",
+                "rust-analyzer cargo probe 0.1.0 lib/probe_harness_test().",
                 name(4, "probe_harness_test"),
                 body(4),
             ),
@@ -413,7 +409,7 @@ exec '{}' "$@"
     let mark = site(name(2, "Token"));
     assert_eq!(
         rows.iter().any(|row| row["rel"] == "impl-self-type"
-            && row["to"] == "cargo:probe:model/Token#"
+            && row["to"] == "cargo:probe:lib/model/Token#"
             && has_site(row, "sites", &mark)),
         !binaries.baseline
     );

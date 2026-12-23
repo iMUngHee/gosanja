@@ -1,4 +1,5 @@
 use super::graph::Graph;
+use crate::index::scip::Published;
 use protobuf::Message;
 use scip::types::{Document, Index, SymbolInformation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,9 +14,9 @@ fn symbol(value: &mut String, graph: &Graph, unit: Option<&str>) {
     let mut fields = value.splitn(4, ' ');
     if let (Some("rust-analyzer"), Some("cargo"), Some(name), Some(tail)) =
         (fields.next(), fields.next(), fields.next(), fields.next())
-        && let Some(original) = graph.package_names.get(name)
+        && let Some(Published { package, .. }) = graph.units.get(name)
     {
-        *value = format!("rust-analyzer cargo {original} {tail}");
+        *value = format!("rust-analyzer cargo {package} {tail}");
     }
 }
 

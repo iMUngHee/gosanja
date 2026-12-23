@@ -52,7 +52,7 @@ same bytes.
 Two rows are the same thing only when the pairing rules of [spec/diff.md](../spec/diff.md) pair
 them: by their symbol, by their symbol under a package version that moved on, or, for members
 of a collision group, by an unchanged file and an equal position. Equal key text is not
-identity. A key such as `cargo:pair:f().` can name version 1.0.0 of a function in one snapshot
+identity. A key such as `cargo:pair:lib/f().` can name version 1.0.0 of a function in one snapshot
 and version 2.0.0 in the other. In `fixtures/diff-basic` the package `pair` is reached in both
 versions on each side, so its change of version is a change of dependency: the diff reports a
 removed and an added row for that `f`. Had each side seen one version of `pair` only, the two
@@ -182,17 +182,18 @@ grep '"changed"' /tmp/gosanja-diff-demo/entities.jsonl
 grep 'wander' /tmp/gosanja-diff-demo/candidates.jsonl
 ```
 
-The four changed entities are a function that gained a call, one that grew, one whose
-visibility changed and a module that grew:
+The five changed entities are the crate root, which grew, a function that gained a call, one
+that grew, one whose visibility changed and another module that grew:
 
 ```text
-{"change":"changed","old":"cargo:diff-basic:caller().","new":"cargo:diff-basic:caller().","properties":{"outline":{"old":{"call":1},"new":{"call":2}}}}
-{"change":"changed","old":"cargo:diff-basic:grows().","new":"cargo:diff-basic:grows().","properties":{"lines":{"old":3,"new":5}}}
-{"change":"changed","old":"cargo:diff-basic:hidden().","new":"cargo:diff-basic:hidden().","properties":{"visibility":{"new":"pub"}}}
-{"change":"changed","old":"cargo:diff-basic:util/","new":"cargo:diff-basic:util/","properties":{"lines":{"old":3,"new":7}}}
-{"old":"cargo:diff-basic:wander().","new":"cargo:diff-basic:inner/meander().","rank":1,"score":734285,"name":714285,"file":1000000,"parents":0,"size":1000000,"outgoing":1000000,"incoming":1000000}
-{"old":"cargo:diff-basic:wander().","new":"cargo:diff-basic:added().","rank":2,"score":630000,"name":500000,"file":1000000,"parents":1000000,"size":1000000,"outgoing":0,"incoming":0}
-{"old":"cargo:diff-basic:wander().","new":"cargo:diff-basic:width().","rank":3,"score":579999,"name":333333,"file":1000000,"parents":1000000,"size":1000000,"outgoing":0,"incoming":0}
+{"change":"changed","old":"cargo:diff-basic:lib/","new":"cargo:diff-basic:lib/","properties":{"lines":{"old":49,"new":57}}}
+{"change":"changed","old":"cargo:diff-basic:lib/caller().","new":"cargo:diff-basic:lib/caller().","properties":{"outline":{"old":{"call":1},"new":{"call":2}}}}
+{"change":"changed","old":"cargo:diff-basic:lib/grows().","new":"cargo:diff-basic:lib/grows().","properties":{"lines":{"old":3,"new":5}}}
+{"change":"changed","old":"cargo:diff-basic:lib/hidden().","new":"cargo:diff-basic:lib/hidden().","properties":{"visibility":{"new":"pub"}}}
+{"change":"changed","old":"cargo:diff-basic:lib/util/","new":"cargo:diff-basic:lib/util/","properties":{"lines":{"old":3,"new":7}}}
+{"old":"cargo:diff-basic:lib/wander().","new":"cargo:diff-basic:lib/inner/meander().","rank":1,"score":824285,"name":714285,"file":1000000,"parents":500000,"size":1000000,"outgoing":1000000,"incoming":1000000}
+{"old":"cargo:diff-basic:lib/wander().","new":"cargo:diff-basic:lib/added().","rank":2,"score":630000,"name":500000,"file":1000000,"parents":1000000,"size":1000000,"outgoing":0,"incoming":0}
+{"old":"cargo:diff-basic:lib/wander().","new":"cargo:diff-basic:lib/width().","rank":3,"score":579999,"name":333333,"file":1000000,"parents":1000000,"size":1000000,"outgoing":0,"incoming":0}
 ```
 
 `wander` was moved into the module `inner` and renamed `meander`. The diff reports it as removed

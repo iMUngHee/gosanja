@@ -4,6 +4,7 @@ mod units;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use crate::index::scip::Published;
 pub(super) use rust_project::write;
 
 #[cfg(test)]
@@ -22,9 +23,9 @@ pub(super) struct Graph {
     /// real paths from the project's root. The analyser's documents for a unit carry its
     /// label, and only these files are the unit's.
     pub documents: BTreeMap<String, BTreeSet<PathBuf>>,
-    /// Each unit's name in the graph with the name its symbols are published under, its
-    /// package's: one item compiled in several configurations is one symbol in the index.
-    pub package_names: BTreeMap<String, String>,
+    /// Each unit's name in the graph with the package and target its symbols are published
+    /// under: one item compiled in several configurations is one symbol in the index.
+    pub units: BTreeMap<String, Published>,
     /// The labels of the units of workspace members, their build scripts apart.
     pub members: BTreeSet<String>,
     /// The crate roots of the project's units, by their real paths from the project's root.

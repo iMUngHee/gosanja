@@ -10,6 +10,7 @@ pub mod ownership;
 mod project;
 mod result;
 pub mod syntax;
+pub mod target;
 
 pub use adapter::run;
 pub use index::Indexer;

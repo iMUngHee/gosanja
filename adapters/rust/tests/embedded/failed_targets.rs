@@ -2,7 +2,6 @@
 //! its own precision and the rest of the project is analysed as on a build that succeeds.
 
 use super::*;
-use std::collections::BTreeSet;
 
 const MANIFEST: &str = "[workspace]\nmembers = [\"dep\"]\nresolver = \"3\"\n[package]\nname = \"user\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ndep = { path = \"dep\", features = [\"normal\"] }\n[build-dependencies]\ndep = { path = \"dep\", features = [\"build\"] }\n";
 const LIBRARY: &str = "pub fn made() -> String {\n    dep::given();\n    String::new()\n}\n";
@@ -16,8 +15,8 @@ const REPAIRED: &str = "fn helper() -> u8 {\n    1\n}\n#[test]\nfn broken() {\n 
 /// A test the compiler stops reading before it says which files it read.
 const UNPARSED: &str = "#[test]\nfn broken() {\n    let text = (;\n}\n";
 
-const MADE: &str = "rust-analyzer cargo user 0.1.0 made().";
-const GIVEN: &str = "rust-analyzer cargo dep 0.1.0 given().";
+const MADE: &str = "rust-analyzer cargo user 0.1.0 lib/made().";
+const GIVEN: &str = "rust-analyzer cargo dep 0.1.0 lib/given().";
 
 /// The split workspace of this file with `broken` as its second integration test and `more`
 /// added or put in place of its files.
@@ -133,7 +132,7 @@ fn a_test_that_does_not_compile_is_analysed_and_the_rest_is_unchanged() {
     let broken = named(&index, "tests/broken.rs");
     assert!(
         broken.iter().any(|(symbol, roles, range)| {
-            symbol.ends_with(" helper().")
+            symbol.ends_with(" test/broken/helper().")
                 && *roles == SymbolRole::Definition as i32
                 && range == &[0, 3, 9]
         }),
@@ -219,7 +218,7 @@ fn a_library_that_does_not_compile_is_analysed_and_what_waited_for_it_is_named()
     assert!(defines(
         &index,
         "mid/src/lib.rs",
-        "rust-analyzer cargo mid 0.1.0 middle()."
+        "rust-analyzer cargo mid 0.1.0 lib/middle()."
     ));
     assert!(defines(&index, "src/lib.rs", MADE));
     // Nothing compiled `top`, whose library is a required root: the layer is ok without it.

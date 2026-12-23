@@ -21,6 +21,8 @@ use scip::types::{Index, PositionEncoding, SymbolRole};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::target::normalize_kind;
+
 #[derive(Debug)]
 struct Target {
     package: String,
@@ -43,7 +45,7 @@ fn key_component(value: &str) -> String {
     key
 }
 
-fn target_root(file: &str, index: &Index) -> Option<TargetRoot> {
+fn target_root(file: &str, target: &crate::target::Target, index: &Index) -> Option<TargetRoot> {
     let document = index
         .documents
         .iter()
@@ -55,10 +57,10 @@ fn target_root(file: &str, index: &Index) -> Option<TargetRoot> {
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.symbol.ends_with(" crate/")
-                && occurrence.symbol_roles & SymbolRole::Definition as i32 != 0
+            occurrence.symbol_roles & SymbolRole::Definition as i32 != 0
                 && crate::syntax::convert(occurrence, Some)
                     .is_some_and(|(range, _)| range.0[..2] == [0, 0])
+                && target.has_root(&occurrence.symbol)
         })
         .map(|occurrence| occurrence.symbol.as_str());
     let symbol = roots.next()?;
@@ -134,9 +136,10 @@ fn targets(
                 key: key.clone(),
                 kind: kind.into(),
                 name: name.into(),
-                root: relative
-                    .to_str()
-                    .and_then(|file| target_root(&file.replace('\\', "/"), index)),
+                root: relative.to_str().and_then(|file| {
+                    let target = crate::target::Target::new(kind, name);
+                    target_root(&file.replace('\\', "/"), &target, index)
+                }),
                 required_features: (!features.is_empty()).then(|| features.into_iter().collect()),
                 test: matches!(kind, "test" | "bench").then_some(true),
             };
@@ -780,25 +783,4 @@ fn summarise(
         }
     }
     layer
-}
-
-/// Cargo may report several library crate types for one target.
-#[must_use]
-pub fn normalize_kind(kinds: &[&str]) -> Option<&'static str> {
-    match kinds {
-        ["custom-build"] => Some("build"),
-        ["proc-macro"] => Some("proc-macro"),
-        ["bin"] => Some("bin"),
-        ["test"] => Some("test"),
-        ["bench"] => Some("bench"),
-        ["example"] => Some("example"),
-        _ if !kinds.is_empty()
-            && kinds
-                .iter()
-                .all(|kind| matches!(*kind, "lib" | "rlib" | "dylib" | "cdylib" | "staticlib")) =>
-        {
-            Some("lib")
-        }
-        _ => None,
-    }
 }
