@@ -9,11 +9,6 @@
 {"key":"cargo:alloc:lib/vec/impl#[`Vec<T>`]new().","symbol":"rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc lib/vec/impl#[`Vec<T>`]new().","package":{"manager":"cargo","name":"alloc","version":"https://github.com/rust-lang/rust/library/alloc"},"src":"scip:rust-analyzer"}
 {"key":"cargo:calls-lib:lib/EngineProxy#","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/EngineProxy#","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
 {"key":"cargo:calls-lib:lib/GenProxy#","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/GenProxy#","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
-{"key":"cargo:calls-lib:lib/Meters#0.","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/Meters#0.","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
-{"key":"cargo:calls-lib:lib/Wrapper#0.","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/Wrapper#0.","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
-{"key":"cargo:calls-lib:lib/drops/Guard#0.","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/drops/Guard#0.","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
-{"key":"cargo:calls-lib:lib/drops/Outer#0.","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/drops/Outer#0.","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
-{"key":"cargo:calls-lib:lib/drops/Token#0.","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/drops/Token#0.","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
 {"key":"cargo:calls-lib:lib/impl#[Copied]work().","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/impl#[Copied]work().","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
 {"key":"cargo:calls-lib:lib/impl#[EngineProxy]run().","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/impl#[EngineProxy]run().","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}
 {"key":"cargo:calls-lib:lib/impl#[GenProxy]run().","symbol":"rust-analyzer cargo calls-lib 0.1.0 lib/impl#[GenProxy]run().","package":{"manager":"cargo","name":"calls-lib","version":"0.1.0"},"src":"scip:rust-analyzer"}

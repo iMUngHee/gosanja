@@ -372,7 +372,7 @@
 {"from":"cargo:calls-lib:lib/drops/Holder#guard.","to":"cargo:calls-lib:lib/drops/Guard#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",9,15,9,20]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:lib/drops/Pair#first.","to":"cargo:calls-lib:lib/drops/Guard#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",13,15,13,20]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:lib/drops/Pair#second.","to":"cargo:calls-lib:lib/drops/Guard#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",14,16,14,21]],"src":"core:reference-in-body"}
-{"from":"cargo:calls-lib:lib/drops/Token#","to":"cargo:calls-lib:lib/drops/drop_shadowed().Wrapped#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",69,21,69,28]],"src":"core:reference-in-body"}
+{"from":"cargo:calls-lib:lib/drops/Token#0.","to":"cargo:calls-lib:lib/drops/drop_shadowed().Wrapped#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",69,21,69,28]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:lib/drops/drop_at_end().","to":"cargo:calls-lib:lib/drops/Guard#","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"calls-lib/src/drops.rs","line":23,"col":17,"end":[23,22]}],"src":"adapter:rust/syntax"}
 {"from":"cargo:calls-lib:lib/drops/drop_at_end().","to":"cargo:calls-lib:lib/drops/Guard#","rel":"ref","roles":[],"sites":[["calls-lib/src/drops.rs",23,17,23,22]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:lib/drops/drop_holder().","to":"cargo:calls-lib:lib/drops/Guard#","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"calls-lib/src/drops.rs","line":27,"col":34,"end":[27,39]}],"src":"adapter:rust/syntax"}

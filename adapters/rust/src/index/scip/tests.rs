@@ -12,6 +12,7 @@ use scip::types::{
     Document, Metadata, Occurrence, PositionEncoding, SymbolInformation, SymbolRole,
     symbol_information::Kind,
 };
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 
@@ -644,13 +645,10 @@ fn a_type_or_static_of_a_body_and_all_it_owns_follow_their_function() {
             "Alias#",
             "Pair#",
             "impl#[Pair]sum().",
+            "Kind#Two#0.",
+            "Pair#0.",
+            "Pair#1.",
         ]
-    );
-    assert!(
-        bodies[0]
-            .iter()
-            .any(|(_, _, symbol, _)| symbol == "Pair#0."),
-        "a tuple's field is named where it is read and defined nowhere"
     );
     for body in &bodies {
         assert!(
@@ -776,6 +774,105 @@ const BODY_AND_ATTRIBUTE_SCOPES: &str = "
             }
         }
     ";
+
+const TUPLES: &str = "
+pub fn shared() {}
+pub struct Unread(pub u8);
+pub struct Read<T>(
+    /// The first.
+    pub(crate) T,
+    #[allow(unused)] Vec<(T, u8)>,
+);
+pub enum Choice { Empty, Both(u8, Unread) }
+#[cfg(any())]
+pub struct Absent(u8);
+#[derive(Clone)]
+pub struct Derived(u8);
+#[cfg(test)]
+pub mod gated { pub struct Bare(
+    // A comment, no part of the field's name.
+    #[allow(unused)] pub u8, #[cfg(any())] u16, /* another */ Vec<u8>,
+); }
+macro_rules! make { ($name:ident, $kind:ty) => { pub struct $name($kind); }; }
+make!(Made, u8);
+pub fn read(r: &Read<u8>, d: &Derived, m: &Made) -> u8 { r.0 + r.0 + d.0 + m.0 }
+pub fn both() -> Choice { Choice::Both(1, Unread(2)) }
+";
+
+#[test]
+fn a_written_field_of_a_tuple_is_defined_where_it_is_declared() {
+    let cargo = CargoConfig {
+        set_test: true,
+        ..CargoConfig::default()
+    };
+    let mut project = project_source(TUPLES, &cargo);
+    let (index, _) = project.index(PART, WORKERS);
+    let common = document(&index, "src/common.rs");
+    let lines: Vec<_> = TUPLES.lines().collect();
+    let text = |range: &[i32]| {
+        let at = |i: usize| usize::try_from(range[i]).expect("a position");
+        assert_eq!(range.len(), 3, "a range on one line");
+        lines[at(0)][at(1)..at(2)].to_owned()
+    };
+    let prefix = "rust-analyzer cargo probe 0.1.0 lib/common/";
+    let fields: Vec<_> = common
+        .occurrences
+        .iter()
+        .filter_map(|o| Some((o, o.symbol.strip_prefix(prefix)?)))
+        .filter(|(_, symbol)| symbol.ends_with("#0.") || symbol.ends_with("#1."))
+        .map(|(o, symbol)| (symbol, o.symbol_roles, text(&o.range)))
+        .collect();
+    let of = |role: i32| -> Vec<_> {
+        fields
+            .iter()
+            .filter(|(_, roles, _)| *roles == role)
+            .map(|(symbol, _, text)| (*symbol, text.as_str()))
+            .collect()
+    };
+    assert_eq!(
+        of(SymbolRole::Definition as i32),
+        [
+            ("Unread#0.", "u8"),
+            ("Read#0.", "T"),
+            ("Read#1.", "Vec<(T, u8)>"),
+            ("Choice#Both#0.", "u8"),
+            ("Choice#Both#1.", "Unread"),
+            ("Derived#0.", "u8"),
+            ("gated/Bare#0.", "u8"),
+            ("gated/Bare#1.", "Vec<u8>"),
+        ]
+    );
+    assert_eq!(
+        of(0),
+        [
+            ("Read#0.", "0"),
+            ("Read#0.", "0"),
+            ("Derived#0.", "0"),
+            ("Made#0.", "0")
+        ],
+        "a field that a macro writes is defined nowhere"
+    );
+    // The syntax layer marks each item of a test gate at its definition's position.
+    let defined: BTreeSet<_> = common
+        .occurrences
+        .iter()
+        .filter(|o| o.symbol_roles == SymbolRole::Definition as i32)
+        .map(|o| (o.range[0], o.range[1]))
+        .collect();
+    let gated: BTreeSet<_> = crate::syntax::cfg_test_positions(TUPLES)
+        .into_iter()
+        .map(|(line, col)| (line.cast_signed(), col.cast_signed()))
+        .collect();
+    assert_eq!(gated.len(), 4, "the module, the struct and two fields");
+    assert_eq!(gated.difference(&defined).count(), 0, "{gated:?}");
+    let described: Vec<_> = common
+        .symbols
+        .iter()
+        .filter(|information| information.kind.enum_value() == Ok(Kind::Field))
+        .map(|information| information.display_name.as_str())
+        .collect();
+    assert_eq!(described.len(), 9, "{described:?}");
+}
 
 #[test]
 fn only_written_body_items_and_the_builtin_test_owner_qualify() {
@@ -1164,8 +1261,8 @@ fn an_item_is_renamed_with_all_that_belongs_to_it_or_not_at_all() {
     let renamed = |document| scoped_symbols(&[document], &[true], &split).len();
     assert_eq!(renamed(with_member(false, defined, defined, false)), 2);
     assert_eq!(renamed(with_member(true, defined, defined, false)), 0);
-    // A member can be named and defined nowhere, a tuple's field for one. An item cannot,
-    // unless it is an impl.
+    // A member can be named and defined nowhere, when a macro in the item writes it. An item
+    // cannot, unless it is an impl.
     assert_eq!(renamed(with_member(false, defined, named, false)), 2);
     assert_eq!(renamed(with_member(false, named, defined, false)), 0);
     assert_eq!(renamed(with_member(false, named, defined, true)), 2);

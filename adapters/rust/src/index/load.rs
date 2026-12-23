@@ -22,7 +22,7 @@ pub const TOOL: &str = "rust-analyzer";
 
 /// The libraries' version and the number of the patch set applied to it
 /// (`adapters/rust/analyser/pin.toml`).
-pub const VERSION: &str = "0.0.373+gosanja.3";
+pub const VERSION: &str = "0.0.373+gosanja.4";
 
 /// The variable that limits glibc's allocator to so many arenas.
 ///

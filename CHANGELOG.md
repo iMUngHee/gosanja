@@ -55,10 +55,21 @@ no longer share one `symbol-collision` group, and references to either name
 the right one. Keys of these items and their parents change with the target
 names above, so the same fresh index migrates them.
 
+### Rust adapter: fields of tuples
+
+The fields of a tuple struct or tuple variant are now entities, as named fields
+are. `Pair.0` in the library `kit` is `cargo:kit:lib/Pair#0.` with the parent
+`cargo:kit:lib/Pair#`, named at the field's type, with the whole written field
+as its extent. References to it already used that name and listed it as an
+external symbol; they now name the entity. A field of an item inside a macro is
+still an external symbol. A type named in the field is referred to from the
+field and no longer from the struct or variant, as in a named field. Entity,
+field and external counts of a fresh index change accordingly.
+
 ### Rust adapter: rust-analyzer 0.0.373
 
 The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer
-0.0.373+gosanja.3`, and an index and `result.json` name it so.
+0.0.373+gosanja.4`, and an index and `result.json` name it so.
 
 - An overloaded operator is one reference, at the operator. The older
   analyser also recorded the white space on either side, so `a + b` gave

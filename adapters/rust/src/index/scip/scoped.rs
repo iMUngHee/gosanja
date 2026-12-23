@@ -102,7 +102,7 @@ pub(super) fn scoped_symbols(
             && (proposal.is_impl
                 || (takers.get(proposal.symbol.as_str()) == Some(&1)
                     && !definitions.contains_key(&proposal.symbol)
-                    // No occurrence defines a tuple's field.
+                    // No occurrence defines a member that a macro in the item writes.
                     && definitions.get(before).map_or(proposal.item != *site, |sites| {
                         sites.contains(site)
                     })))

@@ -546,6 +546,19 @@ impl<'a> StaticIndex<'a> {
                 None => continue,
             };
         }
+
+        // No token names a tuple's field. Navigation leads to its type, which stands for it.
+        for field in root.descendants().filter_map(ast::TupleField::cast) {
+            let Some(range) = field.ty().map(|it| it.syntax().text_range()) else { continue };
+            let Some(def) = hir::attach_db(self.db, || sema.to_def(&field)).map(Definition::from)
+            else {
+                continue;
+            };
+            let nav = def.try_to_nav(&sema).map(UpmappingResult::call_site);
+            if nav.is_some_and(|it| it.file_id == file_id && it.focus_or_full_range() == range) {
+                add_token(def, range, field.syntax());
+            }
+        }
         self.files.push(result);
     }
 

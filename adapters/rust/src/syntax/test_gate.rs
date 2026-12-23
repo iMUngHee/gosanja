@@ -1,5 +1,6 @@
 use proc_macro2::Span;
 use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Meta, Token};
 
@@ -272,12 +273,14 @@ impl<'ast> Visit<'ast> for Items {
     }
 
     fn visit_field(&mut self, i: &'ast syn::Field) {
-        self.node(
-            &i.attrs,
-            true,
-            i.ident.as_ref().map(syn::Ident::span),
-            |this| visit::visit_field(this, i),
-        );
+        // The index defines a tuple's field, which has no name, at its type.
+        let place = i
+            .ident
+            .as_ref()
+            .map_or_else(|| i.ty.span(), syn::Ident::span);
+        self.node(&i.attrs, true, Some(place), |this| {
+            visit::visit_field(this, i);
+        });
     }
 
     fn visit_item_macro(&mut self, i: &'ast syn::ItemMacro) {

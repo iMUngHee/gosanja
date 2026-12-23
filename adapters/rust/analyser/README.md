@@ -32,6 +32,7 @@ exception.
 | `ra_ap_hir-1-file-in-crate.patch` | a file that several crates compile is resolved in the crate asked for | not sent |
 | `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717, closed without merging |
 | `ra_ap_ide-3-function-item-scope.patch` | the compiler-proven owner of an item declared directly in a named function body, for the item and all it owns | not sent |
+| `ra_ap_ide-4-tuple-fields.patch` | the definition of a tuple's field, which no token names, at the field's type | not sent |
 
 The symbols are not rust-analyzer's own. The adapter takes a definition's package and path from
 its moniker and spells the symbol in `../src/index/scip/names.rs` and `../src/target.rs`, with the rule in

@@ -79,8 +79,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.373 with four patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.3`, the last number counting the patch sets. It reads the
+0.0.373 with five patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.373+gosanja.4`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -425,6 +425,12 @@ it stayed the same.
 
 The adapter writes the package, the target and the separators itself and takes the names along
 the path from rust-analyzer.
+
+A field of a tuple struct or a tuple variant is named by its position,
+`cargo:app:lib/config/Limit#0.`. Nothing in the source spells that name, so its definition
+stands at the field's type and its extent is the whole written field. A field of an item that
+a macro writes, takes as its input or, as an attribute, expands has no definition; a reference
+to one names an external symbol.
 
 ## Cargo build configurations
 

@@ -566,7 +566,7 @@ impl TryToNav for hir::Field {
                     },
                 )
             }
-            FieldSource::Pos(it) => orig_range(db, src.file_id, it.syntax()).map(
+            FieldSource::Pos(it) => orig_range_with_focus(db, src.file_id, it.syntax(), it.ty()).map(
                 |(FileRange { file_id, range: full_range }, focus_range)| {
                     NavigationTarget::from_syntax(
                         file_id,
