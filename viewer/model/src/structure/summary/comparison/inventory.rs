@@ -251,18 +251,9 @@ impl<'a> SymbolIndex<'a> {
 struct Member<'a> {
     group: &'a str,
     file: &'a str,
-    name: Range,
     kind: Option<&'a str>,
-}
-
-fn member_key<'a>(row: &'a EntityRow, group: &'a str) -> Option<Member<'a>> {
-    let def = row.def.as_ref()?;
-    Some(Member {
-        group,
-        file: &def.file,
-        name: def.name,
-        kind: row.kind.as_deref(),
-    })
+    /// An edit moves ranges, so in a changed file they tell nothing.
+    name: Option<Range>,
 }
 
 fn unchanged_file(previous: &SnapshotModel, current: &SnapshotModel, path: &str) -> bool {
@@ -312,30 +303,29 @@ fn definition_pairs<'a>(
             record(before, after);
         }
     }
-    let mut members = BTreeMap::new();
-    for row in &current.tables.entities {
-        if let Some(member) = row
-            .member_of
-            .as_deref()
-            .and_then(|group| member_key(row, group))
-        {
-            members
-                .entry(member)
-                .and_modify(|key| *key = None)
-                .or_insert(Some(row.key.as_str()));
+    let members = |snapshot: &'a SnapshotModel, group_of: &dyn Fn(&'a str) -> Option<&'a str>| {
+        let mut members = BTreeMap::new();
+        for row in &snapshot.tables.entities {
+            if let Some(group) = row.member_of.as_deref().and_then(group_of)
+                && let Some(def) = &row.def
+            {
+                members
+                    .entry(Member {
+                        group,
+                        file: &def.file,
+                        kind: row.kind.as_deref(),
+                        name: unchanged_file(previous, current, &def.file).then_some(def.name),
+                    })
+                    .and_modify(|key| *key = None)
+                    .or_insert(Some(row.key.as_str()));
+            }
         }
-    }
-    for row in &previous.tables.entities {
-        let member = row
-            .member_of
-            .as_deref()
-            .and_then(|group| matched_groups.get(group))
-            .and_then(|group| member_key(row, group));
-        if let Some(member) = member
-            && unchanged_file(previous, current, member.file)
-            && let Some(Some(key)) = members.get(&member)
-        {
-            pairs.insert(row.key.as_str(), *key);
+        members
+    };
+    let after = members(current, &Some);
+    for (member, before) in members(previous, &|group| matched_groups.get(group).copied()) {
+        if let (Some(before), Some(Some(after))) = (before, after.get(&member)) {
+            pairs.insert(before, *after);
         }
     }
     pairs

@@ -36,7 +36,11 @@ side when its identity is unique. A version-only change can match when
 there is a single version for that package on each side and its scheme,
 manager, package and descriptors are the same. Positional definitions
 require the same file bytes and name span. Collision members require a
-matched collision group and the same file bytes, definition kind and name span.
+matched collision group, the same file path and the same definition kind.
+In a file with the same bytes their name spans must match as well. In a
+changed file each side must have exactly one member of that kind.
+Unlike a structural diff, the inventory compares what each snapshot
+recorded and does not hold back a file whose indexing reported a loss.
 Unmatched rows are additions or removals under those rules. The model
 does not infer moves or renames by similarity.
 

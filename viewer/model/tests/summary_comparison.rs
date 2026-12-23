@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use gosanja_viewer_model::structure::summary::{
     CycleGroupChange, DependencyGrouping, InventoryModule, MapItemId, MapQuery, PolicyModule,
     ReferenceFilter, Scope, SummaryOptions,
@@ -29,6 +31,14 @@ fn fixture(
             json!({"from":from,"to":to,"rel":"ref","src":"core:reference-in-body","sites":[[file,line,0,line,1]]})
         })
         .collect();
+    snapshot(file_rows, entity_rows, references)
+}
+
+fn snapshot(
+    file_rows: Vec<Value>,
+    entity_rows: Vec<Value>,
+    references: Vec<Value>,
+) -> SnapshotModel {
     let manifest = json!({
         "format":"gosanja-snapshot","schema":"0.9","tool":{"name":"gosanja","version":"fixture"},
         "project":{"name":"summary-comparison-test"},"scopes":[{"path":".","indexers":[],
@@ -245,5 +255,103 @@ fn growth_uses_shared_files_and_inventory_counts_each_item_once() {
             .unwrap()
             .items,
         ["lib/new.rs"]
+    );
+}
+
+/// A snapshot of collision groups, each member written as its group, file, kind and line.
+fn collisions(sha256: &str, members: &[(&str, &str, &str, usize)]) -> SnapshotModel {
+    let files: BTreeSet<_> = members.iter().map(|(_, file, _, _)| *file).collect();
+    let groups: BTreeSet<_> = members.iter().map(|(group, ..)| *group).collect();
+    let mut entities: Vec<_> = members
+        .iter()
+        .map(|(group, file, kind, line)| {
+            json!({
+                "key":format!("{group}~{file}~{kind}~{line}"),"symbol":format!("idx cargo our 1 {group}."),
+                "name":group,"kind":kind,"role":"callable","member_of":group,"key_stability":"positional",
+                "def":{"file":file,"name":[line,0,line,1]},"src":"scip:fixture"
+            })
+        })
+        .collect();
+    entities.extend(groups.iter().map(|group| {
+        json!({
+            "key":group,"symbol":format!("idx cargo our 1 {group}."),"name":group,"role":"callable",
+            "group":true,"src":"scip:fixture"
+        })
+    }));
+    snapshot(
+        files
+            .iter()
+            .map(|file| json!({"path":file,"lines":20,"bytes":30,"sha256":sha256}))
+            .collect(),
+        entities,
+        vec![],
+    )
+}
+
+#[test]
+fn an_edited_file_keeps_only_the_one_member_of_a_kind_on_each_side() {
+    let unmatched = |old: &[_], new: &[_], edited: bool| {
+        let before = collisions(&"0".repeat(64), old);
+        let after = collisions(&if edited { "1" } else { "0" }.repeat(64), new);
+        let old = before.summary(SummaryOptions::default()).unwrap();
+        let new = after.summary(SummaryOptions::default()).unwrap();
+        let old = old.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+        let new = new.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+        let inventory = old.compare(&new).inventory.unwrap();
+        (inventory.definitions_added, inventory.definitions_removed)
+    };
+    let a = |kind, line| ("main", "a.rs", kind, line);
+    let b = |kind, line| ("main", "b.rs", kind, line);
+
+    let edited = true;
+    assert_eq!(
+        unmatched(&[a("fn", 1), b("fn", 1)], &[a("fn", 4), b("fn", 1)], edited),
+        (0, 0)
+    );
+    assert_eq!(
+        unmatched(
+            &[a("fn", 1), a("mod", 2)],
+            &[a("fn", 4), a("mod", 5)],
+            edited
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        unmatched(&[a("fn", 1), a("fn", 2)], &[a("fn", 1), a("fn", 2)], edited),
+        (2, 2)
+    );
+    assert_eq!(
+        unmatched(&[a("fn", 1), b("fn", 1)], &[a("fn", 1), a("fn", 2)], edited),
+        (2, 2)
+    );
+    assert_eq!(
+        unmatched(&[a("fn", 1), a("fn", 2)], &[a("fn", 1), b("fn", 1)], edited),
+        (2, 2)
+    );
+    assert_eq!(
+        unmatched(
+            &[a("fn", 1), b("fn", 1)],
+            &[a("fn", 1), b("mod", 1)],
+            edited
+        ),
+        (1, 1)
+    );
+
+    // The same bytes tell the members of one kind apart by their ranges.
+    assert_eq!(
+        unmatched(
+            &[a("fn", 1), a("fn", 2)],
+            &[a("fn", 1), a("fn", 2)],
+            !edited
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        unmatched(
+            &[a("fn", 1), b("fn", 1)],
+            &[a("fn", 4), b("fn", 1)],
+            !edited
+        ),
+        (1, 1)
     );
 }
