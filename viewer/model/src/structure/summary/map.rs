@@ -193,6 +193,33 @@ impl SummaryView<'_, '_> {
         }
     }
 
+    /// Counts incoming and outgoing reference sites between the selected map items
+    /// and files outside this view. The minimum size only filters drawn directions.
+    #[must_use]
+    pub fn outside_references(
+        &self,
+        query: MapQuery<'_>,
+        selected: &BTreeSet<MapItemId<'_>>,
+    ) -> (usize, usize) {
+        let paths = self.map_cards(query.grouping, query.expanded);
+        let mut incoming = 0;
+        let mut outgoing = 0;
+        for pair in self.shown_pairs() {
+            let (path, count) = match (paths.get(&pair.from), paths.get(&pair.to)) {
+                (None, Some(to)) => (to, &mut incoming),
+                (Some(from), None) => (from, &mut outgoing),
+                _ => continue,
+            };
+            if path.last().is_some_and(|item| selected.contains(item)) {
+                *count += pair
+                    .evidence(self.summary)
+                    .filter(|row| matches_roles(row.roles, query.filter.roles))
+                    .count();
+            }
+        }
+        (incoming, outgoing)
+    }
+
     /// Returns gap counts, hidden test file counts and policy-module representatives.
     ///
     /// Recorded counts follow placed files even when the scene hides test cards.

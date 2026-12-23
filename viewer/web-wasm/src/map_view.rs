@@ -952,51 +952,60 @@ fn neighborhood(
     report: Option<(&ReportedSnapshot, &str)>,
 ) -> Result<MapReply, SummaryError> {
     let native_item = item.native().ok_or(SummaryError::UnknownScope)?;
+    if let MapKey::File { path } = item {
+        view.item_counts(DependencySelection::File(path))?;
+    }
     let map = view.filtered_map(query);
-    let summarize = |policy: Option<PolicyRule<'_>>| {
-        let mut parents: BTreeMap<_, _> = map
-            .items
-            .iter()
-            .filter_map(|row| row.parent.map(|parent| (row.id, parent)))
-            .collect();
-        if let Some(policy) = policy {
-            parents.extend(
-                policy_directories(policy).into_iter().map(|(name, path)| {
+    let summarize =
+        |policy: Option<PolicyRule<'_>>| {
+            let mut parents: BTreeMap<_, _> = map
+                .items
+                .iter()
+                .filter_map(|row| row.parent.map(|parent| (row.id, parent)))
+                .collect();
+            if let Some(policy) = policy {
+                parents.extend(policy_directories(policy).into_iter().map(|(name, path)| {
                     (MapItemId::PolicyModule(name), MapItemId::Directory(path))
-                }),
-            );
-        }
-        let inside: BTreeSet<_> = map
-            .items
-            .iter()
-            .map(|row| row.id)
-            .filter(|&id| {
-                std::iter::successors(Some(id), |id| parents.get(id).copied())
-                    .any(|ancestor| ancestor == native_item)
-            })
-            .collect();
-        let describe =
-            |incoming| neighborhood_rows(view, query, item, incoming, &map.dependencies, &inside);
-        if let Some(incoming) = incoming {
-            let MapNeighborhood {
-                rows,
-                items,
-                references,
-                outside_references,
-            } = describe(incoming)?;
-            Ok(MapReply::Neighborhood {
-                rows,
-                items,
-                references,
-                outside_references,
-            })
-        } else {
-            Ok(MapReply::Neighborhoods {
-                incoming: describe(true)?,
-                outgoing: describe(false)?,
-            })
-        }
-    };
+                }));
+            }
+            let inside: BTreeSet<_> = map
+                .items
+                .iter()
+                .map(|row| row.id)
+                .filter(|&id| {
+                    std::iter::successors(Some(id), |id| parents.get(id).copied())
+                        .any(|ancestor| ancestor == native_item)
+                })
+                .collect();
+            let (outside_in, outside_out) = view.outside_references(query, &inside);
+            let describe = |incoming| {
+                neighborhood_rows(
+                    incoming,
+                    &map.dependencies,
+                    &inside,
+                    if incoming { outside_in } else { outside_out },
+                )
+            };
+            if let Some(incoming) = incoming {
+                let MapNeighborhood {
+                    rows,
+                    items,
+                    references,
+                    outside_references,
+                } = describe(incoming);
+                Ok(MapReply::Neighborhood {
+                    rows,
+                    items,
+                    references,
+                    outside_references,
+                })
+            } else {
+                Ok(MapReply::Neighborhoods {
+                    incoming: describe(true),
+                    outgoing: describe(false),
+                })
+            }
+        };
     if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {
         report
             .with_policy_rule(rule, |policy| summarize(Some(policy)))
@@ -1007,13 +1016,11 @@ fn neighborhood(
 }
 
 fn neighborhood_rows(
-    view: &SummaryView<'_, '_>,
-    query: MapQuery<'_>,
-    item: &MapKey,
     incoming: bool,
     directions: &[FilteredDependency<'_>],
     inside: &BTreeSet<MapItemId<'_>>,
-) -> Result<MapNeighborhood, SummaryError> {
+    outside: usize,
+) -> MapNeighborhood {
     let mut outside_items = BTreeSet::new();
     let mut rows: Vec<_> = directions
         .iter()
@@ -1033,62 +1040,12 @@ fn neighborhood_rows(
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.references));
     let references = rows.iter().map(|row| row.references).sum();
-    let outside_references = if let MapKey::File { path } = item {
-        let direction = if incoming {
-            Direction::Incoming
-        } else {
-            Direction::Outgoing
-        };
-        let dependencies = view.filtered_dependencies(
-            DependencySelection::File(path),
-            direction,
-            DependencyGrouping::DependingFile,
-            query.filter.roles,
-        )?;
-        let mut outside = 0;
-        let mut outside_by_file = BTreeMap::new();
-        let mut group_offset = 0;
-        loop {
-            let groups = dependencies.groups(page(group_offset))?;
-            for group in groups.items {
-                let mut site_offset = 0;
-                loop {
-                    let sites = group.evidence(page(site_offset))?;
-                    outside += sites
-                        .items
-                        .iter()
-                        .filter(|row| {
-                            let path = if incoming {
-                                row.site.map(gosanja_schema::position::Site::file)
-                            } else {
-                                row.target.map(|target| target.file)
-                            };
-                            path.is_some_and(|file| {
-                                *outside_by_file.entry(file).or_insert_with(|| {
-                                    view.item_counts(DependencySelection::File(file)).is_err()
-                                })
-                            })
-                        })
-                        .count();
-                    let Some(next) = sites.next_offset else { break };
-                    site_offset = next;
-                }
-            }
-            let Some(next) = groups.next_offset else {
-                break;
-            };
-            group_offset = next;
-        }
-        Some(outside)
-    } else {
-        None
-    };
-    Ok(MapNeighborhood {
+    MapNeighborhood {
         items: outside_items.len(),
         rows,
         references,
-        outside_references,
-    })
+        outside_references: Some(outside),
+    }
 }
 
 fn policy_directories(policy: PolicyRule<'_>) -> BTreeMap<&str, &str> {
@@ -1460,6 +1417,88 @@ mod tests {
         };
         assert_eq!(incoming.references, expected);
         assert_eq!(incoming.items, 1);
+        assert_eq!(incoming.outside_references, Some(0));
+        let hidden = MapQuery {
+            filter: super::MapFilter {
+                minimum_references: usize::MAX,
+                ..Default::default()
+            },
+            ..query
+        };
+        let MapReply::Neighborhood {
+            outside_references,
+            references,
+            ..
+        } = neighborhood(
+            &view,
+            hidden,
+            &MapKey::Directory { path: "kit".into() },
+            Some(true),
+            None,
+        )
+        .unwrap()
+        else {
+            panic!("expected one direction")
+        };
+        assert_eq!((references, outside_references), (0, Some(0)));
+        for (root, incoming) in [("kit", true), ("app", false)] {
+            let scoped = summary
+                .view(Scope::Directory(root), ReferenceFilter::All)
+                .unwrap();
+            let folder = MapKey::Directory {
+                path: format!("{root}/src"),
+            };
+            let MapReply::Neighborhood {
+                outside_references,
+                references,
+                ..
+            } = neighborhood(&scoped, MapQuery::default(), &folder, Some(incoming), None).unwrap()
+            else {
+                panic!("expected one direction")
+            };
+            assert_eq!(references, 0);
+            assert_eq!(outside_references, Some(expected));
+            let filtered = MapQuery {
+                filter: super::MapFilter {
+                    roles: &[super::RefRole::Render],
+                    ..Default::default()
+                },
+                ..MapQuery::default()
+            };
+            let MapReply::Neighborhood {
+                outside_references, ..
+            } = neighborhood(&scoped, filtered, &folder, Some(incoming), None).unwrap()
+            else {
+                panic!("expected one direction")
+            };
+            assert_eq!(outside_references, Some(0));
+        }
+        let summary = snapshot
+            .summary(SummaryOptions {
+                test_files: Some(gosanja_viewer_model::structure::summary::PolicyTestFiles {
+                    rule: "tests",
+                    pattern: "app/**",
+                    files: &["app/src/main.rs", "app/src/extra.rs"],
+                }),
+                ..SummaryOptions::default()
+            })
+            .unwrap();
+        let scope = summary
+            .view(Scope::Directory("kit"), ReferenceFilter::ExcludeTests)
+            .unwrap();
+        let MapReply::Neighborhoods { incoming, .. } = neighborhood(
+            &scope,
+            MapQuery::default(),
+            &MapKey::Directory {
+                path: "kit/src".into(),
+            },
+            None,
+            None,
+        )
+        .unwrap() else {
+            panic!("expected both directions")
+        };
+        assert_eq!(incoming.outside_references, Some(0));
     }
 
     #[test]

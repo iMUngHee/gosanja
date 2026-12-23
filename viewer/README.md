@@ -66,7 +66,9 @@ sites and open the first site in the reader. Hover or select a card to highlight
 its recorded incoming and outgoing directions. Use **Select card** in the map
 controls to do the same with the keyboard. Hover a shared line to highlight its
 recorded directions, or select it to list them. Other lines and cards fade while
-card names stay readable. The outside-reference drawer lists incoming and outgoing
+card names stay readable. For a selected folder or file, the panel counts incoming and outgoing
+sites beyond the current map scope separately. Hidden directions within the scope
+do not contribute to these counts. The outside-reference drawer lists incoming and outgoing
 targets. Choose another site to move the reader to it. On a
 wide screen the reader opens below the map. On a compact screen, **Source**
 and **Structure map** switch between the reader and the map. Attach the recorded
