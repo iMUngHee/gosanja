@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage:
+pub(super) const USAGE: &str = "usage:
+  gosanja --help | -h | help
+  gosanja --version | -V | version
   gosanja index --root <dir> --out <dir> [--layers <names>] [--cache <dir>]
   gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
                 [--cache <dir>]

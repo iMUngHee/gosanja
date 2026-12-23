@@ -332,3 +332,54 @@ fn validate_refuses_frozen_public_snapshots() {
         );
     }
 }
+
+#[test]
+fn help_and_version_are_successful_requests() {
+    let requests: &[&[&str]] = &[
+        &["--help"],
+        &["-h"],
+        &["help"],
+        &["index", "--help"],
+        &["adapter", "list", "-h"],
+        &["adapter", "describe", "--help"],
+        &["structure", "check", "-h"],
+        &["structure", "explain", "--help"],
+        &["llms", "--help"],
+    ];
+    for args in requests {
+        let out = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .args(*args)
+            .output()
+            .unwrap();
+        assert_eq!(code(&out), 0, "{args:?}: {}", stderr(&out));
+        assert!(out.stdout.starts_with(b"usage:\n  gosanja "));
+        assert_eq!(out.stderr, b"");
+    }
+    for flag in ["--version", "-V", "version"] {
+        let out = gosanja(&[&flag]);
+        assert_eq!(code(&out), 0);
+        assert_eq!(
+            out.stdout,
+            concat!("gosanja ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+        );
+        assert_eq!(out.stderr, b"");
+    }
+    for out in [
+        gosanja(&[&"unknown", &"--help"]),
+        gosanja(&[&"structure", &"oops", &"--help"]),
+        gosanja(&[&"--version", &"extra"]),
+        gosanja(&[&"--help", &"extra"]),
+        gosanja(&[&"adapter", &"oops", &"--help"]),
+        gosanja(&[&"llms", &"extra"]),
+    ] {
+        assert_eq!(code(&out), 2);
+        assert_eq!(out.stdout, b"");
+        assert!(stderr(&out).contains("usage:"));
+    }
+    let value = gosanja(&[&"index", &"--root", &"--help"]);
+    assert_eq!(code(&value), 2);
+    assert!(stderr(&value).contains("--out is required"));
+    let llms = gosanja(&[&"llms"]);
+    assert_eq!(code(&llms), 0);
+    assert_eq!(llms.stdout, include_bytes!("../../../llms.txt"));
+}

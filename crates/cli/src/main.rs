@@ -28,11 +28,42 @@ fn main() -> ExitCode {
     }
 }
 
+fn write_stdout(text: &str) -> Result<(), Failure> {
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|error| fail(INPUT_FAILED, error.to_string()))
+}
+
+fn help_flag(arg: &std::ffi::OsStr) -> bool {
+    arg == "--help" || arg == "-h"
+}
+
 fn run(args: &[OsString]) -> Result<(), Failure> {
     let (command, rest) = args
         .split_first()
         .ok_or_else(|| usage("no command given"))?;
+    let show_usage = match (command.to_str(), rest) {
+        (Some("--help" | "-h" | "help"), []) => true,
+        (
+            Some(
+                "index" | "pack" | "unpack" | "validate" | "diff" | "llms" | "adapter"
+                | "structure",
+            ),
+            [flag],
+        ) => help_flag(flag),
+        (Some("adapter"), [sub, flag]) => (sub == "list" || sub == "describe") && help_flag(flag),
+        (Some("structure"), [sub, flag]) => (sub == "check" || sub == "explain") && help_flag(flag),
+        _ => false,
+    };
+    if show_usage {
+        return write_stdout(&format!("{}\n", command::USAGE));
+    }
     match command.to_str() {
+        Some("--version" | "-V" | "version") if rest.is_empty() => {
+            write_stdout(concat!("gosanja ", env!("CARGO_PKG_VERSION"), "\n"))
+        }
         Some("index") => index::index(&Options::parse_with_repeated(
             rest,
             &[
@@ -68,13 +99,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
             &["--bundle"],
         )?),
         Some("structure") => structure::run(rest),
-        Some("llms") if rest.is_empty() => {
-            let mut stdout = io::stdout().lock();
-            stdout
-                .write_all(include_str!("../../../llms.txt").as_bytes())
-                .and_then(|()| stdout.flush())
-                .map_err(|error| fail(INPUT_FAILED, error.to_string()))
-        }
+        Some("llms") if rest.is_empty() => write_stdout(include_str!("../../../llms.txt")),
         Some("llms") => Err(usage("llms takes no arguments")),
         _ => Err(usage(&format!(
             "unknown command {}",

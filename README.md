@@ -41,6 +41,9 @@ rules and source evidence for a module or file. See the
 
 ## Try it
 
+Run `gosanja --help` (or `gosanja index --help` for the same usage guide)
+and `gosanja --version` to check the installed release.
+
 ```sh
 cargo run -p gosanja -- index --scip fixtures/rust-basic/index.scip \
     --root fixtures/rust-basic --out /tmp/gosanja-demo

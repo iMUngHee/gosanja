@@ -6,6 +6,10 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- `gosanja --help`, `-h` and `help` print usage. A command or subcommand followed by
+  `--help` or `-h` prints the same guide. `--version`, `-V` and `version` print the
+  workspace release. These requests write to stdout and exit 0.
+
 ### Rust keys name the Cargo target
 
 Every Rust symbol and snapshot key changes. After the package, a key now
