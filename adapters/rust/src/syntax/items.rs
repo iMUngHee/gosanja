@@ -12,6 +12,7 @@ use syn::{Attribute, Visibility};
 
 use super::outline::{self, macro_node};
 use super::position::{between, range};
+use super::std_macros::StdMacros;
 
 /// One row before it is written: the anchor and what the row carries.
 #[derive(Debug)]
@@ -27,10 +28,15 @@ pub struct Item {
 }
 
 /// The rows of a parsed file, the file's module last when a node gives it one.
-pub fn of_file(file: &str, syntax: &syn::File) -> (Vec<Item>, Vec<SyntaxLine>) {
+pub fn of_file(file: &str, syntax: &syn::File, macros: &StdMacros) -> (Vec<Item>, Vec<SyntaxLine>) {
     let mut items = Items {
         file,
-        ..Items::default()
+        macros,
+        rows: Vec::new(),
+        import_sites: Vec::new(),
+        impls: Vec::new(),
+        owners: Vec::new(),
+        file_module: Vec::new(),
     };
     items.visit_file(syntax);
     let Items {
@@ -136,9 +142,9 @@ enum Owner {
     Nothing,
 }
 
-#[derive(Default)]
 struct Items<'file> {
     file: &'file str,
+    macros: &'file StdMacros,
     rows: Vec<Item>,
     import_sites: Vec<Range>,
     impls: Vec<ImplFact>,
@@ -210,7 +216,7 @@ impl<'a> Visit<'a> for Items<'_> {
     }
 
     fn visit_item_fn(&mut self, i: &'a syn::ItemFn) {
-        let body = outline::of_block(&i.block);
+        let body = outline::of_block(&i.block, self.macros);
         let row = self.row(
             &i.sig.ident,
             Some(&i.vis),
@@ -222,14 +228,17 @@ impl<'a> Visit<'a> for Items<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, i: &'a syn::ImplItemFn) {
-        let body = outline::of_block(&i.block);
+        let body = outline::of_block(&i.block, self.macros);
         let q = signature(i.defaultness.is_some(), &i.sig);
         let row = self.row(&i.sig.ident, Some(&i.vis), q, &i.attrs, Some(body));
         self.within(Owner::Row(row), |s| visit::visit_impl_item_fn(s, i));
     }
 
     fn visit_trait_item_fn(&mut self, i: &'a syn::TraitItemFn) {
-        let body = i.default.as_ref().map(outline::of_block);
+        let body = i
+            .default
+            .as_ref()
+            .map(|block| outline::of_block(block, self.macros));
         let row = self.row(&i.sig.ident, None, signature(false, &i.sig), &i.attrs, body);
         self.within(Owner::Row(row), |s| visit::visit_trait_item_fn(s, i));
     }

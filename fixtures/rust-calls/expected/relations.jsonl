@@ -829,6 +829,7 @@
 {"from":"cargo:calls-lib:shared/shared/shared_call().","to":"cargo:calls-lib:shared/shared/shared_leaf().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"calls-lib/src/shared.rs","line":7,"col":4,"end":[7,15]}],"src":"adapter:rust/syntax"}
 {"from":"cargo:calls-lib:shared/shared/shared_call().","to":"cargo:calls-lib:shared/shared/shared_leaf().","rel":"ref","roles":[],"sites":[["calls-lib/src/shared.rs",7,4,7,15]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:test/mount/","to":"cargo:calls-lib:shared/shared/","rel":"ref","roles":[],"sites":[["calls-lib/tests/mount.rs",3,4,3,10]],"src":"core:reference-in-body"}
+{"from":"cargo:calls-lib:test/mount/shared_call_is_seven().","to":"cargo:calls-lib:shared/shared/shared_call().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"calls-lib/tests/mount.rs","line":7,"col":23,"end":[7,34]}],"src":"adapter:rust/syntax"}
 {"from":"cargo:calls-lib:test/mount/shared_call_is_seven().","to":"cargo:calls-lib:shared/shared/","rel":"ref","roles":[],"sites":[["calls-lib/tests/mount.rs",7,15,7,21]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:test/mount/shared_call_is_seven().","to":"cargo:calls-lib:shared/shared/shared_call().","rel":"ref","roles":[],"sites":[["calls-lib/tests/mount.rs",7,23,7,34]],"src":"core:reference-in-body"}
 {"from":"cargo:calls-lib:test/mount/shared_call_is_seven().","to":"cargo:core:lib/macros/assert_eq!","rel":"ref","roles":[],"sites":[["calls-lib/tests/mount.rs",7,4,7,13]],"src":"core:reference-in-body"}

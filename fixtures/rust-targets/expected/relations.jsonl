@@ -31,6 +31,7 @@
 {"from":"cargo:rust-targets:test/it/PROD_SRC.","to":"cargo:core:lib/macros/builtin/include_str!","rel":"ref","roles":[],"sites":[["tests/it.rs",0,23,0,34]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:test/it/TEXT_SRC.","to":"cargo:core:lib/macros/builtin/include_str!","rel":"ref","roles":[],"sites":[["tests/it.rs",1,23,1,34]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:test/it/feature_text().","to":"cargo:rust-targets:test/it/FEATURE_SRC.","rel":"ref","roles":[],"sites":[["tests/it.rs",10,4,10,15]],"src":"core:reference-in-body"}
+{"from":"cargo:rust-targets:test/it/it().","to":"cargo:core:lib/str/impl#[str]is_empty().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"tests/it.rs","line":4,"col":22,"end":[4,30]},{"file":"tests/it.rs","line":4,"col":46,"end":[4,54]}],"src":"adapter:rust/syntax"}
 {"from":"cargo:rust-targets:test/it/it().","to":"cargo:core:lib/macros/builtin/assert!","rel":"ref","roles":[],"sites":[["tests/it.rs",4,4,4,10]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:test/it/it().","to":"cargo:core:lib/macros/builtin/test:","rel":"ref","roles":[],"sites":[["tests/it.rs",2,2,2,6]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:test/it/it().","to":"cargo:core:lib/ops/bit/impl#[bool][Not]not().","rel":"ref","roles":[],"sites":[["tests/it.rs",4,12,4,13],["tests/it.rs",4,36,4,37]],"src":"core:reference-in-body"}

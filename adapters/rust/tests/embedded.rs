@@ -27,6 +27,9 @@ mod macro_loading;
 #[path = "embedded/local_closures.rs"]
 mod local_closures;
 
+#[path = "embedded/macro_arguments.rs"]
+mod macro_arguments;
+
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;

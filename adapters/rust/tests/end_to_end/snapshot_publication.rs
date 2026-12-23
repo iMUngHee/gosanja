@@ -134,6 +134,16 @@ fn assert_joined(snapshot: &Path) {
     assert_eq!(syntax, keys);
 }
 
+/// A call of a function item case: caller, callee and the evidence at its callee token.
+fn item(from: &str, to: &str, [line, col, end]: [u32; 3]) -> (String, String, String) {
+    let site = json!([{"file": FUNCTION_ITEMS, "line": line, "col": col, "end": [line, end]}]);
+    (
+        format!("cargo:flow-kit:lib/function_items/{from}"),
+        to.to_owned(),
+        site.to_string(),
+    )
+}
+
 /// Every call relation of the fixture and the references the calls keep.
 fn assert_calls(relations: &[Value]) {
     // The calls layer records `ping` calling `pong` and both calls to local `adjust` functions.
@@ -168,8 +178,8 @@ fn assert_calls(relations: &[Value]) {
     // Every call the syntax layer gives the fixture, with the byte column of its callee token:
     // by path across the member crates after `/*é*/` (byte 29), by method syntax, `outer`
     // twice (in the closure and in `outer(INNER_VALUE)`, which calls no constant), `make` in
-    // `make()(x)`, the constructor `Some`, `outer` in the nested function, and `adjust` and `min`
-    // in each of the two function item cases.
+    // `make()(x)`, the constructor `Some`, `outer` in the nested function, `adjust` and `min`
+    // in each of the two function item cases, and each case in the `assert_eq!` of its test.
     let found: BTreeSet<(String, String, String)> = calls
         .iter()
         .map(|c| {
@@ -207,27 +217,27 @@ fn assert_calls(relations: &[Value]) {
                 outer,
                 &[(17, 18, 23)]
             ),
-            (
-                "cargo:flow-kit:lib/function_items/narrow().".to_owned(),
-                "cargo:flow-kit:lib/function_items/narrow().adjust().".to_owned(),
-                json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 4, "end": [6, 10]}]).to_string()
+            item(
+                "narrow().",
+                "cargo:flow-kit:lib/function_items/narrow().adjust().",
+                [6, 4, 10]
             ),
-            (
-                "cargo:flow-kit:lib/function_items/narrow().".to_owned(),
-                "cargo:core:lib/cmp/Ord#min().".to_owned(),
-                json!([{"file": FUNCTION_ITEMS, "line": 6, "col": 18, "end": [6, 21]}]).to_string()
+            item("narrow().", "cargo:core:lib/cmp/Ord#min().", [6, 18, 21]),
+            item(
+                "wide().",
+                "cargo:flow-kit:lib/function_items/wide().adjust().",
+                [14, 4, 10]
             ),
-            (
-                "cargo:flow-kit:lib/function_items/wide().".to_owned(),
-                "cargo:flow-kit:lib/function_items/wide().adjust().".to_owned(),
-                json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 4, "end": [14, 10]}])
-                    .to_string()
+            item("wide().", "cargo:core:lib/cmp/Ord#min().", [14, 18, 21]),
+            item(
+                "tests/narrow_limit().",
+                "cargo:flow-kit:lib/function_items/narrow().",
+                [41, 19, 25]
             ),
-            (
-                "cargo:flow-kit:lib/function_items/wide().".to_owned(),
-                "cargo:core:lib/cmp/Ord#min().".to_owned(),
-                json!([{"file": FUNCTION_ITEMS, "line": 14, "col": 18, "end": [14, 21]}])
-                    .to_string()
+            item(
+                "tests/wide_limit().",
+                "cargo:flow-kit:lib/function_items/wide().",
+                [47, 19, 23]
             ),
         ])
     );

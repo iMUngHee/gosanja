@@ -90,6 +90,9 @@ Other current profiles were classified this way:
   row. Fields, values and what a row says are the same, so the versions stay. A reader of 0.10
   that recomputes owners across scopes by the earlier rule refuses such a reference as
   `cross-scope-reference`; the changelog names the releases.
+- **Adapter contract 0.8 and snapshot schemas 0.9 and 0.10, children of an `opaque` node.** The
+  schemas always allowed them; the documents now say what they mean, so the versions stay. A
+  reader that takes every `opaque` node for a leaf misses the calls below it.
 - **Structure report schema 0.1.** Initial minor publication of the existing JSON
   and exit codes as a normative contract. The wire revision remains integer 1.
   The [structure report](structure.md) documents the compatibility boundary

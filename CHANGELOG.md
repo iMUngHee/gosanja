@@ -66,6 +66,23 @@ the written initializer of a single `let` name in the same function, and a
 own resolution of the name. No key, relation or schema changes; a reader that
 counts `open-call` gaps sees fewer.
 
+### Rust adapter: arguments of standard macros
+
+The outline now holds what is written in the arguments of the standard format,
+print, write, panic and assert macros, `vec!` and `matches!`, as children of
+the macro's `opaque` node. A call in `assert_eq!(f(), 1)` is a call of the
+function like any other. The `opaque-region` gap of the macro stays, and what
+the macro itself does, such as the `match` of `matches!`, is not described.
+Other macros, and a macro of the project with one of these names, are not read.
+
+A fresh index has more `call` relations and evidence from `adapter:rust/syntax`,
+most of them in tests, higher outline counts, an `opaque-region` gap for each
+macro written inside such an argument and an `open-call` gap for each call there
+whose callee the index does not refer to. References and keys do not change. A
+diff against an older snapshot shows the outline counts as changed, so index
+both sides with this release. Readers of the outline that treat an `opaque` node
+as a leaf have to descend into it.
+
 ### Rust adapter: items declared in a function body
 
 A static, struct, enum, union, type alias, trait or impl declared directly in a

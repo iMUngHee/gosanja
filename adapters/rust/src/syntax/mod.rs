@@ -7,6 +7,7 @@ mod items;
 mod locals;
 mod outline;
 pub(crate) mod position;
+mod std_macros;
 mod test_gate;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use locals::Locals;
 use position::Lines;
+use std_macros::StdMacros;
 
 /// The syntax layer of one run.
 #[derive(Debug, Default)]
@@ -66,12 +68,13 @@ impl Skip {
     }
 }
 
-/// The rows of one file's text, without the check against the index.
+/// The rows of one file's text, without the index: neither its check of the outlines nor the
+/// macros it can name.
 ///
 /// # Errors
 /// Why the file gives no rows.
 pub fn rows(file: &str, text: &str) -> Result<Vec<SyntaxFact>, Skip> {
-    Ok(parsed(file, text)?
+    Ok(parsed(file, text, &StdMacros::default())?
         .items
         .into_iter()
         .map(|i| fact(file, i))
@@ -85,19 +88,19 @@ struct Parsed {
     replaceable: BTreeSet<Range>,
 }
 
-fn parsed(file: &str, text: &str) -> Result<Parsed, Skip> {
+fn parsed(file: &str, text: &str, macros: &StdMacros) -> Result<Parsed, Skip> {
     if text.starts_with('\u{feff}') {
         return Err(Skip::ByteOrderMark);
     }
     let result = syn::parse_file(text)
         .ok()
         .map(|f| {
-            let (items, tokens) = items::of_file(file, &f);
+            let (items, tokens) = items::of_file(file, &f, macros);
             Parsed {
                 items,
                 tokens,
                 gates: test_gate::positions(&f),
-                replaceable: locals::replaceable(&f),
+                replaceable: locals::replaceable(&f, macros),
             }
         })
         .ok_or(Skip::ParseFailed);
@@ -148,24 +151,30 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
         layer
             .hashes
             .insert(file.into(), Sha256::digest(text.as_bytes()).into());
+        let lines = Lines::new(&text);
+        let macros = StdMacros::of(index, file, &lines);
         let Parsed {
             items,
             tokens,
             gates,
             replaceable,
-        } = match parsed(file, &text) {
+        } = match parsed(file, &text, &macros) {
             Ok(parsed) => parsed,
             Err(skip) => {
                 skipped.insert((file.to_owned(), skip.code()));
                 continue;
             }
         };
-        let lines = Lines::new(&text);
         let extents = Extents::of(index, file, &lines);
         let locals = Locals::of(index, file, &lines);
         layer.tests.extend(test_rows(file, index, &lines, gates));
         layer.tokens.extend(tokens);
         for mut item in items {
+            if let Some(outline) = &mut item.outline
+                && outline::depth(outline) > outline::MAX_DEPTH
+            {
+                outline::drop_arguments(outline);
+            }
             if let Some(outline) = &item.outline
                 && let Some(code) = check(outline, extents.at(item.line, item.col))
             {

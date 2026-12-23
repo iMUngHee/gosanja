@@ -606,7 +606,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | **calls-lib/src/shared.rs** | | | | | | | | |
 | 8:5b/5u | index, call node | `[7, 4, 7, 15]` | S128 `shared/shared_leaf().` | yes / 1 (1) | calls-lib/src/shared.rs:3 `shared/shared_leaf().` | row | 1 |  |
 | **calls-lib/tests/mount.rs** | | | | | | | | |
-| 8:24b/24u | index | `[7, 23, 7, 34]` | S100 `shared/shared_call().` | yes / 1 (1) | calls-lib/src/shared.rs:7 `shared/shared_call().` | none | - | no instruction: an integration test is not a selected target; not built |
+| 8:24b/24u | index, call node | `[7, 23, 7, 34]` | S100 `shared/shared_call().` | yes / 1 (1) | calls-lib/src/shared.rs:7 `shared/shared_call().` | none | - | no instruction: an integration test is not a selected target; not built |
 
 ## Calls written by macros
 

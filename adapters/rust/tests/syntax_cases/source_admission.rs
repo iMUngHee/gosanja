@@ -199,6 +199,36 @@ fn an_outline_deeper_than_32_is_withheld_and_reported() {
 }
 
 #[test]
+fn arguments_that_alone_make_an_outline_too_deep_are_left_out() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let root = temp.path().canonicalize().expect("resolved");
+    let source = |n| format!("fn a() {{ vec![x{}]; }}\n", ".m()".repeat(n));
+    let mut documents = Vec::new();
+    for (file, n) in [("a.rs", 31), ("b.rs", 32)] {
+        std::fs::write(root.join(file), source(n)).expect("write");
+        let name = scip::types::Occurrence {
+            symbol: "rust-analyzer cargo alloc https://github.com/rust-lang/rust/library/alloc \
+                     lib/macros/vec!"
+                .to_owned(),
+            range: vec![0, 9, 12],
+            ..Default::default()
+        };
+        let mut document = document(file, vec![name]);
+        document.position_encoding =
+            scip::types::PositionEncoding::UTF8CodeUnitOffsetFromLineStart.into();
+        documents.push(document);
+    }
+    let layer = syntax::layer(&root, &index_of(documents));
+    assert_eq!(skipped(&layer), []);
+    let read: Vec<_> = layer
+        .rows
+        .iter()
+        .map(|row| outline(row)[0]["children"].is_array())
+        .collect();
+    assert_eq!(read, [true, false]);
+}
+
+#[test]
 fn item_position_macros_in_source_strings_go_to_the_innermost_owner() {
     let outlines = |source: &str| -> Vec<(u32, u32, Option<Value>)> {
         syntax::rows("a.rs", source)

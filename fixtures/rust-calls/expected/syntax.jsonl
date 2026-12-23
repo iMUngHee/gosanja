@@ -202,6 +202,6 @@
 {"key":"cargo:calls-lib:lib/value_and_call().","visibility":"pub","outline":[{"k":"call","range":[353,11,353,19],"callee":[353,11,353,17]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:shared/shared/shared_call().","visibility":"pub","outline":[{"k":"call","range":[7,4,7,17],"callee":[7,4,7,15]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:shared/shared/shared_leaf().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:test/mount/shared_call_is_seven().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[7,4,7,40]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:test/mount/shared_call_is_seven().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[7,4,7,40],"children":[{"k":"call","range":[7,15,7,36],"callee":[7,23,7,34]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:fake-core:lib/mem/","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:fake-core:lib/mem/drop().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}

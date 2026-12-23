@@ -355,7 +355,7 @@ as written: an attribute macro can replace what the binding holds, and the targe
 The adapter also reports the written tokens of `use` trees, including re-exports and
 block-local uses. For a positive impl with named members, it reports the direct member
 names, the final path segment of a path-shaped self type and, where present, the final
-segment of the trait path. Macro inputs are opaque. The engine uses exact indexed
+segment of the trait path, and none from the input of a macro. The engine uses exact indexed
 references and member declarations to corroborate those ranges. Indexing with
 `--layers base,syntax` is enough to derive import roles and impl header links even when
 the Cargo probe for test evidence is unavailable.
@@ -581,11 +581,22 @@ does a workspace member.
 ## What it cannot see
 
 - **Macro invocations.** The adapter does not expand macros and does not guess what their
-  tokens mean. An invocation inside a function body, or written as an item in a trait, a
-  module or a file, is an `opaque` node and an `opaque-region` gap. One in a place that has
-  no outline is not reported at all: a field type, a function's parameter or return type, the
-  initializer of a constant or static. On test-heavy code this is most of the gaps: `assert_eq!` alone accounts for many. The
-  references inside the invocation are still in the base layer.
+  tokens mean, except for the standard macros below. An invocation inside a function body, or
+  written as an item in a trait, a module or a file, is an `opaque` node and an `opaque-region`
+  gap. One in a place that has no outline is not reported at all: a field type, a function's
+  parameter or return type, the initializer of a constant or static. On test-heavy code this is
+  most of the gaps: `assert_eq!` alone accounts for many. The references inside the invocation
+  are still in the base layer.
+- **What a standard macro makes of its arguments.** For `format!`, `format_args!`, `print!`,
+  `println!`, `eprint!`, `eprintln!`, `write!`, `writeln!`, `panic!`, `todo!`,
+  `unimplemented!`, `unreachable!`, `assert!`, `assert_eq!`, `assert_ne!`, the three `debug_`
+  forms of the asserts, `vec!` and `matches!`, the nodes of the written arguments are children
+  of the `opaque` node, and their calls are `declared` calls or `open-call` gaps as elsewhere.
+  The node and its gap stay, because the branch, comparison or loop of the macro itself is not
+  described: `matches!(f(), A | B)` shows the call and no `match`. The index decides which macro
+  a name means, so a project's own `matches!` is not read and a renamed `vec!` is. Arguments that
+  do not parse as that macro takes them are not read, and an outline that only such arguments
+  make deeper than 32 levels is sent without them.
 - **Items that exist only after expansion** have no syntax row.
 - **Items under a `#[cfg]` that is not active.** In a file the index lists, the adapter sees
   them, the index does not, and each becomes an `unanchored` gap. A file that the index does

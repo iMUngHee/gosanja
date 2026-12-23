@@ -26,7 +26,7 @@
 {"key":"cargo:rust-targets:test/it/PROD_SRC.","src":"adapter:rust/syntax"}
 {"key":"cargo:rust-targets:test/it/TEXT_SRC.","src":"adapter:rust/syntax"}
 {"key":"cargo:rust-targets:test/it/feature_text().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
-{"key":"cargo:rust-targets:test/it/it().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert!","range":[4,4,4,57]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:rust-targets:test/it/it().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert!","range":[4,4,4,57],"children":[{"k":"branch","detail":"&&","range":[4,12,4,56],"children":[{"k":"call","range":[4,13,4,32],"callee":[4,22,4,30]},{"k":"arm","range":[4,36,4,56],"children":[{"k":"call","range":[4,37,4,56],"callee":[4,46,4,54]}]}]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:rust-targets:test/lib/integration().","attributes":["#[test]"],"outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:rust-targets:test/noharness/main().","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:rust-targets:test/noharness/never_registered().","attributes":["#[test]"],"outline":[],"src":"adapter:rust/syntax"}

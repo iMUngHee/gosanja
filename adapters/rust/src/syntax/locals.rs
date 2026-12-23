@@ -9,6 +9,7 @@ use syn::visit::{self, Visit};
 
 use super::convert;
 use super::position::{Lines, range};
+use super::std_macros::StdMacros;
 
 /// The local bindings the index gives the tokens of one file.
 pub struct Locals {
@@ -93,18 +94,25 @@ fn collect(nodes: &[OutlineNode], names: &mut BTreeSet<Range>) {
 /// The names of `let mut` bindings with a written type. Such a binding can be a function
 /// pointer that is later given other code. Without a written type it has the type of its
 /// closure, which no other closure has.
-pub fn replaceable(file: &syn::File) -> BTreeSet<Range> {
-    let mut found = Replaceable::default();
+pub fn replaceable(file: &syn::File, macros: &StdMacros) -> BTreeSet<Range> {
+    let mut found = Replaceable {
+        names: BTreeSet::new(),
+        macros,
+    };
     found.visit_file(file);
     found.names
 }
 
-#[derive(Default)]
-struct Replaceable {
+struct Replaceable<'m> {
     names: BTreeSet<Range>,
+    macros: &'m StdMacros,
 }
 
-impl<'a> Visit<'a> for Replaceable {
+impl<'a> Visit<'a> for Replaceable<'_> {
+    fn visit_macro(&mut self, i: &'a syn::Macro) {
+        self.macros.visit_arguments(i, self);
+    }
+
     fn visit_local(&mut self, i: &'a syn::Local) {
         if let syn::Pat::Type(typed) = &i.pat
             && let syn::Pat::Ident(binding) = &*typed.pat

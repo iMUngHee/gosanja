@@ -348,7 +348,9 @@ the adapter:
   matches exactly one closure's `name` in the same outline. The engine preserves the node
   as syntax and derives no relation or gap from the node itself.
 - What the adapter cannot read, it marks with an `opaque` node covering the region. Leaving the
-  region out would claim that it holds nothing.
+  region out would claim that it holds nothing. When it can read part of the region, such as the
+  written arguments of a macro it knows, it gives the nodes of that part as the node's children.
+  They describe the source, never what an expansion makes of it.
 - Nodes are nested by containment and listed in source order.
 - Ranges are well-formed: a range does not end before it starts, a child node lies within its
   parent, and a `callee` lies within the `range` of its node.
@@ -608,4 +610,6 @@ every other file, sets its status to `ok` and lists
 `skipped-file` gap for that file and layer.
 
 **An unreadable macro.** A Rust adapter that does not expand macros reports an `opaque` node
-over the body of `select! { … }`. The snapshot records an `opaque-region` gap there.
+over the body of `select! { … }`. The snapshot records an `opaque-region` gap there. Over
+`assert_eq!(f(), 1)`, whose arguments it can tell, the node can hold the `call` of `f`, and the
+gap stays.

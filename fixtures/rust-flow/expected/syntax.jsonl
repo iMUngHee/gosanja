@@ -33,9 +33,9 @@
 {"key":"cargo:flow-kit:lib/function_items/narrow().LIMIT.","src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/narrow().adjust().","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/tests/","attributes":["#[cfg(test)]"],"src":"adapter:rust/syntax"}
-{"key":"cargo:flow-kit:lib/function_items/tests/narrow_limit().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[41,8,41,39]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:flow-kit:lib/function_items/tests/narrow_limit().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[41,8,41,39],"children":[{"k":"call","range":[41,19,41,28],"callee":[41,19,41,25]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/tests/narrow_limit().EXPECTED.","src":"adapter:rust/syntax"}
-{"key":"cargo:flow-kit:lib/function_items/tests/wide_limit().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[47,8,47,37]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:flow-kit:lib/function_items/tests/wide_limit().","attributes":["#[test]"],"outline":[{"k":"opaque","detail":"assert_eq!","range":[47,8,47,37],"children":[{"k":"call","range":[47,19,47,26],"callee":[47,19,47,23]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/tests/wide_limit().EXPECTED.","src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/wide().","visibility":"pub","outline":[{"k":"call","range":[14,4,14,28],"callee":[14,18,14,21],"children":[{"k":"call","range":[14,4,14,17],"callee":[14,4,14,10]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:flow-kit:lib/function_items/wide().LIMIT.","src":"adapter:rust/syntax"}

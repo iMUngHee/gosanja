@@ -555,7 +555,7 @@ An outline node:
 | `closure` | a nested function body |
 | `call` | a call expression, with `callee` when the callee is a name (`f(x)`, `x.m()`) and without it otherwise (`make()(x)`, `(self.f)(x)`) |
 | `jsx` | a JSX element that renders a local closure, with its whole element range |
-| `opaque` | a region the adapter could not read, such as an unexpanded macro body |
+| `opaque` | a region the adapter could not read, or not in full, such as an unexpanded macro invocation; its children are what the adapter did read there |
 
 A short-circuit branch spans the expression and uses the operator as its `detail`.
 Its children are the left operand's nodes followed by one `arm` spanning the right operand
@@ -567,8 +567,8 @@ and empty strings. The engine carries the adapter's facts through. They describe
 syntax and confer no execution or relation semantics.
 
 An outline is a description of syntax. It states neither execution order nor reachability. An
-`opaque` node means "unknown here", never "nothing here"; each one also produces an
-`opaque-region` gap.
+`opaque` node means "unknown here", never "nothing here", and children do not make the rest
+known; each one also produces an `opaque-region` gap.
 
 A closure's `name` is a non-empty range within the definition's body, when a body is known.
 The name can precede the closure's `range`, as in `const f = () => …`. A consumer can read
