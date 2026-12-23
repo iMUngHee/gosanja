@@ -227,12 +227,18 @@ function calleeOf(
   if (name === undefined) return undefined;
   const range = nodeRange(input.sf, name);
   const symbols = input.index.referencesAt(range);
-  if (symbols.size > 1) return undefined;
+  // A member written in an inline type has a local symbol. Beside a global one it is another
+  // declaration the name can be, as in `Named & { go(): void }`.
+  if (symbols.size > 1 || (symbols.size === 1 && input.index.refersToLocal(range))) {
+    return undefined;
+  }
   if (ts.isNewExpression(node)) {
-    // `new X()` calls X's constructor only where the class declares one; the index then refers
-    // to that constructor at X (scip-typescript FileIndexer.js, 228-233).
+    // `new X()` of a class calls a constructor only where the class declares one; the index then
+    // refers to that constructor at X, and otherwise to the class. A namespace is not called
+    // either. Any other X is a value.
     const [symbol] = symbols;
-    if (symbol === undefined || !symbol.endsWith(CONSTRUCTOR_SUFFIX)) return undefined;
+    if (symbol === undefined || /[#/]$/.test(symbol)) return undefined;
+    if (!symbol.endsWith(CONSTRUCTOR_SUFFIX)) return range;
     // A constructor written after a modifier (`public constructor`) gets no definition from
     // scip-typescript, which looks its symbol up at its first token, the modifier, and finds none
     // (FileIndexer.js, 97 and 169). Where the index defines the class but not that constructor,

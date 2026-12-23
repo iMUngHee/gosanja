@@ -106,6 +106,18 @@ states the rule.
   `owning_bodies`, which takes `EntityBody` values and gives both the bodies
   that own references and the overlapping sets.
 
+### TypeScript adapter: calls of globals and merged names
+
+A call, tag or `new` of a name with several declarations is now bound to the one
+the TypeScript checker resolves. `String(x)`, `new Map()`, `Object.keys(x)`,
+`Array.from(x)` and `Promise.all(x)` were `open-call` gaps and are `declared`
+calls. `new` of a variable, property or function is a call of that value.
+
+At such a call the index refers to that one declaration alone. `String(x)` no
+longer counts as a reference to each interface named `String`, so the reference
+counts of those external symbols drop in a fresh index. The adapter's indexer is
+`scip-typescript 0.6.2+gosanja.10`.
+
 ### Rust adapter: calls to what the index does not define
 
 A file with a compiled call to a body is now marked `callee-not-indexed`

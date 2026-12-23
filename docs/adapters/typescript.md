@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.9`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.10`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -250,10 +250,15 @@ Other readings of the index:
   implementation of an overloaded function share one symbol, and so do the declarations of
   one interface written twice and a static and an instance member of one name in one class;
   each is a member of a collision group with its own extent, and a call to one is a call to
-  the group. A function and a namespace of one name have separate symbols. At a direct
-  call or tag with a bare or dotted name, the index records the function when the TypeScript
-  checker resolves a signature to its declaration, even when an interface or a type alias
-  shares the name. Other references to the merged name can refer to multiple symbols.
+  the group. A function and a namespace of one name have separate symbols, and so have the
+  declarations that several files add to one name, as TypeScript's library files do. At a
+  direct call, tag or `new` with a bare or dotted name, the index records one declaration
+  when the TypeScript checker tells which: the overload the call resolves to, or else the
+  variable or class of the name when the rest are types and namespaces. A call with a type
+  error that fits no overload goes to the one the checker falls back to. `String(x)` refers to
+  the variable `String` and not to the interfaces of that name, and `Object.keys(x)` to one
+  of the two library files' `keys`. Other references to the merged name can refer to multiple
+  symbols.
 - **A local value can share its name with an import.** TypeScript accepts a local value
   declared under the name of an import that brings no value, such as an interface imported
   with or without `type`, and the checker holds both as one symbol. A value read of the
@@ -409,10 +414,11 @@ without a row, and a namespace's its statements.
 | a function, arrow, method, accessor, constructor or class static block that has no row of its own | `closure`, with a `name` range for a direct identifier binding, a function declaration with a body, or an object literal's method or function-valued property with a non-computed name |
 | a call named by an identifier or a property (`f(x)`, `x.m()`, `x?.m()`, `super.m()`), and a tagged template (`` tag`x` ``) | `call`, its callee the name |
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
+| `new X()` where `X` is a variable, property or function, such as `new Map()` | `call`, its callee `X`, which the index binds to that value |
 | `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
-| a call whose callee name the index binds to two declarations, such as a library name declared in several of TypeScript's library files (`Object.keys`, `Boolean(x)`), or a name declared at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
+| a call whose callee name the index binds to two declarations, such as a method of two members of a union, one of which can be an inline type, a variable that two libraries declare (`URL` in the DOM library and `@types/node`), or a function written at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
 | a call or tagged template whose bare name binds to an unmodified local function in this outline | `call`, its `target` the binding name's range |
-| another call of a local or parameter, including a method of an object literal | `call` with an `open-call` gap at the callee when it has no indexed reference |
+| another call of a local or parameter, including a method of an object literal and a local bound by destructuring (`const [get, set] = pair()`) | `call` with an `open-call` gap at the callee when it has no indexed reference: the index keeps no locals, and the adapter does not follow which function the pattern took out of the value |
 | a decorator, `@memo` or `@memo(x)` | no node: a decorator is an attribute of its declaration (see `attributes`), and the references in its arguments belong to that declaration. A call in an `extends` clause, `class K extends mixin(Base)`, is a `call` of the class: it is an expression the class evaluates, where a decorator is a fact written about the declaration |
 | `import(…)` | no node; what it holds is reported |
 | optional chaining (`?.`) | no branch node; any call and other nodes it holds are still reported |

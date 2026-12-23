@@ -308,9 +308,10 @@ export const cross = Cross();
     { line: 4, to: point.key },
     { line: 5, to: point.key },
     { line: 6, to: tag.key },
+    { line: 10, to: point.key },
     { line: 11, to: cross.key },
   ]);
-  for (const line of [7, 8, 9, 10]) {
+  for (const line of [7, 8, 9]) {
     const refs = relations
       .filter(
         ({ rel, sites }) =>
@@ -326,11 +327,122 @@ export const cross = Cross();
     gaps
       .filter((row) => row.gap === "open-call")
       .map((row) => [row.file, (row.range as number[])[0]]),
-    [
-      [file, 8],
-      [file, 10],
-    ],
+    [[file, 8]],
   );
+});
+
+test("a call or new of a merged name goes to the one declaration the checker resolves", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  const calls = {
+    // A library value is one variable beside the types of its name.
+    "String(1)": "String.",
+    "Number(1)": "Number.",
+    "Date()": "Date.",
+    "new Date()": "Date.",
+    'new Error("e")': "Error.",
+    "new Map<string, number>()": "Map.",
+    "new globalThis.Set([1])": "Set.",
+    // Overloads that several library files add to one interface.
+    "Object.keys({})": "`lib.es2015.core.d.ts`/ObjectConstructor#keys().",
+    'Object.keys("a")': "`lib.es2015.core.d.ts`/ObjectConstructor#keys().",
+    "Array.from([1])": "`lib.es2015.iterable.d.ts`/ArrayConstructor#from().",
+    "Promise.all([1])": "`lib.es2015.promise.d.ts`/PromiseConstructor#all().",
+    "Promise.all(new Set([1]))": "`lib.es2015.iterable.d.ts`/PromiseConstructor#all().",
+    // Values of the project.
+    "new factory(1)": "`values.ts`/factory.",
+    "merged(1)": "`values.ts`/merged.",
+    "new Merged(1)": "`values.ts`/Merged#`<constructor>`().",
+    "new Fields().make()": "`values.ts`/Fields#make.",
+    // Nothing tells which declaration these call.
+    "either.go()": null,
+    "space.run(1)": null,
+    "both.run(1)": null,
+    "self.run(1)": null,
+    "twice(1)": null,
+    "new Bare()": null,
+    "new One()": null,
+    "pick()": null,
+    "typed.String(1)": null,
+    'mixed.go("s")': null,
+    'new mixed.C("s")': null,
+    "mixed.tag`s`": null,
+  };
+  const sites = Object.keys(calls);
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0"}',
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { target: "es2022", allowJs: true, types: [] },
+      include: ["src"],
+    }),
+    "src/one.js": "function twice(n) { return n; }\n",
+    "src/two.js": "function twice(n) { return n + 1; }\n",
+    "src/values.ts": `export declare const factory: { new (n: number): object };
+export interface merged { a: number }
+export const merged = function (n: number) { return n; };
+export interface Merged { a: number }
+export class Merged { constructor(readonly n: number) {} }
+export class Fields { make = factory as unknown as () => void; }
+export class Bare {}
+export interface Left { go(): void }
+export interface Right { go(): void }
+export interface Named {
+  go(n: number): void;
+  C: new (n: number) => object;
+  tag(s: TemplateStringsArray, n: number): void;
+}
+export declare namespace One { function run(n: number): void; }
+export declare namespace Two { function run(n: number): void; }
+export class Self { static run(n: number) {} }
+`,
+    "src/augment.ts": `import "./values";
+declare module "./values" { interface Self { run(n: number): void } }
+`,
+    "src/use.ts": `import { Bare, Fields, type Left, Merged, type Named, One, type Right, Self, Two, factory, merged } from "./values";
+declare const space: typeof One | typeof Two;
+declare const both: typeof One & typeof Two;
+declare const self: Self | typeof Self;
+declare const typed: { String(n: number): void } & { String(n: string): void };
+declare const mixed: Named &
+  { go(s: string): void; C: new (s: string) => object; tag(s: TemplateStringsArray): void };
+export function use(either: Left | Right, all: { pick: () => void }) {
+  const { pick } = all;
+${sites.map((site) => `  ${site};\n`).join("")}}
+`,
+  });
+  const out = path.join(dir, "snapshot");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+
+  const first = 9;
+  const file = "src/use.ts";
+  const found = new Map<number, string[]>();
+  for (const { rel, to, evidence } of readJsonl(path.join(out, "relations.jsonl"))) {
+    if (rel !== "call") continue;
+    for (const site of evidence as { file: string; line: number }[]) {
+      if (site.file === file) found.set(site.line, [...(found.get(site.line) ?? []), to as string]);
+    }
+  }
+  const open = readJsonl(path.join(out, "gaps.jsonl"))
+    .filter((row) => row.gap === "open-call" && row.file === file)
+    .map((row) => (row.range as number[])[0]!);
+  for (const [i, [site, expected]] of Object.entries(calls).entries()) {
+    const targets = (found.get(first + i) ?? []).filter(
+      // The arguments and receivers of two sites hold a \`new\` of their own.
+      (to) => !(site.startsWith("Promise.all(new") && to.endsWith("/Set.")),
+    );
+    if (expected === null) {
+      assert.deepEqual(targets, [], site);
+      assert.ok(open.includes(first + i), `${site} is an open call`);
+    } else {
+      assert.equal(targets.length, 1, `${site}: ${targets.join(" ")}`);
+      assert.ok(targets[0]!.endsWith(expected), `${site}: ${targets[0]}`);
+      if (site !== "new Fields().make()") assert.ok(!open.includes(first + i), site);
+    }
+  }
 });
 
 test("renders and calls of a local value use it, not a same-name type-only import", (t) => {

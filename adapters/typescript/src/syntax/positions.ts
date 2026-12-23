@@ -37,7 +37,7 @@ export function within(inner: Range, outer: Range): boolean {
   return startsAfter && endsBefore;
 }
 
-const isGlobal = (symbol: string): boolean => symbol !== "" && !symbol.startsWith("local ");
+const isGlobal = (symbol: string): boolean => !symbol.startsWith("local ");
 
 /** One global definition of the base: its symbol, its name range and the extent the index gives
  * it, if any. */
@@ -53,12 +53,19 @@ export class IndexedDocument {
   private readonly definitions = new Map<string, Definition[]>();
   /** Global symbols referred to at an exact range, `l:c:l:c`. */
   private readonly references = new Map<string, Set<string>>();
+  /** Exact ranges that refer to a local symbol. */
+  private readonly locals = new Set<string>();
 
   constructor(document: Document) {
     for (const occurrence of document.occurrences) {
       const range = scipRange(occurrence.range);
-      if (range === undefined || !isGlobal(occurrence.symbol)) continue;
-      if ((occurrence.symbolRoles & SymbolRole.Definition) !== 0) {
+      if (range === undefined || occurrence.symbol === "") continue;
+      const defines = (occurrence.symbolRoles & SymbolRole.Definition) !== 0;
+      if (!isGlobal(occurrence.symbol)) {
+        if (!defines) this.locals.add(range.join(":"));
+        continue;
+      }
+      if (defines) {
         const key = `${range[0]}:${range[1]}`;
         const sites = this.definitions.get(key) ?? [];
         const enclosing = scipRange(occurrence.enclosingRange);
@@ -98,5 +105,10 @@ export class IndexedDocument {
   /** The global symbols referred to exactly at `range`. */
   referencesAt(range: Range): ReadonlySet<string> {
     return this.references.get(range.join(":")) ?? new Set();
+  }
+
+  /** Whether a local symbol is referred to exactly at `range`. */
+  refersToLocal(range: Range): boolean {
+    return this.locals.has(range.join(":"));
   }
 }

@@ -1,0 +1,106 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -227,44 +227,8 @@
+                 ? [localValue.valueDeclaration, ...declarations]
+                 : [localValue.valueDeclaration];
+         }
+-        // A call uses the function declaration of a merged function and namespace.
+-        if (!isDefinitionNode && ts.isIdentifier(node) &&
+-            declarations.some(ts.isModuleDeclaration) &&
+-            declarations.every(declaration => ts.isFunctionDeclaration(declaration) ||
+-                ts.isModuleDeclaration(declaration) ||
+-                ts.isInterfaceDeclaration(declaration) ||
+-                ts.isTypeAliasDeclaration(declaration))) {
+-            const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
+-                ? node.parent
+-                : node;
+-            const invocation = target.parent;
+-            if ((ts.isCallExpression(invocation) && invocation.expression === target) ||
+-                (ts.isTaggedTemplateExpression(invocation) && invocation.tag === target)) {
+-                const resolved = this.checker.getResolvedSignature(invocation)?.declaration;
+-                if (resolved !== undefined && ts.isFunctionDeclaration(resolved) && declarations.includes(resolved)) {
+-                    let part = target;
+-                    // TypeScript can recover a signature even when a type-only import is called.
+-                    for (;;) {
+-                        if (ts.isParenthesizedExpression(part)) {
+-                            part = part.expression;
+-                            continue;
+-                        }
+-                        const access = ts.isPropertyAccessExpression(part);
+-                        const alias = this.checker.getSymbolAtLocation(access ? part.name : part);
+-                        if (alias !== undefined && this.checker.getTypeOnlyAliasDeclaration(alias) !== undefined) {
+-                            break;
+-                        }
+-                        if (!access) {
+-                            if (ts.isIdentifier(part)) {
+-                                declarations = [resolved];
+-                            }
+-                            break;
+-                        }
+-                        part = part.expression;
+-                    }
+-                }
+-            }
+-        }
++        const callee = isDefinitionNode ? undefined : resolvedCallee(this.checker, node, declarations);
++        if (callee !== undefined) declarations = [callee];
+         const jsxTarget = isDefinitionNode ? undefined : resolvedJsxIntersectionMember(this.checker, node, declarations);
+         if (jsxTarget) declarations = [jsxTarget];
+         for (const declaration of declarations) {
+@@ -1072,6 +1036,56 @@
+     return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0 &&
+         (symbol.flags & ts.SymbolFlags.Value) !== 0 && symbol.valueDeclaration !== undefined ? symbol : undefined;
+ }
++/**
++ * The one declaration of a merged name that a call, a tagged template or a `new` uses, when
++ * the checker tells which it is.
++ */
++function resolvedCallee(checker, node, declarations) {
++    if (declarations.length < 2 || !ts.isIdentifier(node)) return undefined;
++    const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
++        ? node.parent
++        : node;
++    const invocation = target.parent;
++    const invoked = ts.isTaggedTemplateExpression(invocation)
++        ? invocation.tag
++        : ts.isCallExpression(invocation) || ts.isNewExpression(invocation)
++            ? invocation.expression
++            : undefined;
++    // TypeScript can recover a signature even when a type-only import is called.
++    if (invoked !== target || hasTypeOnlyAlias(checker, target)) return undefined;
++    const resolved = checker.getResolvedSignature(invocation)?.declaration;
++    if (resolved === undefined) return undefined;
++    // A member of a union or an intersection gathers declarations of several symbols, and the
++    // signature is that of any one of them.
++    const symbolOf = (declaration) => declaration.name && checker.getSymbolAtLocation(declaration.name);
++    const merged = symbolOf(declarations[0]);
++    if (merged === undefined || declarations.some(declaration => symbolOf(declaration) !== merged)) return undefined;
++    if (declarations.includes(resolved)) {
++        // Scripts that each implement one global function do not say which of them is loaded.
++        const implementations = new Set(declarations
++            .filter(declaration => ts.isFunctionLike(declaration) && declaration.body !== undefined)
++            .map(declaration => declaration.getSourceFile()));
++        return implementations.size < 2 ? resolved : undefined;
++    }
++    // The signature belongs to the type of a value, as `StringConstructor` is that of `String`.
++    const values = declarations.filter(declaration => !ts.isInterfaceDeclaration(declaration) &&
++        !ts.isTypeAliasDeclaration(declaration) &&
++        !ts.isModuleDeclaration(declaration));
++    return values.length === 1 &&
++        (ts.isVariableDeclaration(values[0]) || ts.isClassDeclaration(values[0]))
++        ? values[0]
++        : undefined;
++}
++function hasTypeOnlyAlias(checker, target) {
++    for (let part = target;; part = part.expression) {
++        if (ts.isParenthesizedExpression(part)) continue;
++        const access = ts.isPropertyAccessExpression(part);
++        if (!access && !ts.isIdentifier(part)) return false;
++        const alias = checker.getSymbolAtLocation(access ? part.name : part);
++        if (alias !== undefined && checker.getTypeOnlyAliasDeclaration(alias) !== undefined) return true;
++        if (!access) return false;
++    }
++}
+ // undefined leaves other references to the caller; null marks a JSX tag without a unique target.
+ export function resolvedJsxIntersectionMember(checker, node, declarations) {
+     const tag = node.parent;
