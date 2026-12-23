@@ -31,6 +31,7 @@
 {"gap":"skipped-file","file":"calls-derive/src/lib.rs","layer":"calls","code":"uncorroborated","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/bom.rs","layer":"calls","code":"parse-failed","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/bom.rs","layer":"syntax","code":"byte-order-mark","src":"adapter:rust/syntax"}
+{"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"callee-not-indexed","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"callee-unresolved","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"indirect-call","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"uncorroborated","src":"adapter:rust/calls"}

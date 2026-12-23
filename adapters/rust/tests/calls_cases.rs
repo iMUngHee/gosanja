@@ -41,17 +41,26 @@ fn index() -> Index {
     Index::parse_from_bytes(INDEX).unwrap()
 }
 fn run(ir: &str, source: &str, index: &Index) -> Rows {
+    run_units(&[ir], source, index)
+}
+fn run_units(irs: &[&str], source: &str, index: &Index) -> Rows {
     let dir = tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join(FILE), source).unwrap();
-    let ir = ir.replace("@ROOT@", root.to_str().unwrap()).replace(
-        "34cb2f2a1489a93bacc40e216e394fb0",
-        &checksum(source.as_bytes()),
-    );
-    let module = Module::read(&ir).unwrap();
+    let modules: Vec<_> = irs
+        .iter()
+        .map(|ir| {
+            let ir = ir.replace("@ROOT@", root.to_str().unwrap()).replace(
+                "34cb2f2a1489a93bacc40e216e394fb0",
+                &checksum(source.as_bytes()),
+            );
+            Module::read(&ir).unwrap()
+        })
+        .collect();
+    let units: Vec<_> = modules.iter().map(|module| (module, "build")).collect();
     rows(
-        &[(&module, "build")],
+        &units,
         index,
         &mut RootFiles::new(&root),
         &BTreeSet::from(["rows".into()]),

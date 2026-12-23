@@ -131,9 +131,11 @@ fn assert_the_copy_is_a_dependency(snap: &Path) {
         "no relation to {provided}"
     );
     // The copy's generic body is compiled into `app`; like a registry package's, it is no
-    // call of the project's that went uncorroborated.
+    // call of the project's that was left out.
     let gaps = fs::read_to_string(snap.join("gaps.jsonl")).expect("the gaps");
-    assert!(!gaps.contains("uncorroborated"), "{gaps}");
+    for code in ["uncorroborated", "callee-not-indexed"] {
+        assert!(!gaps.contains(code), "{gaps}");
+    }
     for entry in fs::read_dir(snap).expect("the snapshot") {
         let path = entry.expect("an entry").path();
         if path

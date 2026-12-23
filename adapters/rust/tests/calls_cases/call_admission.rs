@@ -61,13 +61,82 @@ fn unreadable_source_reports_parse_failed() {
 
 #[test]
 fn definition_and_reference_must_both_be_indexed() {
-    for role in [0, 1] {
+    for (role, gap) in [(0, "uncorroborated"), (1, "callee-not-indexed")] {
         let mut idx = index();
         idx.documents[0]
             .occurrences
             .retain(|o| !o.symbol.ends_with("leaf().") || o.symbol_roles & 1 != role);
-        check(&run(IR, SOURCE, &idx), 0, Some("uncorroborated"));
+        check(&run(IR, SOURCE, &idx), 0, Some(gap));
     }
+}
+
+/// The callee's subprogram with another name or line than the index has for it.
+fn callee_entry(from: &str, to: &str) -> String {
+    let entry = IR.lines().find(|s| s.starts_with("!8 = ")).unwrap();
+    assert!(entry.contains(from), "{entry}");
+    IR.replace(entry, &entry.replace(from, to))
+}
+
+#[test]
+fn a_callee_the_index_does_not_define_has_a_code_of_its_own() {
+    for (from, to, gap) in [
+        (
+            "name: \"leaf\"",
+            "name: \"{closure#0}\"",
+            "callee-not-indexed",
+        ),
+        // The index has the function; only its line cannot be matched, as when `fn` and the
+        // name are on two lines.
+        ("line: 1,", "line: 2,", "uncorroborated"),
+        ("line: 1,", "line: 0,", "uncorroborated"),
+    ] {
+        check(
+            &run(&callee_entry(from, to), SOURCE, &index()),
+            0,
+            Some(gap),
+        );
+    }
+    // Two definitions at one line and name are in the index; which one is called is unknown.
+    let mut idx = index();
+    let occurrences = &mut idx.documents[0].occurrences;
+    let mut second = occurrences
+        .iter()
+        .find(|o| o.symbol.ends_with("leaf().") && o.symbol_roles & 1 != 0)
+        .unwrap()
+        .clone();
+    second.symbol = second.symbol.replace("leaf().", "inner/leaf().");
+    occurrences.push(second);
+    check(&run(IR, SOURCE, &idx), 0, Some("uncorroborated"));
+    // The index writes a raw identifier with its prefix and the compiler without.
+    let mut idx = index();
+    let document = &mut idx.documents[0];
+    let raw = |symbol: &mut String| *symbol = symbol.replace("leaf().", "`r#leaf`().");
+    document
+        .occurrences
+        .iter_mut()
+        .for_each(|o| raw(&mut o.symbol));
+    document.symbols.iter_mut().for_each(|s| raw(&mut s.symbol));
+    check(&run(IR, SOURCE, &idx), 0, Some("uncorroborated"));
+}
+
+#[test]
+fn one_file_carries_each_code_of_its_calls_once() {
+    let start = IR.find("define i32").unwrap();
+    let end = IR[start..].find("\n}").unwrap() + start + 2;
+    let declared = IR.replace(
+        &IR[start..end],
+        "declare i32 @_RNvCsjCVZgSmFKGc_4rows4leaf()",
+    );
+    let unproved = IR.replace("line: 3, column: 5", "line: 3, column: 0");
+    let closure = callee_entry("name: \"leaf\"", "name: \"{closure#0}\"");
+    let units = [&closure, &unproved, &declared, &closure];
+    let result = run_units(&units.map(String::as_str), SOURCE, &index());
+    assert_eq!(result.evidence, []);
+    let codes: Vec<_> = result.skipped.iter().map(|s| &*s.code).collect();
+    assert_eq!(
+        codes,
+        ["callee-not-indexed", "callee-unresolved", "uncorroborated"]
+    );
 }
 
 #[test]

@@ -374,8 +374,8 @@ around it, links resolved.
 
 Such a package's definitions are externals in the snapshot, as the registry package's would
 be: a reference from project code to one of them is kept, its files have no rows, and code
-of it that the compiler places in a member's object code gives no call facts and no
-`uncorroborated` gap.
+of it that the compiler places in a member's object code gives no call facts and no gap for
+an omitted call.
 
 ## How definitions are named
 
@@ -935,15 +935,21 @@ can carry several codes, once each. A snapshot shows each entry as a `skipped-fi
 | `no-debug-location` | that of the function holding the call | a direct call has no debug location, or one at line 0 |
 | `callee-unresolved` | that of the site | the callee is only declared in the calling module and its symbol passes the test of names above |
 | `parse-failed` | the unreadable file | a site or an end lies in a file the parser cannot read, or one beginning with a byte order mark |
-| `uncorroborated` | that of the site | the callee is a function of the project and step 3, 4 or 5 does not hold |
+| `callee-not-indexed` | that of the site | the callee's body is in a file of the project and the index has no definition of its name in that file, as for a closure's or a coroutine's body, a method that a derive wrote, or a function that only the build's cfgs include |
+| `uncorroborated` | that of the site | the callee's body is in a file of the project, and step 3, 4 or 5 does not hold for another reason, or the index gives a definition in that file a position the adapter cannot read |
 
 An omission whose file is not a file of the project is not reported, and neither is an
 indirect call without a site there. Calls to code outside the project are outside the layer
 and are not `skipped`, except as `callee-unresolved` says.
 
-`uncorroborated` marks a file in which the compiler made at least one call between
-definitions of the project that the layer did not publish. It is a mark per file, not a
-count. A call to a closure is among those calls. On ryu 1.0.23 the layer published 49 rows.
+`callee-not-indexed` and `uncorroborated` mark a file in which the compiler made at least one
+call to a body in the project that the layer did not publish. They are marks per file, not
+counts. The first says that the snapshot has no entity in that file such a call could name. The
+compiler places a function that a macro wrote in the macro's file, and the index defines it
+where the macro is called, so a function made by another file's macro has the first code too.
+The second says that it may have one, and the adapter could not show which definition the call
+was written in or which one it calls. A derived `clone` in a file that also has a written
+`clone` is of the second kind. On ryu 1.0.23 the layer published 49 rows.
 A scratch reader of the same rules, measured before the layer was finished, gave the same 49
 of the 65 direct calls whose site is in the project and whose callee the calling module
 defines there, and 1 736 of 1 969 on regex-syntax 0.8.12. The layer itself gives regex-syntax

@@ -87,6 +87,16 @@ states the rule.
   `owning_bodies`, which takes `EntityBody` values and gives both the bodies
   that own references and the overlapping sets.
 
+### Rust adapter: calls to what the index does not define
+
+A file with a compiled call to a body is now marked `callee-not-indexed`
+instead of `uncorroborated` when the index has no definition of the callee's
+name in the callee's file, as for a closure or most derived methods.
+`uncorroborated` is left for calls to a function that the index may have and
+the adapter could not prove. A file can carry both. The rows of the calls
+layer are the same; a reader that looks for `uncorroborated` alone finds fewer
+files.
+
 ## 0.7.1
 
 Gosanja and its Rust adapter are 0.7.1. The Go adapter remains at 0.2.1

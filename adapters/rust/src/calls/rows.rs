@@ -38,6 +38,8 @@ struct Document {
     starts: BTreeMap<Point, usize>,
     by_name: BTreeMap<(u32, String), Vec<usize>>,
     refs: BTreeMap<(u32, String), BTreeSet<Range>>,
+    /// Whether the index gives a definition here a position that cannot be read.
+    unplaced: bool,
 }
 impl Document {
     fn new(src: &Source, index: &Index) -> Self {
@@ -52,6 +54,7 @@ impl Document {
             starts: BTreeMap::new(),
             by_name: BTreeMap::new(),
             refs: BTreeMap::new(),
+            unplaced: false,
         };
         let mut places = BTreeMap::new();
         let mut names = BTreeMap::new();
@@ -60,12 +63,12 @@ impl Document {
             .iter()
             .filter(|d| d.relative_path == src.path)
         {
-            let Ok(encoding) = doc.position_encoding.enum_value() else {
+            let Some(encoding) = doc.position_encoding.enum_value().ok().filter(|encoding| {
+                *encoding != scip::types::PositionEncoding::UnspecifiedPositionEncoding
+            }) else {
+                document.unplaced = true;
                 continue;
             };
-            if encoding == scip::types::PositionEncoding::UnspecifiedPositionEncoding {
-                continue;
-            }
             for s in &doc.symbols {
                 if let Ok(kind) = s.kind.enum_value()
                     && kind != Kind::UnspecifiedKind
@@ -80,10 +83,12 @@ impl Document {
                 if !is_entity(&o.symbol) {
                     continue;
                 }
+                let defines = o.symbol_roles & SymbolRole::Definition as i32 != 0;
                 let Some((pos, extent)) = convert(o, |r| lines.scip_range(r, encoding)) else {
+                    document.unplaced |= defines;
                     continue;
                 };
-                if o.symbol_roles & SymbolRole::Definition as i32 != 0 {
+                if defines {
                     let place = places.entry((o.symbol.as_str(), pos)).or_insert(None);
                     *place = (*place).max(extent);
                 } else {
@@ -220,6 +225,14 @@ impl Document {
             .get(&(sp.line.checked_sub(1)?, own_name(&sp.name).to_owned()))?;
         let [i] = ids.as_slice() else { return None };
         self.definitions.get(*i)
+    }
+    /// Whether the index is known to have no definition for a subprogram in the file that the
+    /// compiler gives: none there has its name. The line decides nothing, since the compiler
+    /// gives the line of `fn` and the index that of the name, and a macro moves either.
+    fn lacks(&self, sp: &Subprogram) -> bool {
+        let plain = |name: &str| name.strip_prefix("r#").unwrap_or(name).to_owned();
+        let name = plain(own_name(&sp.name));
+        !self.unplaced && self.definitions.iter().all(|d| plain(&d.name) != name)
     }
     fn owner(&self, r: Range) -> Option<usize> {
         let mut covers: Vec<_> = self
@@ -468,7 +481,12 @@ pub fn rows(
         if let Some(row) = corroborate(c, doc, to, excess) {
             evidence.push(row);
         } else {
-            skipped.insert((c.site.clone(), "uncorroborated"));
+            let code = if to.lacks(c.sp) {
+                "callee-not-indexed"
+            } else {
+                "uncorroborated"
+            };
+            skipped.insert((c.site.clone(), code));
         }
     }
     evidence.sort_by_cached_key(serialized_row);
