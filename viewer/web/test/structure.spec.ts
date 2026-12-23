@@ -1156,6 +1156,29 @@ test("map cards name the gaps recorded against their indexed files", async ({
   ).toBeVisible();
 });
 
+test("the filter keeps the line on hidden tests while the map redraws", async ({
+  page,
+}) => {
+  const worker = await controlWorker(page);
+  await openMap(page, "src", "ts-flow");
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  const filter = page.getByRole("dialog", { name: "Filter" });
+  const minimum = filter.getByRole("slider", { name: "Minimum references" });
+  await filter.getByRole("button", { name: "Include tests" }).click();
+  const impact = filter.getByRole("group", { name: "Tests" }).locator("p");
+  await expect(impact).toContainText("hidden");
+  const offset = async () =>
+    (await minimum.boundingBox())!.y - (await filter.boundingBox())!.y;
+  const drawn = await offset();
+  await worker.hold({ kind: "map", actions: ["scene"] });
+  await minimum.press("ArrowRight");
+  await expect.poll(worker.count).toBe(1);
+  await expect(impact).toHaveText("Opening map.");
+  expect(await offset()).toBe(drawn);
+  await worker.release();
+  await expect(impact).toContainText("hidden");
+});
+
 test("focusing the map items opens a styled list over the unchanged canvas", async ({
   page,
 }) => {

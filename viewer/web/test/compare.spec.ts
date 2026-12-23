@@ -367,6 +367,50 @@ test("Compare clears selection on empty click and Escape but keeps it after pann
   );
 });
 
+for (const width of [1280, 390])
+  test(`the filter at ${width} px holds still when the scope it opened in arrives`, async ({
+    page,
+  }) => {
+    const worker = await controlWorker(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/viewer/?lang=en");
+    await page
+      .getByLabel("Choose snapshot files", { exact: true })
+      .setInputFiles(archiveFixture);
+    const compare = page.locator(".paired-workspace");
+    await expect(
+      compare.locator("canvas[data-ready=true]").first(),
+    ).toBeVisible();
+    await worker.hold({ kind: "comparePairedMap", scope: "directory" });
+    await compare
+      .getByRole("row", { name: "src", exact: true })
+      .getByText("src", { exact: true })
+      .dblclick();
+    await expect.poll(worker.count).toBe(1);
+    await page.setViewportSize({ width, height: 800 });
+    await compare.getByRole("button", { name: "Filter", exact: true }).click();
+    const filters = page.getByRole("dialog", { name: "Filter" });
+    const places = async () => {
+      const { x, y, width } = (await filters.boundingBox())!;
+      const controls = [
+        filters.getByRole("slider"),
+        filters.getByRole("button", { name: "Clear filters" }),
+      ];
+      return [
+        { x, y, width },
+        ...(await Promise.all(
+          controls.map((control) => control.boundingBox()),
+        )),
+      ];
+    };
+    const impact = filters.locator("footer").getByRole("status");
+    await expect(impact).toHaveText("Opening map.");
+    const opened = await places();
+    await worker.release();
+    await expect(impact).toContainText("hidden in this scope");
+    expect(await places()).toEqual(opened);
+  });
+
 test("a failed paired scope restores the admitted graph and can be retried", async ({
   page,
 }) => {

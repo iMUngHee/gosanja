@@ -78,7 +78,7 @@ export function MapFilters({
           placement="bottom end"
           triggerRef={toolbar}
           boundaryElement={boundary}
-          className="compound-filter-popover"
+          className="compound-filter-popover map-filter-popover"
         >
           <Dialog aria-label={filter} className="map-filter-dialog">
             <section
@@ -100,21 +100,23 @@ export function MapFilters({
                   {messages.includeTests}
                 </Button>
               )}
-              {hideTests && scene && testFilesAvailable && (
+              {hideTests && testFilesAvailable !== false && (
                 <p className="map-test-impact">
-                  {scene.hidden_test_definitions === undefined
-                    ? copy.testImpact(
-                        formatNumber(scene.hidden_test_files),
-                        formatNumber(scene.hidden_snapshot_test_files),
-                      )
-                    : [
-                        copy.hiddenDefinitions(
-                          formatNumber(scene.hidden_test_definitions),
-                        ),
-                        copy.hiddenTestFiles(
+                  {!scene
+                    ? copy.loadingScope
+                    : scene.hidden_test_definitions === undefined
+                      ? copy.testImpact(
                           formatNumber(scene.hidden_test_files),
-                        ),
-                      ].join(" · ")}
+                          formatNumber(scene.hidden_snapshot_test_files),
+                        )
+                      : [
+                          copy.hiddenDefinitions(
+                            formatNumber(scene.hidden_test_definitions),
+                          ),
+                          copy.hiddenTestFiles(
+                            formatNumber(scene.hidden_test_files),
+                          ),
+                        ].join(" · ")}
                 </p>
               )}
             </section>

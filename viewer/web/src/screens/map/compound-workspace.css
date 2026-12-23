@@ -1020,6 +1020,10 @@
   font-size: var(--type-body);
   line-height: var(--line-body);
 }
+/* Sized apart from its text, which changes when the opened scope arrives. */
+.map-filter-popover {
+  inline-size: 368px;
+}
 .map-filter-dialog {
   display: grid;
   gap: var(--space-3);
@@ -1036,6 +1040,11 @@
 }
 .map-filter-section > .map-filter-tests {
   justify-self: start;
+}
+/* Stands in for the test button, so it is as tall. */
+.map-filter-section > h3 + .map-test-impact {
+  align-content: center;
+  min-block-size: calc(var(--line-body) + 8px);
 }
 .map-filter-section h3,
 .map-filter-range > span {
@@ -1076,16 +1085,17 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
+/* A long count wraps beside the button, which keeps its place. */
 .map-filter-footer {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
   padding-block-start: var(--space-2);
   border-block-start: 1px solid var(--line);
 }
 .map-filter-footer .shell-button {
+  flex: none;
   min-block-size: var(--control-min);
   border-color: var(--line);
   background: var(--surface);
