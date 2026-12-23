@@ -30,8 +30,16 @@ exception.
 | --- | --- | --- |
 | `ra_ap_ide-1-static-index-files.patch` | a static index for a chosen list of files, and for the files of one crate | not sent |
 | `ra_ap_hir-1-file-in-crate.patch` | a file that several crates compile is resolved in the crate asked for | not sent |
-| `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717 |
+| `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717, closed without merging |
 | `ra_ap_ide-3-function-item-scope.patch` | the compiler-proven owner of a const or free function declared directly in a named function body | not sent |
+| `ra_ap_ide-4-target-free-symbols.patch` | a symbol does not name its Cargo target, as before rust-analyzer f074879d | not for upstream |
+
+rust-analyzer f074879d puts the Cargo target in front of every symbol (`lib/`, `bin/<name>/`,
+`test/<name>/`). A file that two targets compile is then defined under one target's name and
+referred to under both, so the other target's references lose their definition; and a crate
+of a `rust-project.json`, which the split index uses, is always a `lib/`.
+`ra_ap_ide-4-target-free-symbols.patch` keeps the target out of the symbols. It can go once
+the adapter names definitions itself in a way that settles both cases.
 
 ## Moving the pin
 

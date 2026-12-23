@@ -11,7 +11,7 @@ use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace};
 use ra_ap_project_model::{
     CargoConfig, CfgOverrides, ProjectManifest, ProjectWorkspace, RustLibSource,
 };
-use ra_ap_vfs::AbsPathBuf;
+use ra_ap_vfs::{AbsPathBuf, Vfs};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ pub const TOOL: &str = "rust-analyzer";
 
 /// The libraries' version and the number of the patch set applied to it
 /// (`adapters/rust/analyser/pin.toml`).
-pub const VERSION: &str = "0.0.358+gosanja.3";
+pub const VERSION: &str = "0.0.373+gosanja.1";
 
 /// The variable that limits glibc's allocator to so many arenas.
 ///
@@ -304,9 +304,9 @@ fn index(request: &Request) -> Result<(), Failure> {
                     workspace_root: &root.clone().into(),
                 },
             );
-            scip::parts(None, &files)
+            scip::parts(None, &vfs, &files)
         }
-        Some(entry) => units(&host, &root, entry),
+        Some(entry) => units(&host, &vfs, &root, entry),
     };
     eprintln!(
         "indexing {} files with {workers} workers, {ARENAS}={}",
@@ -332,7 +332,7 @@ fn index(request: &Request) -> Result<(), Failure> {
 
 /// The parts of the crates whose environment has `entry`, each crate under the label the
 /// entry holds: the crate's files among those the `scip` command would index.
-fn units(host: &AnalysisHost, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
+fn units(host: &AnalysisHost, vfs: &Vfs, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
     let analysis = host.analysis();
     let db = host.raw_database();
     let crates = StaticIndex::crate_files(
@@ -348,7 +348,7 @@ fn units(host: &AnalysisHost, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
                 let base: ra_ap_ide_db::base_db::Crate = krate.into();
                 base.env(db).get(entry)
             })?;
-            Some(scip::parts(Some(&(krate, label)), &files))
+            Some(scip::parts(Some(&(krate, label)), vfs, &files))
         })
         .flatten()
         .collect()

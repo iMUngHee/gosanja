@@ -1,6 +1,6 @@
 {
   "git": {
-    "sha1": "2ad81e72b7e978cb800dffe1bcce5c9f98032acf",
+    "sha1": "93f48034d8e96a3428438ad77da548025550bf84",
     "dirty": true
   },
   "path_in_vcs": "crates/ide"

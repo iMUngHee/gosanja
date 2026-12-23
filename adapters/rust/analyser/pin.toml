@@ -1,14 +1,14 @@
 # The rust-analyzer libraries the adapter is built with. scripts/analyser-pin.sh reads this
 # file and README.md beside it says how to move the pin. One `key = "value"` per line.
 
-version = "0.0.358"
+version = "0.0.373"
 # The rust-analyzer commit the crates were published from, and the SHA-256 of its Cargo.lock,
 # which is rust-analyzer.lock beside this file.
-upstream_commit = "2ad81e72b7e978cb800dffe1bcce5c9f98032acf"
-lock_sha256 = "69258e8a89f0a311810f942c7ef788167a8dc715476596d613ed488c749304a4"
+upstream_commit = "93f48034d8e96a3428438ad77da548025550bf84"
+lock_sha256 = "ea3744dbc41f77be445741ec0d5e91c85a13ced18c9eebc1fae1a1884e5f7177"
 # Counts the patch sets applied to this version; an index names the analyser as
 # `rust-analyzer <version>+gosanja.<patch_set>`.
-patch_set = "3"
+patch_set = "1"
 # The compiler releases whose procedural-macro server these libraries were seen to expand a
 # macro with; 1.85 did not.
 toolchain_lowest = "1.90"
@@ -16,21 +16,23 @@ toolchain_highest = "1.100"
 
 # SHA-256 of each vendored crate's file on crates.io.
 [crates]
-ra_ap_hir = "9464cf1121d47a72dffa58c31603b5f06139747b3d848c3b87f63a6da283abb5"
-ra_ap_ide = "3b1c78de41952c0874ca818aa848c9ac91034a8cab7901fe075331143fb66f32"
+ra_ap_hir = "d8b053a156f1dd1d3a2deddd605187a7020340b07db6bf8f0810a6f743aa0ed1"
+ra_ap_ide = "2ae1b2ee8525bfcec3934e0659711a538c07c211f4be0497e76c2d08eaeec928"
 
 # One hash over every file of each crate as published, before the patches.
 [vendored]
-ra_ap_hir = "74b8130a4a0834050bdd0d46d456469fc398b0ee3a770fefcc33eb95a86ccebf"
-ra_ap_ide = "4c086e07372f390a40e9f15b3534a9e259001330767333f9f4a410cc264cd047"
+ra_ap_hir = "f50979a8650679889fdfa9f00654bb7bc96a2a4e3e69327d80afd415115632fd"
+ra_ap_ide = "cb03894626e468ea6436c8a3776fc081ce3ace1d1dcfcd1167cbfd66d3c7e8c6"
 
 # SHA-256 of each patch. The files a patch changes are modified from the published crate:
-# ra_ap_hir src/semantics.rs and src/semantics/source_to_def.rs, ra_ap_ide src/static_index.rs.
+# ra_ap_hir src/semantics.rs and src/semantics/source_to_def.rs, ra_ap_ide src/moniker.rs and
+# src/static_index.rs.
 [patches]
-"ra_ap_hir-1-file-in-crate.patch" = "9beb1a454007d956cff6980aeda29725956f055275726c917fd8ef281190311a"
-"ra_ap_ide-1-static-index-files.patch" = "82a474907003dadef083363973a6c160c2d5a30e5373d97338554bd867eeaf0e"
-"ra_ap_ide-2-format-string-references.patch" = "219f7fd518a808164a9efaa3b399e9b49fdb758bbc768042b6030566a144e6f3"
-"ra_ap_ide-3-function-item-scope.patch" = "27a5f080de1beda683de48b451a6cb2e79ee9b3acec2ba469f20c6eab84965dc"
+"ra_ap_hir-1-file-in-crate.patch" = "536ee845037ae88ef4bbfc1b5b7f5ba7cc6b50db6f4473c1b43c1e6727639ad6"
+"ra_ap_ide-1-static-index-files.patch" = "1cadb53532bbe4e78d6901e0ea4c01e3032841a8d9a235ef4c54c0aa5ad7ee96"
+"ra_ap_ide-2-format-string-references.patch" = "9cda2cdcbd6ffb84e34ac92bb3c7dd81c6054b84dec959bc8c10a247933f4fe2"
+"ra_ap_ide-3-function-item-scope.patch" = "1fa821ff7d02e155bd875b90d27f36a2786a16d7785c705902701cba3ace355c"
+"ra_ap_ide-4-target-free-symbols.patch" = "1b8dc1f3c081a98c2d123944a7751b55e798f620c20b2be2a309fb69600ed173"
 
 # SHA-256 of the licence texts, copied from the upstream commit.
 [licences]
@@ -38,8 +40,7 @@ LICENSE-MIT = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
 LICENSE-APACHE = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
 
 # Packages that are not at the version rust-analyzer.lock gives them, as `name@version`, each
-# with its reason. `unicode-ident` is at rust-analyzer's version, 1.0.24, which `ra_ap_hir_def`
-# requires exactly; that is older than the workspace would otherwise resolve.
+# with its reason.
 [exceptions]
 "bitflags@2.13.2" = "newer compatible version the workspace's lock already held"
 "cfg-if@1.0.5" = "newer compatible version the workspace's lock already held"
@@ -48,7 +49,6 @@ LICENSE-APACHE = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a363
 "form_urlencoded@1.2.3" = "moved by Cargo with url 2.5.9"
 "hashbrown@0.17.2" = "newer compatible version the workspace's lock already held"
 "itoa@1.0.19" = "newer compatible version the workspace's lock already held"
-"libc@0.2.191" = "newer compatible version the workspace's lock already held"
 "memchr@2.8.3" = "newer compatible version the workspace's lock already held"
 "proc-macro2@1.0.107" = "newer compatible version the workspace's lock already held"
 "quote@1.0.47" = "newer compatible version the workspace's lock already held"
@@ -57,7 +57,6 @@ LICENSE-APACHE = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a363
 "serde_core@1.0.229" = "newer compatible version the workspace's lock already held"
 "serde_derive@1.0.229" = "newer compatible version the workspace's lock already held"
 "serde_json@1.0.157" = "RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 in 1.0.150"
-"smallvec@1.16.6" = "newer compatible version the workspace's lock already held"
 "syn@2.0.119" = "newer compatible version the workspace's lock already held"
 "syn@3.0.10" = "newer compatible version the workspace's lock already held"
 "url@2.5.9" = "RUSTSEC-2026-0592 in 2.5.8"

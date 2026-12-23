@@ -16,7 +16,7 @@ diff -ruN a/src/semantics/source_to_def.rs b/src/semantics/source_to_def.rs
  }
  
  impl<'db> SourceToDefCache<'db> {
-@@ -193,7 +196,8 @@
+@@ -195,7 +198,8 @@
  impl<'db> SourceToDefCtx<'db, '_> {
      pub(super) fn file_to_def(&mut self, file: FileId) -> &SmallVec<[ModuleId; 1]> {
          let _p = tracing::info_span!("SourceToDefCtx::file_to_def").entered();
@@ -26,7 +26,7 @@ diff -ruN a/src/semantics/source_to_def.rs b/src/semantics/source_to_def.rs
              let mut mods = SmallVec::new();
  
              for &crate_id in relevant_crates(self.db, file) {
-@@ -224,6 +228,9 @@
+@@ -227,6 +231,9 @@
              if mods.is_empty() {
                  // FIXME: detached file
              }

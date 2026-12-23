@@ -21,6 +21,7 @@ use hir_def::{
         assoc::{ImplItems, TraitItems},
         diagnostics::{DefDiagnosticKind, DefDiagnostics},
     },
+    resolver::ValueNs,
     signatures::{
         ConstSignature, FunctionSignature, ImplFlags, ImplSignature, TraitFlags, TraitSignature,
         TypeAliasSignature,
@@ -32,7 +33,7 @@ use hir_expand::{
     HirFileId, InFile, MacroCallId, MacroCallKind, MacroKind, RenderedExpandError, ValueResult,
     mod_path::ModPath, name::Name,
 };
-use hir_ty::{
+use hir_ide::{
     CastError, ExplicitDropMethodUseKind, InferBodyId, InferenceDiagnostic, InferenceResult,
     ParamEnvAndCrate, PathGenericsSource, PathLoweringDiagnostic, TyLoweringDiagnostic,
     check_orphan_rules,
@@ -63,7 +64,7 @@ use crate::{
 };
 
 pub use hir_def::{VariantId, expr_store::MissingBodyItemKind};
-pub use hir_ty::{
+pub use hir_ide::{
     GenericArgsProhibitedReason, IncorrectGenericsLenKind, ReturnKind,
     diagnostics::{CaseType, IncorrectCase},
 };
@@ -144,6 +145,7 @@ diagnostics![AnyDiagnostic<'db> ->
     MissingBody,
     FunctionalRecordUpdateOnNonStruct,
     GenericDefaultRefersToSelf,
+    ImplIncorrectSafety,
     InactiveCode,
     IncoherentImpl,
     IncorrectCase,
@@ -154,6 +156,7 @@ diagnostics![AnyDiagnostic<'db> ->
     InvalidDeriveTarget,
     InvalidLhsOfAssignment,
     InvalidRangePatType,
+    InvalidPatPathRes,
     MacroDefError,
     MacroError,
     MacroExpansionParseError,
@@ -179,7 +182,6 @@ diagnostics![AnyDiagnostic<'db> ->
     RemoveUnnecessaryElse,
     UnusedMustUse<'db>,
     ReplaceFilterMapNextWithFindMap,
-    TraitImplIncorrectSafety,
     TraitImplMissingAssocItems,
     TraitImplOrphan,
     TraitImplRedundantAssocItems,
@@ -208,6 +210,8 @@ diagnostics![AnyDiagnostic<'db> ->
     UnimplementedTrait<'db>,
     YieldOutsideCoroutine,
     ReturnOutsideFunction,
+    MatchInheritedImmRefWithMutRefPat,
+    UnresolvedAssociatedType,
 ];
 
 #[derive(Debug)]
@@ -527,14 +531,6 @@ pub struct TraitImplOrphan {
     pub impl_: AstPtr<ast::Impl>,
 }
 
-// FIXME: Split this off into the corresponding 4 rustc errors
-#[derive(Debug, PartialEq, Eq)]
-pub struct TraitImplIncorrectSafety {
-    pub file_id: HirFileId,
-    pub impl_: AstPtr<ast::Impl>,
-    pub should_be_safe: bool,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct TraitImplMissingAssocItems {
     pub file_id: HirFileId,
@@ -558,6 +554,22 @@ pub struct RemoveTrailingReturn {
 #[derive(Debug)]
 pub struct RemoveUnnecessaryElse {
     pub if_expr: InFile<AstPtr<ast::IfExpr>>,
+}
+
+#[derive(Debug)]
+pub struct ImplIncorrectSafety {
+    pub file_id: HirFileId,
+    pub impl_: AstPtr<ast::Impl>,
+    pub kind: ImplIncorrectSafetyKind,
+}
+
+#[derive(Debug)]
+pub enum ImplIncorrectSafetyKind {
+    UnsafeInherentImpl,
+    UnsafeNegativeImpl,
+    UnsafeImplOfSafeTrait(Trait),
+    SafeImplOfUnsafeTrait(Trait),
+    SafeImplOfDanglingDrop,
 }
 
 #[derive(Debug)]
@@ -716,6 +728,31 @@ pub struct ReturnOutsideFunction {
     pub kind: ReturnKind,
 }
 
+#[derive(Debug)]
+pub struct MatchInheritedImmRefWithMutRefPat {
+    pub pat: InFile<ExprOrPatPtr>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidPatPathResKind {
+    Function,
+    GenericParam,
+    ImplSelf,
+    LocalBinding,
+    Static,
+}
+
+#[derive(Debug)]
+pub struct InvalidPatPathRes {
+    pub pat: InFile<ExprOrPatPtr>,
+    pub kind: InvalidPatPathResKind,
+}
+
+#[derive(Debug)]
+pub struct UnresolvedAssociatedType {
+    pub segment: InFile<AstPtr<ast::PathSegment>>,
+}
+
 pub(crate) struct DiagnosticsCollector<'a, 'db> {
     db: &'db dyn HirDatabase,
     krate: base_db::Crate,
@@ -872,7 +909,7 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
 
     fn emit_case_diagnostics(&mut self, def: ModuleDefId) {
         self.acc
-            .extend(hir_ty::diagnostics::incorrect_case(self.db, def).into_iter().map(Into::into));
+            .extend(hir_ide::diagnostics::incorrect_case(self.db, def).into_iter().map(Into::into));
     }
 
     fn collect_macro_call(&mut self, macro_call_id: MacroCallId) {
@@ -988,17 +1025,36 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
         })()
         .unwrap_or(false);
 
-        match (impl_is_unsafe, trait_is_unsafe, impl_is_negative, drop_maybe_dangle) {
+        (|| {
+            let kind = match (
+                trait_,
+                impl_is_unsafe,
+                trait_is_unsafe,
+                impl_is_negative,
+                drop_maybe_dangle,
+            ) {
                 // unsafe negative impl
-                (true, _, true, _) |
+                (_, true, _, true, _) => ImplIncorrectSafetyKind::UnsafeNegativeImpl,
                 // unsafe impl for safe trait
-                (true, false, _, false) => self.acc.push(TraitImplIncorrectSafety { impl_: ast_id_map.get(loc.id.value), file_id, should_be_safe: true }.into()),
+                (Some(trait_), true, false, _, false) => {
+                    let trait_ = Trait::from(trait_);
+                    ImplIncorrectSafetyKind::UnsafeImplOfSafeTrait(trait_)
+                }
+                // unsafe inherent impl
+                (None, true, false, _, false) => ImplIncorrectSafetyKind::UnsafeInherentImpl,
                 // safe impl for unsafe trait
-                (false, true, false, _) |
+                (Some(trait_), false, true, false, _) => {
+                    let trait_ = Trait::from(trait_);
+                    ImplIncorrectSafetyKind::SafeImplOfUnsafeTrait(trait_)
+                }
                 // safe impl of dangling drop
-                (false, false, _, true) => self.acc.push(TraitImplIncorrectSafety { impl_: ast_id_map.get(loc.id.value), file_id, should_be_safe: false }.into()),
-                _ => (),
+                (_, false, false, _, true) => ImplIncorrectSafetyKind::SafeImplOfDanglingDrop,
+                _ => return,
             };
+            self.acc.push(
+                ImplIncorrectSafety { file_id, impl_: ast_id_map.get(loc.id.value), kind }.into(),
+            );
+        })();
 
         // Negative impls can't have items, don't emit missing items diagnostic for them
         if let (false, Some(trait_)) = (impl_is_negative, trait_) {
@@ -1064,7 +1120,7 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
                                 AssocItem::Const(it) => it.id.into(),
                                 AssocItem::TypeAlias(it) => it.id.into(),
                             };
-                            !hir_ty::dyn_compatibility::generics_require_sized_self(self.db, assoc_item)
+                            !hir_ide::dyn_compatibility::generics_require_sized_self(self.db, assoc_item)
                         });
                 }
             }
@@ -1243,7 +1299,7 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
         self.emit_inference_errors(def.into(), source_map, type_owner);
 
         // FIXME: Missing unsafe and body validation should be defined for any `InferBodyId`.
-        let missing_unsafe = hir_ty::diagnostics::missing_unsafe(self.db, def);
+        let missing_unsafe = hir_ide::diagnostics::missing_unsafe(self.db, def);
         for (node, reason) in missing_unsafe.unsafe_exprs {
             match source_map.expr_or_pat_syntax(node) {
                 Ok(node) => self.acc.push(
@@ -1915,6 +1971,24 @@ impl<'db> AnyDiagnostic<'db> {
                     _ => return None,
                 }
             }
+            InferenceDiagnostic::MatchInheritedImmRefWithMutRefPat { pat } => {
+                let pat = pat_syntax(*pat)?.map(Into::into);
+                MatchInheritedImmRefWithMutRefPat { pat }.into()
+            }
+            InferenceDiagnostic::InvalidPatPathRes { pat, res } => {
+                let pat = pat_syntax(*pat)?.map(Into::into);
+                let kind = match res {
+                    ValueNs::FunctionId(_) => InvalidPatPathResKind::Function,
+                    ValueNs::GenericParam(_) => InvalidPatPathResKind::GenericParam,
+                    ValueNs::ImplSelf(_) => InvalidPatPathResKind::ImplSelf,
+                    ValueNs::LocalBinding(_) => InvalidPatPathResKind::LocalBinding,
+                    ValueNs::StaticId(_) => InvalidPatPathResKind::Static,
+                    ValueNs::ConstId(_) | ValueNs::EnumVariantId(_) | ValueNs::StructId(_) => {
+                        return None;
+                    }
+                };
+                InvalidPatPathRes { pat, kind }.into()
+            }
         })
     }
 
@@ -2041,6 +2115,11 @@ impl<'db> AnyDiagnostic<'db> {
                 let segment = path.with_value(AstPtr::new(&segment));
                 GenericDefaultRefersToSelf { segment }.into()
             }
+            PathLoweringDiagnostic::UnresolvedAssociatedType { segment } => {
+                let segment = hir_segment_to_ast_segment(&path.value, segment)?;
+                let segment = path.with_value(AstPtr::new(&segment));
+                UnresolvedAssociatedType { segment }.into()
+            }
         })
     }
 
@@ -2075,20 +2154,20 @@ impl<'db> AnyDiagnostic<'db> {
     }
 
     fn span_syntax(
-        span: hir_ty::Span,
+        span: hir_ide::Span,
         source_map: &ExpressionStoreSourceMap,
     ) -> Option<InFile<AstPtr<SpanAst>>> {
         Some(match span {
-            hir_ty::Span::ExprId(idx) => Self::expr_syntax(idx, source_map)?.map(|it| it.upcast()),
-            hir_ty::Span::PatId(idx) => Self::pat_syntax(idx, source_map)?.map(|it| it.upcast()),
-            hir_ty::Span::TypeRefId(idx) => {
+            hir_ide::Span::ExprId(idx) => Self::expr_syntax(idx, source_map)?.map(|it| it.upcast()),
+            hir_ide::Span::PatId(idx) => Self::pat_syntax(idx, source_map)?.map(|it| it.upcast()),
+            hir_ide::Span::TypeRefId(idx) => {
                 Self::type_syntax(idx, source_map)?.map(|it| it.upcast())
             }
-            hir_ty::Span::BindingId(idx) => {
+            hir_ide::Span::BindingId(idx) => {
                 let &pat = source_map.patterns_for_binding(idx).first()?;
                 Self::pat_syntax(pat, source_map)?.map(|it| it.upcast())
             }
-            hir_ty::Span::Dummy => {
+            hir_ide::Span::Dummy => {
                 never!("should never create a diagnostic for dummy spans");
                 return None;
             }

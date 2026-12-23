@@ -477,7 +477,7 @@ pub mod module {
     pub fn func() {}
 }
 "#,
-            "foo::module::func",
+            "foo::lib::module::func",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Import,
         );
@@ -493,7 +493,7 @@ pub mod module {
     pub fn func$0() {}
 }
 "#,
-            "foo::module::func",
+            "foo::lib::module::func",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );
@@ -510,7 +510,7 @@ pub mod module {
     }
 }
 "#,
-            "foo::module::MyTrait::func",
+            "foo::lib::module::MyTrait::func",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );
@@ -527,7 +527,7 @@ pub mod module {
     }
 }
 "#,
-            "foo::module::MyTrait::MY_CONST",
+            "foo::lib::module::MyTrait::MY_CONST",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );
@@ -544,7 +544,7 @@ pub mod module {
     }
 }
 "#,
-            "foo::module::MyTrait::MyType",
+            "foo::lib::module::MyTrait::MyType",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );
@@ -565,7 +565,7 @@ pub mod module {
     }
 }
 "#,
-            "foo::module::impl::MyStruct::MyTrait::func",
+            "foo::lib::module::impl::MyStruct::MyTrait::func",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );
@@ -585,7 +585,7 @@ pub struct St {
     pub a: i32,
 }
 "#,
-            "foo::St::a",
+            "foo::lib::St::a",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Import,
         );
@@ -607,7 +607,7 @@ pub mod module {
     }
 }
 "#,
-            "foo::module::func",
+            "foo::lib::module::func",
             r#"PackageInformation { name: "foo", repo: Some("https://a.b/foo.git"), version: Some("0.1.0") }"#,
             MonikerKind::Export,
         );

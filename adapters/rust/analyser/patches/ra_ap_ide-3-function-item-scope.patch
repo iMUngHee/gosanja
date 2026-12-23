@@ -1,7 +1,8 @@
+diff -ruN a/src/static_index.rs b/src/static_index.rs
 --- a/src/static_index.rs
 +++ b/src/static_index.rs
 @@ -3,7 +3,10 @@
-
+ 
  use arrayvec::ArrayVec;
  use either::Either;
 -use hir::{Crate, Module, Semantics, db::HirDatabase};
@@ -21,7 +22,7 @@
 +    AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
 +    ast::{self, HasName},
 +};
-
+ 
  use crate::navigation_target::UpmappingResult;
  use crate::{
      Analysis, Fold, HoverConfig, HoverResult, TryToNav,
@@ -30,7 +31,7 @@
 +    moniker::{Moniker, MonikerResult, SymbolInformationKind, def_to_kind, def_to_moniker},
      parent_module::crates_for,
  };
-
+ 
 @@ -74,6 +80,9 @@
      pub definition_body: Option<FileRange>,
      pub references: Vec<ReferenceData>,
@@ -44,7 +45,7 @@
 @@ -161,6 +170,188 @@
      None
  }
-
+ 
 +/// The written name of an item and the function whose body directly contains it.
 +fn function_item<'db>(
 +    sema: &Semantics<'db, RootDatabase>,
@@ -230,7 +231,7 @@
  pub enum VendoredLibrariesConfig<'a> {
      Included { workspace_root: &'a VfsPath },
      Excluded,
-@@ -210,6 +401,14 @@
+@@ -211,6 +402,14 @@
                  *it
              } else {
                  let nav = def.try_to_nav(&sema).map(UpmappingResult::call_site);
@@ -245,7 +246,7 @@
                  let it = self.tokens.insert(TokenStaticData {
                      documentation: documentation_for_definition(&sema, def, scope_node),
                      hover: hover_config.as_ref().map(|hover_config| {
-@@ -226,16 +425,14 @@
+@@ -227,16 +426,14 @@
                              display_target,
                          )
                      }),

@@ -6,6 +6,23 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Rust adapter: rust-analyzer 0.0.373
+
+The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer
+0.0.373+gosanja.1`, and an index and `result.json` name it so. No interface
+changes.
+
+- An overloaded operator is one reference, at the operator. The older
+  analyser also recorded the white space on either side, so `a + b` gave
+  three. A fresh index of a Rust project loses those extra reference
+  sites, and its reference counts drop accordingly.
+- Snapshot keys stay the same. rust-analyzer now puts the Cargo target in
+  its symbols; the adapter's copy leaves it out, because a file that two
+  targets compile would lose the references of one of them.
+
+To compare with a snapshot of an older release, index both sources with
+this one; otherwise the removed sites show as changes.
+
 ## 0.7.1
 
 Gosanja and its Rust adapter are 0.7.1. The Go adapter remains at 0.2.1

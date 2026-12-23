@@ -78,8 +78,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.358 with four patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.358+gosanja.3`, the last number counting the patch sets. It reads the
+0.0.373 with five patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.373+gosanja.1`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -742,8 +742,8 @@ its root file.
   no reference for at its line: a call made by generated code, a call through a macro that
   supplies the parentheses, or a call written over two lines when the compiler's line is not
   the reference's. An overloaded operator is treated like any call and gives a row only where
-  the index references its implementation at the operator. rust-analyzer 0.3.3049 does: for
-  `a + b` it gives three one-character references, of which only the `+` counts.
+  the index references its implementation at the operator. The analyser does: for `a + b` it
+  gives one reference, at the `+`.
 - **`cfg(test)`.** The indexer and the build can differ, as rust-analyzer indexes with
   `cfg(test)` on and the build compiles without it. A row needs both records, so a
   difference costs rows and never adds one.

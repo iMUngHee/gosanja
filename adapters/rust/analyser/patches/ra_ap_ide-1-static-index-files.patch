@@ -25,7 +25,7 @@ diff -ruN a/src/static_index.rs b/src/static_index.rs
          let root = sema.parse_guess_edition(file_id).syntax().clone();
          let edition = sema.attach_first_edition(file_id).edition(sema.db);
          let display_target = match sema.first_crate(file_id) {
-@@ -272,14 +277,16 @@
+@@ -273,14 +278,16 @@
          self.files.push(result);
      }
  
@@ -47,7 +47,7 @@ diff -ruN a/src/static_index.rs b/src/static_index.rs
                  let file_id = module.definition_source_file_id(db).original_file(db);
                  let source_root =
                      db.file_source_root(file_id.file_id(&analysis.db)).source_root_id(db);
-@@ -290,9 +297,26 @@
+@@ -291,9 +298,26 @@
                          .is_some_and(|module_path| module_path.starts_with(workspace_root)),
                      VendoredLibrariesConfig::Excluded => false,
                  };
@@ -76,7 +76,7 @@ diff -ruN a/src/static_index.rs b/src/static_index.rs
              let mut this = StaticIndex {
                  files: vec![],
                  tokens: Default::default(),
-@@ -300,20 +324,77 @@
+@@ -301,20 +325,77 @@
                  db,
                  include_hovers,
                  def_map: Default::default(),

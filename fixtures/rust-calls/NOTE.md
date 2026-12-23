@@ -74,8 +74,8 @@ Both commands exit 0 with no warnings. `calls-app` and `calls-twin` exit 0.
 `index.scip` is made by `fixtures/regenerate.sh rust-calls`, which copies the fixture to
 `/tmp/gosanja-fixtures/rust-calls`, runs the Rust adapter's base layer there in the
 environment the script makes, and copies the index back; the same run makes `expected/`. The
-analyser was the adapter's own, `rust-analyzer 0.0.358+gosanja.3`. The index is 119 850
-bytes, with sha256 `dbc3ceb6ddcac7e678505fd6640bc50689c9adf0a44357ac6a2aba98653339cd`. A
+analyser was the adapter's own, `rust-analyzer 0.0.373+gosanja.1`. The index is 115 904
+bytes, with sha256 `3b21d43e5e1532609c65904472c9bb4b1a7336fca2d3f34803e539ae9d12ca95`. A
 second run gave the same bytes.
 
 On stderr, rust-analyzer reports duplicate symbols for:
@@ -159,14 +159,14 @@ structs, which rust-analyzer gives one symbol. They are constructors, not calls.
 
 ## Totals
 
-336 sites:
+304 sites:
 
 | Expected | Sites |
 | --- | --- |
 | none: step 2 | 98 |
 | row | 79 |
 | none: step 5 | 34 |
-| same call | 34 |
+| same call | 2 |
 | constructor | 25 |
 | none: step 4 | 21 |
 | not a call | 13 |
@@ -176,16 +176,12 @@ structs, which rust-analyzer gives one symbol. They are constructors, not calls.
 | none: indirect | 5 |
 | none: step 3 | 5 |
 | none: coroutine | 3 |
-| **all sites** | 336 |
+| **all sites** | 304 |
 
-- *Same call* counts two kinds of site:
-  - the white-space references beside an operator: the index gives one operator three
-    one-character references (space, operator, space), and the operator's own reference is
-    the site;
-  - the two `(leaf)()` call nodes that duplicate a reference.
+- *Same call* counts the two `(leaf)()` call nodes that duplicate a reference.
 - *Closure*, *coroutine* and *indirect* mean that the callee is no definition (a closure's or
   a coroutine's body) or that the call is through a pointer or vtable.
-- Beyond the 336 sites, 11 instructions are written by macros and have no reference of their
+- Beyond the 304 sites, 11 instructions are written by macros and have no reference of their
   own. None of them gives a row (see "Calls written by macros" below).
 
 The rows add up to 80 relations and 86 evidence entries. Each `row?` is counted at its
@@ -253,11 +249,8 @@ Each construct, where it is, and what part one expects. Line numbers are those o
 
 Each item was read from the index dump and can be found in the site table.
 
-1. **Operators.** One `+` gives three one-character references: the space (326:14), `+`
-   (326:15) and the space (326:16). Only `+` is an operator token, so step 4 counts one. Under
-   a reading of "an operator and no name" that counted every reference that is not a name,
-   the spaces would count as well. The `^` on `u32` gives the same three references, outside
-   the project.
+1. **Operators.** One `+` gives one reference, at the operator token (326:15), and step 4
+   counts it. The `^` on `u32` gives one too, outside the project.
 2. **Macro arguments and templates.**
    - A call in the arguments of a macro has a reference when the expansion uses the argument
      as an expression: `pin!(after_await())` at 58:27, and `save!(leaf())` at 579:11.
@@ -321,9 +314,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 12:28b/28u | index, call node | `[11, 27, 11, 36]` | S11 `token_stream/impl#[TokenStream][IntoIterator]into_iter().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 13:36b/36u | index, call node | `[12, 35, 12, 39]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 15:22b/22u | index, call node | `[14, 21, 14, 30]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 15:33b/33u | index | `[14, 32, 14, 33]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 15:34b/34u | index | `[14, 33, 14, 35]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 15:36b/36u | index | `[14, 35, 14, 36]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 15:34b/34u | index | `[14, 33, 14, 35]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 16:58b/58u | index, call node | `[15, 57, 15, 61]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 18:25b/25u | index, call node | `[17, 24, 17, 33]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 28:22b/22u | index, call node | `[27, 21, 27, 31]` | S15 `impl_parts().` | yes / 1 (1) | calls-derive/src/lib.rs:36 `impl_parts().` | none | - | step 4: no function or method definition holds the counted references on 28 |
@@ -337,9 +328,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 37:27b/27u | index, call node | `[36, 26, 36, 35]` | S11 `token_stream/impl#[TokenStream][IntoIterator]into_iter().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 39:36b/36u | index, call node | `[38, 35, 38, 39]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 41:46b/46u | index, call node | `[40, 45, 40, 54]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 41:57b/57u | index | `[40, 56, 40, 57]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 41:58b/58u | index | `[40, 57, 40, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 41:60b/60u | index | `[40, 59, 40, 60]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 41:58b/58u | index | `[40, 57, 40, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 42:62b/62u | index, call node | `[41, 61, 41, 65]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 43:26b/26u | call node only | `[42, 25, 42, 29]` | S20 `option/Option#Some#` | yes / 1 (1) | - | constructor | - | a constructor: no function is called [part 2] |
 | 43:36b/36u | index, call node | `[42, 35, 42, 44]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -347,9 +336,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 46:80b/80u | index, call node | `[45, 79, 45, 86]` | S22 `fn_span().` | yes / 1 (1) | calls-derive/src/lib.rs:53 `fn_span().` | row | 1 |  |
 | 46:93b/93u | index, call node | `[45, 92, 45, 98]` | S23 `impl#[Group]stream().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 56:22b/22u | index, call node | `[55, 21, 55, 30]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 56:33b/33u | index | `[55, 32, 55, 33]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 56:34b/34u | index | `[55, 33, 55, 35]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 56:36b/36u | index | `[55, 35, 55, 36]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 56:34b/34u | index | `[55, 33, 55, 35]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 58:26b/26u | index, call node | `[57, 25, 57, 29]` | S24 `impl#[Ident]span().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 65:24b/24u | index, call node | `[64, 23, 64, 26]` | S25 `` vec/impl#[`Vec<T>`]new(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 68:36b/36u | index, call node | `[67, 35, 67, 38]` | S26 `impl#[Group]new().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -381,9 +368,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 107:27b/27u | index, call node | `[106, 26, 106, 35]` | S11 `token_stream/impl#[TokenStream][IntoIterator]into_iter().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 109:36b/36u | index, call node | `[108, 35, 108, 39]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 111:46b/46u | index, call node | `[110, 45, 110, 54]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 111:57b/57u | index | `[110, 56, 110, 57]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 111:58b/58u | index | `[110, 57, 110, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 111:60b/60u | index | `[110, 59, 110, 60]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 111:58b/58u | index | `[110, 57, 110, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 112:62b/62u | index, call node | `[111, 61, 111, 65]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 113:26b/26u | call node only | `[112, 25, 112, 29]` | S20 `option/Option#Some#` | yes / 1 (1) | - | constructor | - | a constructor: no function is called [part 2] |
 | 113:36b/36u | index, call node | `[112, 35, 112, 44]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -391,9 +376,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 117:47b/47u | index, call node | `[116, 46, 116, 55]` | S11 `token_stream/impl#[TokenStream][IntoIterator]into_iter().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 118:47b/47u | index, call node | `[117, 46, 117, 50]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 120:34b/34u | index, call node | `[119, 33, 119, 42]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 120:45b/45u | index | `[119, 44, 119, 45]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 120:46b/46u | index | `[119, 45, 119, 47]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 120:48b/48u | index | `[119, 47, 119, 48]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 120:46b/46u | index | `[119, 45, 119, 47]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 121:69b/69u | index, call node | `[120, 68, 120, 72]` | S12 `token_stream/impl#[IntoIter][Iterator]next().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 123:36b/36u | index, call node | `[122, 35, 122, 41]` | S21 `` option/impl#[`Option<T>`]expect(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 123:77b/77u | index, call node | `[122, 76, 122, 85]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -401,9 +384,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 137:25b/25u | index, call node | `[136, 24, 136, 27]` | S25 `` vec/impl#[`Vec<T>`]new(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 139:23b/23u | index, call node | `[138, 22, 138, 27]` | S16 `impl#[TokenStream][Clone]clone().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 141:46b/46u | index, call node | `[140, 45, 140, 54]` | S13 `string/impl#[T][ToString]to_string().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 141:57b/57u | index | `[140, 56, 140, 57]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 141:58b/58u | index | `[140, 57, 140, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 141:60b/60u | index | `[140, 59, 140, 60]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 141:58b/58u | index | `[140, 57, 140, 59]` | S14 `` string/impl#[String][`PartialEq<&str>`]eq(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 143:22b/22u | index, call node | `[142, 21, 142, 27]` | S34 `` vec/impl#[`Vec<T, A>`][`Extend<T>`]extend(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 143:34b/34u | index, call node | `[142, 33, 142, 38]` | S16 `impl#[TokenStream][Clone]clone().` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 149:14b/14u | index, call node | `[148, 13, 148, 17]` | S31 `` vec/impl#[`Vec<T, A>`]push(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
@@ -457,9 +438,7 @@ The symbol ids refer to the table "Symbols" at the end.
 | 34:6b/6u | index, call node | `[33, 5, 33, 10]` | S55 `twice().` | yes / 2 (2) | calls-lib/src/lib.rs:28 `twice().` | row | 1 |  |
 | 34:18b/18u | index, call node | `[33, 17, 33, 22]` | S55 `twice().` | yes / 2 (2) | calls-lib/src/lib.rs:28 `twice().` | row | 1 |  |
 | 39:9b/9u | index, call node | `[38, 8, 38, 12]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
-| 40:10b/10u | index | `[39, 9, 39, 10]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 40:11b/11u | index | `[39, 10, 39, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 40:12b/12u | index | `[39, 11, 39, 12]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 40:11b/11u | index | `[39, 10, 39, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 45:5b/5u | index, call node | `[44, 4, 44, 14]` | S57 `make_adder().` | yes / 1 (1) | calls-lib/src/lib.rs:37 `make_adder().` | row | 1 | corrected: the reference to `make_adder` is followed by `(`; only the call of the returned closure, the next site, has no row |
 | 45:5b/5u | call node only | none | - | - | a closure's body | none | - | closure: step 3: the callee is the returned closure's body, which has no definition |
 | 53:13b/13u | index, call node | `[52, 12, 52, 17]` | S58 `ready().` | yes / 1 (1) | calls-lib/src/lib.rs:48 `ready().` | row | 1 |  |
@@ -528,13 +507,9 @@ The symbol ids refer to the table "Symbols" at the end.
 | 312:6b/6u | index, call node | `[311, 5, 311, 9]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 312:14b/14u | index, call node | `[311, 13, 311, 17]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 321:9b/9u | call node only | `[320, 8, 320, 14]` | S91 `Meters#` | yes / 1 (1) | - | constructor | - | a constructor: no function is called [part 2] |
-| 321:22b/22u | index | `[320, 21, 320, 22]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 321:23b/23u | index | `[320, 22, 320, 23]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 321:24b/24u | index | `[320, 23, 320, 24]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 321:23b/23u | index | `[320, 22, 320, 23]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 326:5b/5u | call node only | `[325, 4, 325, 10]` | S91 `Meters#` | yes / 2 (2) | - | constructor | - | a constructor: no function is called [part 2] |
-| 326:14b/14u | index | `[325, 13, 325, 14]` | S92 `` impl#[Meters][`Add<Self>`]add(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 326:15b/15u | index | `[325, 14, 325, 15]` | S92 `` impl#[Meters][`Add<Self>`]add(). `` | yes / 3 (1) | calls-lib/src/lib.rs:320 `` impl#[Meters][`Add<Self>`]add(). `` | row | 1 |  |
-| 326:16b/16u | index | `[325, 15, 325, 16]` | S92 `` impl#[Meters][`Add<Self>`]add(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 326:15b/15u | index | `[325, 14, 325, 15]` | S92 `` impl#[Meters][`Add<Self>`]add(). `` | yes / 1 (1) | calls-lib/src/lib.rs:320 `` impl#[Meters][`Add<Self>`]add(). `` | row | 1 |  |
 | 326:17b/17u | call node only | `[325, 16, 325, 22]` | S91 `Meters#` | yes / 2 (2) | - | constructor | - | a constructor: no function is called [part 2] |
 | 330:5b/5u | index, call node | `[329, 4, 329, 16]` | S93 `shared_entry().` | yes / 1 (1) | calls-lib/src/lib.rs:138 `shared_entry().` | row | 1 |  |
 | 335:5b/5u | index, call node | `[334, 4, 334, 8]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | no instruction: `cfg(test)`: `only_in_test` is not compiled |
@@ -598,44 +573,30 @@ The symbol ids refer to the table "Symbols" at the end.
 | 579:11b/11u | index | `[578, 10, 578, 14]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 584:9b/9u | call node only | `[583, 8, 583, 16]` | S117 `local 48` | yes / 1 (1) | a closure's body | none | - | closure: step 3: the callee is the closure's body |
 | 586:17b/17u | index, call node | `[585, 16, 585, 21]` | S118 `inner().` | yes / 1 (1) | calls-lib/src/lib.rs:580 `inner().` | row | 1 |  |
-| 587:10b/10u | index | `[586, 9, 586, 10]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 587:11b/11u | index | `[586, 10, 586, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 587:12b/12u | index | `[586, 11, 586, 12]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 587:11b/11u | index | `[586, 10, 586, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 587:13b/13u | index, call node | `[586, 12, 586, 18]` | S3 `direct().` | yes / 1 (1) | calls-lib/src/lib.rs:16 `direct().` | row | 1 |  |
 | 594:13b/13u | parser only | none | - | - | a closure's body | none | - | closure: step 3: the callee is the body of the closure in the nested `run`, which has no definition |
 | 594:24b/24u | index | `[593, 23, 593, 27]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: the innermost written item at the site is `fn run` (592), not the caller |
 | 594:55b/55u | index, call node | `[593, 54, 593, 58]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 595:34b/34u | index | `[594, 33, 594, 36]` | S119 `nested_run/run().` | no / 1 (0) | - | not a call | - | the outer `run` taken as a value |
-| 596:14b/14u | index | `[595, 13, 595, 14]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 596:15b/15u | index | `[595, 14, 595, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 596:16b/16u | index | `[595, 15, 595, 16]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 596:15b/15u | index | `[595, 14, 595, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 596:17b/17u | call node only | `[595, 16, 595, 21]` | S120 `local 51` | yes / 1 (1) | any function of that type passed in | none | - | indirect: no direct callee: a call through a function pointer |
 | 604:48b/48u | index | `[603, 47, 603, 51]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | none | - | corrected reason (the outcome was already none): step 4: the line's two references to `leaf` lie in `nested` and in the outer `run` |
 | 604:56b/56u | call node only | `[603, 55, 603, 58]` | S121 `const_run/run.` | yes / 1 (1) | any function of that type passed in | none | - | indirect: no direct callee: the constant `run` is a function pointer |
 | 604:83b/83u | index, call node | `[603, 82, 603, 86]` | S1 `leaf().` | yes / 2 (2) | calls-lib/src/lib.rs:12 `leaf().` | none | - | corrected: step 4: the line's two references to `leaf` lie in `nested` and in the outer `run`, so neither instruction has a row |
 | 605:34b/34u | index | `[604, 33, 604, 39]` | S122 `const_run/nested().` | no / 1 (0) | - | not a call | - | `nested` taken as a value |
-| 606:14b/14u | index | `[605, 13, 605, 14]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 606:15b/15u | index | `[605, 14, 605, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 3 (1) | outside the project | none | - | step 2, no code: outside the project |
-| 606:16b/16u | index | `[605, 15, 605, 16]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 3 (1) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 606:15b/15u | index | `[605, 14, 605, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 1 (1) | outside the project | none | - | step 2, no code: outside the project |
 | 606:17b/17u | call node only | `[605, 16, 605, 21]` | S123 `local 53` | yes / 1 (1) | any function of that type passed in | none | - | indirect: no direct callee: a call through a function pointer |
 | 614:28b/28u | index, call node | `[613, 27, 613, 31]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: the site's line 614 is taken (macro_rules! definition) |
 | 615:29b/29u | index, call node | `[614, 28, 614, 32]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
 | 618:17b/17u | call node only | none | - | - | a closure's body | none | - | closure: step 3: the callee is the closure's body |
-| 621:14b/14u | index | `[620, 13, 620, 14]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 621:15b/15u | index | `[620, 14, 620, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 6 (2) | outside the project | none | - | step 2, no code: outside the project |
-| 621:16b/16u | index | `[620, 15, 620, 16]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 621:23b/23u | index | `[620, 22, 620, 23]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 621:24b/24u | index | `[620, 23, 620, 24]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 6 (2) | outside the project | none | - | step 2, no code: outside the project |
-| 621:25b/25u | index | `[620, 24, 620, 25]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 621:15b/15u | index | `[620, 14, 620, 15]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 2 (2) | outside the project | none | - | step 2, no code: outside the project |
+| 621:24b/24u | index | `[620, 23, 620, 24]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 2 (2) | outside the project | none | - | step 2, no code: outside the project |
 | 621:33b/33u | index, call node | `[620, 32, 620, 35]` | S124 `templated/inner/run().` | yes / 1 (1) | calls-lib/src/lib.rs:617 `templated/inner/run().` | row | 1 |  |
 | 627:45b/45u | index, call node | `[626, 44, 626, 48]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: the site's line 627 is taken (struct under derive) |
 | 628:18b/18u | index, call node | `[627, 17, 627, 21]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |
-| 629:10b/10u | index | `[628, 9, 628, 10]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 629:11b/11u | index | `[628, 10, 628, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 6 (2) | outside the project | none | - | step 2, no code: outside the project |
-| 629:12b/12u | index | `[628, 11, 628, 12]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 629:19b/19u | index | `[628, 18, 628, 19]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
-| 629:20b/20u | index | `[628, 19, 628, 20]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 6 (2) | outside the project | none | - | step 2, no code: outside the project |
-| 629:21b/21u | index | `[628, 20, 628, 21]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | no / 6 (2) | - | same call | - | the white space beside an operator: the index gives one operator three one-character references (space, operator, space); the operator's own is the site |
+| 629:11b/11u | index | `[628, 10, 628, 11]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 2 (2) | outside the project | none | - | step 2, no code: outside the project |
+| 629:20b/20u | index | `[628, 19, 628, 20]` | S56 `` ops/bit/impl#[u32][`BitXor<Self>`]bitxor(). `` | yes / 2 (2) | outside the project | none | - | step 2, no code: outside the project |
 | 634:87b/87u | index, call node | `[633, 86, 633, 90]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: signature: line 634, which the caller's signature touches, is taken (struct under derive) |
 | 640:58b/58u | index, call node | `[639, 57, 639, 61]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | none | - | step 5: signature: line 640, which the caller's signature touches, is taken (struct under derive) |
 | 646:9b/9u | index, call node | `[645, 8, 645, 12]` | S1 `leaf().` | yes / 1 (1) | calls-lib/src/lib.rs:12 `leaf().` | row | 1 |  |

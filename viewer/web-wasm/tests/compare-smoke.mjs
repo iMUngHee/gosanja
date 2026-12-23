@@ -63,9 +63,9 @@ try {
 
   const exterior = new Set((await rows("externals.jsonl")).map((row) => row.key));
   const relation = (await rows("relations.jsonl")).find(
-    (row) => row.rel === "ref" && exterior.has(row.to) && row.sites.length > 1,
+    (row) => row.rel === "ref" && exterior.has(row.to),
   );
-  const [path, ...range] = relation.sites[1];
+  const [path, ...range] = relation.sites[0];
   const site = { side: "old", from: relation.from, to: relation.to, roles: relation.roles, path, range };
   assert.equal(compare.verify_reference_site(site), true);
   for (const changed of [

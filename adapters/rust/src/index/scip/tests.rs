@@ -108,6 +108,15 @@ fn project_source(source: &str, cargo: &CargoConfig) -> Project {
         fs::write(path.join(format!("src/m{n:03}.rs")), module).expect("write");
     }
     fs::write(path.join("src/lib.rs"), lib).expect("write");
+    opened(alone, dir, path, cargo)
+}
+
+fn opened(
+    alone: std::sync::MutexGuard<'static, ()>,
+    dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+    cargo: &CargoConfig,
+) -> Project {
     let load = LoadCargoConfig {
         load_out_dirs_from_check: false,
         with_proc_macro_server: ProcMacroServerChoice::None,
@@ -272,6 +281,79 @@ fn the_index_holds_definitions_references_and_local_symbols() {
             .iter()
             .any(|information| information.symbol == "local 1")
     );
+}
+
+/// A package `probe` of these files, loaded as [`project`] is.
+fn package(files: &[(&str, &str)]) -> Project {
+    let alone = ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().canonicalize().expect("resolvable").join("probe");
+    let manifest = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    for (file, text) in [("Cargo.toml", manifest)].iter().chain(files) {
+        let file = path.join(file);
+        fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
+        fs::write(file, text).expect("write");
+    }
+    opened(alone, dir, path, &CargoConfig::default())
+}
+
+#[test]
+fn an_operator_is_referred_to_at_its_token_alone() {
+    let source = "#![feature(lang_items, no_core)]
+#![no_core]
+#[lang = \"sized\"]
+pub trait Sized {}
+#[lang = \"add\"]
+pub trait Add<Rhs = Self> {
+    type Output;
+    fn add(self, other: Rhs) -> Self::Output;
+}
+pub struct Sum;
+impl Add for Sum {
+    type Output = Sum;
+    fn add(self, _: Sum) -> Sum {
+        Sum
+    }
+}
+pub fn total(left: Sum, right: Sum) -> Sum {
+    left + right
+}
+";
+    let (index, _) = package(&[("src/lib.rs", source)]).index(PART, 1);
+    let sites: Vec<_> = document(&index, "src/lib.rs")
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.range[0] == 17 && occurrence.symbol.ends_with("add()."))
+        .map(|occurrence| occurrence.range.clone())
+        .collect();
+    assert_eq!(sites, [[17, 9, 10]]);
+}
+
+#[test]
+fn test_targets_that_share_a_file_refer_to_its_one_definition() {
+    let test = "mod support;\nfn run() { support::go() }\n";
+    let (index, _) = package(&[
+        ("src/lib.rs", ""),
+        ("tests/support/mod.rs", "pub fn go() {}\n"),
+        ("tests/first.rs", test),
+        ("tests/second.rs", test),
+    ])
+    .index(PART, 1);
+    let named = |file: &str, line: i32, start: i32| {
+        document(&index, file)
+            .occurrences
+            .iter()
+            .find(|occurrence| occurrence.range[..2] == [line, start])
+            .map(|occurrence| (occurrence.symbol.clone(), occurrence.symbol_roles))
+            .expect("an occurrence at the name")
+    };
+    let (definition, role) = named("tests/support/mod.rs", 0, 7);
+    assert_eq!(role, SymbolRole::Definition as i32);
+    for file in ["tests/first.rs", "tests/second.rs"] {
+        assert_eq!(named(file, 1, 20), (definition.clone(), 0), "{file}");
+    }
 }
 
 #[test]
@@ -808,7 +890,7 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
         let label = ra_ap_hir::attach_db(db, || {
             krate.display_name(db).expect("the unit name").to_string()
         });
-        cut.extend(parts(Some(&(krate, label)), &files));
+        cut.extend(parts(Some(&(krate, label)), &vfs, &files));
     }
     let split = SplitScope {
         package_names: units
@@ -983,17 +1065,19 @@ fn batches_stay_within_their_bounds_and_leave_nothing_behind() {
     );
 }
 
+/// The analyser lists the modules of a crate in an order that differs between runs.
 #[test]
-fn files_are_cut_into_parts_of_twenty_five_in_order() {
+fn files_are_cut_into_parts_of_twenty_five_in_path_order() {
     let project = project();
-    let files = project.files();
-    let cut = parts(None, &files);
+    let mut files = project.files();
+    let cut = parts(None, &project.vfs, &files);
     assert_eq!(cut.len(), files.len().div_ceil(PART));
     assert!(
         cut.iter()
             .all(|part| part.unit.is_none() && part.files.len() <= PART)
     );
     let joined: Vec<FileId> = cut.into_iter().flat_map(|part| part.files).collect();
+    files.sort_by_key(|file| project.vfs.file_path(*file));
     assert_eq!(joined, files);
 }
 
@@ -1015,8 +1099,12 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
         })
     };
     // The same files twice, as two units of one crate would give them.
-    let mut cut = parts(Some(&(krate, "unit-3".to_owned())), &files);
-    cut.extend(parts(Some(&(krate, "unit-10".to_owned())), &files));
+    let mut cut = parts(Some(&(krate, "unit-3".to_owned())), &project.vfs, &files);
+    cut.extend(parts(
+        Some(&(krate, "unit-10".to_owned())),
+        &project.vfs,
+        &files,
+    ));
     let index = index(
         &mut project.host,
         &project.vfs,
@@ -1048,8 +1136,8 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
 fn a_file_given_twice_outside_a_crates_view_is_refused() {
     let mut project = project();
     let files = project.files();
-    let mut cut = parts(None, &files);
-    cut.extend(parts(None, &files));
+    let mut cut = parts(None, &project.vfs, &files);
+    cut.extend(parts(None, &project.vfs, &files));
     index(
         &mut project.host,
         &project.vfs,

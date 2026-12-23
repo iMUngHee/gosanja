@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.98"
 name = "ra_ap_ide"
-version = "0.0.358"
+version = "0.0.373"
 authors = ["rust-analyzer team"]
 build = false
 autolib = false
@@ -39,7 +39,7 @@ doctest = false
 version = "0.7.6"
 
 [dependencies.cfg]
-version = "=0.0.358"
+version = "=0.0.373"
 features = [
     "tt",
     "syntax",
@@ -56,34 +56,34 @@ version = "0.1.4"
 version = "1.15.0"
 
 [dependencies.hir]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_hir"
 
 [dependencies.ide-assists]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_ide_assists"
 
 [dependencies.ide-completion]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_ide_completion"
 
 [dependencies.ide-db]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_ide_db"
 
 [dependencies.ide-diagnostics]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_ide_diagnostics"
 
 [dependencies.ide-ssr]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_ide_ssr"
 
 [dependencies.itertools]
 version = "0.15.0"
 
 [dependencies.macros]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_macros"
 
 [dependencies.nohash-hasher]
@@ -93,7 +93,7 @@ version = "0.2.0"
 version = "11.1.5"
 
 [dependencies.profile]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_profile"
 
 [dependencies.pulldown-cmark]
@@ -115,15 +115,15 @@ features = [
 ]
 
 [dependencies.span]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_span"
 
 [dependencies.stdx]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_stdx"
 
 [dependencies.syntax]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_syntax"
 
 [dependencies.tracing]
@@ -140,8 +140,11 @@ default-features = false
 version = "2.5.4"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))'.dependencies.toolchain]
-version = "=0.0.358"
+version = "=0.0.373"
 package = "ra_ap_toolchain"
+
+[lints.cargo]
+unused_dependencies = "allow"
 
 [lints.clippy]
 assigning_clones = "allow"

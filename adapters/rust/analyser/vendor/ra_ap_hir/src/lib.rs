@@ -38,14 +38,12 @@ mod display;
 #[doc(hidden)]
 pub use hir_def::ModuleId;
 
-use std::{
-    borrow::Borrow,
-    fmt, iter,
-    ops::{ControlFlow, Not},
-};
+use std::{borrow::Borrow, fmt, iter, ops::ControlFlow};
 
 use arrayvec::ArrayVec;
-use base_db::{CrateDisplayName, CrateOrigin, LangCrateOrigin, SourceDatabase, all_crates};
+use base_db::{
+    CrateDisplayName, CrateOrigin, LangCrateOrigin, SourceDatabase, TargetKind, all_crates,
+};
 use either::Either;
 use hir_def::{
     AdtId, AssocItemId, AssocItemLoc, BuiltinDeriveImplId, CallableDefId, ConstId, ConstParamId,
@@ -62,7 +60,7 @@ use hir_def::{
     },
     item_tree::ImportAlias,
     lang_item::LangItemTarget,
-    layout::{self, ReprOptions, TargetDataLayout},
+    layout::{self, LayoutData, ReprOptions, TargetDataLayout},
     per_ns::PerNs,
     resolver::{HasResolver, Resolver},
     signatures::{
@@ -75,7 +73,7 @@ use hir_def::{
     visibility::visibility_from_ast,
 };
 use hir_expand::{builtin::BuiltinDeriveExpander, proc_macro::ProcMacroKind};
-use hir_ty::{
+use hir_ide::{
     GenericPredicates, InferBodyId, InferenceResult, ParamEnvAndCrate, TyDefId, ValueTyDefId,
     all_super_traits, autoderef, check_orphan_rules,
     consteval::try_const_usize,
@@ -87,9 +85,11 @@ use hir_ty::{
     layout::{Layout as TyLayout, RustcEnumVariantIdx, RustcFieldIdx, TagEncoding},
     method_resolution::{self, InherentImpls, MethodResolutionContext},
     mir::interpret_mir,
+    mir_pretty::{MirBodyPretty as _, MirEvalErrorPretty as _},
     next_solver::{
         AliasTy, AnyImplId, ClauseKind, DbInterner, EarlyBinder, ErrorGuaranteed, FnSig,
-        GenericArg, GenericArgs, ParamEnv, PolyFnSig, Region, SolverDefId, Ty, TyKind, TypingMode,
+        GenericArg, GenericArgs, ParamEnv, PolyFnSig, Region, SolverDefId, Ty, TyKind, TypingEnv,
+        TypingMode,
         infer::{DbInternerInferExt, InferCtxt},
     },
     traits::{self, structurally_normalize_ty},
@@ -107,7 +107,7 @@ use syntax::{
     ast::{self, HasName as _, HasVisibility as _},
     format_smolstr,
 };
-use triomphe::Arc;
+use triomphe::{Arc, ThinArc};
 
 use crate::db::HirDatabase;
 
@@ -196,22 +196,24 @@ pub use {
         tt,
     },
     // FIXME: Properly encapsulate mir
-    hir_ty::mir,
-    hir_ty::{
+    hir_ide::mir,
+    hir_ide::{
         CastError, PointerCast, attach_db, attach_db_allow_change,
         consteval::ConstEvalError,
+        db::DropGlue,
         diagnostics::UnsafetyReason,
         display::{ClosureStyle, DisplayTarget, HirDisplay, HirDisplayError, HirWrite},
-        drop::DropGlue,
-        dyn_compatibility::{DynCompatibilityViolation, MethodViolationCode},
+        dyn_compatibility::{AssocConstViolation, MethodViolation},
+        impl_hir_database,
         layout::LayoutError,
         mir::{MirEvalError, MirLowerError},
+        mir_pretty::ConstEvalErrorPretty,
         next_solver::abi::Safety,
         next_solver::{clear_tls_solver_cache, collect_ty_garbage},
         setup_tracing,
     },
     // FIXME: These are needed for import assets, properly encapsulate them.
-    hir_ty::{method_resolution::TraitImpls, next_solver::SimplifiedType},
+    hir_ide::{method_resolution::TraitImpls, next_solver::SimplifiedType},
     intern::{Symbol, sym},
 };
 
@@ -224,7 +226,7 @@ use {
         name::AsName,
         span_map::{ExpansionSpanMap, RealSpanMap, SpanMap},
     },
-    hir_ty::next_solver,
+    hir_ide::next_solver,
 };
 
 /// hir::Crate describes a single crate. It's the main interface with which
@@ -315,6 +317,10 @@ impl Crate {
 
     pub fn display_name(self, db: &dyn HirDatabase) -> Option<CrateDisplayName> {
         self.id.extra_data(db).display_name.clone()
+    }
+
+    pub fn target_kind(self, db: &dyn HirDatabase) -> TargetKind {
+        self.id.data(db).target_kind
     }
 
     pub fn query_external_importables(
@@ -595,6 +601,18 @@ impl Module {
             .map(|module_id| Module { id: *module_id })
             .collect::<Vec<_>>();
         children.into_iter()
+    }
+
+    /// Returns source files brought into this module by item-position `include!` calls.
+    pub fn included_files(
+        self,
+        db: &dyn HirDatabase,
+    ) -> impl Iterator<Item = EditionedFileId> + '_ {
+        hir_def::include_macro_invoc(db, self.id.krate(db))
+            .get(&self.id)
+            .into_iter()
+            .flatten()
+            .map(|&(_, file_id)| file_id)
     }
 
     /// Finds a parent module.
@@ -1129,11 +1147,11 @@ impl EnumVariant {
         let parent_enum = self.parent_enum(db);
         let parent_layout = parent_enum.layout(db)?;
         Ok(match &parent_layout.0.variants {
-            layout::Variants::Multiple { variants, .. } => Layout(
+            layout::Variants::Multiple { .. } => Layout(
                 {
                     let lookup = self.id.lookup(db);
                     let rustc_enum_variant_idx = RustcEnumVariantIdx(lookup.index(db));
-                    Arc::new(variants[rustc_enum_variant_idx].clone())
+                    Arc::new(LayoutData::for_variant(&parent_layout.0, rustc_enum_variant_idx))
                 },
                 db.target_data_layout(parent_enum.krate(db).into()).unwrap(),
             ),
@@ -1521,7 +1539,7 @@ impl Function {
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown();
+                    return Type::unknown(db);
                 };
                 Function::from(trait_method).ty(db)
             }
@@ -1542,7 +1560,7 @@ impl Function {
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown();
+                    return Type::unknown(db);
                 };
                 Function::from(trait_method).fn_ptr_type(db)
             }
@@ -1771,30 +1789,30 @@ impl Function {
         let (target_features, target_feature_is_safe_in_target) = caller
             .map(|caller| {
                 let target_features = match caller.id {
-                    AnyFunctionId::FunctionId(id) => hir_ty::TargetFeatures::from_fn(db, id),
+                    AnyFunctionId::FunctionId(id) => hir_ide::TargetFeatures::from_fn(db, id),
                     AnyFunctionId::BuiltinDeriveImplMethod { .. } => {
-                        hir_ty::TargetFeatures::default()
+                        hir_ide::TargetFeatures::default()
                     }
                 };
                 let target_feature_is_safe_in_target =
                     match &caller.krate(db).id.workspace_data(db).target {
-                        Ok(target) => hir_ty::target_feature_is_safe_in_target(target),
-                        Err(_) => hir_ty::TargetFeatureIsSafeInTarget::No,
+                        Ok(target) => hir_ide::target_feature_is_safe_in_target(target),
+                        Err(_) => hir_ide::TargetFeatureIsSafeInTarget::No,
                     };
                 (target_features, target_feature_is_safe_in_target)
             })
             .unwrap_or_else(|| {
-                (hir_ty::TargetFeatures::default(), hir_ty::TargetFeatureIsSafeInTarget::No)
+                (hir_ide::TargetFeatures::default(), hir_ide::TargetFeatureIsSafeInTarget::No)
             });
         matches!(
-            hir_ty::is_fn_unsafe_to_call(
+            hir_ide::is_fn_unsafe_to_call(
                 db,
                 id,
                 &target_features,
                 call_edition,
                 target_feature_is_safe_in_target
             ),
-            hir_ty::Unsafety::Unsafe
+            hir_ide::Unsafety::Unsafe
         )
     }
 
@@ -1863,7 +1881,7 @@ impl Function {
     }
 }
 
-// Note: logically, this belongs to `hir_ty`, but we are not using it there yet.
+// Note: logically, this belongs to `hir_ide`, but we are not using it there yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     Shared,
@@ -1871,11 +1889,11 @@ pub enum Access {
     Owned,
 }
 
-impl From<hir_ty::next_solver::Mutability> for Access {
-    fn from(mutability: hir_ty::next_solver::Mutability) -> Access {
+impl From<hir_ide::next_solver::Mutability> for Access {
+    fn from(mutability: hir_ide::next_solver::Mutability) -> Access {
         match mutability {
-            hir_ty::next_solver::Mutability::Not => Access::Shared,
-            hir_ty::next_solver::Mutability::Mut => Access::Exclusive,
+            hir_ide::next_solver::Mutability::Not => Access::Shared,
+            hir_ide::next_solver::Mutability::Mut => Access::Exclusive,
         }
     }
 }
@@ -2124,7 +2142,7 @@ impl HasVisibility for Const {
 
 pub struct EvaluatedConst<'db> {
     def: InferBodyId<'db>,
-    allocation: hir_ty::next_solver::Allocation<'db>,
+    allocation: hir_ide::next_solver::Allocation<'db>,
     ty: Ty<'db>,
 }
 
@@ -2273,24 +2291,14 @@ impl Trait {
             .count()
     }
 
-    pub fn dyn_compatibility(&self, db: &dyn HirDatabase) -> Option<DynCompatibilityViolation> {
-        hir_ty::dyn_compatibility::dyn_compatibility(db, self.id)
-    }
-
-    pub fn dyn_compatibility_all_violations(
+    pub fn dyn_compatibility_violations(
         &self,
         db: &dyn HirDatabase,
-    ) -> Option<Vec<DynCompatibilityViolation>> {
-        let mut violations = vec![];
-        _ = hir_ty::dyn_compatibility::dyn_compatibility_with_callback(
-            db,
-            self.id,
-            &mut |violation| {
-                violations.push(violation);
-                ControlFlow::Continue(())
-            },
-        );
-        violations.is_empty().not().then_some(violations)
+    ) -> Vec<DynCompatibilityViolation> {
+        match hir_ide::dyn_compatibility::dyn_compatibility_violations(db, self.id) {
+            Some(violations) => DynCompatibilityViolation::multiple_from_hir(violations),
+            None => Vec::new(),
+        }
     }
 
     /// `#[rust_analyzer::completions(...)]` mode.
@@ -2313,6 +2321,44 @@ impl Trait {
 
     pub fn must_implement_one_of(self, db: &dyn HirDatabase) -> Option<&[Name]> {
         AttrFlags::must_implement_one_of(db, self.id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DynCompatibilityViolation {
+    ExplicitlyDynIncompatible,
+    SizedSelf,
+    SupertraitSelf,
+    SupertraitNonLifetimeBinder,
+    SupertraitConst,
+    Method(Function, MethodViolation),
+    AssocConst(Const, AssocConstViolation),
+    GenericAssocTy(TypeAlias),
+    HasNonCompatibleSuperTrait(Trait, Vec<DynCompatibilityViolation>),
+}
+
+impl DynCompatibilityViolation {
+    fn from_hir(violation: &hir_ide::dyn_compatibility::DynCompatibilityViolation) -> Self {
+        use hir_ide::dyn_compatibility::DynCompatibilityViolation::*;
+        match violation {
+            ExplicitlyDynIncompatible => Self::ExplicitlyDynIncompatible,
+            SizedSelf => Self::SizedSelf,
+            SupertraitSelf => Self::SupertraitSelf,
+            SupertraitNonLifetimeBinder => Self::SupertraitNonLifetimeBinder,
+            SupertraitConst => Self::SupertraitConst,
+            &Method(id, violation) => Self::Method(id.into(), violation),
+            &AssocConst(id, violation) => Self::AssocConst(id.into(), violation),
+            &GenericAssocTy(id) => Self::GenericAssocTy(id.into()),
+            HasNonCompatibleSuperTrait(id, violations) => {
+                Self::HasNonCompatibleSuperTrait((*id).into(), Self::multiple_from_hir(violations))
+            }
+        }
+    }
+
+    fn multiple_from_hir(
+        violations: &ThinArc<(), hir_ide::dyn_compatibility::DynCompatibilityViolation>,
+    ) -> Vec<Self> {
+        violations.slice.iter().map(Self::from_hir).collect()
     }
 }
 
@@ -2390,7 +2436,7 @@ impl BuiltinType {
 
     pub fn i32() -> BuiltinType {
         BuiltinType {
-            inner: hir_def::builtin_type::BuiltinType::Int(hir_ty::primitive::BuiltinInt::I32),
+            inner: hir_def::builtin_type::BuiltinType::Int(hir_ide::primitive::BuiltinInt::I32),
         }
     }
 
@@ -3530,9 +3576,9 @@ impl GenericParam {
             GenericParam::LifetimeParam(it) => it.id.parent,
         };
         let index = match self {
-            GenericParam::TypeParam(it) => hir_ty::type_or_const_param_idx(db, it.id.into()),
+            GenericParam::TypeParam(it) => hir_ide::type_or_const_param_idx(db, it.id.into()),
             GenericParam::ConstParam(_) => return None,
-            GenericParam::LifetimeParam(it) => hir_ty::lifetime_param_idx(db, it.id),
+            GenericParam::LifetimeParam(it) => hir_ide::lifetime_param_idx(db, it.id),
         };
         db.variances_of(parent).get(index as usize).map(Into::into)
     }
@@ -3605,7 +3651,7 @@ impl TypeParam {
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
         let interner = DbInterner::new_no_crate(db);
-        let index = hir_ty::type_or_const_param_idx(db, self.id.into());
+        let index = hir_ide::type_or_const_param_idx(db, self.id.into());
         let ty = Ty::new_param(interner, self.id, index);
         Type::new(self.id.parent(), ty)
     }
@@ -3710,7 +3756,7 @@ impl ConstParam {
 }
 
 fn generic_arg_from_param(db: &dyn HirDatabase, id: TypeOrConstParamId) -> Option<GenericArg<'_>> {
-    let local_idx = hir_ty::type_or_const_param_idx(db, id);
+    let local_idx = hir_ide::type_or_const_param_idx(db, id);
     let defaults = db.generic_defaults(id.parent);
     let ty = defaults.get(local_idx as usize)?;
     // FIXME: This shouldn't be `instantiate_identity()`, we shouldn't leak `TyKind::Param`s.
@@ -3901,7 +3947,7 @@ impl Impl {
                 let loc = id.loc(db);
                 let krate = loc.module(db).krate(db);
                 let interner = DbInterner::new_with(db, krate);
-                let trait_ref = hir_ty::builtin_derive::impl_trait(interner, id)
+                let trait_ref = hir_ide::builtin_derive::impl_trait(interner, id)
                     .instantiate_identity()
                     .skip_norm_wip();
                 Some(TraitRef { owner: TypeOwnerId::BuiltinDeriveImplId(id), trait_ref })
@@ -3920,7 +3966,7 @@ impl Impl {
                 let krate = loc.module(db).krate(db);
                 let interner = DbInterner::new_with(db, krate);
                 let ty =
-                    hir_ty::builtin_derive::impl_trait(interner, id).map_bound(|it| it.self_ty());
+                    hir_ide::builtin_derive::impl_trait(interner, id).map_bound(|it| it.self_ty());
                 Type { owner: TypeOwnerId::BuiltinDeriveImplId(id), ty }
             }
         }
@@ -3977,11 +4023,11 @@ impl Impl {
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub struct TraitRef<'db> {
     owner: TypeOwnerId,
-    trait_ref: hir_ty::next_solver::TraitRef<'db>,
+    trait_ref: hir_ide::next_solver::TraitRef<'db>,
 }
 
 impl<'db> TraitRef<'db> {
-    fn new(owner: GenericDefId, trait_ref: hir_ty::next_solver::TraitRef<'db>) -> Self {
+    fn new(owner: GenericDefId, trait_ref: hir_ide::next_solver::TraitRef<'db>) -> Self {
         Self { owner: TypeOwnerId::GenericDefId(owner), trait_ref }
     }
 
@@ -4166,7 +4212,7 @@ pub struct ClosureCapture<'db> {
     owner: ExpressionStoreOwnerId,
     infer_owner: InferBodyId<'db>,
     closure: ExprId,
-    capture: &'db hir_ty::closure_analysis::CapturedPlace,
+    capture: &'db hir_ide::closure_analysis::CapturedPlace,
 }
 
 impl<'db> ClosureCapture<'db> {
@@ -4180,11 +4226,9 @@ impl<'db> ClosureCapture<'db> {
 
     /// Returns whether this place has any field (aka. non-deref) projections.
     pub fn has_field_projections(&self) -> bool {
-        self.capture
-            .place
-            .projections
-            .iter()
-            .any(|proj| matches!(proj.kind, hir_ty::closure_analysis::ProjectionKind::Field { .. }))
+        self.capture.place.projections.iter().any(|proj| {
+            matches!(proj.kind, hir_ide::closure_analysis::ProjectionKind::Field { .. })
+        })
     }
 
     pub fn usages(&self) -> CaptureUsages<'db> {
@@ -4193,16 +4237,16 @@ impl<'db> ClosureCapture<'db> {
 
     pub fn kind(&self) -> CaptureKind {
         match self.capture.info.capture_kind {
-            hir_ty::closure_analysis::UpvarCapture::ByValue => CaptureKind::Move,
-            hir_ty::closure_analysis::UpvarCapture::ByUse => CaptureKind::SharedRef, // Good enough?
-            hir_ty::closure_analysis::UpvarCapture::ByRef(
-                hir_ty::closure_analysis::BorrowKind::Immutable,
+            hir_ide::closure_analysis::UpvarCapture::ByValue => CaptureKind::Move,
+            hir_ide::closure_analysis::UpvarCapture::ByUse => CaptureKind::SharedRef, // Good enough?
+            hir_ide::closure_analysis::UpvarCapture::ByRef(
+                hir_ide::closure_analysis::BorrowKind::Immutable,
             ) => CaptureKind::SharedRef,
-            hir_ty::closure_analysis::UpvarCapture::ByRef(
-                hir_ty::closure_analysis::BorrowKind::UniqueImmutable,
+            hir_ide::closure_analysis::UpvarCapture::ByRef(
+                hir_ide::closure_analysis::BorrowKind::UniqueImmutable,
             ) => CaptureKind::UniqueSharedRef,
-            hir_ty::closure_analysis::UpvarCapture::ByRef(
-                hir_ty::closure_analysis::BorrowKind::Mutable,
+            hir_ide::closure_analysis::UpvarCapture::ByRef(
+                hir_ide::closure_analysis::BorrowKind::Mutable,
             ) => CaptureKind::MutableRef,
         }
     }
@@ -4212,8 +4256,8 @@ impl<'db> ClosureCapture<'db> {
         let mut result = self.local().name(db).display(db, edition).to_string();
         for (i, proj) in self.capture.place.projections.iter().enumerate() {
             match proj.kind {
-                hir_ty::closure_analysis::ProjectionKind::Deref => {}
-                hir_ty::closure_analysis::ProjectionKind::Field { field_idx, variant_idx } => {
+                hir_ide::closure_analysis::ProjectionKind::Deref => {}
+                hir_ide::closure_analysis::ProjectionKind::Field { field_idx, variant_idx } => {
                     let ty = self.capture.place.ty_before_projection(i);
                     match ty.kind() {
                         TyKind::Tuple(_) => format_to!(result, "_{field_idx}"),
@@ -4244,8 +4288,8 @@ impl<'db> ClosureCapture<'db> {
         let mut last_derefs = 0;
         for (i, proj) in self.capture.place.projections.iter().enumerate() {
             match proj.kind {
-                hir_ty::closure_analysis::ProjectionKind::Deref => last_derefs += 1,
-                hir_ty::closure_analysis::ProjectionKind::Field { field_idx, variant_idx } => {
+                hir_ide::closure_analysis::ProjectionKind::Deref => last_derefs += 1,
+                hir_ide::closure_analysis::ProjectionKind::Field { field_idx, variant_idx } => {
                     last_derefs = 0;
 
                     let ty = self.capture.place.ty_before_projection(i);
@@ -4296,7 +4340,7 @@ pub enum CaptureKind {
 #[derive(Debug, Clone)]
 pub struct CaptureUsages<'db> {
     parent: ExpressionStoreOwnerId,
-    sources: &'db [hir_ty::closure_analysis::CaptureSourceStack],
+    sources: &'db [hir_ide::closure_analysis::CaptureSourceStack],
 }
 
 impl CaptureUsages<'_> {
@@ -4458,7 +4502,7 @@ impl<'db> PartialEq for Type<'db> {
         if self.ty != other.ty {
             return false;
         }
-        hir_ty::with_attached_db(|db| {
+        hir_ide::with_attached_db(|db| {
             self.owner.can_rebase_into(db, other.owner, self.ty)
                 || other.owner.can_rebase_into(db, self.owner, other.ty)
         })
@@ -4499,7 +4543,7 @@ impl<'db> Type<'db> {
     fn from_value_def(db: &'db dyn HirDatabase, def: impl Into<ValueTyDefId>) -> Self {
         let def = def.into();
         let Some(ty) = db.value_ty(def) else {
-            return Type::unknown();
+            return Type::unknown(db);
         };
         let def = match def {
             ValueTyDefId::ConstId(it) => GenericDefId::ConstId(it),
@@ -4517,8 +4561,8 @@ impl<'db> Type<'db> {
     }
 
     /// Replace any generic parameters with error types.
-    pub fn instantiate_with_errors(&self) -> Self {
-        let interner = DbInterner::conjure();
+    pub fn instantiate_with_errors(&self, db: &'db dyn HirDatabase) -> Self {
+        let interner = DbInterner::new_no_crate(db);
         let krate = self.krate(interner.db());
         let args = match self.owner {
             TypeOwnerId::GenericDefId(def) => GenericArgs::error_for_item(interner, def.into()),
@@ -4531,8 +4575,12 @@ impl<'db> Type<'db> {
     }
 
     // FIXME: Find some way with const params, maybe even lifetimes?
-    pub fn instantiate(&self, args: impl IntoIterator<Item: Borrow<Type<'db>>>) -> Type<'db> {
-        let interner = DbInterner::conjure();
+    pub fn instantiate(
+        &self,
+        db: &'db dyn HirDatabase,
+        args: impl IntoIterator<Item: Borrow<Type<'db>>>,
+    ) -> Type<'db> {
+        let interner = DbInterner::new_no_crate(db);
         let (args, owner) = match self.owner {
             TypeOwnerId::GenericDefId(def) => generic_args_from_tys(interner, def.into(), args),
             TypeOwnerId::BuiltinDeriveImplId(def) => {
@@ -4559,7 +4607,7 @@ impl<'db> Type<'db> {
             let args = GenericArgs::for_item(infcx.interner, owner, |_, param, _, _| {
                 *var_for_param
                     .entry(param)
-                    .or_insert_with(|| infcx.var_for_def(param, hir_ty::Span::Dummy))
+                    .or_insert_with(|| infcx.var_for_def(param, hir_ide::Span::Dummy))
             });
 
             ty.ty.instantiate(infcx.interner, args).skip_norm_wip()
@@ -4589,7 +4637,7 @@ impl<'db> Type<'db> {
         db: &'db dyn HirDatabase,
         rebase_into: &Type<'db>,
     ) -> Type<'db> {
-        self.try_rebase_into(db, rebase_into).unwrap_or_else(|| self.instantiate_with_errors())
+        self.try_rebase_into(db, rebase_into).unwrap_or_else(|| self.instantiate_with_errors(db))
     }
 
     pub fn try_rebase_into_owner(
@@ -4610,15 +4658,13 @@ impl<'db> Type<'db> {
         db: &'db dyn HirDatabase,
         new_owner: GenericDef,
     ) -> Self {
-        self.try_rebase_into_owner(db, new_owner).unwrap_or_else(|| self.instantiate_with_errors())
+        self.try_rebase_into_owner(db, new_owner)
+            .unwrap_or_else(|| self.instantiate_with_errors(db))
     }
 
-    pub fn unknown() -> Self {
-        let interner = DbInterner::conjure();
-        Type::no_params(
-            Self::builtin_type_crate(interner.db()),
-            Ty::new_error(interner, ErrorGuaranteed),
-        )
+    pub fn unknown(db: &'db dyn HirDatabase) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        Type::no_params(Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
     }
 
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
@@ -4650,9 +4696,9 @@ impl<'db> Type<'db> {
         Type { owner, ty }
     }
 
-    pub fn new_unit() -> Self {
-        let interner = DbInterner::conjure();
-        Type::no_params(Self::builtin_type_crate(interner.db()), Ty::new_unit(interner))
+    pub fn new_unit(db: &'db dyn HirDatabase) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        Type::no_params(Self::builtin_type_crate(db), Ty::new_unit(interner))
     }
 
     pub fn is_unit(&self) -> bool {
@@ -4674,7 +4720,7 @@ impl<'db> Type<'db> {
     pub fn is_mutable_reference(&self) -> bool {
         matches!(
             self.ty.skip_binder().kind(),
-            TyKind::Ref(.., hir_ty::next_solver::Mutability::Mut)
+            TyKind::Ref(.., hir_ide::next_solver::Mutability::Mut)
         )
     }
 
@@ -4768,7 +4814,7 @@ impl<'db> Type<'db> {
 
     pub fn as_reference(&self) -> Option<(Type<'db>, Mutability)> {
         let TyKind::Ref(_lt, ty, m) = self.ty.skip_binder().kind() else { return None };
-        let m = Mutability::from_mutable(matches!(m, hir_ty::next_solver::Mutability::Mut));
+        let m = Mutability::from_mutable(matches!(m, hir_ide::next_solver::Mutability::Mut));
         Some((self.derived(ty), m))
     }
 
@@ -4779,8 +4825,8 @@ impl<'db> Type<'db> {
     pub fn add_reference(&self, db: &'db dyn HirDatabase, mutability: Mutability) -> Self {
         let interner = DbInterner::new_no_crate(db);
         let ty_mutability = match mutability {
-            Mutability::Shared => hir_ty::next_solver::Mutability::Not,
-            Mutability::Mut => hir_ty::next_solver::Mutability::Mut,
+            Mutability::Shared => hir_ide::next_solver::Mutability::Not,
+            Mutability::Mut => hir_ide::next_solver::Mutability::Mut,
         };
         self.derived(Ty::new_ref(
             interner,
@@ -4858,7 +4904,7 @@ impl<'db> Type<'db> {
                 ParamEnvAndCrate { param_env: db.trait_environment(def), krate }
             }
             TypeOwnerId::BuiltinDeriveImplId(def) => ParamEnvAndCrate {
-                param_env: hir_ty::builtin_derive::param_env(DbInterner::new_with(db, krate), def),
+                param_env: hir_ide::builtin_derive::param_env(DbInterner::new_with(db, krate), def),
                 krate,
             },
             TypeOwnerId::NoParams(_) => ParamEnvAndCrate { param_env: ParamEnv::empty(), krate },
@@ -4994,7 +5040,7 @@ impl<'db> Type<'db> {
                 {
                     arg.into()
                 } else {
-                    infcx.var_for_def(param, hir_ty::Span::Dummy)
+                    infcx.var_for_def(param, hir_ide::Span::Dummy)
                 }
             })
         })
@@ -5046,7 +5092,7 @@ impl<'db> Type<'db> {
             _ => {
                 let env = self.param_env(db);
                 let (fn_trait, sig) =
-                    hir_ty::callable_sig_from_fn_trait(self.ty.skip_binder(), env, db)?;
+                    hir_ide::callable_sig_from_fn_trait(self.ty.skip_binder(), env, db)?;
                 return Some(Callable {
                     ty: self.clone(),
                     sig,
@@ -5109,14 +5155,14 @@ impl<'db> Type<'db> {
         // Used outside of rust-analyzer (e.g. by `ra_ap_hir` consumers).
         matches!(
             self.ty.skip_binder().kind(),
-            TyKind::RawPtr(.., hir_ty::next_solver::Mutability::Mut)
+            TyKind::RawPtr(.., hir_ide::next_solver::Mutability::Mut)
         )
     }
 
     pub fn as_raw_ptr(&self) -> Option<(Type<'db>, Mutability)> {
         // Used outside of rust-analyzer (e.g. by `ra_ap_hir` consumers).
         let TyKind::RawPtr(ty, m) = self.ty.skip_binder().kind() else { return None };
-        let m = Mutability::from_mutable(matches!(m, hir_ty::next_solver::Mutability::Mut));
+        let m = Mutability::from_mutable(matches!(m, hir_ide::next_solver::Mutability::Mut));
         Some((self.derived(ty), m))
     }
 
@@ -5197,7 +5243,7 @@ impl<'db> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         let env = self.param_env(db);
         // There should be no inference vars in types passed here
-        let canonical = hir_ty::replace_errors_with_variables(interner, &self.ty.skip_binder());
+        let canonical = hir_ide::replace_errors_with_variables(interner, &self.ty.skip_binder());
         autoderef(db, env, canonical)
     }
 
@@ -5338,7 +5384,7 @@ impl<'db> Type<'db> {
         self.as_adt()
             .and_then(|a| {
                 // Lifetimes do not need edition-specific handling as they cannot be escaped.
-                a.lifetime(db).map(|lt| lt.name.display_no_db(Edition::Edition2015).to_smolstr())
+                a.lifetime(db).map(|lt| lt.name.display(db, Edition::Edition2015).to_smolstr())
             })
             .into_iter()
             // add the type and const parameters
@@ -5411,8 +5457,8 @@ impl<'db> Type<'db> {
             traits_in_scope,
             edition: resolver.krate().data(db).edition,
             features,
-            call_span: hir_ty::Span::Dummy,
-            receiver_span: hir_ty::Span::Dummy,
+            call_span: hir_ide::Span::Dummy,
+            receiver_span: hir_ide::Span::Dummy,
         };
         f(&ctx)
     }
@@ -5439,8 +5485,8 @@ impl<'db> Type<'db> {
         self.with_method_resolution(db, scope.resolver(), traits_in_scope, |ctx| {
             // There should be no inference vars in types passed here
             let canonical =
-                hir_ty::replace_errors_with_variables(ctx.infcx.interner, &self.ty.skip_binder());
-            let (self_ty, _) = ctx.infcx.instantiate_canonical(hir_ty::Span::Dummy, &canonical);
+                hir_ide::replace_errors_with_variables(ctx.infcx.interner, &self.ty.skip_binder());
+            let (self_ty, _) = ctx.infcx.instantiate_canonical(hir_ide::Span::Dummy, &canonical);
 
             match name {
                 Some(name) => {
@@ -5548,8 +5594,8 @@ impl<'db> Type<'db> {
         self.with_method_resolution(db, scope.resolver(), traits_in_scope, |ctx| {
             // There should be no inference vars in types passed here
             let canonical =
-                hir_ty::replace_errors_with_variables(ctx.infcx.interner, &self.ty.skip_binder());
-            let (self_ty, _) = ctx.infcx.instantiate_canonical(hir_ty::Span::Dummy, &canonical);
+                hir_ide::replace_errors_with_variables(ctx.infcx.interner, &self.ty.skip_binder());
+            let (self_ty, _) = ctx.infcx.instantiate_canonical(hir_ide::Span::Dummy, &canonical);
 
             match name {
                 Some(name) => {
@@ -5625,7 +5671,7 @@ impl<'db> Type<'db> {
         let _p = tracing::info_span!("applicable_inherent_traits").entered();
         self.autoderef_(db)
             .filter_map(|ty| ty.dyn_trait())
-            .flat_map(move |dyn_trait_id| hir_ty::all_super_traits(db, dyn_trait_id))
+            .flat_map(move |dyn_trait_id| hir_ide::all_super_traits(db, dyn_trait_id))
             .copied()
             .map(Trait::from)
     }
@@ -5643,7 +5689,7 @@ impl<'db> Type<'db> {
                         ClauseKind::Trait(tr) if tr.self_ty() == ty => Some(tr.def_id().0),
                         _ => None,
                     })
-                    .flat_map(|t| hir_ty::all_super_traits(db, t))
+                    .flat_map(|t| hir_ide::all_super_traits(db, t))
                     .copied()
             })
             .map(Trait::from)
@@ -5716,11 +5762,11 @@ impl<'db> Type<'db> {
         self.owner.must_unify(other.owner);
         let env = self.param_env(db);
         let interner = DbInterner::new_no_crate(db);
-        let tys = hir_ty::replace_errors_with_variables(
+        let tys = hir_ide::replace_errors_with_variables(
             interner,
             &(self.ty.skip_binder(), other.ty.skip_binder()),
         );
-        hir_ty::could_unify(db, env, &tys)
+        hir_ide::could_unify(db, env, &tys)
     }
 
     /// Check if type unifies with another type eagerly making sure there are no unresolved goals.
@@ -5731,22 +5777,22 @@ impl<'db> Type<'db> {
         self.owner.must_unify(other.owner);
         let env = self.param_env(db);
         let interner = DbInterner::new_no_crate(db);
-        let tys = hir_ty::replace_errors_with_variables(
+        let tys = hir_ide::replace_errors_with_variables(
             interner,
             &(self.ty.skip_binder(), other.ty.skip_binder()),
         );
-        hir_ty::could_unify_deeply(db, env, &tys)
+        hir_ide::could_unify_deeply(db, env, &tys)
     }
 
     pub fn could_coerce_to(&self, db: &'db dyn HirDatabase, to: &Type<'db>) -> bool {
         self.owner.must_unify(to.owner);
         let env = self.param_env(db);
         let interner = DbInterner::new_no_crate(db);
-        let tys = hir_ty::replace_errors_with_variables(
+        let tys = hir_ide::replace_errors_with_variables(
             interner,
             &(self.ty.skip_binder(), to.ty.skip_binder()),
         );
-        hir_ty::could_coerce(db, env, &tys)
+        hir_ide::could_coerce(db, env, &tys)
     }
 
     pub fn as_type_param(&self, _db: &'db dyn HirDatabase) -> Option<TypeParam> {
@@ -5758,7 +5804,7 @@ impl<'db> Type<'db> {
 
     /// Returns unique `GenericParam`s contained in this type.
     pub fn generic_params(&self, db: &'db dyn HirDatabase) -> FxHashSet<GenericParam> {
-        hir_ty::collect_params(&self.ty.skip_binder())
+        hir_ide::collect_params(&self.ty.skip_binder())
             .into_iter()
             .map(|id| TypeOrConstParam { id }.split(db).either_into())
             .collect()
@@ -5772,9 +5818,12 @@ impl<'db> Type<'db> {
 
     pub fn drop_glue(&self, db: &'db dyn HirDatabase) -> DropGlue {
         let env = self.param_env(db);
-        let interner = DbInterner::new_with(db, env.krate);
-        let infcx = interner.infer_ctxt().build(TypingMode::PostAnalysis);
-        hir_ty::drop::has_drop_glue(&infcx, self.ty.skip_binder(), env.param_env)
+        let env = TypingEnv {
+            typing_mode: TypingMode::PostAnalysis,
+            krate: env.krate,
+            param_env: env.param_env,
+        };
+        db.has_drop_glue(self.ty.skip_binder(), env)
     }
 }
 
@@ -5829,8 +5878,8 @@ pub enum CallableKind<'db> {
 }
 
 impl<'db> Callable<'db> {
-    fn erased_sig(&self) -> FnSig<'db> {
-        DbInterner::conjure().instantiate_bound_regions_with_erased(self.sig)
+    fn erased_sig(&self, db: &'db dyn HirDatabase) -> FnSig<'db> {
+        DbInterner::new_no_crate(db).instantiate_bound_regions_with_erased(self.sig)
     }
 
     pub fn kind(&self) -> CallableKind<'db> {
@@ -5873,14 +5922,14 @@ impl<'db> Callable<'db> {
             return None;
         }
         let func = self.as_function()?;
-        Some((func.self_param(db)?, self.ty.derived(self.erased_sig().inputs()[0])))
+        Some((func.self_param(db)?, self.ty.derived(self.erased_sig(db).inputs()[0])))
     }
     pub fn n_params(&self) -> usize {
         self.sig.skip_binder().inputs_and_output.inputs().len()
             - if self.is_bound_method { 1 } else { 0 }
     }
-    pub fn params(&self) -> Vec<Param<'db>> {
-        self.erased_sig()
+    pub fn params(&self, db: &'db dyn HirDatabase) -> Vec<Param<'db>> {
+        self.erased_sig(db)
             .inputs()
             .iter()
             .enumerate()
@@ -5889,8 +5938,8 @@ impl<'db> Callable<'db> {
             .map(|(idx, ty)| Param { func: self.callee.clone(), idx, ty })
             .collect()
     }
-    pub fn return_type(&self) -> Type<'db> {
-        self.ty.derived(self.erased_sig().output())
+    pub fn return_type(&self, db: &'db dyn HirDatabase) -> Type<'db> {
+        self.ty.derived(self.erased_sig(db).output())
     }
     pub fn sig(&self) -> impl Eq {
         &self.sig
@@ -6141,7 +6190,7 @@ pub enum PredicatePolarity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraitPredicate<'db> {
-    inner: hir_ty::next_solver::TraitPredicate<'db>,
+    inner: hir_ide::next_solver::TraitPredicate<'db>,
     owner: TypeOwnerId,
 }
 
@@ -6579,7 +6628,7 @@ fn has_non_default_type_params(db: &dyn HirDatabase, generic_def: GenericDefId) 
         .filter(|(_, param)| matches!(param, TypeOrConstParamData::TypeParamData(_)))
         .map(|(local_id, _)| TypeOrConstParamId { parent: generic_def, local_id })
         .any(|param| {
-            let param = hir_ty::type_or_const_param_idx(db, param);
+            let param = hir_ide::type_or_const_param_idx(db, param);
             defaults.get(param as usize).is_none()
         })
 }

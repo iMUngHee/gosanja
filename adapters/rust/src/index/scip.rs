@@ -60,9 +60,14 @@ pub struct Batch {
     pub alive: usize,
 }
 
-/// `files` cut into parts of at most [`PART`], in order.
+/// `files` cut into parts of at most [`PART`], in the order of their paths.
+///
+/// The analyser lists files in the order of a hash that differs between runs, and the merge
+/// keeps the information of the first definition that carries a symbol.
 #[must_use]
-pub fn parts(unit: Option<&(Crate, String)>, files: &[FileId]) -> Vec<Part> {
+pub fn parts(unit: Option<&(Crate, String)>, vfs: &Vfs, files: &[FileId]) -> Vec<Part> {
+    let mut files = files.to_vec();
+    files.sort_by(|one, other| vfs.file_path(*one).cmp(vfs.file_path(*other)));
     files
         .chunks(PART)
         .map(|files| Part {

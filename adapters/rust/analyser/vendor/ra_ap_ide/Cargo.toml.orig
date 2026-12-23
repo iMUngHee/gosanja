@@ -1,6 +1,6 @@
 [package]
 name = "ra_ap_ide"
-version = "0.0.358"
+version = "0.0.373"
 repository.workspace = true
 description = "IDE-centric APIs for rust-analyzer."
 

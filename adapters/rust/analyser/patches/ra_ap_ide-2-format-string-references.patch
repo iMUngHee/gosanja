@@ -10,7 +10,7 @@ diff -ruN a/src/static_index.rs b/src/static_index.rs
  
  use crate::navigation_target::UpmappingResult;
  use crate::{
-@@ -265,6 +265,21 @@
+@@ -266,6 +266,21 @@
          for token in tokens {
              let range = token.text_range();
              let node = token.parent().unwrap();
@@ -32,7 +32,7 @@ diff -ruN a/src/static_index.rs b/src/static_index.rs
              match hir::attach_db(self.db, || get_definitions(&sema, token.clone())) {
                  Some(defs) => {
                      for (def, _) in defs {
-@@ -552,6 +567,64 @@
+@@ -553,6 +568,64 @@
      }
  
      #[test]
