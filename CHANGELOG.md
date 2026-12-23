@@ -67,6 +67,26 @@ The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer
 - The adapter writes the package and target part of a symbol itself and no
   longer patches rust-analyzer for it.
 
+### References of a file that is one declaration
+
+An index can give a module and its only declaration the same extent, as
+scip-typescript does for a file that is one top-level statement without a
+final newline. The engine left both out as `overlapping-bodies`, and every
+reference in the file was unattributed. The declaration now owns them and the
+pair has no gap. The snapshot schema's shape is the same; `spec/snapshot.md`
+states the rule.
+
+- Index again to get the missing references. A diff of an older snapshot
+  against a new one reports them as added, so index both sources with this
+  release.
+- A composite snapshot is checked by the new rule. Gosanja 0.7 refuses a new
+  one with `cross-scope-reference` when such a declaration refers to another
+  scope, though both have schema 0.10; read it with this release. This release
+  reads the composite snapshots of 0.7.
+- `gosanja-schema` replaces the public function `overlapping_bodies` with
+  `owning_bodies`, which takes `EntityBody` values and gives both the bodies
+  that own references and the overlapping sets.
+
 ## 0.7.1
 
 Gosanja and its Rust adapter are 0.7.1. The Go adapter remains at 0.2.1

@@ -17,7 +17,7 @@ use gosanja_core::validate;
 use gosanja_core::write::{self, FsSource, SnapshotFiles};
 use gosanja_schema::compat::Version;
 use gosanja_schema::position::{Range, Site};
-use gosanja_schema::snapshot::{GapKind, Rel, SCHEMA_VERSION};
+use gosanja_schema::snapshot::{GapKind, GapRow, Rel, SCHEMA_VERSION};
 use scip::types::{Document, PositionEncoding};
 use support::{
     DEF, MemSource, REF, Recording, build, build_merged, diagnostics, doc, doc_in, entity, gaps,
@@ -669,6 +669,84 @@ fn bodies_of_one_extent_are_reported_in_one_row() {
     let unattributed = gaps(&snapshot, GapKind::UnattributedReferences);
     assert_eq!(unattributed.len(), 1);
     assert_eq!(unattributed[0].file.as_deref(), Some("b.rs"));
+    assert_eq!(unattributed[0].count, Some(1));
+}
+
+/// Definitions with the extent `SHARED`, a reference inside it and whatever else is given.
+fn sharing(symbols: &[&str], others: Vec<scip::types::Occurrence>) -> Snapshot {
+    let sources = MemSource::with(&[("a.rs", &blank())]);
+    let mut occurrences = others;
+    for (column, symbol) in (0..).step_by(2).zip(symbols) {
+        let symbol = format!("s m p 1 {symbol}");
+        occurrences.push(occ(&symbol, DEF, &[2, column, column + 1], &SHARED));
+    }
+    occurrences.push(occ("s m p 1 t().", REF, &[3, 0, 1], &[]));
+    every_order(&[doc("a.rs", occurrences)], &sources)
+}
+
+#[test]
+fn the_child_of_a_module_with_the_same_extent_owns_its_references() {
+    for child in ["f().", "T#", "inner/"] {
+        let snapshot = sharing(&["m/", &format!("m/{child}")], Vec::new());
+        assert_eq!(overlap_sets(&snapshot), Vec::<Vec<&str>>::new(), "{child}");
+        assert_eq!(
+            gaps(&snapshot, GapKind::UnattributedReferences),
+            Vec::<&GapRow>::new(),
+            "{child}"
+        );
+        let owned = relations(&snapshot, &format!("m:p:m/{child}"), "m:p:t().");
+        assert_eq!(
+            owned[0].sites.as_deref(),
+            Some(&[site("a.rs", 3, 0, 3, 1)][..]),
+            "{child}"
+        );
+    }
+}
+
+#[test]
+fn a_body_inside_the_child_of_a_module_with_the_same_extent_owns_its_own() {
+    let snapshot = sharing(&["m/", "m/T#"], vec![body("inner", 3, 2, &[3, 0, 3, 9])]);
+    assert_eq!(overlap_sets(&snapshot), Vec::<Vec<&str>>::new());
+    assert_eq!(relations(&snapshot, "m:p:inner().", "m:p:t().").len(), 1);
+}
+
+#[test]
+fn a_module_and_its_child_inside_a_third_body_leave_the_references_to_it() {
+    let snapshot = sharing(&["m/", "m/f()."], vec![body("z", 0, 0, &[0, 0, 9, 0])]);
+    assert_eq!(overlap_sets(&snapshot), [["m:p:m/", "m:p:m/f()."]]);
+    assert_eq!(relations(&snapshot, "m:p:z().", "m:p:t().").len(), 1);
+}
+
+#[test]
+fn only_a_module_and_one_child_may_share_an_extent() {
+    for symbols in [
+        // Two children, a grandchild, a type and its member, and two that are unrelated.
+        &["m/", "m/f().", "m/g()."][..],
+        &["m/", "m/T#f()."],
+        &["T#", "T#f()."],
+        &["m/", "n/f()."],
+    ] {
+        let snapshot = sharing(symbols, Vec::new());
+        let mut keys: Vec<_> = symbols.iter().map(|s| format!("m:p:{s}")).collect();
+        keys.sort_unstable();
+        assert_eq!(overlap_sets(&snapshot), [keys], "{symbols:?}");
+        let unattributed = gaps(&snapshot, GapKind::UnattributedReferences);
+        assert_eq!(unattributed[0].count, Some(1), "{symbols:?}");
+    }
+}
+
+#[test]
+fn a_module_and_its_child_that_a_third_body_crosses_own_nothing() {
+    let snapshot = sharing(&["m/", "m/f()."], vec![body("z", 3, 2, &CROSSING)]);
+    assert_eq!(
+        overlap_sets(&snapshot),
+        [
+            vec!["m:p:m/", "m:p:m/f()."],
+            vec!["m:p:m/", "m:p:z()."],
+            vec!["m:p:m/f().", "m:p:z()."],
+        ]
+    );
+    let unattributed = gaps(&snapshot, GapKind::UnattributedReferences);
     assert_eq!(unattributed[0].count, Some(1));
 }
 

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 mod body;
-pub use body::{innermost_body, overlapping_bodies};
+pub use body::{EntityBody, innermost_body, owning_bodies};
 mod composite;
 pub use composite::{
     CompositeIssue, CompositeRows, SnapshotTable, check_composite, declaration_candidates,

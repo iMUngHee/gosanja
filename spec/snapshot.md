@@ -59,7 +59,7 @@ target. Ambiguity also records an `ambiguous-scope-reference` gap at the
 observed source site, with layer `base` and provenance `core:scope`.
 A cross-scope `ref` carries the original raw symbol in `observed_symbol`. Its
 sites are nonempty and belong to the reference's innermost eligible body.
-Overlapping bodies that do not nest strictly do not own references. An
+Overlapping bodies that do not nest do not own references (see [ref](#ref)). An
 exact local target, including a virtual container or group, rules out this
 resolution. For an unnamed virtual, readers recover the exact symbol from
 validated parent links and named descendants by removing one descriptor per
@@ -422,6 +422,11 @@ included, are both left out of this decision and reported as `overlapping-bodies
 reference inside them then belongs to the innermost remaining body. A reference that no
 remaining body contains produces no row (see `unattributed-references`).
 
+One pair with identical extents is nested instead: an entity with the role `container` and an
+entity whose `parent` it is, when every other body in the file is strictly inside that extent.
+The child then takes part in the decision and the container does not, and no gap is recorded
+for the pair. A file that is one declaration can give its module such an extent.
+
 There is one `ref` row per (`from`, `to`, `roles`). Taking the address of a function is
 one example of a reference. A present syntax layer can add the `import` role when an
 eligible non-definition occurrence exactly matches a written import token. The row retains
@@ -606,7 +611,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `source-unavailable` | a document's file is missing or unreadable | `file` |
 | `position-out-of-range` | positions fall outside their line or inside a multi-byte character, or a call site names a file that cannot be read inside the root; the facts are dropped | `file`, `count`, and `layer` for an adapter-supplied position |
 | `unattributed-references` | references in a file lie in no body | `file`, `count` |
-| `overlapping-bodies` | bodies of different entities overlap without nesting; none of them owns references; one row for each distinct set of entities in a file | `file`, `keys`: the entities whose bodies share one extent, two or more, or the two entities of a pair whose extents differ |
+| `overlapping-bodies` | bodies of different entities overlap without nesting (see [ref](#ref)); none of them owns references; one row for each distinct set of entities in a file | `file`, `keys`: the entities whose bodies share one extent, two or more, or the two entities of a pair whose extents differ |
 | `missing-layer` | the adapter does not offer an optional layer that was requested | `layer`, and `scope` when the layer is `build` |
 | `failed-layer` | an optional layer failed, was reported without a status, or was malformed | `layer`, `code`, `detail`, and `scope` when the layer is `build` |
 | `unanchored` | an anchor matched no definition or several | `layer`, `anchor` |
@@ -635,11 +640,11 @@ single gap: location (`document-outside-root`), availability (`source-unavailabl
 (`undecodable-document`).
 
 An `overlapping-bodies` row names a set of entities, and a file has one row for each distinct
-set. The entities whose bodies have one and the same extent are one set, however many they
-are: a macro call that produces several items at its own extent gives one row. Two bodies
-that overlap with different extents are a set of two. An entity can be in several rows: three
-bodies of one extent and a fourth that crosses them give one row of three and three rows of
-two. A set that arises more than once is written once.
+set. The entities whose bodies have one and the same extent, other than a nested pair (see
+[ref](#ref)), are one set, however many they are: a macro call that produces several items at
+its own extent gives one row. Two bodies that overlap with different extents are a set of two.
+An entity can be in several rows: three bodies of one extent and a fourth that crosses them
+give one row of three and three rows of two. A set that arises more than once is written once.
 
 `detail` for `failed-layer` is one of `reported-failed`, `no-status`, `file-missing`,
 `row-invalid`.

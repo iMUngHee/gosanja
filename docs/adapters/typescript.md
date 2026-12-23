@@ -282,11 +282,6 @@ Other readings of the index:
   matches the exact indexed name token, the snapshot marks its key `positional` and uses the
   parser's name for identifiers and string literals. The base index still
   supplies the raw symbol and key. The member acquires no body or reference ownership.
-- **A file that is a single declaration with no final newline loses its references.**
-  scip-typescript gives the module an extent from its first token to the end of the file; when
-  the file's one top-level statement starts at that token and nothing follows it, the module
-  and the declaration have the same extent. The engine reports the pair as
-  `overlapping-bodies` and every reference in the file as `unattributed-references`.
 
 ## What the build layer reports
 

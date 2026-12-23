@@ -9,8 +9,8 @@ use std::io::Read;
 
 use gosanja_schema::position::{PositionEncoding, Range, Site};
 use gosanja_schema::snapshot::{
-    Decl, Def, EntityRow, ExternalRow, FileRow, GapKind, GapRow, LayerState, Layers, Package,
-    Project, RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, Tool,
+    Decl, Def, EntityBody, EntityRow, ExternalRow, FileRow, GapKind, GapRow, LayerState, Layers,
+    Package, Project, RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, Tool, owning_bodies,
 };
 use protobuf::EnumFull;
 use scip::types::occurrence::{Typed_enclosing_range, Typed_range};
@@ -913,16 +913,9 @@ impl<'a> Graph<'a> {
         token_refs: &TokenReferences<'_>,
         out: &mut Snapshot,
     ) {
-        let mut bodies: BTreeMap<&str, Vec<(Range, &str)>> = BTreeMap::new();
-        for entity in &out.entities {
-            if let Some(Def {
-                file,
-                body: Some(body),
-                ..
-            }) = &entity.def
-            {
-                bodies.entry(file).or_default().push((*body, &entity.key));
-            }
+        let mut bodies: BTreeMap<&str, Vec<EntityBody<'_>>> = BTreeMap::new();
+        for (file, body) in out.entities.iter().filter_map(EntityBody::of) {
+            bodies.entry(file).or_default().push(body);
         }
         let owners: BTreeMap<_, _> = bodies
             .into_iter()
@@ -1021,28 +1014,22 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// Bodies of one file that take part in ownership. Two bodies of different entities that
-/// overlap without one strictly containing the other, identical extents included, are left
-/// out. They are reported as `overlapping-bodies`, one row for each distinct set of keys:
-/// the keys that share an extent, and the two keys of a pair whose extents differ.
+/// Bodies of one file that take part in ownership. The entities left out because their bodies
+/// overlap are reported as `overlapping-bodies`, one row for each distinct set of keys: the
+/// keys that share an extent, and the two keys of a pair whose extents differ.
 fn remaining_bodies<'a>(
     file: &str,
-    bodies: &[(Range, &'a str)],
+    bodies: &[EntityBody<'a>],
     gaps: &mut Vec<GapRow>,
 ) -> Vec<(Range, &'a str)> {
-    let groups = gosanja_schema::snapshot::overlapping_bodies(bodies);
-    let excluded: BTreeSet<_> = groups.iter().flatten().copied().collect();
+    let (owning, groups) = owning_bodies(bodies);
     gaps.extend(groups.into_iter().map(|keys| {
         let mut gap = GapRow::new(GapKind::OverlappingBodies, REFERENCE_IN_BODY);
         gap.file = Some(file.to_owned());
         gap.keys = Some(keys.into_iter().map(str::to_owned).collect());
         gap
     }));
-    bodies
-        .iter()
-        .filter(|(_, key)| !excluded.contains(key))
-        .copied()
-        .collect()
+    owning
 }
 
 #[cfg(test)]
@@ -1052,7 +1039,12 @@ mod tests {
     #[test]
     fn a_key_set_is_reported_once_and_every_body_of_a_left_out_key_is_filtered() {
         let (first, second) = (Range::new(2, 0, 4, 0), Range::new(3, 0, 6, 0));
-        let entry = |range, key: &'static str| (range, key);
+        let entry = |range, key: &'static str| EntityBody {
+            range,
+            key,
+            parent: None,
+            container: false,
+        };
         let bodies = [
             entry(first, "a"),
             entry(first, "b"),
@@ -1063,7 +1055,7 @@ mod tests {
         ];
         let mut gaps = Vec::new();
         let remaining = remaining_bodies("f", &bodies, &mut gaps);
-        assert_eq!(remaining, [entry(Range::new(9, 0, 9, 5), "c")]);
+        assert_eq!(remaining, [(Range::new(9, 0, 9, 5), "c")]);
         let keys: Vec<_> = gaps.iter().map(|gap| gap.keys.clone()).collect();
         assert_eq!(keys, [Some(vec!["a".to_owned(), "b".to_owned()])]);
     }

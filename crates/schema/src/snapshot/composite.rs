@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::identity::{Parsed, Symbol, assign_keys, parse};
-use crate::position::Range;
 
 use super::{
-    EntityRow, ExternalRow, FailedDetail, FileRow, GapKind, GapRow, Layer, LayerState, Manifest,
-    RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, innermost_body, overlapping_bodies,
-    scope_contains_file, scope_id, split_scoped_key,
+    EntityBody, EntityRow, ExternalRow, FailedDetail, FileRow, GapKind, GapRow, Layer, LayerState,
+    Manifest, RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, innermost_body,
+    owning_bodies, scope_contains_file, scope_id, split_scoped_key,
 };
 
 /// Indexed table rows with positions in their containing documents.
@@ -516,19 +515,18 @@ fn check_relations(
     issues: &mut Issues,
 ) {
     let declarations = declaration_candidates(view.entities.values().copied());
-    let mut bodies: BTreeMap<&str, Vec<(Range, &str)>> = BTreeMap::new();
-    for (_, row) in rows.entities.iter() {
-        if let Some(def) = &row.def
-            && let Some(body) = def.body
-        {
-            bodies.entry(&def.file).or_default().push((body, &row.key));
-        }
+    let mut bodies: BTreeMap<&str, Vec<EntityBody<'_>>> = BTreeMap::new();
+    for (file, body) in rows
+        .entities
+        .iter()
+        .filter_map(|(_, row)| EntityBody::of(row))
+    {
+        bodies.entry(file).or_default().push(body);
     }
-    for list in bodies.values_mut() {
-        let groups = overlapping_bodies(list);
-        let excluded: BTreeSet<_> = groups.into_iter().flatten().collect();
-        list.retain(|(_, key)| !excluded.contains(key));
-    }
+    let bodies: BTreeMap<_, _> = bodies
+        .into_iter()
+        .map(|(file, list)| (file, owning_bodies(&list).0))
+        .collect();
     for (line, row) in rows.relations.iter() {
         let id = owner(&row.from);
         let other = owner(&row.to);
@@ -741,6 +739,14 @@ mod tests {
     use serde_json::json;
 
     fn resolve_reference(version: &str, source: &str) -> Issues {
+        resolve_reference_from(version, source, |_| {})
+    }
+
+    fn resolve_reference_from(
+        version: &str,
+        source: &str,
+        change: impl FnOnce(&mut Vec<EntityRow>),
+    ) -> Issues {
         let caller_scope = "caller@.";
         let target_scope = "target@other";
         let caller = scoped_key(caller_scope, "npm:caller:run().");
@@ -776,7 +782,7 @@ mod tests {
             {"path": "input", "scope": caller_scope, "bytes": 1, "lines": 10, "sha256": "0".repeat(64)},
             {"path": "other/input", "scope": target_scope, "bytes": 1, "lines": 10, "sha256": "0".repeat(64)},
         ])).unwrap();
-        let entities: Vec<EntityRow> = serde_json::from_value(json!([
+        let mut entities: Vec<EntityRow> = serde_json::from_value(json!([
             {"key":caller, "symbol":"scip npm caller 1 run().", "name":"run", "src":"scip:example",
              "def":{"file":"input", "name":[0,0,0,1], "body":[0,0,9,0]}},
             {"key":nested, "symbol":"scip npm caller 1 nested().", "name":"nested", "src":"scip:example",
@@ -787,6 +793,7 @@ mod tests {
             {"key":target, "symbol":raw, "name":"Prefix", "src":"scip:example",
              "def":{"file":"other/input", "name":[0,0,0,1]}}
         ])).unwrap();
+        change(&mut entities);
         let relations: Vec<RelationRow> = serde_json::from_value(json!([{
             "from": if source == "outer" { caller } else { nested },
             "to":target, "rel":"ref", "roles":["read"], "sites":[["input",3,0,3,1]],
@@ -814,6 +821,27 @@ mod tests {
         );
         let linked = resolve_reference("2", "inner");
         assert!(linked.is_empty(), "{linked:?}");
+    }
+
+    #[test]
+    fn the_child_of_a_module_with_the_same_extent_owns_a_reference_across_scopes() {
+        // `run` becomes a module and `nested` its child, both with the extent of the file.
+        let share = |parented: bool| {
+            move |entities: &mut Vec<EntityRow>| {
+                let module = entities[0].key.clone();
+                entities[0].role = Some(super::super::Role::Container);
+                entities[1].parent = parented.then_some(module);
+                let extent = entities[0].def.as_ref().and_then(|def| def.body);
+                entities[1].def.as_mut().expect("a definition").body = extent;
+            }
+        };
+        let codes = |source, parented| {
+            let issues = resolve_reference_from("2", source, share(parented));
+            issues.iter().map(|issue| issue.code).collect::<Vec<_>>()
+        };
+        assert!(!codes("inner", true).contains(&"cross-scope-reference"));
+        assert!(codes("outer", true).contains(&"cross-scope-reference"));
+        assert!(codes("inner", false).contains(&"cross-scope-reference"));
     }
 
     #[test]

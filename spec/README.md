@@ -82,6 +82,11 @@ Other current profiles were classified this way:
   the same outline (minor). The engine requires a 0.8 adapter and a 0.9 snapshot.
 - **Diff schema 0.8.** A side's `schema` is 0.9 (minor under major 0). The existing
   outline count map can include `jsx`. A 0.8 reader refuses a 0.7 diff.
+- **Snapshot schemas 0.9 and 0.10, a container and its only child of one extent.** The child
+  owns the references that were unattributed before, and the pair has no `overlapping-bodies`
+  row. Fields, values and what a row says are the same, so the versions stay. A reader of 0.10
+  that recomputes owners across scopes by the earlier rule refuses such a reference as
+  `cross-scope-reference`; the changelog names the releases.
 - **Structure report schema 0.1.** Initial minor publication of the existing JSON
   and exit codes as a normative contract. The wire revision remains integer 1.
   The [structure report](structure.md) documents the compatibility boundary
