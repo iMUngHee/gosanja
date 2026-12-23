@@ -159,7 +159,7 @@ fn token_sites_join_rust_calls_index() {
     for (kind, end, site) in [
         (
             "impl-self-type",
-            "drops/Token#",
+            "drops/drop_shadowed().Token#",
             json!(["calls-lib/src/drops.rs", 62, 18, 62, 23]),
         ),
         (

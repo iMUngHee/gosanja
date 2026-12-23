@@ -1,7 +1,7 @@
 use ra_ap_hir::Crate;
 use ra_ap_ide::{
     Analysis, FileId, FileRange, LineCol, LineIndex, RootDatabase, StaticIndex, StaticIndexedFile,
-    SymbolInformationKind, TextRange, TokenId,
+    TextRange, TokenId,
 };
 use ra_ap_ide_db::line_index;
 use ra_ap_vfs::{AbsPath, Vfs};
@@ -51,10 +51,6 @@ pub(super) struct Output {
     pub(super) externals: Vec<(FileId, SymbolInformation, TextRange)>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass keeps occurrence offsets and symbol information aligned"
-)]
 pub(super) fn index_part(
     analysis: &Analysis,
     db: &RootDatabase,
@@ -124,16 +120,6 @@ pub(super) fn index_part(
             let definition = token.definition == Some(FileRange { file_id, range });
             if let Some(site) = token.definition
                 && !symbol.starts_with("local ")
-                && (definition
-                    || matches!(
-                        token.kind,
-                        SymbolInformationKind::Constant
-                            | SymbolInformationKind::Function
-                            | SymbolInformationKind::StaticVariable
-                            | SymbolInformationKind::Method
-                            | SymbolInformationKind::StaticMethod
-                            | SymbolInformationKind::TraitMethod
-                    ))
             {
                 items.push(ItemOccurrence {
                     occurrence: occurrences.len(),

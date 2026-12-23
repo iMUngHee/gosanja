@@ -4,15 +4,21 @@ use ra_ap_ide::{
 };
 use rustc_hash::FxHashMap;
 use scip::types::{
-    PositionEncoding, Signature, Symbol, SymbolInformation, symbol_information::Kind,
+    PositionEncoding, Signature, Symbol, SymbolInformation, descriptor::Suffix,
+    symbol_information::Kind,
 };
 
 use super::names::Names;
 
+/// A name under the function whose body declares the item a definition is or belongs to.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ScopeProposal {
     pub(super) owner: FileRange,
     pub(super) owner_symbol: String,
+    /// The item: a field's type, a method's impl. All that belongs to it is renamed or none.
+    pub(super) item: FileRange,
+    /// Whether the symbol is an impl's, which has no definition and which impls share.
+    pub(super) is_impl: bool,
     pub(super) symbol: String,
 }
 
@@ -164,12 +170,22 @@ fn scope_proposal(
         return None;
     }
     let owner_symbol = scip::symbol::format_symbol(parent.clone());
-    parent
-        .descriptors
-        .push(item_symbol.descriptors.into_iter().last()?);
+    // What follows the module: the item itself, or its type or impl and then the item.
+    parent.descriptors.extend(
+        item_symbol
+            .descriptors
+            .into_iter()
+            .skip_while(|descriptor| descriptor.suffix == Suffix::Namespace.into()),
+    );
     Some(ScopeProposal {
         owner: *owner_site,
         owner_symbol,
+        item: token.body_item?,
+        is_impl: item
+            .identifier
+            .description
+            .last()
+            .is_some_and(|last| last.desc == MonikerDescriptorKind::TypeParameter),
         symbol: scip::symbol::format_symbol(parent),
     })
 }

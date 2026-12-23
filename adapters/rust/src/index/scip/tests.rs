@@ -22,7 +22,7 @@ const MODULES: usize = 170;
 /// every function calling the next module's and a function of `dep`, a path dependency that
 /// lies outside the package, so that many parts refer to one symbol that none defines.
 /// A documented function; a type with two inherent impls, which share a symbol; and two
-/// functions that each hold a type of one name, which rust-analyzer gives one symbol.
+/// functions that hold items of the same names, some of them within an inner function.
 const COMMON: &str = "/// Shared by all.
 pub fn shared() {}
 pub struct Twice;
@@ -259,8 +259,8 @@ fn the_index_holds_definitions_references_and_local_symbols() {
         of("rust-analyzer cargo probe 0.1.0 lib/common/shared().")[0].documentation,
         ["Shared by all."]
     );
-    // Two inherent impls of one type: the first one's information only. Two types that share
-    // a symbol: both kept.
+    // Two inherent impls of one type: the first one's information only. Two constants that
+    // share a symbol: both kept.
     let impls: Vec<&str> = common
         .symbols
         .iter()
@@ -272,7 +272,7 @@ fn the_index_holds_definitions_references_and_local_symbols() {
         ["rust-analyzer cargo probe 0.1.0 lib/common/impl#[Twice]"]
     );
     assert_eq!(
-        of("rust-analyzer cargo probe 0.1.0 lib/common/Nested#").len(),
+        of("rust-analyzer cargo probe 0.1.0 lib/common/DEEP.").len(),
         2
     );
     // Locals are numbered through the document.
@@ -543,19 +543,162 @@ fn direct_function_items_follow_their_owners() {
     );
 }
 
+/// Everything the body `$body` declares and names, in two functions and two methods.
+const ITEMS_OF_BODIES: &str = "pub fn shared() {}
+pub struct Owner;
+impl Owner {
+    pub fn first() { /*body*/ }
+    pub fn second() { /*body*/ }
+}
+pub fn first() { /*body*/ }
+pub async fn second() { /*body*/ }
+";
+const ITEMS_OF_A_BODY: &str = "
+    static LIMIT: u8 = 1;
+    enum Kind { One { size: u8 }, Two(u8) }
+    struct Local { size: u8 }
+    impl Local {
+        const MAX: u8 = 3;
+        fn new() -> Self { Self { size: Self::MAX } }
+    }
+    impl Local {
+        fn size(&self) -> u8 { let here = self.size; here }
+    }
+    trait Act { type Out; fn act(&self) -> u8; }
+    impl Act for Local { type Out = Kind; fn act(&self) -> u8 { self.size() + LIMIT } }
+    union Bits { whole: u8 }
+    type Alias = Local;
+    struct Pair(u8, Local);
+    impl Pair { fn sum(&self) -> u8 { self.0 + self.1.size } }
+    let made: Alias = Local::new();
+    made.act();
+    Pair(1, made).sum();
+    let _ = (Kind::One { size: 1 }, Kind::Two(2), Bits { whole: 1 });
+";
+
+#[test]
+fn a_type_or_static_of_a_body_and_all_it_owns_follow_their_function() {
+    let source = ITEMS_OF_BODIES.replace("/*body*/", ITEMS_OF_A_BODY);
+    let mut project = project_source(&source, &CargoConfig::default());
+    let (index, _) = project.index(PART, WORKERS);
+    let common = document(&index, "src/common.rs");
+    let owners = [
+        "impl#[Owner]first().",
+        "impl#[Owner]second().",
+        "first().",
+        "second().",
+    ];
+    let lines = i32::try_from(ITEMS_OF_A_BODY.lines().count()).expect("a small number");
+    let mut bodies = Vec::new();
+    for (at, owner) in owners.into_iter().enumerate() {
+        let opening = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("fn first() {") || line.contains("fn second() {"))
+            .nth(at)
+            .and_then(|(line, _)| i32::try_from(line).ok())
+            .expect("the line of the owner");
+        let prefix = format!("rust-analyzer cargo probe 0.1.0 lib/common/{owner}");
+        let body: Vec<_> = common
+            .occurrences
+            .iter()
+            .filter(|occurrence| (opening + 1..opening + lines).contains(&occurrence.range[0]))
+            .filter(|occurrence| !occurrence.symbol.starts_with("local "))
+            .map(|occurrence| {
+                let symbol = occurrence.symbol.strip_prefix(&prefix);
+                (
+                    occurrence.range[0] - opening,
+                    occurrence.range[1..].to_vec(),
+                    symbol.unwrap_or(&occurrence.symbol).to_owned(),
+                    occurrence.symbol_roles,
+                )
+            })
+            .collect();
+        bodies.push(body);
+    }
+    let defined: Vec<&str> = bodies[0]
+        .iter()
+        .filter(|(.., roles)| *roles == SymbolRole::Definition as i32)
+        .map(|(_, _, symbol, _)| symbol.as_str())
+        .collect();
+    assert_eq!(
+        defined,
+        [
+            "LIMIT.",
+            "Kind#",
+            "Kind#One#",
+            "Kind#One#size.",
+            "Kind#Two#",
+            "Local#",
+            "Local#size.",
+            "impl#[Local]MAX.",
+            "impl#[Local]new().",
+            "impl#[Local]size().",
+            "Act#",
+            "Act#Out#",
+            "Act#act().",
+            "impl#[Local][Act]Out#",
+            "impl#[Local][Act]act().",
+            "Bits#",
+            "Bits#whole.",
+            "Alias#",
+            "Pair#",
+            "impl#[Pair]sum().",
+        ]
+    );
+    assert!(
+        bodies[0]
+            .iter()
+            .any(|(_, _, symbol, _)| symbol == "Pair#0."),
+        "a tuple's field is named where it is read and defined nowhere"
+    );
+    for body in &bodies {
+        assert!(
+            !body.iter().any(|(_, _, symbol, _)| symbol.contains(' ')),
+            "every name in the body is under its owner: {body:?}"
+        );
+        assert_eq!(body, &bodies[0]);
+    }
+    let enclosing: Vec<_> = common
+        .symbols
+        .iter()
+        .filter(|information| information.display_name == "here")
+        .map(|information| information.enclosing_symbol.as_str())
+        .collect();
+    assert_eq!(
+        enclosing,
+        owners.map(|owner| format!(
+            "rust-analyzer cargo probe 0.1.0 lib/common/{owner}impl#[Local]size()."
+        ))
+    );
+}
+
 const BODY_AND_ATTRIBUTE_SCOPES: &str = "
         pub fn shared() {}
+        struct Outside;
         macro_rules! make_item {
             ($definition:ident, $reference:ident) => {
                 const $definition: u8 = 3;
                 let _ = $reference;
             };
         }
+        macro_rules! make_type {
+            ($name:ident, $value:expr) => {
+                struct $name { part: u8 }
+                let _ = $name { part: $value };
+            };
+        }
         #[test]
         fn tested() {
             const YES: u8 = 1;
             let _ = YES;
+            static TEST_STATIC: u8 = 1;
+            let _ = TEST_STATIC;
+            struct Pair<A,  B> { one: A, two: B }
+            impl<A, B> Pair<A,  B> { fn made(one: A, two: B) -> Self { Self { one, two } } }
+            let _ = Pair::made(1, 2).one;
             make_item!(GENERATED, GENERATED);
+            make_type!(MadeType, 1);
         }
         #[test_case]
         fn custom() {
@@ -609,6 +752,7 @@ const BODY_AND_ATTRIBUTE_SCOPES: &str = "
             let _ = STATIC;
             { const BLOCK: u8 = 6; let _ = BLOCK; }
             { const BLOCK: u8 = 7; let _ = BLOCK; }
+            { struct InBlock { part: u8 } let _ = InBlock { part: 1 }; }
             let _ = || { const CLOSURE: u8 = 7; CLOSURE };
             let _ = async { const ASYNC: u8 = 7; ASYNC };
             let _ = const { const CONST_BLOCK: u8 = 7; CONST_BLOCK };
@@ -626,6 +770,7 @@ const BODY_AND_ATTRIBUTE_SCOPES: &str = "
                 fn method() -> u8 { const METHOD: u8 = 10; METHOD }
             }
             let _ = Local::method() + Local::ITEM;
+            impl Outside { fn inside() {} }
             trait LocalTrait {
                 fn method() -> u8 { const TRAIT_BODY: u8 = 11; TRAIT_BODY }
             }
@@ -654,7 +799,20 @@ fn only_written_body_items_and_the_builtin_test_owner_qualify() {
     assert_eq!(symbols("ordinary().VALUE."), [definition, 0]);
     assert_eq!(symbols("ordinary().written()."), [definition, 0]);
     assert_eq!(symbols("ordinary().INIT."), [definition, 0]);
+    assert_eq!(symbols("ordinary().STATIC."), [definition, 0]);
+    assert_eq!(symbols("ordinary().STATIC_INIT."), [definition, 0]);
+    assert_eq!(symbols("ordinary().impl#[Local]ITEM."), [definition, 0]);
+    // The block is in the body and its type is not.
+    assert_eq!(symbols("ordinary().impl#[Outside]inside()."), [definition]);
+    assert_eq!(symbols("tested().TEST_STATIC."), [definition, 0]);
+    assert_eq!(symbols("tested().Pair#"), [definition, 0, 0]);
+    assert_eq!(symbols("tested().Pair#one."), [definition, 0, 0]);
+    let generic = "tested().impl#[`Pair<A, B>`]";
+    assert_eq!(symbols(&format!("{generic}made().")), [definition, 0]);
+    assert_eq!(symbols(generic), [0, 0], "Self, as a type and as a value");
     assert_eq!(symbols("BLOCK."), [definition, 0, definition, 0]);
+    // The one written name is the definition; the use is in the expansion.
+    assert_eq!(symbols("MadeType#"), [definition]);
     for item in [
         "CASE.",
         "BENCH.",
@@ -663,21 +821,20 @@ fn only_written_body_items_and_the_builtin_test_owner_qualify() {
         "NESTED_TEST.",
         "GENERATED.",
         "MACRO_TEST.",
-        "STATIC.",
+        "InBlock#",
+        "InBlock#part.",
         "CLOSURE.",
         "ASYNC.",
         "CONST_BLOCK.",
         "CONDITIONAL.",
         "ARM.",
         "INSIDE.",
-        "STATIC_INIT.",
         "STATIC_INSIDE.",
         "METHOD.",
         "TRAIT_BODY.",
     ] {
         assert_eq!(symbols(item), [definition, 0], "{item}");
     }
-    assert_eq!(symbols("impl#[Local]ITEM."), [definition, 0]);
 }
 
 #[test]
@@ -904,6 +1061,8 @@ fn scoped_item_document(package: &str, proves_owner: bool) -> IndexedDocument {
                 proposal: proves_owner.then_some(ScopeProposal {
                     owner,
                     owner_symbol: original,
+                    item,
+                    is_impl: false,
                     symbol: qualified,
                 }),
             },
@@ -961,6 +1120,56 @@ fn observations_fall_back_only_in_the_disagreeing_cargo_package() {
         ),
         expected
     );
+}
+
+#[test]
+fn an_item_is_renamed_with_all_that_belongs_to_it_or_not_at_all() {
+    let split = SplitScope::default();
+    let (defined, named) = (SymbolRole::Definition as i32, 0);
+    // Beside `VALUE`, the item of the document, `VALUE#part.`, a member it owns.
+    let with_member = |occupied: bool, item_roles: i32, member_roles: i32, is_impl: bool| {
+        let mut document = scoped_item_document("b", true);
+        let site = |start: u32| FileRange {
+            file_id: document.file,
+            range: TextRange::new(start.into(), (start + 4).into()),
+        };
+        document.document.occurrences[1].symbol_roles = item_roles;
+        let item = document.items[1].proposal.as_mut().expect("a proposal");
+        item.is_impl = is_impl;
+        let item = item.clone();
+        let renamed = "rust-analyzer cargo b 1 owner().VALUE#part.";
+        let member = "rust-analyzer cargo b 1 VALUE#part.";
+        let mut others = vec![(member, site(20), true, member_roles)];
+        if occupied {
+            others.push((renamed, site(30), false, defined));
+        }
+        for (symbol, definition, proposed, symbol_roles) in others {
+            document.items.push(ItemOccurrence {
+                occurrence: document.document.occurrences.len(),
+                definition,
+                proposal: proposed.then(|| ScopeProposal {
+                    symbol: renamed.to_owned(),
+                    is_impl: false,
+                    ..item.clone()
+                }),
+            });
+            document.document.occurrences.push(Occurrence {
+                symbol: symbol.to_owned(),
+                symbol_roles,
+                ..Occurrence::default()
+            });
+        }
+        document
+    };
+    let renamed = |document| scoped_symbols(&[document], &[true], &split).len();
+    assert_eq!(renamed(with_member(false, defined, defined, false)), 2);
+    assert_eq!(renamed(with_member(true, defined, defined, false)), 0);
+    // A member can be named and defined nowhere, a tuple's field for one. An item cannot,
+    // unless it is an impl.
+    assert_eq!(renamed(with_member(false, defined, named, false)), 2);
+    assert_eq!(renamed(with_member(false, named, defined, false)), 0);
+    assert_eq!(renamed(with_member(false, named, defined, true)), 2);
+    assert_eq!(renamed(with_member(true, named, defined, true)), 0);
 }
 
 #[test]

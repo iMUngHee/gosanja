@@ -80,9 +80,11 @@ pub struct TokenStaticData {
     pub definition_body: Option<FileRange>,
     pub references: Vec<ReferenceData>,
     pub moniker: Option<MonikerResult>,
-    /// For a const or function declared directly in a named body, the proven owner.
+    /// For an item declared directly in a named body and what it owns, the proven owner.
     /// For a SCIP local inside such an item, that item's exact identity.
     pub lexical_parent: Option<(FileRange, Moniker)>,
+    /// With an owner, the item that is declared in the body: a field's type, a method's impl.
+    pub body_item: Option<FileRange>,
     pub display_name: Option<String>,
     pub signature: Option<String>,
     pub kind: SymbolInformationKind,
@@ -170,7 +172,20 @@ fn get_definitions<'db>(
     None
 }
 
-/// The written name of an item and the function whose body directly contains it.
+/// The item declared in a block that a definition is or belongs to.
+fn body_item<'db>(db: &'db RootDatabase, mut def: Definition<'db>) -> Option<Definition<'db>> {
+    loop {
+        match def.enclosing_definition(db)? {
+            Definition::Module(module) => {
+                return (module != module.nearest_non_block_module(db)).then_some(def);
+            }
+            outer => def = outer,
+        }
+    }
+}
+
+/// The written name of an item, or the self type of an impl, and the function whose body
+/// directly contains it.
 fn function_item<'db>(
     sema: &Semantics<'db, RootDatabase>,
     def: Definition<'db>,
@@ -182,6 +197,15 @@ fn function_item<'db>(
             .source_with_range(db)?
             .map(|(_, item)| item).transpose()?
             .map(ast::Item::Fn),
+        Definition::Static(value) => value.source(db)?.map(ast::Item::Static),
+        Definition::Adt(value) => value.source(db)?.map(|adt| match adt {
+            ast::Adt::Enum(item) => ast::Item::Enum(item),
+            ast::Adt::Struct(item) => ast::Item::Struct(item),
+            ast::Adt::Union(item) => ast::Item::Union(item),
+        }),
+        Definition::Trait(value) => value.source(db)?.map(ast::Item::Trait),
+        Definition::TypeAlias(value) => value.source(db)?.map(ast::Item::TypeAlias),
+        Definition::SelfType(value) => value.source(db)?.map(ast::Item::Impl),
         _ => return None,
     };
     let name = item_name(&item.value)?;
@@ -221,7 +245,7 @@ fn function_item<'db>(
         }
         let written_name = written.name()?;
         let file = parent.file_id(db);
-        let owner_range = original_name(sema, item.file_id, &owner_name)?;
+        let owner_range = original_name(sema, item.file_id, owner_name.syntax())?;
         let item_range = original_name(sema, item.file_id, &name)?;
         if owner_range
             != (FileRange {
@@ -235,9 +259,9 @@ fn function_item<'db>(
                 };
                 written_item.syntax().kind() == item.value.syntax().kind()
                     && item_name(&written_item).is_some_and(|written_item_name| {
-                        written_item_name.syntax().text_range() == item_range.range
+                        written_item_name.text_range() == item_range.range
                             && item_range.file_id == file
-                            && written_item_name.text() == name.text()
+                            && without_trivia(&written_item_name) == without_trivia(&name)
                     })
             })
         {
@@ -247,7 +271,7 @@ fn function_item<'db>(
     } else {
         (
             item.file_id.file_id()?.file_id(db),
-            name.syntax().text_range(),
+            name.text_range(),
             owner_name.syntax().text_range(),
         )
     };
@@ -285,12 +309,29 @@ fn has_custom_test_attribute(sema: &Semantics<'_, RootDatabase>, node: &SyntaxNo
         })
 }
 
-fn item_name(item: &ast::Item) -> Option<ast::Name> {
-    match item {
+fn item_name(item: &ast::Item) -> Option<SyntaxNode> {
+    let name = match item {
         ast::Item::Const(item) => item.name(),
+        ast::Item::Enum(item) => item.name(),
         ast::Item::Fn(item) => item.name(),
+        ast::Item::Impl(item) => return Some(item.self_ty()?.syntax().clone()),
+        ast::Item::Static(item) => item.name(),
+        ast::Item::Struct(item) => item.name(),
+        ast::Item::Trait(item) => item.name(),
+        ast::Item::TypeAlias(item) => item.name(),
+        ast::Item::Union(item) => item.name(),
         _ => None,
-    }
+    };
+    Some(name?.syntax().clone())
+}
+
+/// The text of a node's tokens. An expansion has other whitespace than the source.
+fn without_trivia(node: &SyntaxNode) -> Vec<String> {
+    node.descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|token| !token.kind().is_trivia())
+        .map(|token| token.text().to_owned())
+        .collect()
 }
 
 fn direct_owner(item: &SyntaxNode) -> Option<ast::Fn> {
@@ -307,39 +348,55 @@ fn inside_block(function: &ast::Fn) -> bool {
 fn original_name(
     sema: &Semantics<'_, RootDatabase>,
     file: hir::HirFileId,
-    name: &ast::Name,
+    name: &SyntaxNode,
 ) -> Option<FileRange> {
-    let (range, context) = InFile::new(file, name.syntax()).original_file_range_opt(sema.db)?;
+    let (range, context) = InFile::new(file, name).original_file_range_opt(sema.db)?;
     context.is_root().then(|| FileRange {
         file_id: range.file_id.file_id(sema.db),
         range: range.range,
     })
 }
 
+/// The body item a definition is or belongs to and that item's proven owner.
+fn proven_owner<'db>(
+    sema: &Semantics<'db, RootDatabase>,
+    def: Definition<'db>,
+    site: Option<FileRange>,
+) -> Option<(FileRange, FileRange, Function)> {
+    let declared = body_item(sema.db, def)?;
+    let (item, owner_site, owner) = function_item(sema, declared)?;
+    (declared != def || site == Some(item)).then_some((item, owner_site, owner))
+}
+
+/// The body item and the parent of [`TokenStaticData::lexical_parent`].
 fn lexical_parent<'db>(
     sema: &Semantics<'db, RootDatabase>,
     def: Definition<'db>,
     site: Option<FileRange>,
     moniker: &MonikerResult,
     current_crate: Crate,
-) -> Option<(FileRange, Moniker)> {
+) -> Option<(FileRange, (FileRange, Moniker))> {
     let db = sema.db;
     match moniker {
         MonikerResult::Moniker(_) => {
-            let (item, owner_site, owner) = function_item(sema, def)?;
-            if site != Some(item) {
-                return None;
-            }
+            let (item, owner_site, owner) = proven_owner(sema, def, site)?;
             let MonikerResult::Moniker(owner) =
                 def_to_moniker(db, Definition::Function(owner), current_crate)?
             else {
                 return None;
             };
-            Some((owner_site, owner))
+            Some((item, (owner_site, owner)))
         }
         MonikerResult::Local { enclosing_moniker } => {
             let parent = def.enclosing_definition(db)?;
-            let (parent_site, _, _) = function_item(sema, parent)?;
+            // Most locals are in no such item, and a navigation target is costly to build.
+            body_item(db, parent)?;
+            let parent_site =
+                parent.try_to_nav(sema).map(UpmappingResult::call_site).map(|nav| FileRange {
+                    file_id: nav.file_id,
+                    range: nav.focus_or_full_range(),
+                });
+            let (item, _, _) = proven_owner(sema, parent, parent_site)?;
             let MonikerResult::Moniker(parent_moniker) = def_to_moniker(db, parent, current_crate)?
             else {
                 return None;
@@ -347,7 +404,7 @@ fn lexical_parent<'db>(
             let moniker = enclosing_moniker.as_ref()?;
             (moniker.identifier == parent_moniker.identifier
                 && moniker.package_information == parent_moniker.package_information)
-                .then_some((parent_site, parent_moniker))
+                .then_some((item, (parent_site?, parent_moniker)))
         }
     }
 }
@@ -407,9 +464,10 @@ impl<'a> StaticIndex<'a> {
                     range: it.focus_or_full_range(),
                 });
                 let moniker = current_crate.and_then(|cc| def_to_moniker(self.db, def, cc));
-                let lexical_parent = current_crate
+                let (body_item, lexical_parent) = current_crate
                     .zip(moniker.as_ref())
-                    .and_then(|(cc, moniker)| lexical_parent(&sema, def, definition, moniker, cc));
+                    .and_then(|(cc, moniker)| lexical_parent(&sema, def, definition, moniker, cc))
+                    .unzip();
                 let it = self.tokens.insert(TokenStaticData {
                     documentation: documentation_for_definition(&sema, def, scope_node),
                     hover: hover_config.as_ref().map(|hover_config| {
@@ -434,6 +492,7 @@ impl<'a> StaticIndex<'a> {
                     references: vec![],
                     moniker,
                     lexical_parent,
+                    body_item,
                     display_name: def
                         .name(self.db)
                         .map(|name| name.display(self.db, edition).to_string()),

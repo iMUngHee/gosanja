@@ -74,13 +74,11 @@ Both commands exit 0 with no warnings. `calls-app` and `calls-twin` exit 0.
 `index.scip` is made by `fixtures/regenerate.sh rust-calls`, which copies the fixture to
 `/tmp/gosanja-fixtures/rust-calls`, runs the Rust adapter's base layer there in the
 environment the script makes, and copies the index back; the same run makes `expected/`. The
-analyser was the adapter's own, `rust-analyzer 0.0.373+gosanja.2`. The index is 121 792
-bytes, with sha256 `6dc6480b2715407130cbfc9206c1d58f17fca69f93aa62d009ac5b9ef0d9426a`. A
+analyser was the adapter's own, `rust-analyzer 0.0.373+gosanja.3`. The index is 122 090
+bytes, with sha256 `82ebe339084305925ac434a8ef88e5b15c16302e4c383a37fda6204a99a58b12`. A
 second run gave the same bytes.
 
-On stderr, the adapter reports one symbol that more than one definition carries, the
-function-local `drops/Token#`. The index holds `shared.rs` once, although the integration test
-`mount` compiles it too.
+The index holds `shared.rs` once, although the integration test `mount` compiles it too.
 
 ## How part one was derived
 
@@ -150,10 +148,10 @@ point to the calling binary's own.
 module `shared` of both. Its definitions are under `shared/` and are one entity each, which the
 calls of both targets refer to: `shared/shared/shared_call().`.
 
-Definitions in two places share a symbol once. `drops/Token#` is defined twice in `drops.rs`
-(lines 62 and 70), and the snapshot holds the collision group `cargo:calls-lib:lib/drops/Token#`.
-The two are different local structs, which rust-analyzer gives one path. They are constructors,
-not calls.
+Two local structs of `drop_shadowed` are named `Token`, which rust-analyzer gives one path. The
+one in the function's body (line 62) is `drops/drop_shadowed().Token#`; the one in the block
+inside it (line 70) keeps `drops/Token#`. No two definitions share a symbol. Line 71 constructs
+the second and calls nothing.
 
 ## Totals
 
@@ -777,7 +775,7 @@ Cargo target.
 | S41 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Guard#` | 49 | calls-lib/src/drops.rs:3:12 |  |
 | S42 | `rust-analyzer cargo core https://github.com/rust-lang/rust/library/core lib/mem/drop().` | - | none |  |
 | S43 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Outer#` | 49 | calls-lib/src/drops.rs:47:12 |  |
-| S44 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Token#` | 49 | calls-lib/src/drops.rs:62:12, calls-lib/src/drops.rs:70:16 | `cargo:calls-lib:lib/drops/Token#`: `cargo:calls-lib:lib/drops/Token#~1` (calls-lib/src/drops.rs:62:12), `cargo:calls-lib:lib/drops/Token#~2` (calls-lib/src/drops.rs:70:16) |
+| S44 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/Token#` | 49 | calls-lib/src/drops.rs:70:16 |  |
 | S45 | `rust-analyzer cargo fake-core 0.1.0 lib/mem/drop().` | 17 | fake-core/src/lib.rs:4:12 |  |
 | S46 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_at_end().` | 17 | calls-lib/src/drops.rs:23:8 |  |
 | S47 | `rust-analyzer cargo calls-lib 0.1.0 lib/drops/drop_holder().` | 17 | calls-lib/src/drops.rs:27:8 |  |

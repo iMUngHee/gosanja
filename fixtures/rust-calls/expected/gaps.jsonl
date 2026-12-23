@@ -35,7 +35,6 @@
 {"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"indirect-call","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"calls-lib/src/lib.rs","layer":"calls","code":"uncorroborated","src":"adapter:rust/calls"}
 {"gap":"skipped-file","file":"fake-core/src/lib.rs","layer":"build","code":"target-unknown","src":"adapter:rust/build"}
-{"gap":"symbol-collision","keys":["cargo:calls-lib:lib/drops/Token#","cargo:calls-lib:lib/drops/Token#~1","cargo:calls-lib:lib/drops/Token#~2"],"src":"core:identity"}
 {"gap":"unanchored","layer":"syntax","anchor":{"file":"calls-lib/src/lib.rs","line":343,"col":7},"src":"adapter:rust/syntax"}
 {"gap":"unanchored","layer":"syntax","anchor":{"file":"calls-lib/src/lib.rs","line":348,"col":7},"src":"adapter:rust/syntax"}
 {"gap":"unanchored","layer":"syntax","anchor":{"file":"calls-lib/src/lib.rs","line":402,"col":69},"src":"adapter:rust/syntax"}

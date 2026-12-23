@@ -523,8 +523,8 @@ fn partial_calls_preserve_syntax_observations_when_calls_layer_is_absent() {
 
 #[test]
 fn groups_resolve_their_members_without_changing_containment() {
-    let snapshot = model("rust-calls");
-    let matches = snapshot.search("Token", PageRequest::default()).unwrap();
+    let snapshot = model("ts-flow");
+    let matches = snapshot.search("Shape", PageRequest::default()).unwrap();
     let EntityRow { key, .. } = matches.items.iter().find(|row| row.group).unwrap();
     let members = snapshot
         .collision_members(key, PageRequest::default())

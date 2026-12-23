@@ -42,10 +42,23 @@ the written initializer of a single `let` name in the same function, and a
 own resolution of the name. No key, relation or schema changes; a reader that
 counts `open-call` gaps sees fewer.
 
+### Rust adapter: items declared in a function body
+
+A static, struct, enum, union, type alias, trait or impl declared directly in a
+function's body is now named under that function, as constants and free
+functions already were, together with its variants, fields and associated
+items. A `static CACHE` in `fn load` of the library `kit` was
+`cargo:kit:lib/CACHE.` and is `cargo:kit:lib/load().CACHE.`.
+
+Two functions of a module that each declare a type or static of the same name
+no longer share one `symbol-collision` group, and references to either name
+the right one. Keys of these items and their parents change with the target
+names above, so the same fresh index migrates them.
+
 ### Rust adapter: rust-analyzer 0.0.373
 
 The embedded analyser moves from `0.0.358+gosanja.3` to `rust-analyzer
-0.0.373+gosanja.2`, and an index and `result.json` name it so.
+0.0.373+gosanja.3`, and an index and `result.json` name it so.
 
 - An overloaded operator is one reference, at the operator. The older
   analyser also recorded the white space on either side, so `a + b` gave

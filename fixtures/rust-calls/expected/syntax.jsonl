@@ -40,7 +40,6 @@
 {"key":"cargo:calls-lib:lib/PickBoard#","visibility":"pub","attributes":["#[cfg(test)]"],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/PickPlate#","visibility":"pub","attributes":["#[cfg(test)]"],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/Plate#","visibility":"pub","attributes":["#[derive(calls_derive::Label)]"],"src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:lib/Point#","attributes":["#[derive(Clone, Copy)]"],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/Second#","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/Second#go().","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/Shape#","visibility":"pub","src":"adapter:rust/syntax"}
@@ -78,9 +77,7 @@
 {"key":"cargo:calls-lib:lib/drops/Holder#","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/Outer#","visibility":"pub","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/Pair#","visibility":"pub","src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:lib/drops/Token#~1","src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:lib/drops/Token#~2","src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:lib/drops/Wrapped#","src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:lib/drops/Token#","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_at_end().","visibility":"pub","outline":[{"k":"call","range":[23,17,23,25],"callee":[23,17,23,22]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_holder().","visibility":"pub","outline":[{"k":"call","range":[27,34,27,42],"callee":[27,34,27,39]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_lookalike().","visibility":"pub","outline":[{"k":"call","range":[76,4,76,35],"callee":[76,20,76,24],"children":[{"k":"call","range":[76,25,76,34],"callee":[76,25,76,30]}]}],"src":"adapter:rust/syntax"}
@@ -89,12 +86,14 @@
 {"key":"cargo:calls-lib:lib/drops/drop_outer().","visibility":"pub","outline":[{"k":"call","range":[57,17,57,25],"callee":[57,17,57,22]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_pair().","visibility":"pub","outline":[{"k":"call","range":[31,30,31,38],"callee":[31,30,31,35]},{"k":"call","range":[31,48,31,56],"callee":[31,48,31,53]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_shadowed().","visibility":"pub","outline":[{"k":"call","range":[70,22,70,34],"callee":[70,22,70,27]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:lib/drops/drop_shadowed().Token#","src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:lib/drops/drop_shadowed().Wrapped#","src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:lib/drops/drop_shadowed().impl#[Token][Drop]drop().","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/drop_some().","visibility":"pub","outline":[{"k":"call","range":[43,4,43,24],"callee":[43,4,43,8],"children":[{"k":"call","range":[43,9,43,23],"callee":[43,9,43,13],"children":[{"k":"call","range":[43,14,43,22],"callee":[43,14,43,19]}]}]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/helpers/","src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/helpers/drop().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/impl#[Guard][Drop]drop().","outline":[{"k":"call","range":[5,25,5,46],"callee":[5,34,5,38]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/drops/impl#[Outer][Drop]drop().","attributes":["#[inline(always)]"],"outline":[{"k":"call","range":[51,20,51,33],"callee":[51,20,51,25]},{"k":"call","range":[52,8,52,19],"callee":[52,8,52,12]}],"src":"adapter:rust/syntax"}
-{"key":"cargo:calls-lib:lib/drops/impl#[Token][Drop]drop().","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/dyn_call().","visibility":"pub","outline":[{"k":"call","range":[87,4,87,16],"callee":[87,10,87,14]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/fill().","visibility":"pub","outline":[{"k":"call","range":[116,5,116,11],"callee":[116,5,116,9]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/first/","visibility":"pub","src":"adapter:rust/syntax"}
@@ -130,6 +129,7 @@
 {"key":"cargo:calls-lib:lib/kept().","visibility":"pub","attributes":["#[calls_derive::keep]"],"outline":[{"k":"call","range":[424,4,424,10],"callee":[424,4,424,8]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/leaf().","visibility":"pub","outline":[],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/local_derive().","visibility":"pub","outline":[{"k":"call","range":[626,44,626,50],"callee":[626,44,626,48]},{"k":"call","range":[627,17,627,23],"callee":[627,17,627,21]}],"src":"adapter:rust/syntax"}
+{"key":"cargo:calls-lib:lib/local_derive().Point#","attributes":["#[derive(Clone, Copy)]"],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/macro_closure().","visibility":"pub","outline":[{"k":"opaque","detail":"adder!","range":[194,14,194,22]},{"k":"call","range":[195,4,195,10],"callee":[195,4,195,7]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/made_by_macro/","visibility":"pub","outline":[{"k":"opaque","detail":"make_fn!","range":[109,80,109,94]}],"src":"adapter:rust/syntax"}
 {"key":"cargo:calls-lib:lib/make_adder().","visibility":"pub","outline":[{"k":"closure","detail":"closure","range":[37,4,40,5],"children":[{"k":"call","range":[38,8,38,14],"callee":[38,8,38,12]}]}],"src":"adapter:rust/syntax"}

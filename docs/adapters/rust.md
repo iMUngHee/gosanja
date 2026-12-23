@@ -80,7 +80,7 @@ them:
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
 0.0.373 with four patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.2`, the last number counting the patch sets. It reads the
+name it as `rust-analyzer 0.0.373+gosanja.3`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -461,18 +461,24 @@ So a snapshot does not say which configuration a definition or a reference comes
 
 ### Items declared within a function
 
-The base index can give a constant or a free function in a named function's direct body
-a symbol under the written owner's full descriptor. A reference to the local item then
-names that definition. Method owners include their impl or trait in the descriptor, so two
-methods with the same name can keep separate local items.
+The base index can give an item in a named function's direct body a symbol under the
+written owner's full descriptor: a free function, a constant, a static, a struct, an enum,
+a union, a type alias, a trait or an impl. What such an item owns follows it: its
+variants, fields and associated items. `static CACHE` in `fn load` of the library `kit` is `cargo:kit:lib/load().CACHE.`, and the method of
+`impl Drop for Guard` there is `cargo:kit:lib/load().impl#[Guard][Drop]drop().`. A
+reference to one of them then names that definition. Method owners include their impl or
+trait in the descriptor, so two methods with the same name can keep separate local items.
 An item in the direct body of a named `async fn` can qualify, while an item in an
-anonymous `async` block keeps its legacy symbol.
+anonymous `async` block keeps the symbol of its module, as if it were declared there.
 
 The analyser must prove the written declaration and owner. A built-in `#[test]` body can
-qualify when it maps back to that exact written body. Macro-generated items, custom test
-attributes, statics, deeper blocks and ambiguous owners keep their existing symbols. If
-observations disagree for one declaration site and its original symbol, or the proposed
-symbol is occupied, the original symbol is kept. If it names several definitions, the
+qualify when it maps back to that exact written body. Macro-generated items, a macro or an
+`extern` block's item in a body, custom test attributes, deeper blocks and ambiguous owners
+keep their existing symbols, and so does an item in the body of a local function or of a
+local impl's or trait's method, whose owner is itself inside a block. An item is
+renamed together with all it owns or not at all: if observations disagree for one
+declaration site and its original symbol, or a proposed symbol is occupied, the item and
+its members keep their original symbols. If one of those names several definitions, the
 snapshot retains the collision group.
 
 The producer change can alter keys, parents and references without any source edits.
