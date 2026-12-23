@@ -1,7 +1,6 @@
 {"gap":"missing-layer","layer":"calls","src":"adapter:go/calls"}
 {"gap":"open-call","file":"flow.go","range":[63,87,63,97],"src":"adapter:go/syntax"}
 {"gap":"open-call","file":"flow.go","range":[63,99,63,106],"src":"adapter:go/syntax"}
-{"gap":"open-call","file":"flow.go","range":[121,8,121,12],"src":"adapter:go/syntax"}
 {"gap":"overlapping-bodies","file":"flow.go","keys":["gomod:example.com/goflow:`example.com/goflow`/A.","gomod:example.com/goflow:`example.com/goflow`/B."],"src":"core:reference-in-body"}
 {"gap":"overlapping-bodies","file":"flow.go","keys":["gomod:example.com/goflow:`example.com/goflow`/F.","gomod:example.com/goflow:`example.com/goflow`/G."],"src":"core:reference-in-body"}
 {"gap":"skipped-file","file":"cgo.go","layer":"base","code":"build-constraint","src":"adapter:go/base"}

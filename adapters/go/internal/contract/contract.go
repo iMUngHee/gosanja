@@ -140,6 +140,7 @@ type OutlineNode struct {
 	K        string        `json:"k"`
 	Detail   string        `json:"detail,omitempty"`
 	Range    Range         `json:"range"`
+	Target   *Range        `json:"target,omitempty"`
 	Callee   *Range        `json:"callee,omitempty"`
 	Name     *Range        `json:"name,omitempty"`
 	Children []OutlineNode `json:"children,omitempty"`

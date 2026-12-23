@@ -137,8 +137,8 @@ func TestSnapshotFacts(t *testing.T) {
 			t.Errorf("%s: single-file meter package missing def: %v", dir, meter)
 		}
 	}
-	if len(s.gaps) != 12 {
-		t.Errorf("got %d gaps, want 12", len(s.gaps))
+	if len(s.gaps) != 11 {
+		t.Errorf("got %d gaps, want 11", len(s.gaps))
 	}
 
 	// Each item, at the name position read off the source (zero-based line, byte column), has
@@ -237,15 +237,14 @@ func TestSnapshotFacts(t *testing.T) {
 		}
 	}
 
-	// The open calls are the two calls with no written callee and the call of the local
-	// function value bump, whose reference the engine drops; none is a conversion or builtin.
+	// Only the two calls without a written callee remain open. The outline links bump.
 	var open []string
 	for _, g := range s.gaps {
 		if g["gap"] == "open-call" {
 			open = append(open, fmt.Sprintf("%s %v", g["file"], g["range"]))
 		}
 	}
-	if want := []string{"flow.go [63 87 63 97]", "flow.go [63 99 63 106]", "flow.go [121 8 121 12]"}; !reflect.DeepEqual(open, want) {
+	if want := []string{"flow.go [63 87 63 97]", "flow.go [63 99 63 106]"}; !reflect.DeepEqual(open, want) {
 		t.Errorf("open-call gaps %v, want %v", open, want)
 	}
 

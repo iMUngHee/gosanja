@@ -432,7 +432,7 @@ mod tests {
                 gaps: 1
             }
         );
-        assert_eq!(model.file_structure("flow.go").gaps, 6);
+        assert_eq!(model.file_structure("flow.go").gaps, 5);
         assert_eq!(
             model.file_structure("ignored/ignored.go"),
             StructureCounts {

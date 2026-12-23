@@ -11,7 +11,7 @@ records the calls layer `absent` with one `missing-layer` gap; one made with
 `--layers base,syntax` records it `not-requested`, with no gap. A call of the syntax layer
 becomes a `declared` call when the base layer holds a reference on its callee's name: the call
 is bound to that declaration, and nothing is claimed about what runs. A call without such a
-reference is an `open-call` gap.
+reference is an `open-call` gap unless the outline links it to a local closure.
 
 ## What it does to your project
 
@@ -185,9 +185,11 @@ them. Three of them read differently from what a Go programmer may expect:
   listed, and stay a `symbol-collision` group.
 
 References that lie in no definition's extent, such as imports, are counted in
-`unattributed-references` gaps. Local variables are `local` symbols, which the engine drops,
-so a call of a local function value has no reference to join and is an `open-call` gap.
-The Go adapter leaves outline call `target` fields unset.
+`unattributed-references` gaps. The engine drops local symbols. For a call to a local
+closure, the adapter records the binding's name range as the call's `target` when
+`go/types` links the callee to that binding in the same outline. This adds no
+relation and leaves no `open-call` gap. Reassignment or taking the variable's
+address anywhere in the function, including nested closures, prevents the link.
 
 ## What the build layer reports
 

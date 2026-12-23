@@ -35,6 +35,9 @@ func (s *selection) items(file string, syntax *ast.File, fset *token.FileSet, in
 		row := contract.SyntaxFact{Anchor: anchor, Attributes: attrs}
 		if body != nil && s.extents != nil {
 			walker := outline{fset: fset, info: info}
+			if info != nil {
+				walker.excludeWrites(body)
+			}
 			nodes := walker.walk(body, 1)
 			extent, found := s.extents[anchor]
 			if walker.tooDeep {

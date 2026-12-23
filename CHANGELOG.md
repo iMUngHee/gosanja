@@ -11,6 +11,8 @@ change may break compatibility, and an entry here says so when it does.
   workspace release. These requests write to stdout and exit 0.
 - In Map, selecting a folder shows incoming and outgoing reference counts beyond
   the current scope with the same role and test filters as a file selection.
+- The Go adapter links calls to local closures in the same outline when the
+  binding is unambiguous. These calls no longer appear as `open-call` gaps.
 
 ### Rust keys name the Cargo target
 

@@ -13,8 +13,44 @@ const maxOutlineDepth = 32
 type outline struct {
 	fset    *token.FileSet
 	info    *types.Info
+	targets map[types.Object]*contract.Range
 	tooDeep bool
 	invalid bool
+}
+
+// Writes anywhere in the body, including in nested closures, rule out a
+// unique target even for calls visited before the write.
+func (w *outline) excludeWrites(body *ast.BlockStmt) {
+	w.targets = make(map[types.Object]*contract.Range)
+	exclude := func(expr ast.Expr) {
+		if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+			if obj := w.info.Uses[id]; obj != nil {
+				w.targets[obj] = nil
+			}
+		}
+	}
+	for n := range ast.Preorder(body) {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				exclude(lhs)
+			}
+		case *ast.RangeStmt:
+			exclude(n.Key)
+			exclude(n.Value)
+		case *ast.SelectorExpr:
+			// A pointer receiver can replace a named function value through &f.
+			if sel := w.info.Selections[n]; sel != nil && sel.Kind() == types.MethodVal {
+				if _, pointer := sel.Obj().Type().(*types.Signature).Recv().Type().(*types.Pointer); pointer {
+					exclude(n.X)
+				}
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				exclude(n.X)
+			}
+		}
+	}
 }
 
 // Walk transparent AST nodes until an outline node takes ownership of its
@@ -132,6 +168,12 @@ func (w *outline) describe(n, parent ast.Node) contract.OutlineNode {
 		if name != nil && name.Name != "_" {
 			span := w.span(name)
 			node.Name = &span
+			if w.targets != nil {
+				obj := w.info.Defs[name]
+				if _, blocked := w.targets[obj]; obj != nil && !blocked {
+					w.targets[obj] = node.Name
+				}
+			}
 		}
 	case *ast.CallExpr:
 		node.K = "call"
@@ -157,6 +199,7 @@ func (w *outline) describe(n, parent ast.Node) contract.OutlineNode {
 			if signature || callTyped {
 				span := w.span(callee)
 				node.Callee = &span
+				node.Target = w.targets[w.info.Uses[callee]]
 			}
 		}
 	}

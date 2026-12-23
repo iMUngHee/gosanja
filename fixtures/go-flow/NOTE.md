@@ -12,6 +12,7 @@ else-if and else arms, both kinds of switch, select, counted and range loops, an
 break, continue, goto and fallthrough. The conversions and builtins are separate from their
 call arguments. `make2()(1)` has a named inner call and an outer call with no written callee.
 `fs[0]()` also has no written callee. The literal bound to `bump` contains a call to `seed`.
+The call `bump(total)` targets the local name at `[120,1,120,5]` in the same outline.
 `seed` carries a `//go:noinline` directive.
 
 The table uses the index's zero-based physical lines and UTF-8 byte columns.

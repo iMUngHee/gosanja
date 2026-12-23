@@ -73,7 +73,7 @@ closure [120 9 120 51] name=[120 1 120 5]
   exit:return [120 31 120 49]
     call [120 38 120 49] callee=[120 38 120 42]
 exit:return [121 1 121 19]
-  call [121 8 121 19] callee=[121 8 121 12]
+  call [121 8 121 19] callee=[121 8 121 12] target=[120 1 120 5]
 `
 	if got := renderOutline(flow); got != want {
 		t.Fatalf("Flow outline:\n%s", got)
@@ -368,6 +368,9 @@ func renderOutline(nodes []contract.OutlineNode) string {
 			if node.Callee != nil {
 				fmt.Fprintf(&out, " callee=%v", *node.Callee)
 			}
+			if node.Target != nil {
+				fmt.Fprintf(&out, " target=%v", *node.Target)
+			}
 			if node.Name != nil {
 				fmt.Fprintf(&out, " name=%v", *node.Name)
 			}
@@ -377,4 +380,34 @@ func renderOutline(nodes []contract.OutlineNode) string {
 	}
 	visit(nodes, "")
 	return out.String()
+}
+
+func TestLocalClosureTargets(t *testing.T) {
+	for _, test := range []struct {
+		body    string
+		targets int
+	}{
+		{"var f = func() {}; (f)()", 1},
+		{"f := func() {}; { f := func() {}; f() }; f()", 2},
+		{"f := func() {}; f(); f = func() {}", 0},
+		{"f := func() {}; _ = &(f); f()", 0},
+		{"var f callback = func() {}; f.reset(); f()", 0},
+		{"f := func() {}; f, x := func(){}, 1; _ = x; f()", 0},
+		{"f := func() {}; for _, f = range []func(){} {}; f()", 0},
+		{"f := func() {}; g := func(){ f = func(){} }; g(); f()", 1},
+	} {
+		body := "func F() { " + test.body + " }"
+		in := tempModule(t, map[string]string{"p.go": "package p\n" + body + "\ntype callback func()\nfunc (p *callback) reset() { *p = nil }\n"}, "")
+		in.Index = outlineIndex("p.go", testDefinition("F", []int32{1, 5, 6}, []int32{1, 0, 1, int32(len(body))}))
+		status, rows := Layer(t.Context(), in)
+		wantLayer(t, status, rows, nil, []string{"p.go"})
+		nodes := outlineAt(t, rows, "p.go", 1, 5)
+		got := renderOutline(nodes)
+		if strings.Count(got, " target=") != test.targets {
+			t.Fatalf("%s: %s", body, got)
+		}
+		if test.targets == 2 && (*nodes[2].Target != *nodes[1].Name || *nodes[3].Target != *nodes[0].Name) {
+			t.Errorf("shadowed target: %s", got)
+		}
+	}
 }
