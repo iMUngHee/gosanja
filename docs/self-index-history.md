@@ -822,3 +822,116 @@ Open calls accounted for all 43 additional gaps. The source reader's
 `src/panels/gap-help.tsx` contributed 13, and the compound-map workspace
 gained seven. Symbol collisions stayed at three. Dropped local references
 increased from 27,525 to 28,374.
+
+## diff (0.7.1 -> 0.8.0, tool-version: 0.8.0)
+
+Measured on 2026-12-23 on Linux x86-64. The old source is `v0.7.1`,
+`a5d9a4b63430b444cb71d025355ce6bf0774c0a3`. The new source is the
+0.8.0 preparation commit `ab292c9eb49247a10a9e72232250bd41cd37f466`.
+Both archives used Gosanja 0.8.0 and explicit adapters from that
+commit. Every input was indexed twice with fresh outputs and caches,
+requesting base and syntax without embedded source or a structure report.
+
+All 12 snapshots validated with schema 0.9 against their source roots
+and contained the base and syntax layers. Within each of the six inputs,
+the two runs produced byte-identical file, entity, external, relation,
+syntax and gap tables. Repeating each diff gave the same bytes. The diffs
+have schema 0.10.
+
+Keys and coverage differ from those of the 0.7.1 tools, so the 0.7.1
+columns below differ from the entry above for the same source. Each
+section says what the new tools changed on it.
+
+### Rust workspace (0.7.1 to 0.8.0)
+
+Both sides used Rust adapter 0.8.0 (contract 0.8), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.4`. The separate viewer
+workspace and vendored analyser contributed zero indexed files. The diff
+lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.7.1 | 0.8.0 |
+| --- | ---: | ---: |
+| Indexed files | 216 | 222 |
+| Entities | 5,544 | 5,711 |
+| Externals | 2,019 | 2,072 |
+| Relations | 81,633 | 84,216 |
+| Source module pairs | 283 | 290 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 73 | 76 |
+| Gaps | 5,717 | 5,912 |
+| Open calls | 93 | 94 |
+
+The diff added 194 entities, removed 27 and changed 96. It added 58
+external rows and removed five, added 3,555 relation rows and removed
+972, and produced 48 rename candidates. The six new files are
+`target.rs`, `index/scip/names.rs`, `syntax/locals.rs` and
+`syntax/std_macros.rs` of the Rust adapter and two of its integration
+tests. All seven new module pairs are in the Rust adapter: five lead to
+or from the new `target` module, and two lead from `index` to `lib` and to
+`syntax`, the latter from a test.
+
+Opaque regions rose from 5,608 to 5,802, led by the tests in
+`index/scip/tests.rs` (47 more) and `syntax/std_macros.rs` (32). The
+five overlapping bodies and 11 unanchored rows are unchanged in count.
+The three new unreferenced candidates are tuple fields in
+`syntax/std_macros.rs`, which patterns and constructors use without
+naming them.
+
+On the 0.7.1 source, the 0.7.1 tools recorded 5,466 entities, 78,768
+relations and 624 open calls. The new adapter defines the 94 tuple fields,
+follows calls of local closures and into the arguments of standard macros,
+and names each Cargo target. The 27 symbol-collision groups are gone. The
+unreferenced candidates rose from six to 73 because 67 tuple fields joined
+them.
+
+### Go adapter (0.7.1 to 0.8.0)
+
+Both sides used Go adapter 0.3.0 (contract 0.8), Go
+`go1.27.3`, and embedded `scip-go 0.2.10+gosanja.1`. The embedded
+indexer and vendor directories contributed zero indexed files. The diff
+lists `calls` under `not_compared`.
+
+| Measure | 0.7.1 | 0.8.0 |
+| --- | ---: | ---: |
+| Indexed files | 46 | 46 |
+| Entities | 548 | 552 |
+| Externals | 507 | 526 |
+| Relations | 6,711 | 6,792 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 74 | 74 |
+| Open calls | 16 | 16 |
+
+The diff added four entities and changed six, all in the outline of the
+syntax layer, its contract type and its tests. It added 19 external and
+81 relation rows and removed none. The gap rows include 46 unattributed
+references, 11 overlapping bodies and one skipped file on both sides.
+
+The previous adapter recorded 101 open calls on the 0.7.1 source. The 85
+that went are calls of closures bound in the same function.
+
+### TypeScript adapter (0.7.1 to 0.8.0)
+
+Both sides used TypeScript adapter 0.2.0 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3, and `scip-typescript 0.6.2+gosanja.10`.
+Each input used its own lock. Dependency files and indexer patches
+contributed zero indexed files. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.7.1 | 0.8.0 |
+| --- | ---: | ---: |
+| Indexed files | 57 | 57 |
+| Entities | 1,777 | 1,819 |
+| Externals | 700 | 700 |
+| Relations | 6,067 | 6,094 |
+| Source module pairs | 35 | 35 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps and open calls | 23 | 23 |
+
+The diff added 42 entities and changed seven. Forty of the additions are
+in `test/engine.test.ts` and two in `src/syntax/positions.ts`. It added 27
+relation rows and removed none.
+
+On the 0.7.1 source, the 0.7.1 tools recorded 6,267 relations and 141
+open calls. The new adapter binds calls of globals and merged names, and
+a call no longer refers to every interface that shares its callee's name.
