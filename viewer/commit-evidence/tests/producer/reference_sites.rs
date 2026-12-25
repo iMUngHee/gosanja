@@ -2,12 +2,11 @@ use std::{fs, path::PathBuf, process::Command};
 
 use serde_json::{Value, json};
 
-#[cfg(unix)]
-use crate::fixture::GitShim;
 use crate::fixture::{
-    ADDED, ADDED_PATH, DOUBLED_TEST, Fixture, PATH, SINGLE_TEST, commit, entry, git, reference,
-    reference_comparison,
+    ADDED, ADDED_PATH, Fixture, PATH, commit, git, reference, reference_comparison,
 };
+#[cfg(unix)]
+use crate::fixture::{DOUBLED_TEST, GitShim, SINGLE_TEST, entry};
 
 #[test]
 fn reference_sites_extension_proves_only_changed_reference_lines() {
