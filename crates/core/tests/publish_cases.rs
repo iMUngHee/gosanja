@@ -126,6 +126,47 @@ fn a_diff_never_replaces_a_snapshot_and_a_snapshot_never_replaces_a_diff() {
     assert_eq!(fs::read(out.join("data")).unwrap(), b"a diff");
 }
 
+fn publish_from_eight_threads(inputs: &Inputs) {
+    let out = inputs.tmp.path().join("out");
+    std::thread::scope(|scope| {
+        for publisher in 0..8 {
+            let (inputs, out) = (&inputs, &out);
+            scope.spawn(move || {
+                for turn in 0..8 {
+                    let text = format!("{publisher} {turn}");
+                    publish::publish_guarded(&[&inputs.old], DIFF, out, |stage| {
+                        output(stage, DIFF, &text)?;
+                        fs::write(stage.join("again"), &text)
+                    })
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let installed = fs::read(out.join("data")).unwrap();
+    assert_eq!(installed, fs::read(out.join("again")).unwrap());
+}
+
+#[test]
+fn competing_publishers_take_turns_and_each_installs_a_whole_output() {
+    let inputs = Inputs::new();
+    publish_from_eight_threads(&inputs);
+    assert_eq!(
+        fs::read_dir(inputs.tmp.path()).unwrap().count(),
+        3,
+        "the publishers leave nothing beside the inputs and the output"
+    );
+}
+
+#[test]
+fn a_file_named_as_the_windows_publication_lock_keeps_its_content_and_still_gives_turns() {
+    let inputs = Inputs::new();
+    let named = inputs.tmp.path().join(".gosanja-publish.lock");
+    fs::write(&named, "not gosanja's").unwrap();
+    publish_from_eight_threads(&inputs);
+    assert_eq!(fs::read(named).unwrap(), b"not gosanja's");
+}
+
 #[test]
 fn an_earlier_diff_is_replaced_and_an_empty_or_missing_output_is_used() {
     let inputs = Inputs::new();

@@ -6,6 +6,11 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Publications that compete for one output
+
+A command that writes a snapshot, diff or structure output no longer refuses it, or fails, because
+another one is replacing it at that moment. Each checks and replaces the output in its turn.
+
 ## 0.8.0
 
 Gosanja and its Rust adapter are 0.8.0. This release includes the Go adapter

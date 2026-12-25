@@ -117,12 +117,15 @@ fn publish_with(
 ) -> Result<(), PublishError> {
     let out = guarded_path(protected, out, "directory")?;
     let parent = out.parent().expect("guarded output has a parent");
+    // An output that must stay is refused before the work of writing. The turn keeps another
+    // publisher from renaming the output while its manifest is read.
+    let turn = publishing_turn(parent)?;
     replaceable(&out, marker)?;
+    drop(turn);
     let stage = tempfile::tempdir_in(parent)?;
     write(stage.path())?;
     // Serialize competing publishers across the check and both renames.
-    let lock = directory_handle(parent)?;
-    lock.lock()?;
+    let _turn = publishing_turn(parent)?;
     if !replaceable(&out, marker)? {
         install(stage.path(), &out)?;
         return Ok(());
@@ -271,16 +274,60 @@ fn guarded_path(
     Ok(out)
 }
 
-fn directory_handle(path: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        // Windows requires FILE_FLAG_BACKUP_SEMANTICS to open a directory.
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0200_0000);
+/// Waits for the publishers already installing into `parent`, and holds off later ones until
+/// the handle is dropped.
+#[cfg(not(windows))]
+fn publishing_turn(parent: &Path) -> io::Result<fs::File> {
+    let directory = fs::File::open(parent)?;
+    directory.lock()?;
+    Ok(directory)
+}
+
+/// Waits for the publishers already installing into `parent`, and holds off later ones until
+/// the handle is dropped.
+///
+/// Windows locks no directory, so a file in it is held instead: opened for one handle at a
+/// time, and removed with that handle, also when the process is killed. A file that already
+/// has the name is held the same way and left where it is.
+#[cfg(windows)]
+fn publishing_turn(parent: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let path = parent.join(".gosanja-publish.lock");
+    let open = || {
+        let created = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(&path);
+        match created {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                fs::OpenOptions::new().read(true).share_mode(0).open(&path)
+            }
+            created => created,
+        }
+    };
+    let mut refusals = 0;
+    loop {
+        match open() {
+            Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {}
+            // The file of an earlier publisher is going away. A directory that forbids
+            // writing or is gone gives the same errors, and gives them every time.
+            Err(error)
+                if refusals < 100
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                    ) =>
+            {
+                refusals += 1;
+            }
+            opened => return opened,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    options.open(path)
 }
 
 #[cfg(test)]
