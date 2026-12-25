@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
+import { sep } from "node:path";
 import { parsers } from "prettier/plugins/typescript";
 import { localeFrom, preferredLocale } from "../src/i18n/locale.ts";
 import { catalogs } from "../src/i18n/messages.ts";
@@ -138,8 +139,9 @@ test("JSX labels use message tables except for the brand and language names", as
     "title",
   ]);
   const directory = new URL("../src/", import.meta.url);
-  for (const file of readdirSync(directory, { recursive: true })) {
-    if (!file.endsWith(".tsx")) continue;
+  for (const entry of readdirSync(directory, { recursive: true })) {
+    if (!entry.endsWith(".tsx")) continue;
+    const file = entry.replaceAll(sep, "/");
     const source = readFileSync(new URL(file, directory), "utf8");
     const tree = await parsers.typescript.parse(source, { filepath: file });
     const assertLabel = (text: unknown) => {
