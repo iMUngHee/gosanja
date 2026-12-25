@@ -15,7 +15,7 @@ mod source_admission;
 use std::path::{Path, PathBuf};
 
 use gosanja_adapter_rust::syntax;
-use gosanja_schema::contract::SyntaxFact;
+use gosanja_schema::contract::{SyntaxFact, plain_path};
 use gosanja_schema::position::Range;
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ fn index(path: &Path) -> scip::types::Index {
 }
 
 fn flow_layer() -> syntax::Layer {
-    let root = fixture().canonicalize().expect("the fixture");
+    let root = plain_path(fixture().canonicalize().expect("the fixture"));
     syntax::layer(&root, &index(&root.join("index.scip")))
 }
 

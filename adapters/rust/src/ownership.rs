@@ -5,6 +5,7 @@
 //! a package from a registry or a git repository, through `[patch]`, `[replace]` or a `paths`
 //! override, and stands for it wherever it lies: its files are a dependency's.
 
+use crate::path::canonical;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -78,10 +79,7 @@ impl Ownership {
     /// Whether `relative`, a path from the root, names a file of a stand-in package.
     #[must_use]
     pub fn stands_in(&self, relative: &Path) -> bool {
-        self.root
-            .join(relative)
-            .canonicalize()
-            .is_ok_and(|path| self.in_stand_in(&path))
+        canonical(self.root.join(relative)).is_ok_and(|path| self.in_stand_in(&path))
     }
 
     fn in_stand_in(&self, path: &Path) -> bool {
@@ -101,7 +99,7 @@ fn list(value: &Value) -> &[Value] {
 /// `path` with links resolved, or as it stands when it cannot be.
 fn resolve(path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    canonical(path).unwrap_or_else(|_| path.to_owned())
 }
 
 #[cfg(test)]

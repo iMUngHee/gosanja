@@ -19,6 +19,10 @@ name = "adapter"
 paths = ["adapters/rust/src/adapter.rs"]
 
 [[module]]
+name = "path"
+paths = ["adapters/rust/src/path.rs"]
+
+[[module]]
 name = "project"
 paths = ["adapters/rust/src/project.rs"]
 
@@ -93,26 +97,33 @@ allowed = [
   { from = "adapter", to = "calls" },
   { from = "adapter", to = "index-load" },
   { from = "adapter", to = "ownership" },
+  { from = "adapter", to = "path" },
   { from = "adapter", to = "project" },
   { from = "adapter", to = "result" },
   { from = "adapter", to = "syntax" },
+  { from = "ownership", to = "path" },
+  { from = "project", to = "path" },
   { from = "project", to = "result" },
   { from = "result", to = "calls" },
   { from = "result", to = "index-load" },
   { from = "base", to = "build" },
   { from = "base", to = "index-load" },
   { from = "base", to = "ownership" },
+  { from = "base", to = "path" },
   { from = "base", to = "project" },
   { from = "base", to = "result" },
   { from = "base", to = "scip-shared" },
   { from = "base", to = "syntax" },
   { from = "base", to = "target" },
+  { from = "build", to = "path" },
   { from = "build", to = "project" },
   { from = "build", to = "result" },
   { from = "build", to = "syntax" },
   { from = "build", to = "target" },
   { from = "calls", to = "ownership" },
+  { from = "calls", to = "path" },
   { from = "calls", to = "syntax" },
+  { from = "syntax", to = "path" },
   { from = "index-load", to = "scip" },
   { from = "index-load", to = "scip-part" },
   { from = "index-load", to = "scip-shared" },
@@ -126,5 +137,6 @@ allowed = [
   { from = "scip-merge", to = "scip-shared" },
   { from = "scip-names", to = "scip-shared" },
   { from = "scip-names", to = "target" },
+  { from = "scip-shared", to = "path" },
   { from = "scip-shared", to = "target" },
 ]

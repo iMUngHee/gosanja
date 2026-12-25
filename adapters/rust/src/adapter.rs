@@ -5,6 +5,7 @@ use crate::calls::{self, Outcome, build::Failure, debug::RootFiles};
 use crate::index::Indexer;
 use crate::index::load;
 use crate::ownership::Ownership;
+use crate::path::canonical;
 use crate::result::{self, Layers};
 use crate::{build, project, syntax};
 use gosanja_schema::contract::{CACHE_VARIABLE, LayerName, LayerRequest};
@@ -63,8 +64,8 @@ fn index(
         eprintln!("expected a project directory at {}", root.display());
         return Ok(ExitCode::from(2));
     }
-    let root = root.canonicalize()?;
-    let Ok(resolved_out) = out.canonicalize() else {
+    let root = canonical(root)?;
+    let Ok(resolved_out) = canonical(out) else {
         eprintln!("expected an existing output directory at {}", out.display());
         return Ok(ExitCode::from(2));
     };

@@ -3,6 +3,7 @@ use super::{Failures, Graph, UNIT};
 use crate::base::capture::Capture;
 use crate::index::scip::Published;
 use crate::ownership::Ownership;
+use crate::path::canonical;
 use crate::project::Project;
 use crate::syntax::declares_its_macros;
 use crate::target::{Target, normalize_kind};
@@ -154,9 +155,7 @@ pub(super) fn sysroot(
         .ok_or_else(|| invalid("Cargo did not report a compiler"))?;
     let same = |one: &Path, other: &Path| {
         one == other
-            || one
-                .canonicalize()
-                .is_ok_and(|one| other.canonicalize().is_ok_and(|other| other == one))
+            || canonical(one).is_ok_and(|one| canonical(other).is_ok_and(|other| other == one))
     };
     if probed.is_some_and(|probed| !same(probed, Path::new(compiler))) {
         return Err(invalid(
@@ -295,7 +294,7 @@ pub(in crate::base) fn write(
         if workspace {
             let listed = sources(unit, origin)?;
             vars[UNIT] = json!(label);
-            if let Ok(root) = unit.source.canonicalize()
+            if let Ok(root) = canonical(&unit.source)
                 && let Ok(root) = root.strip_prefix(origin)
             {
                 graph.roots.insert(root.to_owned());

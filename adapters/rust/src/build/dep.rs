@@ -7,6 +7,14 @@ fn paths(text: &str) -> Option<Vec<String>> {
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
+            // A drive, as in `C:\src`. No other path carries `:`.
+            ':' if cfg!(windows)
+                && path.len() == 1
+                && path.starts_with(|drive: char| drive.is_ascii_alphabetic())
+                && matches!(chars.peek(), Some('\\' | '/')) =>
+            {
+                path.push(ch);
+            }
             ':' => return None,
             ch if ch.is_control() => return None,
             '\\' if chars.peek() == Some(&' ') => {
@@ -24,6 +32,12 @@ fn paths(text: &str) -> Option<Vec<String>> {
     Some(paths)
 }
 
+/// The output of a rule and what it lists. rustc escapes a space in a path, so the first bare
+/// `: ` ends the output.
+fn rule(line: &str) -> Option<(&str, &str)> {
+    line.split_once(": ")
+}
+
 /// Parse rustc's dep-info format. Check the ordered phony rules before deduplication:
 /// a newline in a path is written verbatim by rustc and can otherwise look like two paths.
 #[must_use]
@@ -32,12 +46,12 @@ pub fn dep_info(text: &str, outputs: &[PathBuf]) -> Option<Vec<PathBuf>> {
     let mut remaining: BTreeSet<_> = outputs.iter().cloned().collect();
     let mut prerequisites = None;
     for _ in outputs {
-        let (output, listed) = lines.next()?.split_once(':')?;
+        let (output, listed) = rule(lines.next()?)?;
         let [output] = paths(output)?.try_into().ok()?;
         if !remaining.remove(&PathBuf::from(output)) {
             return None;
         }
-        let listed = paths(listed.strip_prefix(' ')?)?;
+        let listed = paths(listed)?;
         if listed.iter().collect::<BTreeSet<_>>().len() != listed.len()
             || prerequisites.as_ref().is_some_and(|prior| *prior != listed)
         {
@@ -67,12 +81,9 @@ pub fn dep_info(text: &str, outputs: &[PathBuf]) -> Option<Vec<PathBuf>> {
 pub fn dep_info_unbuilt(text: &str, depfile: &Path) -> Option<Vec<PathBuf>> {
     let mut outputs = Vec::new();
     for line in text.split('\n').filter(|line| !line.is_empty()) {
-        let Some((output, listed)) = line.split_once(':') else {
+        let Some((output, _)) = rule(line) else {
             break;
         };
-        if listed.is_empty() {
-            break;
-        }
         let [output] = paths(output)?.try_into().ok()?;
         let output = PathBuf::from(output);
         if output.parent() != depfile.parent() {
@@ -119,5 +130,22 @@ mod tests {
         assert_eq!(dep_info_unbuilt(&short, depfile), None);
         // No rule at all.
         assert_eq!(dep_info_unbuilt("tests/broken.rs:\n", depfile), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_belongs_to_its_path_and_no_other_colon_does() {
+        // As rustc writes it for a relative root whose module lies in another file.
+        let text = "C:\\o ut\\p-1.d: s\\ p/lib.rs C:\\s\\ p\\x.rs\n\nC:\\o ut\\libp-1.rmeta: s\\ p/lib.rs C:\\s\\ p\\x.rs\n\ns\\ p/lib.rs:\nC:\\s\\ p\\x.rs:\n"
+            .replace("o ut", "o\\ ut");
+        let depfile = Path::new(r"C:\o ut\p-1.d");
+        let read = Some(vec!["s p/lib.rs".into(), r"C:\s p\x.rs".into()]);
+        assert_eq!(dep_info_unbuilt(&text, depfile), read);
+        let outputs = [depfile.to_owned(), r"C:\o ut\libp-1.rmeta".into()];
+        assert_eq!(dep_info(&text, &outputs), read);
+        for stray in [r"C:s\ p\x.rs", r"CC:\s\ p\x.rs", r"C:\s:p\x.rs"] {
+            let text = text.replace(r"C:\s\ p\x.rs", stray);
+            assert_eq!(dep_info(&text, &outputs), None, "{stray}");
+        }
     }
 }

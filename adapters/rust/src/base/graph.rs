@@ -7,10 +7,14 @@ use std::path::PathBuf;
 use crate::index::scip::Published;
 pub(super) use rust_project::write;
 
+#[cfg(all(test, unix))]
+use crate::project::Project;
 #[cfg(test)]
-use crate::{base::capture::Capture, ownership::Ownership, project::Project};
+use crate::{base::capture::Capture, ownership::Ownership};
 #[cfg(test)]
-use rust_project::{selected, sysroot};
+use rust_project::selected;
+#[cfg(all(test, unix))]
+use rust_project::sysroot;
 #[cfg(test)]
 use units::{Unit, cargo_units};
 
@@ -55,7 +59,9 @@ pub(super) const UNIT: &str = "GOSANJA_UNIT";
 
 #[cfg(test)]
 mod tests {
-    use super::{Capture, Failures, Ownership, Project, Unit, cargo_units, selected};
+    #[cfg(unix)]
+    use super::Project;
+    use super::{Capture, Failures, Ownership, Unit, cargo_units, selected};
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
 
@@ -221,7 +227,7 @@ mod tests {
     impl Checked {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let root = dir.path().canonicalize().unwrap();
+            let root = crate::path::canonical(dir.path()).unwrap();
             std::fs::create_dir_all(root.join("src")).unwrap();
             std::fs::create_dir_all(root.join("out")).unwrap();
             std::fs::write(root.join("src/lib.rs"), "").unwrap();
@@ -241,7 +247,7 @@ mod tests {
         }
 
         fn root(&self) -> PathBuf {
-            self.dir.path().canonicalize().unwrap()
+            crate::path::canonical(self.dir.path()).unwrap()
         }
 
         /// The invocation with `suffix` in its file names; `exit` is what the wrapper wrote of
@@ -273,7 +279,7 @@ mod tests {
             json!({
                 "reason": "compiler-artifact", "package_id": "p",
                 "target": Self::target(&root),
-                "filenames": [root.join(format!("out/libp-{suffix}.rmeta"))],
+                "filenames": [root.join("out").join(format!("libp-{suffix}.rmeta"))],
             })
         }
 
@@ -283,8 +289,9 @@ mod tests {
             std::fs::write(
                 out.join(format!("p-{suffix}.d")),
                 format!(
-                    "{0}/p-{suffix}.d: {read}\n\n{0}/libp-{suffix}.rmeta: {read}\n\n{read}:\n",
-                    out.display()
+                    "{}: {read}\n\n{}: {read}\n\n{read}:\n",
+                    out.join(format!("p-{suffix}.d")).display(),
+                    out.join(format!("libp-{suffix}.rmeta")).display()
                 ),
             )
             .unwrap();
@@ -383,7 +390,7 @@ mod tests {
             fault(&twice, &case.metadata),
             format!(
                 "two rustc units write {}",
-                case.root().join("out/p-1.d").display()
+                case.root().join("out").join("p-1.d").display()
             )
         );
     }

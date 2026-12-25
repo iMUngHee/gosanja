@@ -7,6 +7,7 @@ pub mod build;
 pub mod calls;
 pub mod index;
 pub mod ownership;
+mod path;
 mod project;
 mod result;
 pub mod syntax;

@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use super::NOTE;
 use super::scripts::Scripts;
 use super::units::Known;
+use crate::path::canonical;
 
 use fingerprint::hex;
 pub(super) use fingerprint::{Hashes, Sources};
@@ -55,8 +56,11 @@ fn private(dir: &Path, lock: &File) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn private(_: &Path, _: &File) -> Result<(), String> {
-    Ok(())
+fn private(dir: &Path, _: &File) -> Result<(), String> {
+    Err(format!(
+        "who can write {} is not known on this system",
+        dir.display()
+    ))
 }
 
 /// `path`, with links resolved as far as it exists.
@@ -70,7 +74,7 @@ fn resolve(path: &Path) -> Result<PathBuf, String> {
     let mut missing = Vec::new();
     let mut existing = path;
     loop {
-        match existing.canonicalize() {
+        match canonical(existing) {
             Ok(base) => return Ok(missing.iter().rev().fold(base, |dir, part| dir.join(part))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let (Some(part), Some(parent)) = (existing.file_name(), existing.parent()) else {

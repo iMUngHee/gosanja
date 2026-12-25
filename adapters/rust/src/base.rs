@@ -8,6 +8,7 @@ pub(crate) use capture::wrapper as compiler_wrapper;
 use crate::index::Indexer;
 use crate::index::load::{self, Request};
 use crate::ownership::Ownership;
+use crate::path::canonical;
 use crate::project::Project;
 use crate::result::{Problem, Record};
 use gosanja_schema::snapshot::Tool;
@@ -133,7 +134,7 @@ fn check_documents(
                     ));
                 };
                 let src = Path::new(src);
-                let resolved = src.canonicalize().unwrap_or_else(|_| src.to_owned());
+                let resolved = canonical(src).unwrap_or_else(|_| src.to_owned());
                 if let Ok(relative) = resolved.strip_prefix(root)
                     && !paths.contains(relative)
                     && recovered.is_none_or(|recovered| recovered.roots.contains(relative))
@@ -401,7 +402,7 @@ fn prepare(
     let unloaded = metadata(project, "--no-deps", "manifest-invalid")?;
     let workspace = unloaded["workspace_root"]
         .as_str()
-        .and_then(|s| PathBuf::from(s).canonicalize().ok());
+        .and_then(|s| canonical(s).ok());
     if workspace.as_deref() != Some(project.root) {
         return Err(Problem::new("not-workspace-root", ""));
     }
@@ -542,7 +543,7 @@ mod tests {
     /// A root on disk with a member and a package that stands in for a registry package.
     fn stand_in() -> (tempfile::TempDir, Ownership) {
         let dir = tempfile::tempdir().expect("a directory");
-        let root = dir.path().canonicalize().expect("resolvable");
+        let root = canonical(dir.path()).expect("resolvable");
         for package in ["app", "vendor/copy"] {
             fs::create_dir_all(root.join(package).join("src")).expect("mkdir");
             fs::write(root.join(package).join("src/lib.rs"), "").expect("write");

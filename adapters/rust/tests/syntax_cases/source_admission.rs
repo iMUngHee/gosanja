@@ -22,6 +22,7 @@ fn skipped(layer: &syntax::Layer) -> Vec<(&str, &str)> {
 }
 
 /// Whether permissions bind this process; they do not for the super-user.
+#[cfg(unix)]
 fn permissions_bind(dir: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let probe = dir.join("probe");
@@ -37,11 +38,10 @@ fn permissions_bind(dir: &Path) -> bool {
 
 #[test]
 fn files_that_cannot_be_processed_are_listed_and_the_rest_is_kept() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
     let temp = tempfile::tempdir().expect("a directory");
     let root = temp.path().join("root");
     std::fs::create_dir_all(root.join("src")).expect("mkdir");
-    let root = root.canonicalize().expect("resolved");
+    let root = plain_path(root.canonicalize().expect("resolved"));
     let write = |path: &str, bytes: &[u8]| std::fs::write(root.join(path), bytes).expect("write");
     write("src/good.rs", b"pub fn good() {}\n");
     write("src/broken.rs", b"fn broken( {\n");
@@ -50,15 +50,20 @@ fn files_that_cannot_be_processed_are_listed_and_the_rest_is_kept() {
     write("src/locked.rs", b"fn locked() {}\n");
     write("src/notes.txt", b"not rust\n");
     std::fs::write(temp.path().join("outside.rs"), "fn outside( {\n").expect("write");
-    symlink(temp.path().join("outside.rs"), root.join("src/escape.rs")).expect("link");
-    let lock = permissions_bind(&root);
-    if lock {
-        std::fs::set_permissions(
-            root.join("src/locked.rs"),
-            std::fs::Permissions::from_mode(0o000),
-        )
-        .expect("chmod");
-    }
+    // Only Unix has a link that needs no privilege and a mode that forbids reading.
+    #[cfg(unix)]
+    let lock = {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        symlink(temp.path().join("outside.rs"), root.join("src/escape.rs")).expect("link");
+        let lock = permissions_bind(&root);
+        if lock {
+            let forbidden = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(root.join("src/locked.rs"), forbidden).expect("chmod");
+        }
+        lock
+    };
+    #[cfg(not(unix))]
+    let lock = false;
     let paths = [
         "src/good.rs",
         "src/broken.rs",
@@ -81,7 +86,7 @@ fn files_that_cannot_be_processed_are_listed_and_the_rest_is_kept() {
     if lock {
         expected.push(("src/locked.rs", "unreadable"));
     } else {
-        // Readable to the super-user, so it gives its row.
+        // Readable, so it gives its row.
         expected.sort_unstable();
     }
     assert_eq!(skipped(&layer), expected);
@@ -103,7 +108,7 @@ fn files_that_cannot_be_processed_are_listed_and_the_rest_is_kept() {
 /// A file with two functions whose outlines are one call each, and its index.
 fn two_functions(narrow: &[&[i32]]) -> syntax::Layer {
     let temp = tempfile::tempdir().expect("a directory");
-    let root = temp.path().canonicalize().expect("resolved");
+    let root = plain_path(temp.path().canonicalize().expect("resolved"));
     // line 0: fn wide() { f(); }       line 1: fn other() { g(); }
     std::fs::write(
         root.join("a.rs"),
@@ -166,7 +171,7 @@ fn chain(n: usize) -> String {
 #[test]
 fn an_outline_deeper_than_32_is_withheld_and_reported() {
     let temp = tempfile::tempdir().expect("a directory");
-    let root = temp.path().canonicalize().expect("resolved");
+    let root = plain_path(temp.path().canonicalize().expect("resolved"));
     for (file, n) in [("a.rs", 70), ("b.rs", 32), ("c.rs", 33)] {
         std::fs::write(root.join(file), chain(n)).expect("write");
     }
@@ -201,7 +206,7 @@ fn an_outline_deeper_than_32_is_withheld_and_reported() {
 #[test]
 fn arguments_that_alone_make_an_outline_too_deep_are_left_out() {
     let temp = tempfile::tempdir().expect("a directory");
-    let root = temp.path().canonicalize().expect("resolved");
+    let root = plain_path(temp.path().canonicalize().expect("resolved"));
     let source = |n| format!("fn a() {{ vec![x{}]; }}\n", ".m()".repeat(n));
     let mut documents = Vec::new();
     for (file, n) in [("a.rs", 31), ("b.rs", 32)] {
@@ -325,7 +330,7 @@ fn a_local_definition_at_the_anchor_does_not_hide_the_extent() {
     // The engine makes no entity of a local symbol, so the function's narrow extent is the
     // one it checks the outline against.
     let temp = tempfile::tempdir().expect("a directory");
-    let root = temp.path().canonicalize().expect("resolved");
+    let root = plain_path(temp.path().canonicalize().expect("resolved"));
     std::fs::write(root.join("a.rs"), "fn wide() { f(); }\n").expect("write");
     // Nor of a parameter, whose descriptor ends in `)`.
     for other in ["local 1", "s m p 1 wide().(x)"] {
@@ -444,7 +449,7 @@ fn multi(sl: i32, sc: i32, el: i32, ec: i32) -> scip::types::MultiLineRange {
 /// its first row was withheld for lying outside the extent.
 fn withheld(text: &str, occurrences: Vec<scip::types::Occurrence>) -> bool {
     let temp = tempfile::tempdir().expect("a directory");
-    let root = temp.path().canonicalize().expect("resolved");
+    let root = plain_path(temp.path().canonicalize().expect("resolved"));
     std::fs::write(root.join("a.rs"), text).expect("write");
     let layer = syntax::layer(&root, &index_of(vec![document("a.rs", occurrences)]));
     let out = layer.rows[0].outline.is_none();

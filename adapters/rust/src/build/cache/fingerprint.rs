@@ -9,6 +9,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::super::{scripts::Seen, units};
+use crate::path::canonical;
 
 pub(super) fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
@@ -33,7 +34,7 @@ impl Sources {
                 .filter_map(|package| {
                     let id = package["id"].as_str()?;
                     let dir = Path::new(package["manifest_path"].as_str()?).parent()?;
-                    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+                    let dir = canonical(dir).unwrap_or_else(|_| dir.to_owned());
                     let fixed = package["source"].as_str().is_some_and(fixed_source);
                     Some((id.to_owned(), (dir, fixed)))
                 })

@@ -14,11 +14,12 @@ use gosanja_adapter_rust::calls::{
     rows::{Rows, rows},
 };
 use gosanja_adapter_rust::ownership::Ownership;
+use gosanja_schema::contract::plain_path;
 use md5::{Digest, Md5};
 use protobuf::Message;
 use scip::types::Index;
 use serde_json::json;
-use std::{collections::BTreeSet, fs};
+use std::{collections::BTreeSet, fs, path::Path};
 use tempfile::tempdir;
 
 const IR: &str = include_str!("../../../fixtures/ir/rows/rows.ll");
@@ -37,6 +38,10 @@ fn checksum(bytes: &[u8]) -> String {
             hex
         })
 }
+/// `path` as LLVM writes it between quotes, where a backslash is doubled.
+fn in_ir(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', r"\\")
+}
 fn index() -> Index {
     Index::parse_from_bytes(INDEX).unwrap()
 }
@@ -45,13 +50,13 @@ fn run(ir: &str, source: &str, index: &Index) -> Rows {
 }
 fn run_units(irs: &[&str], source: &str, index: &Index) -> Rows {
     let dir = tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = plain_path(dir.path().canonicalize().unwrap());
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join(FILE), source).unwrap();
     let modules: Vec<_> = irs
         .iter()
         .map(|ir| {
-            let ir = ir.replace("@ROOT@", root.to_str().unwrap()).replace(
+            let ir = ir.replace("@ROOT@", &in_ir(&root)).replace(
                 "34cb2f2a1489a93bacc40e216e394fb0",
                 &checksum(source.as_bytes()),
             );

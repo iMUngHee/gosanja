@@ -12,7 +12,7 @@ use gosanja_schema::{
     contract::{
         AdapterManifest, AdapterResult, BuildRow, CACHE_VARIABLE, CONTRACT_VERSION, CallEvidence,
         IdentityFact, ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus,
-        RESULT_FILE, RenderFact, SkippedFile, SyntaxFact, SyntaxLine, TestRow,
+        RESULT_FILE, RenderFact, SkippedFile, SyntaxFact, SyntaxLine, TestRow, plain_path,
     },
     position::Site,
     snapshot::{BuildContext, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
@@ -615,8 +615,8 @@ impl Described {
             .filter(|layer| manifest.layers.contains(layer))
             .map(LayerName::as_str)
             .collect();
-        let root = root.canonicalize()?;
-        let parent = scratch_parent.canonicalize()?;
+        let root = plain_path(root.canonicalize()?);
+        let parent = plain_path(scratch_parent.canonicalize()?);
         if parent.starts_with(&root) {
             return Err(io::Error::other("adapter output would be inside source tree").into());
         }

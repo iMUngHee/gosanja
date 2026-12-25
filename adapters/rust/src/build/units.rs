@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::dep_info;
+use crate::path::canonical;
 
 #[derive(Debug)]
 #[expect(
@@ -461,7 +462,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
             .into_iter()
             .flatten()
             .filter_map(|path| {
-                let canonical = path.canonicalize().ok().filter(|canonical| {
+                let canonical = canonical(&path).ok().filter(|canonical| {
                     !volatile(canonical) && !volatile(&path) && !volatile(&lexical(&path))
                 });
                 complete &= canonical.is_some();

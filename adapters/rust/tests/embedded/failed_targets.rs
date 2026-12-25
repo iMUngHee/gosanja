@@ -71,7 +71,7 @@ fn crates_rooted_at(case: &Case, file: &str) -> Vec<bool> {
         &fs::read(case.out.join("work/rust-project/rust-project.json")).expect("the graph"),
     )
     .expect("JSON");
-    let root = case.root.canonicalize().expect("resolvable").join(file);
+    let root = plain_path(case.root.canonicalize().expect("resolvable")).join(file);
     let mut found: Vec<bool> = graph["crates"]
         .as_array()
         .expect("crates")
@@ -347,6 +347,7 @@ fn the_engine_publishes_the_project_with_the_target_that_does_not_compile() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_check_that_captures_the_build_is_asked_to_go_on_after_a_failure() {
     use std::os::unix::fs::PermissionsExt as _;

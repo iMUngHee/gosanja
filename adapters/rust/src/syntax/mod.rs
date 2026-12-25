@@ -24,6 +24,7 @@ use scip::types::occurrence::{Typed_enclosing_range, Typed_range};
 use scip::types::{Occurrence, SymbolRole};
 use sha2::{Digest, Sha256};
 
+use crate::path::canonical;
 use locals::Locals;
 use position::Lines;
 use std_macros::StdMacros;
@@ -209,7 +210,7 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
 /// # Errors
 /// When `root` cannot be resolved or the file cannot be written.
 pub fn extract(root: &Path, out: &Path, index: &scip::types::Index) -> io::Result<LayerResult> {
-    let mut layer = layer(&root.canonicalize()?, index);
+    let mut layer = layer(&canonical(root)?, index);
     layer.tests.clear();
     publish(layer, out)
 }
@@ -321,11 +322,7 @@ fn admitted(root: &Path, file: &str) -> bool {
         && file
             .split('/')
             .all(|s| !s.is_empty() && s != "." && s != "..");
-    valid
-        && root
-            .join(file)
-            .canonicalize()
-            .is_ok_and(|p| p.starts_with(root) && p.is_file())
+    valid && canonical(root.join(file)).is_ok_and(|p| p.starts_with(root) && p.is_file())
 }
 
 /// Why an outline is withheld, if it is.

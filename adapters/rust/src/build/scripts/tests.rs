@@ -42,6 +42,7 @@ impl Script {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_script_that_did_not_run_again_passes_whatever_its_out_dir_holds() {
     let script = Script::new();
@@ -98,6 +99,7 @@ fn a_rerun_that_changes_renames_or_adds_a_file_fails() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_rerun_with_a_link_in_either_run_fails() {
     for before in [true, false] {

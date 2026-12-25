@@ -169,7 +169,7 @@ fn the_function_with_every_construct_has_the_literal_outline() {
 fn a_call_is_linked_only_where_all_occurrences_of_its_name_agree() {
     let text = "fn f() { let a = |x: u8| x; let b = |x: u8| x; a(b(1)); }\n";
     let dir = tempfile::tempdir().expect("a directory");
-    let root = dir.path().canonicalize().expect("the directory");
+    let root = plain_path(dir.path().canonicalize().expect("the directory"));
     std::fs::write(root.join("lib.rs"), text).expect("the source");
     let occurrence = |symbol: &str, col: i32, roles: i32| scip::types::Occurrence {
         range: vec![0, col, col + 1],

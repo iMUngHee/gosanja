@@ -6,6 +6,7 @@
 
 use super::ir::{self, Node, Target, Unreadable, Value};
 use crate::ownership::Ownership;
+use crate::path;
 use md5::{Digest, Md5};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -476,15 +477,11 @@ impl RootFiles {
         if !joined.is_absolute() {
             return None;
         }
-        let resolved = joined.canonicalize().ok()?;
+        let resolved = path::canonical(joined).ok()?;
         if !self.ownership.owns(&resolved) {
             return None;
         }
-        let path = resolved
-            .strip_prefix(self.ownership.root())
-            .ok()?
-            .to_str()?
-            .to_owned();
+        let path = path::document(resolved.strip_prefix(self.ownership.root()).ok()?)?;
         if !carried(&path) {
             return None;
         }

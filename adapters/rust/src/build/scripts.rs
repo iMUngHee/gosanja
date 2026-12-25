@@ -215,5 +215,5 @@ fn visit(dir: &Path, relative: &Path, hasher: &mut Sha256) -> Option<()> {
     Some(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

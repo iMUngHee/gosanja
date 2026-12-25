@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use ra_ap_vfs::AbsPath;
 use scip::types::Metadata;
 
+use crate::path::canonical;
 use crate::target::Target;
 
 /// What a unit of a split index is published as.
@@ -43,7 +44,7 @@ impl SplitScope {
         };
         let root = Path::new(root.as_str());
         self.documents.get(unit).is_some_and(|files| {
-            root.join(written).canonicalize().is_ok_and(|path| {
+            canonical(root.join(written)).is_ok_and(|path| {
                 path.strip_prefix(root)
                     .is_ok_and(|path| files.contains(path))
             })

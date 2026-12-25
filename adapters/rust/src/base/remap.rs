@@ -1,5 +1,6 @@
 use super::graph::Graph;
 use crate::index::scip::Published;
+use crate::path;
 use protobuf::Message;
 use scip::types::{Document, Index, SymbolInformation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,15 +66,13 @@ pub(super) fn restore(
         let Some(compiled) = graph.documents.get(unit) else {
             return Err(io::Error::other("unmapped rust-analyzer document"));
         };
-        let file = root
-            .join(written)
-            .canonicalize()
+        let file = path::canonical(root.join(written))
             .ok()
             .and_then(|path| Some(path.strip_prefix(root).ok()?.to_owned()));
         if let Some(file) = file.filter(|file| compiled.contains(file))
-            && let Some(original) = file.to_str()
+            && let Some(original) = path::document(&file)
         {
-            labelled.push((unit.to_owned(), original.to_owned(), document));
+            labelled.push((unit.to_owned(), original, document));
         }
     }
     labelled.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));

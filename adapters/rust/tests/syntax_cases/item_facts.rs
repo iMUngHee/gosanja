@@ -15,7 +15,7 @@ fn token_sites_follow_use_trees_and_direct_impl_members() {
         "impl Trait for <Generic<u8> as Path>::Assoc { fn qualified() {} }\n",
     );
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = plain_path(dir.path().canonicalize().unwrap());
     std::fs::write(root.join("lib.rs"), text).unwrap();
     let index = index_of(vec![document("lib.rs", vec![])]);
     syntax::publish(syntax::layer(&root, &index), &root).unwrap();

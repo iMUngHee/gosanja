@@ -156,7 +156,7 @@ fn a_registry_package_is_outside_the_root_and_changes_nothing() {
 /// A root on disk with a member and a stand-in, each with one source file.
 fn on_disk() -> (tempfile::TempDir, PathBuf, Ownership) {
     let dir = tempfile::tempdir().expect("a directory");
-    let root = dir.path().canonicalize().expect("resolvable");
+    let root = crate::path::canonical(dir.path()).expect("resolvable");
     for package in ["app", "vendor/copy"] {
         std::fs::create_dir_all(root.join(package).join("src")).expect("mkdir");
         std::fs::write(root.join(package).join("src/lib.rs"), "").expect("write");

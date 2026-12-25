@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### The engine and the Rust adapter on Windows
+
+- `gosanja index` runs with the Rust adapter on Windows and gives the base, syntax, calls and
+  build layers. Before, writing a snapshot ended in `The parameter is incorrect. (os error 87)`,
+  and a project whose build links a program ended in `proc-macro-server-unavailable` or lost the
+  files of some packages. The engine passes `--root` and `--out` to an adapter, and the adapter
+  resolves every path, in the spelling Cargo and the compiler use, `C:\dir`. No interface changes.
+- On Windows a snapshot of `fixtures/rust-flow` has the entities, relations, syntax rows and
+  targets it has on Linux. Test marks and the targets of each file stay withheld there, with
+  `test-unknown` and `target-unknown` gaps. The Go and TypeScript adapters do not run there.
+
 ### Publications that compete for one output
 
 A command that writes a snapshot, diff or structure output no longer refuses it, or fails, because

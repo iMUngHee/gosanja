@@ -21,6 +21,7 @@ use scip::types::{Index, PositionEncoding, SymbolRole};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::path::canonical;
 use crate::target::normalize_kind;
 
 #[derive(Debug)]
@@ -109,7 +110,7 @@ fn targets(
             let Ok(relative) = normal.strip_prefix(root) else {
                 continue;
             };
-            if src.canonicalize().is_ok_and(|path| !path.starts_with(root)) {
+            if canonical(src).is_ok_and(|path| !path.starts_with(root)) {
                 continue;
             }
             let kinds: Option<Vec<_>> = kinds.iter().map(Value::as_str).collect();
@@ -180,7 +181,7 @@ fn files(index: &Index, root: &Path) -> BTreeMap<String, PathBuf> {
             if file.contains('\\') || file.split('/').any(|s| matches!(s, "" | "." | "..")) {
                 return None;
             }
-            let canonical = root.join(file).canonicalize().ok()?;
+            let canonical = canonical(root.join(file)).ok()?;
             (canonical.starts_with(root) && canonical.is_file() && fs::read(&canonical).is_ok())
                 .then(|| (file.to_owned(), canonical))
         })

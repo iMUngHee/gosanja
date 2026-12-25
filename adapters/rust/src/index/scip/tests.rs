@@ -84,7 +84,7 @@ fn project_source(source: &str, cargo: &CargoConfig) -> Project {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().expect("a directory");
-    let top = dir.path().canonicalize().expect("resolvable");
+    let top = crate::path::canonical(dir.path()).expect("resolvable");
     let path = top.join("probe");
     fs::create_dir_all(path.join("src")).expect("mkdir");
     fs::create_dir_all(top.join("dep/src")).expect("mkdir");
@@ -291,7 +291,9 @@ fn package(files: &[(&str, &str)]) -> Project {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().expect("a directory");
-    let path = dir.path().canonicalize().expect("resolvable").join("probe");
+    let path = crate::path::canonical(dir.path())
+        .expect("resolvable")
+        .join("probe");
     let manifest = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
     for (file, text) in [("Cargo.toml", manifest)].iter().chain(files) {
         let file = path.join(file);
@@ -1034,7 +1036,7 @@ fn real_procedural_attributes_keep_the_legacy_symbols() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().expect("a directory");
-    let path = dir.path().canonicalize().expect("resolvable");
+    let path = crate::path::canonical(dir.path()).expect("resolvable");
     for (name, contents) in [
         (
             "Cargo.toml",
@@ -1310,7 +1312,7 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().expect("a directory");
-    let path = dir.path().canonicalize().expect("resolvable");
+    let path = crate::path::canonical(dir.path()).expect("resolvable");
     fs::write(
         path.join("shared.rs"),
         "pub fn owner() -> u8 { const VALUE: u8 = 1; VALUE }\n",
@@ -1403,7 +1405,7 @@ fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
         .files()
         .into_iter()
         .filter(|file| {
-            let path = project.vfs.file_path(*file).to_string();
+            let path = project.vfs.file_path(*file).to_string().replace('\\', "/");
             !path.ends_with("src/common.rs") && !path.ends_with("src/m001.rs")
         })
         .collect();

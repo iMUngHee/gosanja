@@ -160,6 +160,7 @@ fn the_child_refuses_a_request_it_cannot_carry_out_and_writes_nothing() {
 /// `debug_assertions`, which the analyser sets on every crate and this project's dev profile
 /// turns off, so that the compiler never reads its file; and a module under `miri`, which
 /// neither sets.
+#[cfg(unix)]
 const VIEWS: &[(&str, &str)] = &[
     (
         "Cargo.toml",
@@ -183,6 +184,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
 ];
 
+#[cfg(unix)]
 #[test]
 fn the_split_path_indexes_the_sources_where_they_lie() {
     let case = project(VIEWS);
@@ -210,8 +212,8 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
         &fs::read(work.join("rust-project/rust-project.json")).expect("the graph"),
     )
     .expect("JSON");
-    let root = case.root.canonicalize().expect("resolvable");
-    let out = case.out.canonicalize().expect("resolvable");
+    let root = plain_path(case.root.canonicalize().expect("resolvable"));
+    let out = plain_path(case.out.canonicalize().expect("resolvable"));
     let crates = graph["crates"].as_array().expect("crates");
     assert!(crates.len() >= 4, "{crates:?}");
     for unit in crates {
@@ -291,6 +293,7 @@ fn the_split_path_indexes_the_sources_where_they_lie() {
     assert_eq!(symbols_at("src/lib.rs", 5), Vec::<&str>::new());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_program_indexer_is_not_given_a_split_build() {
     let case = project(SPLIT);

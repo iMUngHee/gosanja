@@ -330,14 +330,14 @@ fn indexed_columns_use_each_documents_declared_unit() {
 #[test]
 fn checksummed_compile_unit_suffix_is_not_stripped() {
     let dir = tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = plain_path(dir.path().canonicalize().unwrap());
     let path = root.join("code/@");
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("unit"), b"source").unwrap();
     let ir = IR
         .replace("src/lib.rs/@/rows.e49e8bfc74d1a7ca-cgu.0", "code/@/unit")
         .replace("file: !9, line: 1", "file: !7, line: 1")
-        .replace("@ROOT@", root.to_str().unwrap());
+        .replace("@ROOT@", &in_ir(&root));
     let module = Module::read(&ir).unwrap();
     let (_, unit) = module
         .files()

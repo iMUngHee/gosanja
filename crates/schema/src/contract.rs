@@ -1,6 +1,7 @@
 //! What an adapter prints and writes, as specified in `spec/adapter-contract.md`.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,23 @@ pub const RESULT_FILE: &str = "result.json";
 /// The environment variable that names a directory of the adapter's own where it may keep
 /// reusable work between runs. The engine sets it only when the user names a cache.
 pub const CACHE_VARIABLE: &str = "GOSANJA_CACHE_DIR";
+
+/// `resolved`, an answer of `Path::canonicalize`, as an adapter's tools spell the path.
+///
+/// Windows answers `\\?\C:\dir`. Cargo and compilers name the files of that directory
+/// `C:\dir\file`, which does not start with it, and neither a POSIX shell nor MinGW's `gcc` can
+/// open it. So a path on a drive starts with the drive's letter. Every other path stays as it
+/// is, as all do on other platforms.
+#[must_use]
+pub fn plain_path(resolved: PathBuf) -> PathBuf {
+    let on_drive = resolved
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .map(Path::to_owned);
+    on_drive.unwrap_or(resolved)
+}
 
 /// A layer an adapter can produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -472,7 +490,25 @@ pub struct CallSite {
 
 #[cfg(test)]
 mod tests {
-    use super::{LayerName, LayerRequest};
+    use super::{LayerName, LayerRequest, plain_path};
+
+    #[test]
+    fn only_a_verbatim_path_on_a_windows_drive_is_spelled_anew() {
+        let drive = if cfg!(windows) {
+            r"C:\dir\file"
+        } else {
+            r"\\?\C:\dir\file"
+        };
+        for (resolved, plain) in [
+            (r"\\?\C:\dir\file", drive),
+            (r"C:\dir\file", r"C:\dir\file"),
+            (r"\\?\UNC\server\share\file", r"\\?\UNC\server\share\file"),
+            (r"\\?\Volume{0}\file", r"\\?\Volume{0}\file"),
+            ("/dir/file", "/dir/file"),
+        ] {
+            assert_eq!(plain_path(resolved.into()).to_str(), Some(plain));
+        }
+    }
 
     #[test]
     fn layer_arguments_use_the_manifest_spellings() {

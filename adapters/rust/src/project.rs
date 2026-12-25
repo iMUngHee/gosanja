@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::path::canonical;
 use crate::result::Problem;
 
 fn unresolvable(e: &io::Error) -> Problem {
@@ -17,7 +18,7 @@ fn destination(path: &Path) -> Result<PathBuf, Problem> {
     for prefix in path.ancestors() {
         match fs::symlink_metadata(prefix) {
             Ok(_) => {
-                let existing = prefix.canonicalize().map_err(|e| unresolvable(&e))?;
+                let existing = canonical(prefix).map_err(|e| unresolvable(&e))?;
                 if prefix == path {
                     return Ok(existing);
                 }

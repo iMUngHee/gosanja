@@ -320,8 +320,8 @@ with `--adapter demo`.
 
 ## What is not there yet
 
-- Discovery has been exercised on Unix only. The rule for `.exe` names on Windows is
-  implemented and unit-tested, and nothing else was run there.
+- On Windows discovery has been exercised with the Rust adapter only, the one adapter that runs
+  there.
 - One project root is indexed by one adapter. A root that several adapters recognise needs
   `--adapter`.
 - The engine does not check the version of a required tool.

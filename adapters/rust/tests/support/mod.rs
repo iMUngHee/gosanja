@@ -1,8 +1,10 @@
+use gosanja_schema::contract::plain_path;
 use serde_json::Value;
+#[cfg(unix)]
+use std::{collections::BTreeMap, os::unix::fs::symlink};
 use std::{
-    collections::BTreeMap,
+    ffi::OsString,
     fs,
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -18,7 +20,6 @@ pub struct Case {
 /// Copies a tree and leaves every copied file writable by its owner, since `fs::copy` keeps
 /// the source's mode and a test run from a read-only checkout still edits its copies.
 pub fn copy_tree(src: &Path, dest: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     fs::create_dir(dest).unwrap();
     for entry in fs::read_dir(src).unwrap() {
         let e = entry.unwrap();
@@ -27,11 +28,16 @@ pub fn copy_tree(src: &Path, dest: &Path) {
             copy_tree(&e.path(), &to);
         } else {
             fs::copy(e.path(), &to).unwrap();
-            let mode = fs::metadata(&to).unwrap().permissions().mode();
-            fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o200)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&to).unwrap().permissions().mode();
+                fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o200)).unwrap();
+            }
         }
     }
 }
+#[cfg(unix)]
 pub fn listing(root: &Path) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
     use std::os::unix::fs::PermissionsExt;
     let mut result = BTreeMap::new();
@@ -57,10 +63,30 @@ pub fn listing(root: &Path) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
     }
     result
 }
+/// Links the programs a case runs into `bin`, with a stand-in for `rust-analyzer`.
+#[cfg(unix)]
+fn link_programs(bin: &Path) {
+    let cargo = Path::new(env!("CARGO"));
+    symlink(cargo, bin.join("cargo")).unwrap();
+    symlink(cargo.with_file_name("rustc"), bin.join("rustc")).unwrap();
+    // `cc` links the binaries of the calls build; it finds `ld` on `PATH`.
+    for name in ["cp", "env", "cc", "ld"] {
+        symlink(host_directory(name).unwrap().join(name), bin.join(name)).unwrap();
+    }
+    let stand_in =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/stub-tools/rust-analyzer");
+    symlink(stand_in, bin.join("rust-analyzer")).unwrap();
+}
+/// The directory of the host's `PATH` that holds `program`.
+fn host_directory(program: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .find(|directory| directory.join(program).is_file())
+}
 impl Case {
     pub fn new() -> Self {
         // The adapter reports real paths, and the temporary directory can lie behind a link.
-        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let above = plain_path(std::env::temp_dir().canonicalize().unwrap());
+        let temp = tempfile::tempdir_in(above).unwrap();
         let root = temp.path().join("project");
         let out = temp.path().join("out");
         let bin = temp.path().join("bin");
@@ -74,22 +100,8 @@ impl Case {
         ] {
             fs::create_dir(dir).unwrap();
         }
-        let cargo = Path::new(env!("CARGO"));
-        symlink(cargo, bin.join("cargo")).unwrap();
-        symlink(cargo.with_file_name("rustc"), bin.join("rustc")).unwrap();
-        // `cc` links the binaries of the calls build; it finds `ld` on `PATH`.
-        for name in ["cp", "env", "cc", "ld"] {
-            let target = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                .map(|d| d.join(name))
-                .find(|p| p.is_file())
-                .unwrap();
-            symlink(target, bin.join(name)).unwrap();
-        }
-        symlink(
-            fixtures.join("stub-tools/rust-analyzer"),
-            bin.join("rust-analyzer"),
-        )
-        .unwrap();
+        #[cfg(unix)]
+        link_programs(&bin);
         Self {
             temp,
             root,
@@ -97,14 +109,38 @@ impl Case {
             bin,
         }
     }
+    /// What `PATH` holds: the case's programs alone.
+    #[cfg(unix)]
+    fn path(&self) -> OsString {
+        self.bin.clone().into()
+    }
+    /// What `PATH` holds. A program of Windows looks for its libraries beside itself, so the
+    /// directories of the toolchain and of the GNU linker stand for links to them.
+    #[cfg(windows)]
+    fn path(&self) -> OsString {
+        let toolchain = Path::new(env!("CARGO")).parent().unwrap().to_owned();
+        let linker = host_directory("gcc.exe");
+        std::env::join_paths([self.bin.clone(), toolchain].into_iter().chain(linker)).unwrap()
+    }
     pub fn command(&self, program: &Path) -> Command {
         let mut c = Command::new(program);
-        c.current_dir(self.temp.path())
-            .env_clear()
-            .env("PATH", &self.bin)
+        c.current_dir(self.temp.path()).env_clear();
+        // Without them no program of Windows opens a socket or finds a temporary directory.
+        #[cfg(windows)]
+        for name in ["SystemRoot", "TEMP"] {
+            c.env(name, std::env::var_os(name).unwrap());
+        }
+        c.env("PATH", self.path())
             .env("HOME", self.temp.path().join("home"))
             .env("CARGO_HOME", self.temp.path().join("cargo-home"))
-            .env("XDG_CACHE_HOME", self.temp.path().join("cache"))
+            .env(
+                if cfg!(windows) {
+                    "LOCALAPPDATA"
+                } else {
+                    "XDG_CACHE_HOME"
+                },
+                self.temp.path().join("cache"),
+            )
             .env("GOSANJA_ADAPTER_PATH", &self.bin);
         c
     }
@@ -125,6 +161,7 @@ impl Case {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         serde_json::from_slice(&fs::read(self.out.join("result.json")).unwrap()).unwrap()
     }
+    #[cfg(unix)]
     pub fn stub(&self, body: &str) {
         use std::os::unix::fs::PermissionsExt;
         let script = self.bin.join("case-indexer");

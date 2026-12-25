@@ -142,7 +142,7 @@ fn one_file_carries_each_code_of_its_calls_once() {
 #[test]
 fn root_records_require_matching_bytes_and_carriable_paths() {
     let dir = tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = plain_path(dir.path().canonicalize().unwrap());
     let mut files = RootFiles::new(&root);
     let base = File {
         directory: root.display().to_string(),
@@ -151,6 +151,10 @@ fn root_records_require_matching_bytes_and_carriable_paths() {
     };
     fs::create_dir(root.join("@")).unwrap();
     for name in ["@/file.rs", "a:b.rs", "extensionless"] {
+        // On Windows `a:` is a drive, and no file name holds `:`.
+        if cfg!(windows) && name.contains(':') {
+            continue;
+        }
         fs::write(root.join(name), b"text").unwrap();
         let f = File {
             filename: name.into(),
@@ -273,7 +277,7 @@ fn different_documents_and_parse_error_precedence() {
         ("\u{feff}", "\u{feff}", Some(FILE)),
     ] {
         let dir = tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = plain_path(dir.path().canonicalize().unwrap());
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join(FILE), site).unwrap();
         fs::write(root.join("callee.rs"), callee).unwrap();
@@ -283,7 +287,7 @@ fn different_documents_and_parse_error_precedence() {
         idx.documents.push(other);
         let entry = IR.lines().find(|s| s.starts_with("!8 = ")).unwrap();
         let ir=format!("{}\n!21 = !DIFile(filename: \"callee.rs\", directory: \"@ROOT@\", checksumkind: CSK_MD5, checksum: \"{}\")\n",
-            IR.replace(entry,&entry.replace("file: !9","file: !21")).replace("34cb2f2a1489a93bacc40e216e394fb0",&checksum(site.as_bytes())),checksum(callee.as_bytes())).replace("@ROOT@",root.to_str().unwrap());
+            IR.replace(entry,&entry.replace("file: !9","file: !21")).replace("34cb2f2a1489a93bacc40e216e394fb0",&checksum(site.as_bytes())),checksum(callee.as_bytes())).replace("@ROOT@",&in_ir(&root));
         let m = Module::read(&ir).unwrap();
         let result = rows(
             &[(&m, "z"), (&m, "a"), (&m, "a")],
@@ -331,7 +335,7 @@ fn admission_of_the_site_and_callee_is_independent() {
 #[test]
 fn a_file_of_a_package_that_stands_in_for_a_registry_package_is_not_a_root_file() {
     let dir = tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = plain_path(dir.path().canonicalize().unwrap());
     for package in ["app", "vendor/copy"] {
         fs::create_dir_all(root.join(package).join("src")).unwrap();
         fs::write(root.join(package).join("src/lib.rs"), b"source").unwrap();

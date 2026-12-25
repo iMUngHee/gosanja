@@ -1,7 +1,6 @@
 //! The installed adapter analyses with the rust-analyzer libraries it is built with. These runs
 //! start it on small projects written here, in an environment whose `PATH` holds `cargo`, the
 //! compiler and the linker and either no `rust-analyzer` or one that records being run.
-#![cfg(unix)]
 
 #[expect(dead_code, reason = "these runs use part of the shared harness")]
 mod support;
@@ -18,6 +17,8 @@ mod analyser_loading;
 #[path = "embedded/compiler_configurations.rs"]
 mod compiler_configurations;
 
+// Shell scripts stand in for the compiler there.
+#[cfg(unix)]
 #[path = "embedded/compiler_toolchain.rs"]
 mod compiler_toolchain;
 
@@ -30,6 +31,7 @@ mod local_closures;
 #[path = "embedded/macro_arguments.rs"]
 mod macro_arguments;
 
+use gosanja_schema::contract::plain_path;
 use protobuf::Message as _;
 use scip::types::{Index, SymbolRole};
 use serde_json::Value;
@@ -60,7 +62,7 @@ fn project(files: &[(&str, &str)]) -> Case {
         fs::write(path, text).expect("write");
     }
     let locked = case
-        .command(&case.bin.join("cargo"))
+        .command(Path::new(env!("CARGO")))
         .current_dir(&case.root)
         .args(["generate-lockfile", "--offline"])
         .output()
@@ -222,12 +224,15 @@ fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
         ("replay", REPLAY, "user"),
         ("split", SPLIT, "user"),
     ] {
-        for sentinel in [true, false] {
+        // The sentinel is a shell script.
+        let sentinels: &[bool] = if cfg!(unix) { &[true, false] } else { &[false] };
+        for &sentinel in sentinels {
             let case = project(files);
             let record = case.temp.path().join("the-hosts-analyser-ran");
             if sentinel {
+                #[cfg(unix)]
                 case.stub(&format!("echo \"$@\" >> '{}'", record.display()));
-            } else {
+            } else if cfg!(unix) {
                 fs::remove_file(case.bin.join("rust-analyzer")).expect("remove the stub");
             }
             let output = index(&case);
@@ -258,7 +263,7 @@ fn every_path_indexes_with_the_analyser_built_in_and_runs_none_of_the_hosts() {
             let made = format!("rust-analyzer cargo {package} 0.1.0 lib/made().");
             assert!(defines(&index, "src/lib.rs", &made), "{name}");
             assert!(refers(&index, "src/lib.rs", STRING_NEW), "{name}");
-            let root = case.root.canonicalize().expect("resolvable");
+            let root = plain_path(case.root.canonicalize().expect("resolvable"));
             assert_eq!(
                 index.metadata.project_root,
                 format!("file://{}", root.display()),

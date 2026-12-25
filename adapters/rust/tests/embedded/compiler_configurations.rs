@@ -158,7 +158,7 @@ fn in_one_build_only_the_unit_the_compiler_gave_rust_analyzer_keeps_it() {
         &fs::read(case.out.join("work/rust-project/rust-project.json")).expect("the graph"),
     )
     .expect("JSON");
-    let root = case.root.canonicalize().expect("resolvable");
+    let root = plain_path(case.root.canonicalize().expect("resolvable"));
     let given_to = |file: &str| -> Vec<bool> {
         let source = root.join(file);
         graph["crates"]

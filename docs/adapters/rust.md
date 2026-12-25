@@ -122,7 +122,9 @@ a workspace root with a `Cargo.lock` that matches its manifests.
 
 The adapter was developed and tested with rustc and cargo 1.99.1, on
 `x86_64-unknown-linux-gnu`. The snapshots checked in under `fixtures/` are those of that
-toolchain. Other platforms and toolchains have not been verified for the calls layer.
+toolchain. On `x86_64-pc-windows-gnu`, with the linker of MSYS2, `fixtures/rust-flow` gives the
+same rows but for what "Choosing build facts" says is withheld on Windows. The MSVC toolchain has
+not been tried. Other platforms and toolchains have not been verified for the calls layer.
 The IR is read as text, so another LLVM version may write lines the reader does not know.
 The reader then fails the layer rather than guess, and `result.json` names the compiler that
 wrote each module.
@@ -175,7 +177,9 @@ the adapter says why on stderr. The first check starts from empty directories an
 repeated. These checks select the active toolchain's
 `rustc` and clear Cargo's configured compiler wrappers. They record proven membership and report gaps where the
 compiler output leaves membership uncertain. Test marks depend on the observed default
-feature build. Other feature contexts can withhold a mark. The adapter withholds Rust test marks on Windows. A `cfg` mark on an item
+feature build. Other feature contexts can withhold a mark. On Windows the
+adapter withholds Rust test marks and the targets that compile each file, and reports
+`test-unknown` and `target-unknown`. A `cfg` mark on an item
 can come from syntax evidence about its own gate or build evidence about its file.
 
 These facts assume that compiler output describes the project honestly. In particular,

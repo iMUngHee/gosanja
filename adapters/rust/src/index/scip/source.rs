@@ -2,13 +2,8 @@ use ra_ap_ide::{FileId, LineIndex, TextRange};
 use ra_ap_vfs::{AbsPath, Vfs};
 
 pub(super) fn relative_path(vfs: &Vfs, root: &AbsPath, file: FileId) -> Option<String> {
-    Some(
-        vfs.file_path(file)
-            .as_path()?
-            .strip_prefix(root)?
-            .as_str()
-            .to_owned(),
-    )
+    let relative = vfs.file_path(file).as_path()?.strip_prefix(root)?;
+    crate::path::document(relative.as_str().as_ref())
 }
 
 pub(super) fn location(path: &str, lines: &LineIndex, range: TextRange) -> String {

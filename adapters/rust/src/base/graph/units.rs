@@ -1,5 +1,6 @@
 use crate::base::capture::Capture;
 use crate::build::{dep_info, dep_info_unbuilt};
+use crate::path::canonical;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -418,12 +419,12 @@ pub(super) fn sources(unit: &Unit<'_>, origin: &Path) -> io::Result<BTreeSet<Pat
     })?;
     let mut read = BTreeSet::new();
     for path in prerequisites {
-        let original = unit.cwd.join(path).canonicalize()?;
+        let original = canonical(unit.cwd.join(path))?;
         if let Ok(relative) = original.strip_prefix(origin) {
             read.insert(relative.to_owned());
         }
     }
-    if !unit.source.canonicalize().is_ok_and(|root| {
+    if !canonical(&unit.source).is_ok_and(|root| {
         root.strip_prefix(origin)
             .is_ok_and(|path| read.contains(path))
     }) {
