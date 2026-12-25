@@ -131,7 +131,16 @@ check() {
     # What Cargo builds: the vendored crates from their paths, the rest from crates.io at the pin.
     cargo metadata --locked --format-version 1 >"$scratch/metadata.json"
     cut -d' ' -f1 "$scratch/vendored" >"$scratch/names"
-    jq -r --arg version "$version" --arg root "$(pwd -P)/$dir/vendor/" --rawfile names "$scratch/names" '
+    vendor="$(pwd -P)/$dir/vendor/"
+    raw=-r
+    case $(uname -s) in
+        MINGW*|MSYS*)
+            # Cargo emits native Windows paths. Keep jq's package list LF-only for comm.
+            vendor=$(cygpath -w "$vendor")
+            raw=-br
+            ;;
+    esac
+    jq "$raw" --arg version "$version" --arg root "$vendor" --rawfile names "$scratch/names" '
         ($names | split("\n") | map(select(. != ""))) as $names
         | (.workspace_members) as $members
         | [.packages[] | select(.name | startswith("ra_ap_"))] as $libraries
@@ -149,7 +158,7 @@ check() {
 
     # Every package the libraries pull in is at a version rust-analyzer itself locks, or is a
     # listed exception; and every listed exception is one that is needed.
-    jq -r '
+    jq "$raw" '
         (.resolve.nodes | map({(.id): .dependencies}) | add) as $edges
         | (.packages | map({(.id): .}) | add) as $packages
         | [.packages[] | select(.name | startswith("ra_ap_")) | .id] as $start

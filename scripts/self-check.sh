@@ -113,7 +113,10 @@ policy() {
         --arg snapshot_prefix "${7-$2}" \
         --rawfile paths "$work/source-paths" --rawfile deleted "$work/deleted-paths" \
         --rawfile rust_adapter_tests "$work/rust-adapter-test-files" --slurpfile cargo "$5" '
-        [ $cargo[0].packages[].manifest_path | ltrimstr($repo) | rtrimstr("Cargo.toml") ] as $packages |
+        # Git lists paths with / while native Windows Cargo uses backslashes.
+        [ $cargo[0].packages[].manifest_path |
+            if startswith("/") then . else split("\\") | join("/") end |
+            ltrimstr($repo) | rtrimstr("Cargo.toml") ] as $packages |
         (($paths | split("\u0000") | unique) - ($deleted | split("\u0000"))) |
         map(. as $path | select(startswith($prefix)) |
             select(if $area == "rust-adapter" then
