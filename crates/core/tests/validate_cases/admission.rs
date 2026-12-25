@@ -1,5 +1,4 @@
 use gosanja_core::validate;
-use gosanja_core::write::SnapshotFiles;
 
 use crate::fixture::{appended, check, codes, golden, joined, with};
 
@@ -50,7 +49,7 @@ fn reading_a_directory_tells_a_missing_table_from_an_unreadable_one() {
     std::fs::remove_file(dir.path().join("syntax.jsonl")).expect("remove");
     std::fs::remove_file(dir.path().join("gaps.jsonl")).expect("remove");
     std::fs::create_dir(dir.path().join("gaps.jsonl")).expect("a directory in its place");
-    let mut files = SnapshotFiles::read(dir.path());
+    let mut files = gosanja_core::write::SnapshotFiles::read(dir.path());
     let unreadable: Vec<_> = files.unreadable.iter().map(|(name, _)| *name).collect();
     assert_eq!(unreadable, ["gaps.jsonl"]);
     assert_eq!(

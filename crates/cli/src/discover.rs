@@ -473,21 +473,23 @@ mod tests {
 
     #[test]
     fn empty_and_relative_entries_are_not_searched() {
-        let joined = |dirs: &[&str]| std::env::join_paths(dirs).expect("joinable");
-        let adapter_path = joined(&["/a", "", "rel", "/b c"]);
-        let path = joined(&["/p", "./q"]);
-        let search = Search::new(
-            Some(&adapter_path),
-            Some(PathBuf::from("/exe")),
-            Some(&path),
-        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let adapter_path = std::env::join_paths([
+            root.join("a"),
+            PathBuf::new(),
+            PathBuf::from("rel"),
+            root.join("b c"),
+        ])
+        .expect("joinable");
+        let path = std::env::join_paths([root.join("p"), PathBuf::from("./q")]).expect("joinable");
+        let search = Search::new(Some(&adapter_path), Some(root.join("exe")), Some(&path));
         assert_eq!(
             search.directories(),
             [
-                PathBuf::from("/a"),
-                PathBuf::from("/b c"),
-                PathBuf::from("/exe"),
-                PathBuf::from("/p")
+                root.join("a"),
+                root.join("b c"),
+                root.join("exe"),
+                root.join("p")
             ]
         );
         assert_eq!(

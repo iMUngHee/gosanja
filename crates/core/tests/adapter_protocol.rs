@@ -267,7 +267,7 @@ fn configured_adapter(mode: &str, offered: &str, record: &Path) -> adapter::Desc
                 "--mode".into(),
                 mode.into(),
                 "--layers".into(),
-                offered.into(),
+                support::json_arg(offered),
                 "--record-argv".into(),
                 record.into(),
             ],
@@ -366,7 +366,7 @@ fn explicit_all_and_omission_have_equal_argv_and_snapshots() {
     };
     use gosanja_schema::contract::LayerRequest;
     let temp = tempdir().unwrap();
-    let parent = temp.path().canonicalize().unwrap();
+    let parent = gosanja_schema::contract::plain_path(temp.path().canonicalize().unwrap());
     let root = support::fixture("rust-basic");
     let sources = FsSource::new(&root).unwrap();
     let record = parent.join("argv");
@@ -534,7 +534,7 @@ mod merged {
                         "--calls-file".into(),
                         calls_file.into_os_string(),
                         "--merged".into(),
-                        self.merged.clone().into(),
+                        support::json_arg(&self.merged),
                     ],
                 )
                 .unwrap(),

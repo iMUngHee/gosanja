@@ -425,6 +425,16 @@ pub fn shell() -> PathBuf {
     }
 }
 
+/// A space makes Rust quote the whole argument on Windows. Without it MSYS sh
+/// misreads the first embedded quote. JSON permits leading whitespace.
+pub(crate) fn json_arg(value: &str) -> std::ffi::OsString {
+    if cfg!(windows) {
+        format!(" {value}").into()
+    } else {
+        value.into()
+    }
+}
+
 pub fn fake(
     mode: &str,
 ) -> Result<gosanja_core::adapter::Described, gosanja_core::adapter::AdapterError> {

@@ -192,17 +192,20 @@ pub fn run(spec: &Spec) -> Result<Out, gosanja_core::adapter::AdapterError> {
         "--build-file".into(),
         write_lines("build.jsonl", &spec.build),
     ];
-    let mut option = |name: &str, value: Option<String>| {
+    let mut option = |name: &str, value: Option<std::ffi::OsString>| {
         if let Some(value) = value {
             args.push(name.into());
-            args.push(value.into());
+            args.push(value);
         }
     };
-    option("--build-entry", spec.build_entry.clone());
-    option("--layers", spec.offered.map(str::to_owned));
-    option("--encoding", spec.encoding.map(str::to_owned));
-    option("--merged", spec.merged.clone());
-    option("--contract", CONTRACT.map(str::to_owned));
+    option(
+        "--build-entry",
+        spec.build_entry.as_deref().map(support::json_arg),
+    );
+    option("--layers", spec.offered.map(support::json_arg));
+    option("--encoding", spec.encoding.map(Into::into));
+    option("--merged", spec.merged.as_deref().map(support::json_arg));
+    option("--contract", CONTRACT.map(Into::into));
     let described = gosanja_core::adapter::describe(
         gosanja_core::adapter::Invocation::new(support::shell(), args).unwrap(),
     )?;

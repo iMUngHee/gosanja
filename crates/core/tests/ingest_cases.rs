@@ -14,14 +14,14 @@ mod build_run;
 
 use gosanja_core::graph::Snapshot;
 use gosanja_core::validate;
-use gosanja_core::write::{self, FsSource, SnapshotFiles};
+use gosanja_core::write::{self, SnapshotFiles};
 use gosanja_schema::compat::Version;
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{GapKind, GapRow, Rel, SCHEMA_VERSION};
 use scip::types::{Document, PositionEncoding};
 use support::{
-    DEF, MemSource, REF, Recording, build, build_merged, diagnostics, doc, doc_in, entity, gaps,
-    index, occ, relations, text, typed_occ,
+    DEF, MemSource, REF, build, build_merged, diagnostics, doc, doc_in, entity, gaps, index, occ,
+    relations, text, typed_occ,
 };
 
 /// Ten ASCII lines of forty characters, long enough for every synthetic range.
@@ -213,8 +213,8 @@ fn documents_outside_the_root_are_never_opened() {
             defining("../up.rs", "s m p 1 y()."),
         ],
     );
-    let sources = Recording {
-        inner: FsSource::new(&root).expect("root"),
+    let sources = support::Recording {
+        inner: write::FsSource::new(&root).expect("root"),
         requested: std::cell::RefCell::default(),
     };
     let snapshot = gosanja_core::graph::build(&mut &*bytes, &sources, "t").expect("builds");
