@@ -86,18 +86,22 @@ cargo metadata --no-deps --locked --offline --format-version 1 \
 
 # Out-of-line test module declarations have no syntax rows. Verify the
 # known guards before leaving their files out of the production inventory.
+# The workspace snapshot also includes tests, except those disabled on this host.
+rust_host=$(rustc -vV | sed -n 's/^host: //p')
+: >"$work/inactive-tests"
 for owner in build/cache build/scripts build/units index/scip ownership; do
     source=adapters/rust/src/$owner.rs
     test_file=adapters/rust/src/$owner/tests.rs
-    if [ ! -f "$test_file" ] || ! awk '
+    if [ ! -f "$test_file" ] || ! awk -v host="$rust_host" -v file="$test_file" '
         { sub(/\r$/, "") }
         /^mod tests;$/ {
             declarations++
             if (previous == "#[cfg(test)]" || previous == "#[cfg(all(test, unix))]") guarded++
+            if (previous == "#[cfg(all(test, unix))]" && host ~ /-windows-/) print file
         }
         { previous = $0 }
         END { exit !(declarations == 1 && guarded == 1) }
-    ' "$source"; then
+    ' "$source" >>"$work/inactive-tests"; then
         echo "self-check: expected a test-only declaration for $test_file in $source" >&2
         exit 1
     fi
@@ -112,12 +116,14 @@ policy() {
     run_jq "$work/$1.expected.json" -n --arg area "$1" --arg prefix "$2" --arg repo "$here/" \
         --arg snapshot_prefix "${7-$2}" \
         --rawfile paths "$work/source-paths" --rawfile deleted "$work/deleted-paths" \
+        --rawfile inactive_tests "$work/inactive-tests" \
         --rawfile rust_adapter_tests "$work/rust-adapter-test-files" --slurpfile cargo "$5" '
         # Git lists paths with / while native Windows Cargo uses backslashes.
         [ $cargo[0].packages[].manifest_path |
             if startswith("/") then . else split("\\") | join("/") end |
             ltrimstr($repo) | rtrimstr("Cargo.toml") ] as $packages |
-        (($paths | split("\u0000") | unique) - ($deleted | split("\u0000"))) |
+        (($paths | split("\u0000") | unique) - ($deleted | split("\u0000")) -
+            ($inactive_tests | split("\n"))) |
         map(. as $path | select(startswith($prefix)) |
             select(if $area == "rust-adapter" then
                 endswith(".rs") and (($rust_adapter_tests | split("\n") | index($path)) == null)
