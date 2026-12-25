@@ -94,6 +94,24 @@ pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<(PathBu
     ))
 }
 
+fn create_record(records: &Path) -> io::Result<(fs::File, PathBuf)> {
+    // A long build can reuse a wrapper's process ID before the records are read.
+    let pid = std::process::id();
+    let mut sequence = 0_u64;
+    loop {
+        let path = records.join(format!("{pid}-{sequence}.json"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(writer) => return Ok((writer, path.with_extension(EXIT))),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => sequence += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn record_and_run(records: &Path) -> io::Result<ExitCode> {
     let mut invocation = env::args_os().skip(1);
     let compiler = invocation
@@ -124,17 +142,13 @@ fn record_and_run(records: &Path) -> io::Result<ExitCode> {
             .iter()
             .map(|arg| arg.to_str())
             .collect::<Option<Vec<_>>>();
-        let path = records.join(format!("{}.json", std::process::id()));
-        let writer = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let (writer, exit) = create_record(records)?;
         serde_json::to_writer(
             writer,
             &json!({ "cwd": dir, "compiler": compiler.to_str(),
                     "args": args, "env": vars }),
         )?;
-        recorded = Some(path.with_extension(EXIT));
+        recorded = Some(exit);
     }
     let status = Command::new(compiler)
         .args(args)
@@ -325,6 +339,28 @@ mod tests {
         assert!(completed_as_failed(&[split.clone(), finished(false)]));
         assert!(!completed_as_failed(std::slice::from_ref(&split)));
         assert!(!completed_as_failed(&[split, finished(true)]));
+    }
+
+    #[test]
+    fn a_reused_process_id_keeps_both_compiler_records_and_their_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        for code in [0, 1] {
+            let (writer, exit) = create_record(dir.path()).unwrap();
+            serde_json::to_writer(writer, &json!({"invocation":code})).unwrap();
+            fs::write(exit, json!({"code":code}).to_string()).unwrap();
+        }
+        let found = records(dir.path()).unwrap();
+        assert_eq!(found.len(), 2);
+        for code in [0, 1] {
+            assert!(found.contains(&json!({"invocation":code,"exit":{"code":code}})));
+        }
+    }
+
+    #[test]
+    fn a_missing_record_directory_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = create_record(&dir.path().join("missing")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

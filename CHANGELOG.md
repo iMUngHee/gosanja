@@ -13,6 +13,8 @@ change may break compatibility, and an entry here says so when it does.
   and a project whose build links a program ended in `proc-macro-server-unavailable` or lost the
   files of some packages. The engine passes `--root` and `--out` to an adapter, and the adapter
   resolves every path, in the spelling Cargo and the compiler use, `C:\dir`. No interface changes.
+- The Rust adapter keeps each compiler invocation and its exit status when Windows reuses a
+  process ID during a build. Previously, indexing could fail with `The file exists. (os error 80)`.
 - On Windows a snapshot of `fixtures/rust-flow` has the entities, relations, syntax rows and
   targets it has on Linux. Test marks and the targets of each file stay withheld there, with
   `test-unknown` and `target-unknown` gaps. The Go and TypeScript adapters do not run there.
