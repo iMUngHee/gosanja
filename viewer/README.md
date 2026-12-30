@@ -132,7 +132,7 @@ how many definitions the filter hides. Choose **Include tests** to see them
 with their reference counts. The **Incoming** and **Outgoing** tabs also
 show the filter notice while the file is hidden.
 
-Open **Indexing gaps** from the Summary to see kinds by count. Expand a kind
+Open **Unindexed places** from the Summary to see kinds by count. Expand a kind
 to see its files in count order. Choose a file to open its recorded locations
 and verify the original when available.
 
