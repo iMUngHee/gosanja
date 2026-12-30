@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage, written};
 
 mod attachment;
+mod builds;
 mod evaluate;
 mod evidence;
 mod input;
@@ -27,6 +28,7 @@ use report::{ConfigReport, Input, Inputs};
 enum Request<'a> {
     Snapshot(&'a Path, Option<&'a str>),
     ConfigOnly(&'a str),
+    Builds(&'a Path),
 }
 
 impl<'a> Request<'a> {
@@ -60,6 +62,22 @@ impl<'a> Request<'a> {
                 ));
             }
         };
+        if options.get("--also").is_some() {
+            let Self::Snapshot(path, None) = request else {
+                return Err(usage("--also is only available for structure check"));
+            };
+            if options
+                .get("--format")
+                .is_some_and(|v| v != Path::new("text"))
+                || options.has("--timings")
+            {
+                return Err(usage("--also supports text output without --timings"));
+            }
+            return Ok(Self::Builds(path));
+        }
+        if options.all("--previous").nth(1).is_some() {
+            return Err(usage("--previous given twice"));
+        }
         Ok(request)
     }
 }
@@ -170,10 +188,11 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
             (previous.map(checked).transpose()?, prior)
         }
     };
+    builds::compare(&current, previous.as_ref(), false)?;
     let report = evaluate(
         &policy,
-        &current.snapshot,
-        previous.as_ref().map(|item| &item.snapshot),
+        (&current.snapshot).into(),
+        previous.as_ref().map(|item| (&item.snapshot).into()),
         None,
         Inputs {
             current: current.input(),
@@ -218,10 +237,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     if command == "review" {
         return review(args);
     }
-    let options = Options::parse_with_switches(
+    let options = Options::parse_with_repeated(
         args,
-        &["--config", "--previous", "--format", "--config-only"],
+        &["--config", "--format", "--config-only"],
         &["--timings", "--snapshot-config"],
+        &["--previous", "--also"],
     )?;
     let request = Request::parse(command, &options)?;
     let json = match options.get("--format").map(Path::as_os_str) {
@@ -231,6 +251,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         _ => return Err(usage("--format must be text or json")),
     };
     match request {
+        Request::Builds(path) => builds::run(path, &options),
         Request::ConfigOnly(subject) => {
             if options.has("--snapshot-config") {
                 return Err(usage("--snapshot-config requires a snapshot"));
@@ -274,6 +295,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
                 policy_us,
             } = Candidate::read(path, &options)?;
             let previous = options.get("--previous").map(checked).transpose()?;
+            builds::compare(&current, previous.as_ref(), timed)?;
             let phase = Instant::now();
             let inputs = Inputs {
                 current: current.input(),
@@ -282,8 +304,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
             let policy_id = subject.is_none().then_some(policy_id.as_str());
             let report = evaluate(
                 &policy,
-                &current.snapshot,
-                previous.as_ref().map(|item| &item.snapshot),
+                (&current.snapshot).into(),
+                previous.as_ref().map(|item| (&item.snapshot).into()),
                 subject,
                 inputs,
                 policy_id,

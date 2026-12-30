@@ -258,7 +258,7 @@ fn permissions<'a>(
             let sites = (observation.kind == "placed")
                 .then(|| {
                     let graph = prior_graph.get_or_insert_with(|| {
-                        projection::build(snapshot, old, before, true, false)
+                        projection::build(snapshot.into(), old, before, true, false)
                     });
                     let from = graph.nodes.binary_search(&d.from).ok()?;
                     let to = graph.nodes.binary_search(&d.to).ok()?;
@@ -354,8 +354,8 @@ fn pairs<'a>(
         }
         count += added;
         // Check reports retain counts but no sites for cycles that passed the totals test.
-        let graph =
-            graph.get_or_insert_with(|| projection::build(snapshot, policy, rule, true, false));
+        let graph = graph
+            .get_or_insert_with(|| projection::build(snapshot.into(), policy, rule, true, false));
         let first = component
             .iter()
             .find_map(|name| {

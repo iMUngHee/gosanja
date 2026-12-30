@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::validate::ReadSnapshot;
-use gosanja_schema::snapshot::{GapKind, Scope};
+use gosanja_schema::snapshot::{GapKind, GapRow, Layer, Scope};
 use gosanja_structure_graph::Edge;
 
 use super::evidence::{Location, Notice};
@@ -178,13 +178,42 @@ fn group_ids(nodes: &[&str], policy: &Policy, by: GroupBy, path: &str) -> Vec<us
     groups
 }
 
+// Other builds can establish that an excluded document was checked. They
+// supply neither nodes nor edges to this build's dependency graph.
+#[derive(Clone, Copy)]
+pub(super) struct Source<'a> {
+    pub snapshot: &'a ReadSnapshot,
+    pub observed: Option<&'a BTreeSet<&'a str>>,
+}
+
+impl<'a> From<&'a ReadSnapshot> for Source<'a> {
+    fn from(snapshot: &'a ReadSnapshot) -> Self {
+        Self {
+            snapshot,
+            observed: None,
+        }
+    }
+}
+
+impl Source<'_> {
+    fn covered(self, gap: &GapRow) -> bool {
+        self.observed.is_some_and(|paths| {
+            gap.gap == GapKind::SkippedFile
+                && gap.layer == Some(Layer::Base)
+                && gap.code.as_deref() == Some("build-constraint")
+                && gap.file.as_deref().is_some_and(|path| paths.contains(path))
+        })
+    }
+}
+
 pub(super) fn build<'a>(
-    snapshot: &'a ReadSnapshot,
+    source: Source<'a>,
     policy: &'a Policy,
     rule: &Rule,
     current: bool,
     record_membership: bool,
 ) -> Graph<'a> {
+    let snapshot = source.snapshot;
     let graph_files: Vec<_> = snapshot
         .files
         .iter()
@@ -198,6 +227,7 @@ pub(super) fn build<'a>(
             .chain(snapshot.gaps.iter().filter_map(|(_, gap)| {
                 gap.file.as_deref().filter(|file| {
                     document_missing(gap)
+                        && !source.covered(gap)
                         && policy.scope.contains(file)
                         && !(rule.exclude_tests && rule.test_site(file))
                 })
@@ -256,7 +286,7 @@ pub(super) fn build<'a>(
         workspace: None,
         package_files: None,
     };
-    add_coverage(&mut graph, snapshot, policy, rule, current);
+    add_coverage(&mut graph, source, policy, rule, current);
     let index = index_entities(&graph, snapshot, policy, rule);
     add_edges(&mut graph, snapshot, policy, rule, &index);
     if record_membership && rule.group_by == GroupBy::WorkspacePackage {

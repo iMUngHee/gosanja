@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::position::Site;
-use gosanja_schema::snapshot::{GapKind, Manifest, Scope, Tool};
+use gosanja_schema::snapshot::{Context, GapKind, Manifest, Scope, Tool};
 use gosanja_structure_graph::Edge;
 use serde::Serialize;
 
@@ -313,4 +313,32 @@ impl Violation<'_> {
         self.evidence.direction.includes(names)
             || self.cycle.iter().any(|edge| edge.direction.includes(names))
     }
+}
+
+pub(super) struct BuildReport<'a> {
+    pub context: &'a Context,
+    pub report: Report<'a>,
+}
+
+// A declaration is a candidate for removal only with complete evidence
+// from every build. Keep unresolved package references out of this list.
+pub(super) fn unused<'a>(builds: &[BuildReport<'a>]) -> Vec<(&'a str, Direction<'a>)> {
+    let mut used = BTreeMap::new();
+    for build in builds {
+        for rule in &build.report.rules {
+            let check = rule.check.as_ref().expect("whole-policy check");
+            for row in &check.directions.declared {
+                let d = row.direction;
+                *used
+                    .entry((rule.name, d.from, d.to, d.scope))
+                    .or_insert(false) |=
+                    row.evidence_held || row.count != 0 || row.unresolved_count != 0;
+            }
+        }
+    }
+    used.into_iter()
+        .filter_map(|((name, from, to, scope), seen)| {
+            (!seen).then_some((name, Direction { from, to, scope }))
+        })
+        .collect()
 }

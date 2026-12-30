@@ -41,6 +41,15 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
   `AdapterOutput` and `selects` on `AdapterManifest`, and handle `AdapterError::NotSelectable`.
   `RunOptions` gains `build`, and `bundle::write_comparison` returns the manifest of its diff.
 
+### Structure checks across builds
+
+- Repeat `--also SNAPSHOT` on `structure check` to check several builds of
+  one revision with one policy. Text output identifies the build behind
+  each violation. Matching previous builds can be supplied in any order.
+  JSON report formats are unchanged.
+- A structure comparison now refuses different recorded build contexts
+  with exit 3. Re-index the baseline with the same target and features.
+
 ### Large files and faster validation
 
 - `gosanja validate --root`, and an index of several scopes, split a file into lines again for

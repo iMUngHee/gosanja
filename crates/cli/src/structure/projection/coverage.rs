@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Scope};
 
-use super::{Graph, group_ids};
+use super::{Graph, Source, group_ids};
 use crate::structure::evidence::Notice;
 use crate::structure::policy::{GroupBy, Policy, Rule};
 
@@ -55,13 +54,14 @@ pub(super) fn document_missing(gap: &GapRow) -> bool {
     ) || gap.gap == GapKind::SkippedFile && gap.layer == Some(Layer::Base)
 }
 
-pub(super) fn add_coverage<'a>(
+fn group_coverage<'a>(
     graph: &mut Graph<'a>,
-    snapshot: &'a ReadSnapshot,
+    source: Source<'a>,
     policy: &Policy,
     rule: &Rule,
     current: bool,
 ) {
+    let snapshot = source.snapshot;
     let mut assigned = BTreeSet::new();
     for (line, file) in &snapshot.files {
         let file = file.path.as_str();
@@ -82,6 +82,18 @@ pub(super) fn add_coverage<'a>(
         }
     }
     if rule.group_by != GroupBy::File {
+        // A module can be entirely absent on this target, yet have all
+        // its constrained files checked under another selection.
+        if source.observed.is_some() {
+            for (_, gap) in &snapshot.gaps {
+                if source.covered(gap)
+                    && let Some(path) = gap.file.as_deref()
+                    && policy.scope.contains(path)
+                {
+                    assigned.extend(group_ids(&graph.nodes, policy, rule.group_by, path));
+                }
+            }
+        }
         for id in 0..graph.nodes.len() {
             if !assigned.contains(&id) {
                 if current {
@@ -96,6 +108,17 @@ pub(super) fn add_coverage<'a>(
             }
         }
     }
+}
+
+pub(super) fn add_coverage<'a>(
+    graph: &mut Graph<'a>,
+    source: Source<'a>,
+    policy: &Policy,
+    rule: &Rule,
+    current: bool,
+) {
+    let snapshot = source.snapshot;
+    group_coverage(graph, source, policy, rule, current);
     if graph.files.is_empty() || graph.scopes.is_empty() {
         graph.impact.scope_unavailable = true;
         graph.notice(
@@ -153,22 +176,20 @@ pub(super) fn add_coverage<'a>(
             Some(("manifest.json", 1)),
         );
     }
-    add_gap_coverage(graph, snapshot, policy, rule);
+    add_gap_coverage(graph, source, policy, rule);
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "coverage notices and held directions use the same scoped gap"
 )]
-fn add_gap_coverage<'a>(
-    graph: &mut Graph<'a>,
-    snapshot: &'a ReadSnapshot,
-    policy: &Policy,
-    rule: &Rule,
-) {
+fn add_gap_coverage<'a>(graph: &mut Graph<'a>, source: Source<'a>, policy: &Policy, rule: &Rule) {
     let syntax_required = rule.test_attribute_pattern.is_some();
     let mut advisories = BTreeMap::new();
-    for (row, gap) in &snapshot.gaps {
+    for (row, gap) in &source.snapshot.gaps {
+        if source.covered(gap) {
+            continue;
+        }
         let file = gap
             .file
             .as_deref()

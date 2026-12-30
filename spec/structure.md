@@ -45,6 +45,30 @@ in its release notes.
 | `structure explain SNAPSHOT SUBJECT [--previous PREVIOUS]` | Snapshot explanation for a module name or repository-relative file. | `0` when it produces the explanation. Its `status` may still be `violation` or `indeterminate`. |
 | `structure explain --config-only FILE` | Declaration-only explanation. The file may be new or outside policy scope. | `0` when it produces the declaration report. |
 
+`structure check SNAPSHOT --also SNAPSHOT [--also SNAPSHOT ...]` is
+text-only and produces no JSON profile. It applies one policy to separate
+builds in target and feature order. It accepts `--config` or
+`--snapshot-config` (the first snapshot supplies the policy). It refuses
+`--timings`, JSON output and a nonzero number of `--previous` arguments
+different from the number of builds with exit `2`. A previous set must
+have the same build contexts as the current set. Each set independently
+requires single-scope adapter snapshots with present base layers,
+distinct recorded contexts, the same scope path, adapter, indexers and
+engine, identical path sets (files plus base-layer skipped files), and
+matching SHA-256 for each file indexed more than once. A file cannot be
+both indexed and skipped for a build constraint in the same snapshot.
+Mismatches exit `3` before output.
+
+For each build, a base-layer `skipped-file` with code `build-constraint`
+is covered if that path occurs in another build's files in the same
+set. Such a path can establish that a declared group has files in scope.
+Other gaps retain their effect. Relations and cycles are evaluated only
+within each build, with matching previous evidence if supplied. Any
+violation gives exit `1`, otherwise any indeterminate result gives exit
+`4`, otherwise the exit is `0`. For all structure commands, conflicting
+recorded contexts on matching current and previous scopes give exit `3`.
+Single-build comparisons still accept missing context metadata.
+
 `structure review SNAPSHOT` is text-only. It accepts `--config`, `--previous`
 and `--previous-config`. With `--previous`, it accepts
 `--previous-snapshot-config` instead of `--previous-config` to select the

@@ -26,6 +26,8 @@ pub(super) const USAGE: &str = "usage:
   gosanja diff <old> <new> --bundle --out <file.gj>
   gosanja structure check <snapshot> [--previous <snapshot>]
                           [--config <path> | --snapshot-config] [--format text|json] [--timings]
+  gosanja structure check <snapshot> --also <snapshot> [--also <snapshot>]...
+                          [--previous <snapshot>]... [--config <path> | --snapshot-config]
   gosanja structure review <snapshot> [--previous <snapshot>]
                            [--config <path> | --snapshot-config]
                            [--previous-config <path> | --previous-snapshot-config]

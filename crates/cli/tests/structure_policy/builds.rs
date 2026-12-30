@@ -1,0 +1,247 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::support::{
+    DIRECTIONS, FILES, assert_status, gosanja, read_rows, reference, snapshot, update_manifest,
+    write_rows,
+};
+
+fn select(dir: &Path, target: &str, features: &[&str]) {
+    update_manifest(dir, |m| {
+        m["schema"] = json!("0.11");
+        let scope = &mut m["scopes"][0];
+        for layer in ["build", "syntax", "calls"] {
+            scope["layers"][layer] = json!("not-requested");
+        }
+        scope["adapter"] = json!({"name":"fixture","version":"1.0.0","contract":"0.9"});
+        scope["context"] = json!({"target":target,"features":features});
+    });
+}
+
+fn build(root: &Path, target: &str, code: Option<&str>, edges: Vec<Value>) -> PathBuf {
+    let mut files = vec![FILES[0], FILES[1], FILES[3]];
+    let mut gaps = Vec::new();
+    if let Some(code) = code {
+        gaps.push(
+            json!({"gap":"skipped-file","layer":"base","file":"alpha/extra.rs",
+                          "code":code,"src":"adapter:fixture/base"}),
+        );
+    } else {
+        files.push(("extra", "alpha/extra.rs"));
+    }
+    let dir = snapshot(root, target, &files, edges, &gaps);
+    select(&dir, target, &[]);
+    dir
+}
+
+fn run(root: &Path, args: &[&str], expected: i32) -> String {
+    let mut command = vec!["structure", "check"];
+    command.extend_from_slice(args);
+    let output = gosanja(root, &command);
+    assert_status(&output, expected);
+    if expected == 2 || expected == 3 {
+        assert_eq!(output.stdout, b"");
+        return String::from_utf8(output.stderr).expect("diagnostic");
+    }
+    String::from_utf8(output.stdout).expect("report")
+}
+
+#[test]
+fn only_build_constraints_are_covered_and_permissions_are_checked_in_each_build() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    build(root, "one", Some("build-constraint"), vec![]);
+    let two = build(
+        root,
+        "two",
+        None,
+        vec![reference("extra", "beta", "alpha/extra.rs", &[2])],
+    );
+    select(&two, "one", &["debug"]);
+    run(root, &["one"], 4);
+    let report = run(root, &["one", "--also", "two"], 0);
+    assert!(report.contains("features debug"));
+    assert!(report.contains("beta -> alpha (test)"));
+    assert!(!report.contains("alpha -> beta"));
+    assert_eq!(report, run(root, &["two", "--also", "one"], 0));
+    build(root, "other", Some("build-constraint"), vec![]);
+    assert!(run(root, &["one", "--also", "other"], 4).contains("alpha/extra.rs"));
+    build(root, "broken", Some("parse-failed"), vec![]);
+    assert!(run(root, &["broken", "--also", "two"], 4).contains("parse-failed"));
+    let policy = DIRECTIONS.replace("{ from = \"alpha\", to = \"beta\" }, ", "");
+    fs::write(root.join("gosanja.toml"), policy).expect("stricter policy");
+    let violation = run(root, &["broken", "--also", "two"], 1);
+    let (_, build) = violation.split_once("features debug").expect("build label");
+    assert!(build.contains("alpha -> beta"));
+    assert!(build.contains("alpha/extra.rs:3"));
+}
+
+#[test]
+fn cycle_comparisons_pair_builds_by_selection_and_never_join_their_edges() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = DIRECTIONS
+        .split_once("[[rule]]")
+        .expect("modules")
+        .0
+        .to_owned()
+        + "[[rule]]\nname = \"cycles\"\nkind = \"no-cycle-regression\"\ngroup-by = \"module\"\nreference-site = \"all\"\nnon-increasing = [\"nodes-in-cycles\"]\n";
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    build(
+        root,
+        "one",
+        Some("build-constraint"),
+        vec![reference("alpha", "beta", "alpha/lib.rs", &[1])],
+    );
+    build(
+        root,
+        "two",
+        None,
+        vec![reference("beta", "alpha", "beta/lib.rs", &[1])],
+    );
+    let report = run(
+        root,
+        &[
+            "one",
+            "--also",
+            "two",
+            "--previous",
+            "two",
+            "--previous",
+            "one",
+        ],
+        0,
+    );
+    assert_eq!(report.matches("observed cyclic nodes 0 -> 0").count(), 2);
+    let cycle = build(
+        root,
+        "cycle",
+        None,
+        vec![
+            reference("alpha", "beta", "alpha/lib.rs", &[1]),
+            reference("beta", "alpha", "beta/lib.rs", &[2]),
+        ],
+    );
+    select(&cycle, "two", &[]);
+    let regression = run(
+        root,
+        &[
+            "one",
+            "--also",
+            "cycle",
+            "--previous",
+            "two",
+            "--previous",
+            "one",
+        ],
+        1,
+    );
+    assert!(regression.contains("observed cyclic nodes 0 -> 2"));
+    run(root, &["one", "--also", "two"], 4);
+    run(root, &["one", "--also", "two", "--previous", "one"], 2);
+    build(root, "three", None, vec![]);
+    run(
+        root,
+        &[
+            "one",
+            "--also",
+            "two",
+            "--previous",
+            "one",
+            "--previous",
+            "three",
+        ],
+        3,
+    );
+}
+
+#[test]
+fn check_every_overlap_and_refuse_incompatible_inputs_before_output() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    build(root, "one", Some("build-constraint"), vec![]);
+    build(root, "two", None, vec![]);
+    let three = build(root, "three", None, vec![]);
+    let mut files = read_rows(&three, "files");
+    files[0]["sha256"] = json!("1".repeat(64));
+    write_rows(&three, "files", &files);
+    let diagnostic = run(root, &["one", "--also", "two", "--also", "three"], 3);
+    assert!(diagnostic.contains("SHA-256") && diagnostic.contains("alpha/extra.rs"));
+    run(root, &["one", "--also", "one"], 3);
+    run(root, &["one", "--also", "two", "--format", "json"], 2);
+    run(root, &["one", "--also", "two", "--timings"], 2);
+    let extra = snapshot(root, "extra", FILES, vec![], &[]);
+    select(&extra, "extra", &[]);
+    assert!(run(root, &["one", "--also", "extra"], 3).contains("inventories"));
+    update_manifest(&root.join("two"), |m| {
+        m["scopes"][0]["adapter"]["version"] = json!("2")
+    });
+    assert!(run(root, &["one", "--also", "two"], 3).contains("adapter"));
+}
+
+#[test]
+fn a_module_excluded_in_one_build_needs_a_document_in_another() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let gap = json!({"gap":"skipped-file","layer":"base","file":"gamma/lib.rs",
+        "code":"build-constraint","src":"adapter:fixture/base"});
+    let one = snapshot(root, "one", &FILES[..2], vec![], &[gap]);
+    select(&one, "one", &[]);
+    let two = snapshot(root, "two", &[FILES[0], FILES[1], FILES[3]], vec![], &[]);
+    select(&two, "two", &[]);
+    run(root, &["one"], 4);
+    run(root, &["one", "--also", "two"], 0);
+    let typo = DIRECTIONS.replace("gamma/", "gammma/");
+    fs::write(root.join("gosanja.toml"), typo).expect("policy");
+    assert!(run(root, &["one", "--also", "two"], 4).contains("empty-group"));
+}
+
+#[test]
+fn check_review_and_explain_refuse_different_recorded_builds() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    build(root, "one", None, vec![]);
+    let two = build(root, "two", None, vec![]);
+    for command in ["check", "review", "explain"] {
+        let mut args = vec!["structure", command, "one", "--previous", "two"];
+        if command == "explain" {
+            args.push("alpha");
+        }
+        let refused = gosanja(root, &args);
+        assert_status(&refused, 3);
+        assert_eq!(refused.stdout, b"");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("different builds"));
+    }
+    select(&two, "one", &["debug"]);
+    run(root, &["one", "--previous", "two"], 3);
+    update_manifest(&two, |m| {
+        m["scopes"][0]
+            .as_object_mut()
+            .expect("scope")
+            .remove("context");
+    });
+    let args = ["structure", "check", "one", "--previous", "two"];
+    let result = gosanja(root, &args);
+    assert_status(&result, 0);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("build context missing"));
+    let timed = gosanja(
+        root,
+        &[
+            "structure",
+            "check",
+            "one",
+            "--previous",
+            "two",
+            "--timings",
+        ],
+    );
+    assert_status(&timed, 0);
+    serde_json::from_slice::<Value>(&timed.stderr).expect("one timing report");
+    run(root, &["one", "--also", "two"], 3);
+}

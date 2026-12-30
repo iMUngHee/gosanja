@@ -1,3 +1,5 @@
+#[path = "structure_policy/builds.rs"]
+mod builds;
 #[path = "structure_policy/coverage.rs"]
 mod coverage;
 #[path = "structure_policy/cycles.rs"]

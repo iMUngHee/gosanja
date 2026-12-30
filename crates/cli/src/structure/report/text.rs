@@ -505,3 +505,49 @@ pub(in crate::structure) fn write_review(
     }
     write!(out, "\nordinary check: ")
 }
+
+pub(in crate::structure) fn write_builds(
+    builds: &[super::BuildReport<'_>],
+    status: Status,
+    unused: &[(&str, Direction<'_>)],
+    mut out: impl Write,
+) -> io::Result<()> {
+    writeln!(out, "{} · {} builds", status.label(), builds.len())?;
+    for build in builds {
+        write!(out, "\nbuild {}", build.context.target)?;
+        if !build.context.features.is_empty() {
+            write!(out, " · features {}", build.context.features.join(","))?;
+        }
+        writeln!(out, " · {}", build.report.status.label())?;
+        for rule in &build.report.rules {
+            let c = &rule.coverage;
+            writeln!(
+                out,
+                "  rule {} · {} · {} files, {} observed pairs, {} held pairs",
+                rule.name,
+                rule.status.label(),
+                c.files,
+                c.observed_pairs,
+                c.held.count
+            )?;
+            for violation in &rule.violations {
+                write_violation(&mut out, violation)?;
+            }
+            if let Some(comparison) = &rule.comparison {
+                write_comparison(&mut out, comparison)?;
+            }
+            for (side, notes) in [("current", &c.notes), ("previous", &c.previous)] {
+                for notice in notes.iter().filter(|notice| notice.held) {
+                    write_notices(&mut out, side, std::slice::from_ref(notice))?;
+                }
+            }
+        }
+    }
+    if !unused.is_empty() {
+        writeln!(out, "\npermissions with no use observed in any build")?;
+        for (rule, d) in unused {
+            writeln!(out, "  {rule} · {} -> {} ({})", d.from, d.to, d.scope)?;
+        }
+    }
+    Ok(())
+}

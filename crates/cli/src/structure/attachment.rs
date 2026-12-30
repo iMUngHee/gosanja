@@ -89,7 +89,7 @@ impl AttachmentPolicy {
         );
         let report = evaluate(
             &self.policy,
-            snapshot,
+            snapshot.into(),
             None,
             None,
             Inputs {

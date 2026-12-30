@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::snapshot::Manifest;
 
 use crate::command::{Failure, INPUT_FAILED, fail};
@@ -16,24 +15,26 @@ use super::report::{self, Check, Coverage, Inputs, ModuleView, Report, RuleRepor
 )]
 pub(super) fn evaluate<'a>(
     policy: &'a Policy,
-    current: &'a ReadSnapshot,
-    previous: Option<&'a ReadSnapshot>,
+    current: projection::Source<'a>,
+    previous: Option<projection::Source<'a>>,
     subject: Option<&'a str>,
     inputs: Inputs<'a>,
     policy_id: Option<&'a str>,
 ) -> Result<Report<'a>, Failure> {
     let composite = current
+        .snapshot
         .manifest
         .as_ref()
         .is_some_and(Manifest::is_composite)
         || previous
-            .and_then(|snapshot| snapshot.manifest.as_ref())
+            .and_then(|source| source.snapshot.manifest.as_ref())
             .is_some_and(Manifest::is_composite);
     let tool_matches = inputs.previous.as_ref().is_some_and(|previous| {
         previous.tool == inputs.current.tool
             && (composite || previous.schema == inputs.current.schema)
     });
     let snapshot_paths: BTreeSet<_> = current
+        .snapshot
         .files
         .iter()
         .map(|(_, file)| file.path.as_str())
@@ -44,6 +45,7 @@ pub(super) fn evaluate<'a>(
         && !named_module
         && !snapshot_paths.contains(subject)
         && !current
+            .snapshot
             .gaps
             .iter()
             .any(|(_, gap)| gap.file.as_deref() == Some(subject))
@@ -142,7 +144,7 @@ fn evaluate_rule<'a>(
     policy: &'a Policy,
     rule: &'a policy::Rule,
     mut graph: projection::Graph<'a>,
-    previous: Option<&'a ReadSnapshot>,
+    previous: Option<projection::Source<'a>>,
     tool_matches: bool,
     chosen: Option<&BTreeSet<&str>>,
     snapshot_paths: Option<&BTreeSet<&'a str>>,

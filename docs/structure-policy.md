@@ -17,7 +17,7 @@ module's description, declared paths, resolved files, allowed directions, observ
 violations, incoming dependency evidence, and relevant evidence gaps. For a
 file, it names every matching module. Use `--config-only` for a declaration
 explanation without a snapshot.
-`check` and `explain` accept `--format text` (default) and `--format json`. The
+Single-build `check` and `explain` accept `--format text` (default) and `--format json`. The
 [structure report specification](../spec/structure.md) defines the JSON
 reports and exit codes. The policy's TOML `format-version` is independent of
 the report version.
@@ -60,6 +60,45 @@ to omit it and its report. Source capture is controlled separately by
 produces an export. An attached cycle check has a single snapshot, so its
 comparison is indeterminate until a separate check supplies a baseline.
 See [snapshot bundles and attachments](../spec/snapshot-bundle.md).
+
+## Checking several builds of one revision
+
+Index the same checkout once for each build you ship. A file excluded on
+Linux can be checked on Windows. The command checks cycles separately
+so edges exclusive to different builds cannot form a false cycle.
+
+```sh
+gosanja index --root . --target linux-amd64 --out ../linux
+gosanja index --root . --target windows-amd64 --features debug,selfupdate --out ../windows
+gosanja structure check ../linux --also ../windows
+gosanja structure check ../linux --also ../windows --previous ../old-windows --previous ../old-linux
+```
+
+Repeat `--also` for each additional snapshot. Use a single policy for all
+builds. With `--snapshot-config`, the first snapshot supplies it. Output is
+text only. It names the target and features for each verdict, lists sites
+of violations and shows unused permissions only when every build has
+complete evidence for that direction. Exit 1 takes precedence over 4. Exit 0
+covers only the builds you supplied.
+
+Each snapshot must record one adapter scope and a distinct build context.
+All snapshots of a revision must agree on their tools, the inventory of
+indexed and base-skipped paths, and SHA-256 wherever a path was indexed
+more than once. Skipped files lack hashes. These checks cannot prove
+that a file seen in just one build was identical in the others.
+
+Only a base `build-constraint` skip can be covered by a document in
+another build. A module made entirely of such files can therefore be
+absent on one target. Files skipped everywhere, unreadable files and
+missing layers still follow the ordinary coverage rules.
+
+For cycle rules, pass one `--previous` per build. The command pairs
+builds by target and features, regardless of argument order. Each
+revision supplies its own coverage. Single-build comparisons also
+reject conflicting recorded contexts. When only one side records a
+context, check the older build settings before trusting the comparison.
+The command warns on standard error unless you request `--timings`,
+which records the available context in the JSON timing report.
 
 ## Reviewing a release
 

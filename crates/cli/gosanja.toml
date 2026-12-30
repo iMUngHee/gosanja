@@ -28,6 +28,7 @@ name = "structure"
 paths = [
   "crates/cli/src/structure.rs",
   "crates/cli/src/structure/attachment.rs",
+  "crates/cli/src/structure/builds.rs",
   "crates/cli/src/structure/input.rs",
   "crates/cli/src/structure/evaluate.rs",
 ]
