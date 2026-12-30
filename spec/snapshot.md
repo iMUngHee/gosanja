@@ -652,7 +652,12 @@ give one row of three and three rows of two. A set that arises more than once is
 A `skipped-file` gap has `file`, `layer`, `code` and `src`, and none of `range`, `count`,
 `keys`, `anchor` and `detail`. The file need not be listed in `files.jsonl`: the engine records
 what the adapter reported and does not open the file. The layer named in `src` is the field
-`layer`, and it may be `base`.
+`layer`, and it may be `base`. On a row of layer `syntax`, the code `test-rows-incomplete` says
+that only the evidence for the entities' own `test` is incomplete, as
+[adapter-contract.md](adapter-contract.md#test-rows) defines it. The attributes and the other
+facts of the file's syntax rows are then as complete as its other gaps say. An attribute
+written on something that has no syntax row is in no row, with or without a gap. No other code
+makes that promise, the `test-unknown` of earlier Rust adapters included.
 
 A `layer-diagnostic` gap has `layer`, `scope`, `code` and `src`, and none of `file`, `range`,
 `count`, `keys`, `target`, `anchor` and `detail`. It records a code the adapter gave in

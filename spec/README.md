@@ -93,6 +93,10 @@ Other current profiles were classified this way:
 - **Adapter contract 0.8 and snapshot schemas 0.9 and 0.10, children of an `opaque` node.** The
   schemas always allowed them; the documents now say what they mean, so the versions stay. A
   reader that takes every `opaque` node for a leaf misses the calls below it.
+- **Adapter contract 0.8 and snapshot schemas 0.9 and 0.10, `test-rows-incomplete`.** Codes of
+  skipped files are an open set, and this one tells a reader more than an unknown code does, so
+  the versions stay. A reader that does not know it treats the file as it treats any skipped
+  file.
 - **Structure report schema 0.1.** Initial minor publication of the existing JSON
   and exit codes as a normative contract. The wire revision remains integer 1.
   The [structure report](structure.md) documents the compatibility boundary

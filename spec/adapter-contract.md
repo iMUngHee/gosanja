@@ -414,6 +414,10 @@ every published syntax row, every fold and every entity identity as they are. Th
 - An adapter sends no test row at a site of a symbol it lists in `merged`; the engine discards
   such a row when it folds the symbol.
 - A malformed or repeated test row discards the syntax layer like any bad row.
+- An adapter may use the code `test-rows-incomplete` in the `syntax` entry's `skipped` to report
+  that test rows of a file are missing. The code covers test rows only. If the file also lacks
+  syntax rows it would otherwise have, or attributes on them, the adapter reports that under
+  another code.
 
 ### Import, render and impl tokens
 
