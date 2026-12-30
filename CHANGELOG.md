@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Large files and faster validation
+
+- `gosanja validate --root`, and an index of several scopes, split a file into lines again for
+  each position in it. They now find a line directly. On three public projects of 100 to 500
+  files, validation takes 0.2 to 0.3 seconds instead of 0.6 to 1.8, in the same memory.
+- Indexing a file with tens of thousands of positions on one line, such as generated or minified
+  code, no longer takes time in proportion to the square of the line's length.
+
 ## 0.9.0
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter
