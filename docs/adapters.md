@@ -33,8 +33,9 @@ even when the first one turns out not to work. If a directory on the list cannot
 a file with an adapter's name cannot be inspected, the engine stops with exit code 3 instead
 of guessing what was there.
 
-Installing an adapter is putting its executable in one of those directories. The engine never
-downloads or installs an adapter, or a tool an adapter needs.
+Installing an adapter is putting its executable in one of those directories. The
+[install section](../README.md#install) has the commands for the three adapters of this
+repository. The engine never downloads or installs an adapter, or a tool an adapter needs.
 
 ## Seeing what is installed
 
@@ -322,8 +323,8 @@ with `--adapter demo`.
 
 - On Windows discovery has been exercised with the Rust adapter only, the one adapter that runs
   there.
-- One project root is indexed by one adapter. A root that several adapters recognise needs
-  `--adapter`.
+- A root that several adapters recognise needs `--adapter`, or a `--scope` for each part; the
+  engine does not divide the project itself.
 - The engine does not check the version of a required tool.
 - The engine does not limit a run's memory or time and does not clean up the scratch
   directory of a run that was killed; see "Limiting a run's memory and time".

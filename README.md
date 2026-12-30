@@ -29,8 +29,8 @@ between them. A Rust adapter gives the base graph, syntactic facts and compiler-
 evidence: calls that a build of the project emitted and that a reference in the source on the
 same line corroborates. Both the Rust and Go adapters report build targets, file membership
 and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
-projects of TypeScript and JavaScript code. The snapshot is at version 0.9, the
-adapter contract at 0.8 and the diff at 0.10.
+projects of TypeScript and JavaScript code. The snapshot is at version 0.9 for one adapter
+scope and 0.10 for several, the diff at 0.10 and 0.11, and the adapter contract at 0.8.
 
 The structure policy is experimental. Its JSON reports and exit codes follow the
 [structure report specification](spec/structure.md). `gosanja structure check` applies
@@ -41,44 +41,97 @@ and observed dependencies that a policy change permits. `gosanja structure expla
 rules and source evidence for a module or file. See the
 [structure policy guide](docs/structure-policy.md).
 
-## Try it
+## Install
 
-Run `gosanja --help` (or `gosanja index --help` for the same usage guide)
-and `gosanja --version` to check the installed release.
+These steps are for Linux and macOS; of the adapters, only the Rust one also runs on Windows.
+You need Git, [rustup](https://rustup.rs) and a C linker. The first build installs the Rust
+toolchain that the checkout names.
 
 ```sh
-cargo run -p gosanja -- index --scip fixtures/rust-basic/index.scip \
-    --root fixtures/rust-basic --out /tmp/gosanja-demo
-cargo run -p gosanja -- validate /tmp/gosanja-demo --root fixtures/rust-basic
+git clone https://github.com/iMUngHee/gosanja.git
+cd gosanja
+cargo install --locked --path crates/cli
 ```
 
-The output directory holds eight files, described in [spec/snapshot.md](spec/snapshot.md). To
-index your own project, produce a SCIP index for it first, for example with
-`rust-analyzer scip .`, and pass it the same way. The output path must be outside the project.
+Then install an adapter for each language you use, from the same checkout. These commands put
+it in `~/.cargo/bin`, beside `gosanja`.
 
-With the Rust adapter installed (see [docs/adapters/rust.md](docs/adapters/rust.md)), the
-engine runs it on a Cargo workspace itself. To leave out the calls layer and the build it
-needs:
+**Rust.** Your project has to build with stable Rust 1.90 or later. Run
+`rustup component add rust-src` once in your project's folder, for the toolchain it uses.
 
 ```sh
-gosanja index --root <workspace> --out <dir> --layers base,syntax
+cargo install --locked --path adapters/rust
 ```
 
-The snapshot then records the calls layer as not requested; [docs/adapters.md](docs/adapters.md)
-says what the option does and does not change.
-
-To compare two snapshots of one project:
+**TypeScript and JavaScript.** Needs Node 22.23.4 or later in the 22 line, or Node 24 and later.
+The link points into the checkout, so keep it.
 
 ```sh
-cargo run -p gosanja -- diff fixtures/diff-basic/old/expected fixtures/diff-basic/new/expected
+npm --prefix adapters/typescript ci --ignore-scripts
+(cd adapters/typescript && node indexer/pin.ts apply)
+ln -s "$PWD/adapters/typescript/bin/gosanja-adapter-typescript" ~/.cargo/bin/
+```
+
+**Go.** Needs Go 1.26 or later.
+
+```sh
+(cd adapters/go && go build -o ~/.cargo/bin/ ./cmd/gosanja-adapter-go)
+```
+
+`gosanja adapter list` shows the adapters it finds, and `gosanja --help` every command. For a
+language without an adapter, `gosanja index --scip <file>` reads a
+[SCIP](https://github.com/scip-code/scip) index that another tool made.
+
+## Map your project
+
+```sh
+cd <your project>
+gosanja index --root . --out ../project.gj --bundle
+```
+
+The output has to be outside the project, and a file that exists is not replaced. The file holds
+the map and the source files it was made from, so whoever gets it can read them;
+`--without-sources` leaves them out.
+
+- The Rust adapter compiles the project, which runs its build scripts and procedural macros, so
+  map only a project you would build. See
+  [what it does to your project](docs/adapters/rust.md#what-it-does-to-your-project).
+- Install a TypeScript project's own dependencies first. Without them the map can miss links.
+- For a project with several languages, name one adapter with `--adapter`, or map them together
+  with [a `--scope` for each](docs/adapters.md#several-adapter-scopes).
+
+What could not be established is recorded as a gap, which the viewer lists under **Gaps**. A
+large project has thousands, and a map with gaps is still usable.
+
+## See the map
+
+The viewer is a web page that opens the file in your browser and does not upload it.
+[Build it once](viewer/README.md#build-and-host-the-web-viewer), then start it, open the address
+it prints and choose `project.gj`:
+
+```sh
+cd <gosanja checkout>/viewer/web
+npx --no-install vite preview
+```
+
+## See what a change did
+
+Map the project before and after the change, then compare the two files:
+
+```sh
+gosanja index --root . --out ../before.gj --bundle
+# change the code
+gosanja index --root . --out ../after.gj --bundle
+gosanja diff ../before.gj ../after.gj
 ```
 
 This prints which files gained or lost a dependency on another file. Add `--out <dir>` to write
-every difference instead.
+every difference instead. A row of the diff says that one snapshot holds a statement and the
+other does not, never that the code changed, and a rename or move is only ever suggested.
+[docs/diff.md](docs/diff.md) says how to read it.
 
-A row of the diff says that one snapshot holds a statement and the other does not, never that
-the code changed, and a rename or move is only ever suggested. [docs/diff.md](docs/diff.md)
-says how to read it.
+To hold a project to a structure you declare, start at the
+[structure policy guide](docs/structure-policy.md).
 
 ## Documentation
 
@@ -87,6 +140,8 @@ says how to read it.
 | [spec/](spec/README.md) | The snapshot, the adapter contract and the diff, with JSON Schemas |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the engine is cut and why |
 | [docs/diff.md](docs/diff.md) | Comparing two snapshots: the command, what a row claims, candidates |
+| [docs/structure-policy.md](docs/structure-policy.md) | Declaring a structure and checking a snapshot against it |
+| [viewer/README.md](viewer/README.md) | The web viewer: building it, hosting it and reading the map |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Rules for changing the code |
 | [docs/research/](docs/research/README.md) | The papers, tools and measurements behind the design |
 | [docs/adapters.md](docs/adapters.md) | How the engine finds and chooses installed adapters, and how to limit a run's memory and time |
