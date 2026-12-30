@@ -16,20 +16,19 @@ pub(super) struct Checked {
 }
 
 pub(super) fn checked(path: &Path) -> Result<Checked, Failure> {
-    read_with(path, |_, _| Ok(())).map(|(snapshot, ())| snapshot)
+    read(path).map(|(snapshot, _, _)| snapshot)
 }
 
 pub(super) fn checked_with_policy(path: &Path) -> Result<(Checked, (Instant, String)), Failure> {
-    read_with(path, |input, files| {
-        let start = Instant::now();
-        input.attached_policy(files).map(|text| (start, text))
-    })
+    let (snapshot, mut input, files) = read(path)?;
+    let start = Instant::now();
+    let policy = input
+        .attached_policy(&files)
+        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
+    Ok((snapshot, (start, policy)))
 }
 
-fn read_with<T>(
-    path: &Path,
-    read: impl FnOnce(&mut Input, &SnapshotFiles) -> std::io::Result<T>,
-) -> Result<(Checked, T), Failure> {
+fn read(path: &Path) -> Result<(Checked, Input, SnapshotFiles), Failure> {
     let mut phase = Instant::now();
     let mut input = Input::open(path).map_err(|error| {
         let code = if SnapshotInputRefused::matches(&error) {
@@ -55,8 +54,6 @@ fn read_with<T>(
         let phase = Instant::now();
         let snapshot_id = files.snapshot_id();
         let hash_us = phase.elapsed().as_micros();
-        let extra = read(&mut input, &files)
-            .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
         return Ok((
             Checked {
                 snapshot,
@@ -65,7 +62,8 @@ fn read_with<T>(
                 validate_us: (version_check + snapshot_check).as_micros(),
                 hash_us,
             },
-            extra,
+            input,
+            files,
         ));
     }
     let diagnostics = snapshot
