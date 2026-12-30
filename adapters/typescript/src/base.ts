@@ -83,7 +83,12 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       env.GOSANJA_RENDER_VALUES = renderOutput;
     }
     let indexerArgs: string[];
-    if (javascript || graph.linkedProjects) {
+    // References can use a different spelling from any document selected by the graph.
+    if (
+      javascript ||
+      graph.linkedProjects ||
+      graph.projects.some((project) => project.references)
+    ) {
       const projectGraph = path.join(work, "project-graph.json");
       fs.writeFileSync(projectGraph, JSON.stringify(graph));
       indexerArgs = [

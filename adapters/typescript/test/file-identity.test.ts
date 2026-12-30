@@ -174,3 +174,32 @@ for (const [indexed, imported] of [
     assert.deepEqual(gaps, []);
   });
 }
+
+test("an exact import keeps its configured document when another project indexes a link first", (t) => {
+  for (const order of [
+    ["b", "a", "c"],
+    ["c", "b", "a"],
+  ]) {
+    const { refs, calls, gaps } = helperTargets(
+      t,
+      {
+        "root/tsconfig.json": JSON.stringify({
+          files: [],
+          references: order.map((name) => ({ path: "./" + name })),
+        }),
+        "root/b/tsconfig.json":
+          '{"compilerOptions":{"composite":true},"files":["vendor/other.ts"]}',
+        "root/c/tsconfig.json": '{"compilerOptions":{"composite":true},"files":["other.ts"]}',
+        "root/c/other.ts": TARGET,
+        "root/a/tsconfig.json":
+          '{"compilerOptions":{"composite":true},"files":["main.ts"],"references":[{"path":"../b"}]}',
+        "root/a/main.ts": caller("../c/other"),
+      },
+      [],
+      { target: "../c", name: "b/vendor" },
+    );
+    assert.deepEqual(refs, ["npm:.:c/`other.ts`/helper()."]);
+    assert.deepEqual(calls, refs);
+    assert.deepEqual(gaps, []);
+  }
+});

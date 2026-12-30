@@ -6,7 +6,7 @@
     "dist/package.json": "d9d399cea2fe31bfa7de7e4776e0fd89001c839cce50354c4a8253cd18bf3712",
     "dist/src/FileIndexer.js": "1c49c18d4820841dbe1eb0586453310af2370c3f0a0c0ff96166333c20895c4c",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
-    "dist/src/ProjectIndexer.js": "3a7f45677102cdf7db59957bb0be2c32f13cda7b2c2eeb3dd72e1ac4ceded47e",
+    "dist/src/ProjectIndexer.js": "d02b29e7ccdc077b4776ae3d402fb72ae67960fec538af19e84b74b9a1f001fa",
     "dist/src/Packages.js": "92cf14e72a23f0226af5aa251f2c1936b11d5948948d33e5e010f64402d2d868"
   },
   "patches": [

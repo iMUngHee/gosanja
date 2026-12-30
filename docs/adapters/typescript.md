@@ -175,9 +175,10 @@ selected path for each linked project.
 
 A relative import can spell the same file another way, for example by using
 `./lib/other` when the project reference uses a link `linked` to `lib`. In a project
-with explicit references, the indexer uses the spelling of an already indexed file
+with explicit references, the indexer uses the spelling selected by the project graph
 when the import and the file resolve to the same physical file inside the root.
-This also works without a package name. Configured files keep their own names.
+This also works without a package name. Configured files keep their own names,
+including those indexed after the importing project.
 The indexer does not choose between multiple documents for the same physical file,
 or follow an alias outside the root to join symbols.
 

@@ -18,6 +18,7 @@ export interface Project {
   rel: string;
   /** The project's configured files, absolute, in the compiler's spelling. */
   fileNames: string[];
+  references?: boolean;
 }
 
 export type Graph =
@@ -166,7 +167,12 @@ function visit(walk: Walk, projectRoot: string): void {
     // The indexer throws "no indexable files in project" and exits 1, losing every project.
     throw new Refusal("config-invalid", `${rel} lists no file the compiler can load`);
   }
-  projects.push({ config, rel, fileNames });
+  projects.push({
+    config,
+    rel,
+    fileNames,
+    ...(parsed.projectReferences?.length && { references: true }),
+  });
 }
 
 /** The files the graph configures, relative to the root, each once. A file that does not

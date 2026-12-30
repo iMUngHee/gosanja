@@ -24,6 +24,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
         projectDisplayName: string;
         progressBar: boolean;
         globalCaches: boolean;
+        selectedSource?: (file: string) => string;
         configureHost?: (host: CompilerHost) => void;
         maxFileByteSizeNumber: number;
         writeIndex: (index: Index) => void;
