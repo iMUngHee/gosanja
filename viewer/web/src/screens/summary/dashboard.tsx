@@ -26,7 +26,7 @@ import {
 import type { SnapshotInput } from "../../data/input.js";
 import { useDisplay } from "../../i18n/display-text.js";
 import { DisplayLocale } from "../../i18n/display-text.js";
-import { reportCountingCopy } from "../../i18n/report-copy.ts";
+import { countBasis, reportCountingCopy } from "../../i18n/report-copy.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
 import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
@@ -491,8 +491,8 @@ export function Dashboard({ openMap }: DashboardProps) {
       denominator: current.cycle_endpoints,
       note:
         t(
-          `순환 ${number(current.cycle_groups)}개 · 최대 ${number(current.largest_cycle)}개 파일`,
-          `${number(current.cycle_groups)} cycles · largest ${number(current.largest_cycle)} files`,
+          `참조로 이어진 파일 ${number(current.cycle_endpoints)}개 중 · 순환 ${number(current.cycle_groups)}개 · 최대 ${number(current.largest_cycle)}개 파일`,
+          `of ${number(current.cycle_endpoints)} files linked by references · ${number(current.cycle_groups)} cycles · largest ${number(current.largest_cycle)} files`,
         ) + (fileCycleRule ? "" : " · " + noRule),
       className: fileCycleRule ? verdict("no-cycle-regression") : "",
       action: () =>
@@ -1193,8 +1193,37 @@ export function Dashboard({ openMap }: DashboardProps) {
                     <tr>
                       <th>{t("허용", "Permission")}</th>
                       <th>{t("의존", "Dependency")}</th>
-                      <th>{t("보고서 참조", "Report references")}</th>
-                      <th>{t("지도 참조", "Map references")}</th>
+                      <th>
+                        {t("보고서 참조", "Report references")}
+                        {basis && (
+                          <small>
+                            {countBasis(
+                              {
+                                sites: basis.reference_site,
+                                without: basis.exclude_tests
+                                  ? "tests"
+                                  : undefined,
+                              },
+                              locale,
+                            )}
+                          </small>
+                        )}
+                      </th>
+                      <th>
+                        {t("지도 참조", "Map references")}
+                        <small>
+                          {countBasis(
+                            {
+                              sites: "all",
+                              without:
+                                current.reference_basis === "all"
+                                  ? undefined
+                                  : "test-files",
+                            },
+                            locale,
+                          )}
+                        </small>
+                      </th>
                       <th>
                         {t(
                           "대상 정의를 찾지 못함",

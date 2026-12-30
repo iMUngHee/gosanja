@@ -621,6 +621,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.summary-rules th small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .summary-inventory-row {
   text-align: start;
   width: 100%;

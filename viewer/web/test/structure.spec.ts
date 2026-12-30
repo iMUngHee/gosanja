@@ -853,7 +853,10 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   const evidence = panel(page).getByRole("region", {
     name: "Structure rule report",
   });
-  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+  await expect(evidence.locator("dd")).toHaveText([
+    /^5 sites\s*all sites · with tests$/,
+    /^3 sites\s*all sites · with tests$/,
+  ]);
   const forbiddenColor = await page
     .locator(".map-legend")
     .getByText("× Forbidden", { exact: true })
@@ -884,8 +887,20 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   await expect(row.getByRole("cell").nth(2)).toHaveText("5");
   await expect(row.getByRole("cell").nth(3)).toHaveText("3");
   await row.getByRole("link", { name: "entry → views" }).press("Enter");
-  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+  await expect(evidence.locator("dd")).toHaveText([
+    /^5 sites\s*all sites · with tests$/,
+    /^3 sites\s*all sites · with tests$/,
+  ]);
 
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Filter" })
+    .getByRole("button", { name: "Include tests" })
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(evidence.locator("dd").nth(1)).toHaveText(
+    /^3 sites\s*all sites · without test files$/,
+  );
 
   rule.violations.push(
     ...Array.from({ length: 69 }, () => ({

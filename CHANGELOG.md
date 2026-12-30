@@ -64,6 +64,9 @@ joined to it by its file name alone, which could also be the wrong scope's file.
   that passed through such a file left zero violations with nothing to show for it.
 - A figure opens the first item of its kind after you page through the lists. Previously, it
   opened the first item of the page they showed.
+- The report's and the map's reference counts each name the sites and tests they cover, because
+  they can differ for one dependency.
+- The figure for files in cycles says that it is out of the files linked by references.
 
 ### Viewer search and test filters
 

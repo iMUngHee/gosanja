@@ -6,19 +6,23 @@ import type {
 } from "../../bindings/gosanja_web.js";
 import { DisplayLocale, useDisplay } from "../i18n/display-text.ts";
 import { useMapCopy } from "../i18n/map-copy.ts";
-import { reportCountingCopy } from "../i18n/report-copy.ts";
+import { countBasis, reportCountingCopy } from "../i18n/report-copy.ts";
 
 export function MapPolicyEvidence({
   rule,
   evidence,
   mapReferences,
   basis,
+  withoutTestFiles,
+  selectedRoles,
   openSource,
 }: {
   rule?: string;
   evidence: MapPolicyDirection;
   mapReferences?: number;
   basis?: ReportCountBasis;
+  withoutTestFiles: boolean;
+  selectedRoles: boolean;
   openSource: (location: Location) => void;
 }) {
   const locale = useContext(DisplayLocale);
@@ -52,6 +56,17 @@ export function MapPolicyEvidence({
             {evidence.references === undefined
               ? copy.countUnavailable
               : copy.siteCount(formatNumber(BigInt(evidence.references)))}
+            {evidence.references !== undefined && basis && (
+              <small>
+                {countBasis(
+                  {
+                    sites: basis.reference_site,
+                    without: basis.exclude_tests ? "tests" : undefined,
+                  },
+                  locale,
+                )}
+              </small>
+            )}
           </dd>
         </div>
         <div>
@@ -60,6 +75,18 @@ export function MapPolicyEvidence({
             {mapReferences === undefined
               ? copy.noMapLine
               : copy.siteCount(formatNumber(mapReferences))}
+            {mapReferences !== undefined && (
+              <small>
+                {countBasis(
+                  {
+                    sites: "all",
+                    without: withoutTestFiles ? "test-files" : undefined,
+                    roles: selectedRoles,
+                  },
+                  locale,
+                )}
+              </small>
+            )}
           </dd>
         </div>
         {evidence.unplaced !== undefined && evidence.unplaced !== "0" && (
