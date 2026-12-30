@@ -489,11 +489,11 @@ fn a_snapshot_never_replaces_a_diff() {
 }
 
 #[test]
-fn diff_needs_two_inputs_and_an_output() {
+fn diff_needs_two_inputs_and_a_bundle_needs_an_output() {
     for args in [
         vec!["diff"],
         vec!["diff", "a"],
-        vec!["diff", "a", "b"],
+        vec!["diff", "a", "b", "--bundle"],
         vec!["diff", "a", "b", "c", "--out", "d"],
         vec!["diff", "a", "b", "--root", "c", "--out", "d"],
     ] {

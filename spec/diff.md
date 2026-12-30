@@ -6,9 +6,10 @@ not resolve or a position could not be converted, lacks statements for that reas
 say so; the diff shows the same absence a reader of the two snapshots would see. The manifest
 gives each side's gap counts per kind and its layer states, so that a reader can weigh a row.
 
-A diff is what `gosanja diff <old> <new>` writes: the differences between two snapshots of one
-project (see [snapshot.md](snapshot.md)). It is a directory of five files. The same
-two inputs always produce the same bytes.
+A diff is what `gosanja diff <old> <new> --out <dir>` writes: the differences between two
+snapshots of one project (see [snapshot.md](snapshot.md)). It is a directory of five files. The
+same two inputs always produce the same bytes. The text that the command prints without an
+output is not part of this format.
 
 | File | Holds | Schema |
 | --- | --- | --- |

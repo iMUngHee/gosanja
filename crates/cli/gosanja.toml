@@ -21,7 +21,7 @@ paths = ["crates/cli/src/index.rs", "crates/cli/src/index/"]
 
 [[module]]
 name = "snapshot-commands"
-paths = ["crates/cli/src/snapshot.rs"]
+paths = ["crates/cli/src/snapshot.rs", "crates/cli/src/snapshot/"]
 
 [[module]]
 name = "structure"
