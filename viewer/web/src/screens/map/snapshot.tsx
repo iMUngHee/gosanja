@@ -6,12 +6,12 @@ import type { RefObject } from "react";
 import { CompoundWorkspace } from "./compound-workspace.tsx";
 import type {
   Location,
-  PolicyState,
   Route,
   Row,
   View,
 } from "../../../bindings/gosanja_web.js";
 import type { Send } from "../../data/browser-worker.js";
+import type { SnapshotPolicy } from "../../data/worker.ts";
 import type { DashboardProps, Section } from "../../data/navigation.js";
 import { Details, EvidenceNav, PathLabel } from "../../panels/details.js";
 import type { Screen, SitePosition } from "../../panels/details.js";
@@ -97,7 +97,7 @@ export function Snapshot({
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   hasOriginals: boolean;
   snapshotIdentity?: string;
-  policy?: PolicyState;
+  policy?: SnapshotPolicy;
   wrapSource: RefObject<boolean>;
   mapDirection: MapDirection;
   toggleDirection: () => void;

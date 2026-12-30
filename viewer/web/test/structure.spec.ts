@@ -1383,6 +1383,11 @@ test("an incomplete structure report names the missing file and lets the user op
     route.fulfill({ path: resolve(attachment, "gosanja.toml") }),
   );
   await openMap(page, "", "snapshot-bundle");
+  await expect(
+    page
+      .locator(".map-panel-notice")
+      .filter({ hasText: "Missing structure-report.json" }),
+  ).toBeVisible();
   await showSummary(page);
   await expect(
     page.getByText(/Missing structure-report.json/).first(),

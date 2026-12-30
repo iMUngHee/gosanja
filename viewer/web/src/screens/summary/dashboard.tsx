@@ -1320,9 +1320,12 @@ export function Dashboard({ openMap }: DashboardProps) {
               {active.policyProblem ? (
                 <>
                   {" "}
-                  <button type="button" onClick={active.chooseBundle}>
+                  <Button
+                    className="summary-control"
+                    onPress={active.chooseBundle}
+                  >
                     {t("스냅샷 묶음(.gj) 열기", "Open snapshot bundle (.gj)")}
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <>

@@ -39,13 +39,13 @@ import type {
   MapScope,
   MapSelectionKey,
   MapSiteRow,
-  PolicyState,
   Row,
   Route,
   View,
 } from "../../../bindings/gosanja_web.js";
 import type { CompoundMapInput } from "../../../bindings/gosanja_map.js";
 import type { Send } from "../../data/browser-worker.ts";
+import type { SnapshotPolicy } from "../../data/worker.ts";
 import { problemFrom, type Problem } from "../../data/input.ts";
 import {
   mapRoles,
@@ -266,7 +266,7 @@ export function CompoundWorkspace({
   sourceFolder: RefObject<ReadonlyMap<string, File> | undefined>;
   hasOriginals: boolean;
   snapshotIdentity?: string;
-  policy?: PolicyState;
+  policy?: SnapshotPolicy;
   openTarget: (row: Row) => void;
   wrapSource: RefObject<boolean>;
   mapDirection: MapDirection;
@@ -2680,7 +2680,7 @@ export function CompoundWorkspace({
               )}
               {policy?.kind === "unavailable" && (
                 <p className="map-panel-notice" role="status">
-                  {copy.policyUnavailable(policy.reason)}
+                  {copy.policyUnavailable(policy.reason, policy.attachmentFile)}
                 </p>
               )}
               {scene &&
