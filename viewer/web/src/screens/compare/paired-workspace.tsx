@@ -1276,6 +1276,7 @@ export function PairedWorkspace({
                     >
                       {text.firstChangedFile}{" "}
                       <code>{firstChangedFile.path}</code>
+                      <span aria-hidden="true">→</span>
                     </button>
                   )}
                 </div>

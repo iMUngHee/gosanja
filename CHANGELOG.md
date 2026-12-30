@@ -20,6 +20,8 @@ through a private module. Consumers keep using `gosanja_core::diff::Comparison`.
 ### Viewer navigation and recovery
 
 - Compare can open the first changed file under the current map level.
+- On compact screens the comparison explorer and changes panel now open
+  over the map instead of collapsing to a one-pixel border.
 - When a structure report cannot be verified, Summary offers to open another
   snapshot bundle and identifies missing files or a mismatch when known.
 

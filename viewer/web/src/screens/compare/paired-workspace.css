@@ -103,10 +103,23 @@
 }
 .paired-level button {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  min-height: var(--control-min);
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
   gap: var(--space-2);
   min-width: 0;
   white-space: nowrap;
+}
+.paired-level button:hover,
+.paired-level button:focus-visible {
+  border-color: var(--muted);
+}
+.paired-level button span {
+  margin-inline-start: auto;
 }
 .paired-level code {
   overflow: hidden;
@@ -315,6 +328,8 @@
     --map-reader-width: 0px;
   }
   .paired-workspace :is(.map-explorer, .paired-selection) {
+    /* The side columns collapse, so measure overlays against the full map. */
+    grid-column: 1 / -1;
     position: absolute;
     z-index: 3;
     top: var(--paired-toolbar-height);

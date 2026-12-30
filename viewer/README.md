@@ -162,7 +162,8 @@ for each snapshot.
 
 With no item selected or change filter applied, **First changed file** opens
 the first visible file added, removed or edited under the current scope in
-path order. A change in counts alone does not qualify. Use **Back** once to
+path order. On small screens, open **Changes in scope** to see the button.
+A change in counts alone does not qualify. Use **Back** once to
 return to the same map level.
 
 Bundled originals open automatically after their size and SHA-256 match. When
