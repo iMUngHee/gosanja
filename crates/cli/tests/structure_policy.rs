@@ -8,6 +8,8 @@ mod directions;
 mod explain;
 #[path = "structure_policy/inputs.rs"]
 mod inputs;
+#[path = "structure_policy/review.rs"]
+mod review;
 #[path = "structure_policy/support.rs"]
 mod support;
 #[path = "structure_policy/workspace.rs"]

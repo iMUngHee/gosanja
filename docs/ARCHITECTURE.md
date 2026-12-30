@@ -127,6 +127,7 @@ Core modules:
 | `publish` | Moves a finished snapshot or diff into place, and protects what was there and the inputs it was made from. |
 | `validate` | Checks a snapshot on disk against the specification. |
 | `schemas` | The normative JSON Schemas of `spec/schema`, compiled in once for the validator and the adapter runner. |
+| `comparison` | Holds the in-memory result shared by the comparison engine and the writer. The public type remains `diff::Comparison`. |
 | `diff` | Validates two snapshots, pairs their rows, and finds the entity, external and relation changes and the candidates. |
 | `diff::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
 
@@ -139,7 +140,9 @@ and evidence coverage judgments.
 
 The CLI entry point dispatches commands and sets process exits. Adapter
 discovery, indexing and snapshot commands own their calls into core. The
-structure command admits snapshots and evaluates rules. Its text renderer
+structure command admits snapshots and evaluates rules. Release review uses the
+ordinary check and its coverage, recovering sites from the same projection when a
+new cycle needs an example. Its text renderer
 reads the resulting report and shared evidence. The [CLI module
 policy](../crates/cli/gosanja.toml) checks these directions on the root
 Rust snapshot, alongside the root package policy.

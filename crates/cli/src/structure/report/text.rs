@@ -146,21 +146,7 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
             write_comparison(&mut out, comparison)?;
         }
         for violation in &rule.violations {
-            writeln!(out, "  {}", violation.kind)?;
-            if violation.cycle.is_empty() {
-                write_evidence(&mut out, &violation.evidence)?;
-            } else {
-                for edge in &violation.cycle {
-                    write_evidence(&mut out, edge)?;
-                }
-                if violation.remaining_cycle_edges > 0 {
-                    writeln!(
-                        out,
-                        "      {} more cycle edges",
-                        violation.remaining_cycle_edges
-                    )?;
-                }
-            }
+            write_violation(&mut out, violation)?;
         }
     }
     Ok(())
@@ -357,4 +343,90 @@ fn write_comparison(out: &mut impl Write, comparison: &Comparison<'_>) -> io::Re
         }
     }
     Ok(())
+}
+
+fn write_violation(out: &mut impl Write, violation: &super::Violation<'_>) -> io::Result<()> {
+    writeln!(out, "  {}", violation.kind)?;
+    if violation.cycle.is_empty() {
+        write_evidence(out, &violation.evidence)?;
+    } else {
+        for edge in &violation.cycle {
+            write_evidence(out, edge)?;
+        }
+        if violation.remaining_cycle_edges > 0 {
+            writeln!(
+                out,
+                "      {} more cycle edges",
+                violation.remaining_cycle_edges
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::structure) fn write_review(
+    review: &super::review::Review<'_>,
+    previous_id: Option<&str>,
+    mut out: impl Write,
+) -> io::Result<()> {
+    use super::review::Finding;
+    writeln!(out, "review: {}", review.status.label())?;
+    if let Some(id) = previous_id {
+        writeln!(
+            out,
+            "previous policy {id} · permissions compared on the current snapshot"
+        )?;
+    }
+    for (rule, finding) in &review.findings {
+        write!(out, "  {rule} · ")?;
+        match finding {
+            Finding::Placement {
+                reason,
+                file,
+                in_previous,
+            } => {
+                let origin = match in_previous {
+                    Some(true) => " · path also indexed previously",
+                    Some(false) => " · path absent from previous index",
+                    None => "",
+                };
+                writeln!(out, "{reason} {file}{origin}")?;
+            }
+            Finding::RemovedRule => writeln!(out, "removed rule {rule} · comparison held")?,
+            Finding::AddedRule => writeln!(out, "added rule")?,
+            Finding::BasisChanged => writeln!(out, "basis changed · comparison held")?,
+            Finding::UncertainPairs => {
+                writeln!(out, "mutual pairs held · check baseline and coverage")?;
+            }
+            Finding::Pairs { count, witnesses } => {
+                let plural = if *count == 1 { "" } else { "s" };
+                writeln!(out, "{count} new mutually reachable pair{plural}")?;
+                for witness in witnesses {
+                    write_violation(&mut out, witness)?;
+                }
+            }
+            Finding::Permission {
+                direction: d,
+                count,
+                held,
+            } => {
+                let label = if *held {
+                    "permission comparison held"
+                } else {
+                    "newly permitted"
+                };
+                writeln!(
+                    out,
+                    "{label} {} -> {} ({}) · {count} references",
+                    d.from, d.to, d.scope
+                )?;
+            }
+            Finding::Unused(d) => writeln!(
+                out,
+                "new permission {} -> {} ({}) · no use observed",
+                d.from, d.to, d.scope
+            )?,
+        }
+    }
+    write!(out, "\nordinary check: ")
 }

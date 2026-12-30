@@ -45,6 +45,7 @@ name = "report"
 paths = [
   "crates/cli/src/structure/report.rs",
   "crates/cli/src/structure/report/check.rs",
+  "crates/cli/src/structure/report/review.rs",
   "crates/cli/src/structure/report/directions.rs",
   "crates/cli/src/structure/report/comparison.rs",
 ]

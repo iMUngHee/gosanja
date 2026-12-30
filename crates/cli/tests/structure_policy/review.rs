@@ -1,0 +1,204 @@
+use std::fs;
+use std::path::Path;
+
+use super::support::{
+    CYCLES, DIRECTIONS, FILES, assert_status, check, gosanja, reference, snapshot, update_manifest,
+};
+
+fn review(root: &Path, args: &[&str], code: i32) -> String {
+    let mut command = vec!["structure", "review", "after"];
+    command.extend_from_slice(args);
+    let output = gosanja(root, &command);
+    assert_status(&output, code);
+    String::from_utf8(output.stdout).expect("text review")
+}
+
+#[test]
+fn review_requires_one_owner_inside_scope_and_respects_test_exclusions() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let mut files = FILES.to_vec();
+    files.push(("helper", "tests/helper.rs"));
+    let after = snapshot(root, "after", &files, vec![], &[]);
+    let policy = DIRECTIONS.replace("reference-site", "exclude-tests = true\nreference-site");
+    fs::write(root.join("gosanja.toml"), &policy).expect("policy");
+    check(root, &after, None, 0);
+    let out = review(root, &[], 1);
+    assert!(out.contains("unassigned-file delta/lib.rs"));
+    assert!(!out.contains("tests/helper.rs"));
+    snapshot(root, "before", &[FILES[0], FILES[1], FILES[3]], vec![], &[]);
+    assert!(
+        review(root, &["--previous", "before"], 1)
+            .contains("delta/lib.rs · path absent from previous index")
+    );
+    assert!(
+        review(root, &["--previous", "after"], 1)
+            .contains("delta/lib.rs · path also indexed previously")
+    );
+    let scoped = policy.replace("[scope]", "[scope]\nexclude = [\"delta/\"]");
+    fs::write(root.join("gosanja.toml"), &scoped).expect("scope");
+    review(root, &[], 0);
+    let overlapping = scoped.replace("[\"alpha/\"]", "[\"alpha/\", \"beta/\"]");
+    fs::write(root.join("gosanja.toml"), overlapping).expect("multiple owners");
+    assert!(review(root, &[], 1).contains("overlapping-groups beta/lib.rs"));
+}
+
+#[test]
+fn review_shows_the_cycle_that_moved_when_totals_tie_and_holds_incomparable_inputs() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), CYCLES).expect("policy");
+    let before = snapshot(
+        root,
+        "before",
+        FILES,
+        vec![
+            reference("alpha", "beta", "alpha/lib.rs", &[1]),
+            reference("beta", "alpha", "beta/lib.rs", &[1]),
+        ],
+        &[],
+    );
+    let after = snapshot(
+        root,
+        "after",
+        FILES,
+        vec![
+            reference("gamma", "delta", "gamma/lib.rs", &[2]),
+            reference("delta", "gamma", "delta/lib.rs", &[3]),
+        ],
+        &[],
+    );
+    check(root, &after, Some(&before), 0);
+    let out = review(root, &["--previous", "before"], 1);
+    assert!(out.contains("1 new mutually reachable pair"));
+    assert!(out.contains("delta/lib.rs:4"));
+    assert!(out.contains("gamma/lib.rs:3"));
+    review(root, &[], 4);
+    update_manifest(&before, |manifest| {
+        manifest["scopes"][0]["indexers"][0]["version"] = serde_json::json!("2.0.0");
+    });
+    let out = review(root, &["--previous", "before"], 4);
+    assert!(out.contains("cannot be compared"));
+}
+
+#[test]
+fn splitting_an_existing_cycle_does_not_introduce_mutual_pairs() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), CYCLES).expect("policy");
+    let ring = vec![
+        reference("alpha", "beta", "alpha/lib.rs", &[1]),
+        reference("beta", "gamma", "beta/lib.rs", &[1]),
+        reference("gamma", "delta", "gamma/lib.rs", &[1]),
+        reference("delta", "alpha", "delta/lib.rs", &[1]),
+    ];
+    let halves = vec![
+        reference("alpha", "beta", "alpha/lib.rs", &[1]),
+        reference("beta", "alpha", "beta/lib.rs", &[1]),
+        reference("gamma", "delta", "gamma/lib.rs", &[1]),
+        reference("delta", "gamma", "delta/lib.rs", &[1]),
+    ];
+    snapshot(root, "before", FILES, ring, &[]);
+    snapshot(root, "after", FILES, halves, &[]);
+    assert!(review(root, &["--previous", "before"], 0).contains("0 new mutually reachable pairs"));
+    let merged = gosanja(
+        root,
+        &["structure", "review", "before", "--previous", "after"],
+    );
+    assert_status(&merged, 1);
+    assert!(String::from_utf8_lossy(&merged.stdout).contains("4 new mutually reachable pairs"));
+}
+
+#[test]
+fn review_separates_policy_relaxation_from_changed_evidence_and_held_basis() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let after = snapshot(
+        root,
+        "after",
+        &files,
+        vec![reference("beta", "alpha", "beta/lib.rs", &[1, 3])],
+        &[],
+    );
+    fs::write(root.join("old.toml"), DIRECTIONS).expect("previous");
+    let wide = DIRECTIONS.replace(", scope = \"test\"", "");
+    fs::write(root.join("gosanja.toml"), &wide).expect("policy");
+    check(root, &after, None, 0);
+    review(root, &[], 0);
+    let args = ["--previous-config", "old.toml"];
+    let out = review(root, &args, 1);
+    assert!(out.contains("newly permitted beta -> alpha (production)"));
+    assert!(out.contains("2 references"));
+    fs::write(root.join("old.toml"), &wide).expect("same");
+    review(root, &args, 0);
+    fs::write(root.join("old.toml"), wide.replace("\"all\"", "\"first\"")).expect("basis");
+    assert!(review(root, &args, 4).contains("basis changed"));
+    fs::write(
+        root.join("old.toml"),
+        wide.replace("directions", "old-rule"),
+    )
+    .expect("renamed");
+    assert!(review(root, &args, 4).contains("removed rule old-rule"));
+}
+
+#[test]
+fn review_rejects_json_and_other_commands_reject_previous_config() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    review(root, &["--format", "json"], 2);
+    for action in ["check", "explain"] {
+        let out = gosanja(
+            root,
+            &[
+                "structure",
+                action,
+                "unknown",
+                "--previous-config",
+                "old.toml",
+            ],
+        );
+        assert_status(&out, 2);
+    }
+}
+
+#[test]
+fn a_permission_widened_to_production_with_only_test_references_is_unused() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let files = [FILES[0], ("beta", "beta/tests/only.rs"), FILES[3]];
+    snapshot(
+        root,
+        "after",
+        &files,
+        vec![reference("beta", "alpha", "beta/tests/only.rs", &[1])],
+        &[],
+    );
+    fs::write(root.join("old.toml"), DIRECTIONS).expect("previous");
+    let wide = DIRECTIONS.replace(r#", scope = "test""#, "");
+    fs::write(root.join("gosanja.toml"), &wide).expect("policy");
+    let out = review(root, &["--previous-config", "old.toml"], 0);
+    assert!(out.contains("new permission beta -> alpha (production) · no use observed"));
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("narrow");
+    fs::write(root.join("old.toml"), wide).expect("wide");
+    review(root, &["--previous-config", "old.toml"], 0);
+}
+
+#[test]
+fn review_keeps_ordinary_violations_and_refuses_bad_previous_policies_before_output() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![reference("gamma", "alpha", "gamma/lib.rs", &[2])],
+        &[],
+    );
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    assert!(review(root, &[], 1).contains("gamma/lib.rs:3"));
+    let args = ["--previous-config", "old.toml"];
+    assert_eq!(review(root, &args, 3), "");
+    fs::write(root.join("old.toml"), "broken").expect("bad policy");
+    assert_eq!(review(root, &args, 2), "");
+}

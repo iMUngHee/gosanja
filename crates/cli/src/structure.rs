@@ -63,11 +63,71 @@ impl<'a> Request<'a> {
     }
 }
 
+fn load_policy(config: &Path) -> Result<(Policy, String), Failure> {
+    let bytes = fs::read_to_string(config)
+        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", config.display())))?;
+    let policy = Policy::parse(&bytes)
+        .map_err(|error| fail(REFUSED, format!("{}: {error}", config.display())))?;
+    Ok((policy, bytes))
+}
+
+fn review(args: &[OsString]) -> Result<(), Failure> {
+    let options = Options::parse(args, &["--config", "--previous", "--previous-config"])?;
+    let [path] = options.positional.as_slice() else {
+        return Err(usage("expected structure review SNAPSHOT"));
+    };
+    let (policy, bytes) = load_policy(
+        options
+            .get("--config")
+            .unwrap_or_else(|| Path::new("gosanja.toml")),
+    )?;
+    let prior = options
+        .get("--previous-config")
+        .map(load_policy)
+        .transpose()?;
+    let current = checked(path)?;
+    let previous = options.get("--previous").map(checked).transpose()?;
+    let policy_id = bundle::policy_id(bytes.as_bytes());
+    let report = evaluate(
+        &policy,
+        &current.snapshot,
+        previous.as_ref().map(|item| &item.snapshot),
+        None,
+        Inputs {
+            current: current.input(),
+            previous: previous.as_ref().map(Checked::input),
+        },
+        Some(&policy_id),
+    )?;
+    let review = report::review::assess(
+        &report,
+        &policy,
+        &current.snapshot,
+        previous.as_ref().map(|item| &item.snapshot),
+        prior.as_ref().map(|(policy, _)| policy),
+    );
+    let previous_id = prior
+        .as_ref()
+        .map(|(_, bytes)| bundle::policy_id(bytes.as_bytes()));
+    let mut out = io::stdout().lock();
+    report::text::write_review(&review, previous_id.as_deref(), &mut out)
+        .and_then(|()| report::text::write_text(&report, &mut out))
+        .and_then(|()| out.flush())
+        .map_err(|error| fail(INPUT_FAILED, error.to_string()))?;
+    if review.status.code() != 0 {
+        return Err(fail(review.status.code(), ""));
+    }
+    Ok(())
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     let start = Instant::now();
     let Some((command, args)) = args.split_first() else {
-        return Err(usage("expected structure check or structure explain"));
+        return Err(usage("expected structure check, review or explain"));
     };
+    if command == "review" {
+        return review(args);
+    }
     let options = Options::parse_with_switches(
         args,
         &["--config", "--previous", "--format", "--config-only"],
@@ -84,10 +144,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         .get("--config")
         .unwrap_or_else(|| Path::new("gosanja.toml"));
     let phase = Instant::now();
-    let policy_bytes = fs::read_to_string(config)
-        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", config.display())))?;
-    let policy = Policy::parse(&policy_bytes)
-        .map_err(|error| fail(REFUSED, format!("{}: {error}", config.display())))?;
+    let (policy, policy_bytes) = load_policy(config)?;
     let policy_us = phase.elapsed().as_micros();
     match request {
         Request::ConfigOnly(subject) => {

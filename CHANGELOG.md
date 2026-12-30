@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Structure review
+
+`gosanja structure review SNAPSHOT` adds a text-only release check. It checks
+module assignment, compares mutual reachability under cycle rules with
+`--previous`, and detects newly permitted dependencies with `--previous-config`.
+Existing check and explain commands, JSON profiles and exit codes stay the same.
+See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
+
+The core writer now shares the comparison result type with the diff engine
+through a private module. Consumers keep using `gosanja_core::diff::Comparison`.
+
 ### The engine and the Rust adapter on Windows
 
 - `gosanja index` runs with the Rust adapter on Windows and gives the base, syntax, calls and

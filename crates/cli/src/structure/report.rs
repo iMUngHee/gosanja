@@ -12,6 +12,7 @@ use super::projection::{Graph, Pair};
 pub(super) mod check;
 pub(super) mod comparison;
 pub(super) mod directions;
+pub(super) mod review;
 pub(super) mod text;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

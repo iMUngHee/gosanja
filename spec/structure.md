@@ -45,7 +45,17 @@ in its release notes.
 | `structure explain SNAPSHOT SUBJECT [--previous PREVIOUS]` | Snapshot explanation for a module name or repository-relative file. | `0` when it produces the explanation. Its `status` may still be `violation` or `indeterminate`. |
 | `structure explain --config-only FILE` | Declaration-only explanation. The file may be new or outside policy scope. | `0` when it produces the declaration report. |
 
-Both check and explain use exit `2` for invalid usage, an invalid policy
+`structure review SNAPSHOT` is text-only. It accepts `--config`, `--previous`
+and `--previous-config`. It includes the ordinary check outcome and also
+exits `1` for ambiguous or missing in-scope file ownership under module rules,
+new mutually reachable pairs under cycle rules, or newly permitted observed
+dependencies under a comparable previous policy. It exits `4` for an
+indeterminate judgment, including an unavailable cycle comparison or a
+removed or incomparable rule, unless a violation takes precedence. It
+otherwise exits `0`. Review produces no JSON profile and does not change
+the check and explain reports.
+
+All three commands use exit `2` for invalid usage, an invalid policy
 declaration, or a snapshot whose manifest declares an unsupported schema
 version. Declaration-only explain also refuses an exact declared module
 name or a trailing-slash path with exit `2`.

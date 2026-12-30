@@ -197,41 +197,51 @@ fn cycle_evidence<'a>(
         else {
             continue;
         };
-        let mut path = vec![first];
-        let mut visited = BTreeMap::from([(first.1, first.1)]);
-        let mut pending = VecDeque::from([first.1]);
-        while let Some(from) = pending.pop_front() {
-            if from == first.0 {
-                let mut vertex = from;
-                let mut back = Vec::new();
-                while vertex != first.1 {
-                    let parent = visited[&vertex];
-                    back.push((parent, vertex));
-                    vertex = parent;
-                }
-                path.extend(back.into_iter().rev());
-                break;
-            }
-            for (&(_, to), _) in graph.edges.range((from, 0)..=(from, usize::MAX)) {
-                if member(to)
-                    && let std::collections::btree_map::Entry::Vacant(entry) = visited.entry(to)
-                {
-                    entry.insert(from);
-                    pending.push_back(to);
-                }
-            }
-        }
-        let cycle = path
-            .iter()
-            .take(12)
-            .map(|&pair| evidence(graph, &graph.edges[&pair], pair, "all"))
-            .collect();
-        violations.push(Violation {
-            kind: "cycle-regression",
-            evidence: evidence(graph, &graph.edges[&first], first, "all"),
-            cycle,
-            remaining_cycle_edges: path.len().saturating_sub(12),
-        });
+        violations.push(witness(graph, component, first, "cycle-regression"));
     }
     violations
+}
+
+pub(super) fn witness<'a>(
+    graph: &Graph<'a>,
+    component: &[&str],
+    first: Pair,
+    kind: &'static str,
+) -> Violation<'a> {
+    let member = |id: usize| component.binary_search(&graph.nodes[id]).is_ok();
+    let mut path = vec![first];
+    let mut visited = BTreeMap::from([(first.1, first.1)]);
+    let mut pending = VecDeque::from([first.1]);
+    while let Some(from) = pending.pop_front() {
+        if from == first.0 {
+            let mut vertex = from;
+            let mut back = Vec::new();
+            while vertex != first.1 {
+                let parent = visited[&vertex];
+                back.push((parent, vertex));
+                vertex = parent;
+            }
+            path.extend(back.into_iter().rev());
+            break;
+        }
+        for (&(_, to), _) in graph.edges.range((from, 0)..=(from, usize::MAX)) {
+            if member(to)
+                && let std::collections::btree_map::Entry::Vacant(entry) = visited.entry(to)
+            {
+                entry.insert(from);
+                pending.push_back(to);
+            }
+        }
+    }
+    let cycle = path
+        .iter()
+        .take(12)
+        .map(|&pair| evidence(graph, &graph.edges[&pair], pair, "all"))
+        .collect();
+    Violation {
+        kind,
+        evidence: evidence(graph, &graph.edges[&first], first, "all"),
+        cycle,
+        remaining_cycle_edges: path.len().saturating_sub(12),
+    }
 }

@@ -53,7 +53,7 @@ pub(super) struct Module {
     pub package: Option<Package>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Package {
     pub manager: String,
@@ -83,7 +83,7 @@ pub(super) enum TargetPlacement {
     DirectDefinition,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Sites {
     #[default]

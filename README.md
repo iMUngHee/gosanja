@@ -35,7 +35,9 @@ adapter contract at 0.8 and the diff at 0.10.
 The structure policy is experimental. Its JSON reports and exit codes follow the
 [structure report specification](spec/structure.md). `gosanja structure check` applies
 `gosanja.toml` to a snapshot and reports confirmed violations and judgments held for insufficient evidence.
-A release script can use its exit status. `gosanja structure explain` shows the applicable
+A release script can use its exit status. For a stricter release check, `gosanja structure review`
+also flags files outside the module assignment, new mutually reachable pairs in cycle rules
+and observed dependencies that a policy change permits. `gosanja structure explain` shows the applicable
 rules and source evidence for a module or file. See the
 [structure policy guide](docs/structure-policy.md).
 

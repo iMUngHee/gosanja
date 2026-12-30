@@ -17,7 +17,7 @@ module's description, declared paths, resolved files, allowed directions, observ
 violations, incoming dependency evidence, and relevant evidence gaps. For a
 file, it names every matching module. Use `--config-only` for a declaration
 explanation without a snapshot.
-Both commands accept `--format text` (default) and `--format json`. The
+`check` and `explain` accept `--format text` (default) and `--format json`. The
 [structure report specification](../spec/structure.md) defines the JSON
 reports and exit codes. The policy's TOML `format-version` is independent of
 the report version.
@@ -39,6 +39,49 @@ to omit it and its report. Source capture is controlled separately by
 produces an export. An attached cycle check has a single snapshot, so its
 comparison is indeterminate until a separate check supplies a baseline.
 See [snapshot bundles and attachments](../spec/snapshot-bundle.md).
+
+## Reviewing a release
+
+Use `review` for a stricter check with human-readable output. It prints its
+decision and the extra findings first, then the ordinary check so you can
+see the evidence and tell which judgment changed.
+
+```sh
+gosanja structure review candidate --config gosanja.toml
+gosanja structure review candidate --previous baseline \
+  --config gosanja.toml --previous-config baseline.toml
+```
+
+- **Module assignment.** Each indexed file in scope must match exactly one
+  module in each `group-by = "module"` rule. The rule's test-file exclusions
+  still apply. If a dependency moves behind an unassigned file, the file
+  itself is the finding. Review does not infer a transitive violation.
+  With `--previous`, the finding says whether the same path was indexed
+  before. A path alone cannot establish a rename. File and workspace-package
+  rules keep their own placement semantics.
+- **New mutual reachability.** With a `no-cycle-regression` rule, supply
+  `--previous` as for `check`. Review also counts unordered pairs of distinct
+  nodes that can now reach each other through the graph but could not before.
+  Replacing an a ↔ b cycle with c ↔ d creates one new pair even if both
+  totals stay constant. Splitting an existing cycle creates none. One
+  example round trip per affected component has the check's usual limits on
+  edges and source sites. Missing baselines, incomparable inputs, evidence
+  holds and unassigned paths prevent a definitive pair comparison.
+- **Policy changes.** Supply `--previous-config` to compare permissions on
+  the *same candidate facts*. This works independently of `--previous`,
+  which compares graphs under the current rules. A newly permitted observed
+  dependency requires review. Widening a test-only permission affects just
+  production references. A new permission with no observed use is informational.
+  Unresolved or held evidence cannot establish that the permission is unused.
+  Rule names must match. Removing a rule or changing its observation basis
+  (including scope, grouping, relevant module declarations, filters or
+  comparison metrics) holds the comparison. A new rule runs normally.
+
+A violation, including an extra review finding that requires action, exits
+1. A held judgment without a violation exits 4. Exit 0 means neither was
+found in the observed scope. The [exit contract](../spec/structure.md#invocation-and-exit-codes)
+covers errors. To get machine-readable evidence use `check --format json`;
+review leaves all stored reports and their versions unchanged.
 
 ## Scope and groups
 
@@ -151,7 +194,7 @@ the policy's three path-scope results and how rule grouping affects membership.
 
 ## Command timings
 
-Add `--timings` to either structure command to write a JSON record to
+Add `--timings` to `check` or `explain` to write a JSON record to
 standard error when a report is produced. When both streams are writable,
 standard output and the verdict's exit code are unchanged.
 
