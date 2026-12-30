@@ -24,7 +24,6 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
         projectDisplayName: string;
         progressBar: boolean;
         globalCaches: boolean;
-        selectedSource?: (file: string) => string;
         configureHost?: (host: CompilerHost) => void;
         maxFileByteSizeNumber: number;
         writeIndex: (index: Index) => void;
@@ -36,6 +35,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
         sourceInfos: Map<SourceFile, unknown>;
       },
     );
+    readonly packages: { selectedSource?: (file: string) => string };
     readonly checker: TypeChecker & {
       getTypeOnlyAliasDeclaration(symbol: Symbol): Declaration | undefined;
     };

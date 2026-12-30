@@ -40,6 +40,7 @@ paths = [
   "src/index-projects.ts",
   "src/env.ts",
   "src/module-observer.ts",
+  "src/source-names.ts",
   "src/vendor.d.ts",
 ]
 description = "Manages the pinned indexer, process environment, observation hook and declarations."

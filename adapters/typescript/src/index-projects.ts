@@ -94,25 +94,6 @@ function configureHost(host: ts.CompilerHost): void {
   };
 }
 
-// An import can use a different directory spelling than a project reference.
-// A later project may own that exact path, so consider the entire selected graph
-// before joining an alias to a unique document.
-const configured = new Set(graph.projects.flatMap((project) => project.fileNames));
-let byPhysicalPath: Map<string, string | undefined> | undefined;
-function selectedSource(file: string): string {
-  if (configured.has(file) || relative(cwd, file) === undefined) return file;
-  const real = ts.sys.realpath?.(file) ?? file;
-  if (relative(cwd, real) === undefined) return file;
-  if (!byPhysicalPath) {
-    byPhysicalPath = new Map();
-    for (const name of configured) {
-      const key = ts.sys.realpath?.(name) ?? name;
-      byPhysicalPath.set(key, byPhysicalPath.has(key) ? undefined : name);
-    }
-  }
-  return byPhysicalPath.get(real) ?? file;
-}
-
 const cache = {
   sources: new Map(),
   parsedCommandLines: new Map(),
@@ -156,7 +137,6 @@ try {
         progressBar: false,
         globalCaches: true,
         ...(sourceRedirect && { configureHost }),
-        ...(parsed.projectReferences?.length && { selectedSource }),
         maxFileByteSizeNumber: Number(maxBytes),
         writeIndex,
       },

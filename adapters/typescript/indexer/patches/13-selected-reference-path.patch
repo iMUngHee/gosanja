@@ -1,23 +1,6 @@
---- a/dist/src/ProjectIndexer.js
-+++ b/dist/src/ProjectIndexer.js
-@@ -111,5 +111,5 @@
-         // Every project of an index names a file by its path from one root, so a
-         // reference from another project has the symbol of the definition.
--        this.packages = new Packages(options.cwd);
-+        this.packages = new Packages(options.cwd, options.selectedSource);
-         this.indexedFiles = cache.indexedFiles;
-         this.sourceInfos = sourceInfos;
 --- a/dist/src/Packages.js
 +++ b/dist/src/Packages.js
-@@ -5,5 +5,6 @@
- export class Packages {
-     projectRoot;
--    constructor(projectRoot) {
-+    constructor(projectRoot, selectedSource) {
-+        this.selectedSource = selectedSource;
-         // The project can be a directory or a tsconfig file, and either can be
-         // relative to the working directory, while file names are absolute.
-@@ -19,4 +20,5 @@
+@@ -19,4 +19,5 @@
              throw new Error(`unexpected error: path.normalize('${fileName}') !== ${fileName}`);
          }
 +        fileName = this.selectedSource?.(fileName) ?? fileName;

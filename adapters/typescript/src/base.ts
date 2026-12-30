@@ -83,12 +83,16 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
       env.GOSANJA_RENDER_VALUES = renderOutput;
     }
     let indexerArgs: string[];
-    // References can use a different spelling from any document selected by the graph.
-    if (
-      javascript ||
-      graph.linkedProjects ||
-      graph.projects.some((project) => project.references)
-    ) {
+    if (graph.projects.some((project) => project.references)) {
+      const sources = path.join(work, "selected-sources.json");
+      fs.writeFileSync(
+        sources,
+        JSON.stringify(graph.projects.flatMap((project) => project.fileNames)),
+      );
+      env.GOSANJA_SELECTED_SOURCES = sources;
+      nodeArgs.push("--import", new URL("./source-names.ts", import.meta.url).href);
+    }
+    if (javascript || graph.linkedProjects) {
       const projectGraph = path.join(work, "project-graph.json");
       fs.writeFileSync(projectGraph, JSON.stringify(graph));
       indexerArgs = [
