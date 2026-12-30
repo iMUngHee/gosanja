@@ -935,3 +935,101 @@ relation rows and removed none.
 On the 0.7.1 source, the 0.7.1 tools recorded 6,267 relations and 141
 open calls. The new adapter binds calls of globals and merged names, and
 a call no longer refers to every interface that shares its callee's name.
+
+## diff (0.8.0 -> 0.9.0, tool-version: 0.9.0)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.8.0`,
+`306e4eeb4f911ccec83f180f0afc8e52b8bb5790`. The new source is the
+0.9.0 release source commit `2882e5679c61b0555141a588b086b9944c425eb1`.
+Gosanja 0.9.0 and the explicit adapters from the new source indexed
+both archives with base and syntax, without embedded source or a
+structure report. Each run had a fresh cache and output directory.
+
+All 12 snapshots validated against their source roots with schema 0.9
+and both requested layers present. Repeating the six measurements and
+the three diffs gave byte-identical outputs. The diffs use schema 0.10.
+
+### Rust workspace (0.8.0 to 0.9.0)
+
+Both sides used Rust adapter 0.9.0 (contract 0.8), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.4`. The separate viewer
+workspace and vendored analyser contributed zero indexed files. The diff
+lists `calls` and `test` under `not_compared`.
+
+| Measure | 0.8.0 | 0.9.0 |
+| --- | ---: | ---: |
+| Indexed files | 222 | 231 |
+| Entities | 5,711 | 5,929 |
+| Externals | 2,072 | 2,089 |
+| Relations | 84,216 | 87,981 |
+| Source module pairs | 290 | 315 |
+| Package layering violations | 0 | 0 |
+| Unreferenced definition candidates | 76 | 76 |
+| Gaps | 5,912 | 6,177 |
+| Open calls | 94 | 97 |
+
+The diff added 227 entities, removed nine and changed 125. It added 18
+external rows and removed one, added 4,259 relation rows and removed
+494, and produced 12 rename candidates. The nine new files cover path
+handling and Windows tests in the Rust adapter, the CLI's comparison
+summary and structure review with their tests, and the shared comparison
+type in the core.
+
+Of the 25 new source module pairs, 12 involve the Rust adapter's new
+`path` module. Its `ownership` module now also refers to `lib`. Six pairs
+lead from the CLI's `snapshot` module to the comparison, schema and
+structure graph modules. The other six involve the core's new
+`comparison` module.
+
+Opaque regions rose from 5,802 to 6,054. The largest increases were in
+the CLI tests for structure review (63) and the diff summary (58).
+The ten additional unanchored rows are in Windows-only code on this
+Linux run. Four more open calls in tests and one fewer in the core's
+`publish` module account for the change in open calls. The five
+overlapping bodies are unchanged in count.
+
+### Go adapter (0.8.0 to 0.9.0)
+
+Both sides used Go adapter 0.3.0 (contract 0.8), Go
+`go1.27.3-X:nodwarf5`, and embedded `scip-go 0.2.10+gosanja.1`.
+The embedded indexer and vendor directories contributed zero indexed
+files. The diff lists `calls` under `not_compared`.
+
+| Measure | 0.8.0 | 0.9.0 |
+| --- | ---: | ---: |
+| Indexed files | 46 | 46 |
+| Entities | 552 | 552 |
+| Externals | 526 | 526 |
+| Relations | 6,792 | 6,792 |
+| Source module pairs | 19 | 19 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 74 | 74 |
+| Open calls | 16 | 16 |
+
+The Go module did not change. The diff has no entity, external or
+relation changes and no rename candidates. The other gaps are 46
+unattributed references, 11 overlapping bodies and one skipped file.
+
+### TypeScript adapter (0.8.0 to 0.9.0)
+
+Both sides used TypeScript adapter 0.3.0 (contract 0.8), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3, and `scip-typescript 0.6.2+gosanja.12`.
+Each input used its own lock. Dependency files and indexer patches
+contributed zero indexed files. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.8.0 | 0.9.0 |
+| --- | ---: | ---: |
+| Indexed files | 57 | 59 |
+| Entities | 1,819 | 1,858 |
+| Externals | 700 | 700 |
+| Relations | 6,094 | 6,229 |
+| Source module pairs | 35 | 36 |
+| Unreferenced definition candidates | 62 | 62 |
+| Gaps and open calls | 23 | 23 |
+
+The diff added 72 entities, removed 33 and changed 12. It added 181
+relation rows and removed 46. External rows did not change. The two
+new files are `src/source-names.ts` and `test/file-identity.test.ts`.
+The new source naming module refers to `paths` and `vendor.d`, and
+`base` no longer refers directly to `vendor.d`.
