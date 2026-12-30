@@ -621,6 +621,40 @@ const POLICY_RULE: PolicyRule<'static> = PolicyRule {
 };
 
 #[test]
+fn first_policy_findings_use_the_whole_rule_and_respect_the_view_scope() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let directory = summary
+        .view(Scope::Directory("lib"), ReferenceFilter::All)
+        .unwrap();
+    let rule = POLICY_RULE;
+    let whole = root.policy(rule);
+    let first = whole.first_findings();
+    assert_eq!(first.violation, Some(rule.violations[0]));
+    assert_eq!(first.unassigned_file, Some(A));
+    assert_eq!(first.held, Some(("service", "app")));
+    assert_eq!(first.undeclared, Some(("app", "service")));
+    let held_observation = PolicyRule {
+        declarations: &[],
+        ..rule
+    };
+    assert_eq!(
+        root.policy(held_observation).first_findings().held,
+        Some(("service", "app"))
+    );
+    assert_eq!(
+        directory.policy(rule).first_findings(),
+        PolicyFindings {
+            violation: None,
+            unassigned_file: None,
+            held: None,
+            undeclared: None,
+        }
+    );
+}
+
+#[test]
 fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() {
     let snapshot = fixture(true, "fixture", "present");
     let summary = summary(&snapshot, Some(&TEST_PATHS));
@@ -664,28 +698,6 @@ fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() 
             .unassigned_files(page)
             .unwrap()
             .is_none()
-    );
-    let first = whole.first_findings();
-    assert_eq!(first.violation, Some(rule.violations[0]));
-    assert_eq!(first.unassigned_file, Some(A));
-    assert_eq!(first.held, Some(("service", "app")));
-    assert_eq!(first.undeclared, Some(("app", "service")));
-    let held_observation = PolicyRule {
-        declarations: &[],
-        ..rule
-    };
-    assert_eq!(
-        root.policy(held_observation).first_findings().held,
-        Some(("service", "app"))
-    );
-    assert_eq!(
-        directory.policy(rule).first_findings(),
-        PolicyFindings {
-            violation: None,
-            unassigned_file: None,
-            held: None,
-            undeclared: None,
-        }
     );
     let violations = whole.violations(page).unwrap().unwrap();
     assert_eq!(violations.items[0].direction.sites, &POLICY_SITES);

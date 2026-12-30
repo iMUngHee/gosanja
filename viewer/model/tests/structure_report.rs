@@ -297,7 +297,7 @@ fn unassigned_files_come_from_notices_that_name_an_indexed_file_outside_every_gr
     read_with("src/lib.rs")
         .with_policy_rule("rendering", |rule| {
             assert!(rule.groups[0].files.contains(&"src/lib.rs"));
-            assert!(rule.unassigned_files.is_empty());
+            assert_eq!(rule.unassigned_files, &[] as &[&str]);
         })
         .unwrap();
     assert_eq!(
