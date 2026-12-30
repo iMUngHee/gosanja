@@ -66,6 +66,9 @@ pub(in crate::structure) struct Observed<'a> {
     pub kind: &'static str,
     pub count: usize,
     pub declared: bool,
+    // A previous policy may require a test distinction the current one ignores.
+    #[serde(skip)]
+    pub(super) uncertain_production: bool,
     pub evidence_held: bool,
 }
 
@@ -175,6 +178,7 @@ impl<'a> Directions<'a> {
                 kind,
                 count,
                 declared: rule.permits(from, to, test),
+                uncertain_production: graph.uncertain_production(pair, test),
                 evidence_held: graph.evidence_held(pair),
             }
         };

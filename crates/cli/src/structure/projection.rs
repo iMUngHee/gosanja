@@ -135,10 +135,12 @@ impl<'a> Graph<'a> {
                 .is_some_and(|workspace| workspace.has_missing_site(pair))
     }
 
+    pub fn uncertain_production(&self, pair: Pair, test: bool) -> bool {
+        pair.0 != pair.1 && !test && self.test_classification.contains(pair)
+    }
+
     pub fn test_classification_missing(&self, pair: Pair, rule: &Rule, test: bool) -> bool {
-        pair.0 != pair.1
-            && !test
-            && self.test_classification.contains(pair)
+        self.uncertain_production(pair, test)
             && (rule.exclude_tests
                 || rule.permits(self.nodes[pair.0], self.nodes[pair.1], true)
                     && !rule.permits(self.nodes[pair.0], self.nodes[pair.1], false))

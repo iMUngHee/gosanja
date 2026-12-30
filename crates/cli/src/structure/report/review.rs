@@ -163,7 +163,8 @@ fn permissions<'a>(review: &mut Review<'a>, row: &RuleReport<'a>, before: &Rule)
                     direction: d,
                     count: observation.count,
                     // A gap may hide more sites but cannot erase an observed violation.
-                    held: observation.kind != "placed",
+                    held: observation.kind != "placed"
+                        || observation.uncertain_production && before.permits(d.from, d.to, true),
                 },
             );
         }

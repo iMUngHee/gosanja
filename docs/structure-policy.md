@@ -74,7 +74,8 @@ gosanja structure review candidate --previous baseline \
   the *same candidate facts*. This works independently of `--previous`,
   which compares graphs under the current rules. A newly permitted observed
   dependency requires review even when gaps may hide other sites. Widening a test-only permission affects just
-  production references. A new permission with no observed use is informational.
+  production references. When required syntax is missing, the comparison
+  holds if it cannot distinguish production from test use. A new permission with no observed use is informational.
   Unresolved or held evidence cannot establish that the permission is unused.
   Rule names must match. Removing a rule or changing its observation basis
   (including scope, grouping, relevant module declarations, filters or

@@ -261,3 +261,30 @@ fn cycle_coverage_uses_the_rules_placement_basis() {
     check(root, &after, Some(&after), 0);
     assert!(review(root, &args, 0).contains("0 new mutually reachable pairs"));
 }
+
+#[test]
+fn widening_test_permission_cannot_prove_production_use_without_syntax() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let old = DIRECTIONS.replace(
+        "test-site-pattern",
+        "test-attribute-pattern = 'test-marker'\ntest-site-pattern",
+    );
+    let after = snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![reference("beta", "alpha", "beta/lib.rs", &[2])],
+        &[],
+    );
+    fs::write(root.join("gosanja.toml"), &old).expect("old policy");
+    check(root, &after, None, 4);
+    fs::write(root.join("old.toml"), &old).expect("previous");
+    fs::write(
+        root.join("gosanja.toml"),
+        old.replace(", scope = \"test\"", ""),
+    )
+    .expect("policy");
+    let args = ["--previous-config", "old.toml"];
+    assert!(review(root, &args, 4).contains("permission comparison held beta -> alpha"));
+}
