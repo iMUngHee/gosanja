@@ -114,13 +114,9 @@ fn review_separates_policy_relaxation_from_changed_evidence_and_held_basis() {
     let tmp = tempfile::tempdir().expect("scratch");
     let root = tmp.path();
     let files = [FILES[0], FILES[1], FILES[3]];
-    let after = snapshot(
-        root,
-        "after",
-        &files,
-        vec![reference("beta", "alpha", "beta/lib.rs", &[1, 3])],
-        &[],
-    );
+    let mut relation = reference("beta", "alpha", "beta/lib.rs", &[1, 1, 3, 5]);
+    relation["sites"][1] = serde_json::json!(["beta/lib.rs", 1, 2, 1, 3]);
+    let after = snapshot(root, "after", &files, vec![relation], &[]);
     fs::write(root.join("old.toml"), DIRECTIONS).expect("previous");
     let wide = DIRECTIONS.replace(", scope = \"test\"", "");
     fs::write(root.join("gosanja.toml"), &wide).expect("policy");
@@ -129,8 +125,9 @@ fn review_separates_policy_relaxation_from_changed_evidence_and_held_basis() {
     let args = ["--previous-config", "old.toml"];
     let out = review(root, &args, 1);
     assert!(out.contains("newly permitted beta -> alpha (production)"));
-    assert!(out.contains("2 references"));
-    assert!(out.contains("beta/lib.rs:2"));
+    assert!(out.contains("4 references"));
+    assert!(out.contains("beta/lib.rs:2 · 2 sites"));
+    assert!(out.contains("1 more site"));
     assert!(out.contains("beta/lib.rs:4"));
     fs::write(root.join("old.toml"), &wide).expect("same");
     review(root, &args, 0);

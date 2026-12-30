@@ -424,7 +424,18 @@ pub(in crate::structure) fn write_review(
                     if *count == 1 { "" } else { "s" }
                 )?;
                 if let Some(locations) = sites {
-                    locations.write_text(&mut out)?;
+                    for line in locations.sites.chunk_by(|a, b| a == b) {
+                        write!(out, "      {}:{}", line[0].file, line[0].line)?;
+                        if line.len() > 1 {
+                            write!(out, " · {} sites", line.len())?;
+                        }
+                        writeln!(out)?;
+                    }
+                    let remaining = locations.remaining_sites;
+                    if remaining > 0 {
+                        let plural = if remaining == 1 { "" } else { "s" };
+                        writeln!(out, "      {remaining} more site{plural}")?;
+                    }
                 }
             }
             Finding::Unused { direction: d } => writeln!(
