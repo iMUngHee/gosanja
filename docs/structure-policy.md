@@ -29,13 +29,15 @@ snapshot bundle.
 ```sh
 gosanja structure check candidate.gj --snapshot-config
 gosanja structure explain candidate.gj src/lib.rs --snapshot-config
-gosanja structure review candidate.gj --snapshot-config --previous baseline.gj
+gosanja structure review candidate.gj --snapshot-config --previous baseline.gj --previous-snapshot-config
 ```
 
 `--snapshot-config` verifies the attachment and applies the candidate's
 policy to the recorded facts. It recomputes the result, even when the
-attachment already contains a verdict. The previous snapshot supplies facts
-only. To compare permissions as well, supply `--previous-config FILE`.
+attachment already contains a verdict. By default, the previous snapshot
+supplies only facts. To compare permissions as well, add
+`--previous-snapshot-config` to read its verified policy, or supply
+`--previous-config FILE` to read a separate policy.
 A missing, partial or inconsistent attachment fails with exit 3. For a bare
 policy in a directory, pass its path with `--config`. Without either option
 the command continues to read `gosanja.toml` in the working directory.
@@ -89,8 +91,8 @@ gosanja structure review candidate --previous baseline \
   edges and source sites. Missing baselines, incomparable inputs, evidence
   holds and paths without an owner under module rules prevent a definitive
   pair comparison.
-- **Policy changes.** Supply `--previous-config` to compare permissions on
-  the *same candidate facts*. This works independently of `--previous`,
+- **Policy changes.** Review compares permissions on the *same candidate facts*.
+  Supplying `--previous-config FILE` works independently of `--previous`,
   which compares graphs under the current rules. A newly permitted observed
   dependency requires review even when gaps may hide other sites. The output
   includes up to three source sites per newly permitted direction under the

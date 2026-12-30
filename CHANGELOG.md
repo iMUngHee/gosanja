@@ -12,6 +12,8 @@ change may break compatibility, and an entry here says so when it does.
   `structure explain` to verify and use the attached policy. The default policy
   remains the working directory's `gosanja.toml`. The Rust API exposes
   `bundle::Input::attached_policy` for readers that need the same verified text.
+- With `structure review --previous BASE`, add `--previous-snapshot-config`
+  to compare permissions using the policy attached to BASE.
 - Text checks place violations and their source locations before the inventory.
   JSON output and exit codes are unchanged.
 

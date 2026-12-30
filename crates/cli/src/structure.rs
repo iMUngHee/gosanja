@@ -95,11 +95,17 @@ impl Candidate {
             (current, policy, start.elapsed().as_micros())
         } else {
             let start = Instant::now();
-            let policy = load_policy(
-                options
-                    .get("--config")
-                    .unwrap_or_else(|| Path::new("gosanja.toml")),
-            )?;
+            let policy = match options.get("--config") {
+                Some(config) => load_policy(config)?,
+                None => load_policy(Path::new("gosanja.toml")).map_err(|mut error| {
+                    if error.code == INPUT_FAILED {
+                        error.message.push_str(
+                            "\nUse --config FILE or, if the snapshot includes a policy, --snapshot-config.",
+                        );
+                    }
+                    error
+                })?,
+            };
             let elapsed = start.elapsed().as_micros();
             (checked(path)?, policy, elapsed)
         };
@@ -116,22 +122,42 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
     let options = Options::parse_with_switches(
         args,
         &["--config", "--previous", "--previous-config"],
-        &["--snapshot-config"],
+        &["--snapshot-config", "--previous-snapshot-config"],
     )?;
     let [path] = options.positional.as_slice() else {
         return Err(usage("expected structure review SNAPSHOT"));
     };
-    let prior = options
-        .get("--previous-config")
-        .map(load_policy)
-        .transpose()?;
+    let use_attached = options.has("--previous-snapshot-config");
+    if use_attached && options.get("--previous-config").is_some() {
+        return Err(usage(
+            "--previous-snapshot-config and --previous-config are mutually exclusive",
+        ));
+    }
+    let previous = options.get("--previous");
+    if use_attached && previous.is_none() {
+        return Err(usage(
+            "--previous-snapshot-config requires --previous SNAPSHOT",
+        ));
+    }
     let Candidate {
         current,
         policy,
         policy_id,
         ..
     } = Candidate::read(path, &options)?;
-    let previous = options.get("--previous").map(checked).transpose()?;
+    let (previous, prior) = match previous {
+        Some(path) if use_attached => {
+            let (previous, (_, bytes)) = input::checked_with_policy(path)?;
+            (Some(previous), Some(parse_policy(path, bytes)?))
+        }
+        _ => {
+            let prior = options
+                .get("--previous-config")
+                .map(load_policy)
+                .transpose()?;
+            (previous.map(checked).transpose()?, prior)
+        }
+    };
     let report = evaluate(
         &policy,
         &current.snapshot,

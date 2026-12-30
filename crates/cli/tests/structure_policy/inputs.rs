@@ -131,6 +131,10 @@ fn snapshot_config_uses_the_verified_policy_even_outside_the_project() {
     let bundle = fixture.join("example.gj");
     let policy = fixture.join("gosanja.toml");
     let archive = path_text(&bundle);
+    let missing = gosanja(root, &["structure", "check", archive]);
+    assert_status(&missing, 3);
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--snapshot-config"));
+    assert_eq!(missing.stdout, b"");
     fs::write(root.join("gosanja.toml"), "invalid local policy").unwrap();
     assert_status(&gosanja(root, &["structure", "check", archive]), 2);
     for args in [
@@ -179,6 +183,47 @@ fn snapshot_config_uses_the_verified_policy_even_outside_the_project() {
     assert_status(&tampered, 3);
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("policy-id"));
     assert_eq!(tampered.stdout, b"");
+}
+
+#[test]
+fn review_can_compare_two_attached_policies_only_when_asked() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/snapshot-structure-report");
+    let bundle = fixture.join("example.gj");
+    let policy = fixture.join("gosanja.toml");
+    let archive = path_text(&bundle);
+    let args = ["structure", "review", archive, "--snapshot-config"];
+    let review = |flags: &[&str]| gosanja(root, &[args.as_slice(), flags].concat());
+    let stored = review(&["--previous", archive, "--previous-snapshot-config"]);
+    let explicit = review(&[
+        "--previous",
+        archive,
+        "--previous-config",
+        path_text(&policy),
+    ]);
+    assert_status(&stored, 0);
+    assert_status(&explicit, 0);
+    assert_eq!(stored.stdout, explicit.stdout);
+    assert_status(&review(&["--previous-snapshot-config"]), 2);
+    assert_status(
+        &review(&[
+            "--previous",
+            archive,
+            "--previous-snapshot-config",
+            "--previous-config",
+            path_text(&policy),
+        ]),
+        2,
+    );
+    assert_status(&gosanja(root, &["unpack", archive, "--out", "old"]), 0);
+    fs::write(root.join("old/gosanja.toml"), DIRECTIONS).unwrap();
+    assert_status(&review(&["--previous", "old"]), 0);
+    let invalid = review(&["--previous", "old", "--previous-snapshot-config"]);
+    assert_status(&invalid, 3);
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("policy-id"));
+    assert_eq!(invalid.stdout, b"");
 }
 
 #[test]

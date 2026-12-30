@@ -46,7 +46,9 @@ in its release notes.
 | `structure explain --config-only FILE` | Declaration-only explanation. The file may be new or outside policy scope. | `0` when it produces the declaration report. |
 
 `structure review SNAPSHOT` is text-only. It accepts `--config`, `--previous`
-and `--previous-config`. It includes the ordinary check outcome and also
+and `--previous-config`. With `--previous`, it accepts
+`--previous-snapshot-config` instead of `--previous-config` to select the
+previous snapshot's verified policy. It includes the ordinary check outcome and also
 exits `1` for ambiguous or missing in-scope file ownership under module rules,
 new mutually reachable pairs under cycle rules, or newly permitted observed
 dependencies under a comparable previous policy. It exits `4` for an
@@ -58,7 +60,7 @@ the check and explain reports.
 For commands with a snapshot, `--snapshot-config` selects the policy in a
 verified structure attachment of the current snapshot. It excludes `--config`
 and `--config-only`. The CLI evaluates the policy again. It fails with exit
-`3` if the attachment is absent or invalid, without falling back to the
+`3` if either requested attachment is absent or invalid, without falling back to the
 working directory. This input option does not change report schemas.
 
 All three commands use exit `2` for invalid usage, an invalid policy
