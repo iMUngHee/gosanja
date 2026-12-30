@@ -32,7 +32,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
     let result = match &request.route {
         Route::Overview => overview(model, selection, &visibility, page),
         Route::Entity { key } => Ok(entity(model, key, &visibility)),
-        Route::File { path } => Ok(file(model, path, &visibility, page)),
+        Route::File { path } => Ok(file(model, path, &visibility, page, false)),
         Route::Entities { .. } | Route::FlatFiles => {
             navigation(model, &request.route, selection, &visibility, page)
         }
@@ -583,11 +583,12 @@ fn outline(
     Ok(view)
 }
 
-fn file(
+pub(crate) fn file(
     model: &SnapshotModel,
     path: &str,
     visibility: &TestVisibility<'_>,
     page: PageRequest,
+    hidden_file: bool,
 ) -> View {
     let mut view = View::new(DisplayText::recorded(path));
     match model.scope_of_file(path) {
@@ -595,13 +596,18 @@ fn file(
         Some(FileScope::OutsideScopes) => view.fact(M::Scope, M::OutsideScopes),
         None => view.fact(M::Scope, M::FileNotRecorded),
     }
-    let counts = model.visible_file_structure(path, visibility);
     if let Some(row) = model.file_row(path) {
         if let Some(language) = &row.language {
             view.fact(M::Language, DisplayText::recorded(language));
         }
         view.fact(M::RecordedLines, M::number(&row.lines));
     }
+    if hidden_file {
+        view.total = Some(0);
+        view.excluded = Some(model.file_structure(path).definitions);
+        return view;
+    }
+    let counts = model.visible_file_structure(path, visibility);
     view.fact(M::RecordedDefinitions, M::number(&counts.definitions));
     view.fact(M::RecordedGaps, M::number(&counts.gaps));
     let mut definitions: Vec<_> = model

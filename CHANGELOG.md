@@ -28,6 +28,10 @@ another one is replacing it at that moment. Each checks and replaces the output 
 
 - In Compare, **Ctrl+K** and **Command+K** find commands only. Previously, a
   result from a separately opened snapshot could take you out of Compare.
+- When you open a test file through search with tests hidden, the Definitions
+  tab shows the number of hidden definitions and lets you include tests.
+  Previously, definitions in a file excluded by a structure rule could appear
+  with zero references.
 
 ## 0.8.0
 

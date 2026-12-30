@@ -1156,6 +1156,66 @@ test("map cards name the gaps recorded against their indexed files", async ({
   ).toBeVisible();
 });
 
+for (const input of [
+  { basis: "policy", file: "views.rs", name: "render", count: 8 },
+  { basis: "snapshot", file: "flow_test.go", name: "TestFlow", count: 2 },
+]) {
+  test(`hidden file definitions use the ${input.basis} test list and can be restored`, async ({
+    page,
+  }) => {
+    if (input.basis === "policy") {
+      const attachment = resolve(fixtures, "snapshot-structure-report");
+      const policy = (
+        await readFile(resolve(attachment, "gosanja.toml"), "utf8")
+      ).replace("(^|/)tests/", "^src/views[.]rs$");
+      const report = JSON.parse(
+        await readFile(
+          resolve(attachment, "expected/example-report.json"),
+          "utf8",
+        ),
+      );
+      report["policy-id"] =
+        "sha256:" + createHash("sha256").update(policy).digest("hex");
+      report.rules[0]["test-site-pattern"] = "^src/views[.]rs$";
+      report.rules[0]["test-file-paths"] = ["src/views.rs"];
+      await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+        route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+      );
+      await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+        route.fulfill({ body: policy }),
+      );
+      await page.route(
+        "**/snap/snapshot-bundle/structure-report.json",
+        (route) => route.fulfill({ json: report }),
+      );
+      await openMap(page, "", "snapshot-bundle");
+    } else {
+      await openMap(page, "", "go-flow");
+    }
+    await page
+      .getByRole("button", { name: "Includes test files", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Excludes test files", exact: true }),
+    ).toBeVisible();
+    await searchDefinition(page, input.file);
+    const tab = panel(page).getByRole("tab", {
+      name: "Definitions",
+      exact: true,
+    });
+    await tab.click();
+    const content = panel(page).getByRole("tabpanel");
+    await expect(content).toContainText(
+      `${input.count} definitions hidden by tests`,
+    );
+    await expect(content.locator(".map-outline-row")).toHaveCount(0);
+    await content.getByRole("button", { name: "Include tests" }).click();
+    await expect(tab).toContainText(String(input.count));
+    const row = content.getByRole("button", { name: input.name, exact: true });
+    await expect(row.locator(".map-outline-count")).toContainText(/[1-9]/);
+  });
+}
+
 test("the filter keeps the line on hidden tests while the map redraws", async ({
   page,
 }) => {

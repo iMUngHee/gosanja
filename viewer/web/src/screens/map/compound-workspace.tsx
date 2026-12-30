@@ -896,26 +896,49 @@ export function CompoundWorkspace({
               ? route
               : undefined;
     if (!target) return;
-    void send({
-      kind: "query",
-      query: {
-        route: target,
-        offset: target.kind === "file" ? resultOffset : 0,
-        hide_tests: hideTests,
-        target: undefined,
-      },
-    })
+    const request =
+      target.kind === "file" && hideTests && !fileScope
+        ? send({
+            kind: "map",
+            query: {
+              scope,
+              policy_rule: policyRule,
+              hide_tests: hideTests,
+              action: {
+                kind: "file-definitions",
+                path: target.path,
+                offset: resultOffset,
+              },
+            },
+          })
+        : send({
+            kind: "query",
+            query: {
+              route: target,
+              offset: target.kind === "file" ? resultOffset : 0,
+              hide_tests: hideTests,
+              target: undefined,
+            },
+          });
+    void request
       .then((reply) => {
-        if (!current || reply.kind !== "result") return;
+        if (!current) return;
+        const view =
+          reply.kind === "result"
+            ? reply.view
+            : reply.kind === "map" && reply.result.kind === "file-definitions"
+              ? reply.result.view
+              : undefined;
+        if (!view) return;
         if (target.kind === "file") {
-          setDefinitionDetail(reply.view);
+          setDefinitionDetail(view);
           setDefinitions(
-            reply.view.rows.filter((row) => row.route?.kind === "entity"),
+            view.rows.filter((row) => row.route?.kind === "entity"),
           );
         }
         if (target.kind === "entity") {
-          setDefinitionDetail(reply.view);
-          const locations = reply.view.rows.filter((row) => row.location);
+          setDefinitionDetail(view);
+          const locations = view.rows.filter((row) => row.location);
           const body = locations.find(
             (row) =>
               typeof row.label === "object" &&
@@ -926,9 +949,8 @@ export function CompoundWorkspace({
             openSource(focus.file, focus);
         }
         if (target.kind === "files") {
-          setDirectoryView(reply.view);
-          if (reply.view.representative_file)
-            openSource(reply.view.representative_file);
+          setDirectoryView(view);
+          if (view.representative_file) openSource(view.representative_file);
         }
       })
       .catch((error: unknown) => {
@@ -937,7 +959,16 @@ export function CompoundWorkspace({
     return () => {
       current = false;
     };
-  }, [selection, route, send, hideTests, resultOffset, fileScope]);
+  }, [
+    selection,
+    route,
+    send,
+    hideTests,
+    resultOffset,
+    fileScope,
+    scope,
+    policyRule,
+  ]);
 
   useEffect(() => {
     setResult(undefined);
@@ -983,6 +1014,7 @@ export function CompoundWorkspace({
         scope,
         hide_tests: hideTests,
         roles,
+        policy_rule: policyRule,
         action: { kind: "outline", keys },
       },
     })
@@ -994,7 +1026,16 @@ export function CompoundWorkspace({
     return () => {
       current = false;
     };
-  }, [panel, definitions, scope, hideTests, roles, send, fileScope]);
+  }, [
+    panel,
+    definitions,
+    scope,
+    hideTests,
+    roles,
+    send,
+    fileScope,
+    policyRule,
+  ]);
 
   const graph = useMemo(
     () => compoundGraph(scene, fileLabels),
@@ -1861,6 +1902,10 @@ export function CompoundWorkspace({
       : fileScope && !activeDefinition
         ? fileScope.path
         : undefined;
+  const hiddenDefinitions =
+    selection?.kind === "file" && hideTests && !fileScope
+      ? (definitionDetail?.excluded ?? 0)
+      : 0;
   const recordedLines = selectedFile
     ? definitionDetail?.facts.find(({ label }) => label.id === "recordedLines")
         ?.value
@@ -2508,7 +2553,8 @@ export function CompoundWorkspace({
                 {copy.definitions}
                 <span className="map-tab-count" aria-hidden="true">
                   {selection?.kind === "file" &&
-                  definitionDetail?.total !== undefined
+                  definitionDetail?.total !== undefined &&
+                  (definitionDetail.total > 0 || hiddenDefinitions === 0)
                     ? formatNumber(definitionDetail.total)
                     : ""}
                 </span>
@@ -2916,6 +2962,14 @@ export function CompoundWorkspace({
               active={panel === "definitions"}
               hint={copy.moreBelow}
             >
+              {hiddenDefinitions > 0 && (
+                <p className="map-panel-notice" role="status">
+                  {copy.hiddenDefinitions(formatNumber(hiddenDefinitions))}{" "}
+                  <button type="button" onClick={() => setHideTests(false)}>
+                    {messages.includeTests}
+                  </button>
+                </p>
+              )}
               {fileMap && !activeDefinition ? (
                 <section aria-label={copy.fileDefinitions}>
                   <ul className="map-detail-rows">
@@ -2984,7 +3038,7 @@ export function CompoundWorkspace({
                       </li>
                     ))}
                 </ul>
-              ) : (
+              ) : hiddenDefinitions ? null : (
                 <p>{copy.noEntries}</p>
               )}
             </EvidenceTabPanel>

@@ -9,7 +9,7 @@ use gosanja_viewer_model::structure::summary::{
     PermissionScope, PolicyAvailability, PolicyRule, ReferenceFilter, ReportedSnapshot, Scope,
     Summary, SummaryError, SummaryOptions, SummaryView,
 };
-use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel};
+use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel, diff::TestView};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
@@ -218,6 +218,10 @@ pub enum MapAction {
     GapEvidence {
         offset: usize,
         group: MapGapKey,
+    },
+    FileDefinitions {
+        path: String,
+        offset: usize,
     },
     Outline {
         keys: Vec<String>,
@@ -512,6 +516,9 @@ pub enum MapReply {
         next: Option<usize>,
         total: usize,
     },
+    FileDefinitions {
+        view: Box<crate::dto::View>,
+    },
     Outline {
         rows: Vec<MapOutlineRow>,
     },
@@ -645,6 +652,18 @@ pub(crate) fn project(
             MapAction::Gaps { offset, gap_kind } => gap_page(view, *gap_kind, *offset),
             MapAction::GapEvidence { offset, group } => {
                 gap_evidence(snapshot, view, group, *offset)
+            }
+            MapAction::FileDefinitions { path, offset } => {
+                let hidden = view.hides_file(path);
+                let visibility = snapshot.test_visibility(if request.hide_tests && !hidden {
+                    TestView::HideTests
+                } else {
+                    TestView::Include
+                });
+                let detail = crate::query::file(snapshot, path, &visibility, page(*offset), hidden);
+                Ok(MapReply::FileDefinitions {
+                    view: Box::new(detail),
+                })
             }
             MapAction::Outline { keys } => outline(snapshot, view, keys, &request.roles),
             MapAction::Neighborhood { item, incoming } => {

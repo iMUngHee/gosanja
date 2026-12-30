@@ -494,6 +494,14 @@ impl<'a> SummaryView<'a, '_> {
         }
     }
 
+    /// Whether this view's test-file filter excludes a recorded file, regardless of scope.
+    #[must_use]
+    pub fn hides_file(&self, path: &str) -> bool {
+        self.summary
+            .node(path)
+            .is_some_and(|node| !self.includes(node))
+    }
+
     /// Counts members excluded by this view's test-file filter.
     #[must_use]
     pub fn hidden_test_files(&self) -> usize {
