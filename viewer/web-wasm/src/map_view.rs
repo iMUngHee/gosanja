@@ -517,6 +517,7 @@ pub enum MapReply {
         total: usize,
     },
     FileDefinitions {
+        hidden: bool,
         view: Box<crate::dto::View>,
     },
     Outline {
@@ -662,6 +663,7 @@ pub(crate) fn project(
                 });
                 let detail = crate::query::file(snapshot, path, &visibility, page(*offset), hidden);
                 Ok(MapReply::FileDefinitions {
+                    hidden,
                     view: Box::new(detail),
                 })
             }

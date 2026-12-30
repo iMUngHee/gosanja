@@ -364,6 +364,7 @@ export function CompoundWorkspace({
   const [definitions, setDefinitions] = useState<Row[]>([]);
   const [outline, setOutline] = useState(new Map<string, MapOutlineRow>());
   const [definitionDetail, setDefinitionDetail] = useState<View>();
+  const [hiddenFile, setHiddenFile] = useState<string>();
   const [sourceRevision, setSourceRevision] = useState(0);
   const refreshSourceEvidence = useCallback(() => {
     setSourceRevision((revision) => revision + 1);
@@ -884,6 +885,7 @@ export function CompoundWorkspace({
     let current = true;
     setDefinitions([]);
     setDefinitionDetail(undefined);
+    setHiddenFile(undefined);
     setDirectoryView(undefined);
     const target: Route | undefined =
       selection?.kind === "definition" && fileScope
@@ -923,14 +925,14 @@ export function CompoundWorkspace({
     void request
       .then((reply) => {
         if (!current) return;
-        const view =
-          reply.kind === "result"
-            ? reply.view
-            : reply.kind === "map" && reply.result.kind === "file-definitions"
-              ? reply.result.view
-              : undefined;
+        const fileResult =
+          reply.kind === "map" && reply.result.kind === "file-definitions"
+            ? reply.result
+            : undefined;
+        const view = reply.kind === "result" ? reply.view : fileResult?.view;
         if (!view) return;
         if (target.kind === "file") {
+          if (fileResult?.hidden) setHiddenFile(target.path);
           setDefinitionDetail(view);
           setDefinitions(
             view.rows.filter((row) => row.route?.kind === "entity"),
@@ -1819,6 +1821,7 @@ export function CompoundWorkspace({
           scope,
           roles,
           hide_tests: hideTests,
+          policy_rule: policyRule,
           action: {
             kind: "dependencies",
             selection,
@@ -1850,6 +1853,7 @@ export function CompoundWorkspace({
     scope,
     roles,
     hideTests,
+    policyRule,
     selection,
     neighborhoodKey,
     projectionPending,
@@ -1902,10 +1906,28 @@ export function CompoundWorkspace({
       : fileScope && !activeDefinition
         ? fileScope.path
         : undefined;
-  const hiddenDefinitions =
-    selection?.kind === "file" && hideTests && !fileScope
+  const fileHidden =
+    hideTests &&
+    (fileScope
+      ? fileMap?.hidden === true
+      : hiddenFile !== undefined && hiddenFile === selectedFile);
+  const hiddenDefinitions = fileScope
+    ? fileHidden
+      ? (scene?.counts.definitions ?? 0)
+      : 0
+    : selection?.kind === "file" && hideTests
       ? (definitionDetail?.excluded ?? 0)
       : 0;
+  const hiddenNotice = (fileHidden || hiddenDefinitions > 0) && (
+    <p className="map-panel-notice" role="status">
+      {fileHidden && copy.hiddenDefinitionFile}{" "}
+      {hiddenDefinitions > 0 &&
+        copy.hiddenDefinitions(formatNumber(hiddenDefinitions))}{" "}
+      <button type="button" onClick={() => setHideTests(false)}>
+        {messages.includeTests}
+      </button>
+    </p>
+  );
   const recordedLines = selectedFile
     ? definitionDetail?.facts.find(({ label }) => label.id === "recordedLines")
         ?.value
@@ -2554,7 +2576,7 @@ export function CompoundWorkspace({
                 <span className="map-tab-count" aria-hidden="true">
                   {selection?.kind === "file" &&
                   definitionDetail?.total !== undefined &&
-                  (definitionDetail.total > 0 || hiddenDefinitions === 0)
+                  !fileHidden
                     ? formatNumber(definitionDetail.total)
                     : ""}
                 </span>
@@ -2563,7 +2585,8 @@ export function CompoundWorkspace({
                 <Tab key={tab} id={tab} aria-label={copy[tab]}>
                   {copy[tab]}
                   <span className="map-tab-count" aria-hidden="true">
-                    {neighborhood || (totals && !neighborhoodKey)
+                    {!fileHidden &&
+                    (neighborhood || (totals && !neighborhoodKey))
                       ? formatNumber(
                           neighborhood?.[tab].items ??
                             (fileScope
@@ -2608,7 +2631,7 @@ export function CompoundWorkspace({
                   )}
                 </div>
               )}
-              {(neighborhood || totals) && (
+              {!fileHidden && (neighborhood || totals) && (
                 <div className="map-selection-totals">
                   {(["incoming", "outgoing"] as const).map((tab) => {
                     const drawn = neighborhood?.[tab];
@@ -2784,6 +2807,7 @@ export function CompoundWorkspace({
               id="source"
               className="react-aria-TabPanel map-source-tab"
             >
+              {fileHidden && hiddenNotice}
               {scopeSummary && (
                 <div className="map-scope-summary">
                   {scene.directions.length > 0 && (
@@ -2962,15 +2986,8 @@ export function CompoundWorkspace({
               active={panel === "definitions"}
               hint={copy.moreBelow}
             >
-              {hiddenDefinitions > 0 && (
-                <p className="map-panel-notice" role="status">
-                  {copy.hiddenDefinitions(formatNumber(hiddenDefinitions))}{" "}
-                  <button type="button" onClick={() => setHideTests(false)}>
-                    {messages.includeTests}
-                  </button>
-                </p>
-              )}
-              {fileMap && !activeDefinition ? (
+              {hiddenNotice}
+              {fileHidden ? null : fileMap && !activeDefinition ? (
                 <section aria-label={copy.fileDefinitions}>
                   <ul className="map-detail-rows">
                     {fileMap.outline.map((definition) => (
@@ -3038,7 +3055,7 @@ export function CompoundWorkspace({
                       </li>
                     ))}
                 </ul>
-              ) : hiddenDefinitions ? null : (
+              ) : (
                 <p>{copy.noEntries}</p>
               )}
             </EvidenceTabPanel>
@@ -3154,7 +3171,7 @@ export function CompoundWorkspace({
                   {neighborhood && !neighborDirection && (
                     <p className="map-detail-basis">{copy.drawnBasis}</p>
                   )}
-                  {!neighborhoodKey && evidence}
+                  {fileHidden ? hiddenNotice : !neighborhoodKey && evidence}
                 </EvidenceTabPanel>
               );
             })}

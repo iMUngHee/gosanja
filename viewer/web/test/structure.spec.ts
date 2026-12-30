@@ -1209,10 +1209,35 @@ for (const input of [
       `${input.count} definitions hidden by tests`,
     );
     await expect(content.locator(".map-outline-row")).toHaveCount(0);
+    await expect(panel(page).locator(".map-selection-totals")).toHaveCount(0);
+    const incoming = panel(page).getByRole("tab", {
+      name: "Incoming",
+      exact: true,
+    });
+    await expect(incoming).toHaveText("Incoming");
+    await incoming.click();
+    await expect(content).toContainText("The test filter hides this file.");
+    await tab.click();
     await content.getByRole("button", { name: "Include tests" }).click();
     await expect(tab).toContainText(String(input.count));
     const row = content.getByRole("button", { name: input.name, exact: true });
     await expect(row.locator(".map-outline-count")).toContainText(/[1-9]/);
+    await page.getByRole("button", { name: "Open definition map" }).click();
+    await expect.poll(() => address(page).map.scope.kind).toBe("file");
+    await page
+      .locator(".shell-status-preferences")
+      .getByRole("button", { name: "Includes test files", exact: true })
+      .click();
+    await incoming.click();
+    await expect(content).toContainText("The test filter hides this file.");
+    await tab.click();
+    await expect(content).toContainText(
+      `${input.count} definitions hidden by tests`,
+    );
+    await content.getByRole("button", { name: "Include tests" }).click();
+    await expect(
+      content.getByRole("button", { name: new RegExp(input.name) }),
+    ).toBeVisible();
   });
 }
 

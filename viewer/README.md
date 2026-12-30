@@ -119,7 +119,8 @@ the available rule or index test-file list for its reference figures and
 preview. Use the switch in **Map** to change which test files it shows.
 You can still find a hidden test file by name. Its **Definitions** tab shows
 how many definitions the filter hides. Choose **Include tests** to see them
-with their reference counts.
+with their reference counts. The **Incoming** and **Outgoing** tabs also
+show the filter notice while the file is hidden.
 
 Open **Indexing gaps** from the Summary to see kinds by count. Expand a kind
 to see its files in count order. Choose a file to open its recorded locations
