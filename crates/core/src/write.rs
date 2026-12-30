@@ -20,7 +20,7 @@ use gosanja_schema::snapshot::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::diff::Comparison;
+use crate::comparison::Comparison;
 use crate::graph::{CompositeSnapshot, Snapshot, hex};
 use gosanja_schema::diff::{
     EntityRow as DiffEntityRow, ExternalRow as DiffExternalRow, RelationKind,

@@ -7,6 +7,7 @@ pub mod adapter;
 pub mod anchor;
 pub mod build;
 pub mod bundle;
+mod comparison;
 pub mod compose;
 pub mod diff;
 pub mod graph;
