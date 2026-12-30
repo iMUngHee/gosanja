@@ -198,10 +198,14 @@ checks both sides of a rename.
 
 ## Build and host the web viewer
 
-From the repository root, after installing the prerequisites below, build the
-binding and app with the default Cargo target directory.
+Building needs Node (22.23.4 through 22.x, or 24 and later) with npm. From the
+repository root, install the WASM target and the matching `wasm-bindgen` once,
+then build the binding and app with the default Cargo target directory.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo fetch --locked --manifest-path viewer/Cargo.toml
 cargo build --manifest-path viewer/Cargo.toml --locked --release \
   --target wasm32-unknown-unknown -p gosanja-viewer-web -p gosanja-viewer-map-wasm
 wasm-bindgen --target web --out-dir viewer/web/bindings --out-name gosanja_web \
@@ -212,7 +216,10 @@ npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix viewer/web run build
 ```
 
-Serve the entire `viewer/web/dist/` directory over HTTP(S), keeping its relative
+To use the viewer on your own machine, start it with
+`(cd viewer/web && npx --no-install vite preview)` and open the address it prints.
+
+To host it, serve the entire `viewer/web/dist/` directory over HTTP(S), keeping its relative
 asset paths and third-party notices. Serve JavaScript as `text/javascript` and
 the WASM asset as `application/wasm`. The app can live under a URL prefix.
 
