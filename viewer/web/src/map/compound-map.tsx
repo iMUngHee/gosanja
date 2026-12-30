@@ -473,7 +473,7 @@ export function CompoundMap({
         const focus = focusRequest.current;
         if (fitAll) fitPreview(active.current, next);
         else if (
-          !active.current.cameraAdjusted ||
+          (!focus && !active.current.cameraAdjusted) ||
           !previous.width ||
           !previous.height
         ) {

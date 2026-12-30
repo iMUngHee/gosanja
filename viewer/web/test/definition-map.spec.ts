@@ -166,6 +166,12 @@ test("a placed dependency site links its highlighted reference to the target def
   ).toContainText("src/views.rs");
 
   const map = page.locator(".compound-map-surface");
+  // The source can open while the canvas still shows the dependency.
+  await expect(surface(page)).toHaveAttribute("aria-busy", "false");
+  await expect(surface(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
   const zoom = await surface(page).getAttribute("data-zoom");
   await map.evaluate((element) => {
     element.style.maxHeight = "58px";
