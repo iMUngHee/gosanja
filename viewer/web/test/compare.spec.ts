@@ -1300,6 +1300,7 @@ test("Compare limits Find to commands until the map is restored", async ({
   await page.keyboard.press("Control+k");
   await box.fill("render");
   await expect(find.getByRole("status")).toContainText("No commands match");
+  await expect(find.getByRole("status")).toContainText("Map or Summary");
   await expect(box).toHaveAccessibleName("Find commands only");
   await expect(find.getByRole("option")).toHaveCount(0);
   await box.press("Enter");

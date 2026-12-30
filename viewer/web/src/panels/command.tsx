@@ -221,6 +221,7 @@ export function CommandDialog({
         <div className="shell-command-empty" role="status">
           <StatePanel
             heading="h3"
+            reason={search ? undefined : copy.snapshotSearchHint}
             title={
               currentResult?.failed
                 ? messages.requestFailed

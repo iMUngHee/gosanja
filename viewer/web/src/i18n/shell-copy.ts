@@ -5,6 +5,8 @@ const en = {
   command: "Find",
   commandPlaceholder: "Find files, definitions or commands",
   commandsOnly: "Find commands only",
+  snapshotSearchHint:
+    "To find files or definitions, open a snapshot in Map or Summary.",
   noCommand: (query: string) => `No commands match “${query}”.`,
   commandResults: "Files and definitions",
   definitionKind: "DEF",
@@ -84,7 +86,9 @@ const ko: typeof en = {
   command: "찾기",
   commandPlaceholder: "파일, 정의, 명령 찾기",
   commandsOnly: "명령만 찾기",
-  noCommand: (query) => `“${query}”와 맞는 명령이 없습니다.`,
+  snapshotSearchHint:
+    "파일이나 정의를 찾으려면 지도나 요약에서 스냅샷을 여세요.",
+  noCommand: (query) => `“${query}”에 맞는 명령이 없습니다.`,
   commandResults: "정의와 파일",
   definitionKind: "정의",
   commands: "명령",
