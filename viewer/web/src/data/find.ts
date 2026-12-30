@@ -1,8 +1,6 @@
 import type { Row, Route } from "../../bindings/gosanja_web.js";
 import type { Send } from "./browser-worker.ts";
 
-export type SearchMatches = { rows: Row[]; total: number };
-const resultLimit = 24;
 // Older snapshots may lack test facts. Use conventional test paths only to
 // break search ties, independently of the snapshot's evidence filter.
 const testPath =
@@ -30,7 +28,7 @@ export function projectSearch(send: Send) {
   }
 
   let index: Promise<{ files: Row[]; production: Set<string> }> | undefined;
-  return async (text: string, signal?: AbortSignal): Promise<SearchMatches> => {
+  return async (text: string, signal?: AbortSignal): Promise<Row[]> => {
     index ??= Promise.all([listFiles(false), listFiles(true)])
       .then(([files, filtered]) => ({
         files,
@@ -124,11 +122,6 @@ export function projectSearch(send: Send) {
       ({ route }) =>
         route?.kind === "file" && route.path.toLowerCase().includes(name),
     );
-    return {
-      rows: [...definitions, ...matchingFiles]
-        .sort(compare)
-        .slice(0, resultLimit),
-      total: definitions.length + matchingFiles.length,
-    };
+    return [...definitions, ...matchingFiles].sort(compare);
   };
 }

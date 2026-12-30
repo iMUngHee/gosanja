@@ -14,8 +14,9 @@ the recorded body or the current search match when available. Syntax colors for
 Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
 
 Press **Ctrl+K** or **Command+K** to find files, definitions and commands in
-an open snapshot. In **Compare**, this shortcut finds commands only. Returning
-to **Map** restores search in the open snapshot.
+an open snapshot. The list holds every match, and the arrow keys, **Page Up**
+and **Page Down** move through it. In **Compare**, this shortcut finds commands
+only. Returning to **Map** restores search in the open snapshot.
 
 Opening a source location selects its file in the tree. In relationship
 evidence, **Previous site** and **Next site** step through the recorded
@@ -116,9 +117,15 @@ are available when the snapshot includes a report verified against its graph
 and policy. If the report is incomplete or fails verification, the Summary
 shows the cause when known. Choose **Open snapshot bundle (.gj)** there to
 load a complete bundle.
-The rules table separates report references, map references and
-references whose target definition could not be resolved. The Summary uses
-the available rule or index test-file list for its reference figures and
+
+The rules table separates report references, map references and references
+whose target definition could not be resolved. It names what each count covers.
+Files in scope that the report places in none of the rule's modules appear below
+the table and beside the number of violations. A dependency through such a file
+has no verdict, so zero violations alone does not cover it. On a narrow screen,
+**Check first** leads to the item to inspect first.
+
+The Summary uses the available rule or index test-file list for its reference figures and
 preview. Use the switch in **Map** to change which test files it shows.
 You can still find a hidden test file by name. Its **Definitions** tab shows
 how many definitions the filter hides. Choose **Include tests** to see them

@@ -625,6 +625,102 @@ test("the Find highlight, active descendant and Enter use the same result", asyn
   ).toContainText("src/views.rs:");
 });
 
+test("arrow keys reach every search result and Escape returns to the opener", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/snap/rust-calls/");
+  await expect(page.locator(".shell-project-name")).toBeVisible();
+  const opener = page.getByRole("button", {
+    name: /Find files, definitions or commands/,
+  });
+  await opener.focus();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Find" });
+  const query = palette.getByRole("textbox");
+  await query.fill("a");
+  const count = palette.getByRole("status");
+  await expect(count).toHaveText(/^\d+ matches$/);
+  const total = parseInt((await count.textContent()) ?? "", 10);
+  expect(total).toBeGreaterThan(48);
+
+  const active = palette.locator('[role="option"][data-active="true"]');
+  const expectActive = async (position: number) => {
+    await expect(active).toHaveAttribute("aria-posinset", String(position));
+    await expect(active).toHaveAttribute("aria-setsize", String(total));
+    await expect(active).toBeInViewport({ ratio: 1 });
+    await expect(query).toHaveAttribute(
+      "aria-activedescendant",
+      (await active.getAttribute("id")) ?? "",
+    );
+  };
+  await expectActive(1);
+  const tops = await palette.getByRole("option").evaluateAll((options) =>
+    options.slice(0, 3).map((option) => {
+      const { top, height } = option.getBoundingClientRect();
+      return { top, height };
+    }),
+  );
+  expect(tops[1].top - tops[0].top).toBeCloseTo(tops[0].height, 1);
+  expect(tops[2].top - tops[1].top).toBeCloseTo(tops[1].height, 1);
+  for (let step = 0; step < 24; step++) await query.press("ArrowDown");
+  await expectActive(25);
+  await query.press("ArrowDown");
+  await query.press("ArrowUp");
+  await expectActive(25);
+  await query.press("PageDown");
+  await expect
+    .poll(async () => Number(await active.getAttribute("aria-posinset")))
+    .toBeGreaterThan(30);
+  await query.press("PageUp");
+  await expectActive(25);
+  for (let step = 0; step < total / 5; step++) await query.press("PageDown");
+  await expectActive(total);
+  for (let step = 0; step < total / 5; step++) await query.press("PageUp");
+  await expectActive(1);
+  for (let step = 0; step < 24; step++) await query.press("ArrowDown");
+
+  const list = palette.getByRole("listbox");
+  await list.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(
+    palette.locator(`[role="option"][aria-posinset="${total}"]`),
+  ).toBeInViewport();
+  await query.press("ArrowDown");
+  await expectActive(26);
+
+  await list.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await query.fill("no-matching-result-50709");
+  await expect(list).toHaveCount(0);
+  await query.fill("a");
+  await expectActive(1);
+  await expect(
+    palette.locator('[role="option"][aria-posinset="3"]'),
+  ).toBeInViewport();
+  for (let step = 0; step < 25; step++) await query.press("ArrowDown");
+  await expectActive(26);
+
+  for (let step = 0; step < 26; step++) await query.press("ArrowUp");
+  await expectActive(total);
+  const last = await active.locator(".shell-result-name").textContent();
+  await query.press("ArrowDown");
+  await expectActive(1);
+  await query.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  await page.keyboard.press("Control+k");
+  await query.fill("a");
+  await expectActive(1);
+  await query.press("ArrowUp");
+  await expect(active.locator(".shell-result-name")).toHaveText(last ?? "");
+  await query.press("Enter");
+  await expect(palette).toHaveCount(0);
+});
+
 test("the Summary map uses its allotted area at both audit sizes", async ({
   page,
 }) => {

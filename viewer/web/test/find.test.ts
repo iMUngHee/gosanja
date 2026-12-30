@@ -56,7 +56,7 @@ test("search keeps equally matched definitions from test paths below production"
     };
   };
   const result = await projectSearch(send)("proj");
-  assert.equal(result.total, 5);
-  assert.equal(result.rows[0], definitions[2]);
-  assert.deepEqual(result.rows.slice(1, 3), [definitions[3], definitions[1]]);
+  assert.equal(result.length, 5);
+  assert.equal(result[0], definitions[2]);
+  assert.deepEqual(result.slice(1, 3), [definitions[3], definitions[1]]);
 });

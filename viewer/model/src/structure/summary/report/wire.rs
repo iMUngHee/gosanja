@@ -79,6 +79,7 @@ pub(super) struct Coverage {
     include: Vec<String>,
     exclude: Vec<String>,
     held: Held,
+    notes: Vec<Notice>,
 }
 
 impl Coverage {
@@ -86,6 +87,20 @@ impl Coverage {
         self.include.iter().any(|selector| matches(path, selector))
             && !self.exclude.iter().any(|selector| matches(path, selector))
     }
+
+    fn unassigned_files(&self) -> impl Iterator<Item = &str> {
+        self.notes
+            .iter()
+            .filter(|notice| notice.reason == "unassigned-file")
+            .filter_map(|notice| notice.path.as_deref())
+    }
+}
+
+/// A coverage notice. Its reason is extensible text, so an unknown one is accepted.
+#[derive(Debug, Deserialize)]
+struct Notice {
+    reason: String,
+    path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +235,10 @@ impl Rule {
         };
         let mut names = BTreeSet::new();
         test_paths
+            && self
+                .coverage
+                .unassigned_files()
+                .all(|path| snapshot.file_index(path).is_some())
             && self.membership.groups.iter().all(|group| {
                 !group.name.is_empty()
                     && names.insert(group.name.as_str())
@@ -261,6 +280,12 @@ impl Rule {
                 files,
                 complete: self.membership.basis != MembershipBasis::CompilerPackageWitnesses,
             })
+            .collect();
+        let grouped: BTreeSet<_> = files.iter().flatten().copied().collect();
+        let unassigned_files: Vec<_> = self
+            .coverage
+            .unassigned_files()
+            .filter(|path| !grouped.contains(path))
             .collect();
         let declarations: Vec<_> = self
             .directions
@@ -331,6 +356,7 @@ impl Rule {
             status: self.status,
             held: self.coverage.held.count != 0 || self.coverage.held.scope,
             groups: &groups,
+            unassigned_files: &unassigned_files,
             declarations: &declarations,
             observations: &observations,
             violations: &violations,

@@ -9,8 +9,8 @@ use gosanja_viewer_model::structure::summary::{
 };
 use gosanja_viewer_model::structure::summary::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
-    PermissionScope, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite, PolicyStatus,
-    PolicyViolation, ViolationDirection, ViolationKind,
+    PermissionScope, PolicyFindings, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite,
+    PolicyStatus, PolicyViolation, ViolationDirection, ViolationKind,
 };
 use gosanja_viewer_model::{
     Direction, FileSelection, Limits, PageRequest, SnapshotBuilder, SnapshotModel, Table,
@@ -558,6 +558,7 @@ const POLICY_RULE: PolicyRule<'static> = PolicyRule {
         files: &[C, TEST_RS],
         complete: true,
     }],
+    unassigned_files: &[A, B],
     declarations: &[
         DeclaredDirection {
             from: "app",
@@ -648,6 +649,43 @@ fn report_queries_preserve_permissions_uncovered_observations_holds_and_sites() 
     assert_eq!(
         whole.observations(false, page).unwrap().unwrap().items[2].kind,
         ObservationKind::UnresolvedExternal
+    );
+    let one = PageRequest {
+        offset: 1,
+        limit: 1,
+    };
+    let unassigned = whole.unassigned_files(one).unwrap().unwrap();
+    assert_eq!((unassigned.items, unassigned.total), (vec![B], 2));
+    let group = module.policy(rule).unassigned_files(page).unwrap().unwrap();
+    assert_eq!(group.items, [A, B]);
+    assert!(
+        directory
+            .policy(rule)
+            .unassigned_files(page)
+            .unwrap()
+            .is_none()
+    );
+    let first = whole.first_findings();
+    assert_eq!(first.violation, Some(rule.violations[0]));
+    assert_eq!(first.unassigned_file, Some(A));
+    assert_eq!(first.held, Some(("service", "app")));
+    assert_eq!(first.undeclared, Some(("app", "service")));
+    let held_observation = PolicyRule {
+        declarations: &[],
+        ..rule
+    };
+    assert_eq!(
+        root.policy(held_observation).first_findings().held,
+        Some(("service", "app"))
+    );
+    assert_eq!(
+        directory.policy(rule).first_findings(),
+        PolicyFindings {
+            violation: None,
+            unassigned_file: None,
+            held: None,
+            undeclared: None,
+        }
     );
     let violations = whole.violations(page).unwrap().unwrap();
     assert_eq!(violations.items[0].direction.sites, &POLICY_SITES);

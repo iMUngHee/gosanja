@@ -164,9 +164,22 @@ pub struct PolicyRule<'a> {
     pub status: PolicyStatus,
     pub held: bool,
     pub groups: &'a [GroupMembership<'a>],
+    /// Files in the rule's scope that no group holds, so no reference of theirs was judged.
+    /// A file outside every module path is absent when its compiler package places it in a group.
+    pub unassigned_files: &'a [&'a str],
     pub declarations: &'a [DeclaredDirection<'a>],
     pub observations: &'a [ObservedDirection<'a>],
     pub violations: &'a [PolicyViolation<'a>],
+}
+
+/// The first row of each kind that asks for a look, independent of any listed page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyFindings<'a> {
+    pub violation: Option<PolicyViolation<'a>>,
+    pub unassigned_file: Option<&'a str>,
+    /// A direction whose evidence is held, taken from the declarations first.
+    pub held: Option<(&'a str, &'a str)>,
+    pub undeclared: Option<(&'a str, &'a str)>,
 }
 
 /// Report occurrence counts for both scopes of a forbidden direction.
@@ -392,6 +405,56 @@ impl<'a> PolicyView<'a> {
         )
     }
 
+    /// Names the first violation, unassigned file, held direction and undeclared direction.
+    #[must_use]
+    pub fn first_findings(&self) -> PolicyFindings<'a> {
+        let available = self.scope != PolicyScope::Unavailable;
+        let declarations = self.rule.declarations.iter();
+        let observations = self.rule.observations.iter();
+        PolicyFindings {
+            violation: self
+                .rule
+                .violations
+                .iter()
+                .find(|row| self.includes_violation(row))
+                .copied(),
+            unassigned_file: self
+                .rule
+                .unassigned_files
+                .first()
+                .copied()
+                .filter(|_| available),
+            held: declarations
+                .filter(|row| row.evidence_held)
+                .map(|row| (row.from, row.to))
+                .chain(
+                    observations
+                        .clone()
+                        .filter(|row| row.evidence_held)
+                        .map(|row| (row.from, row.to)),
+                )
+                .find(|(from, to)| self.includes(from, to)),
+            undeclared: observations
+                .filter(|row| !row.declared && row.kind == ObservationKind::Placed)
+                .map(|row| (row.from, row.to))
+                .find(|(from, to)| self.includes(from, to)),
+        }
+    }
+
+    /// Lists the files of the rule's scope that belong to none of its groups.
+    ///
+    /// The list describes the whole rule, also when the view shows one group: such a file can
+    /// carry a dependency between any two groups without a verdict.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn unassigned_files(
+        &self,
+        request: PageRequest,
+    ) -> Result<Option<SummaryPage<&'a str>>, SummaryError> {
+        self.page(self.rule.unassigned_files, |_| true, request)
+    }
+
     /// Lists the report's violations and their existing site witnesses.
     ///
     /// # Errors
@@ -501,6 +564,7 @@ mod tests {
         status: PolicyStatus::Violation,
         held: false,
         groups: &[],
+        unassigned_files: &[],
         declarations: &[DeclaredDirection {
             from: "entry",
             to: "views",

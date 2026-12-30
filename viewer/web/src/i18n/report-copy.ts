@@ -32,3 +32,26 @@ export function reportCountingCopy(basis: ReportCountBasis, locale: Locale) {
     `The report counts ${sites} for ${relations} by ${groups}. ${placement} ${tests}`,
   );
 }
+
+/**
+ * Names what one reference count covers, short enough to stand beside it. A report can leave out
+ * a single test reference, while a map leaves out whole test files and still counts the tests
+ * written inside another file.
+ */
+export function countBasis(
+  count: { sites: string; without?: "tests" | "test-files"; roles?: boolean },
+  locale: Locale,
+) {
+  const t = (ko: string, en: string) => (locale === "ko" ? ko : en);
+  return [
+    count.sites === "first"
+      ? t("관계별 첫 위치", "first site per relation")
+      : t("모든 위치", "all sites"),
+    count.without === "tests"
+      ? t("테스트 제외", "without tests")
+      : count.without === "test-files"
+        ? t("테스트 파일 제외", "without test files")
+        : t("테스트 포함", "with tests"),
+    ...(count.roles ? [t("고른 역할만", "selected roles only")] : []),
+  ].join(" · ");
+}

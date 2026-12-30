@@ -47,10 +47,10 @@ pub use map::{
 };
 pub use policy::{
     DeclaredDirection, EvidenceScope, ForbiddenDirectionCounts, GroupMembership, ObservationKind,
-    ObservedDirection, PermissionScope, PolicyComparison, PolicyCountBasis, PolicyGrouping,
-    PolicyReferenceSite, PolicyRelation, PolicyRule, PolicyRuleKind, PolicyScope, PolicySite,
-    PolicyStatus, PolicyTargetPlacement, PolicyView, PolicyViolation, UndeclaredDirections,
-    ViolationDirection, ViolationKind,
+    ObservedDirection, PermissionScope, PolicyComparison, PolicyCountBasis, PolicyFindings,
+    PolicyGrouping, PolicyReferenceSite, PolicyRelation, PolicyRule, PolicyRuleKind, PolicyScope,
+    PolicySite, PolicyStatus, PolicyTargetPlacement, PolicyView, PolicyViolation,
+    UndeclaredDirections, ViolationDirection, ViolationKind,
 };
 pub use references::{Cycle, CycleCounts, FanIn, FileDependency};
 pub use report::{

@@ -160,6 +160,10 @@ const en = {
   references: (count: string) =>
     `${count} map ${count === "1" ? "reference" : "references"}`,
   siteCount: (count: string) => `${count} ${count === "1" ? "site" : "sites"}`,
+  sitesOnLines: (sites: string, lines: string) =>
+    `${sites} ${sites === "1" ? "site" : "sites"} on ${lines} ${lines === "1" ? "line" : "lines"}`,
+  sitesNotListed: (count: string) =>
+    `${count} more ${count === "1" ? "site" : "sites"} in the report without a location`,
   cardFileCount: (count: string) =>
     `${count} ${count === "1" ? "file" : "files"}`,
   cardDefinitionCount: (count: string) =>
@@ -338,6 +342,8 @@ const ko: typeof en = {
   emptyFilters: "필터에 맞는 의존이 없습니다.",
   references: (count) => `지도 참조 ${count}곳`,
   siteCount: (count) => `${count}곳`,
+  sitesOnLines: (sites, lines) => `${sites}곳 · ${lines}행에 걸침`,
+  sitesNotListed: (count) => `보고서에 위치 없이 수만 적힌 ${count}곳 더 있음`,
   cardFileCount: (count) => `파일 ${count}개`,
   cardDefinitionCount: (count) => `정의 ${count}개`,
   mapDependencyTotal: (label, items, references) =>

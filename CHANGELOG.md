@@ -74,8 +74,31 @@ joined to it by its file name alone, which could also be the wrong scope's file.
 `package.json` such a reference is now an external. Give the other scope a `package.json` with a
 `name` to join it.
 
+### Viewer evidence for a structure rule violation
+
+- The source links beside a violation on the map name and open the line the report gives.
+  Previously, they named and opened the line after it.
+- When several sites share a line, or the report counts sites it does not locate, a note under
+  the links says how many.
+
+### Viewer Summary
+
+- Files in a structure rule's scope that the report places in no module are counted beside the
+  violations, listed with the rule and opened on the map with their dependencies in both
+  directions. The figures are no longer green while there are any. Previously, a dependency
+  that passed through such a file left zero violations with nothing to show for it.
+- A figure opens the first item of its kind after you page through the lists. Previously, it
+  opened the first item of the page they showed.
+- The report's and the map's reference counts each name the sites and tests they cover, because
+  they can differ for one dependency.
+- The figure for files in cycles says that it is out of the files linked by references.
+- On a narrow screen, **Check first** above the figures opens the first new or reported
+  violation, unassigned file, held verdict, cycle or unindexed place.
+
 ### Viewer search and test filters
 
+- **Ctrl+K** and **Command+K** list every match. Previously, only the first 24 could be
+  selected, whatever the count above them said. **Page Up** and **Page Down** move by a page.
 - In Compare, **Ctrl+K** and **Command+K** find commands only. Previously, a
   result from a separately opened snapshot could take you out of Compare.
 - When you open a test file through search with tests hidden, the Definitions

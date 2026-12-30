@@ -674,12 +674,18 @@
   max-height: min(252px, 48vh);
   overflow: auto;
 }
+.shell-command-options {
+  position: relative;
+}
 .shell-command-result {
+  position: absolute;
+  inset-inline: 0;
   display: flex;
   gap: var(--space-2);
   align-items: center;
   min-height: var(--list-row-min);
   padding: var(--space-1) var(--dialog-inset);
+  line-height: var(--line-body);
   color: var(--text);
   cursor: pointer;
 }

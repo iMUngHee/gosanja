@@ -328,6 +328,8 @@ export function CompoundWorkspace({
     scope: string;
     model: Scene;
     key: string;
+    hideTests: boolean;
+    selectedRoles: boolean;
   }>();
   const [detail, setDetail] = useState<MapReply>();
   const [totals, setTotals] = useState<{
@@ -664,7 +666,13 @@ export function CompoundWorkspace({
         )
           return;
         const model = reply.result;
-        const next = { scope: scopeId, model, key: queryKey };
+        const next = {
+          scope: scopeId,
+          model,
+          key: queryKey,
+          hideTests: query.hide_tests && model.test_files_available,
+          selectedRoles: query.roles.length > 0,
+        };
         // Let React yield while reconciling the keyboard-accessible list.
         if (
           model.cards.length + model.directions.length >=
@@ -2766,6 +2774,8 @@ export function CompoundWorkspace({
                       : scene?.directions[directionId]?.references
                   }
                   basis={scene?.policy_count_basis}
+                  withoutTestFiles={projection?.hideTests ?? hideTests}
+                  selectedRoles={projection?.selectedRoles ?? false}
                   openSource={(location) => {
                     openSource(location.file, location);
                     setPanel("source");

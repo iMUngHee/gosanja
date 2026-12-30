@@ -831,8 +831,8 @@ test("a forbidden dependency shows separate verified report and map counts", asy
       from: "entry",
       to: "views",
       scope: "production",
-      sites: [{ file: "src/lib.rs", line: 3 }],
-      "remaining-sites": 0,
+      sites: [3, 3, 5].map((line) => ({ file: "src/lib.rs", line })),
+      "remaining-sites": 2,
       "remaining-cycle-edges": 0,
     },
   ];
@@ -853,13 +853,28 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   const evidence = panel(page).getByRole("region", {
     name: "Structure rule report",
   });
-  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+  await expect(evidence.locator("dd")).toHaveText([
+    /^5 sites\s*all sites · with tests$/,
+    /^3 sites\s*all sites · with tests$/,
+  ]);
   const forbiddenColor = await page
     .locator(".map-legend")
     .getByText("× Forbidden", { exact: true })
     .evaluate((mark) => getComputedStyle(mark).color);
-  await evidence.getByRole("button", { name: /^src\/lib\.rs:/ }).press("Enter");
+  await expect(evidence.getByRole("button")).toHaveText([
+    "src/lib.rs:3",
+    "src/lib.rs:5",
+  ]);
+  await expect(evidence).toContainText(
+    "3 sites on 2 lines · 2 more sites in the report without a location",
+  );
+  await evidence
+    .getByRole("button", { name: "src/lib.rs:3", exact: true })
+    .press("Enter");
   await expect(source(page)).toContainText("SHA-256 verified");
+  const opened = source(page).locator('.code-line[data-anchor="true"]');
+  await expect(opened.locator(".line-number")).toHaveText("3");
+  await expect(opened.locator("code")).toHaveText("pub mod views;");
   await showSummary(page);
   const row = page.locator(".summary-rules").getByRole("row", {
     name: /Forbidden entry → views/,
@@ -872,7 +887,185 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   await expect(row.getByRole("cell").nth(2)).toHaveText("5");
   await expect(row.getByRole("cell").nth(3)).toHaveText("3");
   await row.getByRole("link", { name: "entry → views" }).press("Enter");
-  await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+  await expect(evidence.locator("dd")).toHaveText([
+    /^5 sites\s*all sites · with tests$/,
+    /^3 sites\s*all sites · with tests$/,
+  ]);
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Filter" })
+    .getByRole("button", { name: "Include tests" })
+    .click();
+  await page.keyboard.press("Escape");
+  await expect(evidence.locator("dd").nth(1)).toHaveText(
+    /^3 sites\s*all sites · without test files$/,
+  );
+
+  const first = page.getByRole("link", { name: /^Check first/ });
+  await showSummary(page);
+  await expect(first).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(first).toHaveText(/Forbidden\s*entry → views/);
+  await expect(first).toBeInViewport({ ratio: 1 });
+  expect((await first.boundingBox())!.y).toBeLessThan(
+    (await page.locator(".summary-tile").first().boundingBox())!.y,
+  );
+  await first.press("Enter");
+  await expect(evidence).toBeVisible();
+
+  rule.violations.push(
+    ...Array.from({ length: 69 }, () => ({
+      ...rule.violations[0],
+      from: "views",
+      to: "entry",
+    })),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  const violations = page.getByRole("link", { name: /^Violation / });
+  for (const shown of [8, 20, 32, 44, 56, 60]) {
+    await expect(violations).toHaveCount(shown);
+    await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  }
+  await expect(violations).toHaveCount(10);
+  await page
+    .getByRole("link", { name: /Structure rule violations 70/ })
+    .press("Enter");
+  await expect(
+    evidence.getByRole("button", { name: "src/lib.rs:3", exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => address(page).map.selection.from).toBe("entry");
+  await showSummary(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(first).toHaveText(/Forbidden\s*entry → views/);
+});
+
+test("a file outside every rule group is named beside zero violations and opens both sides", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  const report = JSON.parse(
+    await readFile(resolve(attachment, "expected/example-report.json"), "utf8"),
+  );
+  const [rule] = report.rules;
+  report.modules.pop();
+  rule.membership.groups.pop();
+  rule.allowed = [];
+  rule.directions = { declared: [], observed: [] };
+  rule.coverage.notes = [
+    { reason: "unassigned-file", path: "src/views.rs", groups: [] },
+  ];
+  await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+    route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+  );
+  await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+    route.fulfill({ path: resolve(attachment, "gosanja.toml") }),
+  );
+  await page.route("**/snap/snapshot-bundle/structure-report.json", (route) =>
+    route.fulfill({ json: report }),
+  );
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  const tile = page.getByRole("link", { name: /Structure rule violations 0/ });
+  await expect(tile).toContainText("1 file in no module · views.rs");
+  await expect(tile).not.toHaveClass(/is-allowed/);
+  await expect(
+    page.locator(".summary-rules-unassigned").getByRole("link"),
+  ).toHaveText(/views\.rs\s*src/);
+
+  for (const link of [
+    tile,
+    page.locator(".summary-rules-unassigned").getByRole("link"),
+  ]) {
+    await link.press("Enter");
+    const selected = panel(page);
+    await expect(selected).toContainText(/Incoming.*1 map item/);
+    await expect(
+      selected.getByRole("tab", { name: /Incoming/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(selected.getByRole("tabpanel")).toContainText("entry");
+    await showSummary(page);
+  }
+  await page.setViewportSize({ width: 740, height: 480 });
+  const first = page.getByRole("link", { name: /^Check first/ });
+  await expect(first).toContainText("1 file in no module · views.rs");
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect(tile).toBeInViewport({ ratio: 1 });
+
+  const before = structuredClone(report);
+  before.rules[0].coverage.notes = [];
+  await page.route("**/previous-report/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    if (name === "structure-report.json")
+      return route.fulfill({ json: before });
+    if (name === "structure.json")
+      return route.fulfill({ path: resolve(attachment, "expected", name) });
+    if (name === "gosanja.toml")
+      return route.fulfill({ path: resolve(attachment, name) });
+    return route.fulfill({
+      path: resolve(fixtures, "snapshot-bundle/expected", name),
+    });
+  });
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare" })
+    .press("Enter");
+  const picker = page.getByRole("dialog");
+  await picker
+    .getByRole("textbox", { name: "Snapshot address" })
+    .fill("/previous-report/");
+  await picker.getByRole("button", { name: "Open address" }).click();
+  await expect(tile).toContainText(
+    "1 file in no module · views.rs · previously 0",
+  );
+
+  [report.rules[0].coverage.notes, before.rules[0].coverage.notes] = [
+    before.rules[0].coverage.notes,
+    report.rules[0].coverage.notes,
+  ];
+  await page.reload();
+  await expect(tile).toContainText("0 files in no module · previously 1");
+});
+
+test("a narrow Summary leads with a held verdict and leaves out held evidence of a rule that passes", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  const report = JSON.parse(
+    await readFile(resolve(attachment, "expected/example-report.json"), "utf8"),
+  );
+  const [rule] = report.rules;
+  rule.directions.declared[0]["evidence-held"] = true;
+  await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+    route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+  );
+  await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+    route.fulfill({ path: resolve(attachment, "gosanja.toml") }),
+  );
+  await page.route("**/snap/snapshot-bundle/structure-report.json", (route) =>
+    route.fulfill({ json: report }),
+  );
+  const first = page.getByRole("link", { name: /^Check first/ });
+  const open = async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openMap(page, "", "snapshot-bundle");
+    await showSummary(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+      page.getByRole("link", { name: /Structure rule violations 0/ }),
+    ).toBeVisible();
+  };
+  await open();
+  await expect(first.filter({ hasText: /held/i })).toHaveCount(0);
+
+  report.status = rule.status = "indeterminate";
+  await open();
+  await expect(first).toContainText("Verdict held rendering");
+
+  rule.coverage.held.count = 1;
+  await open();
+  await expect(first).toContainText("Held entry → views");
 });
 
 test("an expired cycle is explicit and its parent scope stays available", async ({

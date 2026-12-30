@@ -164,6 +164,33 @@
   padding: var(--pane-inset);
 }
 
+/* On a wide screen the lists that name these items are in view with the figures. */
+.summary-first {
+  display: none;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: 36px;
+  padding: var(--space-1) var(--pane-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-small);
+  cursor: pointer;
+}
+
+.summary-first > strong {
+  flex: none;
+  color: var(--amber);
+}
+
+.summary-first-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .summary-tiles {
   grid-column: 1 / -1;
   display: grid;
@@ -216,9 +243,14 @@
 }
 
 .summary-tile-note,
+.summary-tile-caution,
 .summary-delta {
   font-size: 11px;
   font-weight: 500;
+}
+
+.summary-tile-caution {
+  color: var(--amber);
 }
 
 .summary-delta {
@@ -616,6 +648,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.summary-rules th small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .summary-inventory-row {
   text-align: start;
   width: 100%;
@@ -682,8 +722,21 @@
 }
 
 @media (max-width: 1100px) {
+  .summary-first {
+    display: flex;
+  }
+
   .summary-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .summary-tile,
+  .summary-mode-pair .summary-tile {
+    min-height: 0;
+  }
+
+  .summary-tile b {
+    font-size: 28px;
   }
 
   .summary-span-quarter {
