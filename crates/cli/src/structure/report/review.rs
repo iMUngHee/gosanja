@@ -30,7 +30,7 @@ pub(super) enum Finding<'a> {
     Permission {
         direction: Direction<'a>,
         count: usize,
-        held: bool,
+        sites: Option<super::SiteEvidence<'a>>,
     },
     Unused {
         direction: Direction<'a>,
@@ -43,7 +43,7 @@ impl<'a> Review<'a> {
             Finding::RemovedRule
             | Finding::BasisChanged
             | Finding::UncertainPairs
-            | Finding::Permission { held: true, .. } => Status::Indeterminate,
+            | Finding::Permission { sites: None, .. } => Status::Indeterminate,
             Finding::Pairs { count: 0, .. } | Finding::Unused { .. } | Finding::AddedRule => {
                 Status::NoObservedViolations
             }
@@ -109,7 +109,7 @@ pub(in crate::structure) fn assess<'a>(
                 Some(before) if !same_basis(old, policy, before, rule) => {
                     review.record(row.name, Finding::BasisChanged);
                 }
-                Some(before) => permissions(&mut review, row, before),
+                Some(before) => permissions(&mut review, row, old, before, snapshot),
             }
         }
     }
@@ -152,19 +152,41 @@ fn same_basis(old: &Policy, new: &Policy, a: &Rule, b: &Rule) -> bool {
                 })))
 }
 
-fn permissions<'a>(review: &mut Review<'a>, row: &RuleReport<'a>, before: &Rule) {
+fn permissions<'a>(
+    review: &mut Review<'a>,
+    row: &RuleReport<'a>,
+    old: &'a Policy,
+    before: &Rule,
+    snapshot: &'a ReadSnapshot,
+) {
+    let mut prior_graph = None;
     let directions = &row.check.as_ref().expect("check report").directions;
     for observation in &directions.observed {
         let d = observation.direction;
         if observation.declared && !before.permits(d.from, d.to, d.scope == "test") {
+            // The candidate's report omits sites for allowed edges. Reapply the prior
+            // rule to these same facts, including its treatment of unknown test status.
+            let sites = (observation.kind == "placed")
+                .then(|| {
+                    let graph = prior_graph.get_or_insert_with(|| {
+                        projection::build(snapshot, old, before, true, false)
+                    });
+                    let from = graph.nodes.binary_search(&d.from).ok()?;
+                    let to = graph.nodes.binary_search(&d.to).ok()?;
+                    let pair = (from, to);
+                    let edge = graph.edges.get(&pair)?;
+                    if graph.test_classification_missing(pair, before, d.scope == "test") {
+                        return None;
+                    }
+                    Some(super::evidence(graph, edge, pair, d.scope).locations)
+                })
+                .flatten();
             review.record(
                 row.name,
                 Finding::Permission {
                     direction: d,
                     count: observation.count,
-                    // A gap may hide more sites but cannot erase an observed violation.
-                    held: observation.kind != "placed"
-                        || observation.uncertain_production && before.permits(d.from, d.to, true),
+                    sites,
                 },
             );
         }
@@ -187,7 +209,7 @@ fn permissions<'a>(review: &mut Review<'a>, row: &RuleReport<'a>, before: &Rule)
                 Finding::Permission {
                     direction: d,
                     count: 0,
-                    held: true,
+                    sites: None,
                 }
             } else {
                 Finding::Unused { direction: d }

@@ -73,7 +73,9 @@ gosanja structure review candidate --previous baseline \
 - **Policy changes.** Supply `--previous-config` to compare permissions on
   the *same candidate facts*. This works independently of `--previous`,
   which compares graphs under the current rules. A newly permitted observed
-  dependency requires review even when gaps may hide other sites. Widening a test-only permission affects just
+  dependency requires review even when gaps may hide other sites. The output
+  includes up to three source sites per newly permitted direction under the
+  previous rule, so you can inspect the uses that stopped failing. Widening a test-only permission affects just
   production references. When required syntax is missing, the comparison
   holds if it cannot distinguish production from test use. A new permission with no observed use is informational.
   Unresolved or held evidence cannot establish that the permission is unused.

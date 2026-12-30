@@ -130,6 +130,8 @@ fn review_separates_policy_relaxation_from_changed_evidence_and_held_basis() {
     let out = review(root, &args, 1);
     assert!(out.contains("newly permitted beta -> alpha (production)"));
     assert!(out.contains("2 references"));
+    assert!(out.contains("beta/lib.rs:2"));
+    assert!(out.contains("beta/lib.rs:4"));
     fs::write(root.join("old.toml"), &wide).expect("same");
     review(root, &args, 0);
     fs::write(root.join("old.toml"), wide.replace("\"all\"", "\"first\"")).expect("basis");

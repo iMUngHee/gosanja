@@ -408,18 +408,24 @@ pub(in crate::structure) fn write_review(
             Finding::Permission {
                 direction: d,
                 count,
-                held,
+                sites,
             } => {
-                let label = if *held {
+                let label = if sites.is_none() {
                     "permission comparison held"
                 } else {
                     "newly permitted"
                 };
                 writeln!(
                     out,
-                    "{label} {} -> {} ({}) · {count} references",
-                    d.from, d.to, d.scope
+                    "{label} {} -> {} ({}) · {count} reference{}",
+                    d.from,
+                    d.to,
+                    d.scope,
+                    if *count == 1 { "" } else { "s" }
                 )?;
+                if let Some(locations) = sites {
+                    locations.write_text(&mut out)?;
+                }
             }
             Finding::Unused { direction: d } => writeln!(
                 out,
