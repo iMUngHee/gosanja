@@ -45,6 +45,39 @@ test("TypeScript-only syntax in a JavaScript file skips that file", (t) => {
   });
 });
 
+test("a JSON file that does not parse is skipped, and one that does has the module's row", (t) => {
+  const root = project(t, {
+    "src/a.ts": "export const a = 1;\n",
+    "src/broken.json": '{ "a": 1, "b" 2 }\n',
+    "src/data.json": '{ "a": [{ "b": 1 }, { "b": 2 }] }\n',
+    "src/text.json": '"use client"\n',
+  });
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    '{"compilerOptions":{"module":"nodenext","resolveJsonModule":true},"include":["src","src/*.json"]}',
+  );
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, {
+    status: "ok",
+    skipped: [{ file: "src/broken.json", code: "parse-failed" }],
+  });
+  const inJson = rows(indexed.out).filter((row) =>
+    (row.anchor as { file: string }).file.endsWith(".json"),
+  );
+  assert.deepEqual(
+    inJson.filter(({ row }) => row !== "identity"),
+    ["src/data.json", "src/text.json"].map((file) => ({
+      anchor: { file, line: 0, col: 0 },
+      body: [0, 0, 1, 0],
+      outline: [],
+    })),
+  );
+  assert.deepEqual(
+    inJson.filter(({ row }) => row === "identity").map(({ name }) => name),
+    ["a", "b", "b"],
+  );
+});
+
 test("a failed base fails the syntax layer as base-failed and writes no syntax.jsonl", (t) => {
   const root = path.join(scratch(t), "root");
   writeTree(root, { "src/a.ts": "export const a = 1;\n" });

@@ -108,6 +108,65 @@ test("a base-only snapshot locates regular and empty unresolved modules in UTF-8
   ]);
 });
 
+test("a JSON module a project includes is a file whose names references reach", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { module: "nodenext", resolveJsonModule: true },
+      include: ["src", "src/*.json"],
+    }),
+    "src/data.json": '{\n  "🦀": 1, "title": "hi",\n  "nested": { "deep key": [1] }\n}\n',
+    "src/index.ts":
+      'import data from "./data.json" with { type: "json" };\nexport const title = data.title;\n',
+  });
+  const out = path.join(dir, "out");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+
+  const files = readJsonl(path.join(out, "files.jsonl"));
+  assert.deepEqual(
+    files.map(({ path, language, targets }) => [path, language, targets]),
+    [
+      ["src/data.json", "json", ["tsconfig:tsconfig.json"]],
+      ["src/index.ts", "typescript", ["tsconfig:tsconfig.json"]],
+    ],
+  );
+  const entities = readJsonl(path.join(out, "entities.jsonl"));
+  const inData = entities.filter(
+    (row) => (row.def as { file?: string } | undefined)?.file === "src/data.json",
+  );
+  // A name is shown as the parser reads it. Its key counts the properties of that name before it.
+  assert.deepEqual(inData.map(({ name, key_stability }) => [name, key_stability]).sort(), [
+    ["data.json", undefined],
+    ["deep key", "positional"],
+    ["nested", "positional"],
+    ["title", "positional"],
+    ["🦀", "positional"],
+  ]);
+  const title = inData.find(({ name }) => name === "title");
+  const module = inData.find(({ key }) => String(key).endsWith("`data.json`/"));
+  assert.ok(title && module, JSON.stringify(inData));
+  assert.deepEqual((title.def as { name: number[] }).name, [1, 13, 1, 20]);
+  const reached = readJsonl(path.join(out, "relations.jsonl"))
+    .filter(({ rel, sites }) => rel === "ref" && (sites as [string][])[0]![0] === "src/index.ts")
+    .map(({ to }) => to);
+  assert.ok(reached.includes(title.key) && reached.includes(module.key), String(reached));
+  assert.ok(
+    !readJsonl(path.join(out, "externals.jsonl")).some((row) =>
+      (row.symbol as string).includes("data.json"),
+    ),
+  );
+  assert.deepEqual(
+    readJsonl(path.join(out, "gaps.jsonl")).filter(({ gap }) => gap === "skipped-file"),
+    [],
+  );
+});
+
 for (const [route, references, indexedLib] of [
   ["physical", ["./packages/lib"], "packages/lib"],
   ["physical and alias", ["./packages/lib", "./linked-lib"], "packages/lib"],

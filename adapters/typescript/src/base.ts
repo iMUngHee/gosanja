@@ -22,7 +22,7 @@ import { configuredFiles, type Project, readGraph } from "./project.ts";
 import { type Admitted, readStream, writeStream } from "./scip.ts";
 import type { RenderSite, RenderValues } from "./syntax/renders.ts";
 
-export { EXTENSIONS, hasMachinePath } from "./base/admission.ts";
+export { hasMachinePath } from "./base/admission.ts";
 
 export const INDEXER_NAME = "scip-typescript";
 

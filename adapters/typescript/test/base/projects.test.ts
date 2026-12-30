@@ -56,12 +56,7 @@ test("a project loads what its options let the compiler load, and lists the rest
       undefined,
     ],
     [{ allowJs: true }, { "a.js": "export const a = 1;\n" }, ["a.js"], undefined],
-    [
-      { resolveJsonModule: true },
-      { "a.json": "{}\n" },
-      [],
-      [{ file: "a.json", code: "unsupported-document" }],
-    ],
+    [{ resolveJsonModule: true }, { "a.json": "{}\n" }, ["a.json"], undefined],
   ] as const) {
     const root = project(t, {
       "tsconfig.json": JSON.stringify({ compilerOptions: options, files: Object.keys(files) }),

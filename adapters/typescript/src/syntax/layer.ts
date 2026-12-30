@@ -50,6 +50,7 @@ const KINDS: Record<string, ts.ScriptKind> = {
   ".mjs": ts.ScriptKind.JS,
   ".cjs": ts.ScriptKind.JS,
   ".jsx": ts.ScriptKind.JSX,
+  ".json": ts.ScriptKind.JSON,
 };
 
 /** The rows of the admitted documents and the layer's entry. */

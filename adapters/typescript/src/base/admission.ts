@@ -6,8 +6,9 @@ import { hasControl, inside, wellFormed } from "../paths.ts";
 import type { Admitted, Field } from "../scip.ts";
 import { readSource } from "../source.ts";
 
-/** The extensions of the documents the adapter publishes. */
-export const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+/** The extensions of the documents the adapter publishes. A JSON module has definitions and no
+ * reference of its own. */
+const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
 
 interface Admission {
   kept: Admitted[];

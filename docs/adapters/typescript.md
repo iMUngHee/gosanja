@@ -7,12 +7,12 @@ project:
 - the syntax layer, read from the source with the TypeScript parser;
 - the build layer, the configured projects and which of them includes each file.
 
-It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files. It has no
-calls layer. A snapshot made without `--layers`, or with `calls` among them, records the calls
-layer `absent` with one `missing-layer` gap; one made with `--layers base,syntax,build`
-records it `not-requested`, with no gap. A call of the syntax layer becomes a `declared` call
-when the base layer holds a reference on its callee's name: the call is bound to that
-declaration, and nothing is claimed about what runs.
+It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files, and the
+`.json` files a project includes. It has no calls layer. A snapshot made without `--layers`,
+or with `calls` among them, records the calls layer `absent` with one `missing-layer` gap; one
+made with `--layers base,syntax,build` records it `not-requested`, with no gap. A call of the
+syntax layer becomes a `declared` call when the base layer holds a reference on its callee's
+name: the call is bound to that declaration, and nothing is claimed about what runs.
 
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
@@ -230,12 +230,18 @@ written back byte for byte, in their order. Each dropped document is a
 
 | Code | Document |
 | --- | --- |
-| `unsupported-document` | a document of another language than TypeScript and JavaScript, which is dropped: a `.json` file a project includes, whose names the references into it then reach as externals of the project's own package, or a `.svelte` component, which scip-typescript indexes through svelte2tsx and maps back to the component's positions, a mapping not checked yet |
+| `unsupported-document` | a document of another language than TypeScript, JavaScript and JSON, which is dropped: a `.svelte` component, which scip-typescript indexes through svelte2tsx and maps back to the component's positions, a mapping not checked yet |
 | `path-unsupported` | a file whose path holds a control character, such as a tab. It is dropped |
 | `source-unsupported` | a file that starts with a byte order mark or holds a carriage return not followed by a line feed, U+2028 or U+2029. TypeScript ends a line or counts a column there differently from the engine, so the index's positions would name the wrong text. It is dropped |
 | `source-not-utf8` | a file that is not UTF-8. It is dropped |
 | `source-too-large` | a configured file of more than 1,000,000 bytes, not counting a leading byte order mark, which scip-typescript skips |
 | `configured-source-omitted` | another configured file for which scip-typescript wrote no document |
+
+A `.json` file that a project configures is a file of the map like any other: the file and each
+property name are definitions, and a reference to them ends there. The properties are numbered
+as the members of an object literal are. JSON has no reference of its own and no declaration for
+the syntax layer to report beyond the file. An imported `.json` file that no project configures
+is an external, as an imported source file is.
 
 A configured file that is a link leading out of the root is published as the indexer wrote it,
 and the engine reports it as a `document-outside-root` gap.

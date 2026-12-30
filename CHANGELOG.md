@@ -23,6 +23,15 @@ change may break compatibility, and an entry here says so when it does.
   their number. A table of 4,000 records is indexed in 0.5 seconds instead of 19. The adapter's
   indexer is `scip-typescript 0.6.2+gosanja.13`; its output is unchanged.
 
+### TypeScript adapter: JSON files a project includes
+
+A `.json` file that a tsconfig includes is now a file of the map, with a definition for the file
+and for each property name, and references to them end there. Before, the adapter dropped it with
+an `unsupported-document` gap, the references reached externals, and a structure rule stayed
+indeterminate for the module that holds the file. No interface changes. A comparison with a
+snapshot made before lists the dependencies on such files as possibly added; index both sides
+again to compare them.
+
 ## 0.9.0
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter
