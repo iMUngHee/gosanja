@@ -427,6 +427,9 @@ pub(in crate::structure) fn write_review(
             FileStatus::Excluded => "excluded by policy",
             FileStatus::TestExcluded => "excluded by all rules as a test file",
             FileStatus::NotIndexed => "not indexed in the current snapshot",
+            FileStatus::Unconfirmed => {
+                "indexing not confirmed by a language, definition or declaration"
+            }
             FileStatus::Unplaced => "no observed group in an applicable rule",
             FileStatus::Placed => "indexed and placed",
         };

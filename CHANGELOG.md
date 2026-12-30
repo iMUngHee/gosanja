@@ -37,7 +37,8 @@ keep their versions.
 module assignment, compares mutual reachability under cycle rules with
 `--previous`, and detects newly permitted dependencies with `--previous-config`.
 Repeat `--require-file PATH` to catch files missing from the index or outside
-the rules. Add `--brief` for findings without the full inventory.
+the rules. A file listed only as a call site cannot confirm indexing.
+Add `--brief` for findings without the full inventory.
 Existing check and explain commands, JSON profiles and exit codes stay the same.
 See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
 

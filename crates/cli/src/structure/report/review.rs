@@ -20,6 +20,7 @@ pub(super) enum FileStatus {
     Excluded,
     TestExcluded,
     NotIndexed,
+    Unconfirmed,
     Unplaced,
     Placed,
 }
@@ -28,7 +29,7 @@ impl FileStatus {
     fn status(self) -> Status {
         match self {
             Self::NotIncluded | Self::Excluded | Self::TestExcluded => Status::Violation,
-            Self::NotIndexed | Self::Unplaced => Status::Indeterminate,
+            Self::NotIndexed | Self::Unconfirmed | Self::Unplaced => Status::Indeterminate,
             Self::Placed => Status::NoObservedViolations,
         }
     }
@@ -56,7 +57,25 @@ fn required_files<'a>(
         .collect();
     for (_, file) in &snapshot.files {
         if let Some(state @ FileStatus::NotIndexed) = required.get_mut(file.path.as_str()) {
-            *state = FileStatus::TestExcluded;
+            *state = if file.language.is_some() {
+                FileStatus::TestExcluded
+            } else {
+                FileStatus::Unconfirmed
+            };
+        }
+    }
+    // Call evidence alone can add a file row. A document without a language
+    // can still prove its presence through a definition or declaration.
+    if required
+        .values()
+        .any(|state| matches!(state, FileStatus::Unconfirmed))
+    {
+        for (_, entity) in &snapshot.entities {
+            for path in projection::definition_paths(entity) {
+                if let Some(state @ FileStatus::Unconfirmed) = required.get_mut(path) {
+                    *state = FileStatus::TestExcluded;
+                }
+            }
         }
     }
     for row in &report.rules {

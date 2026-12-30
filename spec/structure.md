@@ -58,7 +58,9 @@ otherwise exits `0`. Review produces no JSON profile and does not change
 the check and explain reports.
 
 Each `--require-file PATH` on `review` asserts that the current snapshot
-lists the file and at least one applicable rule places it in a group. PATH
+shows an indexed document and at least one applicable rule places it in a
+group. A file row without a language, definition or declaration is
+indeterminate because call evidence alone can add a file row. PATH
 must be a repository-relative UTF-8 file path without control characters.
 The option accepts repetitions and checks each distinct path once. A path
 outside the policy scope or an indexed path excluded as a test by every

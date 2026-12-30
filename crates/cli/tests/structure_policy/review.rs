@@ -416,3 +416,30 @@ fn required_files_use_observed_package_membership_and_any_applicable_rule() {
     );
     assert_status(&denied, 2);
 }
+
+#[test]
+fn a_file_row_alone_does_not_confirm_indexing_a_required_document() {
+    use super::support::{read_rows, write_rows};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let after = snapshot(root, "after", &FILES[..2], vec![], &[]);
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).unwrap();
+    let mut files = read_rows(&after, "files");
+    let first = files.first_mut().unwrap().as_object_mut().unwrap();
+    first.remove("language");
+    let mut site = first.clone();
+    site.insert("path".into(), "gamma/site.rs".into());
+    files.push(site.into());
+    write_rows(&after, "files", &files);
+    update_manifest(&after, |manifest| {
+        manifest["counts"]["files"] = files.len().into();
+    });
+
+    review(root, &["--require-file", "alpha/lib.rs"], 0);
+    let out = review(root, &["--require-file", "gamma/site.rs", "--brief"], 4);
+    assert!(
+        out.contains("required gamma/site.rs · indexing not confirmed"),
+        "{out}"
+    );
+}

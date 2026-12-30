@@ -14,6 +14,7 @@ pub(super) mod workspace;
 
 use coverage::{add_coverage, document_missing, scope_for, scope_overlaps};
 use edges::add_edges;
+pub(super) use entities::definition_paths;
 use entities::{index_entities, workspace_membership};
 use workspace::Observations;
 

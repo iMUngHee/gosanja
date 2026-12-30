@@ -9,7 +9,7 @@ use super::Graph;
 use super::edges::selected_sites;
 use crate::structure::policy::{GroupBy, Policy, Rule, TargetPlacement};
 
-fn definition_paths(entity: &EntityRow) -> impl Iterator<Item = &str> {
+pub(in crate::structure) fn definition_paths(entity: &EntityRow) -> impl Iterator<Item = &str> {
     definition_sites(entity).map(|(path, _)| path)
 }
 

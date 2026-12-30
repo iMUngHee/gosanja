@@ -133,7 +133,7 @@ same layers as the baseline and add `--previous BASE` for cycle rules.
 | Required file | Consequence |
 | --- | --- |
 | Outside `include`, explicitly excluded, or indexed but excluded as a test by every rule | Violation (1). Check the scope and test patterns. |
-| In scope but absent from the snapshot | Indeterminate (4). Check the index root, selected adapters and gaps. |
+| In scope but missing, or listed without a language, definition or declaration | Indeterminate (4). Check the index root, selected adapters and gaps. |
 | Indexed but no applicable rule places it | Indeterminate (4) unless there is a violation. A missing owner under a module rule remains a violation. |
 | Placed by at least one applicable rule | The other checks still decide the outcome. |
 
