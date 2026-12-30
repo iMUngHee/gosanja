@@ -8,7 +8,7 @@ use std::time::Instant;
 use gosanja_core::{bundle, graph::is_valid_path};
 use serde::Serialize;
 
-use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
+use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage, written};
 
 mod attachment;
 mod evaluate;
@@ -193,16 +193,17 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
         .as_ref()
         .map(|(_, bytes)| bundle::policy_id(bytes.as_bytes()));
     let mut out = io::stdout().lock();
-    report::text::write_review(&review, previous_id.as_deref(), &mut out)
-        .and_then(|()| {
-            if options.has("--brief") {
-                report::text::write_brief(&report, &mut out)
-            } else {
-                report::text::write_text(&report, &mut out)
-            }
-        })
-        .and_then(|()| out.flush())
-        .map_err(|error| fail(INPUT_FAILED, error.to_string()))?;
+    written(
+        report::text::write_review(&review, previous_id.as_deref(), &mut out)
+            .and_then(|()| {
+                if options.has("--brief") {
+                    report::text::write_brief(&report, &mut out)
+                } else {
+                    report::text::write_text(&report, &mut out)
+                }
+            })
+            .and_then(|()| out.flush()),
+    )?;
     if review.status.code() != 0 {
         return Err(fail(review.status.code(), ""));
     }
@@ -315,15 +316,14 @@ fn write_report(
     text: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let mut out = io::stdout().lock();
-    let failed = |error: io::Error| fail(INPUT_FAILED, error.to_string());
-    if json {
+    let result = if json {
         serde_json::to_writer(&mut out, report)
-            .map_err(|error| fail(INPUT_FAILED, error.to_string()))?;
-        writeln!(out).map_err(failed)?;
+            .map_err(io::Error::from)
+            .and_then(|()| writeln!(out))
     } else {
-        text(&mut out).map_err(failed)?;
-    }
-    out.flush().map_err(failed)
+        text(&mut out)
+    };
+    written(result.and_then(|()| out.flush()))
 }
 
 #[derive(Debug, Serialize)]

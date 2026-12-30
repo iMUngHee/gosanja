@@ -13,27 +13,31 @@ mod index;
 mod snapshot;
 mod structure;
 
-use command::{Failure, INPUT_FAILED, Options, fail, usage};
+use command::{Failure, Options, tell, usage, written};
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Failure { code, message }) => {
-            if !message.is_empty() {
-                eprintln!("gosanja: {message}");
+        Err(failure) => {
+            if !failure.message.is_empty() {
+                tell(format_args!("gosanja: {}", failure.message));
             }
-            ExitCode::from(code)
+            if failure.usage {
+                tell(format_args!("{}", command::usage_of(&args)));
+            }
+            ExitCode::from(failure.code)
         }
     }
 }
 
 fn write_stdout(text: &str) -> Result<(), Failure> {
     let mut stdout = io::stdout().lock();
-    stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush())
-        .map_err(|error| fail(INPUT_FAILED, error.to_string()))
+    written(
+        stdout
+            .write_all(text.as_bytes())
+            .and_then(|()| stdout.flush()),
+    )
 }
 
 fn help_flag(arg: &std::ffi::OsStr) -> bool {

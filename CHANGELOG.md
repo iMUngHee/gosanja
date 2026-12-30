@@ -58,6 +58,16 @@ rule sees no attribute on something without a syntax row, such as the gate of
 - The Rust API gains `GapRow::may_lose_written_attributes` and
   `contract::TEST_ROWS_INCOMPLETE`.
 
+### Command line
+
+- An argument error shows the forms of the command it belongs to, not those of every command.
+  `gosanja --help` prints all of them as before.
+- A reader that closes stdout early, as `gosanja structure check SNAPSHOT | head` does, no
+  longer causes `Broken pipe` and exit 3. The command ends with the exit code of its result.
+  A script that took exit 3 of a closed pipe for a failure sees the verdict instead.
+- A closed stderr, as after `gosanja frobnicate 2>&1 | head -1`, no longer ends the command
+  with a panic and exit 101.
+
 ## 0.9.0
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter

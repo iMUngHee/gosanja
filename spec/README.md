@@ -97,6 +97,9 @@ Other current profiles were classified this way:
   skipped files are an open set, and this one tells a reader more than an unknown code does, so
   the versions stay. A reader that does not know it treats the file as it treats any skipped
   file.
+- **Structure report schema 0.3, a reader that closes standard output.** The status is then that
+  of the whole report, where it was 3. Each status means what it meant: 0, 1 and 4 are verdicts,
+  and 3 is a run without one, so the versions stay.
 - **Structure report schema 0.1.** Initial minor publication of the existing JSON
   and exit codes as a normative contract. The wire revision remains integer 1.
   The [structure report](structure.md) documents the compatibility boundary

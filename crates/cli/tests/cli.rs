@@ -1,5 +1,6 @@
 //! The `gosanja` binary: exit codes and diagnostics of `index` and `validate`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -205,6 +206,129 @@ fn usage_errors_exit_2_and_input_failures_exit_3() {
         &out,
     ]);
     assert_eq!(code(&missing), 3, "{}", stderr(&missing));
+}
+
+#[test]
+fn a_usage_error_shows_the_forms_of_its_command_only() {
+    let forms = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(code(&out), 2, "{args:?}: {}", stderr(&out));
+        assert_eq!(out.stdout, b"");
+        let text = stderr(&out);
+        let commands: BTreeSet<String> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("  gosanja "))
+            .map(|form| form.split(" <").next().unwrap().to_owned())
+            .map(|form| form.split(" --").next().unwrap().to_owned())
+            .collect();
+        (
+            text.lines().next().unwrap().to_owned(),
+            commands.into_iter().collect::<Vec<_>>(),
+        )
+    };
+    for (args, problem, commands) in [
+        (
+            &["validate", "--bogus"] as &[&str],
+            "unknown option --bogus",
+            &["validate"] as &[&str],
+        ),
+        (&["index", "--root", "."], "--out is required", &["index"]),
+        (
+            &["diff", "structure"],
+            "diff takes two snapshots",
+            &["diff"],
+        ),
+        (&["structure", "check"], "", &["structure check"]),
+        (
+            &["structure", "oops"],
+            "",
+            &["structure check", "structure explain", "structure review"],
+        ),
+        (&["adapter"], "", &["adapter describe", "adapter list"]),
+    ] {
+        let (first, shown) = forms(args);
+        assert!(
+            first.starts_with(&format!("gosanja: {problem}")),
+            "{args:?}: {first}"
+        );
+        assert_eq!(shown, commands, "{args:?}");
+    }
+    for args in [
+        &["index", "--root", "."] as &[&str],
+        &["index", "--adapter"],
+        &["index", "--scip", "x", "--root", "."],
+        &["pack", "--comparison"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .args(args)
+            .output()
+            .unwrap();
+        let prefix = format!("  gosanja {} ", args[0]);
+        let count = |text: &str| text.lines().filter(|l| l.starts_with(&prefix)).count();
+        let help = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert_eq!(
+            count(&stderr(&out)),
+            count(&String::from_utf8_lossy(&help.stdout)),
+            "{args:?}"
+        );
+    }
+    let (first, shown) = forms(&["frobnicate"]);
+    assert_eq!(first, "gosanja: unknown command frobnicate");
+    assert!(shown.contains(&"validate".to_owned()) && shown.contains(&"index".to_owned()));
+}
+
+#[test]
+fn a_reader_that_closes_stdout_changes_no_exit_code() {
+    let snapshot = repo("fixtures/rust-basic/expected");
+    let snapshot = snapshot.to_str().expect("path");
+    for args in [
+        &["--help"] as &[&str],
+        &["llms"],
+        &["adapter", "list"],
+        &["diff", snapshot, snapshot],
+    ] {
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let out = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .args(args)
+            .stdout(writer)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(std::process::Child::wait_with_output)
+            .expect("run");
+        assert_eq!(code(&out), 0, "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
+    }
+}
+
+#[test]
+fn a_reader_that_closes_stderr_changes_no_exit_code() {
+    for args in [
+        &["frobnicate"] as &[&str],
+        &["validate", "--bogus"],
+        &["validate", "no-such-snapshot"],
+    ] {
+        let expected = code(
+            &Command::new(env!("CARGO_BIN_EXE_gosanja"))
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let status = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .args(args)
+            .stderr(writer)
+            .status()
+            .expect("run");
+        assert_eq!(status.code(), Some(expected), "{args:?}");
+    }
 }
 
 #[test]

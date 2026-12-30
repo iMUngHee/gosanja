@@ -5,7 +5,7 @@ use std::path::Path;
 
 use gosanja_core::adapter;
 
-use crate::command::{Failure, INPUT_FAILED, REFUSED, fail, usage};
+use crate::command::{Failure, INPUT_FAILED, REFUSED, fail, tell, usage, written};
 use crate::discover::{self, Search};
 
 pub(crate) fn run(rest: &[OsString]) -> Result<(), Failure> {
@@ -14,9 +14,11 @@ pub(crate) fn run(rest: &[OsString]) -> Result<(), Failure> {
         [subcommand, which] if subcommand == "describe" => {
             let described = named(which)?;
             let mut stdout = io::stdout().lock();
-            serde_json::to_writer(&mut stdout, described.manifest())
-                .map_err(|e| fail(INPUT_FAILED, e.to_string()))?;
-            writeln!(stdout).map_err(|e| fail(INPUT_FAILED, e.to_string()))
+            written(
+                serde_json::to_writer(&mut stdout, described.manifest())
+                    .map_err(io::Error::from)
+                    .and_then(|()| writeln!(stdout)),
+            )
         }
         _ => Err(usage(
             "expected adapter list or adapter describe <name or path>",
@@ -78,11 +80,11 @@ pub(crate) fn automatic(root: &Path) -> Result<adapter::Described, Failure> {
     for adapter in installed {
         match adapter.describe() {
             Ok(described) => usable.push((adapter, described)),
-            Err(reason) => eprintln!(
+            Err(reason) => tell(format_args!(
                 "gosanja: the adapter {} at {} is unusable: {reason}",
                 adapter.name,
                 discover::path_line(&adapter.path)
-            ),
+            )),
         }
     }
     // Every marker of every usable adapter is inspected before anything is decided.
@@ -156,8 +158,5 @@ fn list() -> Result<(), Failure> {
         let outcome = adapter.describe();
         text.push_str(&discover::list_block(adapter, &outcome, path.as_deref()));
     }
-    io::stdout()
-        .lock()
-        .write_all(text.as_bytes())
-        .map_err(|e| fail(INPUT_FAILED, e.to_string()))
+    written(io::stdout().lock().write_all(text.as_bytes()))
 }

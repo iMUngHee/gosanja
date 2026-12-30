@@ -1,5 +1,6 @@
 use serde_json::json;
 use std::fs;
+use std::process::{Child, Command, Stdio};
 
 use super::support::{
     DIRECTIONS, FILES, assert_status, check, check_report, evidence_fixture, explain,
@@ -30,6 +31,37 @@ fn missing_syntax_does_not_turn_a_test_only_permission_into_a_violation() {
             .expect("test-permitted")
             .contains(&json!({"from": "beta", "to": "alpha", "scope": "test"}))
     );
+}
+
+#[test]
+fn the_exit_code_is_the_verdict_when_the_reader_closes_stdout() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let snapshot = evidence_fixture(root);
+    let snapshot = path_text(&snapshot);
+    for args in [
+        &["structure", "check", snapshot] as &[&str],
+        &["structure", "check", snapshot, "--format", "json"],
+        &["structure", "explain", snapshot, "alpha"],
+        &["structure", "review", snapshot, "--previous", snapshot],
+    ] {
+        let read = gosanja(root, args);
+        assert!(!read.stdout.is_empty(), "{args:?}");
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let closed = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .env_clear()
+            .current_dir(root)
+            .args(args)
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(Child::wait_with_output)
+            .expect("run gosanja");
+        assert_eq!(closed.status.code(), read.status.code(), "{args:?}");
+        assert_eq!(closed.stderr, read.stderr, "{args:?}");
+    }
+    assert_status(&gosanja(root, &["structure", "check", snapshot]), 1);
 }
 
 #[test]
