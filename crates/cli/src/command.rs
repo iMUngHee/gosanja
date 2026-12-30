@@ -27,6 +27,7 @@ pub(super) const USAGE: &str = "usage:
   gosanja structure review <snapshot> [--previous <snapshot>]
                            [--config <path> | --snapshot-config]
                            [--previous-config <path> | --previous-snapshot-config]
+                           [--require-file <path>]... [--brief]
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
                             [--config <path> | --snapshot-config] [--format text|json] [--timings]
   gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]

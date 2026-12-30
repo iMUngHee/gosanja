@@ -287,3 +287,132 @@ fn widening_test_permission_cannot_prove_production_use_without_syntax() {
     let args = ["--previous-config", "old.toml"];
     assert!(review(root, &args, 4).contains("permission comparison held beta -> alpha"));
 }
+
+#[test]
+fn required_files_expose_scope_and_index_omissions_without_filtering_other_violations() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let mut files = FILES.to_vec();
+    files.push(("test", "tests/helper.rs"));
+    files.push(("other", "other/lib.rs"));
+    snapshot(root, "after", &files, vec![], &[]);
+    let policy = DIRECTIONS
+        .replace("include = [\".\"]", "include = [\"alpha/\", \"beta/\", \"gamma/\", \"delta/\", \"tests/\"]\nexclude = [\"delta/\"]")
+        .replace("reference-site", "exclude-tests = true\nreference-site");
+    fs::write(root.join("gosanja.toml"), &policy).unwrap();
+    review(root, &[], 0);
+    let out = review(
+        root,
+        &[
+            "--require-file",
+            "alpha/lib.rs",
+            "--require-file",
+            "alpha/lib.rs",
+        ],
+        0,
+    );
+    assert_eq!(out.matches("required alpha/lib.rs").count(), 1);
+    for (file, reason, code) in [
+        ("other/lib.rs", "not-included", 1),
+        ("delta/lib.rs", "excluded", 1),
+        ("tests/helper.rs", "excluded by all rules", 1),
+        ("gamma/missing.rs", "not indexed", 4),
+    ] {
+        let out = review(root, &["--require-file", file], code);
+        assert!(
+            out.contains(&format!("required {file} · {reason}")),
+            "{out}"
+        );
+    }
+    let mixed = review(
+        root,
+        &[
+            "--require-file",
+            "gamma/missing.rs",
+            "--require-file",
+            "delta/lib.rs",
+            "--brief",
+        ],
+        1,
+    );
+    assert!(
+        mixed.contains("not indexed") && mixed.contains("excluded"),
+        "{mixed}"
+    );
+    for invalid in ["", "/tmp/a", "../a.rs", "alpha/", "./alpha/lib.rs", "a\nb"] {
+        let bad = gosanja(
+            root,
+            &["structure", "review", "after", "--require-file", invalid],
+        );
+        assert_status(&bad, 2);
+        assert_eq!(bad.stdout, b"");
+    }
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).unwrap();
+    let out = review(root, &["--require-file", "alpha/lib.rs", "--brief"], 1);
+    assert!(out.contains("unassigned-file delta/lib.rs"), "{out}");
+}
+
+#[test]
+fn brief_review_keeps_rule_evidence_and_holds_but_skips_inventory() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![reference("beta", "alpha", "beta/lib.rs", &[2])],
+        &[],
+    );
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).unwrap();
+    let brief = review(root, &["--brief", "--require-file", "alpha/lib.rs"], 1);
+    assert!(
+        brief.contains("forbidden-dependency") && brief.contains("beta/lib.rs:3"),
+        "{brief}"
+    );
+    assert!(!brief.contains("allowed alpha -> beta"), "{brief}");
+    assert!(review(root, &[], 1).contains("allowed alpha -> beta"));
+    fs::write(root.join("gosanja.toml"), CYCLES).unwrap();
+    let held = review(root, &["--brief", "--require-file", "beta/lib.rs"], 4);
+    assert!(held.contains("previous snapshot required"), "{held}");
+}
+
+#[test]
+fn required_files_use_observed_package_membership_and_any_applicable_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let workspace = super::support::WORKSPACE;
+    fs::write(root.join("gosanja.toml"), workspace).unwrap();
+    snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], ("omitted", "alpha/other.rs")],
+        vec![],
+        &[],
+    );
+    let file = ["--require-file", "alpha/other.rs"];
+    let held = review(root, &file, 4);
+    assert!(
+        held.contains("required alpha/other.rs · no observed group"),
+        "{held}"
+    );
+    let mixed = format!(
+        "{workspace}\n[[rule]]\nname = \"by-path\"\nkind = \"allowed-dependencies\"\ngroup-by = \"module\"\nallowed = []\n"
+    );
+    fs::write(root.join("gosanja.toml"), mixed).unwrap();
+    let out = review(root, &file, 0);
+    assert!(
+        out.contains("required alpha/other.rs · indexed and placed"),
+        "{out}"
+    );
+    let denied = gosanja(
+        root,
+        &[
+            "structure",
+            "check",
+            "after",
+            "--require-file",
+            "alpha/lib.rs",
+        ],
+    );
+    assert_status(&denied, 2);
+}

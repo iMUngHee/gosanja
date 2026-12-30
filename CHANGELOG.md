@@ -10,8 +10,15 @@ change may break compatibility, and an entry here says so when it does.
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter
 0.3.0 and the TypeScript adapter 0.3.0. The file formats and adapter contract
-keep their versions. For TypeScript projects with unnamed packages, reindex
-both sides of a comparison and update saved keys as described below.
+keep their versions.
+
+### Upgrading from 0.8.0
+
+- For TypeScript projects without a named package, reindex both sides of a
+  comparison. Update saved definition and external keys and any links or rules
+  that use them. See the TypeScript adapter notes below.
+- Keep using `diff OLD NEW --out DIR` for a machine-readable diff. Calling
+  `diff OLD NEW` without an output now succeeds and prints a summary.
 
 ### Checking a received snapshot
 
@@ -29,11 +36,10 @@ both sides of a comparison and update saved keys as described below.
 `gosanja structure review SNAPSHOT` adds a text-only release check. It checks
 module assignment, compares mutual reachability under cycle rules with
 `--previous`, and detects newly permitted dependencies with `--previous-config`.
+Repeat `--require-file PATH` to catch files missing from the index or outside
+the rules. Add `--brief` for findings without the full inventory.
 Existing check and explain commands, JSON profiles and exit codes stay the same.
 See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
-
-The core writer now shares the comparison result type with the diff engine
-through a private module. Consumers keep using `gosanja_core::diff::Comparison`.
 
 ### Comparison summary
 

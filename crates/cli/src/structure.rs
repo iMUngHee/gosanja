@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
@@ -119,14 +120,25 @@ impl Candidate {
 }
 
 fn review(args: &[OsString]) -> Result<(), Failure> {
-    let options = Options::parse_with_switches(
+    let options = Options::parse_with_repeated(
         args,
         &["--config", "--previous", "--previous-config"],
-        &["--snapshot-config", "--previous-snapshot-config"],
+        &["--snapshot-config", "--previous-snapshot-config", "--brief"],
+        &["--require-file"],
     )?;
     let [path] = options.positional.as_slice() else {
         return Err(usage("expected structure review SNAPSHOT"));
     };
+    let required = options
+        .all("--require-file")
+        .map(|file| {
+            file.to_str()
+                .filter(|s| is_valid_path(s) && !s.contains(char::is_control))
+                .ok_or_else(|| {
+                    usage("--require-file expects a repository-relative UTF-8 file path without control characters")
+                })
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let use_attached = options.has("--previous-snapshot-config");
     if use_attached && options.get("--previous-config").is_some() {
         return Err(usage(
@@ -175,13 +187,20 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
         &current.snapshot,
         previous.as_ref().map(|item| &item.snapshot),
         prior.as_ref().map(|(policy, _)| policy),
+        required,
     );
     let previous_id = prior
         .as_ref()
         .map(|(_, bytes)| bundle::policy_id(bytes.as_bytes()));
     let mut out = io::stdout().lock();
     report::text::write_review(&review, previous_id.as_deref(), &mut out)
-        .and_then(|()| report::text::write_text(&report, &mut out))
+        .and_then(|()| {
+            if options.has("--brief") {
+                report::text::write_brief(&report, &mut out)
+            } else {
+                report::text::write_text(&report, &mut out)
+            }
+        })
         .and_then(|()| out.flush())
         .map_err(|error| fail(INPUT_FAILED, error.to_string()))?;
     if review.status.code() != 0 {

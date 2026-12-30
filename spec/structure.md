@@ -57,6 +57,17 @@ removed or incomparable rule, unless a violation takes precedence. It
 otherwise exits `0`. Review produces no JSON profile and does not change
 the check and explain reports.
 
+Each `--require-file PATH` on `review` asserts that the current snapshot
+lists the file and at least one applicable rule places it in a group. PATH
+must be a repository-relative UTF-8 file path without control characters.
+The option accepts repetitions and checks each distinct path once. A path
+outside the policy scope or an indexed path excluded as a test by every
+rule is a violation. An in-scope path missing from the index or without
+observed membership is indeterminate. Other review findings still apply,
+including violations for missing or ambiguous module assignment. A violation
+takes precedence over an indeterminate result. `--brief` omits the inventory
+from the text review without changing the checks or their exit code.
+
 For commands with a snapshot, `--snapshot-config` selects the policy in a
 verified structure attachment of the current snapshot. It excludes `--config`
 and `--config-only`. The CLI evaluates the policy again. It fails with exit

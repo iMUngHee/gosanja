@@ -110,6 +110,40 @@ found in the observed scope. The [exit contract](../spec/structure.md#invocation
 covers errors. To get machine-readable evidence use `check --format json`;
 review leaves all stored reports and their versions unchanged.
 
+### Check the files you edited
+
+A successful policy check can leave files outside its scope. For example,
+if `include` lists four files by name, a new fifth file can go unnoticed.
+Use directory prefixes when the policy should cover future files. Before
+creating a file, inspect how the policy would treat its path. After editing,
+index again and validate the result against the checkout.
+
+```sh
+gosanja structure explain --config-only src/bridge.ts
+gosanja index --root . --layers base,syntax --out ../candidate
+gosanja validate ../candidate --root .
+gosanja structure review ../candidate --brief --require-file src/bridge.ts --require-file src/client.ts
+```
+
+The last command checks the whole policy and requires both files. Use the
+current names of added, modified or moved source files. Omit deletions.
+Pass each path relative to the indexed root with forward slashes. Keep the
+same layers as the baseline and add `--previous BASE` for cycle rules.
+
+| Required file | Consequence |
+| --- | --- |
+| Outside `include`, explicitly excluded, or indexed but excluded as a test by every rule | Violation (1). Check the scope and test patterns. |
+| In scope but absent from the snapshot | Indeterminate (4). Check the index root, selected adapters and gaps. |
+| Indexed but no applicable rule places it | Indeterminate (4) unless there is a violation. A missing owner under a module rule remains a violation. |
+| Placed by at least one applicable rule | The other checks still decide the outcome. |
+
+Package rules use compiler evidence for placement. Membership does not prove
+that every reference was resolved or that the snapshot is current.
+`--brief` keeps review findings, ordinary violations and counts. Drop it to
+inspect coverage notices, observed directions and input identities. For
+automation, use the exit code. A held check needs investigation even when
+there are zero confirmed violations.
+
 ## Scope and groups
 
 Set `format-version = 1` and `[scope].include`. Use `.` for the whole indexed

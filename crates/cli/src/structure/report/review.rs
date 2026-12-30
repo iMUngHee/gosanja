@@ -5,12 +5,77 @@ use gosanja_core::validate::ReadSnapshot;
 
 use super::{Comparison, Report, RuleReport, Status, Violation, comparison};
 use crate::structure::evidence::Direction;
-use crate::structure::policy::{GroupBy, Policy, Rule};
+use crate::structure::policy::{GroupBy, PathScope, Policy, Rule};
 use crate::structure::projection;
 
 pub(in crate::structure) struct Review<'a> {
     pub status: Status,
+    pub(super) required: BTreeMap<&'a str, FileStatus>,
     pub(super) findings: Vec<(&'a str, Finding<'a>)>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FileStatus {
+    NotIncluded,
+    Excluded,
+    TestExcluded,
+    NotIndexed,
+    Unplaced,
+    Placed,
+}
+
+impl FileStatus {
+    fn status(self) -> Status {
+        match self {
+            Self::NotIncluded | Self::Excluded | Self::TestExcluded => Status::Violation,
+            Self::NotIndexed | Self::Unplaced => Status::Indeterminate,
+            Self::Placed => Status::NoObservedViolations,
+        }
+    }
+}
+
+fn required_files<'a>(
+    paths: BTreeSet<&'a str>,
+    policy: &Policy,
+    snapshot: &ReadSnapshot,
+    report: &Report<'_>,
+) -> BTreeMap<&'a str, FileStatus> {
+    if paths.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut required: BTreeMap<_, _> = paths
+        .into_iter()
+        .map(|path| {
+            let state = match policy.scope.classify(path) {
+                PathScope::Excluded => FileStatus::Excluded,
+                PathScope::NotIncluded => FileStatus::NotIncluded,
+                PathScope::Included => FileStatus::NotIndexed,
+            };
+            (path, state)
+        })
+        .collect();
+    for (_, file) in &snapshot.files {
+        if let Some(state @ FileStatus::NotIndexed) = required.get_mut(file.path.as_str()) {
+            *state = FileStatus::TestExcluded;
+        }
+    }
+    for row in &report.rules {
+        let check = row.check.as_ref().expect("review uses the full check");
+        for (&path, state) in &mut required {
+            if matches!(state, FileStatus::TestExcluded) && !check.excludes_test_file(path) {
+                *state = FileStatus::Unplaced;
+            }
+        }
+        // A workspace package needs a compiler witness. Declared paths alone cannot place it.
+        for path in check.placed_files() {
+            if let Some(state @ FileStatus::Unplaced) = required.get_mut(path)
+                && !check.excludes_test_file(path)
+            {
+                *state = FileStatus::Placed;
+            }
+        }
+    }
+    required
 }
 
 pub(super) enum Finding<'a> {
@@ -62,6 +127,7 @@ pub(in crate::structure) fn assess<'a>(
     snapshot: &'a ReadSnapshot,
     previous_snapshot: Option<&ReadSnapshot>,
     prior: Option<&'a Policy>,
+    paths: BTreeSet<&'a str>,
 ) -> Review<'a> {
     let previous_files = previous_snapshot.map(|input| {
         input
@@ -70,8 +136,12 @@ pub(in crate::structure) fn assess<'a>(
             .map(|(_, file)| file.path.as_str())
             .collect::<BTreeSet<_>>()
     });
+    let required = required_files(paths, policy, snapshot, report);
     let mut review = Review {
-        status: report.status,
+        status: required
+            .values()
+            .fold(report.status, |status, file| status.max(file.status())),
+        required,
         findings: Vec::new(),
     };
     let mut previous: BTreeMap<_, _> = prior

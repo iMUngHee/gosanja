@@ -378,18 +378,59 @@ fn write_violation(out: &mut impl Write, violation: &super::Violation<'_>) -> io
     Ok(())
 }
 
+pub(in crate::structure) fn write_brief(
+    report: &Report<'_>,
+    mut out: impl Write,
+) -> io::Result<()> {
+    writeln!(out, "{}", report.status.label())?;
+    for row in &report.rules {
+        let coverage = &row.coverage;
+        writeln!(
+            out,
+            "  rule {} · {} · {} files, {} outside scope, {} held pairs, {} gap rows",
+            row.name,
+            row.status.label(),
+            coverage.files,
+            coverage.excluded_files.unwrap_or(0),
+            coverage.held.count,
+            coverage.gap_rows.values().sum::<usize>()
+        )?;
+        for violation in &row.violations {
+            write_violation(&mut out, violation)?;
+        }
+        if let Some(reason) = row.comparison.as_ref().and_then(|c| c.reason) {
+            writeln!(out, "  {reason}")?;
+        }
+        if row.status == Status::Indeterminate || coverage.held.count > 0 {
+            writeln!(out, "  Run without --brief for coverage and held evidence.")?;
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::structure) fn write_review(
     review: &super::review::Review<'_>,
     previous_id: Option<&str>,
     mut out: impl Write,
 ) -> io::Result<()> {
-    use super::review::Finding;
+    use super::review::{FileStatus, Finding};
     writeln!(out, "review: {}", review.status.label())?;
     if let Some(id) = previous_id {
         writeln!(
             out,
             "previous policy {id} · permissions compared on the current snapshot"
         )?;
+    }
+    for (file, state) in &review.required {
+        let message = match state {
+            FileStatus::NotIncluded => "not-included by policy",
+            FileStatus::Excluded => "excluded by policy",
+            FileStatus::TestExcluded => "excluded by all rules as a test file",
+            FileStatus::NotIndexed => "not indexed in the current snapshot",
+            FileStatus::Unplaced => "no observed group in an applicable rule",
+            FileStatus::Placed => "indexed and placed",
+        };
+        writeln!(out, "  required {file} · {message}")?;
     }
     for (rule, finding) in &review.findings {
         write!(out, "  {rule} · ")?;

@@ -70,6 +70,21 @@ pub(in crate::structure) struct Observed<'a> {
 }
 
 impl<'a> RuleCheck<'a> {
+    pub(super) fn excludes_test_file(&self, file: &str) -> bool {
+        self.exclude_tests
+            && self
+                .test_file_paths
+                .as_ref()
+                .is_some_and(|paths| paths.binary_search(&file).is_ok())
+    }
+
+    pub(super) fn placed_files(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.membership
+            .groups
+            .iter()
+            .flat_map(|group| group.files.iter().copied())
+    }
+
     pub fn new(
         rule: &'a Rule,
         graph: &mut Graph<'a>,

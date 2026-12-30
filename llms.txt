@@ -33,7 +33,13 @@ pair and recomputes the diff. `unpack` restores `old/`, `new/` and
 `diff/`. Use `pack --comparison` on that directory to reproduce it.
 `structure review SNAPSHOT [--previous BASE] [--previous-config OLD.toml]` runs
 a stricter text-only check for module assignment, new mutual reachability
-and newly permitted dependencies. See the policy guide for exit codes.
+and newly permitted dependencies. Before editing, use
+`structure explain --config-only PATH` for declared scope and membership.
+After reindexing and validating against the checkout, pass `--require-file PATH`
+once per edited source file that should be covered by the current policy.
+Omit deleted paths. Use `--brief` to skip the full inventory. Review exits 0
+for a pass in observed scope, 1 for a violation, 4 for an indeterminate result,
+2 for a refusal or 3 for an input failure. Only 0 is a pass.
 `structure check` or `structure explain` with `--format json` writes one JSON report to stdout. Its
 policy is a TOML file, `gosanja.toml` by default. With a snapshot, select its
 verified policy using `--snapshot-config` in place of `--config FILE`. This also
