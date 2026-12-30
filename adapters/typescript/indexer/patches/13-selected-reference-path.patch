@@ -1,0 +1,62 @@
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -70,4 +70,34 @@
+     };
+     return host;
++}
++// Relative imports can retain a different directory spelling from the project
++// reference. Keep configured documents distinct and only reuse an unambiguous
++// document already emitted inside this root.
++function selectedSource(root, configured, indexed) {
++    const local = new Set(configured);
++    const inside = file => {
++        const rel = path.relative(root, file);
++        return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
++    };
++    let selected;
++    return file => {
++        if (local.has(file) || indexed.has(file) || !inside(file)) {
++            return file;
++        }
++        const real = ts.sys.realpath(file);
++        if (!inside(real)) {
++            return file;
++        }
++        if (!selected) {
++            selected = new Map();
++            for (const name of indexed) {
++                if (inside(name)) {
++                    const key = ts.sys.realpath(name);
++                    selected.set(key, selected.has(key) ? undefined : name);
++                }
++            }
++        }
++        return selected.get(real) ?? file;
++    };
+ }
+ export class ProjectIndexer {
+@@ -111,5 +141,7 @@
+         // Every project of an index names a file by its path from one root, so a
+         // reference from another project has the symbol of the definition.
+-        this.packages = new Packages(options.cwd);
++        this.packages = new Packages(options.cwd, projectReferences?.length
++            ? selectedSource(options.cwd, config.fileNames, cache.indexedFiles)
++            : undefined);
+         this.indexedFiles = cache.indexedFiles;
+         this.sourceInfos = sourceInfos;
+--- a/dist/src/Packages.js
++++ b/dist/src/Packages.js
+@@ -5,5 +5,6 @@
+ export class Packages {
+     projectRoot;
+-    constructor(projectRoot) {
++    constructor(projectRoot, selectedSource) {
++        this.selectedSource = selectedSource;
+         // The project can be a directory or a tsconfig file, and either can be
+         // relative to the working directory, while file names are absolute.
+@@ -19,4 +20,5 @@
+             throw new Error(`unexpected error: path.normalize('${fileName}') !== ${fileName}`);
+         }
++        fileName = this.selectedSource?.(fileName) ?? fileName;
+         const owner = this.directorySymbol(path.dirname(fileName));
+         return ScipSymbol.global(

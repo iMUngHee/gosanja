@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.11`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.12`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -172,6 +172,14 @@ be built. Set `disableSourceOfProjectReferenceRedirect` in the caller's configur
 use ordinary module resolution. Workspace discovery selects packages for indexing.
 The compiler gets its project references from the configuration, using the adapter's
 selected path for each linked project.
+
+A relative import can spell the same file another way, for example by using
+`./lib/other` when the project reference uses a link `linked` to `lib`. In a project
+with explicit references, the indexer uses the spelling of an already indexed file
+when the import and the file resolve to the same physical file inside the root.
+This also works without a package name. Configured files keep their own names.
+The indexer does not choose between multiple documents for the same physical file,
+or follow an alias outside the root to join symbols.
 
 These follow from TypeScript's own rules and may surprise:
 
@@ -503,8 +511,4 @@ Limits that leave no gap:
   reach one external. A `package.json` with a `name` beside each keeps them apart. When the
   directories are scopes of one snapshot, such a reference stays an external and does not
   reach the other scope.
-- **An import through a link to an unnamed project.** When a referenced project has no named
-  `package.json` and the import spells its directory another way than the indexed path, such
-  as `./lib/other` for a project indexed under a link `linked` to `lib`, the reference is an
-  external. A `package.json` with a `name` in the project's directory joins it.
 - **Svelte, Vue and Astro components** are not indexed.

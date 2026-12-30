@@ -1,6 +1,7 @@
 // Which file a reference reaches, by where the named file lies and which package.json owns it.
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { installed, readJsonl, runEngine, scratch, writeTree } from "./support/world.ts";
@@ -22,10 +23,12 @@ function helperTargets(
   t: TestContext,
   files: Record<string, string>,
   scopes: string[] = [],
+  link?: { target: string; name: string },
 ): Targets {
   const dir = scratch(t);
   writeTree(dir, files);
   const root = path.join(dir, "root");
+  if (link) fs.symlinkSync(link.target, path.join(root, link.name));
   const out = path.join(dir, "snapshot");
   const adapters = installed(t);
   const layers = "base,syntax,build";
@@ -144,3 +147,30 @@ test("a malformed package.json inside the root leaves its files their path from 
   assert.deepEqual(refs, ["npm:.:lib/`other.ts`/helper()."]);
   assert.deepEqual(gaps, []);
 });
+
+for (const [indexed, imported] of [
+  ["linked", "lib"],
+  ["lib", "linked"],
+] as const) {
+  test(`an import via ${imported} reaches the same unnamed project indexed via ${indexed}`, (t) => {
+    const { refs, calls, gaps } = helperTargets(
+      t,
+      {
+        "root/tsconfig.json": JSON.stringify({
+          files: ["main.ts", "other.ts"],
+          references: [{ path: "./" + indexed }],
+        }),
+        "root/main.ts": caller("./" + imported + "/other"),
+        "root/other.ts": DECOY,
+        "root/lib/tsconfig.json": '{"compilerOptions":{"composite":true},"files":["other.ts"]}',
+        "root/lib/other.ts": TARGET,
+      },
+      [],
+      { target: "lib", name: "linked" },
+    );
+    const expected = ["npm:.:" + indexed + "/`other.ts`/helper()."];
+    assert.deepEqual(refs, expected);
+    assert.deepEqual(calls, expected);
+    assert.deepEqual(gaps, []);
+  });
+}

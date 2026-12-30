@@ -27,7 +27,7 @@ another one is replacing it at that moment. Each checks and replaces the output 
 ### TypeScript adapter: references between files without a named package.json
 
 A reference could reach the wrong file of the same name when no `package.json` with a
-`name` stood above the files. The adapter's indexer is `scip-typescript 0.6.2+gosanja.11`.
+`name` stood above the files. The adapter's indexer is `scip-typescript 0.6.2+gosanja.12`.
 
 - A reference out of the root, such as an import of `../shared/other`, reached the root's own
   `other.ts`, with no gap. It now reaches an external of the package `..`, for example
@@ -36,6 +36,10 @@ A reference could reach the wrong file of the same name when no `package.json` w
   from its own directory. They are now named from the root, so references and calls between
   the projects are joined, and a file no longer shares its symbols with a file of the same
   relative path in another project. The `identity-split` code is gone.
+- Imports and calls from a project with explicit references now reach the indexed
+  file when a relative import and the referenced project use different spellings of
+  the same directory through a symbolic link inside the root. This also covers
+  projects without a named package.
 - A `package.json` that is not valid JSON names no package. Before, its files were named
   like files at the root.
 
