@@ -19,19 +19,73 @@ what it does not claim.
 ## The command
 
 ```sh
+gosanja diff <old> <new>
 gosanja diff <old> <new> --out <dir>
 ```
 
-`<old>` and `<new>` are snapshot directories, as `gosanja index` writes them. Both must be of
-the engine's snapshot schema (0.9), each with exactly one scope, and each must pass
-`gosanja validate`; the diff checks this itself, without the sources, before it writes
-anything.
+Without `--out` the command prints a [summary](#the-summary) and writes no file. With it, the
+command writes the diff and prints nothing.
+
+`<old>` and `<new>` are snapshot directories, as `gosanja index` writes them, or snapshot
+bundles (`.gj`). Both must be of a snapshot schema the engine writes (0.9 for one scope, 0.10
+for several), and each must pass `gosanja validate`; the diff checks this itself, without the
+sources, before it writes anything.
 
 | Exit | When |
 | --- | --- |
-| 0 | the diff was written |
-| 2 | a usage error; an input of another schema version, or with no scope or several; an output path that is not allowed (below) |
+| 0 | the summary was printed or the diff was written, whatever they hold |
+| 2 | a usage error; an input of another schema version, a comparison bundle, or a 0.9 snapshot with no scope or several; an output path that is not allowed (below) |
 | 3 | an input that fails validation, with its first diagnostic; a file system failure |
+
+## The summary
+
+The summary answers which files now depend on which others, and which no longer do. `fixtures/diff-basic`
+gives:
+
+```text
+files: 1 added, 0 removed
+entities: 9 added, 4 removed, 6 changed
+gaps: 4 -> 5 (skipped-file 2 -> 3)
+not compared: build, calls
+
+file dependencies added: 1
+  src/lib.rs
+    src/bin/extra.rs:2 (new file)
+
+file dependencies removed: 0
+```
+
+A file depends on another when a recorded reference (`ref`) in it reaches a definition in the
+other. The dependencies are grouped by the file they reach. Each line below it is one file with
+such a reference and the line of the first, or of the first outside tests when there is one. So
+40 references from one file to another are one line. Calls are not counted beside the references
+they are made with.
+
+- **Tests.** A dependency that only tests have is listed apart, by the test marks of files and
+  entities. When a dependency is in both snapshots, but in one of them only in tests, it is
+  listed as added or removed with that note. `seen in tests only` says that other code in the
+  file may use the dependency too, in a reference the snapshot lacks or could not link. Where
+  the two snapshots have different syntax or build layers for a file, they mark tests
+  differently, and the summary says that it does not tell tests apart.
+- **Missing facts.** A dependency is `possibly added` or `possibly removed`, with the reason,
+  when the snapshot without it may have missed it. That is so when this snapshot
+  - could not read one of the files or place a position in it, or did not index its scope;
+  - has an import without a module in the file, a reference to a name that several scopes
+    declare, or more references without an owner than the other snapshot;
+  - has a definition of the name in each of several files; or
+  - shows the dependency in tests only, and the other snapshot lacks test marks of the files.
+
+  The first line counts files in the same way.
+- **What is not listed.** The summary gives two numbers for each side: references to a name of
+  this project that has no definition file or several, such as a Go package, and references
+  without an owner, such as a Go import, together with imports without a module. Added and
+  removed speak of the recorded references. Where the number of references without an owner
+  did not grow, a dependency may still be among them, such as a blank import in Go. Weigh the
+  gap counts as well: an `opaque-region` or a `layer-diagnostic` gap does not hold a dependency.
+- **Moves.** A file that moved is a removed and an added file, with its dependencies.
+
+The text is for reading and may change. A program should read the files that `--out` writes, or
+the report of `gosanja structure check --previous <old> --format json`.
 
 ## What it writes
 

@@ -24,6 +24,9 @@ attachment or evaluates a bare policy in the input directory, or one
 selected with `--config` when there are no structure members. Use
 `--without-structure-report` to skip the policy and report on either
 export. See [snapshot bundles](spec/snapshot-bundle.md).
+`diff OLD NEW` prints which files gained or lost a dependency on another file,
+with a first line for each, and writes nothing. The text is for people. Add
+`--out <dir>` for the complete rows.
 Use `diff OLD NEW --bundle --out comparison.gj` to carry both snapshots
 and their diff in one file. `validate comparison.gj` checks the ordered
 pair and recomputes the diff. `unpack` restores `old/`, `new/` and

@@ -19,6 +19,7 @@ pub(super) const USAGE: &str = "usage:
   gosanja llms
   gosanja validate <snapshot> [--root <dir>]
   gosanja validate <comparison.gj>
+  gosanja diff <old> <new>
   gosanja diff <old> <new> --out <dir>
   gosanja diff <old> <new> --bundle --out <file.gj>
   gosanja structure check <snapshot> [--previous <snapshot>]

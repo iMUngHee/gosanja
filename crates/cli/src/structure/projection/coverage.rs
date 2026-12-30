@@ -210,7 +210,7 @@ fn add_gap_coverage<'a>(
         };
         let prevents_judgment = !gap_in_tests
             && (file.is_none() || !groups.is_empty())
-            && (document_missing(gap) || syntax_loss || position_loss || skipped);
+            && (gap.loses_base_facts() || syntax_loss || skipped);
         if prevents_judgment {
             graph.uncertain_file(&groups, position_loss);
             if syntax_loss || skipped && syntax_required {

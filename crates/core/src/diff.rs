@@ -89,11 +89,27 @@ fn describe_side(snapshot: &ReadSnapshot, legacy: Option<&Scope>) -> Side {
     }
 }
 
+/// A comparison with the validated snapshots it describes.
+#[derive(Debug)]
+pub struct Compared {
+    pub old: ReadSnapshot,
+    pub new: ReadSnapshot,
+    pub comparison: Comparison,
+}
+
 /// Validate and compare two snapshots without reading source files.
 ///
 /// # Errors
 /// Returns a version or scope refusal, or a diagnostic for an invalid input.
 pub fn compare(old: &Path, new: &Path) -> Result<Comparison, CompareError> {
+    compare_snapshots(old, new).map(|compared| compared.comparison)
+}
+
+/// Compare two snapshots as [`compare`] does and keep the rows that were read.
+///
+/// # Errors
+/// Returns a version or scope refusal, or a diagnostic for an invalid input.
+pub fn compare_snapshots(old: &Path, new: &Path) -> Result<Compared, CompareError> {
     compare_inputs(old, new, |files, input| input.read_tables(files))
 }
 
@@ -101,7 +117,7 @@ fn compare_inputs(
     old: &Path,
     new: &Path,
     load_tables: impl Fn(&mut SnapshotFiles, &mut Input),
-) -> Result<Comparison, CompareError> {
+) -> Result<Compared, CompareError> {
     use crate::validate;
     use gosanja_schema::compat::Refusal;
     let prepare = |path| {
@@ -146,7 +162,12 @@ fn compare_inputs(
     };
     let (left, old_symbols) = load(old_input, old_files, old_rows, old_mode)?;
     let (right, new_symbols) = load(new_input, new_files, new_rows, new_mode)?;
-    compare_rows(&left, &right, &old_symbols, &new_symbols)
+    let comparison = compare_rows(&left, &right, &old_symbols, &new_symbols)?;
+    Ok(Compared {
+        old: left,
+        new: right,
+        comparison,
+    })
 }
 
 /// The comparisons left out, as `spec/diff.md` ("What is not compared") decides them, sorted.

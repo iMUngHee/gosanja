@@ -1,12 +1,18 @@
+use std::io::{self, Write};
+
 use gosanja_core::bundle::{
     ArchiveOptions, Opened, SnapshotInputRefused, StructureExport, StructureLayout,
 };
+use gosanja_core::diff::{self, CompareError};
 use gosanja_core::write::{self, FsSource, SourceReader};
 use gosanja_core::{bundle, publish, validate};
 use gosanja_schema::bundle::STRUCTURE_POLICY_NAME;
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, VALIDATION_FAILED, fail, usage};
 use crate::structure::AttachmentPolicy;
+
+mod summary;
+use summary::Summary;
 
 pub(super) fn validate(options: &Options) -> Result<(), Failure> {
     let [snapshot] = options.positional.as_slice() else {
@@ -156,12 +162,19 @@ pub(super) fn unpack(options: &Options) -> Result<(), Failure> {
     bundle::unpack(bundle, out).map_err(|error| fail(error.exit_code(), error.to_string()))
 }
 
-/// Compares two snapshots and publishes the diff. Nothing is written unless both inputs are
-/// readable, of this engine's schema, valid and of one scope each.
+/// Compares two snapshots and publishes the diff, or describes it on stdout when no output is
+/// named. Nothing is written unless both inputs are readable, of this engine's schema and valid.
 pub(super) fn diff(options: &Options) -> Result<(), Failure> {
     let [old, new] = options.positional.as_slice() else {
         return Err(usage("diff takes two snapshots"));
     };
+    if options.get("--out").is_none() && !options.has("--bundle") {
+        let compared = diff::compare_snapshots(old, new).map_err(|e| refused(&e))?;
+        let mut stdout = io::stdout().lock();
+        return write!(stdout, "{}", Summary(&compared))
+            .and_then(|()| stdout.flush())
+            .map_err(|e| fail(INPUT_FAILED, e.to_string()));
+    }
     let out = options.require("--out")?;
     if options.has("--bundle") {
         return publish::publish_bundle(&[old, new], out, |_, file| {
@@ -169,19 +182,17 @@ pub(super) fn diff(options: &Options) -> Result<(), Failure> {
         })
         .map_err(|error| fail(error.exit_code(), error.to_string()));
     }
-    let comparison = gosanja_core::diff::compare(old, new).map_err(|e| {
-        let code = match &e {
-            gosanja_core::diff::CompareError::Invalid(diagnostic)
-                if diagnostic.code != "comparison-kind" =>
-            {
-                INPUT_FAILED
-            }
-            _ => REFUSED,
-        };
-        fail(code, e.to_string())
-    })?;
+    let comparison = diff::compare(old, new).map_err(|e| refused(&e))?;
     publish::publish_guarded(&[old, new], gosanja_schema::diff::FORMAT, out, |stage| {
         write::write_diff(stage, &comparison)
     })
     .map_err(|e| fail(e.exit_code(), e.to_string()))
+}
+
+fn refused(error: &CompareError) -> Failure {
+    let code = match error {
+        CompareError::Invalid(diagnostic) if diagnostic.code != "comparison-kind" => INPUT_FAILED,
+        _ => REFUSED,
+    };
+    fail(code, error.to_string())
 }

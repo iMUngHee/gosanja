@@ -796,6 +796,23 @@ pub struct GapRow {
 }
 
 impl GapRow {
+    /// Whether facts of the base layer were lost: a document, the position of a reference or a
+    /// row. A relation that is absent from the named file or scope may then exist in the code.
+    #[must_use]
+    pub fn loses_base_facts(&self) -> bool {
+        let base = matches!(self.layer, None | Some(Layer::Base));
+        match self.gap {
+            GapKind::SourceUnavailable
+            | GapKind::UndecodableDocument
+            | GapKind::DocumentOutsideRoot
+            | GapKind::UnknownFile => true,
+            GapKind::SkippedFile => self.layer == Some(Layer::Base),
+            GapKind::PositionOutOfRange => base,
+            GapKind::UnknownValue => base || self.layer == Some(Layer::Unknown),
+            _ => false,
+        }
+    }
+
     /// A gap of the given kind with only its provenance set.
     #[must_use]
     pub fn new(gap: GapKind, src: impl Into<String>) -> Self {

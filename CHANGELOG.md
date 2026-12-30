@@ -17,6 +17,17 @@ See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
 The core writer now shares the comparison result type with the diff engine
 through a private module. Consumers keep using `gosanja_core::diff::Comparison`.
 
+### Comparison summary
+
+- `gosanja diff OLD NEW` without `--out` prints which files gained or lost a dependency on
+  another file, with the first line of each, and writes no file. It lists dependencies of tests
+  apart, and marks a dependency as possibly added or removed when the other snapshot may have
+  missed it. Previously, the command needed `--out`. With `--out` it writes the same files and
+  prints nothing, as before. See [the summary](docs/diff.md#the-summary).
+- `gosanja_core::diff::compare_snapshots` returns the comparison together with the two snapshots
+  it read. `gosanja_schema::snapshot::GapRow::loses_base_facts` tells whether a gap can hide a
+  relation of the base layer.
+
 ### Viewer navigation and recovery
 
 - Compare can open the first changed file under the current map level.

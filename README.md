@@ -70,9 +70,11 @@ says what the option does and does not change.
 To compare two snapshots of one project:
 
 ```sh
-cargo run -p gosanja -- diff fixtures/diff-basic/old/expected \
-    fixtures/diff-basic/new/expected --out /tmp/gosanja-diff-demo
+cargo run -p gosanja -- diff fixtures/diff-basic/old/expected fixtures/diff-basic/new/expected
 ```
+
+This prints which files gained or lost a dependency on another file. Add `--out <dir>` to write
+every difference instead.
 
 A row of the diff says that one snapshot holds a statement and the other does not, never that
 the code changed, and a rename or move is only ever suggested. [docs/diff.md](docs/diff.md)
