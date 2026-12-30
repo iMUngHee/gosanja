@@ -24,12 +24,18 @@ impl<'a> Listing<'a> {
         &self,
         out: &mut fmt::Formatter<'_>,
         title: &str,
-        heading: impl Fn(&str) -> String,
+        present: &FileGraph<'_>,
+        absent: &FileGraph<'_>,
+        only_here: &str,
     ) -> fmt::Result {
         let count: usize = self.targets.values().map(Vec::len).sum();
         writeln!(out, "\n{title}: {count}")?;
         for (target, lines) in &self.targets {
-            writeln!(out, "  {}", heading(target))?;
+            writeln!(
+                out,
+                "  {target}{}",
+                mark(present, absent, target, only_here)
+            )?;
             for line in lines {
                 writeln!(out, "    {line}")?;
             }
@@ -63,17 +69,17 @@ impl<'a> Differences<'a> {
                 site.range().start().0 + 1,
                 mark(present, absent, from, only_here)
             );
-            let which = |test: &dyn Fn(&str) -> bool| {
-                let files: Vec<_> = [from, to].into_iter().filter(|&path| test(path)).collect();
-                files.join(", ")
-            };
             let mut reasons = Vec::new();
             let had_both = ![from, to]
                 .into_iter()
                 .any(|path| is_only_in(present, absent, path));
             // Without one of its files there was no dependency, whatever else is missing.
             if had_both {
-                let incomplete = which(&|path| absent.may_miss(present, path));
+                let incomplete = [from, to]
+                    .into_iter()
+                    .filter(|path| absent.may_miss(present, path))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if !incomplete.is_empty() {
                     reasons.push(format!(
                         "{} snapshot lacks facts of {incomplete}",
@@ -93,7 +99,11 @@ impl<'a> Differences<'a> {
             }
             if other.is_some() {
                 let _ = write!(line, " ({} snapshot: tests only)", absent.name);
-                let unmarked = which(&|path| present.withheld_marks(absent, path));
+                let unmarked = [from, to]
+                    .into_iter()
+                    .filter(|path| present.withheld_marks(absent, path))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if !unmarked.is_empty() {
                     reasons.push(format!(
                         "{} snapshot lacks test marks of {unmarked}",
@@ -238,10 +248,13 @@ impl Display for Summary<'_> {
             ("added", &added, &new, &old, " (new file)"),
             ("removed", &removed, &old, &new, " (removed file)"),
         ] {
-            let heading = |path: &str| format!("{path}{}", mark(present, absent, path, only_here));
-            differences
-                .settled
-                .write(f, &format!("file dependencies {verb}"), heading)?;
+            differences.settled.write(
+                f,
+                &format!("file dependencies {verb}"),
+                present,
+                absent,
+                only_here,
+            )?;
             for (listing, title) in [
                 (
                     &differences.tests,
@@ -253,7 +266,7 @@ impl Display for Summary<'_> {
                 ),
             ] {
                 if !listing.targets.is_empty() {
-                    listing.write(f, &title, heading)?;
+                    listing.write(f, &title, present, absent, only_here)?;
                 }
             }
         }
