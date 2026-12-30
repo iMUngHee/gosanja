@@ -32,7 +32,9 @@ pub(super) enum Finding<'a> {
         count: usize,
         held: bool,
     },
-    Unused(Direction<'a>),
+    Unused {
+        direction: Direction<'a>,
+    },
 }
 
 impl<'a> Review<'a> {
@@ -42,7 +44,7 @@ impl<'a> Review<'a> {
             | Finding::BasisChanged
             | Finding::UncertainPairs
             | Finding::Permission { held: true, .. } => Status::Indeterminate,
-            Finding::Pairs { count: 0, .. } | Finding::Unused(_) | Finding::AddedRule => {
+            Finding::Pairs { count: 0, .. } | Finding::Unused { .. } | Finding::AddedRule => {
                 Status::NoObservedViolations
             }
             Finding::Placement { .. } | Finding::Pairs { .. } | Finding::Permission { .. } => {
@@ -186,7 +188,7 @@ fn permissions<'a>(review: &mut Review<'a>, row: &RuleReport<'a>, before: &Rule)
                     held: true,
                 }
             } else {
-                Finding::Unused(d)
+                Finding::Unused { direction: d }
             };
             review.record(row.name, finding);
         }

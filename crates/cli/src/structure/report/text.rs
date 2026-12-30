@@ -421,7 +421,7 @@ pub(in crate::structure) fn write_review(
                     d.from, d.to, d.scope
                 )?;
             }
-            Finding::Unused(d) => writeln!(
+            Finding::Unused { direction: d } => writeln!(
                 out,
                 "new permission {} -> {} ({}) · no use observed",
                 d.from, d.to, d.scope
