@@ -1,12 +1,5 @@
 // scip-typescript publishes no type declarations. These describe the interfaces used from
-// Packages.js, FileIndexer.js and ProjectIndexer.js in the pinned 0.6.2.
-declare module "@sourcegraph/scip-typescript/dist/src/Packages.js" {
-  export class Packages {
-    constructor(projectRoot: string);
-    symbol(fileName: string): { readonly value: string };
-  }
-}
-
+// FileIndexer.js and ProjectIndexer.js in the pinned 0.6.2.
 declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
   import type { Index } from "@scip-code/scip";
   import type {

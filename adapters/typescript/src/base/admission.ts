@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type Document, type SymbolInformation, SymbolRole } from "@scip-code/scip";
-import { Packages } from "@sourcegraph/scip-typescript/dist/src/Packages.js";
+import type { Document, SymbolInformation } from "@scip-code/scip";
 import type { Skipped } from "../contract.ts";
 import { hasControl, inside, wellFormed } from "../paths.ts";
 import type { Admitted, Field } from "../scip.ts";
@@ -19,7 +18,6 @@ interface Admission {
 // admit judges each document. It returns a failure code when the index as a whole cannot be
 // published.
 export function admit(root: string, fields: Field[]): Admission | string {
-  const packages = new Packages(root);
   const kept: Admitted[] = [];
   const dropped = new Set<Field>();
   const skipped: Skipped[] = [];
@@ -58,16 +56,6 @@ export function admit(root: string, fields: Field[]): Admission | string {
       dropped.add(field);
       skipped.push({ file: rel, code: source.code });
       continue;
-    }
-    const module = document.occurrences.find(
-      (occurrence) =>
-        (occurrence.symbolRoles & SymbolRole.Definition) !== 0 &&
-        occurrence.range.length === 3 &&
-        occurrence.range.every((n) => n === 0) &&
-        occurrence.symbol.endsWith("/"),
-    );
-    if (module !== undefined && module.symbol !== packages.symbol(abs).value) {
-      skipped.push({ file: rel, code: "identity-split" });
     }
     kept.push({ rel, abs, text: source.text, document });
     symbols.push(...documentSymbols(document));

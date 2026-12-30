@@ -24,6 +24,31 @@ change may break compatibility, and an entry here says so when it does.
 A command that writes a snapshot, diff or structure output no longer refuses it, or fails, because
 another one is replacing it at that moment. Each checks and replaces the output in its turn.
 
+### TypeScript adapter: references between files without a named package.json
+
+A reference could reach the wrong file of the same name when no `package.json` with a
+`name` stood above the files. The adapter's indexer is `scip-typescript 0.6.2+gosanja.11`.
+
+- A reference out of the root, such as an import of `../shared/other`, reached the root's own
+  `other.ts`, with no gap. It now reaches an external of the package `..`, for example
+  `` npm:..:`other.ts`/helper(). ``.
+- A project named in `references` that has no `package.json` of its own had its files named
+  from its own directory. They are now named from the root, so references and calls between
+  the projects are joined, and a file no longer shares its symbols with a file of the same
+  relative path in another project. The `identity-split` code is gone.
+- A `package.json` that is not valid JSON names no package. Before, its files were named
+  like files at the root.
+
+Definitions keep their keys when each project's directory has a `package.json` with a `name`.
+The keys of the other files described here change, and so do those of externals for unnamed
+files outside the root. Index both revisions again before comparing them, and update saved links
+and policies that name such keys.
+
+In a snapshot of several scopes, a reference to a file directly in another scope's directory was
+joined to it by its file name alone, which could also be the wrong scope's file. Without a named
+`package.json` such a reference is now an external. Give the other scope a `package.json` with a
+`name` to join it.
+
 ### Viewer search and test filters
 
 - In Compare, **Ctrl+K** and **Command+K** find commands only. Previously, a

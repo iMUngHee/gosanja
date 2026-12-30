@@ -77,10 +77,12 @@ Read from the published `dist/src` of 0.6.2 (`main.js`, `ProjectIndexer.js`, `Fi
   and `src/tsconfig.json` and `test/tsconfig.json` without a `package.json` beside them;
   `src/lib.ts` got `npm . . lib.ts/` where `Packages(root)` gives `npm app 1.0.0 src/lib.ts/`,
   and the reference in `test/t.ts` was to `npm app 1.0.0 src/lib.ts/lib().`, which no document
-  defines: every document of the scope was split. The tests "a referenced project without a
-  named package.json is kept and listed as identity-split" and "ts-flow without the lib's
-  package.json …" in `adapters/typescript/test/base.test.ts` hold smaller layouts. A file
-  outside the root with no named `package.json` above it is named by its file name alone.
+  defines: every document of the scope was split. A file outside the project's directory with
+  no named `package.json` above it is named by its file name alone, in the package `.` that
+  the root's own files have, so a reference to `../shared/other.ts` was a reference to the
+  root's `other.ts`. The adapter's patch `12-file-identity-root.patch` names every file of a
+  run from one root and puts a file outside it in the package `..`;
+  `adapters/typescript/test/file-identity.test.ts` holds these layouts.
 - **Extents.** `enclosingRange` is given for functions, enums, type aliases, classes,
   methods, interfaces, constructors, and variables whose value is a function (the whole
   statement when it declares one name); not for accessors, properties, namespaces or other

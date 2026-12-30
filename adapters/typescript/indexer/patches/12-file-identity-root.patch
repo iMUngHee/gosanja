@@ -1,0 +1,44 @@
+--- a/dist/src/Packages.js
++++ b/dist/src/Packages.js
+@@ -20,12 +20,14 @@
+         }
+         const owner = this.directorySymbol(path.dirname(fileName));
+         return ScipSymbol.global(
+-        // A file outside the project root without a package.json above it keeps
+-        // only its file name, so symbols don't depend on where it's checked out.
+-        owner.isEmpty() ? ScipSymbol.anonymousPackage() : owner, packageDescriptor(path.basename(fileName)));
++        // A file outside the project root without a named package.json above it
++        // keeps only its file name, so symbols don't depend on where it's checked
++        // out. Its package is `..`: under the root's own `.` it would share the
++        // symbol of a file of that name at the root.
++        owner.isEmpty() ? ScipSymbol.package('..', '.') : owner, packageDescriptor(path.basename(fileName)));
+     }
+     // Returns an empty symbol for a directory outside the project root that has
+-    // no package.json in it or in any of its parent directories.
++    // no named package.json in it or in any of its parent directories.
+     directorySymbol(directory) {
+         const fromCache = this.cache.get(directory);
+         if (fromCache) {
+@@ -55,8 +57,8 @@
+             }
+         }
+         catch (error) {
++            // It names no package either, so the parent directories decide.
+             console.error(`error parsing ${packageJsonPath}`, error);
+-            return this.cached(directory, ScipSymbol.anonymousPackage());
+         }
+         if (directory === this.projectRoot) {
+             // Don't look for package.json in a parent directory of the root.
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -108,7 +108,9 @@
+             this.program = ts.createProgram(rootNames, config.options, host);
+         }
+         this.checker = this.program.getTypeChecker();
+-        this.packages = new Packages(options.projectRoot);
++        // Every project of an index names a file by its path from one root, so a
++        // reference from another project has the symbol of the definition.
++        this.packages = new Packages(options.cwd);
+         this.indexedFiles = cache.indexedFiles;
+         this.sourceInfos = sourceInfos;
+     }

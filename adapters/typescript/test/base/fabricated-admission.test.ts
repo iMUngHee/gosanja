@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { create, toBinary } from "@bufbuild/protobuf";
-import { DocumentSchema, IndexSchema, OccurrenceSchema, SymbolRole } from "@scip-code/scip";
 import { copyFixture, index, scratch, stubIndexer } from "../support/world.ts";
 import { project, base } from "./support.ts";
 import { fabricated, MODULE } from "./scip-fixture.ts";
@@ -116,44 +114,6 @@ for (const [name, document] of [
     assert.deepEqual(fs.readdirSync(indexed.out), ["result.json"]);
   });
 }
-
-test("the module is the definition of the file's own symbol at [0, 0, 0], and nothing else", (t) => {
-  const root = path.join(scratch(t), "ts-basic");
-  copyFixture("ts-basic", root);
-  const dir = scratch(t);
-  const other = "scip-typescript npm other 1.0.0 src/`index.ts`/";
-  const D = SymbolRole.Definition;
-  // Each occurrence before the module's own misses one of its marks; were it taken for the
-  // module, its symbol would differ from the file's and the file would be listed as split.
-  const occurrences = [
-    { symbol: other, range: [0, 0, 0], symbolRoles: 0 },
-    { symbol: other, range: [0, 0, 0, 0], symbolRoles: D },
-    { symbol: other, range: [0, 0, 1], symbolRoles: D },
-    { symbol: other, range: [0, 1, 0], symbolRoles: D },
-    { symbol: `${other}x.`, range: [0, 0, 0], symbolRoles: D },
-    { symbol: MODULE, range: [0, 0, 0], symbolRoles: D },
-  ];
-  const file = path.join(dir, "index.scip");
-  fs.writeFileSync(
-    file,
-    Buffer.concat([
-      fs.readFileSync(fabricated(dir, {})),
-      toBinary(
-        IndexSchema,
-        create(IndexSchema, {
-          documents: [
-            create(DocumentSchema, {
-              relativePath: "src/index.ts",
-              occurrences: occurrences.map((occurrence) => create(OccurrenceSchema, occurrence)),
-            }),
-          ],
-        }),
-      ),
-    ]),
-  );
-  const indexed = index(t, root, "base", stubIndexer(dir, { index: file }));
-  assert.deepEqual(base(indexed), { status: "ok" });
-});
 
 test("a configured file the indexer omits is too large only past 1,000,000 bytes after a byte order mark", (t) => {
   const BOM = "\uFEFF";

@@ -17,7 +17,7 @@ declaration, and nothing is claimed about what runs.
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.10`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.11`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -176,8 +176,7 @@ selected path for each linked project.
 These follow from TypeScript's own rules and may surprise:
 
 - A project referenced under two spellings, such as a directory and a link to it inside the
-  root, is indexed twice: its files are published under both paths, as two targets, and their
-  definitions collide.
+  root, is indexed once, under one of them.
 - Once a config gives `exclude`, TypeScript no longer leaves out the `outDir` by default, so
   emitted `.js` and `.d.ts` files under an `include` such as `**/*` become documents.
 - A configured file that TypeScript cannot open is neither a document nor a gap: a link to
@@ -217,7 +216,7 @@ inside the root): it exits 2 and writes nothing.
 ## What the base layer says
 
 The adapter rewrites scip-typescript's index only to drop a document; the records it keeps are
-written back byte for byte, in their order. Each dropped or partly trusted document is a
+written back byte for byte, in their order. Each dropped document is a
 `skipped-file` gap of the base layer, and the other documents are unaffected:
 
 | Code | Document |
@@ -226,23 +225,22 @@ written back byte for byte, in their order. Each dropped or partly trusted docum
 | `path-unsupported` | a file whose path holds a control character, such as a tab. It is dropped |
 | `source-unsupported` | a file that starts with a byte order mark or holds a carriage return not followed by a line feed, U+2028 or U+2029. TypeScript ends a line or counts a column there differently from the engine, so the index's positions would name the wrong text. It is dropped |
 | `source-not-utf8` | a file that is not UTF-8. It is dropped |
-| `identity-split` | a file of a referenced project with no `package.json` naming a package between the file and the project's directory. The document is kept; see below |
 | `source-too-large` | a configured file of more than 1,000,000 bytes, not counting a leading byte order mark, which scip-typescript skips |
 | `configured-source-omitted` | another configured file for which scip-typescript wrote no document |
 
 A configured file that is a link leading out of the root is published as the indexer wrote it,
 and the engine reports it as a `document-outside-root` gap.
 
-**Referenced projects need a named `package.json`.** scip-typescript names a definition by the
-nearest `package.json` with a `name` above its file, and stops looking at the directory of the
-project being indexed. A file of a referenced project with no such `package.json` between it
-and the project's directory gets a symbol relative to that directory, while the root project's
-references to it use the path from the root. Its definitions, references and syntax rows agree
-with one another and are kept; its cross-project references are not joined: a call into it
-from the root project reaches an external, and two such files with one relative path, in two
-projects, are one collision group with a `symbol-collision` gap. The fix in the project is a
-`package.json` with a `name` in each referenced project's directory, as a monorepo's packages
-usually have.
+**Files are named from the root.** scip-typescript names a definition by the nearest
+`package.json` with a `name` above its file and the path from there. A file inside the root
+with no such `package.json` up to the root is named by its path from the root, in every
+project that reads it, so a call from one project into another is joined whether or not the
+referenced project has a `package.json`. A `package.json` that is not valid JSON names no
+package.
+
+A file outside the root with no named `package.json` above it is an external of the package
+`..`, by its file name alone, such as `` npm:..:`other.ts`/helper(). ``. The name leaves out
+where the file lies, which can differ between machines.
 
 Other readings of the index:
 
@@ -499,13 +497,14 @@ Limits that leave no gap:
   are in no outline. No such file has been seen: the adapter guards against the case.
 - **A file that scip-typescript indexed only in part**, because its visitor failed on one
   file, is published as the indexer wrote it: the indexer reports this only in its log.
-- **A file outside the root or outside a referenced project's directory with no named
-  `package.json` above it** is named by its file name alone. A reference into it, and a
-  declared call on it, can then join the definition of a root-level file of the same name
-  when the root has no named `package.json` either.
-- **A split file's twin.** A file listed as `identity-split` can share its symbols with a file
-  of another project, its twin: a root-level file of the same name in a root without a named
-  `package.json`, for instance. Both kept, they are a collision group with its gap; when either
-  is dropped (for a byte order mark, say), the references meant for it join the other's
-  definition with no collision gap.
+- **Files of one name outside the root.** Two files outside the root that no named
+  `package.json` owns and that share a file name, such as `../a/index.ts` and
+  `../b/index.ts`, share their symbols: references to a definition of the same name in each
+  reach one external. A `package.json` with a `name` beside each keeps them apart. When the
+  directories are scopes of one snapshot, such a reference stays an external and does not
+  reach the other scope.
+- **An import through a link to an unnamed project.** When a referenced project has no named
+  `package.json` and the import spells its directory another way than the indexed path, such
+  as `./lib/other` for a project indexed under a link `linked` to `lib`, the reference is an
+  external. A `package.json` with a `name` in the project's directory joins it.
 - **Svelte, Vue and Astro components** are not indexed.

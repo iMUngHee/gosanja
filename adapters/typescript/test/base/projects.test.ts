@@ -145,25 +145,6 @@ test("a directory whose name begins with two dots is inside the root", (t) => {
   assert.deepEqual(documents, ["..lib/a.ts", "..sub/b.ts", "src/m.ts"]);
 });
 
-test("a referenced project without a named package.json is kept and listed as identity-split", (t) => {
-  const root = project(t, {
-    "tsconfig.json": '{"include":["src"],"references":[{"path":"./packages/lib"}]}',
-    "src/main.ts": 'import { libf } from "../packages/lib/src/lib.ts";\nexport const v = libf();\n',
-    "packages/lib/tsconfig.json":
-      '{"compilerOptions":{"composite":true,"allowImportingTsExtensions":true,"noEmit":true},"include":["src"]}',
-    "packages/lib/src/lib.ts": "export function libf() { return 1; }\n",
-  });
-  const indexed = index(t, root);
-  assert.deepEqual(base(indexed), {
-    status: "ok",
-    skipped: [{ file: "packages/lib/src/lib.ts", code: "identity-split" }],
-  });
-  const documents = readStream(fs.readFileSync(path.join(indexed.out, "index.scip")))
-    .fields.flatMap((field) => (field.document ? [field.document.relativePath] : []))
-    .sort();
-  assert.deepEqual(documents, ["packages/lib/src/lib.ts", "src/main.ts"]);
-});
-
 test("a referenced project with a named package.json has the scope's identities", (t) => {
   const root = project(t, {
     "tsconfig.json": '{"include":["src"],"references":[{"path":"./packages/lib"}]}',
@@ -192,20 +173,20 @@ test("a config reached by several spellings is one project", (t) => {
     );
 });
 
-test("ts-flow without the lib's package.json keeps the lib's document and lists it as identity-split", (t) => {
+test("ts-flow without the lib's package.json keeps the lib's document and names it from the root", (t) => {
   const root = path.join(scratch(t), "ts-flow");
   copyFixture("ts-flow", root);
   fs.rmSync(path.join(root, "packages", "lib", "package.json"));
   const indexed = index(t, root, "base");
   assert.deepEqual(base(indexed), {
     status: "ok",
-    skipped: [
-      { file: "packages/lib/src/index.ts", code: "identity-split" },
-      { file: "src/Badge.svelte", code: "unsupported-document" },
-    ],
+    skipped: [{ file: "src/Badge.svelte", code: "unsupported-document" }],
   });
-  const documents = readStream(
-    fs.readFileSync(path.join(indexed.out, "index.scip")),
-  ).fields.flatMap((field) => (field.document ? [field.document.relativePath] : []));
-  assert.ok(documents.includes("packages/lib/src/index.ts"));
+  const lib = readStream(fs.readFileSync(path.join(indexed.out, "index.scip"))).fields.find(
+    (field) => field.document?.relativePath === "packages/lib/src/index.ts",
+  );
+  assert.equal(
+    lib?.document?.occurrences[0]?.symbol,
+    "scip-typescript npm ts-flow 0.1.0 packages/lib/src/`index.ts`/",
+  );
 });
