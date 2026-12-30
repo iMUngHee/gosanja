@@ -756,10 +756,10 @@ function Viewer({
 
   const search = useMemo(
     () =>
-      overview && !parked && worker.current
+      !comparing && overview && !parked && worker.current
         ? projectSearch(worker.current.send)
         : undefined,
-    [overview, parked],
+    [comparing, overview, parked],
   );
   const screen: ShellScreen = comparing
     ? "compare"
@@ -822,7 +822,6 @@ function Viewer({
   const toggleDirection = () =>
     changeDirection(mapDirection === "right" ? "down" : "right");
   const openResult = (row: Row) => {
-    if (comparing) selectMode(false, "Structure");
     setAction({ id: ++actionId.current, kind: "result", row });
   };
   const chosenSummaryInput = summary.previous?.input;

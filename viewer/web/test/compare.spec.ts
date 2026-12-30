@@ -1282,6 +1282,39 @@ test("the snapshot navigation opens Compare and browser Back restores the snapsh
   ).toBeVisible();
 });
 
+test("Compare limits Find to commands until the map is restored", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en&snapshot=/snap/snapshot-bundle/");
+  await expect(
+    page.locator(".compound-map-surface canvas[data-ready=true]"),
+  ).toBeVisible();
+  await openComparison(page);
+  await pickFiles(
+    page.getByRole("button", { name: "Choose comparison file (.gj)" }),
+    archiveFixture,
+  );
+  await expect(page.locator(".shell-status")).toContainText("old → new");
+  const find = page.getByRole("dialog", { name: "Find" });
+  const box = find.getByRole("textbox");
+  await page.keyboard.press("Control+k");
+  await box.fill("render");
+  await expect(find.getByRole("status")).toContainText("No commands match");
+  await expect(box).toHaveAccessibleName("Find commands only");
+  await expect(find.getByRole("option")).toHaveCount(0);
+  await box.press("Enter");
+  await expect(find).toBeVisible();
+  await box.fill("Settings");
+  await expect(find.getByRole("option", { name: /Settings/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  await page.keyboard.press("Control+k");
+  await box.fill("render");
+  await expect(
+    find.getByRole("option", { name: /render src\/views.rs/ }),
+  ).toBeVisible();
+});
+
 test("a comparison bundle shows model counts for the selected scope", async ({
   page,
 }) => {

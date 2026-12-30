@@ -54,6 +54,7 @@ export function CommandDialog({
     result?: SearchMatches;
     failed?: boolean;
   }>();
+  const placeholder = search ? copy.commandPlaceholder : copy.commandsOnly;
   const value = query.trim();
   const commandOnly = value.startsWith(">");
   const isSearch = Boolean(value && !commandOnly && search);
@@ -78,7 +79,8 @@ export function CommandDialog({
     };
   }, [open, value, search, commandOnly]);
 
-  const currentResult = matches?.query === value ? matches : undefined;
+  const currentResult =
+    isSearch && matches?.query === value ? matches : undefined;
   const found = currentResult?.result?.rows ?? [];
   const commandQuery = (
     commandOnly ? value.slice(1).trim() : value
@@ -121,12 +123,10 @@ export function CommandDialog({
           setIndex(0);
         }}
       >
-        <Label className="shell-visually-hidden">
-          {copy.commandPlaceholder}
-        </Label>
+        <Label className="shell-visually-hidden">{placeholder}</Label>
         <Input
           autoFocus
-          placeholder={copy.commandPlaceholder}
+          placeholder={placeholder}
           aria-controls={total ? listId : undefined}
           aria-activedescendant={activeId}
           autoComplete="off"
@@ -226,7 +226,9 @@ export function CommandDialog({
                 ? messages.requestFailed
                 : isSearch && !currentResult
                   ? messages.startWorker
-                  : copy.noResult(value)
+                  : isSearch
+                    ? copy.noResult(value)
+                    : copy.noCommand(value)
             }
           />
         </div>

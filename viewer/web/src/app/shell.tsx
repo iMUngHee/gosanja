@@ -108,7 +108,7 @@ export function ViewerShell({
           shortcutKey="K"
         >
           <AtlasIcon name="search" />
-          <span>{copy.commandPlaceholder}</span>
+          <span>{overview ? copy.commandPlaceholder : copy.commandsOnly}</span>
           <kbd>{shortcut("K").label}</kbd>
         </ShortcutButton>
         <div className="shell-title-actions">

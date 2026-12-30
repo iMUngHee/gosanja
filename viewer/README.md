@@ -13,9 +13,13 @@ select across the rendered rows. The read-only selection field initially selects
 the recorded body or the current search match when available. Syntax colors for
 Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
 
-Press **Ctrl+K** or **Command+K** to focus definition search. Opening a source
-location selects its file in the tree. In relationship evidence, **Previous
-site** and **Next site** step through the recorded locations. Source starts
+Press **Ctrl+K** or **Command+K** to find files, definitions and commands in
+an open snapshot. In **Compare**, this shortcut finds commands only. Returning
+to **Map** restores search in the open snapshot.
+
+Opening a source location selects its file in the tree. In relationship
+evidence, **Previous site** and **Next site** step through the recorded
+locations. Source starts
 with wrapping off. Enable **Wrap lines** to keep continuations aligned
 with the line's indentation.
 
