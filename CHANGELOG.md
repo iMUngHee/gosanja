@@ -58,6 +58,8 @@ joined to it by its file name alone, which could also be the wrong scope's file.
 
 ### Viewer search and test filters
 
+- **Ctrl+K** and **Command+K** list every match. Previously, only the first 24 could be
+  selected, whatever the count above them said. **Page Up** and **Page Down** move by a page.
 - In Compare, **Ctrl+K** and **Command+K** find commands only. Previously, a
   result from a separately opened snapshot could take you out of Compare.
 - When you open a test file through search with tests hidden, the Definitions

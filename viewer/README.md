@@ -14,8 +14,9 @@ the recorded body or the current search match when available. Syntax colors for
 Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
 
 Press **Ctrl+K** or **Command+K** to find files, definitions and commands in
-an open snapshot. In **Compare**, this shortcut finds commands only. Returning
-to **Map** restores search in the open snapshot.
+an open snapshot. The list holds every match, and the arrow keys, **Page Up**
+and **Page Down** move through it. In **Compare**, this shortcut finds commands
+only. Returning to **Map** restores search in the open snapshot.
 
 Opening a source location selects its file in the tree. In relationship
 evidence, **Previous site** and **Next site** step through the recorded
