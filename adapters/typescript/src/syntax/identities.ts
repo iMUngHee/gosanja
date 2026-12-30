@@ -57,7 +57,11 @@ export function identityFacts(
       anchor: { file, line, col },
       key_stability: "positional",
     };
-    if (ts.isIdentifier(token) || ts.isStringLiteral(token)) {
+    // An escape can write half of a surrogate pair, which is no text for the engine to read.
+    if (
+      (ts.isIdentifier(token) || ts.isStringLiteral(token)) &&
+      !/\p{Surrogate}/u.test(token.text)
+    ) {
       row.name = token.text;
     }
     rows.push(row);

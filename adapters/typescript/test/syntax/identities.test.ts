@@ -6,6 +6,24 @@ import { test } from "node:test";
 import { index, schemaErrors } from "../support/world.ts";
 import { project, rows } from "./support.ts";
 
+test("a name that is not well-formed text is left to the index", (t) => {
+  const table = String.raw`{ "\ud800": 1, "\ud83d\ude00": 2 }`;
+  const root = project(t, { "src/a.ts": `export const a = ${table};\n`, "src/d.json": table });
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    '{"compilerOptions":{"module":"nodenext","resolveJsonModule":true},"include":["src","src/*.json"]}',
+  );
+  const { out, result } = index(t, root);
+  assert.deepEqual(result.layers.syntax, { status: "ok" });
+  assert.deepEqual(
+    rows(out)
+      .filter((row) => row.row === "identity")
+      .map(({ name }) => name),
+    [undefined, "\u{1f600}", undefined, "\u{1f600}"],
+  );
+  assert.doesNotMatch(fs.readFileSync(path.join(out, "syntax.jsonl"), "utf8"), /\\ud[89ab]/i);
+});
+
 test("numbered object properties report exact source names while preserving the base index", (t) => {
   const root = project(t, {
     "src/a.ts": [

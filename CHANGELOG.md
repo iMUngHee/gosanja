@@ -19,6 +19,8 @@ change may break compatibility, and an entry here says so when it does.
 - A file with more than about 120,000 references or calls, or 60,000 definitions, made the whole
   run fail with `Maximum call stack size exceeded`. It is now indexed like any other below the
   size limit.
+- A property name written with half of a surrogate pair, such as `"\ud800"`, removed the syntax
+  layer of the whole project. The name is now the one the index gives it.
 - An object literal with thousands of members no longer takes time in proportion to the square of
   their number. A table of 4,000 records is indexed in 0.5 seconds instead of 19. The adapter's
   indexer is `scip-typescript 0.6.2+gosanja.13`; its output is unchanged.
