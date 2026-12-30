@@ -28,7 +28,6 @@ use report::{ConfigReport, Input, Inputs};
 enum Request<'a> {
     Snapshot(&'a Path, Option<&'a str>),
     ConfigOnly(&'a str),
-    Builds(&'a Path),
 }
 
 impl<'a> Request<'a> {
@@ -63,19 +62,10 @@ impl<'a> Request<'a> {
             }
         };
         if options.get("--also").is_some() {
-            let Self::Snapshot(path, None) = request else {
+            if !matches!(request, Self::Snapshot(_, None)) {
                 return Err(usage("--also is only available for structure check"));
-            };
-            if options
-                .get("--format")
-                .is_some_and(|v| v != Path::new("text"))
-                || options.has("--timings")
-            {
-                return Err(usage("--also supports text output without --timings"));
             }
-            return Ok(Self::Builds(path));
-        }
-        if options.all("--previous").nth(1).is_some() {
+        } else if options.all("--previous").nth(1).is_some() {
             return Err(usage("--previous given twice"));
         }
         Ok(request)
@@ -229,6 +219,19 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
     Ok(())
 }
 
+fn json_output(options: &Options) -> Result<bool, Failure> {
+    let json = match options.get("--format").map(Path::as_os_str) {
+        None => false,
+        Some(value) if value == "text" => false,
+        Some(value) if value == "json" => true,
+        _ => return Err(usage("--format must be text or json")),
+    };
+    if options.get("--also").is_some() && (json || options.has("--timings")) {
+        return Err(usage("--also supports text output without --timings"));
+    }
+    Ok(json)
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     let start = Instant::now();
     let Some((command, args)) = args.split_first() else {
@@ -244,14 +247,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         &["--previous", "--also"],
     )?;
     let request = Request::parse(command, &options)?;
-    let json = match options.get("--format").map(Path::as_os_str) {
-        None => false,
-        Some(value) if value == "text" => false,
-        Some(value) if value == "json" => true,
-        _ => return Err(usage("--format must be text or json")),
-    };
+    let json = json_output(&options)?;
     match request {
-        Request::Builds(path) => builds::run(path, &options),
+        Request::Snapshot(path, None) if options.get("--also").is_some() => {
+            builds::run(path, &options)
+        }
         Request::ConfigOnly(subject) => {
             if options.has("--snapshot-config") {
                 return Err(usage("--snapshot-config requires a snapshot"));

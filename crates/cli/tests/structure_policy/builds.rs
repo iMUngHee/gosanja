@@ -178,7 +178,7 @@ fn check_every_overlap_and_refuse_incompatible_inputs_before_output() {
     select(&extra, "extra", &[]);
     assert!(run(root, &["one", "--also", "extra"], 3).contains("inventories"));
     update_manifest(&root.join("two"), |m| {
-        m["scopes"][0]["adapter"]["version"] = json!("2")
+        m["scopes"][0]["adapter"]["version"] = json!("2");
     });
     assert!(run(root, &["one", "--also", "two"], 3).contains("adapter"));
 }
