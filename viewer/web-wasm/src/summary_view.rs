@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::LayerState;
 use gosanja_viewer_model::structure::summary::{
-    ComparisonIssue, CycleGroupChange, CycleSide, DirectionName, EvidenceScope, Figure,
+    ComparisonIssue, Cycle, CycleGroupChange, CycleSide, DirectionName, EvidenceScope, Figure,
     InventoryItem, InventoryModule, MapGrouping, MapItem, MapItemId, MapQuery, ObservationKind,
-    PermissionScope, PolicyAvailability, PolicyRule, PolicyRuleKind, PolicyStatus, ReferenceBasis,
-    ReferenceFilter, ReportedSnapshot, Scope, Summary, SummaryError, SummaryOptions, SummaryPage,
-    SummaryView, ViolationKind, definition_identity,
+    PermissionScope, PolicyAvailability, PolicyFindings, PolicyRule, PolicyRuleKind, PolicyStatus,
+    ReferenceBasis, ReferenceFilter, ReportedSnapshot, Scope, Summary, SummaryError,
+    SummaryOptions, SummaryPage, SummaryView, ViolationKind, definition_identity,
 };
 use gosanja_viewer_model::{PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,11 @@ use tsify::Tsify;
 
 use crate::dto::{GapKindSummary, ReportCountBasis, ScopeGap};
 use crate::map_view::MapParentScope;
+
+const FIRST: PageRequest = PageRequest {
+    offset: 0,
+    limit: 1,
+};
 
 #[derive(Debug, Deserialize, Tsify)]
 #[serde(default)]
@@ -111,6 +116,10 @@ pub struct SummaryViolation {
     scope: &'static str,
 }
 
+fn cycle(row: &Cycle<'_, '_>) -> SummaryCycle {
+    CycleSide::from(row).into()
+}
+
 fn evidence_scope(scope: EvidenceScope) -> &'static str {
     match scope {
         EvidenceScope::Production => "production",
@@ -134,18 +143,56 @@ fn violation(
 }
 
 #[derive(Debug, Serialize, Tsify)]
+pub struct SummaryEdge {
+    from: String,
+    to: String,
+}
+
+impl From<(&str, &str)> for SummaryEdge {
+    fn from((from, to): (&str, &str)) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+}
+
+/// The first row of each kind that asks for a look, whatever page the lists show.
+#[derive(Debug, Serialize, Tsify)]
+pub struct SummaryFindings {
+    violation: Option<SummaryViolation>,
+    unassigned: Option<String>,
+    held: Option<SummaryEdge>,
+    undeclared: Option<SummaryEdge>,
+}
+
+impl From<PolicyFindings<'_>> for SummaryFindings {
+    fn from(first: PolicyFindings<'_>) -> Self {
+        Self {
+            violation: first.violation.map(violation),
+            unassigned: first.unassigned_file.map(str::to_owned),
+            held: first.held.map(SummaryEdge::from),
+            undeclared: first.undeclared.map(SummaryEdge::from),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Tsify)]
 pub struct SummaryPolicy {
     rule: String,
     kind: &'static str,
     status: &'static str,
     held: bool,
     basis: Option<ReportCountBasis>,
+    first: SummaryFindings,
     declarations: SummaryRows<SummaryPolicyRow>,
     forbidden: Vec<SummaryPolicyRow>,
     observations: SummaryRows<SummaryPolicyRow>,
     violations: SummaryRows<SummaryViolation>,
     undeclared_pairs: usize,
     undeclared_observation_rows: usize,
+    /// Files in the rule's scope that no group holds.
+    unassigned: SummaryRows<String>,
 }
 
 fn project_policy(
@@ -156,12 +203,20 @@ fn project_policy(
     page: PageRequest,
 ) -> Result<Option<SummaryPolicy>, SummaryError> {
     let policy = view.policy(rule);
-    let (Some(declarations), Some(observations), Some(violations), Some(undeclared)) = (
+    let (
+        Some(declarations),
+        Some(observations),
+        Some(violations),
+        Some(undeclared),
+        Some(unassigned),
+    ) = (
         policy.declarations(page)?,
         policy.observations(false, page)?,
         policy.violations(page)?,
         policy.undeclared_directions(),
-    ) else {
+        policy.unassigned_files(page)?,
+    )
+    else {
         return Ok(None);
     };
     let forbidden = declarations
@@ -211,6 +266,7 @@ fn project_policy(
         basis: report
             .policy_count_basis(rule.name)
             .map(ReportCountBasis::from),
+        first: policy.first_findings().into(),
         declarations: SummaryRows::project(declarations, |row| SummaryPolicyRow {
             from: row.from.into(),
             to: row.to.into(),
@@ -243,6 +299,7 @@ fn project_policy(
         violations: SummaryRows::project(violations, violation),
         undeclared_pairs: undeclared.pairs,
         undeclared_observation_rows: undeclared.observation_rows,
+        unassigned: SummaryRows::project(unassigned, str::to_owned),
     }))
 }
 
@@ -262,6 +319,8 @@ pub struct SummarySnapshot {
     cycle_endpoints: usize,
     cycle_groups: usize,
     largest_cycle: usize,
+    /// The largest cycle, whatever page `cycles` shows.
+    first_cycle: Option<SummaryCycle>,
     cycles: SummaryRows<SummaryCycle>,
     gaps: usize,
     gap_kinds: Vec<GapKindSummary>,
@@ -490,6 +549,7 @@ pub struct SummaryInventory {
 pub struct SummaryPolicyChange {
     violations: SummaryFigure,
     undeclared: SummaryFigure,
+    unassigned: SummaryFigure,
     added: Vec<SummaryViolation>,
     removed: Vec<SummaryViolation>,
 }
@@ -570,13 +630,7 @@ fn group_gaps(
         };
         let gaps = summary
             .view(native_scope, ReferenceFilter::All)?
-            .gap_rows(
-                None,
-                PageRequest {
-                    offset: 0,
-                    limit: 1,
-                },
-            )?
+            .gap_rows(None, FIRST)?
             .total;
         rows.push(SummaryGroupGaps {
             name: name.into(),
@@ -703,9 +757,8 @@ fn snapshot(
         cycle_endpoints: cycles.participating_files,
         cycle_groups: cycles.groups,
         largest_cycle: cycles.largest,
-        cycles: SummaryRows::project(view.cycles(page)?, |cycle| {
-            SummaryCycle::from(CycleSide::from(&cycle))
-        }),
+        first_cycle: view.cycles(FIRST)?.items.first().map(cycle),
+        cycles: SummaryRows::project(view.cycles(page)?, |row| cycle(&row)),
         gaps: gap_kinds.iter().map(|kind| kind.rows).sum(),
         gap_kinds: gap_kinds.into_iter().map(Into::into).collect(),
         group_gaps: group_gaps(summary, &map.items, rule)?,
@@ -737,18 +790,16 @@ fn comparison(
         .map(|(before, after)| {
             let policy = previous.compare_policy(current, before, after);
             let counts = |view: &gosanja_viewer_model::structure::summary::PolicyView<'_>| {
-                let first = PageRequest {
-                    offset: 0,
-                    limit: 1,
-                };
-                let violations = view.violations(first)?.map_or(0, |page| page.total);
+                let violations = view.violations(FIRST)?.map_or(0, |page| page.total);
                 let undeclared = view
                     .undeclared_directions()
                     .map_or(0, |directions| directions.pairs);
-                Ok::<_, SummaryError>((violations, undeclared))
+                let unassigned = view.unassigned_files(FIRST)?.map_or(0, |page| page.total);
+                Ok::<_, SummaryError>((violations, undeclared, unassigned))
             };
-            let (before_violations, before_undeclared) = counts(&policy.previous)?;
-            let (after_violations, after_undeclared) = counts(&policy.current)?;
+            let (before_violations, before_undeclared, before_unassigned) =
+                counts(&policy.previous)?;
+            let (after_violations, after_undeclared, after_unassigned) = counts(&policy.current)?;
             let (added, removed) = policy.reported_violations.map_or_else(
                 || (Vec::new(), Vec::new()),
                 |rows| {
@@ -761,6 +812,7 @@ fn comparison(
             Ok::<_, SummaryError>(SummaryPolicyChange {
                 violations: count_figure(before_violations, after_violations, &policy.issues),
                 undeclared: count_figure(before_undeclared, after_undeclared, &policy.issues),
+                unassigned: count_figure(before_unassigned, after_unassigned, &policy.issues),
                 added,
                 removed,
             })

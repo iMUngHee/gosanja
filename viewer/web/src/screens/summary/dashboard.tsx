@@ -70,6 +70,15 @@ function scopeForFile(path: string) {
   };
 }
 
+/** Every folder above a file, so that the map draws the file itself. */
+function foldersOf(path: string) {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, index) => ({
+    kind: "directory" as const,
+    path: parts.slice(0, index + 1).join("/"),
+  }));
+}
+
 function Section({
   title,
   info,
@@ -168,6 +177,7 @@ export function Dashboard({ openMap }: DashboardProps) {
       scopeGaps.scopes.map(scopeCopy.scope).join(", ")
     : undefined;
   const rule = current.policy;
+  const unassigned = rule?.unassigned;
   const ruleRows = rule
     ? [
         ...rule.forbidden,
@@ -276,7 +286,7 @@ export function Dashboard({ openMap }: DashboardProps) {
       ? ""
       : rule.status === "violation"
         ? " is-violation"
-        : rule.status === "no-observed-violations"
+        : rule.status === "no-observed-violations" && !unassigned?.total
           ? " is-allowed"
           : "";
   const policyDirection = (
@@ -416,6 +426,37 @@ export function Dashboard({ openMap }: DashboardProps) {
       selection: { kind: "direction", direction: selection.direction },
     });
   };
+  const openUnassigned = (path: string) =>
+    showMap(root, {
+      hideTests: false,
+      panel: "incoming",
+      expanded: foldersOf(path),
+      selection: { kind: "file", path },
+    });
+  const unassignedNote = () => {
+    const before = comparison?.policy?.unassigned.previous;
+    const name = rule?.first.unassigned?.split("/").at(-1);
+    if (!unassigned || !name)
+      return before
+        ? t(
+            `모듈에 없는 파일 0개 · 이전 ${number(before)}개`,
+            `0 files in no module · previously ${number(before)}`,
+          )
+        : undefined;
+    const others = unassigned.total - 1;
+    return (
+      t(
+        `모듈에 없는 파일 ${number(unassigned.total)}개 · ${name}`,
+        `${number(unassigned.total)} ${others ? "files" : "file"} in no module · ${name}`,
+      ) +
+      (others
+        ? t(` 외 ${number(others)}개`, ` and ${number(others)} more`)
+        : "") +
+      (before === undefined || before === unassigned.total
+        ? ""
+        : t(` · 이전 ${number(before)}개`, ` · previously ${number(before)}`))
+    );
+  };
   const controls = t("비교할 스냅샷 고르기", "Choose a snapshot to compare");
   const violationCount = rule?.violations.total;
   const fileCycleRule =
@@ -431,11 +472,14 @@ export function Dashboard({ openMap }: DashboardProps) {
       value: violationCount,
       missingRule,
       note: rule?.rule ?? active.policyProblem ?? noPolicyFile,
+      caution: unassignedNote(),
       className: verdict(),
       action: () =>
-        rule?.violations.items[0]
-          ? openViolation(rule.violations.items[0])
-          : showMap(root),
+        rule?.first.violation
+          ? openViolation(rule.first.violation)
+          : rule?.first.unassigned
+            ? openUnassigned(rule.first.unassigned)
+            : showMap(root),
       change: delta(
         comparison?.policy?.violations,
         previous?.policy?.violations.total,
@@ -452,8 +496,8 @@ export function Dashboard({ openMap }: DashboardProps) {
         ) + (fileCycleRule ? "" : " · " + noRule),
       className: fileCycleRule ? verdict("no-cycle-regression") : "",
       action: () =>
-        current.cycles.items[0]
-          ? openCycle(current.cycles.items[0])
+        current.first_cycle
+          ? openCycle(current.first_cycle)
           : showMap(root, { hideTests: true }),
       change: delta(
         comparison?.cycle_files,
@@ -477,9 +521,7 @@ export function Dashboard({ openMap }: DashboardProps) {
             : rule.rule,
       className: verdict("allowed-dependencies"),
       action: () => {
-        const row = rule?.observations.items.find(
-          (entry) => !entry.declared && entry.kind === "placed",
-        );
+        const row = rule?.first.undeclared;
         if (row) policyDirection(row.from, row.to);
         else showMap(root);
       },
@@ -693,6 +735,9 @@ export function Dashboard({ openMap }: DashboardProps) {
               </b>
               {tile.change}
               <span className="summary-tile-note">{tile.note}</span>
+              {tile.caution && (
+                <span className="summary-tile-caution">{tile.caution}</span>
+              )}
             </Link>
           ))}
         </div>
@@ -1286,6 +1331,26 @@ export function Dashboard({ openMap }: DashboardProps) {
                 </LinkRow>
               ))}
               {more(rule.violations.total, rule.violations.items.length)}
+              {rule.unassigned.items.length > 0 && (
+                <div className="summary-rules-unassigned">
+                  <p className="summary-note">
+                    {t(
+                      "규칙의 범위에 들지만 보고서가 어느 모듈에도 넣지 않은 파일입니다. 이 파일을 거치는 의존은 판정하지 않습니다.",
+                      "These files are in the rule's scope, but the report places them in none of its modules. Dependencies through them are not judged.",
+                    )}
+                  </p>
+                  {rule.unassigned.items.map((path) => (
+                    <LinkRow
+                      key={path}
+                      title={path}
+                      onPress={() => openUnassigned(path)}
+                    >
+                      {fileLabel(path)}
+                    </LinkRow>
+                  ))}
+                  {more(rule.unassigned.total, rule.unassigned.items.length)}
+                </div>
+              )}
               {comparison?.policy?.added.map((row) => (
                 <LinkRow
                   key={"new:" + row.kind + row.from + row.to + row.scope}
@@ -1302,7 +1367,9 @@ export function Dashboard({ openMap }: DashboardProps) {
                   key={"gone:" + row.kind + row.from + row.to + row.scope}
                   onPress={() => openViolation(row, active.previousInput)}
                 >
-                  <span>{t("해소된 위반", "Resolved violation")}</span>
+                  <span>
+                    {t("더는 보고되지 않는 위반", "No longer reported")}
+                  </span>
                   <code>
                     {row.from} → {row.to}
                   </code>

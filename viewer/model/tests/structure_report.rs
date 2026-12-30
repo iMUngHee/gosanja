@@ -265,3 +265,43 @@ fn attachment_rejects_previous_inputs_and_incomplete_test_path_evidence() {
         PolicyAvailability::Unavailable(PolicyReportError::InvalidMembership)
     );
 }
+
+#[test]
+fn unassigned_files_come_from_notices_that_name_an_indexed_file_outside_every_group() {
+    let archive = archive();
+    let input = attachment(&archive);
+    let read_with = |path: &str| {
+        let mut report: serde_json::Value = serde_json::from_slice(input.report.unwrap()).unwrap();
+        report["rules"][0]["coverage"]["notes"] = serde_json::json!([
+            { "reason": "observation-note", "path": "src/lib.rs", "groups": ["entry"] },
+            { "reason": "unassigned-file", "path": path, "groups": [] },
+            { "reason": "a-later-reason", "groups": [] },
+        ]);
+        report["rules"][0]["membership"]["groups"][1]["files"] = serde_json::json!([]);
+        let report = serde_json::to_vec(&report).unwrap();
+        read(
+            &archive,
+            PolicyAttachment {
+                report: Some(&report),
+                ..input
+            },
+        )
+    };
+    let snapshot = read_with("src/views.rs");
+    assert_eq!(snapshot.policy_availability(), PolicyAvailability::Verified);
+    snapshot
+        .with_policy_rule("rendering", |rule| {
+            assert_eq!(rule.unassigned_files, ["src/views.rs"]);
+        })
+        .unwrap();
+    read_with("src/lib.rs")
+        .with_policy_rule("rendering", |rule| {
+            assert!(rule.groups[0].files.contains(&"src/lib.rs"));
+            assert!(rule.unassigned_files.is_empty());
+        })
+        .unwrap();
+    assert_eq!(
+        read_with("src/missing.rs").policy_availability(),
+        PolicyAvailability::Unavailable(PolicyReportError::InvalidMembership)
+    );
+}

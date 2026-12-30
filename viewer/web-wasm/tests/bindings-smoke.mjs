@@ -310,6 +310,8 @@ try {
           "0",
         );
         assert.equal(summary.current.policy.undeclared_pairs, 0);
+        assert.equal(summary.current.policy.unassigned.total, 0);
+        assert.equal(summary.current.policy.first.violation, undefined);
         assert(summary.current.policy.basis.relations.includes("ref"));
       }
       const paired = session.summary_compare(session, { limit: 4 });

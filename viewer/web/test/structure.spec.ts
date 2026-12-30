@@ -886,6 +886,111 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   await row.getByRole("link", { name: "entry → views" }).press("Enter");
   await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
 
+
+  rule.violations.push(
+    ...Array.from({ length: 69 }, () => ({
+      ...rule.violations[0],
+      from: "views",
+      to: "entry",
+    })),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  const violations = page.getByRole("link", { name: /^Violation / });
+  for (const shown of [8, 20, 32, 44, 56, 60]) {
+    await expect(violations).toHaveCount(shown);
+    await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  }
+  await expect(violations).toHaveCount(10);
+  await page
+    .getByRole("link", { name: /Structure rule violations 70/ })
+    .press("Enter");
+  await expect(
+    evidence.getByRole("button", { name: "src/lib.rs:3", exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => address(page).map.selection.from).toBe("entry");
+});
+
+test("a file outside every rule group is named beside zero violations and opens both sides", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  const report = JSON.parse(
+    await readFile(resolve(attachment, "expected/example-report.json"), "utf8"),
+  );
+  const [rule] = report.rules;
+  report.modules.pop();
+  rule.membership.groups.pop();
+  rule.allowed = [];
+  rule.directions = { declared: [], observed: [] };
+  rule.coverage.notes = [
+    { reason: "unassigned-file", path: "src/views.rs", groups: [] },
+  ];
+  await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+    route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+  );
+  await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+    route.fulfill({ path: resolve(attachment, "gosanja.toml") }),
+  );
+  await page.route("**/snap/snapshot-bundle/structure-report.json", (route) =>
+    route.fulfill({ json: report }),
+  );
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  const tile = page.getByRole("link", { name: /Structure rule violations 0/ });
+  await expect(tile).toContainText("1 file in no module · views.rs");
+  await expect(tile).not.toHaveClass(/is-allowed/);
+  await expect(
+    page.locator(".summary-rules-unassigned").getByRole("link"),
+  ).toHaveText(/views\.rs\s*src/);
+
+  for (const link of [
+    tile,
+    page.locator(".summary-rules-unassigned").getByRole("link"),
+  ]) {
+    await link.press("Enter");
+    const selected = panel(page);
+    await expect(selected).toContainText(/Incoming.*1 map item/);
+    await expect(
+      selected.getByRole("tab", { name: /Incoming/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(selected.getByRole("tabpanel")).toContainText("entry");
+    await showSummary(page);
+  }
+
+  const before = structuredClone(report);
+  before.rules[0].coverage.notes = [];
+  await page.route("**/previous-report/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    if (name === "structure-report.json")
+      return route.fulfill({ json: before });
+    if (name === "structure.json")
+      return route.fulfill({ path: resolve(attachment, "expected", name) });
+    if (name === "gosanja.toml")
+      return route.fulfill({ path: resolve(attachment, name) });
+    return route.fulfill({
+      path: resolve(fixtures, "snapshot-bundle/expected", name),
+    });
+  });
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare" })
+    .press("Enter");
+  const picker = page.getByRole("dialog");
+  await picker
+    .getByRole("textbox", { name: "Snapshot address" })
+    .fill("/previous-report/");
+  await picker.getByRole("button", { name: "Open address" }).click();
+  await expect(tile).toContainText(
+    "1 file in no module · views.rs · previously 0",
+  );
+
+  [report.rules[0].coverage.notes, before.rules[0].coverage.notes] = [
+    before.rules[0].coverage.notes,
+    report.rules[0].coverage.notes,
+  ];
+  await page.reload();
+  await expect(tile).toContainText("0 files in no module · previously 1");
 });
 
 test("an expired cycle is explicit and its parent scope stays available", async ({

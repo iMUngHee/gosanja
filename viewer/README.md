@@ -115,7 +115,10 @@ rules, the files most depended on and places the index could not resolve.
 Select a tile or a row to open its evidence in **Map**. Structure rule figures
 are available when the snapshot includes a report verified against its graph
 and policy. The rules table separates report references, map references and
-references whose target definition could not be resolved. The Summary uses
+references whose target definition could not be resolved. Files in the rule's scope that the report places in none of its
+modules are listed below the table and beside the number of violations. A
+dependency through such a file has no verdict, so zero violations alone does not
+cover it. The Summary uses
 the available rule or index test-file list for its reference figures and
 preview. Use the switch in **Map** to change which test files it shows.
 You can still find a hidden test file by name. Its **Definitions** tab shows

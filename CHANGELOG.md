@@ -56,6 +56,15 @@ joined to it by its file name alone, which could also be the wrong scope's file.
 - When several sites share a line, or the report counts sites it does not locate, a note under
   the links says how many.
 
+### Viewer Summary
+
+- Files in a structure rule's scope that the report places in no module are counted beside the
+  violations, listed with the rule and opened on the map with their dependencies in both
+  directions. The figures are no longer green while there are any. Previously, a dependency
+  that passed through such a file left zero violations with nothing to show for it.
+- A figure opens the first item of its kind after you page through the lists. Previously, it
+  opened the first item of the page they showed.
+
 ### Viewer search and test filters
 
 - **Ctrl+K** and **Command+K** list every match. Previously, only the first 24 could be
