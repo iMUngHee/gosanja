@@ -186,9 +186,7 @@ fn add_gap_coverage<'a>(
             .entry((file, gap.scope.as_deref(), gap.gap))
             .or_default() += 1;
         let gap_in_tests = rule.exclude_tests && file.is_some_and(|file| rule.test_site(file));
-        let syntax_loss = syntax_required
-            && gap.layer == Some(Layer::Syntax)
-            && matches!(gap.gap, GapKind::SkippedFile | GapKind::PositionOutOfRange);
+        let syntax_loss = syntax_required && gap.may_lose_written_attributes();
         let position_loss =
             gap.gap == GapKind::PositionOutOfRange && matches!(gap.layer, None | Some(Layer::Base));
         let skipped = gap.gap == GapKind::UnknownValue

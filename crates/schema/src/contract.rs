@@ -206,6 +206,10 @@ pub struct LayerResult {
     pub merged: Option<Vec<String>>,
 }
 
+/// The code of a syntax layer's skipped file whose test rows are missing. Its syntax rows and the
+/// attributes on them are not affected.
+pub const TEST_ROWS_INCOMPLETE: &str = "test-rows-incomplete";
+
 /// A file a layer could not process.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SkippedFile {

@@ -174,7 +174,9 @@ Each rule chooses `relations` from `ref` and `implements` (default `ref`).
 repository-relative paths. `test-attribute-pattern` matches syntax attributes
 after whitespace removal and requires the syntax layer. With
 `test-entity-and-ancestors = true` that classification also checks both endpoint
-definitions and their ancestors. `exclude-tests` removes classified test sites
+definitions and their ancestors. An attribute written elsewhere, such as the
+gate of Rust's `#[cfg(test)] mod checks;`, belongs to no definition in `checks.rs`:
+add that file to `test-site-pattern`. `exclude-tests` removes classified test sites
 and endpoints. `exclude-target-kinds` takes literal snapshot kinds. Use
 `target-placement = "direct-definition"` to count only targets with `def.file`.
 The default `unique-group` also accepts multiple declarations that resolve to one

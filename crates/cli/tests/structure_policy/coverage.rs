@@ -279,6 +279,70 @@ fn filters_sites_and_test_ancestors_with_observed_syntax() {
 }
 
 #[test]
+fn missing_test_rows_hold_nothing_and_every_other_syntax_loss_does() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let in_tests = DIRECTIONS.replace(
+        "test-site-pattern",
+        "test-attribute-pattern = '^#\\[test\\]$'\ntest-site-pattern",
+    );
+    let anywhere = in_tests.replace("to = \"alpha\", scope = \"test\"", "to = \"alpha\"");
+    let nowhere = in_tests.replace(
+        ", { from = \"beta\", to = \"alpha\", scope = \"test\" }",
+        "",
+    );
+    let skipped = |code: &str| {
+        json!({"gap":"skipped-file", "layer":"syntax", "file":"beta/lib.rs", "code":code,
+               "src":"adapter:fixture/syntax"})
+    };
+    let position = json!({"gap":"position-out-of-range", "layer":"syntax", "file":"beta/lib.rs",
+                          "count":1, "src":"adapter:fixture/syntax"});
+    for (at, (gaps, held)) in [
+        (vec![], false),
+        (vec![skipped("test-rows-incomplete")], false),
+        // What an adapter wrote before that code was defined says less.
+        (vec![skipped("test-unknown")], true),
+        (vec![skipped("parse-failed")], true),
+        (
+            vec![skipped("parse-failed"), skipped("test-rows-incomplete")],
+            true,
+        ),
+        (vec![position], true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let current = snapshot(
+            root,
+            &format!("current-{at}"),
+            &[FILES[0], FILES[1], FILES[3]],
+            vec![reference("beta", "alpha", "beta/lib.rs", &[2])],
+            &[],
+        );
+        write_rows(&current, "gaps", &gaps);
+        update_manifest(&current, |m| {
+            m["scopes"][0]["adapter"] =
+                json!({"name":"fixture", "version":"1.0.0", "contract":"0.8"});
+            m["scopes"][0]["layers"] = json!({"base":"present", "syntax":"present",
+                "calls":"not-requested", "build":"not-requested"});
+            m["counts"]["gaps"] = json!(gaps.len());
+        });
+        fs::write(root.join("gosanja.toml"), &anywhere).expect("policy");
+        let report = check(root, &current, None, if held { 4 } else { 0 });
+        let notes = report["rules"][0]["coverage"]["notes"].to_string();
+        for gap in &gaps {
+            let code = gap["code"].as_str().unwrap_or("position-out-of-range");
+            assert!(notes.contains(code), "{code}: {notes}");
+        }
+        // The reference has no test attribute. Without all attributes that is not known.
+        fs::write(root.join("gosanja.toml"), &in_tests).expect("policy for tests");
+        check(root, &current, None, if held { 4 } else { 1 });
+        fs::write(root.join("gosanja.toml"), &nowhere).expect("stricter policy");
+        check(root, &current, None, 1);
+    }
+}
+
+#[test]
 fn base_failure_and_position_loss_have_different_scope() {
     let tmp = tempfile::tempdir().expect("scratch");
     let root = tmp.path();

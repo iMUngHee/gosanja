@@ -179,7 +179,7 @@ repeated. These checks select the active toolchain's
 compiler output leaves membership uncertain. Test marks depend on the observed default
 feature build. Other feature contexts can withhold a mark. On Windows the
 adapter withholds Rust test marks and the targets that compile each file, and reports
-`test-unknown` and `target-unknown`. A `cfg` mark on an item
+`test-rows-incomplete` and `target-unknown`. A `cfg` mark on an item
 can come from syntax evidence about its own gate or build evidence about its file.
 
 These facts assume that compiler output describes the project honestly. In particular,
@@ -571,7 +571,7 @@ takes the path of a project that has none: the analyser loads the workspace as C
 describes it.
 
 The other layers judge the build themselves. With a test that does not compile, the build
-layer's own check of every target fails (`check-failed`, and files keep `test-unknown`),
+layer's own check of every target fails (`check-failed`, and files keep `test-rows-incomplete`),
 and the calls layer, which builds libraries and binaries, is unaffected.
 
 rust-analyzer runs a procedural macro from its compiled library, so a macro crate from
@@ -607,6 +607,10 @@ does a workspace member.
   not list at all, such as the file of an inactive `mod`, is never read.
 - **Enum variants, fields and items in `extern` blocks** have no syntax row, and constants and
   statics have no outline.
+- **The attributes of `mod name;`** are in no syntax row, because the definition is the file.
+  For `#[cfg(test)] mod checks;` the entities of that file get their `test` from the build
+  layer. A structure rule that recognises tests by `test-attribute-pattern` sees no attribute
+  there and needs the file in its `test-site-pattern`.
 - **A file that does not parse, is not UTF-8, cannot be read or starts with a byte-order
   mark** is reported as a `skipped-file` gap; the other files are unaffected. `syn` lags the
   compiler for the newest syntax, so a file using it may be skipped.

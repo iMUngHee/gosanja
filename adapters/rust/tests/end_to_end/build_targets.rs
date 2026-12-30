@@ -281,7 +281,7 @@ fn build_check_failure() {
         assert!(gated.get("test").is_none());
         let gaps = table(&out, "gaps.jsonl");
         for code in [
-            "test-unknown",
+            "test-rows-incomplete",
             if cfg.is_empty() {
                 "check-failed"
             } else {
@@ -439,7 +439,7 @@ fn main() {{
     assert!(
         table(&out, "gaps.jsonl")
             .iter()
-            .any(|row| row["file"] == "src/tests.rs" && row["code"] == "test-unknown")
+            .any(|row| row["file"] == "src/tests.rs" && row["code"] == "test-rows-incomplete")
     );
     assert_eq!(
         fs::read_to_string(case.root.join("src/tests.rs")).unwrap(),
@@ -598,7 +598,7 @@ fn build_contradiction_in_both_cfg_forms() {
         assert!(
             table(&out, "gaps.jsonl")
                 .iter()
-                .any(|gap| gap["file"] == "src/lib.rs" && gap["code"] == "test-unknown")
+                .any(|gap| gap["file"] == "src/lib.rs" && gap["code"] == "test-rows-incomplete")
         );
     }
 }

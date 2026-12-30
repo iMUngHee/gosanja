@@ -129,7 +129,9 @@ fn a_project_gives_the_golden_snapshot_but_for_the_facts_windows_withholds() {
     ];
     let expected: BTreeSet<(String, String)> = files
         .into_iter()
-        .flat_map(|file| ["target-unknown", "test-unknown"].map(|code| (file.into(), code.into())))
+        .flat_map(|file| {
+            ["target-unknown", "test-rows-incomplete"].map(|code| (file.into(), code.into()))
+        })
         .collect();
     assert_eq!(withheld, expected);
 }

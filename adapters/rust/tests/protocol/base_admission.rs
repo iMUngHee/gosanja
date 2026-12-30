@@ -399,11 +399,11 @@ fn repeatable_results_preserve_extractors_skipped_files() {
         assert_eq!(
             result["layers"]["syntax"],
             json!({"status":"ok", "skipped":[
-                {"file":"app/src/extra.rs","code":"test-unknown"},
-                {"file":"app/src/main.rs","code":"test-unknown"},
-                {"file":"kit/src/function_items.rs","code":"test-unknown"},
+                {"file":"app/src/extra.rs","code":"test-rows-incomplete"},
+                {"file":"app/src/main.rs","code":"test-rows-incomplete"},
+                {"file":"kit/src/function_items.rs","code":"test-rows-incomplete"},
                 {"file":"kit/src/lib.rs","code":"parse-failed"},
-                {"file":"kit/src/lib.rs","code":"test-unknown"}
+                {"file":"kit/src/lib.rs","code":"test-rows-incomplete"}
             ]})
         );
         let bytes = fs::read(c.out.join("result.json")).unwrap();

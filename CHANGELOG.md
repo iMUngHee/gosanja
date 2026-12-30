@@ -34,6 +34,30 @@ indeterminate for the module that holds the file. No interface changes. A compar
 snapshot made before lists the dependencies on such files as possibly added; index both sides
 again to compare them.
 
+### Structure rules on a project whose tests or benchmarks do not all build
+
+A rule with `test-attribute-pattern` held every file for which the Rust adapter could not
+confirm test marks. One benchmark that needs a nightly compiler left a whole project
+indeterminate. Such a rule reads the attributes written on definitions, and a target that does
+not build takes none of them away, so the file is judged now. A file that does not parse, or
+whose syntax rows are missing for another reason, is held as before.
+
+A project that was indeterminate can now pass or have violations. As in a project that builds, a
+rule sees no attribute on something without a syntax row, such as the gate of
+`#[cfg(test)] mod checks;`. Name such test files in `test-site-pattern`.
+
+- The Rust adapter reports these files under the syntax layer's code `test-rows-incomplete`
+  instead of `test-unknown`. A program that looks for `test-unknown` in `gaps.jsonl` has to look
+  for both.
+- [The adapter contract](spec/adapter-contract.md#test-rows) defines the code: test rows are
+  missing, and other omissions have codes of their own. Using it is optional. The contract stays
+  at 0.8 and the snapshot schemas at 0.9 and 0.10.
+- A snapshot made before this release keeps `test-unknown` and is held as before. Index the
+  project again to have it judged. `gosanja diff` takes the two codes for different gaps, so
+  compare snapshots of one release.
+- The Rust API gains `GapRow::may_lose_written_attributes` and
+  `contract::TEST_ROWS_INCOMPLETE`.
+
 ## 0.9.0
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter

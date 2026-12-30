@@ -125,7 +125,7 @@ fn index(
                     syntax.skipped.extend(evidence.withheld.iter().map(|file| {
                         gosanja_schema::contract::SkippedFile {
                             file: file.clone(),
-                            code: "test-unknown".into(),
+                            code: gosanja_schema::contract::TEST_ROWS_INCOMPLETE.into(),
                         }
                     }));
                     syntax.skipped.sort();

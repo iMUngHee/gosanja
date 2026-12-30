@@ -1,3 +1,4 @@
+use gosanja_schema::contract;
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
     AdapterInfo, Counts, Def, EntityRow, Evidence, ExternalRow, FORMAT, FailedDetail, FileRow,
@@ -385,6 +386,38 @@ fn unresolved_root_gap_passes_its_schema() {
         json!({"gap": "skipped-file", "layer": "build", "file": "src/a.rs", "code": "target-unknown", "src": "adapter:rust/syntax"}),
     ] {
         schemas.assert_invalid("gap", &bad);
+    }
+}
+
+#[test]
+fn only_a_lost_syntax_row_may_lose_written_attributes() {
+    let gap = |kind, layer, code: Option<&str>| GapRow {
+        layer: Some(layer),
+        code: code.map(Into::into),
+        ..GapRow::new(kind, "syntax:rust")
+    };
+    let rows_only = Some(contract::TEST_ROWS_INCOMPLETE);
+    for (gap, expected) in [
+        (gap(GapKind::SkippedFile, Layer::Syntax, rows_only), false),
+        (
+            gap(GapKind::SkippedFile, Layer::Syntax, Some("test-unknown")),
+            true,
+        ),
+        (
+            gap(GapKind::SkippedFile, Layer::Syntax, Some("parse-failed")),
+            true,
+        ),
+        (gap(GapKind::SkippedFile, Layer::Syntax, None), true),
+        (gap(GapKind::PositionOutOfRange, Layer::Syntax, None), true),
+        (
+            gap(GapKind::SkippedFile, Layer::Base, Some("parse-failed")),
+            false,
+        ),
+        (gap(GapKind::PositionOutOfRange, Layer::Base, None), false),
+        (gap(GapKind::SkippedFile, Layer::Build, rows_only), false),
+        (gap(GapKind::Unanchored, Layer::Syntax, None), false),
+    ] {
+        assert_eq!(gap.may_lose_written_attributes(), expected, "{gap:?}");
     }
 }
 

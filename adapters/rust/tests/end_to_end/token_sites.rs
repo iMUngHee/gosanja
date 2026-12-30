@@ -386,7 +386,7 @@ exec '{}' "$@"
                 .any(|row| row["gap"] == "skipped-file"
                     && row["file"] == file
                     && row["layer"] == "syntax"
-                    && row["code"] == "test-unknown"),
+                    && row["code"] == "test-rows-incomplete"),
             unknown
         );
     }

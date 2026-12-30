@@ -813,6 +813,22 @@ impl GapRow {
         }
     }
 
+    /// Whether this row says that syntax rows of a file, and with them the attributes written on
+    /// its definitions, may be missing: the layer left out more than test rows, or could not place
+    /// a row. A layer that is absent or failed and an unknown value have gap kinds of their own,
+    /// which this does not judge.
+    #[must_use]
+    pub fn may_lose_written_attributes(&self) -> bool {
+        self.layer == Some(Layer::Syntax)
+            && match self.gap {
+                GapKind::PositionOutOfRange => true,
+                GapKind::SkippedFile => {
+                    self.code.as_deref() != Some(crate::contract::TEST_ROWS_INCOMPLETE)
+                }
+                _ => false,
+            }
+    }
+
     /// A gap of the given kind with only its provenance set.
     #[must_use]
     pub fn new(gap: GapKind, src: impl Into<String>) -> Self {
