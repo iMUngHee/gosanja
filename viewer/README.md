@@ -119,7 +119,9 @@ references whose target definition could not be resolved, and names what each
 count covers. Files in the rule's scope that the report places in none of its
 modules are listed below the table and beside the number of violations. A
 dependency through such a file has no verdict, so zero violations alone does not
-cover it. The Summary uses
+cover it. On a
+narrow screen, **Check first** leads to the item to inspect first.
+The Summary uses
 the available rule or index test-file list for its reference figures and
 preview. Use the switch in **Map** to change which test files it shows.
 You can still find a hidden test file by name. Its **Definitions** tab shows

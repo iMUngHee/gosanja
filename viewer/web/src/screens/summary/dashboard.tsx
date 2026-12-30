@@ -550,6 +550,68 @@ export function Dashboard({ openMap }: DashboardProps) {
       change: delta(comparison?.gaps, previous?.gaps),
     },
   ];
+  const firstToCheck = () => {
+    const direction = (name: string, from: string, to: string) => (
+      <>
+        {name}{" "}
+        <code>
+          {from} → {to}
+        </code>
+      </>
+    );
+    const violation = comparison?.policy?.added[0] ?? rule?.first.violation;
+    if (violation)
+      return {
+        text: direction(
+          violation.kind === "cycle-regression"
+            ? t("늘어난 순환", "Cycle regression")
+            : copy.policyVerdict.violation,
+          violation.from,
+          violation.to,
+        ),
+        action: () => openViolation(violation),
+      };
+    const file = rule?.first.unassigned;
+    if (file)
+      return { text: unassignedNote(), action: () => openUnassigned(file) };
+    if (rule?.held || rule?.status === "indeterminate") {
+      const held = rule.held && rule.first.held;
+      return held
+        ? {
+            text: direction(t("보류", "Held"), held.from, held.to),
+            action: () => policyDirection(held.from, held.to),
+          }
+        : {
+            text: (
+              <>
+                {t("판정 보류", "Verdict held")} <code>{rule.rule}</code>
+              </>
+            ),
+            action: () =>
+              showMap(root, rule.held ? { panel: "gaps" } : undefined),
+          };
+    }
+    const cycle = current.first_cycle;
+    if (cycle)
+      return {
+        text: (
+          <>
+            {t("가장 큰 순환", "Largest cycle")} · {cycleFiles(cycle)} ·{" "}
+            <code>{cycle.directory}</code>
+          </>
+        ),
+        action: () => openCycle(cycle),
+      };
+    if (current.gaps > 0)
+      return {
+        text: t(
+          `색인하지 못한 곳 ${number(current.gaps)}`,
+          `Unindexed places ${number(current.gaps)}`,
+        ),
+        action: () => showMap(root, { panel: "gaps" }),
+      };
+  };
+  const first = firstToCheck();
   const more = (total: number, count: number) =>
     count > 0 &&
     total > active.pageOffset + count && (
@@ -713,6 +775,13 @@ export function Dashboard({ openMap }: DashboardProps) {
           )}
       </p>
       <div className="summary-grid">
+        {first && (
+          <Link className="summary-first" onPress={first.action}>
+            <strong>{t("먼저 볼 것", "Check first")}</strong>
+            <span className="summary-first-text">{first.text}</span>
+            <span aria-hidden="true">↗</span>
+          </Link>
+        )}
         <div className="summary-tiles">
           {tiles.map((tile) => (
             <Link

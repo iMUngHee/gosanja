@@ -67,6 +67,8 @@ joined to it by its file name alone, which could also be the wrong scope's file.
 - The report's and the map's reference counts each name the sites and tests they cover, because
   they can differ for one dependency.
 - The figure for files in cycles says that it is out of the files linked by references.
+- On a narrow screen, **Check first** above the figures opens the first new or reported
+  violation, unassigned file, held verdict, cycle or unindexed place.
 
 ### Viewer search and test filters
 
