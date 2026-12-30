@@ -1503,3 +1503,27 @@ test("Summary opens the same pair and shows all three added directory directions
       to: { kind: "directory", path: "library" },
     });
 });
+
+test("the first changed file opens below a collapsed folder and Back restores the root", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/viewer/?lang=en");
+  await openComparison(page);
+  await pickFiles(
+    page.getByRole("button", { name: "Choose comparison file (.gj)" }),
+    archiveFixture,
+  );
+  const jump = page.getByRole("button", { name: /First changed file/ });
+  await expect(jump).toContainText("src/bin/extra.rs", { timeout: 3000 });
+  await jump.press("Enter");
+  await expect(
+    page.locator(".paired-source-dock .source[data-source-revision]"),
+  ).toHaveCount(1);
+  await expect
+    .poll(() => pairedAddress(page.url()).bookmark.selection?.card.path)
+    .toBe("src/bin/extra.rs");
+  await page.goBack();
+  await expect(jump).toBeVisible();
+  expect(pairedAddress(page.url()).bookmark.scope.kind).toBe("snapshot");
+});

@@ -462,6 +462,9 @@ export function PairedWorkspace({
     [positions, graph, displayedScope],
   );
   const pair = active?.pair;
+  const firstChangedFile = changes.length
+    ? undefined
+    : pair?.first_changed_file;
   const unavailableCards = useMemo(
     () =>
       new Set(
@@ -1248,6 +1251,35 @@ export function PairedWorkspace({
           </header>
           {pair && (
             <div className="paired-panel-summary">
+              {!collection && !selection && (
+                <div className="paired-level">
+                  <span>{text.currentLevel}</span>
+                  {firstChangedFile && (
+                    <button
+                      type="button"
+                      title={firstChangedFile.path}
+                      onClick={() => {
+                        const { path, previous, current } = firstChangedFile;
+                        const slash = path.lastIndexOf("/");
+                        openScope(
+                          slash < 0
+                            ? root
+                            : { kind: "directory", path: path.slice(0, slash) },
+                        );
+                        // Record scope, selection and both source sides in a single history entry.
+                        chooseCard({ kind: "file", path }, false);
+                        setSources({
+                          old: previous ? { path } : undefined,
+                          new: current ? { path } : undefined,
+                        });
+                      }}
+                    >
+                      {text.firstChangedFile}{" "}
+                      <code>{firstChangedFile.path}</code>
+                    </button>
+                  )}
+                </div>
+              )}
               {pair.gap_kinds.length > 0 && (
                 <GapKindDisclosure>
                   <GapKindComparison

@@ -2680,7 +2680,7 @@ export function CompoundWorkspace({
               )}
               {policy?.kind === "unavailable" && (
                 <p className="map-panel-notice" role="status">
-                  {copy.policyUnavailable}
+                  {copy.policyUnavailable(policy.reason)}
                 </p>
               )}
               {scene &&

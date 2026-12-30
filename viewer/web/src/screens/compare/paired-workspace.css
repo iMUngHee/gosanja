@@ -95,6 +95,23 @@
 .paired-panel-summary:empty {
   display: none;
 }
+.paired-level {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-end: var(--space-2);
+  color: var(--muted);
+}
+.paired-level button {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+.paired-level code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .paired-verified {
   margin: 0;
   color: var(--muted);

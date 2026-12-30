@@ -38,6 +38,7 @@ export type SummaryAccess = {
   previousName?: string;
   currentName?: string;
   policyProblem?: string;
+  chooseBundle: () => void;
   pending: boolean;
   problem?: string;
   choosePrevious: () => void;
@@ -1316,7 +1317,14 @@ export function Dashboard({ openMap }: DashboardProps) {
                   "이 스냅샷에는 구조 규칙이 없습니다.",
                   "This snapshot has no structure rules.",
                 )}
-              {!active.policyProblem && (
+              {active.policyProblem ? (
+                <>
+                  {" "}
+                  <button type="button" onClick={active.chooseBundle}>
+                    {t("스냅샷 묶음(.gj) 열기", "Open snapshot bundle (.gj)")}
+                  </button>
+                </>
+              ) : (
                 <>
                   {" "}
                   <Link

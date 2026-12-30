@@ -54,7 +54,7 @@ function serve(port, cors) {
         file = "example.gj";
       } else {
         const match =
-          /^\/(snap|denied|slow)\/([a-z0-9-]+)\/([a-z.]+|source-[0-9a-f]{64})$/.exec(
+          /^\/(snap|denied|slow)\/([a-z0-9-]+)\/([a-z.]+|structure-report\.json|source-[0-9a-f]{64})$/.exec(
             path,
           );
         if (!match) {

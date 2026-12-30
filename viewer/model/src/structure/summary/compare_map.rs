@@ -37,6 +37,8 @@ pub struct PairedMapItem<'a> {
     pub previous: MapObservation<MapItem<'a>>,
     pub current: MapObservation<MapItem<'a>>,
     pub change: Option<MapChange>,
+    /// First visible path added, removed or edited within this item, in path order.
+    pub first_changed_file: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -344,11 +346,23 @@ fn compare_items<'a>(
                             != selected[1].map(|item| item.counts),
                 )
             });
+            let first_changed_file =
+                change
+                    .filter(|kind| *kind != MapChange::Retained)
+                    .and_then(|_| {
+                        let empty = BTreeSet::new();
+                        recorded[0]
+                            .unwrap_or(&empty)
+                            .symmetric_difference(recorded[1].unwrap_or(&empty))
+                            .map(|&(path, _)| path)
+                            .find(|path| !old_hidden.contains(path) && !new_hidden.contains(path))
+                    });
             Some(PairedMapItem {
                 id,
                 previous,
                 current,
                 change,
+                first_changed_file,
             })
         })
         .collect()

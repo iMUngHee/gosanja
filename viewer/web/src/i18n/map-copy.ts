@@ -81,7 +81,32 @@ const en = {
   legend: "Map legend",
   widen: "Widen reader",
   lineUnit: " lines",
-  policyUnavailable: "The structure rule report could not be verified.",
+  policyUnavailable: (reason: string, file?: string) => {
+    switch (reason) {
+      case "AttachmentRead":
+        return `Could not read ${file ?? "the structure report files"}.`;
+      case "PartialAttachment":
+        return file
+          ? `Missing ${file}. The structure report is incomplete.`
+          : "The structure report is incomplete.";
+      case "InvalidReport":
+        return "Invalid data in structure-report.json.";
+      case "InvalidMembership":
+        return "Invalid rule or module assignments in structure-report.json.";
+      case "SnapshotMismatch":
+        return "structure-report.json belongs to another snapshot.";
+      case "PolicyMismatch":
+        return "gosanja.toml does not match structure-report.json.";
+      case "UnsupportedDescriptor":
+        return "Unsupported structure.json descriptor.";
+      case "UnsupportedVersion":
+        return "Unsupported structure-report.json version.";
+      case "ByteLimit":
+        return "The structure report exceeds the size limit.";
+      default:
+        return "Could not verify structure-report.json.";
+    }
+  },
   scope: "Map scope",
   files: "files",
   unplacedCounts: "Unplaced direction counts",
@@ -237,7 +262,32 @@ const ko: typeof en = {
   legend: "지도 범례",
   widen: "넓게 보기",
   lineUnit: "줄",
-  policyUnavailable: "구조 규칙 보고서를 확인할 수 없습니다.",
+  policyUnavailable: (reason, file) => {
+    switch (reason) {
+      case "AttachmentRead":
+        return `${file ?? "구조 규칙 파일"}을 읽을 수 없습니다.`;
+      case "PartialAttachment":
+        return file
+          ? `구조 규칙 보고서에 필요한 파일이 없습니다. ${file}`
+          : "구조 규칙 보고서에 필요한 파일이 누락됐습니다.";
+      case "InvalidReport":
+        return "structure-report.json의 데이터가 올바르지 않습니다.";
+      case "InvalidMembership":
+        return "structure-report.json의 규칙 또는 모듈 배정이 올바르지 않습니다.";
+      case "SnapshotMismatch":
+        return "structure-report.json이 현재 스냅샷과 일치하지 않습니다.";
+      case "PolicyMismatch":
+        return "gosanja.toml과 structure-report.json이 일치하지 않습니다.";
+      case "UnsupportedDescriptor":
+        return "지원하지 않는 structure.json 형식입니다.";
+      case "UnsupportedVersion":
+        return "지원하지 않는 structure-report.json 버전입니다.";
+      case "ByteLimit":
+        return "구조 규칙 보고서가 크기 제한을 초과했습니다.";
+      default:
+        return "structure-report.json을 검증할 수 없습니다.";
+    }
+  },
   scope: "지도 범위",
   files: "파일",
   unplacedCounts: "선에 놓지 못한 참조 수",

@@ -1174,6 +1174,7 @@ fn pair_distinguishes_unavailable_test_files_from_a_declared_empty_list() {
         assert!(matches!(item.previous, MapObservation::Unavailable));
         assert!(matches!(item.current, MapObservation::Value(_)));
         assert_eq!(item.change, None);
+        assert_eq!(item.first_changed_file, None);
     }
     assert_eq!(pair.hidden.tests.files, 0);
 }

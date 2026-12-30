@@ -236,6 +236,8 @@ export const englishCompare = {
     "The included diff was checked against the snapshots and was not recalculated.",
   paired: {
     changes: "Changes in scope",
+    currentLevel: "Items and dependencies at this map level",
+    firstChangedFile: "First changed file",
     items: "Items",
     directions: "Dependencies",
     cycles: "Files in cycles",
@@ -540,6 +542,8 @@ export const koreanCompare: typeof englishCompare = {
     "포함된 diff는 스냅샷과 대조했고 다시 계산하지는 않았습니다.",
   paired: {
     changes: "범위 안의 변경",
+    currentLevel: "현재 지도 단계의 항목과 의존",
+    firstChangedFile: "첫 변경 파일",
     items: "항목",
     directions: "의존",
     cycles: "순환에 든 파일",

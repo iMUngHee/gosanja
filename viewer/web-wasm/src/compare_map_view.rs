@@ -62,6 +62,8 @@ pub struct PairedDirectionEvidence {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct PairedMapReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_changed_file: Option<ChangedFile>,
     items: Vec<PairCard>,
     directions: Vec<PairDirection>,
     summary_directions: Vec<SummaryMapDirection>,
@@ -89,6 +91,13 @@ pub struct PairedMapReply {
     hidden_directions: usize,
     eligible_directions: usize,
     maximum_references: usize,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+struct ChangedFile {
+    path: String,
+    previous: bool,
+    current: bool,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -564,6 +573,16 @@ pub(crate) fn project(
                 .collect()
         });
         Ok(PairedMapReply {
+            first_changed_file: pair
+                .items
+                .iter()
+                .filter_map(|item| item.first_changed_file)
+                .min()
+                .map(|path| ChangedFile {
+                    path: path.to_owned(),
+                    previous: snapshots[0].model().file_row(path).is_some(),
+                    current: snapshots[1].model().file_row(path).is_some(),
+                }),
             gap_kinds: paired_gap_kinds(views.map(SummaryView::gap_kinds)),
             omitted_paths,
             scope_gaps: scope_gaps

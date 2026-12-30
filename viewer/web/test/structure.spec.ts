@@ -1371,3 +1371,34 @@ test("the scope inspector exposes every filtered direction with its count", asyn
       },
     });
 });
+
+test("an incomplete structure report names the missing file and lets the user open a verified bundle", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  await page.route("**/snap/snapshot-bundle/structure.json", (route) =>
+    route.fulfill({ path: resolve(attachment, "expected/structure.json") }),
+  );
+  await page.route("**/snap/snapshot-bundle/gosanja.toml", (route) =>
+    route.fulfill({ path: resolve(attachment, "gosanja.toml") }),
+  );
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  await expect(
+    page.getByText(/Missing structure-report.json/).first(),
+  ).toBeVisible({ timeout: 3000 });
+  const [picker] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page
+      .getByRole("button", { name: "Open snapshot bundle (.gj)" })
+      .press("Enter"),
+  ]);
+  await picker.setFiles(resolve(attachment, "example.gj"));
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+  await expect(
+    mapRows(page).getByRole("button", { name: "entry", exact: true }),
+  ).toBeAttached();
+  await showSummary(page);
+  await expect(page.getByText(/Missing structure-report.json/)).toHaveCount(0);
+  await expect(page.locator("table.summary-rules")).toBeVisible();
+});

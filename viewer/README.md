@@ -113,7 +113,10 @@ Open **Summary** from the rail to inspect reference cycles, verified structure
 rules, the files most depended on and places the index could not resolve.
 Select a tile or a row to open its evidence in **Map**. Structure rule figures
 are available when the snapshot includes a report verified against its graph
-and policy. The rules table separates report references, map references and
+and policy. If the report is incomplete or fails verification, the Summary
+shows the cause when known. Choose **Open snapshot bundle (.gj)** there to
+load a complete bundle.
+The rules table separates report references, map references and
 references whose target definition could not be resolved. The Summary uses
 the available rule or index test-file list for its reference figures and
 preview. Use the switch in **Map** to change which test files it shows.
@@ -156,6 +159,11 @@ The status bar names both snapshots, shows tool and layer agreement, and
 can switch test inclusion. Direct comparisons start with tests included,
 as Map does. Comparisons opened from Summary use its recorded test basis
 for each snapshot.
+
+With no item selected or change filter applied, **First changed file** opens
+the first visible file added, removed or edited under the current scope in
+path order. A change in counts alone does not qualify. Use **Back** once to
+return to the same map level.
 
 Bundled originals open automatically after their size and SHA-256 match. When
 originals are unavailable, attach the source folder for each side independently.

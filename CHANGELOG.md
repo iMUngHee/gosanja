@@ -17,6 +17,12 @@ See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
 The core writer now shares the comparison result type with the diff engine
 through a private module. Consumers keep using `gosanja_core::diff::Comparison`.
 
+### Viewer navigation and recovery
+
+- Compare can open the first changed file under the current map level.
+- When a structure report cannot be verified, Summary offers to open another
+  snapshot bundle and identifies missing files or a mismatch when known.
+
 ### The engine and the Rust adapter on Windows
 
 - `gosanja index` runs with the Rust adapter on Windows and gives the base, syntax, calls and

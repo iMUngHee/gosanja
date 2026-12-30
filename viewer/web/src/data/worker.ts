@@ -77,6 +77,8 @@ export type SnapshotCommand = { id: number } & (
   | { kind: "detach" }
 );
 
+export type SnapshotPolicy = PolicyState & { attachmentFile?: string };
+
 export type SnapshotReply = { id: number } & (
   | { kind: "comparison-file"; file: File }
   | {
@@ -102,7 +104,7 @@ export type SnapshotReply = { id: number } & (
       linear_bytes: number;
       hasOriginals: boolean;
       identity?: string;
-      policy: PolicyState;
+      policy: SnapshotPolicy;
     }
   | { kind: "result"; view: View }
   | { kind: "structure"; result: StructureReply }
@@ -111,7 +113,7 @@ export type SnapshotReply = { id: number } & (
   | {
       kind: "summary-previous-ready";
       revision: number;
-      policy: PolicyState;
+      policy: SnapshotPolicy;
       identity?: string;
     }
   | { kind: "summary-previous-cleared" }
@@ -283,14 +285,18 @@ async function loadSnapshot(
     const limits = admission();
     const input = await localSnapshotInput(source, progress, signal);
     bundle = await openBundle(input, limits, BundleDirectory, signal);
-    let policyProblem: PolicyState | undefined;
+    let policyProblem: SnapshotPolicy | undefined;
     const report = await policyAttachment(input, bundle, limits, signal).catch(
       (error: unknown) => {
         signal?.throwIfAborted();
         const problem = problemFrom(error, "sourceOpenFailed");
         policyProblem = {
           kind: "unavailable",
-          reason: problem.diagnostic ?? problem.kind,
+          reason: "AttachmentRead",
+          attachmentFile:
+            problem.file && limits.structure_files.includes(problem.file)
+              ? problem.file
+              : undefined,
         };
         return undefined;
       },
@@ -314,6 +320,17 @@ async function loadSnapshot(
     );
     if (report) {
       session.finish_reported(report.descriptor, report.report, report.policy);
+      const members = [report.descriptor, report.report, report.policy];
+      const missing = limits.structure_files.filter(
+        (_, index) => !members[index],
+      );
+      if (missing.length) {
+        policyProblem = {
+          kind: "unavailable",
+          reason: "PartialAttachment",
+          attachmentFile: missing.join(", "),
+        };
+      }
     } else {
       session.finish();
     }

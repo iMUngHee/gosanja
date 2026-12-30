@@ -5,6 +5,8 @@ import {
 } from "./compare-address.ts";
 import type { PairedBookmark } from "../data/compare/navigation.ts";
 import { DisplayLocale, useDisplay } from "../i18n/display-text.js";
+import type { SnapshotPolicy } from "../data/worker.ts";
+import { useMapCopy } from "../i18n/map-copy.ts";
 import { preferredLocale } from "../i18n/locale.js";
 import type { Locale } from "../i18n/locale.js";
 import { catalogs } from "../i18n/messages.ts";
@@ -17,12 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  DisplayText,
-  PolicyState,
-  Row,
-  View,
-} from "../../bindings/gosanja_web.js";
+import type { DisplayText, Row, View } from "../../bindings/gosanja_web.js";
 import {
   remoteSnapshotInput,
   snapshotAddress,
@@ -201,7 +198,8 @@ function Viewer({
   const [overview, setOverview] = useState<View>();
   const [hasOriginals, setHasOriginals] = useState(false);
   const [snapshotIdentity, setSnapshotIdentity] = useState<string>();
-  const [policy, setPolicy] = useState<PolicyState>();
+  const [policy, setPolicy] = useState<SnapshotPolicy>();
+  const mapCopy = useMapCopy();
   const [externalBookmark, setExternalBookmark] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [recentEntries, setRecentEntries] = useState(readRecents);
@@ -846,10 +844,9 @@ function Viewer({
     currentName: currentSummaryName,
     policyProblem:
       policy?.kind === "unavailable"
-        ? summaryLanguage
-          ? "구조 규칙 보고서를 검증할 수 없습니다."
-          : "The structure rules report could not be verified."
+        ? mapCopy.policyUnavailable(policy.reason, policy.attachmentFile)
         : undefined,
+    chooseBundle: showFiles,
     pending: summary.loading,
     problem: summary.problem
       ? summaryProblem
