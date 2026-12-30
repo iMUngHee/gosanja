@@ -62,6 +62,15 @@ See [reviewing a release](docs/structure-policy.md#reviewing-a-release).
 - When a structure report cannot be verified, Summary offers to open another
   snapshot bundle and identifies missing files or a mismatch when known.
 
+### Rust adapter: projects without a library
+
+A Cargo project whose packages have no library, such as an application with only `src/main.rs`,
+now gets its test marks and complete targets, except on Windows. Before, one of the build layer's
+four `cargo check` runs asked for a library and failed, so the adapter withheld every test mark,
+reported `test-unknown` and `targets-incomplete` gaps, and the viewer had no tests to hide. That
+run now takes Cargo's default targets, which are the same libraries and binaries where there is a
+library. Index such a project again before comparing it with a later snapshot.
+
 ### The engine and the Rust adapter on Windows
 
 - `gosanja index` runs with the Rust adapter on Windows and gives the base, syntax, calls and

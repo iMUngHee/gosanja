@@ -267,12 +267,13 @@ type Launch<'a> = dyn FnMut(&str, &[OsString], &[(&str, &OsStr)]) -> io::Result<
 /// The start of every note the adapter prints on standard error.
 const NOTE: &str = "gosanja-adapter-rust: ";
 
-/// The checks' own options, in the order they run.
+/// The checks' own options, in the order they run. The last takes Cargo's default targets, every
+/// library and binary: `--lib` fails when no package of the workspace has a library.
 const CHECKS: [&[&str]; 4] = [
     &["--all-targets"],
     &["--all-targets", "--profile", "test"],
     &["--all-targets", "--all-features"],
-    &["--lib", "--bins"],
+    &[],
 ];
 
 /// Shared directories in the cache, and what this run learnt of the units there.

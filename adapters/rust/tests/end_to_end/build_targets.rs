@@ -770,6 +770,82 @@ pub fn production_can_call_the_copy() {
 }
 
 #[test]
+fn build_marks_tests_of_packages_without_a_library() {
+    let case = targets();
+    let files = [
+        (
+            "src/main.rs",
+            "main",
+            "fn main() {}\n#[cfg(test)]\nmod checks;\n",
+        ),
+        ("src/checks.rs", "works", "#[test]\nfn works() {}\n"),
+        ("tests/it.rs", "it", "#[test]\nfn it() {}\n"),
+    ];
+    let mut index =
+        Index::parse_from_bytes(&fs::read(case.root.join("index.scip")).unwrap()).unwrap();
+    index.documents.clear();
+    index.external_symbols.clear();
+    fs::remove_dir_all(&case.root).unwrap();
+    for (path, name, source) in files {
+        let file = case.root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+        let line = source
+            .lines()
+            .position(|line| line.starts_with("fn "))
+            .unwrap();
+        let line = i32::try_from(line).unwrap();
+        let end = 3 + i32::try_from(name.len()).unwrap();
+        index.documents.push(Document {
+            relative_path: path.into(),
+            language: "rust".into(),
+            position_encoding: PositionEncoding::UTF8CodeUnitOffsetFromLineStart.into(),
+            occurrences: vec![definition(
+                &format!("rust-analyzer cargo tool 0.1.0 {name}()."),
+                [line, 3, end],
+                [line, 0, end + 5],
+            )],
+            ..Document::default()
+        });
+    }
+    fs::write(
+        case.root.join("Cargo.toml"),
+        "[package]\nname = 'tool'\nversion = '0.1.0'\nedition = '2021'\n",
+    )
+    .unwrap();
+    fs::write(
+        case.root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        case.root.join("index.scip"),
+        index.write_to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let out = snapshot(&case, Some("base,build"));
+    let marks: Vec<_> = table(&out, "files.jsonl")
+        .iter()
+        .map(|row| {
+            let [path, test] = ["path", "test"].map(|field| row[field].as_str());
+            (path.unwrap().to_owned(), test.map(str::to_owned))
+        })
+        .collect();
+    let mark = |path: &str, test: Option<&str>| (path.to_owned(), test.map(str::to_owned));
+    assert_eq!(
+        marks,
+        [
+            mark("src/checks.rs", Some("cfg")),
+            mark("src/main.rs", None),
+            mark("tests/it.rs", Some("target")),
+        ]
+    );
+    let gaps = table(&out, "gaps.jsonl");
+    assert!(gaps.iter().all(|gap| gap["layer"] != "build"), "{gaps:?}");
+}
+
+#[test]
 fn build_ordinary_production_run_fails() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -795,15 +871,13 @@ fn build_ordinary_production_run_fails() {
         format!(
             r#"#!/bin/sh
 if [ "$1" = check ]; then
-    lib=0 bins=0 all=0
+    all=0
     for arg in "$@"; do
         case "$arg" in
-            --lib) lib=1 ;;
-            --bins) bins=1 ;;
             --all-targets) all=1 ;;
         esac
     done
-    if [ "$lib$bins$all" = 110 ]; then
+    if [ "$all" = 0 ]; then
         printf '%s\n' intercepted > '{}'
         exit 29
     fi

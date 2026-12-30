@@ -334,15 +334,13 @@ fn token_sites_survive_unavailable_test_evidence() {
         format!(
             r#"#!/bin/sh
 if [ "$1" = check ]; then
-    lib=
-    bins=
+    all=
     for arg do
         case "$arg" in
-            --lib) lib=1 ;;
-            --bins) bins=1 ;;
+            --all-targets) all=1 ;;
         esac
     done
-    if [ "$lib$bins" = 11 ]; then
+    if [ -z "$all" ]; then
         echo intercepted >> '{}'
         exit 1
     fi
