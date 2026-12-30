@@ -6,6 +6,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.9.0
+
+Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter
+0.3.0 and the TypeScript adapter 0.3.0. The file formats and adapter contract
+keep their versions. For TypeScript projects with unnamed packages, reindex
+both sides of a comparison and update saved keys as described below.
+
 ### Checking a received snapshot
 
 - Add `--snapshot-config` to `structure check`, `structure review` or snapshot
