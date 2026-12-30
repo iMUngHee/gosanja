@@ -49,6 +49,13 @@ joined to it by its file name alone, which could also be the wrong scope's file.
 `package.json` such a reference is now an external. Give the other scope a `package.json` with a
 `name` to join it.
 
+### Viewer evidence for a structure rule violation
+
+- The source links beside a violation on the map name and open the line the report gives.
+  Previously, they named and opened the line after it.
+- When several sites share a line, or the report counts sites it does not locate, a note under
+  the links says how many.
+
 ### Viewer search and test filters
 
 - In Compare, **Ctrl+K** and **Command+K** find commands only. Previously, a

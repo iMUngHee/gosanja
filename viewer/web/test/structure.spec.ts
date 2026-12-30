@@ -831,8 +831,8 @@ test("a forbidden dependency shows separate verified report and map counts", asy
       from: "entry",
       to: "views",
       scope: "production",
-      sites: [{ file: "src/lib.rs", line: 3 }],
-      "remaining-sites": 0,
+      sites: [3, 3, 5].map((line) => ({ file: "src/lib.rs", line })),
+      "remaining-sites": 2,
       "remaining-cycle-edges": 0,
     },
   ];
@@ -858,8 +858,20 @@ test("a forbidden dependency shows separate verified report and map counts", asy
     .locator(".map-legend")
     .getByText("× Forbidden", { exact: true })
     .evaluate((mark) => getComputedStyle(mark).color);
-  await evidence.getByRole("button", { name: /^src\/lib\.rs:/ }).press("Enter");
+  await expect(evidence.getByRole("button")).toHaveText([
+    "src/lib.rs:3",
+    "src/lib.rs:5",
+  ]);
+  await expect(evidence).toContainText(
+    "3 sites on 2 lines · 2 more sites in the report without a location",
+  );
+  await evidence
+    .getByRole("button", { name: "src/lib.rs:3", exact: true })
+    .press("Enter");
   await expect(source(page)).toContainText("SHA-256 verified");
+  const opened = source(page).locator('.code-line[data-anchor="true"]');
+  await expect(opened.locator(".line-number")).toHaveText("3");
+  await expect(opened.locator("code")).toHaveText("pub mod views;");
   await showSummary(page);
   const row = page.locator(".summary-rules").getByRole("row", {
     name: /Forbidden entry → views/,
@@ -873,6 +885,7 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   await expect(row.getByRole("cell").nth(3)).toHaveText("3");
   await row.getByRole("link", { name: "entry → views" }).press("Enter");
   await expect(evidence.locator("dd")).toHaveText(["5 sites", "3 sites"]);
+
 });
 
 test("an expired cycle is explicit and its parent scope stays available", async ({

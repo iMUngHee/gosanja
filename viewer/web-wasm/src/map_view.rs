@@ -363,6 +363,9 @@ pub struct MapPolicyDirection {
     unplaced: Option<String>,
     forbidden_with_test_permission: bool,
     locations: Vec<Location>,
+    /// Sites behind `locations`, which names a line once however many it holds.
+    listed_sites: usize,
+    /// Sites the report counted without recording where they are.
     remaining_sites: usize,
     observations: Vec<MapPolicyObservation>,
 }
@@ -1183,14 +1186,20 @@ fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDir
         .flat_map(|row| std::iter::once(&row.direction).chain(row.cycle))
         .filter(|row| row.from == from && row.to == to);
     let mut locations = Vec::new();
+    let mut listed_sites = 0;
     let mut remaining_sites = 0;
-    let mut violation = false;
+    let mut scopes = BTreeSet::new();
     for row in matching {
-        violation = true;
+        // A cycle names its closing direction again among its edges.
+        if !scopes.insert(row.scope) {
+            continue;
+        }
+        listed_sites += row.sites.len();
         remaining_sites += row.remaining_sites;
+        // A report counts lines from 1, a source location from 0.
         locations.extend(row.sites.iter().map(|site| Location {
             file: site.file.into(),
-            line: site.line,
+            line: site.line - 1,
             kind: Some(LocationKind::Reference),
             column: None,
             end: None,
@@ -1198,7 +1207,7 @@ fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDir
     }
     locations.sort_unstable();
     locations.dedup();
-    let verdict = if violation {
+    let verdict = if !scopes.is_empty() {
         Some(MapPolicyVerdict::Violation)
     } else if policy.held || declared.is_some_and(|row| row.evidence_held) {
         Some(MapPolicyVerdict::Held)
@@ -1214,6 +1223,7 @@ fn policy_evidence(policy: PolicyRule<'_>, from: &str, to: &str) -> MapPolicyDir
         unplaced: unplaced.map(|count| count.to_string()),
         forbidden_with_test_permission: forbidden.is_some_and(|row| row.test_only_permission),
         locations,
+        listed_sites,
         remaining_sites,
         observations: policy
             .observations
@@ -1388,14 +1398,66 @@ mod tests {
     use std::{fs, path::Path};
 
     use gosanja_viewer_model::structure::summary::{
-        FilteredDependency, GroupMembership, PolicyModule, PolicyRuleKind, PolicyStatus,
+        EvidenceScope, FilteredDependency, GroupMembership, PolicyModule, PolicyRuleKind,
+        PolicySite, PolicyStatus, PolicyViolation, ViolationDirection, ViolationKind,
     };
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
     use super::{
         MapGrouping, MapItemId, MapKey, MapPolicyFrame, MapQuery, MapReply, PolicyRule,
-        ReferenceFilter, Scope, SummaryOptions, apply_policy, neighborhood, scene,
+        ReferenceFilter, Scope, SummaryOptions, apply_policy, neighborhood, policy_evidence, scene,
     };
+
+    #[test]
+    fn violation_evidence_counts_each_scope_once_and_names_a_shared_line_once() {
+        let site = |line| PolicySite {
+            file: "src/lib.rs",
+            line,
+        };
+        let sites = [site(3), site(3), site(1)];
+        let direction = |from, to, scope, remaining_sites| ViolationDirection {
+            from,
+            to,
+            scope,
+            sites: &sites,
+            remaining_sites,
+        };
+        let closing = direction("entry", "views", EvidenceScope::All, 4);
+        let cycle = [closing, direction("views", "entry", EvidenceScope::All, 8)];
+        let rule = |violations| PolicyRule {
+            policy_id: "fixture",
+            name: "fixture",
+            kind: PolicyRuleKind::NoCycleRegression,
+            status: PolicyStatus::Violation,
+            held: false,
+            groups: &[],
+            declarations: &[],
+            observations: &[],
+            violations,
+        };
+        let violation = |direction, cycle| PolicyViolation {
+            kind: ViolationKind::CycleRegression,
+            direction,
+            cycle,
+            remaining_cycle_edges: 0,
+        };
+
+        let repeated = [violation(closing, &cycle[..])];
+        let evidence = policy_evidence(rule(&repeated), "entry", "views");
+        assert_eq!((evidence.listed_sites, evidence.remaining_sites), (3, 4));
+        let lines: Vec<_> = evidence.locations.iter().map(|row| row.line).collect();
+        assert_eq!(lines, [0, 2], "a report counts lines from 1");
+
+        let scopes = [
+            violation(
+                direction("entry", "views", EvidenceScope::Production, 1),
+                &[],
+            ),
+            violation(direction("entry", "views", EvidenceScope::Test, 2), &[]),
+        ];
+        let evidence = policy_evidence(rule(&scopes), "entry", "views");
+        assert_eq!((evidence.listed_sites, evidence.remaining_sites), (6, 3));
+    }
 
     #[test]
     fn a_directory_neighborhood_counts_lines_that_cross_its_children() {

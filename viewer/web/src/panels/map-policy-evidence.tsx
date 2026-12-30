@@ -24,6 +24,16 @@ export function MapPolicyEvidence({
   const locale = useContext(DisplayLocale);
   const copy = useMapCopy();
   const { formatNumber } = useDisplay();
+  const lines = evidence.locations.length;
+  const siteNotes = [
+    evidence.listed_sites > lines &&
+      copy.sitesOnLines(
+        formatNumber(evidence.listed_sites),
+        formatNumber(lines),
+      ),
+    evidence.remaining_sites > 0 &&
+      copy.sitesNotListed(formatNumber(evidence.remaining_sites)),
+  ].filter(Boolean);
   return (
     <section className="map-policy-evidence" aria-label={copy.policy}>
       <p className="map-policy-verdict">
@@ -73,6 +83,9 @@ export function MapPolicyEvidence({
             </li>
           ))}
         </ul>
+      )}
+      {siteNotes.length > 0 && (
+        <p className="map-detail-basis">{siteNotes.join(" · ")}</p>
       )}
     </section>
   );
