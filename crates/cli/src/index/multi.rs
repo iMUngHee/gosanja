@@ -17,7 +17,7 @@ use gosanja_schema::snapshot::{
 use sha2::{Digest, Sha256};
 
 use super::{Output, adapter_cache, outside, project_name, resolved};
-use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
+use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, tell, usage};
 use crate::discover::{self, Search, Unusable};
 use crate::structure::AttachmentPolicy;
 
@@ -211,7 +211,7 @@ fn index_scope(
     let described = match described {
         None => return Ok(unavailable(run, Unavailable::AdapterMissing, None, request)),
         Some(Err(reason)) => {
-            eprintln!("gosanja: {}: {reason}", run.adapter);
+            tell(format_args!("gosanja: {}: {reason}", run.adapter));
             return Ok(unavailable(run, Unavailable::DescribeFailed, None, request));
         }
         Some(Ok(described)) => described,
@@ -226,14 +226,20 @@ fn index_scope(
                 IndexError::Adapter(_) => Unavailable::IndexFailed,
                 IndexError::Decode(_) => Unavailable::InvalidBase,
             };
-            eprintln!("gosanja: {}={}: {error}", run.adapter, run.path);
+            tell(format_args!(
+                "gosanja: {}={}: {error}",
+                run.adapter, run.path
+            ));
             return Ok(unavailable(run, reason, Some(described), request));
         }
     };
     match IndexedScope::admit(run.path.clone(), graph, &sources) {
         Ok(graph) => Ok(ScopeInput::Indexed(Box::new(graph))),
         Err(error) => {
-            eprintln!("gosanja: {}={}: {error}", run.adapter, run.path);
+            tell(format_args!(
+                "gosanja: {}={}: {error}",
+                run.adapter, run.path
+            ));
             Ok(unavailable(
                 run,
                 Unavailable::InvalidBase,
@@ -281,7 +287,12 @@ fn unavailable(
     let mut gap = GapRow::new(GapKind::ScopeUnavailable, "core:scope");
     gap.layer = Some(Layer::Base);
     gap.code = Some(reason.code().to_owned());
-    eprintln!("gosanja: {}={}: {}", run.adapter, run.path, reason.code());
+    tell(format_args!(
+        "gosanja: {}={}: {}",
+        run.adapter,
+        run.path,
+        reason.code()
+    ));
     let mut gaps = vec![gap];
     let manifest = described.map(Described::manifest);
     let mut optional = |name: LayerName, layer: Layer| {

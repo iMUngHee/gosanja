@@ -2,7 +2,7 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Write as _},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -643,7 +643,8 @@ impl Described {
         for entry in result.layers.values() {
             for diagnostic in entry.diagnostics.iter().flatten() {
                 if let Some(message) = &diagnostic.message {
-                    eprintln!("{}: {message}", diagnostic.code);
+                    // Whether anybody reads the message does not decide the run.
+                    let _ = writeln!(io::stderr(), "{}: {message}", diagnostic.code);
                 }
             }
         }

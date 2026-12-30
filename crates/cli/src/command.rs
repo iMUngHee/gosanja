@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 pub(super) const USAGE: &str = "usage:
@@ -47,17 +48,74 @@ pub(super) const INPUT_FAILED: u8 = 3;
 pub(super) struct Failure {
     pub(super) code: u8,
     pub(super) message: String,
+    /// Whether the arguments are at fault, so that the command's forms help.
+    pub(super) usage: bool,
 }
 
 pub(super) fn fail(code: u8, message: impl Into<String>) -> Failure {
     Failure {
         code,
         message: message.into(),
+        usage: false,
     }
 }
 
 pub(super) fn usage(problem: &str) -> Failure {
-    fail(REFUSED, format!("{problem}\n{USAGE}"))
+    Failure {
+        usage: true,
+        ..fail(REFUSED, problem)
+    }
+}
+
+/// The forms of the command `args` name, or the whole usage when they name none.
+pub(super) fn usage_of(args: &[OsString]) -> String {
+    let mut forms: Vec<Vec<&str>> = Vec::new();
+    for line in USAGE.lines().skip(1).take_while(|l| l.starts_with(' ')) {
+        match forms.last_mut() {
+            Some(form) if !line.starts_with("  gosanja ") => form.push(line),
+            _ => forms.push(vec![line]),
+        }
+    }
+    let named = |words: &[OsString]| -> Vec<&str> {
+        let is_named = |form: &&Vec<&str>| {
+            let mut form = form[0].split_whitespace().skip(1);
+            words
+                .iter()
+                .all(|word| form.next().is_some_and(|w| word == w))
+        };
+        forms.iter().filter(is_named).flatten().copied().collect()
+    };
+    // `structure check` has forms of its own. An option does not choose among the forms.
+    let subcommand = args
+        .get(..2)
+        .filter(|words| !words[1].as_encoded_bytes().starts_with(b"-"));
+    let mut lines = subcommand.map(named).unwrap_or_default();
+    if lines.is_empty() {
+        lines = args.get(..1).map(named).unwrap_or_default();
+    }
+    if lines.is_empty() {
+        return USAGE.to_owned();
+    }
+    format!(
+        "usage:\n{}\nRun gosanja --help for all commands.",
+        lines.join("\n")
+    )
+}
+
+/// Writes a line to stderr. A reader that has closed it, as after `2>&1 | head -1`, ends no command.
+pub(super) fn tell(line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr(), "{line}");
+}
+
+/// The outcome of writing to stdout. A reader that has closed it, as `head` does, has read what
+/// it wants, and the command goes on to its own exit code.
+pub(super) fn written(result: io::Result<()>) -> Result<(), Failure> {
+    match result {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
+            Err(fail(INPUT_FAILED, error.to_string()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Named values, switches, and positional arguments.

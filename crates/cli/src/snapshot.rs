@@ -8,7 +8,9 @@ use gosanja_core::write::{self, FsSource, SourceReader};
 use gosanja_core::{bundle, publish, validate};
 use gosanja_schema::bundle::STRUCTURE_POLICY_NAME;
 
-use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, VALIDATION_FAILED, fail, usage};
+use crate::command::{
+    Failure, INPUT_FAILED, Options, REFUSED, VALIDATION_FAILED, fail, tell, usage, written,
+};
 use crate::structure::AttachmentPolicy;
 
 mod summary;
@@ -73,7 +75,7 @@ pub(super) fn validate(options: &Options) -> Result<(), Failure> {
             });
     }
     for diagnostic in &diagnostics {
-        eprintln!("{}: {diagnostic}", snapshot.display());
+        tell(format_args!("{}: {diagnostic}", snapshot.display()));
     }
     Err(fail(
         VALIDATION_FAILED,
@@ -171,9 +173,7 @@ pub(super) fn diff(options: &Options) -> Result<(), Failure> {
     if options.get("--out").is_none() && !options.has("--bundle") {
         let compared = diff::compare_snapshots(old, new).map_err(|e| refused(&e))?;
         let mut stdout = io::stdout().lock();
-        return write!(stdout, "{}", Summary(&compared))
-            .and_then(|()| stdout.flush())
-            .map_err(|e| fail(INPUT_FAILED, e.to_string()));
+        return written(write!(stdout, "{}", Summary(&compared)).and_then(|()| stdout.flush()));
     }
     let out = options.require("--out")?;
     if options.has("--bundle") {

@@ -84,10 +84,12 @@ name or a trailing-slash path with exit `2`.
 Exit `3` covers an unreadable policy, unreadable or invalid snapshot input
 (including a missing or malformed schema declaration), an unknown snapshot
 subject or a subject that no rule can place, and a report write failure
-when diagnostics can be written. Input failures happen before any report
-is written. If standard error is unwritable, including when writing
-`--timings` after a complete report, the exit status is unspecified and
-the command may terminate abnormally. Exact diagnostic wording is for humans.
+when diagnostics can be written. A reader that closes standard output before
+the end of the report, as `head` does, is no write failure: the status is the
+one the whole report has. Input failures happen before any report is written.
+If standard error is unwritable, including when writing `--timings` after a
+complete report, the exit status is unspecified and the command may terminate
+abnormally. Exact diagnostic wording is for humans.
 
 ## Snapshot reports
 
