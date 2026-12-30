@@ -162,7 +162,8 @@ fn permissions<'a>(review: &mut Review<'a>, row: &RuleReport<'a>, before: &Rule)
                 Finding::Permission {
                     direction: d,
                     count: observation.count,
-                    held: observation.evidence_held || observation.kind != "placed",
+                    // A gap may hide more sites but cannot erase an observed violation.
+                    held: observation.kind != "placed",
                 },
             );
         }
@@ -210,7 +211,9 @@ fn pairs<'a>(
             .notes
             .iter()
             .chain(&row.coverage.previous)
-            .any(|note| note.held || note.reason == "unassigned-file")
+            .any(|note| {
+                note.held || (rule.group_by == GroupBy::Module && note.reason == "unassigned-file")
+            })
     {
         return Finding::UncertainPairs;
     }

@@ -343,6 +343,8 @@ fn help_and_version_are_successful_requests() {
         &["adapter", "list", "-h"],
         &["adapter", "describe", "--help"],
         &["structure", "check", "-h"],
+        &["structure", "review", "-h"],
+        &["structure", "review", "--help"],
         &["structure", "explain", "--help"],
         &["llms", "--help"],
     ];

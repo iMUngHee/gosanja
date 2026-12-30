@@ -139,7 +139,9 @@ fn review_separates_policy_relaxation_from_changed_evidence_and_held_basis() {
         wide.replace("directions", "old-rule"),
     )
     .expect("renamed");
-    assert!(review(root, &args, 4).contains("removed rule old-rule"));
+    let out = review(root, &args, 4);
+    assert!(out.contains("removed rule old-rule"));
+    assert!(out.contains("directions · added rule"));
 }
 
 #[test]
@@ -201,4 +203,61 @@ fn review_keeps_ordinary_violations_and_refuses_bad_previous_policies_before_out
     assert_eq!(review(root, &args, 3), "");
     fs::write(root.join("old.toml"), "broken").expect("bad policy");
     assert_eq!(review(root, &args, 2), "");
+}
+
+#[test]
+fn observed_relaxation_takes_precedence_over_an_unrelated_gap() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let gap = serde_json::json!({"gap":"source-unavailable","file":"beta/missing.rs","src":"scip:fixture"});
+    let after = snapshot(
+        root,
+        "after",
+        &files,
+        vec![reference("beta", "alpha", "beta/lib.rs", &[1])],
+        &[gap],
+    );
+    fs::write(root.join("old.toml"), DIRECTIONS).expect("previous");
+    fs::write(
+        root.join("gosanja.toml"),
+        DIRECTIONS.replace(", scope = \"test\"", ""),
+    )
+    .expect("policy");
+    let out = review(root, &["--previous-config", "old.toml"], 1);
+    assert!(out.contains("newly permitted beta -> alpha (production)"));
+    fs::write(root.join("gosanja.toml"), CYCLES).expect("policy");
+    check(root, &after, Some(&after), 4);
+    assert!(review(root, &["--previous", "after"], 4).contains("mutual pairs held"));
+}
+
+#[test]
+fn cycle_coverage_uses_the_rules_placement_basis() {
+    use super::support::WORKSPACE;
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let after = snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], ("alpha_extra", "examples/demo.rs")],
+        vec![],
+        &[],
+    );
+    let modules = WORKSPACE.split("[[rule]]").next().unwrap();
+    let cycles = CYCLES.split_once("[[rule]]").unwrap().1;
+    let policy = format!("{modules}[[rule]]{cycles}");
+    let args = ["--previous", "after"];
+    fs::write(
+        root.join("gosanja.toml"),
+        policy.replace("\"file\"", "\"module\""),
+    )
+    .expect("policy");
+    assert!(review(root, &args, 1).contains("mutual pairs held"));
+    fs::write(
+        root.join("gosanja.toml"),
+        policy.replace("\"file\"", "\"workspace-package\""),
+    )
+    .expect("policy");
+    check(root, &after, Some(&after), 0);
+    assert!(review(root, &args, 0).contains("0 new mutually reachable pairs"));
 }

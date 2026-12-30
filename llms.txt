@@ -97,10 +97,13 @@ gosanja structure explain --config-only src/lib.rs --config policy.toml --format
 | check | no-observed-violations | 0 |
 | check | violation | 1 |
 | check | indeterminate | 4 |
+| review | no-observed-violations | 0 |
+| review | violation | 1 |
+| review | indeterminate | 4 |
 | snapshot explain | report written | 0 |
 | declaration-only explain | report written | 0 |
-| all three | usage refusal | 2 |
-| all three | input failure | 3 |
+| all forms | usage refusal | 2 |
+| all forms | input failure | 3 |
 
 ## CLI guides
 

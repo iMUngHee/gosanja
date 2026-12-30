@@ -54,7 +54,9 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
             [flag],
         ) => help_flag(flag),
         (Some("adapter"), [sub, flag]) => (sub == "list" || sub == "describe") && help_flag(flag),
-        (Some("structure"), [sub, flag]) => (sub == "check" || sub == "explain") && help_flag(flag),
+        (Some("structure"), [sub, flag]) => {
+            (sub == "check" || sub == "review" || sub == "explain") && help_flag(flag)
+        }
         _ => false,
     };
     if show_usage {

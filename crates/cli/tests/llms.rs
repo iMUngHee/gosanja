@@ -202,14 +202,8 @@ fn worked_example_produces_the_documented_outputs() {
     assert_eq!(declaration_report["subject"], "src/lib.rs");
 }
 
-#[test]
-fn structure_exit_rows_match_the_cli() {
-    let guide = read_guide();
-    let scratch = tempfile::tempdir().expect("scratch directory");
-    let directory = scratch.path();
-    let [passing, explanation, declaration] = worked_example(directory, &guide);
-
-    let mut table = section(&guide, "### Structure exit status").lines();
+fn guide_exits(guide: &str) -> BTreeMap<(&str, &str), i32> {
+    let mut table = section(guide, "### Structure exit status").lines();
     assert_eq!(table.next(), Some("| Form | Outcome | Exit |"));
     assert_eq!(table.next(), Some("| --- | --- | --- |"));
     let mut exits = BTreeMap::new();
@@ -229,6 +223,17 @@ fn structure_exit_rows_match_the_cli() {
             "duplicate exit row {line}"
         );
     }
+    exits
+}
+
+#[test]
+fn structure_exit_rows_match_the_cli() {
+    let guide = read_guide();
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let directory = scratch.path();
+    let [passing, explanation, declaration] = worked_example(directory, &guide);
+
+    let mut exits = guide_exits(&guide);
     let mut documented_exit = |form, outcome| {
         exits
             .remove(&(form, outcome))
@@ -289,14 +294,28 @@ non-increasing = ["nodes-in-cycles"]
         "declaration-only explain",
     );
 
-    let refused = documented_exit("all three", "usage refusal");
-    let input_failed = documented_exit("all three", "input failure");
-    for args in [&check[..], &explain[..], &config_only[..]] {
+    let refused = documented_exit("all forms", "usage refusal");
+    let input_failed = documented_exit("all forms", "input failure");
+    let review = ["structure", "review", "candidate"];
+    for (config, status) in [
+        ("policy.toml", "no-observed-violations"),
+        ("violation.toml", "violation"),
+        ("held.toml", "indeterminate"),
+    ] {
+        let output = run_cli(directory, &[&review[..], &["--config", config]].concat());
+        assert_exit(&output, documented_exit("review", status), status);
+    }
+    for args in [&check[..], &explain[..], &config_only[..], &review[..]] {
+        let format = if args == review {
+            &[][..]
+        } else {
+            &["--format", "json"][..]
+        };
         for (option, code) in [
             (&["--unknown-option"][..], refused),
             (&["--config", "missing.toml"][..], input_failed),
         ] {
-            let output = run_cli(directory, &[args, &["--format", "json"], option].concat());
+            let output = run_cli(directory, &[args, format, option].concat());
             assert_exit(&output, code, &option.join(" "));
             assert_eq!(output.stdout, b"");
         }

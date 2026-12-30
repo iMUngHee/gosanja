@@ -63,14 +63,17 @@ gosanja structure review candidate --previous baseline \
   `--previous` as for `check`. Review also counts unordered pairs of distinct
   nodes that can now reach each other through the graph but could not before.
   Replacing an a ↔ b cycle with c ↔ d creates one new pair even if both
-  totals stay constant. Splitting an existing cycle creates none. One
+  totals stay constant. Splitting an existing cycle creates none. File
+  rules compare paths, so renaming a file in a cycle can create a new pair.
+  Use stable module names to compare across file moves. One
   example round trip per affected component has the check's usual limits on
   edges and source sites. Missing baselines, incomparable inputs, evidence
-  holds and unassigned paths prevent a definitive pair comparison.
+  holds and paths without an owner under module rules prevent a definitive
+  pair comparison.
 - **Policy changes.** Supply `--previous-config` to compare permissions on
   the *same candidate facts*. This works independently of `--previous`,
   which compares graphs under the current rules. A newly permitted observed
-  dependency requires review. Widening a test-only permission affects just
+  dependency requires review even when gaps may hide other sites. Widening a test-only permission affects just
   production references. A new permission with no observed use is informational.
   Unresolved or held evidence cannot establish that the permission is unused.
   Rule names must match. Removing a rule or changing its observation basis

@@ -55,7 +55,7 @@ impl<'a> Request<'a> {
             }
             _ => {
                 return Err(usage(
-                    "expected check SNAPSHOT, explain SNAPSHOT SUBJECT, or explain --config-only PATH",
+                    "expected check SNAPSHOT, review SNAPSHOT, explain SNAPSHOT SUBJECT, or explain --config-only PATH",
                 ));
             }
         };
