@@ -18,7 +18,7 @@ export function localTargets(
       if (node.name !== undefined) names.push(node.name);
       const token = node.callee ?? node.tag;
       if (token !== undefined && index.referencesAt(token).size === 0) sites.push({ node, token });
-      if (node.children !== undefined) stack.push(...node.children);
+      for (const child of node.children ?? []) stack.push(child);
     }
     if (names.length > 0 && sites.length > 0) rows.push({ names, sites });
   }

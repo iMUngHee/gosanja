@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.12",
+  "version": "0.6.2+gosanja.13",
   "files": {
-    "dist/package.json": "d9d399cea2fe31bfa7de7e4776e0fd89001c839cce50354c4a8253cd18bf3712",
-    "dist/src/FileIndexer.js": "1c49c18d4820841dbe1eb0586453310af2370c3f0a0c0ff96166333c20895c4c",
+    "dist/package.json": "e427b733cff9b4cc61de725ad59c811acf2a1daf7d8cf640fc94eebd796ebd9e",
+    "dist/src/FileIndexer.js": "07a2e336a1c1f4f7905546c4a5e24cb6cd622f39765170d011ca138d3b9192c1",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "ef94674e17def76c9e49a1afd01310b50b4c9f0b7e93f770eaaee10f2e210015",
     "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b"
@@ -22,6 +22,7 @@
     "10-merged-local-value.patch",
     "11-merged-callee.patch",
     "12-file-identity-root.patch",
-    "13-selected-reference-path.patch"
+    "13-selected-reference-path.patch",
+    "14-object-literal-types.patch"
   ]
 }

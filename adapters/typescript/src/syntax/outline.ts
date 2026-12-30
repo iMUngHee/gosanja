@@ -38,12 +38,10 @@ export function outlineOf(executable: ts.Node, input: OutlineInput): OutlineNode
 // a destructuring pattern, in source order, and then its body: both lie in the function's
 // extent, so a call in a default value is the function's.
 function functionOutline(fn: ts.SignatureDeclaration, input: OutlineInput): OutlineNode[] {
-  const out: OutlineNode[] = [];
-  for (const parameter of fn.parameters) out.push(...nodes(parameter, input));
+  const parameters = fn.parameters.flatMap((parameter) => nodes(parameter, input));
   const body = "body" in fn ? fn.body : undefined;
-  if (body !== undefined)
-    out.push(...(ts.isBlock(body) ? children(body, input) : nodes(body, input)));
-  return out;
+  if (body === undefined) return parameters;
+  return [...parameters, ...(ts.isBlock(body) ? children(body, input) : nodes(body, input))];
 }
 
 // nodes gives the outline nodes for `node` itself and, through it, for what it holds.
@@ -165,7 +163,8 @@ function nodes(node: ts.Node, input: OutlineInput): OutlineNode[] {
 function children(node: ts.Node, input: OutlineInput): OutlineNode[] {
   const out: OutlineNode[] = [];
   ts.forEachChild(node, (child) => {
-    out.push(...nodes(child, input));
+    // A generated list can hold more nodes than a call takes arguments.
+    for (const node of nodes(child, input)) out.push(node);
   });
   return out;
 }

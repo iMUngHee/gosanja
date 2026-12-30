@@ -1,0 +1,40 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -26,6 +26,7 @@
+     localSymbolTable = new Map();
+     symbolInformation = new Map();
+     occurrenceKeys = new Set();
++    objectLiteralDeclarations = new Map();
+     workingDirectoryRegExp;
+     constructor(checker, options, input, document, globalSymbolTable, globalConstructorTable, packages, sourceFile, sourceInfo, sourceInfos, transformDocumentation = value => value) {
+         this.checker = checker;
+@@ -876,9 +877,7 @@
+                 onAncestor(declaration);
+             }
+             if (ts.isObjectLiteralExpression(declaration)) {
+-                const tpe = this.checker.getContextualType(declaration) ??
+-                    this.checker.getTypeAtLocation(declaration);
+-                for (const symbolDeclaration of tpe.symbol?.declarations || []) {
++                for (const symbolDeclaration of this.objectLiteralTypeDeclarations(declaration)) {
+                     loop(symbolDeclaration);
+                 }
+             }
+@@ -898,6 +897,18 @@
+         };
+         loop(node);
+     }
++    // Every property of a literal asks for the literal's type, and the checker walks
++    // the whole literal again for each answer.
++    objectLiteralTypeDeclarations(literal) {
++        let declarations = this.objectLiteralDeclarations.get(literal);
++        if (!declarations) {
++            const tpe = this.checker.getContextualType(literal) ??
++                this.checker.getTypeAtLocation(literal);
++            declarations = tpe.symbol?.declarations || [];
++            this.objectLiteralDeclarations.set(literal, declarations);
++        }
++        return declarations;
++    }
+     /**
+      * Returns the scip diagnostics for a given typescript symbol.
+      * @param sym - The TypeScript symbol to get diagnostics for

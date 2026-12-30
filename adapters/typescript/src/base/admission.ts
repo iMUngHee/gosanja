@@ -21,10 +21,10 @@ export function admit(root: string, fields: Field[]): Admission | string {
   const kept: Admitted[] = [];
   const dropped = new Set<Field>();
   const skipped: Skipped[] = [];
-  const symbols: string[] = [];
+  let machinePath = false;
   for (const field of fields) {
     if (field.external !== undefined) {
-      symbols.push(...informationSymbols(field.external));
+      machinePath ||= informationSymbols(field.external).some(hasMachinePath);
       continue;
     }
     const document = field.document;
@@ -58,9 +58,9 @@ export function admit(root: string, fields: Field[]): Admission | string {
       continue;
     }
     kept.push({ rel, abs, text: source.text, document });
-    symbols.push(...documentSymbols(document));
+    machinePath ||= documentSymbols(document).some(hasMachinePath);
   }
-  if (symbols.some(hasMachinePath)) return "identity-has-path";
+  if (machinePath) return "identity-has-path";
   return { kept, dropped, skipped };
 }
 

@@ -86,8 +86,9 @@ export function syntaxLayer(
       index,
       facts.map((row) => row.outline),
     );
-    rows.push(...facts);
-    identities.push(...identityFacts(admitted.rel, sf, index));
+    // A generated file can hold more rows than a call takes arguments.
+    for (const row of facts) rows.push(row);
+    for (const fact of identityFacts(admitted.rel, sf, index)) identities.push(fact);
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
     const rendered = renderSites(renderValues.get(admitted.rel) ?? [], index);

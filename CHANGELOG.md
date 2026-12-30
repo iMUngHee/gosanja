@@ -14,6 +14,15 @@ change may break compatibility, and an entry here says so when it does.
 - Indexing a file with tens of thousands of positions on one line, such as generated or minified
   code, no longer takes time in proportion to the square of the line's length.
 
+### TypeScript adapter: large sources
+
+- A file with more than about 120,000 references or calls, or 60,000 definitions, made the whole
+  run fail with `Maximum call stack size exceeded`. It is now indexed like any other below the
+  size limit.
+- An object literal with thousands of members no longer takes time in proportion to the square of
+  their number. A table of 4,000 records is indexed in 0.5 seconds instead of 19. The adapter's
+  indexer is `scip-typescript 0.6.2+gosanja.13`; its output is unchanged.
+
 ## 0.9.0
 
 Gosanja and its Rust adapter are 0.9.0. This release includes the Go adapter
