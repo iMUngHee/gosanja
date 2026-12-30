@@ -68,7 +68,7 @@ pub fn policy_id(bytes: &[u8]) -> String {
 /// The exact validated policy and report bytes carried with one snapshot.
 #[derive(Debug)]
 pub struct StructureAttachment {
-    policy: Vec<u8>,
+    pub(super) policy: Vec<u8>,
     report: Vec<u8>,
     snapshot_id: String,
     profile: SnapshotBundleProfile,

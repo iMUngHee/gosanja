@@ -22,6 +22,25 @@ explanation without a snapshot.
 reports and exit codes. The policy's TOML `format-version` is independent of
 the report version.
 
+If you receive a snapshot with an attached structure report, you can check it
+outside the original project. The same commands accept a directory or a
+snapshot bundle.
+
+```sh
+gosanja structure check candidate.gj --snapshot-config
+gosanja structure explain candidate.gj src/lib.rs --snapshot-config
+gosanja structure review candidate.gj --snapshot-config --previous baseline.gj
+```
+
+`--snapshot-config` verifies the attachment and applies the candidate's
+policy to the recorded facts. It recomputes the result, even when the
+attachment already contains a verdict. The previous snapshot supplies facts
+only. To compare permissions as well, supply `--previous-config FILE`.
+A missing, partial or inconsistent attachment fails with exit 3. For a bare
+policy in a directory, pass its path with `--config`. Without either option
+the command continues to read `gosanja.toml` in the working directory.
+
+The text check lists violations and their locations before the inventory.
 Check reports identify the snapshot and the exact policy, count each
 declared permission, and show observed directions and violation sites.
 Counts follow the rule's filters and carry any evidence holds. See the

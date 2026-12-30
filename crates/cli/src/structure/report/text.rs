@@ -79,6 +79,18 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
         }
     }
     writeln!(out, "{}", report.status.label())?;
+    if report.module.is_none() {
+        for rule in report
+            .rules
+            .iter()
+            .filter(|rule| !rule.violations.is_empty())
+        {
+            writeln!(out, "  rule {}", rule.name)?;
+            for violation in &rule.violations {
+                write_violation(&mut out, violation)?;
+            }
+        }
+    }
     for (label, input) in std::iter::once(("current", &report.inputs.current)).chain(
         report
             .inputs
@@ -145,8 +157,10 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
         if let Some(comparison) = &rule.comparison {
             write_comparison(&mut out, comparison)?;
         }
-        for violation in &rule.violations {
-            write_violation(&mut out, violation)?;
+        if report.module.is_some() {
+            for violation in &rule.violations {
+                write_violation(&mut out, violation)?;
+            }
         }
     }
     Ok(())

@@ -22,11 +22,11 @@ pub(super) const USAGE: &str = "usage:
   gosanja diff <old> <new> --out <dir>
   gosanja diff <old> <new> --bundle --out <file.gj>
   gosanja structure check <snapshot> [--previous <snapshot>]
-                          [--config <path>] [--format text|json] [--timings]
+                          [--config <path> | --snapshot-config] [--format text|json] [--timings]
   gosanja structure review <snapshot> [--previous <snapshot>]
-                           [--config <path>] [--previous-config <path>]
+                           [--config <path> | --snapshot-config] [--previous-config <path>]
   gosanja structure explain <snapshot> <module-or-file> [--previous <snapshot>]
-                            [--config <path>] [--format text|json] [--timings]
+                            [--config <path> | --snapshot-config] [--format text|json] [--timings]
   gosanja structure explain --config-only <path> [--config <path>] [--format text|json] [--timings]
 Index includes original source by default. Sharing that output shares the source code.
 Use --without-sources to omit source files, or --bundle --out <file.gj> to write one file.

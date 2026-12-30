@@ -32,7 +32,9 @@ pair and recomputes the diff. `unpack` restores `old/`, `new/` and
 a stricter text-only check for module assignment, new mutual reachability
 and newly permitted dependencies. See the policy guide for exit codes.
 `structure check` or `structure explain` with `--format json` writes one JSON report to stdout. Its
-policy is a TOML file, `gosanja.toml` by default. Snapshot explain reads an
+policy is a TOML file, `gosanja.toml` by default. With a snapshot, select its
+verified policy using `--snapshot-config` in place of `--config FILE`. This also
+works for `structure review`. Snapshot explain reads an
 indexed module or file. Declaration-only explain reads the policy for a
 repository-relative file and works before that file is indexed.
 

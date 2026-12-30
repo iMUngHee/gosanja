@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use gosanja_core::bundle::{Input, SnapshotInputRefused};
 use gosanja_core::validate::{self, ReadSnapshot};
+use gosanja_core::write::SnapshotFiles;
 
 use crate::command::{Failure, INPUT_FAILED, REFUSED, fail};
 
@@ -15,6 +16,20 @@ pub(super) struct Checked {
 }
 
 pub(super) fn checked(path: &Path) -> Result<Checked, Failure> {
+    read_with(path, |_, _| Ok(())).map(|(snapshot, ())| snapshot)
+}
+
+pub(super) fn checked_with_policy(path: &Path) -> Result<(Checked, (Instant, String)), Failure> {
+    read_with(path, |input, files| {
+        let start = Instant::now();
+        input.attached_policy(files).map(|text| (start, text))
+    })
+}
+
+fn read_with<T>(
+    path: &Path,
+    read: impl FnOnce(&mut Input, &SnapshotFiles) -> std::io::Result<T>,
+) -> Result<(Checked, T), Failure> {
     let mut phase = Instant::now();
     let mut input = Input::open(path).map_err(|error| {
         let code = if SnapshotInputRefused::matches(&error) {
@@ -40,13 +55,18 @@ pub(super) fn checked(path: &Path) -> Result<Checked, Failure> {
         let phase = Instant::now();
         let snapshot_id = files.snapshot_id();
         let hash_us = phase.elapsed().as_micros();
-        return Ok(Checked {
-            snapshot,
-            snapshot_id,
-            read_us: (manifest_read + table_read).as_micros(),
-            validate_us: (version_check + snapshot_check).as_micros(),
-            hash_us,
-        });
+        let extra = read(&mut input, &files)
+            .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
+        return Ok((
+            Checked {
+                snapshot,
+                snapshot_id,
+                read_us: (manifest_read + table_read).as_micros(),
+                validate_us: (version_check + snapshot_check).as_micros(),
+                hash_us,
+            },
+            extra,
+        ));
     }
     let diagnostics = snapshot
         .diagnostics

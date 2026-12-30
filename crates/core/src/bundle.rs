@@ -218,6 +218,19 @@ impl Input {
         read_structure(files, |name, limit| self.read_member(name, limit))
     }
 
+    /// Reads the exact UTF-8 policy from an attachment verified against this graph.
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing, partial, unreadable or mismatched attachments. A bare policy
+    /// in a directory is not bound to the graph and cannot be used here.
+    pub fn attached_policy(&mut self, files: &SnapshotFiles) -> io::Result<String> {
+        if self.structure_layout()? != StructureLayout::Attached {
+            return Err(invalid("no attached structure policy and report"));
+        }
+        String::from_utf8(self.read_structure(files)?.policy).map_err(invalid)
+    }
+
     /// Checks the attachment, if present, against the supplied graph bytes.
     ///
     /// # Errors

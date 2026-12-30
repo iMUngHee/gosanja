@@ -55,6 +55,12 @@ removed or incomparable rule, unless a violation takes precedence. It
 otherwise exits `0`. Review produces no JSON profile and does not change
 the check and explain reports.
 
+For commands with a snapshot, `--snapshot-config` selects the policy in a
+verified structure attachment of the current snapshot. It excludes `--config`
+and `--config-only`. The CLI evaluates the policy again. It fails with exit
+`3` if the attachment is absent or invalid, without falling back to the
+working directory. This input option does not change report schemas.
+
 All three commands use exit `2` for invalid usage, an invalid policy
 declaration, or a snapshot whose manifest declares an unsupported schema
 version. Declaration-only explain also refuses an exact declared module

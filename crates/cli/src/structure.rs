@@ -66,28 +66,72 @@ impl<'a> Request<'a> {
 fn load_policy(config: &Path) -> Result<(Policy, String), Failure> {
     let bytes = fs::read_to_string(config)
         .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", config.display())))?;
+    parse_policy(config, bytes)
+}
+
+fn parse_policy(config: &Path, bytes: String) -> Result<(Policy, String), Failure> {
     let policy = Policy::parse(&bytes)
         .map_err(|error| fail(REFUSED, format!("{}: {error}", config.display())))?;
     Ok((policy, bytes))
 }
 
+struct Candidate {
+    current: Checked,
+    policy: Policy,
+    policy_id: String,
+    policy_us: u128,
+}
+
+impl Candidate {
+    fn read(path: &Path, options: &Options) -> Result<Self, Failure> {
+        let (current, (policy, bytes), policy_us) = if options.has("--snapshot-config") {
+            if options.get("--config").is_some() {
+                return Err(usage(
+                    "--snapshot-config and --config are mutually exclusive",
+                ));
+            }
+            let (current, (start, bytes)) = input::checked_with_policy(path)?;
+            let policy = parse_policy(path, bytes)?;
+            (current, policy, start.elapsed().as_micros())
+        } else {
+            let start = Instant::now();
+            let policy = load_policy(
+                options
+                    .get("--config")
+                    .unwrap_or_else(|| Path::new("gosanja.toml")),
+            )?;
+            let elapsed = start.elapsed().as_micros();
+            (checked(path)?, policy, elapsed)
+        };
+        Ok(Self {
+            current,
+            policy,
+            policy_id: bundle::policy_id(bytes.as_bytes()),
+            policy_us,
+        })
+    }
+}
+
 fn review(args: &[OsString]) -> Result<(), Failure> {
-    let options = Options::parse(args, &["--config", "--previous", "--previous-config"])?;
+    let options = Options::parse_with_switches(
+        args,
+        &["--config", "--previous", "--previous-config"],
+        &["--snapshot-config"],
+    )?;
     let [path] = options.positional.as_slice() else {
         return Err(usage("expected structure review SNAPSHOT"));
     };
-    let (policy, bytes) = load_policy(
-        options
-            .get("--config")
-            .unwrap_or_else(|| Path::new("gosanja.toml")),
-    )?;
     let prior = options
         .get("--previous-config")
         .map(load_policy)
         .transpose()?;
-    let current = checked(path)?;
+    let Candidate {
+        current,
+        policy,
+        policy_id,
+        ..
+    } = Candidate::read(path, &options)?;
     let previous = options.get("--previous").map(checked).transpose()?;
-    let policy_id = bundle::policy_id(bytes.as_bytes());
     let report = evaluate(
         &policy,
         &current.snapshot,
@@ -131,7 +175,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     let options = Options::parse_with_switches(
         args,
         &["--config", "--previous", "--format", "--config-only"],
-        &["--timings"],
+        &["--timings", "--snapshot-config"],
     )?;
     let request = Request::parse(command, &options)?;
     let json = match options.get("--format").map(Path::as_os_str) {
@@ -140,14 +184,18 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         Some(value) if value == "json" => true,
         _ => return Err(usage("--format must be text or json")),
     };
-    let config = options
-        .get("--config")
-        .unwrap_or_else(|| Path::new("gosanja.toml"));
-    let phase = Instant::now();
-    let (policy, policy_bytes) = load_policy(config)?;
-    let policy_us = phase.elapsed().as_micros();
     match request {
         Request::ConfigOnly(subject) => {
+            if options.has("--snapshot-config") {
+                return Err(usage("--snapshot-config requires a snapshot"));
+            }
+            let phase = Instant::now();
+            let (policy, _) = load_policy(
+                options
+                    .get("--config")
+                    .unwrap_or_else(|| Path::new("gosanja.toml")),
+            )?;
+            let policy_us = phase.elapsed().as_micros();
             let phase = Instant::now();
             if policy.modules.iter().any(|module| module.name == subject) {
                 return Err(usage(
@@ -173,23 +221,26 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         }
         Request::Snapshot(path, subject) => {
             let timed = options.has("--timings");
-            let current = checked(path)?;
+            let Candidate {
+                current,
+                policy,
+                policy_id,
+                policy_us,
+            } = Candidate::read(path, &options)?;
             let previous = options.get("--previous").map(checked).transpose()?;
             let phase = Instant::now();
             let inputs = Inputs {
                 current: current.input(),
                 previous: previous.as_ref().map(Checked::input),
             };
-            let policy_id = subject
-                .is_none()
-                .then(|| bundle::policy_id(policy_bytes.as_bytes()));
+            let policy_id = subject.is_none().then_some(policy_id.as_str());
             let report = evaluate(
                 &policy,
                 &current.snapshot,
                 previous.as_ref().map(|item| &item.snapshot),
                 subject,
                 inputs,
-                policy_id.as_deref(),
+                policy_id,
             )?;
             let evaluate_us = phase.elapsed().as_micros();
             let phase = Instant::now();
