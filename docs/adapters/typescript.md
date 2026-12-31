@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.20`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.21`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -264,9 +264,9 @@ Other readings of the index:
   occurrences of each written key separately. That lets an importing
   project resolve a member even when it sees only the second of two
   properties with the same name. Inserting an earlier literal can change
-  these numbers. If a property initializer refers to a single declared
-  member, as in `const opts = { limit: 1 } satisfies Options`, a read
-  of `opts.limit` can refer to `Options.limit` too. A computed key written
+  these numbers. A property written for a declared type, as in
+  `const opts = { limit: 1 } satisfies Options`, refers to that type's
+  member, and a read of `opts.limit` refers to it too. A computed key written
   as `[key]` with a variable can lack a property definition even when
   the variable has a constant string value.
 
@@ -278,6 +278,16 @@ Other readings of the index:
   keys and `unique symbol` keys are included. A read of `obj[tag]` with
   a unique symbol can refer to both the symbol and the member. A named
   intersection can still leave ambiguous members local as described below.
+
+- **Objects written for a union.** Where the expected type is a union, a
+  property in an object literal or a JSX attribute refers to the member
+  of each type that has one. As in TypeScript's "go to definition", types
+  that a written discriminant contradicts do not count: for
+  `{ kind: "a" } | { kind: "b" }`, `kind` in `{ kind: "a" }` refers to the
+  first type alone. When no type accepts what is written, all of them
+  count. In an object literal, a property that none of the counted types
+  declares is a definition, and so is one whose expected type is inferred
+  from the literal itself.
 
 - **Object destructuring assignments.** In `({ size } = box)`, `size` refers
   both to the property being read and to the binding being assigned.

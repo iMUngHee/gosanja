@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript objects and unions
+
+Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.21`.
+An object literal or a JSX attribute written for a union refers to the
+members of the types that it can have. `send({ type: "add", tag })` now
+uses the `tag` of the `"add"` type, where it used to define a `tag` of
+its own, and it no longer uses the `type` of the other types. Reads of
+a literal checked with `satisfies` reach all members that the literal
+was written for, its methods included.
+
 ## 0.11.0
 
 Start a structure policy with `gosanja structure draft` and use test

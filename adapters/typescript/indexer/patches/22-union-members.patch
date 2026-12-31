@@ -1,0 +1,80 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -405,14 +405,34 @@
+         const propertyOwner = this.sourceInfo.isSvelte
+             ? this.checker.getNonNullableType(contextualType)
+             : contextualType;
+-        const symbol = ts_inline.getPropertySymbolFromContextualType(objectElement, propertyOwner);
+-        // A pattern can provide the contextual type for its source literal.
+-        // The pattern reads that literal's member and cannot define it.
+-        const declarations = symbol?.getDeclarations()?.filter(d => !this.assignmentTypes.has(d.parent));
++        // A union has just the members that all its types share. Ask each type, less
++        // those that a written discriminant such as `kind: "a"` rules out.
++        const symbols = ts.getPropertySymbolsFromContextualType(objectElement, this.checker, propertyOwner, false);
++        // A pattern can provide the contextual type for the literal that it takes apart.
++        // Its keys and the defaults written in it do not declare that literal's members,
++        // but the type that a default was written for does.
++        const declarations = symbols.flatMap(symbol => symbol.getDeclarations() ?? []).flatMap(d =>
++            !ts.isObjectLiteralExpression(d.parent) || !inPatternOf(objectElement, d) ? [d]
++                : (this.getDeclarationsForPropertyAssignment(d) ?? [])
++                    .filter(target => !ts.isObjectLiteralExpression(target.parent)));
+         // Inferred object types can contextually resolve a property back to its
+         // own declaration. Treat that circular result as a definition instead of
+         // emitting a reference to a symbol that never gets SymbolInformation.
+-        return declarations?.includes(objectElement) ? undefined : declarations;
++        return declarations.includes(objectElement) ? undefined : declarations;
++    }
++    // A literal written for a declared type refers to that type's members and defines
++    // none, so a later read of the literal goes where its property went.
++    declaredMembers(declarations) {
++        const seen = new Set(declarations);
++        const members = [];
++        for (const member of seen) {
++            const targets = member.parent && ts.isObjectLiteralExpression(member.parent)
++                ? this.getDeclarationsForPropertyAssignment(member) ?? []
++                : [];
++            if (targets.length === 0) members.push(member);
++            for (const target of targets) seen.add(target);
++        }
++        return members;
+     }
+     visitSymbolOccurrence(node, sym) {
+         const token = this.occurrenceToken(node);
+@@ -474,7 +494,7 @@
+         if (callee !== undefined) declarations = [callee];
+         const jsxTarget = isDefinitionNode ? undefined : resolvedJsxIntersectionMember(this.checker, node, declarations);
+         if (jsxTarget) declarations = [jsxTarget];
+-        if (!isDefinitionNode) declarations = accessorTargets(node, declarations);
++        if (!isDefinitionNode) declarations = accessorTargets(node, this.declaredMembers(declarations));
+         for (const declaration of declarations) {
+             let scipSymbol = declarations.length > 1 &&
+                 (jsxTarget === null || intersectionOfMember(declaration) !== undefined)
+@@ -572,7 +592,7 @@
+         this.readProperty(tpe.getProperty(node.getText()), range);
+     }
+     readProperty(property, range) {
+-        for (const declaration of accessorTargets(undefined, property?.declarations || [])) {
++        for (const declaration of accessorTargets(undefined, this.declaredMembers(property?.declarations || []))) {
+             const scipSymbol = this.scipSymbol(declaration);
+             if (scipSymbol.isEmpty()) {
+                 continue;
+@@ -1222,6 +1242,19 @@
+         return undefined;
+     }
+ }
++// Whether the declaration lies in a pattern that takes apart the value holding the element.
++function inPatternOf(element, declaration) {
++    for (let node = element; node.parent; node = node.parent) {
++        const parent = node.parent;
++        const pattern = ts.isBinaryExpression(parent) && parent.right === node &&
++            parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isAssignmentPattern(parent.left) ? parent.left
++            : (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
++                parent.initializer === node ? parent.name
++                : undefined;
++        if (pattern && ts.findAncestor(declaration, ancestor => ancestor === pattern)) return true;
++    }
++    return false;
++}
+ // Narrow only a paired accessor on one owner. A union can supply unrelated declarations.
+ function accessorTargets(node, declarations) {
+     if (declarations.length !== 2) return declarations;

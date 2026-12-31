@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.20",
+  "version": "0.6.2+gosanja.21",
   "files": {
-    "dist/package.json": "ce56ad52b1c343021deb7eed3ebae562a17b5f1893cd569bb989268503f083c3",
-    "dist/src/FileIndexer.js": "93c5443b0a3fdb33551e2d773693d978f0c7ff0b7d7c25834c7e0ce86e8ac339",
+    "dist/package.json": "c6565816b372e00d4604b441cdc86054dc0b91a32d11a9ae38ef1c8e8b6682e8",
+    "dist/src/FileIndexer.js": "20b21390525045d78aabf8a15c2bef15755afd95ca8c8bee4fcb4f0bff0be285",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "b847d1fc39774f8bbab3afb80db02105cb9d3ca5095e64260f124f483b060da6",
     "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b"
@@ -30,6 +30,7 @@
     "18-accessor-references.patch",
     "19-assignment-patterns.patch",
     "20-literal-ordinals.patch",
-    "21-type-member-owners.patch"
+    "21-type-member-owners.patch",
+    "22-union-members.patch"
   ]
 }
