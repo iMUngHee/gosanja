@@ -174,7 +174,7 @@ test("Summary opens a second snapshot without a diff and restores its pair after
 async function serveCycles(
   page: Page,
   sides: Record<string, string[][]>,
-  modulePath?: string,
+  targets: Record<string, "module" | "declared" | "group"> = {},
 ) {
   const base = JSON.parse(
     await readFile(
@@ -182,7 +182,7 @@ async function serveCycles(
       "utf8",
     ),
   );
-  const sha256 = createHash("sha256").update("x\n").digest("hex");
+  const sha256 = createHash("sha256").update("x\nx\n").digest("hex");
   const name = (path: string) => path.replace(/[./]/g, "_");
   const symbol = (path: string) => `cargo:cycles:${name(path)}().`;
   const encode = (rows: object[]) =>
@@ -192,9 +192,40 @@ async function serveCycles(
     const manifest = structuredClone(base);
     for (const field of Object.keys(manifest.counts))
       manifest.counts[field] = 0;
+    const entities = paths.flatMap((path): object[] => {
+      const key = symbol(path);
+      const base = { key, name: name(path), src: "fixture" };
+      const [first, second] = [0, 1].map((line) => ({
+        file: path,
+        name: [line, 0, line, 1],
+      }));
+      switch (targets[path]) {
+        case "group":
+          return [
+            { ...base, group: true },
+            ...[first, second].map((def, i) => ({
+              ...base,
+              key: key + "~" + (i + 1),
+              member_of: key,
+              def,
+            })),
+          ];
+        case "declared":
+          return [{ ...base, decls: [first, second] }];
+        default:
+          return [
+            {
+              ...base,
+              kind:
+                targets[path] === "module" ? "rust:module" : "rust:function",
+              def: first,
+            },
+          ];
+      }
+    });
     Object.assign(manifest.counts, {
       files: paths.length,
-      entities: paths.length,
+      entities: entities.length,
       relations: paths.length,
     });
     const tables: Record<string, string> = {
@@ -203,20 +234,12 @@ async function serveCycles(
         paths.map((path) => ({
           path,
           language: "rust",
-          bytes: 2,
-          lines: 1,
+          bytes: 4,
+          lines: 2,
           sha256,
         })),
       ),
-      "entities.jsonl": encode(
-        paths.map((path) => ({
-          key: symbol(path),
-          kind: path === modulePath ? "rust:module" : "rust:function",
-          name: name(path),
-          def: { file: path, name: [0, 0, 0, 1] },
-          src: "fixture",
-        })),
-      ),
+      "entities.jsonl": encode(entities),
       "relations.jsonl": encode(
         groups.flatMap((group) =>
           group.map((path, index) => ({
@@ -337,7 +360,7 @@ test("cycle membership skips Rust module targets and a split opens the original 
         ["path/lib.rs", "path/child.rs"],
       ],
     },
-    "path/lib.rs",
+    { "path/lib.rs": "module", "real/b.rs": "group", "real/c.rs": "declared" },
   );
   await page.goto("/viewer/?lang=en");
   await openSnapshotUrl(page, "/cycle-fixture-current/");

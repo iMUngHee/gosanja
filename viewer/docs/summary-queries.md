@@ -16,9 +16,13 @@ and can include sources outside the selection. File and definition totals
 are recorded item counts even when test paths are excluded from the reference
 figures.
 
-Cycle membership, the participating file count and the comparison of
-cycles use the same target exclusions as the default `structure cycles`
-query. A reference to `rust:module` is excluded even when it names a
+For cycles, a target without a primary definition also counts if all its
+declarations or all members of an overload group share one file. A path
+inherited solely from a parent does not count. The default `structure cycles`
+command can place a virtual target from its descendants instead. It also
+omits `go:package`, which the viewer retains when it has a unique file.
+
+A reference to `rust:module` is excluded even when it names a
 module that re-exports a definition. The direction survives when another
 site on it targets an eligible definition. Other reference queries and
 policy verdicts keep their own rules.

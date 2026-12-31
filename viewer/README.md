@@ -140,7 +140,8 @@ show the filter notice while the file is hidden.
 
 **Summary** and **Compare** leave references to `rust:module` out of
 cycle counts. The fraction in **Summary** counts files on either end of an
-eligible reference. The default `gosanja structure cycles` command includes
+eligible reference. References to overloads or multiple declarations count
+when the group shares a file. The default `gosanja structure cycles` command includes
 files with no such reference in its total. A path such as `crate::api::run` can refer to both the module
 and the function. The reference to the function still counts. A dependency
 visible only through a module re-export can disappear from the cycle.

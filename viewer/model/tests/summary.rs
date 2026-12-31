@@ -197,7 +197,7 @@ fn references_filter_both_ends_and_keep_scoped_components_and_distinct_dependent
     assert_eq!(
         view.cycle_counts(),
         CycleCounts {
-            participating_files: 3,
+            participating_files: 4,
             files_in_cycles: 3,
             groups: 1,
             largest: 3
@@ -290,7 +290,7 @@ fn policy_can_match_no_paths_without_falling_back_to_snapshot_test_files() {
         .unwrap();
     assert_eq!(view.basis(), ReferenceBasis::SnapshotTestFiles);
     assert_eq!(view.cycle_counts().files_in_cycles, 3);
-    assert_eq!(view.cycle_counts().participating_files, 5);
+    assert_eq!(view.cycle_counts().participating_files, 6);
 }
 
 #[test]

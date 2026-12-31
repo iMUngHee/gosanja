@@ -19,6 +19,7 @@ pub(super) struct ReferencePair {
     edge: usize,
     sites: Vec<usize>,
     cycle_sites: usize,
+    excluded_kind: bool,
 }
 
 pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> {
@@ -32,29 +33,37 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
             if edge.from == edge.to {
                 return None;
             }
-            let target = graph.data.tree.info(edge.to)?.path;
             let snapshot = graph.snapshot;
             let mut cycle_sites = 0;
+            let mut excluded_kind = false;
             let mut sites = Vec::new();
             for (at, site) in edge.sites.iter().enumerate() {
-                let entity = &snapshot.tables.entities[snapshot.relations[site.row].to as usize];
-                if entity.def.as_ref().is_none_or(|def| def.file != target) {
+                let id = snapshot.relations[site.row].to as usize;
+                let entity = &snapshot.tables.entities[id];
+                if entity.def.is_some() {
+                    sites.push(at);
+                } else if entity.decls.is_none() && snapshot.entities[id].members.is_empty() {
+                    // The file projection places declarations or group members
+                    // only if they share a file. A path inherited from a parent
+                    // alone provides no file evidence for a cycle.
                     continue;
                 }
-                sites.push(at);
-                if !entity
+                if entity
                     .kind
                     .as_deref()
                     .is_some_and(|kind| DEFAULT_EXCLUDED_KINDS.contains(&kind))
                 {
+                    excluded_kind = true;
+                } else {
                     cycle_sites += 1;
                 }
             }
-            (!sites.is_empty()).then_some(ReferencePair {
+            (cycle_sites > 0 || excluded_kind).then_some(ReferencePair {
                 from: edge.from,
                 to: edge.to,
                 edge: index,
                 cycle_sites,
+                excluded_kind,
                 sites,
             })
         })
@@ -223,17 +232,19 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
             .find(|cycle| cycle.id() == id)
     }
 
+    fn cycle_scope(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
+        self.visible_pairs()
+            .filter(|pair| self.members.contains(&pair.from) && self.members.contains(&pair.to))
+    }
+
     fn cycle_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
-        self.internal_pairs().filter(|pair| pair.cycle_sites != 0)
+        self.cycle_scope().filter(|pair| pair.cycle_sites != 0)
     }
 
     /// The default exclusions when they affect at least one site in this view.
     #[must_use]
     pub fn cycle_excluded_kinds(&self) -> &'static [&'static str] {
-        if self
-            .internal_pairs()
-            .any(|pair| pair.cycle_sites != pair.sites.len())
-        {
+        if self.cycle_scope().any(|pair| pair.excluded_kind) {
             DEFAULT_EXCLUDED_KINDS
         } else {
             &[]
@@ -420,6 +431,10 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
     }
 
     pub(super) fn shown_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
+        self.visible_pairs().filter(|pair| !pair.sites.is_empty())
+    }
+
+    fn visible_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
         self.summary
             .pairs
             .iter()
