@@ -148,7 +148,14 @@ gosanja structure check ../after.gj --config gosanja.draft.toml
 ```
 
 The check fails once a module depends on another one in a new direction. Remove a line of the file to
-forbid a direction that exists, and keep the file as `gosanja.toml`. The [structure policy guide](docs/structure-policy.md) has the rest.
+forbid a direction that exists, and keep the file as `gosanja.toml`. To see the modules, let gosanja
+draw them as a Mermaid flowchart, which GitHub renders in a Markdown file:
+
+```sh
+gosanja structure diagram ../after.gj > modules.mmd
+```
+
+The [structure policy guide](docs/structure-policy.md) has the rest.
 
 ## Documentation
 

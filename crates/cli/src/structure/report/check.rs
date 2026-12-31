@@ -76,6 +76,11 @@ impl<'a> RuleCheck<'a> {
         self.excluded_tests.contains(file)
     }
 
+    /// The names of the groups, in order.
+    pub fn groups(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.membership.groups.iter().map(|group| group.name)
+    }
+
     pub(super) fn placed_files(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.membership
             .groups

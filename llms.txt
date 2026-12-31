@@ -41,6 +41,9 @@ the directions between them that the snapshot shows, with their reference counts
 file and pass that with `--config`. The first lines name the largest directory that can be cut
 further and the command that cuts it, since a check does not look inside a module. Removing a
 direction is a decision for the maintainers. It exits 0 when the policy is written.
+`structure diagram SNAPSHOT` prints the modules of a policy and the directions between them as a
+Mermaid flowchart for a Markdown file. It leaves out allowed directions that other arrows already
+lead along and lists them in comments. It exits 0 whatever the verdict. Ask `structure check` for that.
 `structure review SNAPSHOT [--previous BASE] [--previous-config OLD.toml]` runs
 a stricter text-only check for module assignment, new mutual reachability
 and newly permitted dependencies. Before editing, use

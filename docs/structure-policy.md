@@ -59,6 +59,71 @@ Some things a check under the draft does not say:
 When the snapshot cannot judge a direction, such as one whose code may be a test, the draft leaves it
 out, the command says so on standard error, and the check exits with 4.
 
+## Drawing the modules
+
+```sh
+gosanja structure diagram ../map > modules.mmd
+```
+
+`diagram` prints the modules of a rule and the directions that the snapshot shows between them as a
+[Mermaid](https://mermaid.js.org/) flowchart, which GitHub and other hosts render in a Markdown file
+inside a `mermaid` code block. It takes the first rule of the policy that groups by module or
+workspace package. Choose another one with `--rule <name>`.
+
+```mermaid
+---
+title: "modules: 6 of 8 directions drawn, solid arrows lead along the rest; dotted arrows close circles"
+---
+%% Written by `gosanja structure diagram`. Tests are left out.
+flowchart TD
+  web
+  jobs
+  orders
+  billing
+  store
+  web --> orders
+  jobs --> billing
+  orders --> billing
+  billing --> store
+  billing -.-> orders
+  web ==>|not allowed| jobs
+  linkStyle 5 stroke:#d1242f,color:#d1242f
+  %% Not drawn, because solid arrows lead there:
+  %% web --> store
+  %% orders --> store
+```
+
+The picture leaves out an allowed direction when solid arrows already lead from the one module to the
+other. Here `web` uses `store` directly, and the way over `orders` and `billing` stands for it. The
+title counts what is drawn, and comments at the end of the text list the rest.
+
+| In the picture | Meaning |
+| --- | --- |
+| solid arrow | An allowed direction. |
+| dotted arrow | An allowed direction that closes a circle with solid arrows. |
+| dotted arrow, "not settled" | The check holds its judgment. Or the rule does not allow the direction, and its only references are to a package without a definition in the snapshot. |
+| thick arrow, "not allowed" | A violation. It is always drawn, and so is one that only tests commit. |
+| module with a dashed border | It may have more directions than the picture shows, and the check holds its judgment of them. |
+
+Every direction in a circle depends on the others, so which of them are dotted is a choice. The
+command takes those that open every circle with the fewest references and prints them on standard
+error with their counts. This makes them the first ones to look at. It does not make them wrong. A
+circle of more than 18 modules is drawn with solid arrows only, together with the directions that only
+such a circle leads along. A comment and standard error say so.
+
+Under a rule with `exclude-tests`, as in a draft, the picture is without test code. Under another rule
+that allows directions, a comment lists those that only tests have, and a cycle rule counts tests like
+other code.
+
+The text holds no counts of references and no snapshot name. It changes when a direction between two
+modules does, when the references in a circle shift so far that other arrows close it, and when the
+snapshot can judge more or less than before. When you keep the text in the repository, most commits
+leave it as it is.
+
+The command exits with 0 when there are violations. Use [`gosanja structure
+check`](#rules-and-verdicts) to fail a build. It refuses a policy without a rule between modules or
+workspace packages, and a snapshot without the layers that the rule needs.
+
 ## Reading a policy
 
 `explain` accepts a declared module or a repository-relative file. It prints the

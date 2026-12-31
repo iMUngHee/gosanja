@@ -13,6 +13,7 @@ use crate::input::{Checked, checked, checked_with_policy};
 
 mod attachment;
 mod builds;
+mod diagram;
 mod draft;
 mod evaluate;
 mod evidence;
@@ -236,13 +237,13 @@ fn json_output(options: &Options) -> Result<bool, Failure> {
 pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
     let start = Instant::now();
     let Some((command, args)) = args.split_first() else {
-        return Err(usage("expected structure draft, check, review or explain"));
+        return Err(usage("expected draft, diagram, check, review or explain"));
     };
-    if command == "draft" {
-        return draft::run(args);
-    }
-    if command == "review" {
-        return review(args);
+    match command.to_str() {
+        Some("draft") => return draft::run(args),
+        Some("diagram") => return diagram::run(args),
+        Some("review") => return review(args),
+        _ => {}
     }
     let options = Options::parse_with_repeated(
         args,

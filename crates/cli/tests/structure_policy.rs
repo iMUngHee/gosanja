@@ -4,6 +4,8 @@ mod builds;
 mod coverage;
 #[path = "structure_policy/cycles.rs"]
 mod cycles;
+#[path = "structure_policy/diagram.rs"]
+mod diagram;
 #[path = "structure_policy/directions.rs"]
 mod directions;
 #[path = "structure_policy/draft.rs"]

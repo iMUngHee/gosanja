@@ -102,6 +102,23 @@ directory, or with a path that no module can be called after, and `3`
 for a snapshot it cannot read. A check of the
 same snapshot under the written policy has no violation.
 
+`structure diagram SNAPSHOT` writes the text of a Mermaid flowchart and no
+report. It accepts `--config` or `--snapshot-config`, and `--rule NAME` to
+select a rule that groups by module or workspace package. The default is the
+first such rule in the policy. The text names every group of the rule's
+check and every direction in `directions.observed` or `held.pairs`, as an
+arrow or in a comment. A `forbidden-dependency` is always an arrow. A group
+is marked when `held.scope` is true or `held.incident` or `held.outgoing`
+names it, and the rule does not permit every direction of the group that is
+held that way. The group at the other end is not marked on that account.
+Directions held that way are not listed.
+The command has no previous snapshot and does not judge a cycle rule. It
+marks the groups of the notes that could hold the comparison, or every group
+when such a note names none. It exits `0` when it has written the text, whatever
+the verdict, `2` for a policy without a matching rule and for a snapshot
+without a layer that the rule needs, and `3` for a snapshot it cannot read.
+The layout of the text is for renderers and people, and its wording may change.
+
 Each `--require-file PATH` on `review` asserts that the current snapshot
 shows an indexed document and at least one applicable rule places it in a
 group. A file row without a language, definition or declaration is

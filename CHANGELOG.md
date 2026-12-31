@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### A picture of the modules
+
+- Add `gosanja structure diagram <snapshot>`. It writes the modules of a
+  policy and the directions between them as a Mermaid flowchart. The picture
+  leaves out allowed directions that its solid arrows already lead along,
+  marks the ones that close circles, and always shows the forbidden ones. See
+  the [structure policy guide](docs/structure-policy.md#drawing-the-modules).
+
 ### Files of one name in a cycle
 
 - The viewer adds the folders that tell files of one name apart, as in

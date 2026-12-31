@@ -207,14 +207,14 @@ pub(super) struct Coverage<'a> {
 #[serde(rename_all = "kebab-case")]
 pub(super) struct Held<'a> {
     pub count: u64,
-    scope: bool,
+    pub scope: bool,
     only_production: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    incident: Vec<&'a str>,
+    pub incident: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    outgoing: Vec<&'a str>,
+    pub outgoing: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pairs: Vec<Direction<'a>>,
+    pub pairs: Vec<Direction<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     touching: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -306,6 +306,14 @@ fn evidence<'a>(
             scope,
         },
         locations: SiteEvidence::new(sites),
+    }
+}
+
+impl RuleReport<'_> {
+    /// Whether the snapshot was made without a layer that the rule needs.
+    pub fn lacks_a_layer(&self) -> bool {
+        let mut notes = self.coverage.notes.iter();
+        notes.any(|note| note.reason == "required-layer-unavailable")
     }
 }
 

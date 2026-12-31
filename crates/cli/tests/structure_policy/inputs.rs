@@ -140,6 +140,7 @@ fn snapshot_config_uses_the_verified_policy_even_outside_the_project() {
     for args in [
         &["check", archive, "--format", "json"][..],
         &["review", archive],
+        &["diagram", archive],
         &["explain", archive, "entry", "--format", "json"],
     ] {
         let invoke = |flags: &[&str]| gosanja(root, &[&["structure"][..], args, flags].concat());
