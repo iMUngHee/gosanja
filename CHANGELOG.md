@@ -26,6 +26,8 @@ change may break compatibility, and an entry here says so when it does.
   pass. A violation has the kind `cycle` and names the `members` and one way around. The viewer's
   summary lists them, and says what a rule about cycles refuses instead of showing an empty table of
   permissions. See [refusing cycles](docs/structure-policy.md#refusing-cycles).
+- `gosanja structure explain` also names the missing evidence at the other end of a held direction. It
+  said that the direction is held and not why.
 - `gosanja structure explain --config-only` says for a rule about cycles what it refuses.
 - Structure reports with such a rule have `format-version` 4 and schema 0.4, and a structure attachment
   with one declares `report-version` 4. Other reports are unchanged. Gosanja 0.13.0 and its viewer

@@ -353,7 +353,10 @@ A notice has `reason` and `groups`. It may carry `path`, `line`, `gap`,
 labels are extensible text. Examples include `unassigned-file`,
 `overlapping-groups`, `empty-group` and `required-layer-unavailable`. A
 consumer uses `status` for the overall verdict. A gap such as an unresolved
-import can limit observation without giving a resolved direction.
+import can limit observation without giving a resolved direction. An
+explanation gives the notices of the explained groups. For a held direction it
+also gives the notices of missing evidence at its other end. All of those are
+given, also one that would not hold this direction alone.
 
 ### Cycles
 

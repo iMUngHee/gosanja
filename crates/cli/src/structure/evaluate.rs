@@ -223,6 +223,10 @@ fn evaluate_rule<'a>(
                     && (note.path.is_none() || note.reason == "required-layer-unavailable")
         })
     };
+    let notes = std::mem::take(&mut graph.notices)
+        .into_iter()
+        .filter(|note| relevant(note) || held.has_end_in(note))
+        .collect();
     RuleReport {
         name: &rule.name,
         status,
@@ -235,7 +239,7 @@ fn evaluate_rule<'a>(
             observed_pairs,
             held,
             gap_rows,
-            notes: graph.notices.into_iter().filter(&relevant).collect(),
+            notes,
             previous: previous_graph
                 .into_iter()
                 .flat_map(|graph| graph.notices)

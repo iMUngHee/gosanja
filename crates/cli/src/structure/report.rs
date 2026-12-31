@@ -227,6 +227,45 @@ pub(super) struct Held<'a> {
     test_permitted: Vec<Direction<'a>>,
 }
 
+impl Held<'_> {
+    /// Whether the notice says what is missing about an end of one of the directions.
+    pub fn has_end_in(&self, notice: &Notice<'_>) -> bool {
+        let ends = || match notice.groups.as_slice() {
+            [] => self.scope,
+            groups => groups.iter().any(|group| self.has_end(group)),
+        };
+        self.count != 0 && notice.held && ends()
+    }
+
+    fn has_end(&self, group: &str) -> bool {
+        if !self.touching.is_empty() {
+            let mut others = self.touching.iter().filter(|&&other| other != group);
+            return others.any(|other| self.holds(group, other) || self.holds(other, group));
+        }
+        // A group in doubt has a held direction with every other one.
+        self.scope
+            || !self.incident.is_empty()
+            || !self.outgoing.is_empty()
+            || self
+                .pairs
+                .iter()
+                .any(|pair| [pair.from, pair.to].contains(&group))
+    }
+
+    /// Whether this direction, which touches the selected groups, is held.
+    fn holds(&self, from: &str, to: &str) -> bool {
+        let listed = |rows: &[Direction<'_>]| {
+            rows.iter()
+                .any(|direction| (direction.from, direction.to) == (from, to))
+        };
+        let in_doubt = self.scope
+            || self.incident.contains(&from)
+            || self.incident.contains(&to)
+            || self.outgoing.contains(&from);
+        in_doubt && !listed(&self.except) || listed(&self.pairs)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub(super) struct Violation<'a> {
     pub kind: &'static str,

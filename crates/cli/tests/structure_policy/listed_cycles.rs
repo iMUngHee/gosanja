@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::support::{
-    WORKSPACE, assert_status, gosanja, key, mark, path_text, read_rows, refer_to_unplaced,
-    reference, snapshot, update_manifest, write_rows,
+    WORKSPACE, assert_status, gosanja, key, languages, mark, path_text, read_rows,
+    refer_to_unplaced, reference, snapshot, update_manifest, write_rows,
 };
 
 /// Two triangles that hold each other over 2 and 1 directions, a pair, a file that uses both, and
@@ -540,19 +540,6 @@ fn a_target_with_several_places_counts_for_the_one_file_that_holds_them() {
         ),
         "{text}"
     );
-}
-
-/// A copy of the checked-in map of three languages, one scope each.
-fn languages(root: &Path, name: &str) -> PathBuf {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language/expected");
-    let map = root.join(name);
-    fs::create_dir(&map).expect("snapshot directory");
-    for entry in fs::read_dir(fixture).expect("fixture") {
-        let entry = entry.expect("fixture file");
-        fs::copy(entry.path(), map.join(entry.file_name())).expect("copy");
-    }
-    map
 }
 
 #[test]

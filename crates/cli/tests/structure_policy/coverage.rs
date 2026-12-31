@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use super::support::{
     CYCLES, DIRECTIONS, FILES, assert_status, check, check_report, explain, gosanja, key,
-    path_text, read_rows, refer_to_unplaced, reference, snapshot, update_manifest, write_rows,
+    languages, path_text, read_rows, refer_to_unplaced, reference, snapshot, update_manifest,
+    write_rows,
 };
 
 #[test]
@@ -464,6 +465,189 @@ fn a_target_without_a_place_holds_the_directions_from_its_users() {
     assert_eq!(held["count"], 2, "{held}");
     assert_eq!(held["outgoing"], json!(["gamma"]));
     assert!(held.get("incident").is_none(), "{held}");
+}
+
+#[test]
+fn an_explanation_names_what_holds_a_direction_at_its_other_end() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let lost = json!({"gap":"source-unavailable","file":"gamma/lost.rs","src":"scip:fixture"});
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let current = snapshot(root, "current", &files, vec![], &[lost]);
+    let cause = json!([{"reason":"missing-observation","path":"gamma/lost.rs",
+                        "gap":"source-unavailable","groups":["gamma"]}]);
+    let every = DIRECTIONS.replace(
+        "allowed = [",
+        "allowed = [{ from = \"alpha\", to = \"gamma\" }, { from = \"gamma\", to = \"alpha\" }, ",
+    );
+    let cycles = DIRECTIONS
+        .replace("allowed-dependencies", "no-cycles")
+        .replace("allowed = [", "# allowed = [");
+    for (policy, held, notes) in [
+        (DIRECTIONS, 2, &cause),
+        // Alpha and gamma can use each other, so what gamma lacks decides nothing about alpha.
+        (every.as_str(), 0, &json!([])),
+        (cycles.as_str(), 4, &cause),
+    ] {
+        fs::write(root.join("gosanja.toml"), policy).expect("policy");
+        let report = explain(root, &current, "alpha");
+        let coverage = &report["rules"][0]["coverage"];
+        assert_eq!(coverage["held"]["count"], held, "{coverage}");
+        assert_eq!(coverage["notes"], *notes);
+    }
+}
+
+#[test]
+fn an_explanation_leaves_out_what_only_permitted_directions_lack() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let lost = |file: &str| json!({"gap":"source-unavailable","file":file,"src":"scip:fixture"});
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let both = snapshot(
+        root,
+        "both",
+        &files,
+        vec![],
+        &[lost("beta/lost.rs"), lost("gamma/lost.rs")],
+    );
+    let open = snapshot(root, "open", &files, vec![], &[lost("gamma/lost.rs")]);
+    refer_to_unplaced(&open, &[("beta", "beta/lib.rs")]);
+    // Beta lacks a file and the place of something that it uses.
+    let twice = snapshot(root, "twice", &files, vec![], &[lost("beta/lost.rs")]);
+    refer_to_unplaced(&twice, &[("beta", "beta/lib.rs")]);
+    let itself = snapshot(root, "itself", &files, vec![], &[lost("alpha/lost.rs")]);
+    refer_to_unplaced(&itself, &[("beta", "beta/lib.rs")]);
+    let direction = |from: &str, to: &str| format!("{{ from = \"{from}\", to = \"{to}\" }}");
+    let beta = [direction("alpha", "beta"), direction("beta", "alpha")].join(", ");
+    for (map, allowed, count, causes) in [
+        // What beta lacks is about directions that the policy allows.
+        (&both, beta.clone(), 2, vec!["gamma/lost.rs"]),
+        (
+            &both,
+            direction("alpha", "beta"),
+            3,
+            vec!["beta/lost.rs", "gamma/lost.rs"],
+        ),
+        // Alpha to beta is held for the file alone. What else beta lacks is there all the same.
+        (
+            &twice,
+            direction("beta", "alpha"),
+            1,
+            vec!["beta/lib.rs", "beta/lost.rs"],
+        ),
+        (&twice, beta.clone(), 0, vec![]),
+        // Alpha to beta is held for what alpha lacks, and beta is its other end.
+        (
+            &itself,
+            direction("beta", "alpha"),
+            3,
+            vec!["alpha/lost.rs", "beta/lib.rs"],
+        ),
+        (&itself, beta.clone(), 2, vec!["alpha/lost.rs"]),
+        // The place that is missing for beta says nothing about directions to beta.
+        (&open, direction("beta", "alpha"), 2, vec!["gamma/lost.rs"]),
+        (
+            &open,
+            direction("alpha", "beta"),
+            3,
+            vec!["beta/lib.rs", "gamma/lost.rs"],
+        ),
+    ] {
+        let start = DIRECTIONS.find("allowed = [").expect("permissions");
+        let policy = format!("{}allowed = [{allowed}]\n", &DIRECTIONS[..start]);
+        fs::write(root.join("gosanja.toml"), policy).expect("policy");
+        let report = explain(root, map, "alpha");
+        let coverage = &report["rules"][0]["coverage"];
+        assert_eq!(coverage["held"]["count"], count, "{allowed}: {coverage}");
+        let notes = coverage["notes"].as_array().expect("notes").iter();
+        let mut named: Vec<_> = notes
+            .map(|note| note["path"].as_str().expect("path"))
+            .collect();
+        named.sort_unstable();
+        assert_eq!(named, causes, "{allowed}: {coverage}");
+    }
+}
+
+#[test]
+fn an_explanation_names_a_doubt_that_only_the_other_end_has() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let start = DIRECTIONS.find("allowed = [").expect("permissions");
+    let policy = format!(
+        "{}allowed = [{{ from = \"beta\", to = \"alpha\" }}]\n",
+        &DIRECTIONS[..start]
+    );
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    let files = [FILES[0], FILES[1], FILES[3]];
+    // Gamma uses something that alpha or gamma defines, beta something that beta or gamma does.
+    let uses = vec![
+        reference("gamma", "x", "gamma/lib.rs", &[2]),
+        reference("beta", "y", "beta/lib.rs", &[2]),
+    ];
+    let shared = |name: &str, modules: [&str; 2]| {
+        let sites = modules.map(|module| {
+            json!({"file":format!("{module}/lib.rs"), "name":[8,0,8,1], "src":"scip:fixture"})
+        });
+        json!({"key":key(name), "symbol":format!("fixture cargo {name} 1.0.0 {name}()."),
+               "kind":"rust:function", "role":"callable", "name":name, "decls":sites,
+               "src":"scip:fixture"})
+    };
+    let current = snapshot(root, "current", &files, vec![], &[]);
+    let mut entities = read_rows(&current, "entities");
+    entities.push(shared("x", ["alpha", "gamma"]));
+    entities.push(shared("y", ["beta", "gamma"]));
+    write_rows(&current, "entities", &entities);
+    let mut uses = uses;
+    uses.sort_by_key(|row| row["from"].to_string());
+    write_rows(&current, "relations", &uses);
+    update_manifest(&current, |m| {
+        m["counts"]["entities"] = json!(5);
+        m["counts"]["relations"] = json!(2);
+    });
+    assert_status(&gosanja(root, &["validate", path_text(&current)]), 0);
+    let coverage = explain(root, &current, "alpha")["rules"][0]["coverage"].take();
+    assert_eq!(
+        coverage["held"]["pairs"],
+        json!([{"from":"gamma","to":"alpha","scope":"all"}])
+    );
+    let paths = |coverage: &serde_json::Value| -> Vec<String> {
+        let notes = coverage["notes"].as_array().expect("notes").iter();
+        notes
+            .map(|note| note["path"].as_str().unwrap_or("none").to_owned())
+            .collect()
+    };
+    assert_eq!(
+        paths(&coverage),
+        ["beta/lib.rs", "gamma/lib.rs"],
+        "{coverage}"
+    );
+}
+
+#[test]
+fn an_explanation_names_a_loss_that_no_module_can_be_told_for() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let map = languages(root, "map");
+    let mut gaps = read_rows(&map, "gaps");
+    // No module has a file of this scope.
+    gaps.insert(
+        0,
+        json!({"gap":"document-outside-root", "layer":"base", "scope":"go@nested", "count":1,
+               "src":"scip:scip-go"}),
+    );
+    write_rows(&map, "gaps", &gaps);
+    update_manifest(&map, |m| m["counts"]["gaps"] = json!(gaps.len()));
+    let policy = DIRECTIONS
+        .replace("\"alpha/\"", "\"src/lib.rs\"")
+        .replace("\"beta/\"", "\"src/views.rs\"");
+    fs::write(root.join("gosanja.toml"), policy).expect("policy");
+    let coverage = explain(root, &map, "alpha")["rules"][0]["coverage"].take();
+    assert_eq!(coverage["held"]["scope"], true, "{coverage}");
+    let notes = coverage["notes"].as_array().expect("notes").iter();
+    let causes: Vec<_> = notes
+        .filter(|note| note["gap"] == "document-outside-root")
+        .collect();
+    assert_eq!(causes.len(), 1, "{coverage}");
 }
 
 fn collision_snapshot(root: &Path) -> PathBuf {

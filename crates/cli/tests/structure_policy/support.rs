@@ -171,6 +171,19 @@ pub(super) fn read_rows(dir: &Path, table: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A copy of the checked-in map of three languages, one scope each.
+pub(super) fn languages(root: &Path, name: &str) -> PathBuf {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language/expected");
+    let map = root.join(name);
+    fs::create_dir(&map).expect("snapshot directory");
+    for entry in fs::read_dir(fixture).expect("fixture") {
+        let entry = entry.expect("fixture file");
+        fs::copy(entry.path(), map.join(entry.file_name())).expect("copy");
+    }
+    map
+}
+
 /// Lets the files refer to a container that the snapshot gives no place.
 pub(super) fn refer_to_unplaced(dir: &Path, from: &[(&str, &str)]) {
     let mut entities = read_rows(dir, "entities");
