@@ -925,7 +925,7 @@ export function CompoundWorkspace({
             kind: "query",
             query: {
               route: target,
-              offset: target.kind === "file" ? resultOffset : 0,
+              offset: target.kind === "files" ? 0 : resultOffset,
               hide_tests: hideTests,
               target: undefined,
             },
@@ -2582,7 +2582,8 @@ export function CompoundWorkspace({
               <Tab id="definitions" aria-label={copy.definitions}>
                 {copy.definitions}
                 <span className="map-tab-count" aria-hidden="true">
-                  {selection?.kind === "file" &&
+                  {(selection?.kind === "file" ||
+                    selection?.kind === "definition") &&
                   definitionDetail?.total !== undefined &&
                   !fileHidden
                     ? formatNumber(definitionDetail.total)
@@ -3019,32 +3020,6 @@ export function CompoundWorkspace({
                     outline={outline}
                     open={openRow}
                   />
-                  {(definitionDetail?.previous !== undefined ||
-                    definitionDetail?.next !== undefined) && (
-                    <nav
-                      className="map-detail-paging"
-                      aria-label={copy.definitions}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setResultOffset(definitionDetail?.previous ?? 0)
-                        }
-                        disabled={definitionDetail?.previous === undefined}
-                      >
-                        {messages.previousResults}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setResultOffset(definitionDetail?.next ?? 0)
-                        }
-                        disabled={definitionDetail?.next === undefined}
-                      >
-                        {messages.moreResults}
-                      </button>
-                    </nav>
-                  )}
                 </section>
               ) : selection?.kind === "definition" && definitionDetail ? (
                 <ul className="map-detail-rows">
@@ -3067,6 +3042,30 @@ export function CompoundWorkspace({
                 </ul>
               ) : (
                 <p>{copy.noEntries}</p>
+              )}
+              {(definitionDetail?.previous !== undefined ||
+                definitionDetail?.next !== undefined) && (
+                <nav
+                  className="map-detail-paging"
+                  aria-label={copy.definitions}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setResultOffset(definitionDetail?.previous ?? 0)
+                    }
+                    disabled={definitionDetail?.previous === undefined}
+                  >
+                    {messages.previousResults}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResultOffset(definitionDetail?.next ?? 0)}
+                    disabled={definitionDetail?.next === undefined}
+                  >
+                    {messages.moreResults}
+                  </button>
+                </nav>
               )}
             </EvidenceTabPanel>
             {(["incoming", "outgoing"] as const).map((tab) => {

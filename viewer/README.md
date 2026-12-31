@@ -66,6 +66,12 @@ pixels apart at Fit. Scroll,
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
+Use **Ctrl+K** to find a package or another entity declared in several files.
+**Source** opens the first visible declaration. Choose a file and line under
+**Definitions** to open another. **Incoming** and **Outgoing** use references
+recorded for the selected entity. A declaration spanning files does not assign
+the entire package to the first file on the map.
+
 Select a directed edge on the map or in a list to see its recorded reference
 sites and open the first site in the reader. Hover or select a card to highlight
 its recorded incoming and outgoing directions. Use **Select card** in the map

@@ -133,7 +133,7 @@ impl StructureModel<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the selected key has no recorded definition.
+    /// Returns an error when the selected key has neither a definition nor declarations.
     pub fn definition_neighbors(
         &self,
         key: &str,
@@ -143,7 +143,10 @@ impl StructureModel<'_> {
         let snapshot = self.snapshot;
         let root = snapshot
             .entity_index(key)
-            .filter(|&id| snapshot.tables.entities[id].def.is_some())
+            .filter(|&id| {
+                let row = &snapshot.tables.entities[id];
+                row.def.is_some() || row.decls.is_some()
+            })
             .ok_or(StructureError::UnknownDefinition)?;
         let tests_by_location = self.evidence.get_or_init(|| {
             crate::snapshot_evidence::SnapshotEvidence::new(snapshot, &self.data.test_paths)

@@ -415,6 +415,33 @@ fn gap_files_rank_within_kind_and_open_only_the_selected_observations() {
 }
 
 #[test]
+fn several_declarations_in_one_file_keep_one_identity_and_their_incoming_sites() {
+    let snapshot = fixture(false, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let selected = DependencySelection::Definition("ghost");
+    assert_eq!(
+        view.item_counts(selected).unwrap(),
+        ItemCounts {
+            files: 1,
+            definitions: 1
+        }
+    );
+    let incoming = view
+        .dependencies(
+            selected,
+            Direction::Incoming,
+            DependencyGrouping::DependingFile,
+        )
+        .unwrap();
+    assert_eq!(incoming.references, 1);
+    let groups = incoming.groups(PageRequest::default()).unwrap();
+    assert_eq!(groups.items[0].item, DependencyItem::DependingFile(Some(A)));
+}
+
+#[test]
 fn selection_counts_and_dependency_groups_keep_the_site_and_target_identity() {
     let snapshot = fixture(true, "fixture", "present");
     let summary = summary(&snapshot, Some(&TEST_PATHS));

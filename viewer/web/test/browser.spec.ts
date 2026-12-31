@@ -1517,3 +1517,32 @@ test("both viewer headers fit at 740 by 480", async ({ page }) => {
       });
   }
 });
+
+test("a multi-file package opens its declarations and dependency evidence", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/viewer/?lang=en");
+  await openUrl(page, "/snap/go-flow/");
+  await searchDefinition(page, "example.com/goflow");
+  const panel = page.locator(".map-selection");
+  await panel.getByRole("tab", { name: "Definitions", exact: true }).click();
+  await expect(panel.getByText("flow.go:1", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("flow_test.go:1", { exact: true }),
+  ).toBeVisible();
+  await panel.getByText("tagged.go:3", { exact: true }).click();
+  await expect(
+    panel.getByRole("tab", { name: "Source", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await panel.getByRole("tab", { name: "Incoming", exact: true }).click();
+  await expect(panel).toContainText("external_test.go");
+  await page
+    .getByRole("button", { name: "Includes test files", exact: true })
+    .click();
+  await panel.getByRole("tab", { name: "Definitions", exact: true }).click();
+  await expect(panel.getByText("flow_test.go:1", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(panel.getByText("flow.go:1", { exact: true })).toBeVisible();
+});

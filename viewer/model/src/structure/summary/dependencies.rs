@@ -174,9 +174,9 @@ impl<'a> SummaryView<'a, '_> {
             }),
             DependencySelection::File(_) => Err(SummaryError::UnknownScope),
             DependencySelection::Definition(key) => {
-                self.definition_file(key)?;
+                let files = self.definition_files(key)?;
                 Ok(ItemCounts {
-                    files: 1,
+                    files,
                     definitions: 1,
                 })
             }
@@ -263,7 +263,7 @@ impl<'a> SummaryView<'a, '_> {
     ) -> Result<Dependencies<'a>, SummaryError> {
         let mut result = Dependencies::default();
         if let DependencySelection::Definition(key) = selection {
-            self.definition_file(key)?;
+            self.definition_files(key)?;
             let graph = &self.summary.graph;
             let neighbors = graph
                 .definition_neighbors(key, direction, TestView::Include)
@@ -329,15 +329,40 @@ impl<'a> SummaryView<'a, '_> {
         Ok(result)
     }
 
-    fn definition_file(&self, key: &str) -> Result<&'a str, SummaryError> {
+    // Multi-file declarations share one key. Query the key directly without
+    // assigning the entity to an arbitrary card on the map.
+    fn definition_files(&self, key: &str) -> Result<usize, SummaryError> {
         let snapshot = self.summary.graph.snapshot;
-        let definition = snapshot
+        let row = snapshot
             .entity_index(key)
-            .and_then(|id| snapshot.tables.entities[id].def.as_ref())
+            .map(|id| &snapshot.tables.entities[id])
             .ok_or(SummaryError::Projection(StructureError::UnknownDefinition))?;
-        self.contains(&definition.file)
-            .then_some(definition.file.as_str())
-            .ok_or(SummaryError::UnknownScope)
+        if let Some(def) = &row.def {
+            return self
+                .contains(&def.file)
+                .then_some(1)
+                .ok_or(SummaryError::UnknownScope);
+        }
+        let declarations = row
+            .decls
+            .as_ref()
+            .ok_or(SummaryError::Projection(StructureError::UnknownDefinition))?;
+        let files = declarations
+            .iter()
+            .map(|site| site.file.as_str())
+            .filter(|path| {
+                self.contains(path)
+                    && self
+                        .summary
+                        .node(path)
+                        .is_some_and(|node| self.includes(node))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if files.is_empty() {
+            Err(SummaryError::UnknownScope)
+        } else {
+            Ok(files.len())
+        }
     }
 }
 

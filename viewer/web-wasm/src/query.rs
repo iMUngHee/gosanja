@@ -31,7 +31,7 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
     });
     let result = match &request.route {
         Route::Overview => overview(model, selection, &visibility, page),
-        Route::Entity { key } => Ok(entity(model, key, &visibility)),
+        Route::Entity { key } => Ok(entity(model, key, &visibility, page)),
         Route::File { path } => Ok(file(model, path, &visibility, page, false)),
         Route::Entities { .. } | Route::FlatFiles => {
             navigation(model, &request.route, selection, &visibility, page)
@@ -391,7 +391,12 @@ fn overview(
     Ok(view)
 }
 
-fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> View {
+fn entity(
+    model: &SnapshotModel,
+    key: &str,
+    visibility: &TestVisibility<'_>,
+    page: PageRequest,
+) -> View {
     let lookup = model.entity(key);
     let Some(detail) = lookup.detail else {
         let mut view = View::new(M::Entity);
@@ -418,25 +423,7 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
     }
     view.breadcrumb = detail.breadcrumb.into_iter().map(entity_row).collect();
     view.coverage = Some(lookup.coverage.into());
-    if let Some(def) = &row.def {
-        view.rows.push(
-            located(
-                M::DefinitionName,
-                &def.file,
-                def.name,
-                LocationKind::Definition,
-            )
-            .with_provenance(&row.src),
-        );
-        if let Some(body) = def.body {
-            view.rows.push(
-                located(M::DefinitionBody, &def.file, body, LocationKind::Definition)
-                    .with_provenance(def.body_src.as_deref().unwrap_or(&row.src)),
-            );
-        } else {
-            view.fact(M::DefinitionBody, M::NoBodyRange);
-        }
-    }
+    definition_locations(&mut view, row, visibility, page);
     let mut incoming = Row::link(
         M::IncomingRelationships,
         Route::Relationships {
@@ -485,6 +472,58 @@ fn entity(model: &SnapshotModel, key: &str, visibility: &TestVisibility<'_>) -> 
         ));
     }
     view
+}
+
+fn definition_locations(
+    view: &mut View,
+    row: &EntityRow,
+    visibility: &TestVisibility<'_>,
+    page: PageRequest,
+) {
+    if let Some(declarations) = &row.decls {
+        let visible = declarations
+            .iter()
+            .filter(|decl| visibility.includes_position(&decl.file, Some(decl.name.start().0)));
+        let total = visible.clone().count();
+        view.rows = visible
+            .skip(page.offset)
+            .take(page.limit)
+            .map(|decl| {
+                located(
+                    DisplayText::recorded(format!("{}:{}", decl.file, decl.name.start().0 + 1)),
+                    &decl.file,
+                    decl.name,
+                    LocationKind::Definition,
+                )
+                .with_provenance(&row.src)
+            })
+            .collect();
+        view.total = Some(total);
+        view.excluded = visibility
+            .hides_tests()
+            .then_some(declarations.len() - total);
+        let end = page.offset.saturating_add(view.rows.len());
+        view.next = (end < total).then_some(end);
+        view.previous = (page.offset > 0).then_some(page.offset.saturating_sub(page.limit));
+    } else if let Some(def) = &row.def {
+        view.rows.push(
+            located(
+                M::DefinitionName,
+                &def.file,
+                def.name,
+                LocationKind::Definition,
+            )
+            .with_provenance(&row.src),
+        );
+        if let Some(body) = def.body {
+            view.rows.push(
+                located(M::DefinitionBody, &def.file, body, LocationKind::Definition)
+                    .with_provenance(def.body_src.as_deref().unwrap_or(&row.src)),
+            );
+        } else {
+            view.fact(M::DefinitionBody, M::NoBodyRange);
+        }
+    }
 }
 
 fn entity_identity(view: &mut View, row: &EntityRow, key: &str) {
