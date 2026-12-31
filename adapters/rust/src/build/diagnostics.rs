@@ -19,6 +19,16 @@ pub(crate) fn report_failure(output: &Output) {
     eprint!("{}", cargo_errors(&String::from_utf8_lossy(&output.stderr)));
 }
 
+// Cargo right-aligns progress labels in twelve columns. A build script's own
+// "  Checking for ..." is part of the error, even when it sounds like progress.
+fn progress(line: &str) -> bool {
+    line.get(..12).is_some_and(|label| {
+        label.starts_with(' ')
+            && label.trim_start().bytes().all(|b| b.is_ascii_alphabetic())
+            && !label.ends_with(' ')
+    }) && line.as_bytes().get(12) == Some(&b' ')
+}
+
 fn cargo_errors(log: &str) -> String {
     let mut errors = String::new();
     let mut reporting = false;
@@ -26,19 +36,7 @@ fn cargo_errors(log: &str) -> String {
         let text = line.trim_start();
         if text.starts_with("error:") || text.starts_with("Caused by:") {
             reporting = true;
-        } else if !text.is_empty()
-            && (!line.starts_with("  ")
-                || [
-                    "Running `",
-                    "Checking ",
-                    "Compiling ",
-                    "Fresh ",
-                    "Dirty ",
-                    "Finished ",
-                ]
-                .iter()
-                .any(|prefix| text.starts_with(prefix)))
-        {
+        } else if !text.is_empty() && (!line.starts_with("  ") || progress(line)) {
             reporting = false;
         }
         if !reporting || text.is_empty() {
@@ -60,10 +58,10 @@ mod tests {
 
     #[test]
     fn keeps_the_exit_status_and_script_error_but_not_concurrent_build_progress() {
-        let log = "    Checking other v0.1.0\nerror: failed to run custom build command\n\nCaused by:\n  process didn't exit successfully: `/tmp/build-script` (exit status: 7)\n  --- stderr\n  missing input\n     Running `rustc --crate-name other`\nwarning: build failed\n";
+        let log = "    Checking other v0.1.0\nerror: failed to run custom build command\n\nCaused by:\n  process didn't exit successfully: `/tmp/build-script` (exit status: 7)\n  --- stderr\n  Checking for a library ...\n  missing input\n     Running `rustc --crate-name other`\nwarning: build failed\n";
         assert_eq!(
             cargo_errors(log),
-            "error: failed to run custom build command\nCaused by:\n  process didn't exit successfully (exit status: 7)\n  --- stderr\n  missing input\n"
+            "error: failed to run custom build command\nCaused by:\n  process didn't exit successfully (exit status: 7)\n  --- stderr\n  Checking for a library ...\n  missing input\n"
         );
     }
 }
