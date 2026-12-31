@@ -975,7 +975,10 @@ mod tests {
             true,
         );
         let files = query(Route::FlatFiles, true);
-        assert_eq!(count(&all, &M::RecordedGaps), 16);
+        assert_eq!(
+            count(&all, &M::RecordedGaps),
+            usize::try_from(model.manifest().counts.gaps).unwrap()
+        );
         assert_eq!(gaps.total, Some(count(&visible, &M::RecordedGaps)));
         assert_eq!(gaps.excluded, Some(count(&visible, &M::HiddenGaps)));
         assert!(count(&visible, &M::HiddenGaps) > 0);
