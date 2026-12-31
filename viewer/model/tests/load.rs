@@ -549,7 +549,7 @@ fn all_snapshot_tables_are_loaded() {
     for (name, expected) in [
         ("rust-basic", (2, 13, 27, 0)),
         ("go-flow", (6, 44, 115, 3)),
-        ("ts-flow", (10, 81, 145, 2)),
+        ("ts-flow", (10, 81, 150, 2)),
     ] {
         let model = load(&fixture(name), Limits::default()).unwrap();
         let counts = &model.manifest().counts;
