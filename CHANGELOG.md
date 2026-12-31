@@ -6,6 +6,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Reviewing cycles
+
+- With a previous snapshot, `gosanja structure review` now also counts
+  mutually reachable pairs no longer observed under a comparable cycle rule.
+  A rename or deletion can account for a drop. Verdicts and JSON reports
+  are unchanged.
+
 ### Source files outside the index
 
 - Re-index TypeScript projects to find source paths the selected projects

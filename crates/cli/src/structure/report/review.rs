@@ -107,6 +107,7 @@ pub(super) enum Finding<'a> {
     },
     Pairs {
         count: u128,
+        lost: u128,
         witnesses: Vec<Violation<'a>>,
     },
     UncertainPairs,
@@ -340,7 +341,8 @@ fn permissions<'a>(
 }
 
 // A component unchanged between snapshots cannot intersect an added component.
-// Subtract old pairs in each intersection without enumerating quadratic pair lists.
+// Start with every pair in a replaced old component. Each pair in an intersection
+// survives, so subtract it from both sides without enumerating quadratic pair lists.
 fn pairs<'a>(
     row: &RuleReport<'a>,
     comparison: &Comparison<'a>,
@@ -361,8 +363,10 @@ fn pairs<'a>(
         return Finding::UncertainPairs;
     }
     let mut old = BTreeMap::new();
+    let mut lost = 0_u128;
     for (index, component) in comparison.removed_components.iter().enumerate() {
-        for &name in component {
+        for (i, &name) in component.iter().enumerate() {
+            lost += i as u128;
             old.insert(name, index);
         }
     }
@@ -377,6 +381,7 @@ fn pairs<'a>(
             if let Some(group) = old.get(name) {
                 let overlap = seen.entry(group).or_insert(0_u128);
                 added -= *overlap;
+                lost -= *overlap;
                 *overlap += 1;
             }
         }
@@ -408,5 +413,9 @@ fn pairs<'a>(
             "new-mutual-pair",
         ));
     }
-    Finding::Pairs { count, witnesses }
+    Finding::Pairs {
+        count,
+        lost,
+        witnesses,
+    }
 }

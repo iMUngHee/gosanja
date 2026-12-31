@@ -202,8 +202,11 @@ gosanja structure review candidate --previous baseline \
   `--previous` as for `check`. Review also counts unordered pairs of distinct
   nodes that can now reach each other through the graph but could not before.
   Replacing an a ↔ b cycle with c ↔ d creates one new pair even if both
-  totals stay constant. Splitting an existing cycle creates none. File
-  rules compare paths, so renaming a file in a cycle can create a new pair.
+  totals stay constant. When pairs are no longer observed, review prints
+  that count separately, including with `--brief`. Splitting a four-file
+  cycle into two two-file cycles loses four pairs and creates none. Lost
+  pairs never offset new ones. File rules compare paths, so renaming a
+  file in a cycle can make one pair disappear and another appear.
   Use stable module names to compare across file moves. One
   example round trip per affected component has the check's usual limits on
   edges and source sites. Missing baselines, incomparable inputs, evidence

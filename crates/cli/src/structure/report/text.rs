@@ -511,9 +511,18 @@ pub(in crate::structure) fn write_review(
             Finding::UncertainPairs => {
                 writeln!(out, "mutual pairs held · check baseline and coverage")?;
             }
-            Finding::Pairs { count, witnesses } => {
+            Finding::Pairs {
+                count,
+                lost,
+                witnesses,
+            } => {
                 let plural = if *count == 1 { "" } else { "s" };
-                writeln!(out, "{count} new mutually reachable pair{plural}")?;
+                write!(out, "{count} new mutually reachable pair{plural}")?;
+                if *lost > 0 {
+                    let plural = if *lost == 1 { "" } else { "s" };
+                    write!(out, " · {lost} pair{plural} no longer observed")?;
+                }
+                writeln!(out)?;
                 for witness in witnesses {
                     write_violation(&mut out, witness)?;
                 }

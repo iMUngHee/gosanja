@@ -70,7 +70,10 @@ fn review_shows_the_cycle_that_moved_when_totals_tie_and_holds_incomparable_inpu
     );
     check(root, &after, Some(&before), 0);
     let out = review(root, &["--previous", "before"], 1);
-    assert!(out.contains("1 new mutually reachable pair"));
+    assert!(
+        out.contains("1 new mutually reachable pair · 1 pair no longer observed"),
+        "{out}"
+    );
     assert!(out.contains("delta/lib.rs:4"));
     assert!(out.contains("gamma/lib.rs:3"));
     review(root, &[], 4);
@@ -79,6 +82,7 @@ fn review_shows_the_cycle_that_moved_when_totals_tie_and_holds_incomparable_inpu
     });
     let out = review(root, &["--previous", "before"], 4);
     assert!(out.contains("cannot be compared"));
+    assert!(!out.contains("no longer observed"), "{out}");
 }
 
 #[test]
@@ -100,13 +104,26 @@ fn splitting_an_existing_cycle_does_not_introduce_mutual_pairs() {
     ];
     snapshot(root, "before", FILES, ring, &[]);
     snapshot(root, "after", FILES, halves, &[]);
-    assert!(review(root, &["--previous", "before"], 0).contains("0 new mutually reachable pairs"));
+    for args in [
+        &["--previous", "before"][..],
+        &["--previous", "before", "--brief"],
+    ] {
+        let out = review(root, args, 0);
+        assert!(
+            out.contains("0 new mutually reachable pairs · 4 pairs no longer observed"),
+            "{out}"
+        );
+    }
+    let same = review(root, &["--previous", "after", "--brief"], 0);
+    assert!(!same.contains("no longer observed"), "{same}");
     let merged = gosanja(
         root,
         &["structure", "review", "before", "--previous", "after"],
     );
     assert_status(&merged, 1);
-    assert!(String::from_utf8_lossy(&merged.stdout).contains("4 new mutually reachable pairs"));
+    let out = String::from_utf8_lossy(&merged.stdout);
+    assert!(out.contains("4 new mutually reachable pairs"));
+    assert!(!out.contains("no longer observed"), "{out}");
 }
 
 #[test]
