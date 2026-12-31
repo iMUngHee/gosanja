@@ -579,7 +579,9 @@ fn language(path: &str) -> Option<Language> {
     match std::path::Path::new(path).extension()?.to_str()? {
         "rs" => Some(Language::Rust),
         "go" => Some(Language::Go),
-        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Some(Language::JavaScript),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "svelte" | "astro" => {
+            Some(Language::JavaScript)
+        }
         "md" | "rst" | "adoc" | "json" | "jsonl" | "toml" | "yaml" | "yml" => {
             Some(Language::DocumentationOrData)
         }
@@ -681,6 +683,14 @@ mod tests {
             "test",
             Some(Language::JavaScript)
         ));
+    }
+
+    #[test]
+    fn a_component_holds_the_language_of_its_scripts() {
+        for component in ["src/Card.svelte", "src/Card.astro"] {
+            assert!(comparable_languages("src/card.ts", component));
+            assert!(!comparable_languages("src/card.rs", component));
+        }
     }
 
     #[test]
