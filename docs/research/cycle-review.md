@@ -14,11 +14,11 @@ columns are proposals for Gosanja.
 
 | Source | What the authors describe | Borrow | Avoid and why |
 | --- | --- | --- | --- |
-| code-constraints, https://github.com/fleskovar/code-constraints | A baseline accepts existing violations. Exceptions have stable keys and reasons in the review diff. | Show both sides of a change and preserve the policy used to judge it. | Automatically accepting the first snapshot would bless accidental dependencies. |
+| code-constraints, https://github.com/fleskovar/code-constraints | An explicit `cdec check -A rules` accepts existing violations of a rule. Exceptions have stable keys and reasons in the review diff. | Show both sides of a change and preserve the policy used to judge it. | Gosanja should require a deliberate baseline choice to avoid accepting accidental dependencies. |
 | archagent, https://github.com/BenedatLLC/archagent | The agent always gets a small set of rules and can retrieve subsystem notes and decisions separately. Diagnostics state limits of observation. | Start with the rule, verdict and scope. Fetch the witness on demand. | Inferring enforced boundaries from prose would make the result depend on interpretation. |
 | CodeAtlas, https://github.com/Dinesh-Das/CodeAtlas | Bounded graph queries, evidence per relationship and freshness checks before MCP reads. | Tie evidence to a snapshot and cap the initial list. Require an explicit re-index to verify an edit. | A freshness indicator alone cannot establish that the intended build included the edited file. |
 | Knossos, https://github.com/AraneaDev/knossos | The map and agent can follow a relationship to a source location and inspect the impact of edits. | Give the person and the agent the same file, line and direction. | A high fan-in file can be a stable interface. Its popularity alone gives no reason to edit it. |
-| Sonargraph, https://blog.hello2morrow.com/2015/02/identifying-dependencies-for-cycle-removal/ | Developers can constrain a feedback arc search by specifying dependencies they want to preserve or remove. | Let a maintainer test a direction without modifying source. | A low weight cannot establish that a dependency is cheap or even possible to remove. |
+| Sonargraph, https://blog.hello2morrow.com/2015/02/identifying-dependencies-for-cycle-removal/ | Preferences for keeping or removing a dependency guide the search. A dependency marked for keeping may still be selected. | Let a maintainer test a direction without modifying source. | A low weight cannot establish that a dependency is cheap or even possible to remove. |
 
 The Sonargraph article is an older algorithmic precedent. The experiment
 below tests one directed file pair at a time. It never searches for a
@@ -66,6 +66,9 @@ and another four remained together. Four left the 17-file group and belonged
 to no other cycle. The loss of 94 pairs is 136 − 36 − 6. There were zero new
 pairs. Reversing the comparison reported 94 new pairs and exited 1.
 The independent calculation below agreed with the actual re-index.
+After the edit, 68 tests passed across the two files selected by
+`node_modules/.bin/vp test --run src/jsx/context-isolation.test.ts src/jsx/streaming.test.tsx`
+from the Hono root (test runner 5.1.2).
 
 ## Reproduction
 
