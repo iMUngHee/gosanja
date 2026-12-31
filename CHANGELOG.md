@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript accessor references
+
+Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.17`.
+For a paired getter and setter, `gosanja impact` now shows reads for the
+getter, writes for the setter and updates such as `+=` for both.
+In an object binding, renaming a property no longer adds a reference to
+a second property that happens to share the local name.
+
 ## 0.10.0
 
 Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are

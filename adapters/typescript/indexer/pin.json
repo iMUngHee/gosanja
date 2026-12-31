@@ -1,10 +1,10 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.16",
+  "version": "0.6.2+gosanja.17",
   "files": {
-    "dist/package.json": "582ee9583f87d8e25c64fe8157572547ec265258c8984578e81a843134f1e97a",
-    "dist/src/FileIndexer.js": "c8295e04c0a0d27052fa099f43c6d8eb2d4251c54b9823e341e370da1cd59ae8",
+    "dist/package.json": "e33ac09cc72de67b089a865e705a1285e4c0848dfe5f405cb80c6aa7c7a1bb8c",
+    "dist/src/FileIndexer.js": "5c1727056921ef81e9054b42b8f7dc8a6f7242bbb117f419990ceb0b86176316",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "b847d1fc39774f8bbab3afb80db02105cb9d3ca5095e64260f124f483b060da6",
     "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b"
@@ -26,6 +26,7 @@
     "14-object-literal-types.patch",
     "15-constructors.patch",
     "16-jsx-runtime.patch",
-    "17-constructor-modifiers.patch"
+    "17-constructor-modifiers.patch",
+    "18-accessor-references.patch"
   ]
 }

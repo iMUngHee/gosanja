@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.16`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.17`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -258,6 +258,14 @@ A file outside the root with no named `package.json` above it is an external of 
 where the file lies, which can differ between machines.
 
 Other readings of the index:
+
+- **Paired accessors.** When the checker finds a getter and setter on the same
+  declaration, reading `meter.value` or `meter["value"]` refers to the getter.
+  Assigning `meter.value = n` refers to the setter. An update such as
+  `meter.value++`, `+=` or `??=` can use both. Object bindings such as
+  `const { value: local } = meter` read the getter at `value`. The name
+  `local` does not read another property. A type reference or a property
+  that resolves to several owners can still refer to multiple declarations.
 
 - **Overloads and merged declarations are collision groups.** The signatures and the
   implementation of an overloaded function share one symbol, and so do the declarations of

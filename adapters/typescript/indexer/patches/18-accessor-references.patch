@@ -1,0 +1,60 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -333,6 +333,7 @@
+         if (callee !== undefined) declarations = [callee];
+         const jsxTarget = isDefinitionNode ? undefined : resolvedJsxIntersectionMember(this.checker, node, declarations);
+         if (jsxTarget) declarations = [jsxTarget];
++        if (!isDefinitionNode) declarations = accessorTargets(node, declarations);
+         for (const declaration of declarations) {
+             let scipSymbol = declarations.length > 1 &&
+                 (jsxTarget === null || intersectionOfMember(declaration) !== undefined)
+@@ -421,12 +422,14 @@
+         const isObjectBindingPatternProperty = ts.isIdentifier(node) &&
+             ts.isBindingElement(node.parent) &&
+             ts.isObjectBindingPattern(node.parent.parent);
+-        if (!isObjectBindingPatternProperty) {
++        // In {x: y} the checker resolves x separately. The local y and a rest binding
++        // do not read a property with their own name.
++        if (!isObjectBindingPatternProperty || node.parent.propertyName || node.parent.dotDotDotToken) {
+             return;
+         }
+         const tpe = this.checker.getTypeAtLocation(node.parent.parent);
+         const property = tpe.getProperty(node.getText());
+-        for (const declaration of property?.declarations || []) {
++        for (const declaration of accessorTargets(node, property?.declarations || [])) {
+             const scipSymbol = this.scipSymbol(declaration);
+             if (scipSymbol.isEmpty()) {
+                 continue;
+@@ -1055,6 +1058,32 @@
+         }
+         return undefined;
+     }
++}
++// Narrow only a paired accessor on one owner. A union can supply unrelated declarations.
++function accessorTargets(node, declarations) {
++    if (declarations.length !== 2) return declarations;
++    const getter = declarations.find(ts.isGetAccessorDeclaration);
++    const setter = declarations.find(ts.isSetAccessorDeclaration);
++    if (!getter || !setter || getter.parent !== setter.parent) return declarations;
++    let access = node.parent;
++    if (ts.isBindingElement(access) && ts.isObjectBindingPattern(access.parent)) {
++        return [getter];
++    }
++    if (!(ts.isPropertyAccessExpression(access) && access.name === node ||
++          ts.isElementAccessExpression(access) && access.argumentExpression === node)) {
++        return declarations;
++    }
++    while (ts.isOuterExpression(access.parent)) access = access.parent;
++    const parent = access.parent;
++    if (ts.isDeleteExpression(parent)) return declarations;
++    const kind = ts.getAssignmentTargetKind(access);
++    if (kind === ts.AssignmentKind.None) return [getter];
++    // Logical assignments test the old value even though TypeScript calls them definite writes.
++    if (kind === ts.AssignmentKind.Definite &&
++        !(ts.isBinaryExpression(parent) && ts.isLogicalOrCoalescingAssignmentOperator(parent.operatorToken.kind))) {
++        return [setter];
++    }
++    return declarations;
+ }
+ function accessName(node) {
+     if (ts.isPropertyAccessExpression(node)) {
