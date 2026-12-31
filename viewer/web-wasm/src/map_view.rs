@@ -1498,6 +1498,7 @@ mod tests {
         };
         let violation = |direction, cycle| PolicyViolation {
             kind: ViolationKind::CycleRegression,
+            members: &[],
             direction,
             cycle,
             remaining_cycle_edges: 0,

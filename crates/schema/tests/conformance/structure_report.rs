@@ -65,6 +65,37 @@ fn current_check_reports_and_attachment_descriptor_conform() {
 }
 
 #[test]
+fn a_violation_needs_its_direction_and_only_a_cycle_has_members() {
+    let schemas = Schemas::load();
+    let cycle = repository()
+        .join("fixtures/snapshot-structure-report/expected")
+        .join("check-no-cycles.json");
+    let cycle = read_structure_golden(&cycle);
+    for report in [
+        &cycle,
+        &structure_golden("check-violation.json"),
+        &structure_golden("check-cycle-regression.json"),
+    ] {
+        schemas.assert_valid("structure-report", report);
+        for field in ["from", "to", "scope", "sites", "kind"] {
+            let mut report = report.clone();
+            let violation = &mut report["rules"][0]["violations"][0];
+            let violation = violation.as_object_mut().expect("a violation");
+            violation.remove(field).expect(field);
+            schemas.assert_invalid("structure-report", &report);
+        }
+        let mut other = report.clone();
+        let violation = &mut other["rules"][0]["violations"][0];
+        if violation["kind"] == "cycle" {
+            violation["members"] = json!(["alpha"]);
+        } else {
+            violation["members"] = json!(["alpha", "beta"]);
+        }
+        schemas.assert_invalid("structure-report", &other);
+    }
+}
+
+#[test]
 fn scoped_transport_goldens_record_structure_coverage() {
     let schemas = Schemas::load();
     let root = repository().join("fixtures/multi-language/expected-transport");

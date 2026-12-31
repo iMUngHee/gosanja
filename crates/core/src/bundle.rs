@@ -371,7 +371,13 @@ fn read_structure(
     };
     let policy = payload(STRUCTURE_POLICY_NAME, MAX_STRUCTURE_POLICY)?;
     let report = payload(STRUCTURE_REPORT_NAME, MAX_STRUCTURE_REPORT)?;
-    StructureAttachment::new(files, policy, report)
+    let attachment = StructureAttachment::new(files, policy, report)?;
+    if !attachment.is_declared_by(&descriptor) {
+        return Err(invalid(
+            "structure descriptor does not match the report's format-version",
+        ));
+    }
+    Ok(attachment)
 }
 
 fn read_entry(file: &mut File, entry: &Entry, limit: u64) -> io::Result<Vec<u8>> {

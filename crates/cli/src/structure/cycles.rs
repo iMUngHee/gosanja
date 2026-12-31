@@ -14,7 +14,7 @@ use gosanja_structure_graph::{DEFAULT_EXCLUDED_KINDS, Split, splits};
 use super::Candidate;
 use super::policy::{GroupBy, Policy, Rule};
 use super::projection::{self, Graph, Pair, layer_present};
-use super::report::comparison::components;
+use super::report::cyclic::components;
 use crate::command::{Count, Failure, Options, REFUSED, fail, usage, written};
 use crate::input::{Checked, checked};
 

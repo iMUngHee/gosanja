@@ -289,15 +289,23 @@ fn verify_policy(
     } else {
         SnapshotBundleProfile::Legacy
     };
-    if descriptor != profile.structure_descriptor() {
+    if profile.check_structure(descriptor).is_err() {
         return Err(PolicyReportError::UnsupportedDescriptor);
     }
     let report: wire::Report =
         serde_json::from_slice(report).map_err(|_| PolicyReportError::InvalidReport)?;
-    if report.format_version != profile.report_version()
-        || manifest.is_composite() && report.schema.as_deref() != Some("0.3")
+    let schema = match report.format_version {
+        3 => Some("0.3"),
+        4 => Some("0.4"),
+        _ => None,
+    };
+    if profile.structure_descriptor(report.format_version) != Some(descriptor)
+        || schema.is_some() && report.schema.as_deref() != schema
     {
         return Err(PolicyReportError::UnsupportedVersion);
+    }
+    if report.rules.iter().any(wire::Rule::refuses_cycles) != (report.format_version == 4) {
+        return Err(PolicyReportError::InvalidReport);
     }
     let input = &report.inputs.current;
     if input.snapshot_id != snapshot_id
@@ -328,7 +336,8 @@ fn verify_policy(
     }) {
         return Err(PolicyReportError::InvalidMembership);
     }
-    if !report.rules.iter().all(wire::Rule::valid_directions) {
+    let valid = |rule: &wire::Rule| rule.valid_directions() && rule.valid_members();
+    if !report.rules.iter().all(valid) {
         return Err(PolicyReportError::InvalidReport);
     }
     Ok(Some(report))

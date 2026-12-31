@@ -775,6 +775,7 @@ const POLICY_RULE: PolicyRule<'static> = PolicyRule {
     ],
     violations: &[PolicyViolation {
         kind: ViolationKind::ForbiddenDependency,
+        members: &[],
         direction: ViolationDirection {
             from: "app",
             to: "service",
@@ -819,6 +820,53 @@ fn first_policy_findings_use_the_whole_rule_and_respect_the_view_scope() {
             undeclared: None,
         }
     );
+}
+
+#[test]
+fn a_refused_cycle_belongs_to_each_member_and_stays_the_same_on_another_way_around() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let root = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    let module = summary
+        .view(Scope::PolicyModule("service"), ReferenceFilter::All)
+        .unwrap();
+    let between = |from, to| ViolationDirection {
+        from,
+        to,
+        scope: EvidenceScope::All,
+        ..POLICY_RULE.violations[0].direction
+    };
+    let cycle = |members, from, to| {
+        [PolicyViolation {
+            kind: ViolationKind::Cycle,
+            members,
+            direction: between(from, to),
+            ..POLICY_RULE.violations[0]
+        }]
+    };
+    let rule = |violations| PolicyRule {
+        kind: PolicyRuleKind::NoCycles,
+        held: false,
+        declarations: &[],
+        violations,
+        ..POLICY_RULE
+    };
+    let members = &["app", "render", "service"][..];
+    let shown = cycle(members, "app", "render");
+    let page = PageRequest::default();
+    let of_module = module.policy(rule(&shown)).violations(page);
+    assert_eq!(of_module.unwrap().unwrap().total, 1);
+
+    let same = cycle(members, "render", "service");
+    let smaller = cycle(&members[..2], "app", "render");
+    for (later, changed) in [(&same, 0), (&smaller, 1)] {
+        let comparison = root.compare_policy(&root, rule(&shown), rule(later));
+        let changes = comparison.reported_violations.unwrap();
+        assert_eq!(
+            (changes.added.len(), changes.removed.len()),
+            (changed, changed)
+        );
+    }
 }
 
 #[test]

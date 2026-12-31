@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 use gosanja_schema::snapshot::Layer;
-use gosanja_structure_graph::{LayoutEdge, order};
 
-use super::{Comparison, Status, Totals, Violation, evidence};
+use super::cyclic::{Cycles, cycles, witness};
+use super::{Comparison, Status, Totals, Violation};
 use crate::structure::policy::{Metric, Rule};
-use crate::structure::projection::{Graph, Pair, layer_present};
+use crate::structure::projection::{Graph, layer_present};
 
 impl Totals {
     fn metric(self, metric: Metric) -> usize {
@@ -14,59 +14,6 @@ impl Totals {
             Metric::EdgesInCycles => self.edges_in_cycles,
         }
     }
-}
-
-#[derive(Debug)]
-struct Cycles<'a> {
-    totals: Totals,
-    components: BTreeSet<Vec<&'a str>>,
-}
-
-fn cycles<'a>(nodes: &[&'a str], pairs: impl IntoIterator<Item = Pair>) -> Cycles<'a> {
-    let edges: Vec<_> = pairs
-        .into_iter()
-        .map(|(from, to)| LayoutEdge {
-            from,
-            to,
-            layer_constraint: true,
-            weight: None,
-        })
-        .collect();
-    let positions = order(nodes, &edges, false);
-    let mut by_component: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (&name, position) in nodes.iter().zip(&positions) {
-        by_component
-            .entry(position.component)
-            .or_default()
-            .push(name);
-    }
-    let nodes_in_cycles = by_component
-        .values()
-        .filter(|members| members.len() > 1)
-        .map(Vec::len)
-        .sum();
-    let edges_in_cycles = edges
-        .iter()
-        .filter(|edge| positions[edge.from].component == positions[edge.to].component)
-        .count();
-    Cycles {
-        totals: Totals {
-            nodes_in_cycles,
-            edges_in_cycles,
-        },
-        components: by_component
-            .into_values()
-            .filter(|members| members.len() > 1)
-            .collect(),
-    }
-}
-
-/// The groups of nodes that reach each other.
-pub(in crate::structure) fn components<'a>(
-    nodes: &[&'a str],
-    pairs: impl IntoIterator<Item = Pair>,
-) -> BTreeSet<Vec<&'a str>> {
-    cycles(nodes, pairs).components
 }
 
 fn upper(graph: &Graph<'_>, observed: Totals) -> Totals {
@@ -207,48 +154,4 @@ fn cycle_evidence<'a>(
         violations.push(witness(graph, component, first, "cycle-regression"));
     }
     violations
-}
-
-pub(super) fn witness<'a>(
-    graph: &Graph<'a>,
-    component: &[&str],
-    first: Pair,
-    kind: &'static str,
-) -> Violation<'a> {
-    let member = |id: usize| component.binary_search(&graph.nodes[id]).is_ok();
-    let mut path = vec![first];
-    let mut visited = BTreeMap::from([(first.1, first.1)]);
-    let mut pending = VecDeque::from([first.1]);
-    while let Some(from) = pending.pop_front() {
-        if from == first.0 {
-            let mut vertex = from;
-            let mut back = Vec::new();
-            while vertex != first.1 {
-                let parent = visited[&vertex];
-                back.push((parent, vertex));
-                vertex = parent;
-            }
-            path.extend(back.into_iter().rev());
-            break;
-        }
-        for (&(_, to), _) in graph.edges.range((from, 0)..=(from, usize::MAX)) {
-            if member(to)
-                && let std::collections::btree_map::Entry::Vacant(entry) = visited.entry(to)
-            {
-                entry.insert(from);
-                pending.push_back(to);
-            }
-        }
-    }
-    let cycle = path
-        .iter()
-        .take(12)
-        .map(|&pair| evidence(graph, &graph.edges[&pair], pair, "all"))
-        .collect();
-    Violation {
-        kind,
-        evidence: evidence(graph, &graph.edges[&first], first, "all"),
-        cycle,
-        remaining_cycle_edges: path.len().saturating_sub(12),
-    }
 }

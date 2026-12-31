@@ -16,6 +16,8 @@ mod explain;
 mod inputs;
 #[path = "structure_policy/listed_cycles.rs"]
 mod listed_cycles;
+#[path = "structure_policy/no_cycles.rs"]
+mod no_cycles;
 #[path = "structure_policy/review.rs"]
 mod review;
 #[path = "structure_policy/support.rs"]

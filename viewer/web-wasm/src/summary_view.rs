@@ -130,6 +130,8 @@ pub struct SummaryViolation {
     to: String,
     kind: &'static str,
     scope: &'static str,
+    /// Every group that a refused cycle joins, and none for another kind.
+    members: Vec<String>,
 }
 
 fn cycle(row: &Cycle<'_, '_>) -> SummaryCycle {
@@ -153,8 +155,10 @@ fn violation(
         kind: match row.kind {
             ViolationKind::ForbiddenDependency => "forbidden-dependency",
             ViolationKind::CycleRegression => "cycle-regression",
+            ViolationKind::Cycle => "cycle",
         },
         scope: evidence_scope(row.direction.scope),
+        members: row.members.iter().map(|&name| name.into()).collect(),
     }
 }
 
@@ -272,6 +276,7 @@ fn project_policy(
         kind: match rule.kind {
             PolicyRuleKind::AllowedDependencies => "allowed-dependencies",
             PolicyRuleKind::NoCycleRegression => "no-cycle-regression",
+            PolicyRuleKind::NoCycles => "no-cycles",
         },
         status: match policy.status {
             PolicyStatus::NoObservedViolations => "no-observed-violations",

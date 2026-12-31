@@ -62,6 +62,9 @@ pub const STRUCTURE_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":2}\n";
 pub const COMPOSITE_STRUCTURE_DESCRIPTOR: &[u8] =
     b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":3}\n";
+/// Declares a report with a rule that refuses cycles. A graph of either profile can have one.
+pub const NO_CYCLES_STRUCTURE_DESCRIPTOR: &[u8] =
+    b"{\"format\":\"gosanja-snapshot-structure\",\"report-version\":4}\n";
 
 /// Declared snapshot archive profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,19 +94,15 @@ impl SnapshotBundleProfile {
         }
     }
 
+    /// The declaration of a structure report of this revision, or `None` for a revision that a
+    /// graph of this profile cannot have.
     #[must_use]
-    pub const fn structure_descriptor(self) -> &'static [u8] {
-        match self {
-            Self::Legacy => STRUCTURE_DESCRIPTOR,
-            Self::Composite => COMPOSITE_STRUCTURE_DESCRIPTOR,
-        }
-    }
-
-    #[must_use]
-    pub const fn report_version(self) -> u32 {
-        match self {
-            Self::Legacy => 2,
-            Self::Composite => 3,
+    pub const fn structure_descriptor(self, report_version: u32) -> Option<&'static [u8]> {
+        match (self, report_version) {
+            (Self::Legacy, 2) => Some(STRUCTURE_DESCRIPTOR),
+            (Self::Composite, 3) => Some(COMPOSITE_STRUCTURE_DESCRIPTOR),
+            (_, 4) => Some(NO_CYCLES_STRUCTURE_DESCRIPTOR),
+            _ => None,
         }
     }
 
@@ -148,7 +147,11 @@ impl SnapshotBundleProfile {
     /// Rejects unsupported declarations and declarations for another graph profile.
     pub fn check_structure(self, bytes: &[u8]) -> Result<(), Invalid> {
         check_structure_descriptor(bytes)?;
-        if bytes != self.structure_descriptor() {
+        let other = match self {
+            Self::Legacy => COMPOSITE_STRUCTURE_DESCRIPTOR,
+            Self::Composite => STRUCTURE_DESCRIPTOR,
+        };
+        if bytes == other {
             return Err(Invalid::new(
                 "structure descriptor does not match the graph profile",
             ));
@@ -291,10 +294,12 @@ pub fn check_sources_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
 ///
 /// Rejects unsupported revisions or noncanonical descriptor bytes.
 pub fn check_structure_descriptor(bytes: &[u8]) -> Result<(), Invalid> {
-    if bytes != STRUCTURE_DESCRIPTOR && bytes != COMPOSITE_STRUCTURE_DESCRIPTOR {
-        return Err(Invalid::new("unsupported or noncanonical structure.json"));
+    match bytes {
+        STRUCTURE_DESCRIPTOR | COMPOSITE_STRUCTURE_DESCRIPTOR | NO_CYCLES_STRUCTURE_DESCRIPTOR => {
+            Ok(())
+        }
+        _ => Err(Invalid::new("unsupported or noncanonical structure.json")),
     }
-    Ok(())
 }
 
 /// The verified location of a canonical ZIP central directory.

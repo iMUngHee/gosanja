@@ -31,6 +31,7 @@ import { countBasis, reportCountingCopy } from "../../i18n/report-copy.ts";
 import { useMapCopy } from "../../i18n/map-copy.ts";
 import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
+import { sharedFolder } from "./names.ts";
 import "./style.css";
 
 export type SummaryAccess = {
@@ -313,6 +314,35 @@ export function Dashboard({ openMap }: DashboardProps) {
   };
   const openViolation = (row: SummaryViolation, snapshot?: SnapshotInput) =>
     policyDirection(row.from, row.to, snapshot);
+  const listed = (shown: string[], total: number) =>
+    shown.join(", ") +
+    (total > shown.length
+      ? " " +
+        t(
+          `외 ${number(total - shown.length)}개`,
+          `and ${number(total - shown.length)} more`,
+        )
+      : "");
+  const violationName = (row: SummaryViolation) => {
+    if (row.kind !== "cycle")
+      return (
+        <code>
+          {row.from} → {row.to}
+        </code>
+      );
+    const folder = sharedFolder(row.members);
+    const names = listed(
+      row.members.slice(0, 5).map((name) => name.slice(folder.length)),
+      row.members.length,
+    );
+    return folder ? (
+      <span className="summary-item-label">
+        <code>{folder.slice(0, -1)}</code> <small>{names}</small>
+      </span>
+    ) : (
+      <code>{names}</code>
+    );
+  };
   const openCycle = (cycle: SummaryCycle, snapshot?: SnapshotInput) =>
     showMap(
       { kind: "cycle", id: cycle.id, parent: root },
@@ -331,14 +361,7 @@ export function Dashboard({ openMap }: DashboardProps) {
   const cycleFiles = (cycle: SummaryCycle) =>
     t("파일", "Files") + " " + number(cycle.files);
   const cycleMembers = (cycle: SummaryCycle) =>
-    cycle.first_files.join(", ") +
-    (cycle.other_files > 0
-      ? " " +
-        t(
-          `외 ${number(cycle.other_files)}개`,
-          `and ${number(cycle.other_files)} more`,
-        )
-      : "");
+    listed(cycle.first_files, cycle.files);
   const cycleName = (cycle: SummaryCycle) =>
     [cycleFiles(cycle), cycle.directory, cycleMembers(cycle)].join(" · ");
   const cycleLabel = (cycle: SummaryCycle) => (
@@ -468,7 +491,9 @@ export function Dashboard({ openMap }: DashboardProps) {
   const controls = t("비교할 스냅샷 고르기", "Choose a snapshot to compare");
   const violationCount = rule?.violations.total;
   const fileCycleRule =
-    rule?.kind === "no-cycle-regression" && rule.basis?.group_by === "file";
+    !!rule &&
+    rule.kind !== "allowed-dependencies" &&
+    rule.basis?.group_by === "file";
   const opaqueRows = current.gap_kinds.find(
     (row) => row.kind === "opaque-region",
   )?.rows;
@@ -502,7 +527,7 @@ export function Dashboard({ openMap }: DashboardProps) {
           `참조로 이어진 파일 ${number(current.cycle_endpoints)}개 중 · 순환 ${number(current.cycle_groups)}개 · 최대 ${number(current.largest_cycle)}개 파일`,
           `of ${number(current.cycle_endpoints)} files linked by references · ${number(current.cycle_groups)} cycles · largest ${number(current.largest_cycle)} files`,
         ) + (fileCycleRule ? "" : " · " + noRule),
-      className: fileCycleRule ? verdict("no-cycle-regression") : "",
+      className: fileCycleRule ? verdict() : "",
       action: () =>
         current.first_cycle
           ? openCycle(current.first_cycle)
@@ -559,23 +584,21 @@ export function Dashboard({ openMap }: DashboardProps) {
     },
   ];
   const firstToCheck = () => {
-    const direction = (name: string, from: string, to: string) => (
+    const named = (name: string, what: ReactNode) => (
       <>
-        {name}{" "}
-        <code>
-          {from} → {to}
-        </code>
+        {name} {what}
       </>
     );
     const violation = comparison?.policy?.added[0] ?? rule?.first.violation;
     if (violation)
       return {
-        text: direction(
+        text: named(
           violation.kind === "cycle-regression"
             ? t("늘어난 순환", "Cycle regression")
-            : copy.policyVerdict.violation,
-          violation.from,
-          violation.to,
+            : violation.kind === "cycle"
+              ? t("금지된 순환", "Refused cycle")
+              : copy.policyVerdict.violation,
+          violationName(violation),
         ),
         action: () => openViolation(violation),
       };
@@ -586,7 +609,12 @@ export function Dashboard({ openMap }: DashboardProps) {
       const held = rule.held && rule.first.held;
       return held
         ? {
-            text: direction(t("보류", "Held"), held.from, held.to),
+            text: named(
+              t("보류", "Held"),
+              <code>
+                {held.from} → {held.to}
+              </code>,
+            ),
             action: () => policyDirection(held.from, held.to),
           }
         : {
@@ -1273,135 +1301,151 @@ export function Dashboard({ openMap }: DashboardProps) {
         >
           {rule ? (
             <>
-              <div className="summary-rules-scroll">
-                <table className="summary-rules">
-                  <caption>
-                    {caption ??
-                      t(
-                        "보고서에 세는 기준이 없습니다.",
-                        "The report has no counting basis.",
-                      )}
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th>{t("허용", "Permission")}</th>
-                      <th>{t("의존", "Dependency")}</th>
-                      <th>
-                        {t("보고서 참조", "Report references")}
-                        {basis && (
+              {rule.kind === "allowed-dependencies" ? (
+                <div className="summary-rules-scroll">
+                  <table className="summary-rules">
+                    <caption>
+                      {caption ??
+                        t(
+                          "보고서에 세는 기준이 없습니다.",
+                          "The report has no counting basis.",
+                        )}
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th>{t("허용", "Permission")}</th>
+                        <th>{t("의존", "Dependency")}</th>
+                        <th>
+                          {t("보고서 참조", "Report references")}
+                          {basis && (
+                            <small>
+                              {countBasis(
+                                {
+                                  sites: basis.reference_site,
+                                  without: basis.exclude_tests
+                                    ? "tests"
+                                    : undefined,
+                                },
+                                locale,
+                              )}
+                            </small>
+                          )}
+                        </th>
+                        <th>
+                          {t("지도 참조", "Map references")}
                           <small>
                             {countBasis(
                               {
-                                sites: basis.reference_site,
-                                without: basis.exclude_tests
-                                  ? "tests"
-                                  : undefined,
+                                sites: "all",
+                                without:
+                                  current.reference_basis === "all"
+                                    ? undefined
+                                    : "test-files",
                               },
                               locale,
                             )}
                           </small>
-                        )}
-                      </th>
-                      <th>
-                        {t("지도 참조", "Map references")}
-                        <small>
-                          {countBasis(
-                            {
-                              sites: "all",
-                              without:
-                                current.reference_basis === "all"
-                                  ? undefined
-                                  : "test-files",
-                            },
-                            locale,
+                        </th>
+                        <th>
+                          {t(
+                            "대상 정의를 찾지 못함",
+                            "Target definition unresolved",
                           )}
-                        </small>
-                      </th>
-                      <th>
-                        {t(
-                          "대상 정의를 찾지 못함",
-                          "Target definition unresolved",
-                        )}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ruleRows.map((row) => {
-                      const verdict =
-                        row.kind === "forbidden"
-                          ? "violation"
-                          : row.held
-                            ? "held"
-                            : row.scope === "test"
-                              ? "test-only"
-                              : "allowed";
-                      const mark =
-                        verdict === "held" ? undefined : ruleMarks[verdict];
-                      return (
-                        <tr key={row.from + "\n" + row.to + row.scope}>
-                          <td>
-                            {mark && (
-                              <span
-                                aria-hidden="true"
-                                style={{ color: mark.color }}
-                              >
-                                {mark.glyph}
-                                {"\u00a0"}
-                              </span>
-                            )}
-                            {verdict === "violation"
-                              ? copy.policyVerdict.violation +
-                                (row.scope === "test"
-                                  ? " · " + copy.policyVerdict["test-only"]
-                                  : "")
-                              : verdict === "held"
-                                ? t("보류", "Held")
-                                : verdict === "test-only"
-                                  ? t("테스트만", "Tests only")
-                                  : t("허용", "Allowed")}
-                          </td>
-                          <td>
-                            <Link
-                              onPress={() => policyDirection(row.from, row.to)}
-                            >
-                              <code className="summary-rule-pair">
-                                <span className="summary-rule-module">
-                                  {row.from}
-                                </span>{" "}
-                                <span className="summary-rule-target">
-                                  →{" "}
-                                  <span className="summary-rule-module">
-                                    {row.to}
-                                  </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ruleRows.map((row) => {
+                        const verdict =
+                          row.kind === "forbidden"
+                            ? "violation"
+                            : row.held
+                              ? "held"
+                              : row.scope === "test"
+                                ? "test-only"
+                                : "allowed";
+                        const mark =
+                          verdict === "held" ? undefined : ruleMarks[verdict];
+                        return (
+                          <tr key={row.from + "\n" + row.to + row.scope}>
+                            <td>
+                              {mark && (
+                                <span
+                                  aria-hidden="true"
+                                  style={{ color: mark.color }}
+                                >
+                                  {mark.glyph}
+                                  {"\u00a0"}
                                 </span>
-                              </code>
-                            </Link>
-                          </td>
-                          <td>
-                            {row.references === undefined
-                              ? copy.countUnavailable
-                              : number(row.references)}
-                          </td>
-                          <td className="summary-count-basis">
-                            {row.map_references === undefined
-                              ? t("선 없음", "No line")
-                              : row.references !== undefined &&
-                                  BigInt(row.references) ===
-                                    BigInt(row.map_references)
-                                ? t("같음", "Same")
-                                : number(row.map_references)}
-                          </td>
-                          <td>
-                            {row.unresolved === undefined
-                              ? copy.countUnavailable
-                              : number(row.unresolved)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                              )}
+                              {verdict === "violation"
+                                ? copy.policyVerdict.violation +
+                                  (row.scope === "test"
+                                    ? " · " + copy.policyVerdict["test-only"]
+                                    : "")
+                                : verdict === "held"
+                                  ? t("보류", "Held")
+                                  : verdict === "test-only"
+                                    ? t("테스트만", "Tests only")
+                                    : t("허용", "Allowed")}
+                            </td>
+                            <td>
+                              <Link
+                                onPress={() =>
+                                  policyDirection(row.from, row.to)
+                                }
+                              >
+                                <code className="summary-rule-pair">
+                                  <span className="summary-rule-module">
+                                    {row.from}
+                                  </span>{" "}
+                                  <span className="summary-rule-target">
+                                    →{" "}
+                                    <span className="summary-rule-module">
+                                      {row.to}
+                                    </span>
+                                  </span>
+                                </code>
+                              </Link>
+                            </td>
+                            <td>
+                              {row.references === undefined
+                                ? copy.countUnavailable
+                                : number(row.references)}
+                            </td>
+                            <td className="summary-count-basis">
+                              {row.map_references === undefined
+                                ? t("선 없음", "No line")
+                                : row.references !== undefined &&
+                                    BigInt(row.references) ===
+                                      BigInt(row.map_references)
+                                  ? t("같음", "Same")
+                                  : number(row.map_references)}
+                            </td>
+                            <td>
+                              {row.unresolved === undefined
+                                ? copy.countUnavailable
+                                : number(row.unresolved)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="summary-note">
+                  {rule.kind === "no-cycles"
+                    ? t(
+                        "이 규칙은 순환을 모두 금지합니다. 순환을 만들지 않는 의존은 허용합니다.",
+                        "This rule refuses every cycle. Dependencies that close none are allowed.",
+                      )
+                    : t(
+                        "이 규칙은 이전 스냅샷보다 순환이 늘어나는 것을 금지합니다.",
+                        "This rule refuses more cycles than the previous snapshot has.",
+                      )}
+                </p>
+              )}
               {more(rule.declarations.total, rule.declarations.items.length)}
               {rule.observations.total > 0 && (
                 <Button
@@ -1443,13 +1487,16 @@ export function Dashboard({ openMap }: DashboardProps) {
                 more(rule.observations.total, rule.observations.items.length)}
               {rule.violations.items.map((row, index) => (
                 <LinkRow
+                  start
                   key={row.from + "\n" + row.to + row.scope + index}
                   onPress={() => openViolation(row)}
                 >
-                  <span>{t("위반", "Violation")}</span>
-                  <code>
-                    {row.from} → {row.to}
-                  </code>
+                  <span>
+                    {row.kind === "cycle"
+                      ? t("금지된 순환", "Refused cycle")
+                      : t("위반", "Violation")}
+                  </span>
+                  {violationName(row)}
                 </LinkRow>
               ))}
               {more(rule.violations.total, rule.violations.items.length)}
@@ -1475,26 +1522,24 @@ export function Dashboard({ openMap }: DashboardProps) {
               )}
               {comparison?.policy?.added.map((row) => (
                 <LinkRow
+                  start
                   key={"new:" + row.kind + row.from + row.to + row.scope}
                   onPress={() => openViolation(row)}
                 >
                   <span>{t("새 위반", "New violation")}</span>
-                  <code>
-                    {row.from} → {row.to}
-                  </code>
+                  {violationName(row)}
                 </LinkRow>
               ))}
               {comparison?.policy?.removed.map((row) => (
                 <LinkRow
+                  start
                   key={"gone:" + row.kind + row.from + row.to + row.scope}
                   onPress={() => openViolation(row, active.previousInput)}
                 >
                   <span>
                     {t("더는 보고되지 않는 위반", "No longer reported")}
                   </span>
-                  <code>
-                    {row.from} → {row.to}
-                  </code>
+                  {violationName(row)}
                 </LinkRow>
               ))}
             </>

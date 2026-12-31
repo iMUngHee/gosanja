@@ -33,6 +33,7 @@ pub enum ObservationKind {
 pub enum PolicyRuleKind {
     AllowedDependencies,
     NoCycleRegression,
+    NoCycles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -137,11 +138,14 @@ pub struct ViolationDirection<'a> {
 pub enum ViolationKind {
     ForbiddenDependency,
     CycleRegression,
+    Cycle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PolicyViolation<'a> {
     pub kind: ViolationKind,
+    /// The groups that all reach each other when a rule refuses cycles, otherwise empty.
+    pub members: &'a [&'a str],
     pub direction: ViolationDirection<'a>,
     pub cycle: &'a [ViolationDirection<'a>],
     pub remaining_cycle_edges: usize,
@@ -481,6 +485,7 @@ impl<'a> PolicyView<'a> {
 
     fn includes_violation(&self, row: &PolicyViolation<'_>) -> bool {
         self.includes(row.direction.from, row.direction.to)
+            || row.members.iter().any(|name| self.includes(name, name))
             || row
                 .cycle
                 .iter()
@@ -512,14 +517,21 @@ impl<'a> PolicyView<'a> {
     }
 }
 
+/// A cycle is the same one while its members are, whichever way around the report shows.
 fn violation_identity<'a>(
     row: &PolicyViolation<'a>,
-) -> (ViolationKind, &'a str, &'a str, EvidenceScope) {
+) -> (
+    ViolationKind,
+    Option<(&'a str, &'a str)>,
+    EvidenceScope,
+    &'a [&'a str],
+) {
+    let direction = (row.direction.from, row.direction.to);
     (
         row.kind,
-        row.direction.from,
-        row.direction.to,
+        row.members.is_empty().then_some(direction),
         row.direction.scope,
+        row.members,
     )
 }
 
@@ -544,6 +556,7 @@ mod tests {
     };
     const VIOLATION: PolicyViolation<'static> = PolicyViolation {
         kind: ViolationKind::ForbiddenDependency,
+        members: &[],
         direction: ViolationDirection {
             from: "entry",
             to: "views",

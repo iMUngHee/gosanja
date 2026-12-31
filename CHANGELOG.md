@@ -21,6 +21,19 @@ change may break compatibility, and an entry here says so when it does.
 - A structure check holds the directions from and to a file with a `position-out-of-range` gap of the
   base index. It held only those from the file, although the lost position can be that of a
   definition which other files use. A check that passed with such a gap can now be indeterminate.
+- A structure policy can have a rule of `kind = "no-cycles"`. It refuses every group of modules, files
+  or packages that all reach each other, needs no previous snapshot and lets every other direction
+  pass. A violation has the kind `cycle` and names the `members` and one way around. The viewer's
+  summary lists them, and says what a rule about cycles refuses instead of showing an empty table of
+  permissions. See [refusing cycles](docs/structure-policy.md#refusing-cycles).
+- `gosanja structure explain --config-only` says for a rule about cycles what it refuses.
+- Structure reports with such a rule have `format-version` 4 and schema 0.4, and a structure attachment
+  with one declares `report-version` 4. Other reports are unchanged. Gosanja 0.13.0 and its viewer
+  refuse a policy, report or attachment with the new rule, so add it once every reader is updated. A
+  reader of reports has to accept revision 4, the rule kind `no-cycles` and the violation kind `cycle`.
+- In `gosanja-schema`, `SnapshotBundleProfile::structure_descriptor` takes the revision of the report and
+  returns an `Option`, and `SnapshotBundleProfile::report_version` is gone. Pass the report's
+  `format-version` to the first. This is an incompatible change of the Rust API.
 
 ## 0.13.0
 

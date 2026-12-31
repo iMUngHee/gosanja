@@ -61,6 +61,7 @@ paths = [
   "crates/cli/src/structure/report/review.rs",
   "crates/cli/src/structure/report/directions.rs",
   "crates/cli/src/structure/report/comparison.rs",
+  "crates/cli/src/structure/report/cyclic.rs",
 ]
 
 [[module]]
@@ -115,3 +116,16 @@ allowed = [
   { from = "text", to = "evidence" },
   { from = "text", to = "policy" },
 ]
+
+# The permissions above must not close a circle.
+[[rule]]
+name = "cli-module-cycles"
+kind = "no-cycles"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+target-placement = "direct-definition"
+exclude-target-kinds = ["rust:module"]
+test-attribute-pattern = '^#\[(test|cfg\(test\))\]$'
+test-entity-and-ancestors = true
+exclude-tests = true

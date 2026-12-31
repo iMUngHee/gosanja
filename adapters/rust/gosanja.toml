@@ -152,3 +152,16 @@ allowed = [
   { from = "scip-shared", to = "path" },
   { from = "scip-shared", to = "target" },
 ]
+
+# The permissions above must not close a circle.
+[[rule]]
+name = "rust-adapter-module-cycles"
+kind = "no-cycles"
+group-by = "module"
+relations = ["ref", "implements"]
+reference-site = "all"
+target-placement = "direct-definition"
+exclude-target-kinds = ["rust:module"]
+test-attribute-pattern = '^#\[(test|cfg\((test|all\(test,unix\))\))\]$'
+test-entity-and-ancestors = true
+exclude-tests = true

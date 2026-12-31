@@ -119,8 +119,9 @@ circle of more than 18 modules is drawn with solid arrows only, together with th
 such a circle leads along. A comment and standard error say so.
 
 Under a rule with `exclude-tests`, as in a draft, the picture is without test code. Under another rule
-that allows directions, a comment lists those that only tests have, and a cycle rule counts tests like
-other code.
+that allows directions, a comment lists those that only tests have, and a rule about cycles counts tests
+like other code. Such a rule names no direction to allow, so every direction is drawn as an allowed one,
+and those that close a circle are dotted.
 
 The text holds no counts of references and no snapshot name. It changes when a direction between two
 modules does, when the references in a circle shift so far that other arrows close it, and when the
@@ -188,8 +189,8 @@ have failed. The section says how many files or modules this concerns, or that i
 A listed direction that can have more references because of a certain file or module says so. With
 `--rule` the command refuses a snapshot without a layer that the rule needs.
 
-The command exits with 0 whether or not there are cycles. To fail a build when they grow, use a
-[`no-cycle-regression` rule](#rules-and-verdicts).
+The command exits with 0 whether or not there are cycles. To fail a build when there is one, or when
+they grow, use a [rule about cycles](#refusing-cycles).
 
 ## Reading a policy
 
@@ -295,7 +296,7 @@ missing evidence for reasons such as a read error. The default holds judgment
 on dependencies that may be missing in other builds. The text of a held check
 counts those places, names the first and repeats the ways out.
 
-For cycle rules, pass one `--previous` per build. The command pairs
+For `no-cycle-regression` rules, pass one `--previous` per build. The command pairs
 builds by target and features, regardless of argument order. Each
 revision supplies its own coverage. Single-build comparisons also
 reject conflicting recorded contexts. When only one side records a
@@ -344,7 +345,8 @@ gosanja structure review candidate --previous baseline \
   example round trip per affected component has the check's usual limits on
   edges and source sites. Missing baselines, incomparable inputs, evidence
   holds and paths without an owner under module rules prevent a definitive
-  pair comparison.
+  pair comparison. A `no-cycles` rule needs no baseline: the ordinary check
+  that review includes names each cycle.
 - **Policy changes.** Review compares permissions on the *same candidate facts*.
   Supplying `--previous-config FILE` works independently of `--previous`,
   which compares graphs under the current rules. A newly permitted observed
@@ -382,7 +384,7 @@ gosanja structure review ../candidate --brief --require-file src/bridge.ts --req
 The last command checks the whole policy and requires both files. Use the
 current names of added, modified or moved source files. Omit deletions.
 Pass each path relative to the indexed root with forward slashes. Keep the
-same layers as the baseline and add `--previous BASE` for cycle rules.
+same layers as the baseline and add `--previous BASE` for `no-cycle-regression` rules.
 
 | Required file | Consequence |
 | --- | --- |
@@ -476,6 +478,57 @@ have to describe all of its tests:
 An entry with `scope = "test"` permits that direction only at test sites. See
 the [repository declaration](../gosanja.toml) for an example.
 
+### Refusing cycles
+
+Two kinds of rule judge cycles. Use `no-cycles` where there is none, such as between modules that
+form layers. Use `no-cycle-regression` where there are some, to keep them from growing. A policy can
+have both, for example one between modules and one between files.
+
+`kind = "no-cycles"` refuses every group of modules, files or packages that all reach each other. It
+needs no previous snapshot and no list of allowed directions, so a new direction passes as long as it
+closes no cycle:
+
+```toml
+format-version = 1
+[scope]
+include = ["src/"]
+
+[[module]]
+name = "orders"
+paths = ["src/orders.ts", "src/orders/"]
+
+[[module]]
+name = "store"
+paths = ["src/store/"]
+
+[[rule]]
+name = "layers"
+kind = "no-cycles"
+group-by = "module"
+exclude-tests = true
+```
+
+For modules inside one Rust crate add `exclude-target-kinds = ["rust:module"]`, because `mod orders;` and
+the names on a path refer to modules, which closes a cycle with nearly every child.
+
+A violation names the members and one way around, with the places in the source:
+
+```text
+cycle of 2: orders, store
+```
+
+It is one violation however many cycles run through these members. `gosanja structure cycles <snapshot>
+--rule layers` lists the directions that each split it.
+
+When something is missing from the index, the rule holds its judgment (4) only if what is missing
+could close a cycle. For example, a reference that can mean a definition in either of two modules
+changes nothing when neither of them leads back. A file that could not be read can refer to
+everything and be referred to by everything, so one in a module that the rule judges holds it, unless
+the rule leaves the file out as a test.
+
+Releases before 0.14 do not know this kind. They refuse such a policy, and they refuse a bundle that
+carries the report of one.
+
 `kind = "no-cycle-regression"` compares candidate and previous snapshots using
 `non-increasing = ["nodes-in-cycles", "edges-in-cycles"]`. It compares the
 metrics in declaration order. For this order, reducing the number of cyclic
@@ -498,6 +551,8 @@ exclude-target-kinds = ["rust:module"]
 exclude-tests = true
 non-increasing = ["nodes-in-cycles", "edges-in-cycles"]
 ```
+
+### Reading the verdict
 
 Use [the check exit code](../spec/structure.md#invocation-and-exit-codes) to
 distinguish a passing check, a confirmed violation and an indeterminate

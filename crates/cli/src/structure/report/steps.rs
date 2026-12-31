@@ -1,4 +1,4 @@
-//! What a reader can do about a held judgment.
+//! What a reader can do about a held judgment or a cycle.
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -8,9 +8,11 @@ use gosanja_schema::snapshot::{Layer, LayerState};
 use super::{Input, Report, Status};
 use crate::structure::evidence::Notice;
 
-/// Writes how to remove the holds that another index or a policy setting removes. Any other hold,
-/// such as a file that could not be read, has only its notice.
+/// Writes how to look into a refused cycle, and how to remove the holds that another index or a
+/// policy setting removes. Any other hold, such as a file that could not be read, has only its
+/// notice.
 pub(super) fn write<'a>(reports: &[&'a Report<'a>], out: &mut impl Write) -> io::Result<()> {
+    let mut knots = BTreeSet::new();
     let mut alone = BTreeSet::new();
     let mut places = BTreeSet::new();
     let mut older_places = BTreeSet::new();
@@ -18,6 +20,9 @@ pub(super) fn write<'a>(reports: &[&'a Report<'a>], out: &mut impl Write) -> io:
     let mut older_layers = BTreeSet::new();
     for report in reports {
         for rule in &report.rules {
+            if rule.violations.iter().any(|v| !v.members.is_empty()) {
+                knots.insert(rule.name);
+            }
             if rule.status != Status::Indeterminate {
                 continue;
             }
@@ -36,6 +41,13 @@ pub(super) fn write<'a>(reports: &[&'a Report<'a>], out: &mut impl Write) -> io:
                 older_layers.extend(not_requested(&coverage.previous, previous));
             }
         }
+    }
+    for rule in knots {
+        writeln!(
+            out,
+            "  rule {rule} refuses cycles\n    To see which single directions split one, run \
+             gosanja structure cycles with --rule."
+        )?;
     }
     for rule in alone {
         writeln!(

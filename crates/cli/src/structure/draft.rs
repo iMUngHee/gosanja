@@ -14,7 +14,7 @@ use gosanja_structure_graph::DEFAULT_EXCLUDED_KINDS;
 use super::evaluate::evaluate;
 use super::policy::{Policy, valid_name};
 use super::projection::{self, Graph, Pair, constraint, layer_present};
-use super::report::comparison::components;
+use super::report::cyclic::components;
 use super::report::{Inputs, Status};
 use crate::command::{Failure, Options, REFUSED, fail, tell, usage, written};
 use crate::input::checked;

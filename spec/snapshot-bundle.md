@@ -7,9 +7,11 @@ The canonical `bundle.json` changes only its `schema` value.
 
 An ordinary side declares optional structure evidence as `report-version: 2`
 and carries a wire 2 report. A composite side declares `report-version: 3`
-and carries a wire 3 report. Readers check the descriptor and exact report
-revision against that side's snapshot schema before trusting the graph and
-policy bindings.
+and carries a wire 3 report. Either side declares `report-version: 4` and
+carries a wire 4 report when its policy has a rule of the kind `no-cycles`.
+Readers check the descriptor and exact report revision against each other and
+against that side's snapshot schema before trusting the graph and policy
+bindings. A reader that does not know revision 4 refuses the attachment.
 
 Comparison envelope 1.0 requires two ordinary snapshots and diff 0.12. Comparison
 envelope 1.1 requires at least one composite snapshot and diff 0.13. The canonical
@@ -61,8 +63,10 @@ following exact UTF-8 bytes followed by LF.
 {"format":"gosanja-snapshot-structure","report-version":2}
 ```
 
-The report is a revision-2 [structure check](structure.md) with one input
-and a terminal LF. Any `inputs.previous` member is invalid in an attachment.
+The number is the `format-version` of the report: 2 for an ordinary snapshot,
+3 for a composite one and 4 for a policy with a `no-cycles` rule. The report
+is a [structure check](structure.md) of that revision with one input and a
+terminal LF. Any `inputs.previous` member is invalid in an attachment.
 The policy is the exact regular UTF-8 TOML file used to evaluate the graph,
 including comments and line endings. Writers use the same report as
 `structure check` with the same graph and policy and without a previous

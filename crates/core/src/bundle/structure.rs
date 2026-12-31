@@ -71,11 +71,11 @@ pub struct StructureAttachment {
     pub(super) policy: Vec<u8>,
     report: Vec<u8>,
     snapshot_id: String,
-    profile: SnapshotBundleProfile,
+    descriptor: &'static [u8],
 }
 
 impl StructureAttachment {
-    /// Binds a revision-2 report and policy to the graph bytes it describes.
+    /// Binds a check report and its policy to the graph bytes it describes.
     ///
     /// # Errors
     ///
@@ -96,12 +96,20 @@ impl StructureAttachment {
         let document: Value = serde_json::from_slice(&report)
             .map_err(|error| invalid(format!("{STRUCTURE_REPORT_NAME}: {error}")))?;
         let profile = graph_profile(files)?;
-        if document["format-version"] != profile.report_version() {
-            return Err(invalid(format!(
-                "structure-report.json requires format-version {}",
-                profile.report_version()
-            )));
-        }
+        let descriptor = document["format-version"]
+            .as_u64()
+            .and_then(|version| u32::try_from(version).ok())
+            .and_then(|version| profile.structure_descriptor(version))
+            .ok_or_else(|| {
+                let ordinary = match profile {
+                    SnapshotBundleProfile::Legacy => 2,
+                    SnapshotBundleProfile::Composite => 3,
+                };
+                invalid(format!(
+                    "structure-report.json requires format-version {ordinary}, or 4 with a \
+                     no-cycles rule"
+                ))
+            })?;
         if document["inputs"].get("previous").is_some() {
             return Err(invalid(
                 "attached structure-report.json must not contain inputs.previous",
@@ -124,10 +132,14 @@ impl StructureAttachment {
             policy,
             report,
             snapshot_id: snapshot_id.to_owned(),
-            profile,
+            descriptor,
         };
         attachment.check_graph(files)?;
         Ok(attachment)
+    }
+
+    pub(super) fn is_declared_by(&self, descriptor: &[u8]) -> bool {
+        self.descriptor == descriptor
     }
 
     pub(super) fn check_graph(&self, files: &SnapshotFiles) -> io::Result<()> {
@@ -159,7 +171,7 @@ impl StructureAttachment {
 
     fn members(&self) -> [(&'static str, &[u8]); 3] {
         [
-            (STRUCTURE_NAME, self.profile.structure_descriptor()),
+            (STRUCTURE_NAME, self.descriptor),
             (STRUCTURE_POLICY_NAME, &self.policy),
             (STRUCTURE_REPORT_NAME, &self.report),
         ]

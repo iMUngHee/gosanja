@@ -356,10 +356,13 @@ pub(super) fn build<'a>(
     if record_membership && rule.group_by == GroupBy::WorkspacePackage {
         graph.package_files = Some(workspace_membership(&graph, snapshot, rule, &index));
     }
-    if rule.group_by == GroupBy::WorkspacePackage && rule.kind == Kind::AllowedDependencies {
-        graph.workspace = Some(Observations::collect(
-            &mut graph, snapshot, policy, rule, &index,
-        ));
+    if rule.group_by == GroupBy::WorkspacePackage && rule.kind != Kind::NoCycleRegression {
+        let observations = Observations::collect(&mut graph, snapshot, policy, rule, &index);
+        if rule.kind == Kind::NoCycles {
+            // A reference to a package that has no place yet can close a cycle.
+            graph.impact.pairs.extend(observations.unplaced());
+        }
+        graph.workspace = Some(observations);
     }
     graph
 }

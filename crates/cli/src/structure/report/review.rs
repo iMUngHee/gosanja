@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::validate::ReadSnapshot;
 
-use super::{Comparison, Report, RuleReport, Status, Violation, comparison};
+use super::{Comparison, Report, RuleReport, Status, Violation, cyclic};
 use crate::structure::evidence::Direction;
 use crate::structure::policy::{GroupBy, PathScope, Policy, Rule};
 use crate::structure::projection;
@@ -406,12 +406,7 @@ fn pairs<'a>(
                     })
             })
             .expect("a strongly connected component crosses every partition");
-        witnesses.push(comparison::witness(
-            graph,
-            component,
-            first,
-            "new-mutual-pair",
-        ));
+        witnesses.push(cyclic::witness(graph, component, first, "new-mutual-pair"));
     }
     Finding::Pairs {
         count,

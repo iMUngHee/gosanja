@@ -7,6 +7,8 @@
 mod adapter;
 #[path = "conformance/diff.rs"]
 mod diff_contract;
+#[path = "conformance/keys.rs"]
+mod keys;
 #[path = "conformance/snapshot.rs"]
 mod snapshot_contract;
 #[path = "conformance/structure_report.rs"]

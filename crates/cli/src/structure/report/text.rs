@@ -49,6 +49,13 @@ impl ConfigReport<'_> {
                     )?;
                 }
             }
+            match rule.kind {
+                Kind::AllowedDependencies => {}
+                Kind::NoCycles => writeln!(out, "  refuses every cycle")?,
+                Kind::NoCycleRegression => {
+                    writeln!(out, "  refuses more cycles than a previous snapshot has")?;
+                }
+            }
             write_allowed(&mut out, &rule.allowed, None)?;
         }
         Ok(())
@@ -250,10 +257,10 @@ fn write_allowed(
             } else {
                 ""
             };
-            let label = if check.kind == Kind::NoCycleRegression {
-                "observed"
-            } else {
+            let label = if check.kind == Kind::AllowedDependencies {
                 "uncovered"
+            } else {
+                "observed"
             };
             writeln!(
                 out,
@@ -378,8 +385,22 @@ fn write_comparison(out: &mut impl Write, comparison: &Comparison<'_>) -> io::Re
     Ok(())
 }
 
+fn write_members(out: &mut impl Write, kind: &str, members: &[&str]) -> io::Result<()> {
+    const LIMIT: usize = 12;
+    let shown = members[..members.len().min(LIMIT)].join(", ");
+    write!(out, "  {kind} of {}: {shown}", members.len())?;
+    match members.len().saturating_sub(LIMIT) {
+        0 => writeln!(out),
+        more => writeln!(out, " and {more} more"),
+    }
+}
+
 fn write_violation(out: &mut impl Write, violation: &super::Violation<'_>) -> io::Result<()> {
-    writeln!(out, "  {}", violation.kind)?;
+    if violation.members.is_empty() {
+        writeln!(out, "  {}", violation.kind)?;
+    } else {
+        write_members(out, violation.kind, &violation.members)?;
+    }
     if violation.cycle.is_empty() {
         write_evidence(out, &violation.evidence)?;
     } else {

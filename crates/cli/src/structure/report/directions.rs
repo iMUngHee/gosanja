@@ -74,6 +74,7 @@ pub(in crate::structure) fn directions<'a>(
             if count > 0 && !rule.permits(graph.nodes[from], graph.nodes[to], test) {
                 violations.push(Violation {
                     kind: "forbidden-dependency",
+                    members: Vec::new(),
                     evidence: evidence(graph, edge, pair, scope),
                     cycle: Vec::new(),
                     remaining_cycle_edges: 0,
@@ -83,9 +84,7 @@ pub(in crate::structure) fn directions<'a>(
     }
     let status = if !violations.is_empty() {
         Status::Violation
-    } else if held.count != 0
-        || graph.impact.scope_unavailable && (graph.nodes.len() < 2 || graph.files.is_empty())
-    {
+    } else if held.count != 0 || unobserved(graph) {
         Status::Indeterminate
     } else {
         Status::NoObservedViolations
@@ -93,7 +92,12 @@ pub(in crate::structure) fn directions<'a>(
     (status, held, violations)
 }
 
-fn held_directions<'a>(
+/// Whether the snapshot holds too little for any direction, held ones included.
+pub(super) fn unobserved(graph: &Graph<'_>) -> bool {
+    graph.impact.scope_unavailable && (graph.nodes.len() < 2 || graph.files.is_empty())
+}
+
+pub(super) fn held_directions<'a>(
     graph: &Graph<'a>,
     rule: &Rule,
     chosen: Option<&BTreeSet<&str>>,

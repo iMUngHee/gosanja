@@ -14,7 +14,7 @@ use super::evaluate::evaluate;
 use super::evidence::Direction;
 use super::policy::{GroupBy, Kind, Rule};
 use super::projection::Pair;
-use super::report::comparison::components;
+use super::report::cyclic::components;
 use super::report::{Inputs, RuleReport, Status};
 use crate::command::{Failure, Options, REFUSED, fail, tell, usage, written};
 
@@ -124,7 +124,7 @@ impl<'a> Diagram<'a> {
         for seen in &check.directions.observed {
             let (placed, test) = (seen.kind == "placed", seen.direction.scope == "test");
             let arrow = match check.kind {
-                Kind::NoCycleRegression if placed => Arrow::Drawn,
+                Kind::NoCycleRegression | Kind::NoCycles if placed => Arrow::Drawn,
                 Kind::AllowedDependencies if seen.declared && test => Arrow::OnlyTests,
                 Kind::AllowedDependencies if seen.declared => Arrow::Drawn,
                 Kind::AllowedDependencies if placed && test => Arrow::ForbiddenInTests,

@@ -156,6 +156,91 @@ fn stored_reports_are_what_a_check_prints() {
     }
 }
 
+const NO_CYCLES: &str = r#"
+format-version = 1
+[scope]
+include = ["."]
+[[rule]]
+name = "files"
+kind = "no-cycles"
+group-by = "file"
+"#;
+
+fn check_attached(input: &Path) -> Vec<u8> {
+    let report = run_bundle_cli([
+        Path::new("structure"),
+        Path::new("check"),
+        input,
+        Path::new("--snapshot-config"),
+        Path::new("--format"),
+        Path::new("json"),
+    ]);
+    ok(&report);
+    report.stdout
+}
+
+#[test]
+fn a_rule_that_refuses_cycles_travels_with_a_report_of_its_own_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = prepare_project(temp.path());
+    fs::write(root.join(STRUCTURE_POLICY_NAME), NO_CYCLES).unwrap();
+    let scip = fixture("snapshot-bundle/index.scip");
+    let directory = temp.path().join("snapshot");
+    let bundle = temp.path().join("snapshot.gj");
+    ok(&index(&root, &scip, &directory, &[]));
+    ok(&index(&root, &scip, &bundle, &["--bundle"]));
+    let composite = temp.path().join("composite.gj");
+    let policy = root.join(STRUCTURE_POLICY_NAME);
+    ok(&pack(
+        &fixture("multi-language/expected"),
+        &composite,
+        &[Path::new("--config"), &policy],
+    ));
+    let unpacked = temp.path().join("unpacked");
+    unpack(&composite, &unpacked);
+    for (input, files, schema) in [
+        (&directory, &directory, "0.11"),
+        (&bundle, &directory, "0.11"),
+        (&composite, &unpacked, "0.12"),
+    ] {
+        ok(&run_bundle_cli([Path::new("validate"), input]));
+        let attached = fs::read(files.join(STRUCTURE_REPORT_NAME)).unwrap();
+        assert_eq!(check_attached(input), attached);
+        let report: Value = serde_json::from_slice(&attached).unwrap();
+        assert_eq!(report["format-version"], 4);
+        assert_eq!(report["schema"], "0.4");
+        assert_eq!(report["inputs"]["current"]["schema"], schema);
+        assert_eq!(
+            fs::read(files.join(STRUCTURE_NAME)).unwrap(),
+            bundle::NO_CYCLES_STRUCTURE_DESCRIPTOR
+        );
+    }
+
+    let refused = |file: &str, replacement: &[u8], error: &str| {
+        let path = directory.join(file);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, replacement).unwrap();
+        let result = run_bundle_cli([Path::new("validate"), &directory]);
+        assert_error(&result, 1, error);
+        fs::write(path, original).unwrap();
+    };
+    refused(
+        STRUCTURE_NAME,
+        bundle::STRUCTURE_DESCRIPTOR,
+        "structure descriptor does not match the report's format-version",
+    );
+    let mut report: Value =
+        serde_json::from_slice(&fs::read(directory.join(STRUCTURE_REPORT_NAME)).unwrap()).unwrap();
+    report["format-version"] = 2.into();
+    report.as_object_mut().unwrap().remove("schema");
+    fs::write(directory.join(STRUCTURE_NAME), bundle::STRUCTURE_DESCRIPTOR).unwrap();
+    refused(
+        STRUCTURE_REPORT_NAME,
+        format!("{report}\n").as_bytes(),
+        "does not match the structure report schema",
+    );
+}
+
 #[test]
 fn attachment_consumers_verify_graph_policy_descriptor_and_one_input() {
     let temp = tempfile::tempdir().unwrap();

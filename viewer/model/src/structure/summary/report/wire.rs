@@ -162,6 +162,8 @@ struct Observation {
 #[serde(rename_all = "kebab-case")]
 struct Violation {
     kind: ViolationKind,
+    #[serde(default)]
+    members: Vec<String>,
     remaining_cycle_edges: usize,
     #[serde(flatten)]
     direction: Location,
@@ -183,6 +185,33 @@ struct Location {
 struct Site {
     file: String,
     line: u32,
+}
+
+impl Declaration {
+    fn direction(&self) -> DeclaredDirection<'_> {
+        DeclaredDirection {
+            from: &self.from,
+            to: &self.to,
+            permission: self.scope,
+            references: self.count,
+            unresolved_references: self.unresolved_count,
+            evidence_held: self.evidence_held,
+        }
+    }
+}
+
+impl Observation {
+    fn direction(&self) -> ObservedDirection<'_> {
+        ObservedDirection {
+            from: &self.from,
+            to: &self.to,
+            scope: self.scope,
+            kind: self.kind,
+            references: self.count,
+            declared: self.declared,
+            evidence_held: self.evidence_held,
+        }
+    }
 }
 
 impl Location {
@@ -263,6 +292,26 @@ impl Rule {
                 .all(|row| row.direction.valid() && row.cycle.iter().all(Location::valid))
     }
 
+    /// Whether the rule refuses cycles. Its violations, and no others, name their members.
+    pub(super) fn refuses_cycles(&self) -> bool {
+        self.kind == PolicyRuleKind::NoCycles
+    }
+
+    /// Whether each refused cycle has several members in order and a way around some of them.
+    pub(super) fn valid_members(&self) -> bool {
+        self.violations.iter().all(|row| {
+            if self.refuses_cycles() {
+                row.kind == ViolationKind::Cycle
+                    && row.members.len() > 1
+                    && row.members.iter().all(|name| !name.is_empty())
+                    && row.members.windows(2).all(|pair| pair[0] < pair[1])
+                    && row.cycle.len() > 1
+            } else {
+                row.kind != ViolationKind::Cycle && row.members.is_empty()
+            }
+        })
+    }
+
     pub(super) fn visit<T>(&self, policy_id: &str, visit: impl FnOnce(PolicyRule<'_>) -> T) -> T {
         let files: Vec<Vec<_>> = self
             .membership
@@ -287,33 +336,10 @@ impl Rule {
             .unassigned_files()
             .filter(|path| !grouped.contains(path))
             .collect();
-        let declarations: Vec<_> = self
-            .directions
-            .declared
-            .iter()
-            .map(|row| DeclaredDirection {
-                from: &row.from,
-                to: &row.to,
-                permission: row.scope,
-                references: row.count,
-                unresolved_references: row.unresolved_count,
-                evidence_held: row.evidence_held,
-            })
-            .collect();
-        let observations: Vec<_> = self
-            .directions
-            .observed
-            .iter()
-            .map(|row| ObservedDirection {
-                from: &row.from,
-                to: &row.to,
-                scope: row.scope,
-                kind: row.kind,
-                references: row.count,
-                declared: row.declared,
-                evidence_held: row.evidence_held,
-            })
-            .collect();
+        let declared = self.directions.declared.iter();
+        let declarations: Vec<_> = declared.map(Declaration::direction).collect();
+        let observed = self.directions.observed.iter();
+        let observations: Vec<_> = observed.map(Observation::direction).collect();
         let violation_sites: Vec<_> = self
             .violations
             .iter()
@@ -336,13 +362,20 @@ impl Rule {
                     .collect()
             })
             .collect();
+        let members: Vec<Vec<_>> = self
+            .violations
+            .iter()
+            .map(|row| row.members.iter().map(String::as_str).collect())
+            .collect();
         let violations: Vec<_> = self
             .violations
             .iter()
             .zip(&violation_sites)
             .zip(&cycles)
-            .map(|((row, sites), cycle)| PolicyViolation {
+            .zip(&members)
+            .map(|(((row, sites), cycle), members)| PolicyViolation {
                 kind: row.kind,
+                members,
                 direction: row.direction.direction(sites),
                 cycle,
                 remaining_cycle_edges: row.remaining_cycle_edges,

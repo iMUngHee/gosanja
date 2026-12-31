@@ -1,4 +1,4 @@
-# Structure report schemas 0.1, 0.2 and 0.3
+# Structure report schemas 0.1, 0.2, 0.3 and 0.4
 
 The report gives the result of applying a structure policy to recorded facts
 or explains what the policy declares for a path. This specification governs
@@ -9,9 +9,14 @@ human-readable output, and optional `--timings` diagnostics on standard error.
 ## Version and encoding
 
 The [report schema](schema/structure-report.schema.json) defines the three
-forms. Each report has an integer `format-version`. Revision **3** is
-schema **0.3** and covers checks and snapshot explanations when any input is
-composite. It records `schema: "0.3"`, the exact manifest scopes with their
+forms. Each report has an integer `format-version`. Revision **4** is
+schema **0.4** and covers checks and snapshot explanations with a rule of the
+kind `no-cycles`, for ordinary and composite inputs. It records
+`schema: "0.4"` and with a composite input what revision 3 adds. No other
+report has this revision, that kind of rule or a violation of the kind
+`cycle`. Revision **3** is
+schema **0.3** and covers the other checks and snapshot explanations when any
+input is composite. It records `schema: "0.3"`, the exact manifest scopes with their
 IDs and requested producers, and `scope-id` on notices tied to a composite
 owner. Paths remain project-relative locations. Revision **2** is schema
 **0.2** and is the ordinary check form. Revision **1** is schema **0.1** and
@@ -81,19 +86,19 @@ Single-build comparisons still accept missing context metadata.
 `structure review SNAPSHOT` is text-only. It accepts `--config`, `--previous`
 and `--previous-config`. With `--previous`, it accepts
 `--previous-snapshot-config` instead of `--previous-config` to select the
-previous snapshot's verified policy. It includes the ordinary check outcome and also
-exits `1` for ambiguous or missing in-scope file ownership under module rules,
-new mutually reachable pairs under cycle rules, or newly permitted observed
-dependencies under a comparable previous policy. It exits `4` for an
-indeterminate judgment, including an unavailable cycle comparison or a
-removed or incomparable rule, unless a violation takes precedence. It
-otherwise exits `0`. Review produces no JSON profile and does not change
-the check and explain reports. Review lists the distinct in-scope
-`unobserved-source` paths of the current snapshot, excluding paths with a
-file row or a gap that explains a missing document in any scope. With both
-`--brief` and `--previous`, review counts paths on both lists instead of
-printing them individually. Both lists use the current policy scope.
-An `unobserved-source` gap alone does not satisfy `--require-file`.
+previous snapshot's verified policy. It includes the ordinary check outcome and
+also exits `1` for ambiguous or missing in-scope file ownership under module
+rules, new mutually reachable pairs under `no-cycle-regression` rules, or newly
+permitted observed dependencies under a comparable previous policy. It exits
+`4` for an indeterminate judgment, including an unavailable cycle comparison or
+a removed or incomparable rule, unless a violation takes precedence. It
+otherwise exits `0`. Review produces no JSON profile and does not change the
+check and explain reports. Review lists the distinct in-scope
+`unobserved-source` paths of the current snapshot, excluding paths with a file
+row or a gap that explains a missing document in any scope. With both `--brief`
+and `--previous`, review counts paths on both lists instead of printing them
+individually. Both lists use the current policy scope. An `unobserved-source`
+gap alone does not satisfy `--require-file`.
 
 `structure draft SNAPSHOT [DIRECTORY...]` writes a policy as TOML and no
 report. It exits `0` when it has written one, `2` for a snapshot without
@@ -116,12 +121,13 @@ is marked when `held.scope` is true or `held.incident` or `held.outgoing`
 names it, and the rule does not permit every direction of the group that is
 held that way. The group at the other end is not marked on that account.
 Directions held that way are not listed.
-The command has no previous snapshot and does not judge a cycle rule. It
-marks the groups of the notes that could hold the comparison, or every group
-when such a note names none. It exits `0` when it has written the text, whatever
-the verdict, `2` for a policy without a matching rule and for a snapshot
-without a layer that the rule needs, and `3` for a snapshot it cannot read.
-The layout of the text is for renderers and people, and its wording may change.
+The command has no previous snapshot and does not judge a `no-cycle-regression`
+rule. For such a rule it marks the groups of the notes that could hold the
+comparison, or every group when such a note names none. It exits `0` when it
+has written the text, whatever the verdict, `2` for a policy without a matching
+rule and for a snapshot without a layer that the rule needs, and `3` for a
+snapshot it cannot read. The layout of the text is for renderers and people,
+and its wording may change.
 
 `structure cycles SNAPSHOT` writes text and no report. Without `--rule` it
 groups by file, places references as `target-placement = "unique-group"`
@@ -210,7 +216,8 @@ describes the additional snapshot when supplied. Each input has these members.
   `target`, `profile` or `features`. These are recorded provenance. Layer
   states are snapshot-origin strings, such as `present`, `absent`, `failed`
   and, for optional layers, `not-requested`.
-- `snapshot-id` on check revision 2 and snapshot explanation inputs. Revision 1 check inputs omit it. It is `sha256:` followed by
+- `snapshot-id` on the inputs of a check from revision 2 on and of a snapshot
+  explanation. Revision 1 check inputs omit it. It is `sha256:` followed by
   64 lowercase hex digits. The writer hashes the loaded files in the order
   `manifest.json`, `files.jsonl`, `entities.jsonl`,
   `externals.jsonl`, `relations.jsonl`, `syntax.jsonl`, `targets.jsonl`,
@@ -230,11 +237,11 @@ and scope. Endpoints are group names or file paths according to grouping.
 An `all` permission covers both production and test evidence. A `test`
 permission covers only test evidence.
 
-A revision-2 check also gives the rule's `kind` and `group-by`, its
+A check from revision 2 on also gives the rule's `kind` and `group-by`, its
 `relations`, `reference-site`, `target-placement`, `exclude-target-kinds`,
 `exclude-tests`, and `test-entity-and-ancestors` with their effective
 values. It carries `test-attribute-pattern` when declared and
-`non-increasing` for a cycle rule. A declared `test-site-pattern` is paired
+`non-increasing` for a `no-cycle-regression` rule. A declared `test-site-pattern` is paired
 with `test-file-paths`, the distinct bytewise-sorted paths from the current
 snapshot's file table that match it, including matches outside the rule
 scope. A path named only by a gap is outside this list. A present empty
@@ -286,6 +293,13 @@ target and then production before test. A `cycle-regression` has scope
 `cycle` array gives up to 12 directions in traversal order around the
 cycle, each with its own scope `all` and site evidence.
 `remaining-cycle-edges` counts the additional directions in that path.
+
+A `cycle` has the same fields with scope `all`, and `members`, the sorted
+names of all groups that reach each other. There is one for each such set,
+ordered by `members`. Its `cycle` array gives one way around in the set: two
+directions between a pair of members when there is such a pair, otherwise
+the first direction in name order and a shortest way back. It need not visit
+every member. The top-level evidence repeats the first direction of `cycle`.
 
 Site evidence consists of up to three distinct selected sites ordered by
 file and range and `remaining-sites`, the number left out. A source site
@@ -341,9 +355,31 @@ labels are extensible text. Examples include `unassigned-file`,
 consumer uses `status` for the overall verdict. A gap such as an unresolved
 import can limit observation without giving a resolved direction.
 
+### Cycles
+
+A `no-cycles` rule judges the current snapshot alone. Its status is
+`violation` when groups reach each other by observed directions, whatever
+else is missing. Otherwise it is `indeterminate` when a direction that the
+snapshot cannot settle could close a cycle, or when no group could be
+observed, and `no-observed-violations` when neither holds. `coverage.held`
+describes the unsettled directions when all of them together could close a
+cycle or add a member to one, and is empty when they could not. Its fields
+have the meaning that they have for an allowed-dependencies rule, without
+permissions. For workspace packages an unresolved external reference and a
+relation without a site are such directions. Under file and module grouping
+a relation without a site makes no direction and holds nothing, and an
+`unattributed-references` gap is an observation note, as for an
+allowed-dependencies rule. The rule has neither `comparison` nor
+`workspace`, and an empty `directions.declared`.
+
+In an explanation the status, the violations and `coverage.held` are about
+the cycles with a member among the explained groups. `held` then names every
+unsettled direction and has no `touching`, because one that has no end among
+these groups can still close a cycle through them.
+
 ### Cycle comparison and workspace evidence
 
-A cycle rule has `comparison`. It reports the observed `current` and
+A `no-cycle-regression` rule has `comparison`. It reports the observed `current` and
 `previous` totals for `nodes-in-cycles` and `edges-in-cycles`, and the
 sorted member lists of `added-components` and `removed-components`.
 The cycle metrics describe the whole rule scope, including in an explanation.
@@ -391,7 +427,9 @@ not-included path produces an empty array, as does an included path under
 module grouping when no module matches. Workspace-package
 rules omit `membership` because actual package membership requires
 snapshot evidence. Each rule's `allowed` array contains permissions
-touching the matching in-scope file or declared groups and can be empty.
+touching the matching in-scope file or declared groups and can be empty. It is
+always empty for a rule about cycles, which lists no permissions and does not
+forbid directions for it.
 The report describes declarations before snapshot evaluation.
 
 ## Scope fields and closed values
@@ -403,7 +441,7 @@ The scope fields are identified by their full report paths.
 | `rules[].allowed[].scope` | Permission for `all` evidence or `test` evidence only. |
 | `rules[].directions.declared[].scope` | `all` or `test` for the permission being counted. |
 | `rules[].directions.observed[].scope` | `production` or `test` for the observed occurrences. |
-| `rules[].violations[].scope` | `production` or `test` evidence for a forbidden dependency, or `all` for a cycle regression. |
+| `rules[].violations[].scope` | `production` or `test` evidence for a forbidden dependency, or `all` for a cycle regression and a cycle. |
 | `rules[].violations[].cycle[].scope` | `all` for a direction in the displayed cycle. |
 | `rules[].coverage.held.scope` | Boolean indicating a scope-wide hold. |
 | `rules[].coverage.held.pairs[].scope` | `all` or `production` for an explicitly held direction. |
@@ -418,13 +456,13 @@ closed enumerations of the report are listed below.
 | Path | Values |
 | --- | --- |
 | `status`, `rules[].status` | `no-observed-violations`, `indeterminate`, `violation` |
-| `rules[].kind` | `allowed-dependencies`, `no-cycle-regression` |
+| `rules[].kind` | `allowed-dependencies`, `no-cycle-regression`, and `no-cycles` in revision 4 |
 | `rules[].target-placement` | `unique-group`, `direct-definition` |
 | `rules[].relations[]` | `ref`, `implements` |
 | `rules[].non-increasing[]` | `nodes-in-cycles`, `edges-in-cycles` |
 | `rules[].membership.basis` | `file`, `path-selector`, `compiler-package-witnesses` |
 | `rules[].directions.observed[].kind` | `placed`, `unresolved-external` |
-| `rules[].violations[].kind` | `forbidden-dependency`, `cycle-regression` |
+| `rules[].violations[].kind` | `forbidden-dependency`, `cycle-regression`, and `cycle` in revision 4 |
 | `rules[].group-by` | `file`, `module`, `workspace-package` |
 | `rules[].reference-site` | `first`, `all` |
 | `policy-scope` | `included`, `excluded`, `not-included` |
@@ -453,6 +491,7 @@ interpret its verdict.
 | Held directions with permissions and coverage detail | [check-held-directions.json](../fixtures/snapshot-structure-report/expected/check-held-directions.json) |
 | Cycle comparison | [check-cycle.json](../fixtures/snapshot-structure-report/expected/check-cycle.json) |
 | Cycle regression with a path of observed directions | [check-cycle-regression.json](../fixtures/snapshot-structure-report/expected/check-cycle-regression.json) |
+| Cycle refused without a previous snapshot | [check-no-cycles.json](../fixtures/snapshot-structure-report/expected/check-no-cycles.json) |
 | Workspace-package check | [check-workspace.json](../fixtures/snapshot-structure-report/expected/check-workspace.json) |
 | Workspace hold and undeclared package | [check-workspace-held.json](../fixtures/snapshot-structure-report/expected/check-workspace-held.json) |
 | Policy-bearing bundle report | [example-report.json](../fixtures/snapshot-structure-report/expected/example-report.json) |

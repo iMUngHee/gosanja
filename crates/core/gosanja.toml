@@ -101,7 +101,7 @@ test-entity-and-ancestors = true
 reference-site = "all"
 # The names on the path to an item make no direction. The item itself does.
 exclude-target-kinds = ["rust:module"]
-# No modules depend on each other in a circle. A new line must keep it so.
+# A new line must not close a circle. The rule below refuses one.
 allowed = [
   { from = "adapter", to = "graph" },
   { from = "adapter", to = "outline" },
@@ -153,3 +153,14 @@ allowed = [
   { from = "write", to = "names" },
   { from = "write", to = "source" },
 ]
+
+[[rule]]
+name = "core-module-cycles"
+kind = "no-cycles"
+group-by = "module"
+exclude-tests = true
+test-site-pattern = '/tests\.rs$'
+test-attribute-pattern = '^#\[(test|cfg\(test\))\]$'
+test-entity-and-ancestors = true
+reference-site = "all"
+exclude-target-kinds = ["rust:module"]

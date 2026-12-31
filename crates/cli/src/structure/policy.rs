@@ -67,6 +67,7 @@ pub(super) struct Package {
 pub(super) enum Kind {
     AllowedDependencies,
     NoCycleRegression,
+    NoCycles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -377,11 +378,14 @@ impl Rule {
                 "workspace-package requires a package for each module",
             ));
         }
+        if self.kind != Kind::NoCycleRegression && self.non_increasing.is_some() {
+            return Err(invalid("non-increasing belongs to no-cycle-regression"));
+        }
+        if self.kind != Kind::AllowedDependencies && self.allowed.is_some() {
+            return Err(invalid("allowed belongs to allowed-dependencies"));
+        }
         match self.kind {
             Kind::AllowedDependencies => {
-                if self.non_increasing.is_some() {
-                    return Err(invalid("non-increasing belongs to no-cycle-regression"));
-                }
                 let allowed = self
                     .allowed
                     .as_ref()
@@ -404,9 +408,6 @@ impl Rule {
                 }
             }
             Kind::NoCycleRegression => {
-                if self.allowed.is_some() {
-                    return Err(invalid("allowed belongs to allowed-dependencies"));
-                }
                 let metrics = self.non_increasing.as_deref().unwrap_or_default();
                 if metrics.is_empty()
                     || metrics.iter().collect::<BTreeSet<_>>().len() != metrics.len()
@@ -414,6 +415,7 @@ impl Rule {
                     return Err(invalid("non-increasing must list distinct cycle metrics"));
                 }
             }
+            Kind::NoCycles => {}
         }
         Ok(())
     }

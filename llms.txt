@@ -50,7 +50,9 @@ lead along and lists them in comments. It exits 0 whatever the verdict. Ask `str
 such a group when it alone is gone, with the lines to change and what is left. It needs no policy. Use
 it to choose what to untangle, then edit, index again and run it on the new snapshot, since the result
 assumes that nothing takes the place of the removed uses. `--all` lists what is cut otherwise, and
-`--rule NAME` asks about the modules of a policy. It exits 0 whether or not there are cycles.
+`--rule NAME` asks about the modules of a policy. It exits 0 whether or not there are cycles. To make
+a check fail on one, give the policy a rule of `kind = "no-cycles"`, which needs neither a previous
+snapshot nor a list of allowed directions.
 `structure review SNAPSHOT [--previous BASE] [--previous-config OLD.toml]` runs
 a stricter text-only check for module assignment, new mutual reachability
 and newly permitted dependencies. Before editing, use
@@ -88,8 +90,10 @@ Read the manifest's scopes, layer states, and indexers alongside
 In a structure report, `inputs.current.tool` and `inputs.current.scopes`
 describe the input snapshot's producer and evidence. Check JSON uses
 `format-version: 2`, identifies the graph and policy, and reports counts
-for declared and observed directions with evidence holds. Explain and
-timing records use their respective revision 1 forms.
+for declared and observed directions with evidence holds. It is 3 for a
+composite snapshot and 4 when the policy has a `no-cycles` rule. Explain and
+timing records use their respective revision 1 forms, except that explain
+follows the same rule for 3 and 4.
 
 The example uses the repository's public `fixtures/rust-basic` as
 `project/`, including its prebuilt `index.scip`. Save the policy below in

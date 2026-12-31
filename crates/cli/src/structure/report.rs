@@ -6,11 +6,12 @@ use gosanja_structure_graph::Edge;
 use serde::Serialize;
 
 use super::evidence::{Direction, Location, Notice};
-use super::policy::{GroupBy, Module, PathScope, Policy, Sites};
+use super::policy::{GroupBy, Kind, Module, PathScope, Policy, Sites};
 use super::projection::{Graph, Pair};
 
 pub(super) mod check;
 pub(super) mod comparison;
+pub(super) mod cyclic;
 pub(super) mod directions;
 pub(super) mod review;
 mod steps;
@@ -138,6 +139,8 @@ pub(super) struct ConfigReport<'a> {
 #[serde(rename_all = "kebab-case")]
 struct ConfigRule<'a> {
     name: &'a str,
+    #[serde(skip)]
+    kind: Kind,
     group_by: GroupBy,
     #[serde(skip_serializing_if = "Option::is_none")]
     membership: Option<BTreeSet<&'a str>>,
@@ -169,6 +172,7 @@ impl<'a> ConfigReport<'a> {
                 allowed.retain(|direction| direction.includes(&names));
                 ConfigRule {
                     name: &rule.name,
+                    kind: rule.kind,
                     group_by: rule.group_by,
                     membership: (rule.group_by != GroupBy::WorkspacePackage).then_some(names),
                     allowed,
@@ -226,6 +230,9 @@ pub(super) struct Held<'a> {
 #[derive(Debug, Serialize)]
 pub(super) struct Violation<'a> {
     pub kind: &'static str,
+    /// Every group that the refused cycle or knot of cycles joins.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<&'a str>,
     #[serde(flatten)]
     pub evidence: Evidence<'a>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -319,7 +326,8 @@ impl RuleReport<'_> {
 
 impl Violation<'_> {
     pub fn includes(&self, names: &BTreeSet<&str>) -> bool {
-        self.evidence.direction.includes(names)
+        self.members.iter().any(|name| names.contains(name))
+            || self.evidence.direction.includes(names)
             || self.cycle.iter().any(|edge| edge.direction.includes(names))
     }
 }

@@ -67,6 +67,7 @@ pub(super) fn evaluate<'a>(
     modules.sort_unstable_by_key(|module| module.name.as_str());
     let mut rules = Vec::new();
     let mut status = report::Status::default();
+    let mut refuses_cycles = false;
     for rule in &policy.rules {
         let graph = projection::build(current, policy, rule, true, policy_id.is_some());
         let chosen: Option<BTreeSet<_>> = subject.map(|subject| {
@@ -97,6 +98,7 @@ pub(super) fn evaluate<'a>(
             policy_id.map(|_| &snapshot_paths),
         );
         status = status.max(result.status);
+        refuses_cycles |= rule.kind == Kind::NoCycles;
         rules.push(result);
     }
     if let Some(subject) = subject.filter(|_| rules.is_empty()) {
@@ -111,14 +113,20 @@ pub(super) fn evaluate<'a>(
         modules: std::mem::take(&mut modules),
     });
     Ok(Report {
-        format_version: if composite {
+        format_version: if refuses_cycles {
+            4
+        } else if composite {
             3
         } else if check.is_some() {
             2
         } else {
             1
         },
-        schema: composite.then_some("0.3"),
+        schema: if refuses_cycles {
+            Some("0.4")
+        } else {
+            composite.then_some("0.3")
+        },
         status,
         inputs,
         module: subject,
@@ -155,22 +163,16 @@ fn evaluate_rule<'a>(
         None
     };
     let mut allowed = report::directions::allowed(rule);
-    let (status, held, comparison, mut violations) = match rule.kind {
-        Kind::AllowedDependencies => {
-            let (status, held, violations) =
-                report::directions::directions(&graph, rule, chosen, &allowed);
-            (status, held, None, violations)
-        }
+    let mut comparison = None;
+    let (status, held, mut violations) = match rule.kind {
+        Kind::AllowedDependencies => report::directions::directions(&graph, rule, chosen, &allowed),
         Kind::NoCycleRegression => {
-            let (status, comparison, violations) =
+            let (status, compared, violations) =
                 report::comparison::compare(&graph, previous_graph.as_ref(), rule, tool_matches);
-            (
-                status,
-                report::Held::default(),
-                Some(comparison),
-                violations,
-            )
+            comparison = Some(compared);
+            (status, report::Held::default(), violations)
         }
+        Kind::NoCycles => report::cyclic::refuse(&graph, rule, chosen),
     };
     let files = chosen.map(|names| {
         graph
@@ -182,7 +184,7 @@ fn evaluate_rule<'a>(
     });
     if let Some(names) = chosen {
         allowed.retain(|direction| direction.includes(names));
-        if comparison.is_some() {
+        if rule.kind != Kind::AllowedDependencies {
             violations.retain(|violation| violation.includes(names));
         }
     }
@@ -199,7 +201,11 @@ fn evaluate_rule<'a>(
     let guidance = chosen.map(|names| report::directions::incoming(&graph, rule, names));
     let check = snapshot_paths
         .map(|paths| report::check::RuleCheck::new(rule, &mut graph, &allowed, paths));
-    let workspace = graph.workspace.take().map(|workspace| {
+    let workspace = graph
+        .workspace
+        .take()
+        .filter(|_| rule.kind == Kind::AllowedDependencies);
+    let workspace = workspace.map(|workspace| {
         workspace.report(
             &graph,
             rule,

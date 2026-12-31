@@ -436,6 +436,7 @@
 }
 
 .summary-link-start > span:first-child {
+  flex: none;
   min-width: 54px;
 }
 

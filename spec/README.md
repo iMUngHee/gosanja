@@ -8,7 +8,7 @@ These documents define the normative interfaces of gosanja.
 | [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle profiles 1.0 and 1.1 |
 | [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.9 |
 | [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.12 and 0.13 |
-| [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1, 0.2 and 0.3 |
+| [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1, 0.2, 0.3 and 0.4 |
 
 The JSON Schemas under [schema/](schema/) define the shapes of files and command reports.
 Where a document and a schema disagree, report the defect. Until it is fixed the schema
@@ -41,7 +41,7 @@ same commit as the specification, schemas, goldens and changelog.
 | bundle schema | `schema` in `bundle.json` or `comparison.json` | the archive profile, member names and envelope |
 | adapter contract | `contract` in an adapter's manifest and `result.json` | `describe`, `index` and every file an adapter writes |
 | diff schema | `schema` in a diff's `manifest.json` | every file of a diff |
-| structure report schema | `format-version` in a JSON report, 3 for composite inputs, 2 for ordinary checks and 1 for ordinary explanations and archived checks | `structure` JSON and command exit codes |
+| structure report schema | `format-version` in a JSON report, 4 with a `no-cycles` rule, 3 for composite inputs, 2 for ordinary checks and 1 for ordinary explanations and archived checks | `structure` JSON and command exit codes |
 | structure timings | `format-version` in the timing record, 1 | `--timings` diagnostics on stderr |
 
 A release may change without any interface changing, and the reverse. A diff records the
@@ -77,6 +77,10 @@ The composite profiles were classified this way:
 
 Other current profiles were classified this way:
 
+- **Structure report schema 0.4.** The closed kinds of a rule and of a violation gain
+  `no-cycles` and `cycle`, and such a violation has `members` (minor). A report without that
+  rule keeps its revision and layout. The declaration of a structure attachment gains the
+  value 4 for `report-version`.
 - **Adapter contract 0.9, snapshot schemas 0.11 and 0.12, `unobserved-source`.**
   The code of a skipped file is open. An earlier reader can treat this
   advisory code as loss of base facts. No fields or status meanings change.

@@ -951,6 +951,76 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   await expect(first).toHaveText(/Forbidden\s*entry → views/);
 });
 
+test("a refused cycle names its members and opens the direction shown for it", async ({
+  page,
+}) => {
+  const attachment = resolve(fixtures, "snapshot-structure-report");
+  const read = async (name: string) =>
+    JSON.parse(await readFile(resolve(attachment, "expected", name), "utf8"));
+  const policy = (
+    await readFile(resolve(attachment, "gosanja.toml"), "utf8")
+  ).replace(/^kind = .*$/m, 'kind = "no-cycles"');
+  const report = await read("example-report.json");
+  Object.assign(report, {
+    "format-version": 4,
+    schema: "0.4",
+    status: "violation",
+    "policy-id": "sha256:" + createHash("sha256").update(policy).digest("hex"),
+  });
+  const [rule] = report.rules;
+  delete rule.allowed;
+  const members = Array.from({ length: 7 }, (_, at) => `src/part${at}/lib.rs`);
+  const direction = (from: string, to: string) => ({
+    from,
+    to,
+    scope: "all",
+    sites: [{ file: "src/lib.rs", line: 3 }],
+    "remaining-sites": 0,
+  });
+  const cycle = (names: string[]) => ({
+    kind: "cycle",
+    members: names,
+    ...direction("entry", "views"),
+    cycle: [direction("entry", "views"), direction("views", "entry")],
+    "remaining-cycle-edges": 0,
+  });
+  Object.assign(rule, {
+    kind: "no-cycles",
+    status: "violation",
+    violations: [cycle(["entry", "views"]), cycle(members)],
+  });
+  rule.directions.declared = [];
+  for (const row of rule.directions.observed) row.declared = false;
+  const descriptor = await read("structure.json");
+  descriptor["report-version"] = 4;
+  for (const [name, body] of [
+    ["gosanja.toml", policy],
+    ["structure.json", JSON.stringify(descriptor) + "\n"],
+    ["structure-report.json", JSON.stringify(report)],
+  ])
+    await page.route("**/snap/snapshot-bundle/" + name, (route) =>
+      route.fulfill({ body }),
+    );
+  await openMap(page, "", "snapshot-bundle");
+  await showSummary(page);
+  await expect(page.getByText("This rule refuses every cycle.")).toBeVisible();
+  await expect(page.locator("table.summary-rules")).toHaveCount(0);
+  const rows = page.getByRole("link", { name: /^Refused cycle / });
+  await expect(rows).toHaveText([
+    /entry, views$/,
+    /src part0\/lib\.rs, .*part4\/lib\.rs and 2 more$/,
+  ]);
+  await rows.first().press("Enter");
+  await expect
+    .poll(() => address(page).map.selection)
+    .toMatchObject({ kind: "policy-direction", from: "entry", to: "views" });
+  await showSummary(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("link", { name: /^Check first/ })).toHaveText(
+    /Refused cycle\s*entry, views/,
+  );
+});
+
 test("a file outside every rule group is named beside zero violations and opens both sides", async ({
   page,
 }) => {

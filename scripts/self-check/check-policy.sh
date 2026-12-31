@@ -34,6 +34,12 @@ jq -r --argjson status "$status" --arg grouping "$grouping" \
     if $rules == [] then error("self-check: expected an allowed-dependencies rule") else . end |
     if $inventory[0] == [] then error("self-check: empty production source inventory") else . end |
     ($failed_layers[] | "self-check: failed layer \(. | tojson)" | diagnostic),
+    (.rules[].violations[] | select(.kind == "cycle") |
+        "self-check: cycle of \(.members | length): \(.members | join(", "))" | diagnostic),
+    (.rules[] | select(.kind == "no-cycles" and .status == "indeterminate") |
+        ("self-check: \(.name) held, \(.coverage.held.count) directions could close a cycle" | diagnostic),
+        (.coverage.notes[] | select(.reason != "observation-note" and .reason != "no-direct-definition") |
+            "self-check: \(.reason) \(location)" | diagnostic)),
     ($rules[] |
         .coverage as $coverage |
         ($inventory[0] - ($paths | map(select(matches(.; $coverage.include)

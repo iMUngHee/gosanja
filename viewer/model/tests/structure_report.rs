@@ -1,11 +1,12 @@
 use gosanja_schema::bundle::{
-    Archive, END_LEN, GRAPH_NAMES, STRUCTURE_DESCRIPTOR, STRUCTURE_NAME, STRUCTURE_POLICY_NAME,
-    STRUCTURE_REPORT_NAME, read_end,
+    Archive, END_LEN, GRAPH_NAMES, NO_CYCLES_STRUCTURE_DESCRIPTOR, STRUCTURE_DESCRIPTOR,
+    STRUCTURE_NAME, STRUCTURE_POLICY_NAME, STRUCTURE_REPORT_NAME, read_end,
 };
 use gosanja_viewer_model::structure::summary::{
     PermissionScope, PolicyAttachment, PolicyAvailability, PolicyGrouping, PolicyReferenceSite,
-    PolicyRelation, PolicyReportError, PolicyScope, PolicyTargetPlacement, ReferenceBasis,
-    ReferenceFilter, ReportedSnapshot, ReportedSnapshotBuilder, Scope, UndeclaredDirections,
+    PolicyRelation, PolicyReportError, PolicyRuleKind, PolicyScope, PolicyTargetPlacement,
+    ReferenceBasis, ReferenceFilter, ReportedSnapshot, ReportedSnapshotBuilder, Scope,
+    UndeclaredDirections, ViolationKind,
 };
 use gosanja_viewer_model::{Limits, PageRequest, Table};
 
@@ -116,6 +117,105 @@ fn reads_and_uses_the_cli_produced_report_from_one_bundle() {
             assert_eq!(folder.policy(rule).scope, PolicyScope::Unavailable);
         })
         .unwrap();
+}
+
+#[test]
+fn a_report_that_refuses_cycles_names_the_members_of_each() {
+    let archive = archive();
+    let input = attachment(&archive);
+    let mut report: serde_json::Value = serde_json::from_slice(input.report.unwrap()).unwrap();
+    let groups: Vec<_> = report["rules"][0]["membership"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["name"].clone())
+        .collect();
+    assert_eq!(groups.len(), 2);
+    let edge = |from: usize, to: usize| {
+        serde_json::json!({
+            "from": groups[from], "to": groups[to], "scope": "all", "sites": [], "remaining-sites": 1
+        })
+    };
+    report["format-version"] = 4.into();
+    report["schema"] = "0.4".into();
+    let rule = &mut report["rules"][0];
+    rule["kind"] = "no-cycles".into();
+    rule["status"] = "violation".into();
+    rule["directions"]["declared"] = serde_json::json!([]);
+    let mut violation = edge(0, 1);
+    violation["kind"] = "cycle".into();
+    violation["members"] = groups.clone().into();
+    violation["cycle"] = serde_json::json!([edge(0, 1), edge(1, 0)]);
+    violation["remaining-cycle-edges"] = 0.into();
+    rule["violations"] = serde_json::json!([violation]);
+    let availability = |report: &serde_json::Value, descriptor| {
+        let bytes = serde_json::to_vec(report).unwrap();
+        let snapshot = read(
+            &archive,
+            PolicyAttachment {
+                descriptor: Some(descriptor),
+                report: Some(&bytes),
+                ..input
+            },
+        );
+        snapshot.policy_availability()
+    };
+
+    let bytes = serde_json::to_vec(&report).unwrap();
+    let snapshot = read(
+        &archive,
+        PolicyAttachment {
+            descriptor: Some(NO_CYCLES_STRUCTURE_DESCRIPTOR),
+            report: Some(&bytes),
+            ..input
+        },
+    );
+    assert_eq!(snapshot.policy_availability(), PolicyAvailability::Verified);
+    snapshot
+        .with_policy_rule("rendering", |rule| {
+            assert_eq!(rule.kind, PolicyRuleKind::NoCycles);
+            assert_eq!(rule.violations[0].kind, ViolationKind::Cycle);
+            assert_eq!(rule.violations[0].members, groups);
+        })
+        .unwrap();
+
+    let unavailable = PolicyAvailability::Unavailable;
+    assert_eq!(
+        availability(&report, STRUCTURE_DESCRIPTOR),
+        unavailable(PolicyReportError::UnsupportedVersion)
+    );
+    let mut unnamed = report.clone();
+    unnamed["rules"][0]["violations"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("members");
+    assert_eq!(
+        availability(&unnamed, NO_CYCLES_STRUCTURE_DESCRIPTOR),
+        unavailable(PolicyReportError::InvalidReport)
+    );
+    // One group is no cycle, and one direction leads around none.
+    for (field, count) in [("members", 0), ("members", 1), ("cycle", 0), ("cycle", 1)] {
+        let mut short = report.clone();
+        let list = &mut short["rules"][0]["violations"][0][field];
+        list.as_array_mut().unwrap().truncate(count);
+        assert_eq!(
+            availability(&short, NO_CYCLES_STRUCTURE_DESCRIPTOR),
+            unavailable(PolicyReportError::InvalidReport),
+            "{count} {field}"
+        );
+    }
+    let mut unnamed = report.clone();
+    unnamed["rules"][0]["violations"][0]["members"][0] = "".into();
+    assert_eq!(
+        availability(&unnamed, NO_CYCLES_STRUCTURE_DESCRIPTOR),
+        unavailable(PolicyReportError::InvalidReport)
+    );
+    report["format-version"] = 2.into();
+    report.as_object_mut().unwrap().remove("schema");
+    assert_eq!(
+        availability(&report, STRUCTURE_DESCRIPTOR),
+        unavailable(PolicyReportError::InvalidReport)
+    );
 }
 
 #[test]
