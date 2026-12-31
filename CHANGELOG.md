@@ -6,40 +6,74 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-- The TypeScript adapter keeps the property of a supplied object separate from the same
-  property of a default held in a constant. A nested pattern reads both. A later read of
-  the assignment result no longer points to the default. Reindex with the adapter's
-  scip-typescript `0.6.2+gosanja.22` to see the corrected references.
+## 0.15.0
+
+`gosanja index` now names the parts of a mixed project that its adapter
+did not read. A check of cycles between packages names the reference
+that it could not resolve.
+
+A Rust project whose index failed with `proc-macro-server-unavailable`
+because of a macro crate that Cargo does not build can now be mapped.
+A project that uses Gosanja has nothing to change. Index a TypeScript
+project again to correct references through a default held in a
+constant.
+
+Gosanja and the Rust adapter are 0.15.0, the Go adapter 0.4.1 and the
+TypeScript adapter 0.5.1. The adapter contract remains 0.9. The
+snapshot, source set, bundle, diff and structure report formats are
+unchanged.
+
+### Mixed projects
+
 - `gosanja index --root <project>` says how many projects below the root other
   installed adapters would read, where one of them is, and which `--scope`
   options map several together. Before, a repository with a `Cargo.toml` at its
   root and a web application in a folder gave a map of the Rust part and did not
-  mention the other. The refusal for a root without a marker file says the same
-  about the folders that have one, and the refusal for a root that several
-  adapters recognise shows the `--scope` options for it. The snapshot is
-  unchanged.
-- `held.pairs` in the report of a `no-cycles` rule leaves out the directions that are already
-  observed. They hid the ones that could close a cycle.
-- The report of a `no-cycles` rule for workspace packages names references to another package that
-  could not be resolved, with the reason `unresolved-external-reference`, the first place in the
-  source and their number. It does so for each direction that is not observed, also when the check
-  passes. Before, a report could say that such a direction is held and not why.
-- The Rust adapter no longer waits forever when a `.gitignore` in the project is a named pipe, or
-  runs out of memory when it is a link to an endless device. When it looks for source files that the
-  index does not cover, it passes over a directory whose `.gitignore` is a link, no ordinary file or
-  larger than 1 MiB, and leaves a `source-inventory-incomplete` diagnostic.
-- The Rust adapter maps a project that has a macro crate among its packages which Cargo does not
-  build, and names the crate on stderr. A dependency whose feature names an optional dependency as
-  `name?/feature`, with a macro crate below it, was enough for the base layer to fail with
+  mention the other. See [one adapter](docs/adapters.md#one-adapter).
+- The refusal for a root without a marker file says the same about the folders
+  that have one. The refusal for a root that several adapters recognise shows
+  the `--scope` options for it.
+
+### Checks of cycles
+
+- The report of a `no-cycles` rule for workspace packages names references to
+  another package that could not be resolved, with the reason
+  `unresolved-external-reference`, the first place in the source and their
+  number. It does so for each direction that is not observed, also when the
+  check passes. Before, a report could say that such a direction is held and
+  not why.
+- `held.pairs` in the report of a `no-cycles` rule leaves out the directions
+  that are already observed. They hid the ones that could close a cycle.
+
+### Adapters
+
+- The TypeScript adapter keeps the property of a supplied object separate from
+  the same property of a default held in a constant. A nested pattern reads
+  both. A later read of the assignment result no longer points to the default.
+  The adapter reports scip-typescript `0.6.2+gosanja.22`.
+- The Rust adapter maps a project that has a macro crate among its packages
+  which Cargo does not build, and names the crate on stderr. A dependency whose
+  feature names an optional dependency as `name?/feature`, with a macro crate
+  below it, was enough for the base layer to fail with
   `proc-macro-server-unavailable`.
-- The Rust adapter now checks procedural macro expansion through Rust 1.101.
-  It reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
-  `scip-go 0.2.10+gosanja.3` with `golang.org/x/tools` 0.54.0. Existing
-  snapshots remain readable.
-- To build the viewer, install `wasm-bindgen-cli` 0.2.132 and refresh its
-  npm dependencies. The browser tests use the Chromium build that Playwright
-  1.66.1 installs. The viewer uses TypeScript 7.1.2. The TypeScript adapter
-  still uses 6.0.3 for the compiler API.
+- The Rust adapter no longer waits forever when a `.gitignore` in the project is
+  a named pipe, or runs out of memory when it is a link to an endless device.
+  When it looks for source files that the index does not cover, it passes over a
+  directory whose `.gitignore` is a link, no ordinary file or larger than 1 MiB,
+  and leaves a `source-inventory-incomplete` diagnostic.
+- The Rust adapter now checks procedural macro expansion through Rust 1.101 and
+  reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
+  `scip-go 0.2.10+gosanja.3` with `golang.org/x/tools` 0.54.0.
+
+### Working on Gosanja
+
+- To build the viewer, install `wasm-bindgen-cli` 0.2.132 and refresh its npm
+  dependencies. The browser tests use the Chromium build that Playwright 1.66.1
+  installs. The viewer uses TypeScript 7.1.2. The TypeScript adapter still uses
+  6.0.3 for the compiler API.
+- The gate names two steps that fill the Go module cache and were missing from
+  the instructions for contributors. It also runs on GitHub for each push to
+  `main`.
 
 ## 0.14.0
 
