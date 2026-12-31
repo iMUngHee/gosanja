@@ -886,6 +886,19 @@ impl GapRow {
         }
     }
 
+    /// Whether the row explains why the base index has no document for its file.
+    #[must_use]
+    pub fn explains_missing_document(&self) -> bool {
+        match self.gap {
+            GapKind::SourceUnavailable
+            | GapKind::UndecodableDocument
+            | GapKind::DocumentOutsideRoot
+            | GapKind::UnknownFile => true,
+            GapKind::SkippedFile => self.loses_base_facts(),
+            _ => false,
+        }
+    }
+
     /// Whether this row says that syntax rows of a file, and with them the attributes written on
     /// its definitions, may be missing: the layer left out more than test rows, or could not place
     /// a row. A layer that is absent or failed and an unknown value have gap kinds of their own,

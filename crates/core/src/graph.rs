@@ -76,6 +76,30 @@ impl CompositeSnapshot {
     pub fn files(&self) -> &[FileRow] {
         &self.files
     }
+
+    /// The declared scopes, those without a base index included.
+    #[must_use]
+    pub fn scopes(&self) -> &[Scope] {
+        &self.scopes
+    }
+
+    /// Definitions, containers and collision groups of every scope.
+    #[must_use]
+    pub fn entities(&self) -> &[EntityRow] {
+        &self.entities
+    }
+
+    /// Relations of every scope.
+    #[must_use]
+    pub fn relations(&self) -> &[RelationRow] {
+        &self.relations
+    }
+
+    /// What the scopes could not establish.
+    #[must_use]
+    pub fn gaps(&self) -> &[GapRow] {
+        &self.gaps
+    }
 }
 
 /// Why no snapshot could be built from an index.

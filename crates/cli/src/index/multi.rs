@@ -16,7 +16,7 @@ use gosanja_schema::snapshot::{
 };
 use sha2::{Digest, Sha256};
 
-use super::{Output, adapter_cache, outside, project_name, resolved};
+use super::{Account, Output, adapter_cache, outside, project_name, resolved, tell_account};
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, tell, usage};
 use crate::discover::{self, Search, Unusable};
 use crate::structure::AttachmentPolicy;
@@ -113,6 +113,7 @@ pub(super) fn index(
         decided = Some(failure);
         io::Error::other("scope preparation failed")
     };
+    let mut account = String::new();
     let result = output.publish(|stage| {
         let scratch = adapter_cache(&root, output.destination)?;
         let cache = named_cache
@@ -155,6 +156,7 @@ pub(super) fn index(
         }
         let snapshot = compose(Project { name }, parts)?;
         write::write_composite(stage, &snapshot)?;
+        account = Account::of_scopes(output.destination, &snapshot).to_string();
         let source = FsSource::new(&root)?;
         let files = SnapshotFiles::read(stage);
         let diagnostics = validate::validate(&files, Some(&source)).map_err(io::Error::other)?;
@@ -172,7 +174,10 @@ pub(super) fn index(
         }
         Ok(())
     });
-    result.map_err(|error| decided.unwrap_or_else(|| fail(error.exit_code(), error.to_string())))
+    result
+        .map_err(|error| decided.unwrap_or_else(|| fail(error.exit_code(), error.to_string())))?;
+    tell_account(&account);
+    Ok(())
 }
 
 fn scope_cache(cache: &Path, root: &Path, out: &Path, run: &Request) -> Result<PathBuf, Failure> {

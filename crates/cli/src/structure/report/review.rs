@@ -158,7 +158,7 @@ fn unobserved<'a>(snapshot: &'a ReadSnapshot, policy: &Policy) -> BTreeSet<&'a s
         }
         for (_, gap) in &snapshot.gaps {
             if let Some(path) = &gap.file
-                && projection::document_missing(gap)
+                && gap.explains_missing_document()
             {
                 paths.remove(path.as_str());
             }

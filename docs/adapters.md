@@ -120,6 +120,34 @@ An argument that is absolute or contains a path separator is a program; anything
 name of an installed adapter. A bare word is never looked up as a program in `PATH`: to run
 one, give its path.
 
+### What a run prints
+
+A run that wrote a snapshot says on standard output what is in it and what is not:
+
+```text
+../map: 6 files, 44 definitions, 115 relations (go, linux-amd64)
+Not in it:
+  the calls layer, which the adapter does not offer
+  code that this build leaves out, in 3 files, such as cgo.go
+It also records 4 finer gaps: overlapping-bodies, open-call.
+```
+
+The first line names the snapshot, the adapters and, for one scope, the build. The lines below it
+name each scope and layer that gave nothing, with the reason that was recorded. They count the files
+that are missing or incomplete, with one file as an example, and the imports without a target. Facts
+that were dropped without a file, such as calls of a build that the adapter did not describe, are
+named by their layer. With several scopes each line names the scope that lacks something, and a file
+that one adapter could not account for is not mentioned when another scope has it or says why it
+does not. When there is nothing of this kind, the run prints `No file, build or layer is reported
+missing.` That repeats what the adapter and the engine recorded. It does not show that the adapter
+found every file.
+
+Lines after that list the layers that `--layers` left out, what an adapter noted about a layer that
+it completed, and how many other gaps there are, with their most frequent kinds. These concern
+single places, such as a call or an attribute that matched no definition. Notes and gaps are rows of
+`gaps.jsonl`, described in [the snapshot specification](../spec/snapshot.md#gapsjsonl). The text is
+meant for people and may change between releases. Programs read the manifest and `gaps.jsonl`.
+
 ### Choosing layers
 
 ```sh

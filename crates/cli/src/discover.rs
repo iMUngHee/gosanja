@@ -57,20 +57,29 @@ pub fn is_path_argument(argument: &OsStr, windows: bool) -> bool {
     Path::new(argument).is_absolute() || text.contains('/') || (windows && text.contains('\\'))
 }
 
-/// `value` on one line: a control character, line breaks included, and the Unicode line and
-/// paragraph separators as `\u{…}` with their code in hexadecimal, and a backslash as `\\`.
+/// `value` on one line: a control character, line breaks included, the Unicode line and paragraph
+/// separators and the characters that change the direction of text as `\u{…}` with their code in
+/// hexadecimal, and a backslash as `\\`.
 pub fn one_line(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
             '\\' => out.push_str("\\\\"),
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || turns_text(c) => {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
             c => out.push(c),
         }
     }
     out
+}
+
+/// Whether `c` can make a terminal show the text around it in another order.
+const fn turns_text(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// A path on one line, after lossy conversion to UTF-8.
@@ -469,6 +478,7 @@ mod tests {
         assert_eq!(one_line("\\u{a}"), "\\\\u{a}");
         assert_eq!(one_line("é\u{85}"), "é\\u{85}");
         assert_eq!(one_line("a\u{2028}b\u{2029}c"), "a\\u{2028}b\\u{2029}c");
+        assert_eq!(one_line("a\u{202e}og.b"), "a\\u{202e}og.b");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Scope};
+use gosanja_schema::snapshot::{GapKind, Layer, LayerState, Scope};
 
 use super::{Graph, Source, constraint, entities::EntityIndex, group_ids, layer_present};
 use crate::structure::evidence::Notice;
@@ -42,16 +42,6 @@ fn scope_groups(graph: &Graph<'_>, scope: &str) -> Vec<usize> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
-}
-
-pub(in crate::structure) fn document_missing(gap: &GapRow) -> bool {
-    matches!(
-        gap.gap,
-        GapKind::SourceUnavailable
-            | GapKind::UndecodableDocument
-            | GapKind::DocumentOutsideRoot
-            | GapKind::UnknownFile
-    ) || gap.gap == GapKind::SkippedFile && gap.loses_base_facts()
 }
 
 fn group_coverage<'a>(

@@ -115,6 +115,9 @@ index)
             syntax='"syntax":{"status":"ok","skipped":['"$entries"']},'
             calls='"calls":{"status":"ok","skipped":[{"file":"absent.rs","code":"unreadable"}]}'
             ;;
+        unobserved)
+            base='"base":{"status":"ok","skipped":[{"file":"sub/src/lib.rs","code":"unobserved-source"},{"file":"tools/gen.rs","code":"unobserved-source"}]},'
+            ;;
         skip-invalid) syntax='"syntax":{"status":"failed","skipped":[{"file":"../escape","code":"bad"}]},' ;;
         skip-failed) syntax='"syntax":{"status":"failed","skipped":['"$unreadable"']},' ;;
         skip-not-offered|skip-duplicate|skip-extent) syntax='"syntax":{"status":"ok","skipped":['"$unreadable"']},' ;;

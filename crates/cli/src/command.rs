@@ -126,6 +126,16 @@ pub(super) fn written(result: io::Result<()>) -> Result<(), Failure> {
     }
 }
 
+/// Writes the whole output of a command.
+pub(super) fn write_stdout(text: &str) -> Result<(), Failure> {
+    let mut stdout = io::stdout().lock();
+    written(
+        stdout
+            .write_all(text.as_bytes())
+            .and_then(|()| stdout.flush()),
+    )
+}
+
 /// A count with its noun, which takes an s for any number but one.
 pub(super) struct Count<'a>(pub(super) usize, pub(super) &'a str);
 

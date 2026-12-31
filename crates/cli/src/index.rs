@@ -6,12 +6,15 @@ use gosanja_core::write::{self, FsSource};
 use gosanja_core::{adapter, bundle, graph, publish, sidecar};
 use gosanja_schema::contract::{BuildSelection, LayerRequest};
 
-use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
+use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, tell, usage, write_stdout};
 use crate::discover;
 use crate::discover::command::{automatic, named};
 use crate::structure::AttachmentPolicy;
 
+mod account;
 mod multi;
+
+use account::Account;
 
 /// The root of an adapter run must be a directory whose entries can be looked up.
 fn check_root(root: &Path) -> Result<(), Failure> {
@@ -96,6 +99,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         decided = Some(failure);
         io::Error::other("decided")
     };
+    let mut account = String::new();
     let published = output.publish(|stage| {
         let cache =
             adapter_cache(root, out).map_err(|e| decide(fail(INPUT_FAILED, e.to_string())))?;
@@ -144,6 +148,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             };
             decide(fail(code, error.to_string()))
         })?;
+        account = Account::of(out, &snapshot).to_string();
         output.save(stage, &snapshot, &sources, policy)
     });
     published.map_err(|e| {
@@ -151,7 +156,17 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             return failure;
         }
         fail(e.exit_code(), e.to_string())
-    })
+    })?;
+    tell_account(&account);
+    Ok(())
+}
+
+/// Prints the account of a published snapshot. The snapshot is there whether or not anyone can
+/// read this, so a failure to print it is told and changes no exit status.
+fn tell_account(account: &str) {
+    if let Err(failure) = write_stdout(account) {
+        tell(format_args!("gosanja: {}", failure.message));
+    }
 }
 
 /// The build that `--target` and `--features` choose.
@@ -184,7 +199,9 @@ fn index_scip(scip: &Path, output: &Output<'_>) -> Result<(), Failure> {
         .map_err(|e| fail(INPUT_FAILED, format!("{}: {e}", scip.display())))?;
     output
         .publish(|dir| output.save(dir, &snapshot, &sources, policy))
-        .map_err(|e| fail(e.exit_code(), e.to_string()))
+        .map_err(|e| fail(e.exit_code(), e.to_string()))?;
+    tell_account(&Account::of(output.destination, &snapshot).to_string());
+    Ok(())
 }
 
 struct Output<'a> {

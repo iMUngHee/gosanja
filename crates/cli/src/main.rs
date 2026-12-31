@@ -4,7 +4,6 @@
 //! input failure.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
 use std::process::ExitCode;
 
 mod command;
@@ -15,7 +14,7 @@ mod input;
 mod snapshot;
 mod structure;
 
-use command::{Failure, Options, tell, usage, written};
+use command::{Failure, Options, tell, usage, write_stdout};
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -31,15 +30,6 @@ fn main() -> ExitCode {
             ExitCode::from(failure.code)
         }
     }
-}
-
-fn write_stdout(text: &str) -> Result<(), Failure> {
-    let mut stdout = io::stdout().lock();
-    written(
-        stdout
-            .write_all(text.as_bytes())
-            .and_then(|()| stdout.flush()),
-    )
 }
 
 fn help_flag(arg: &std::ffi::OsStr) -> bool {

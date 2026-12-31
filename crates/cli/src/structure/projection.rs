@@ -14,7 +14,6 @@ mod entities;
 mod test_code;
 pub(super) mod workspace;
 
-pub(super) use coverage::document_missing;
 use coverage::{add_coverage, scope_for, scope_overlaps};
 use edges::add_edges;
 pub(super) use entities::definition_paths;
@@ -289,7 +288,7 @@ pub(super) fn build<'a>(
             .copied()
             .chain(snapshot.gaps.iter().filter_map(|(_, gap)| {
                 gap.file.as_deref().filter(|file| {
-                    document_missing(gap)
+                    gap.explains_missing_document()
                         && !source.covered(gap)
                         && !(policy.scope.selected_builds_only && constraint(gap))
                         && policy.scope.contains(file)

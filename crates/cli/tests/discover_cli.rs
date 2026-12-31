@@ -8,6 +8,8 @@
 //! directory of invocation records.
 #![cfg(unix)]
 
+#[path = "discover_cli/account.rs"]
+mod account;
 #[path = "discover_cli/adapter_command.rs"]
 mod adapter_command;
 #[path = "discover_cli/build_selection.rs"]

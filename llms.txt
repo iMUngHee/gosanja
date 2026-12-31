@@ -81,6 +81,8 @@ the choice, such as the one for Go, `index --target windows-amd64 --features deb
 shows another build. A `skipped-file` gap with code `build-constraint` names a file
 that the shown build leaves out.
 
+`gosanja index` prints what it wrote and, under `Not in it:`, the scopes, layers, files and
+builds the snapshot lacks. It exits 0 with such gaps. The text is for people.
 Read the manifest's scopes, layer states, and indexers alongside
 `gaps.jsonl`. A missing edge can reflect missing evidence.
 In a structure report, `inputs.current.tool` and `inputs.current.scopes`

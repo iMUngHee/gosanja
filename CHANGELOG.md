@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- `gosanja index` prints what it wrote: the number of files, definitions and relations, the
+  adapters and, for one scope, the build. It then names what the snapshot lacks: scopes and
+  layers that gave nothing, files left out or unreadable, code that the build leaves out, and
+  unresolved imports. Until now it was silent, also when a layer had failed. The snapshot and
+  the exit status are unchanged. A script that expects no standard output has to discard it.
+  See [what a run prints](docs/adapters.md#what-a-run-prints).
+- `gosanja adapter list` escapes characters that reverse the direction of text, as it does
+  control characters.
+- `gosanja-schema` has `GapRow::explains_missing_document`.
+
 ## 0.13.0
 
 Use `gosanja structure cycles` to find which dependencies could split

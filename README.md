@@ -100,8 +100,9 @@ the map and the source files it was made from, so whoever gets it can read them;
 - For a project with several languages, name one adapter with `--adapter`, or map them together
   with [a `--scope` for each](docs/adapters.md#several-adapter-scopes).
 
-What could not be established is recorded as a gap, which the viewer counts and lists as
-**Unindexed places**. A large project has thousands, and its map is still usable.
+When it is done, the command says how much the map holds and what is not in it, such as files for
+another platform. What could not be established is recorded as a gap, which the viewer counts and
+lists as **Unindexed places**. A large project has thousands, and its map is still usable.
 
 ## See the map
 
