@@ -259,16 +259,16 @@ echo "gofmt -l adapters/go: nothing to format"
 
 stage go-cache
 cd adapters/go
-if ! go mod download; then
-    echo "check.sh: the module cache lacks part of the adapter's build list; fill it once with" \
-        "'go mod download' in adapters/go, which needs the network" >&2
+# The pin check lists every module of the graph with its details, which a download leaves out.
+if ! go mod download || ! go list -m -json all >/dev/null; then
+    echo "check.sh: the module cache lacks part of the adapter's module graph; fill it once with" \
+        "'go mod download' and 'go list -m -json all' in adapters/go, which need the network" >&2
     exit 1
 fi
-# The adapter's tests run go on fixtures/go-flow, whose module graph reaches past the
-# adapter's build list.
-if ! (cd ../../fixtures/go-flow && go list -m all >/dev/null); then
-    echo "check.sh: the module cache lacks part of fixtures/go-flow's module graph; fill it once" \
-        "with 'go list -m all' in fixtures/go-flow, which needs the network" >&2
+# The adapter's tests run go on fixtures/go-flow, which has a module graph of its own.
+if ! (cd ../../fixtures/go-flow && go mod download && go list -m -json all >/dev/null); then
+    echo "check.sh: the module cache lacks part of fixtures/go-flow's module graph; fill it once with" \
+        "'go mod download' and 'go list -m -json all' in fixtures/go-flow, which need the network" >&2
     exit 1
 fi
 stage go-pin

@@ -16,12 +16,12 @@ downloads a Go module or an npm package: it keeps your
 module cache and `GOPATH` and drops every other Go setting of yours, `GOPRIVATE` and
 `GONOPROXY` included, and it reads npm's cache and no other npm or Node setting of yours. So
 fill both caches once, the one step that needs the network. The Go adapter's tests also read
-the module graph of `fixtures/go-flow`, which reaches past the adapter's build list:
+the module graph of `fixtures/go-flow`, which has versions of its own:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-(cd adapters/go && go mod download)
-(cd fixtures/go-flow && go list -m all)
+(cd adapters/go && go mod download && go list -m -json all >/dev/null)
+(cd fixtures/go-flow && go mod download && go list -m -json all >/dev/null)
 npm --prefix adapters/typescript ci --ignore-scripts
 scripts/check.sh
 ```
