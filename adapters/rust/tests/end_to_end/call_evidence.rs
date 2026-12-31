@@ -20,7 +20,7 @@ fn the_calls_of_the_fixture_reach_the_snapshot() {
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-calls/expected");
     assert_eq!(
         on_golden_host(snapshot_bytes(&out)),
-        snapshot_bytes(&golden)
+        program_golden(&golden)
     );
 
     let entities = table(&out, "entities.jsonl");

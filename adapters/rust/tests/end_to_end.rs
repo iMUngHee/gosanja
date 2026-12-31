@@ -97,7 +97,6 @@ fn index(case: &Case, root: &Path, out: &Path) -> Output {
         .expect("gosanja runs")
 }
 
-/// Every file of a snapshot directory, by name.
 /// A snapshot made on this host as the goldens' `x86_64` Linux host makes it: a build without
 /// `--target` takes its target from the host, and the manifest records it.
 fn on_golden_host(mut files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
@@ -112,6 +111,25 @@ fn on_golden_host(mut files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The test program replays a fixed index without probing Cargo's platform. Everything
+/// other than the embedded analyser's target must still match the shipped snapshot.
+fn program_golden(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files = snapshot_bytes(dir);
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(name, _)| name == "manifest.json")
+        .expect("manifest");
+    let mut manifest: gosanja_schema::snapshot::Manifest =
+        serde_json::from_slice(bytes).expect("manifest");
+    let context = manifest.scopes[0].context.take().expect("embedded target");
+    assert_eq!(context.target, "x86_64-unknown-linux-gnu");
+    assert_eq!(context.features, Vec::<String>::new());
+    *bytes = serde_json::to_vec(&manifest).expect("manifest");
+    bytes.push(b'\n');
+    files
+}
+
+/// Every file of a snapshot directory, by name.
 fn snapshot_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<_> = fs::read_dir(dir)
         .expect("a snapshot")

@@ -93,6 +93,18 @@ another build. A module made entirely of such files can therefore be
 absent on one target. Files skipped everywhere, unreadable files and
 missing layers still follow the ordinary coverage rules.
 
+A [Rust platform condition](adapters/rust.md#choosing-a-platform) can exclude just
+one function in a shared file. The notice then points to its starting line. To cover
+the gap, another build must include the whole region. For example, Linux and Windows
+can cover opposite functions in the same file, while a third function under
+`cfg(target_arch = "aarch64")` still needs a build for that architecture.
+
+If a project checks only the platforms supplied to each run, set
+`selected-builds-only = true` in `[scope]`. Uncovered build constraints then
+appear as observation notes. An observed violation still fails the check, as does
+missing evidence for reasons such as a read error. The default holds judgment
+on dependencies that may be missing in other builds.
+
 For cycle rules, pass one `--previous` per build. The command pairs
 builds by target and features, regardless of argument order. Each
 revision supplies its own coverage. Single-build comparisons also

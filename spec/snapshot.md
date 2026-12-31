@@ -254,7 +254,8 @@ A project can choose its files by platform or feature, and one run shows one suc
 `context` names it: `target` as the adapter names a platform, for example `linux-amd64`, and
 `features`, the features, tags or flags selected beyond the adapter's defaults, sorted by bytes,
 each once, and left out when there are none. A file that this build leaves out is a
-`skipped-file` gap of layer `base` with code `build-constraint`. Two snapshots of one source
+`skipped-file` gap of layer `base` with code `build-constraint`. Such a gap with a `range` identifies an inactive region
+of a file present in the index. Two snapshots of one source
 tree with different contexts differ in their files though nothing changed, and facts of the two
 are never facts of one build. `builds` answers another question, what call evidence is true for.
 
@@ -631,7 +632,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `unanchored` | an anchor matched no definition or several | `layer`, `anchor` |
 | `open-call` | a reported call without a local `target` whose callee token matches no reference, or which has no callee token | `file`, `range`: the callee token in the first case, the whole call node in the second |
 | `opaque-region` | the syntax layer marked a region as unreadable | `file`, `range`, `keys`: the entity |
-| `skipped-file` | an adapter layer reported a file it was meant to cover and could not process, in whole or in part | `file`, `layer`, `code`; one row per distinct file and code of a layer |
+| `skipped-file` | an adapter layer reported a file it was meant to cover and could not process, in whole or in part | `file`, `layer`, `code`; optional `range` for a base build constraint, one row per distinct file, range and code of a layer |
 | `unknown-build-context` | call evidence names a build context the adapter did not report | `layer`, `count` |
 | `unknown-value` | rows were skipped under the compatibility rules | `layer`, `count` |
 | `unresolved-root` | a target's root did not resolve to an entity | `layer`, `target`, and `anchor` in snapshot coordinates when the root kept one |
@@ -663,8 +664,10 @@ give one row of three and three rows of two. A set that arises more than once is
 `detail` for `failed-layer` is one of `reported-failed`, `no-status`, `file-missing`,
 `row-invalid`.
 
-A `skipped-file` gap has `file`, `layer`, `code` and `src`, and none of `range`, `count`,
-`keys`, `anchor` and `detail`. The file need not be listed in `files.jsonl`: the engine records
+A `skipped-file` gap has `file`, `layer`, `code` and `src`, and none of `count`, `keys`,
+`anchor` and `detail`. Only a base `build-constraint` may have a `range`, which must be
+nonempty and in an indexed file. Without a range the file need not be listed in
+`files.jsonl`. The engine records
 what the adapter reported and does not open the file. The layer named in `src` is the field
 `layer`, and it may be `base`. On a row of layer `syntax`, the code `test-rows-incomplete` says
 that only the evidence for the entities' own `test` is incomplete, as

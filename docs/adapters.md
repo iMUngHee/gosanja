@@ -170,8 +170,8 @@ build. Without these options the adapter decides which. `--target` names the pla
 adapter's own terms. `--features` names features, tags or flags, separated by commas, each at most
 once, with no spaces. The snapshot records the build in its scope's `context`, whether you chose it
 or not, when the adapter reports it. `gosanja adapter describe <name>` lists under `selects` what
-an adapter lets you choose; of the three adapters in this repository, the one for Go offers both
-(see [adapters/go.md](adapters/go.md#the-build-context)).
+an adapter lets you choose. [Go](adapters/go.md#the-build-context) offers both options.
+[Rust](adapters/rust.md#choosing-a-platform) accepts a compiler target triple with `--target`.
 
 A choice that the adapter does not offer exits with code 2, and so does either option together with
 `--scip` or `--scope`. Nothing is written then.
@@ -241,7 +241,8 @@ A 0.9 engine requires `0.9` in the manifest and in `result.json`. An adapter who
 on the platform or on features can report the build it shows as `context` in `result.json`, and can
 list `target` and `features` under `selects` in the manifest to be given `--target` and
 `--features`. Use the code `build-constraint` in the base entry's `skipped` only for a file that
-this build leaves out and another may include. Other adapters only need to update their contract
+this build leaves out and another may include. For a region of an indexed file, report its
+site in `inactive` with the build's `context`. Other adapters only need to update their contract
 stamp.
 
 ## Limiting a run's memory and time

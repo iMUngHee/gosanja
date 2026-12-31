@@ -158,7 +158,7 @@ impl Project {
             })
             .collect();
         let mut batches = Vec::new();
-        let index = index(
+        let (index, _) = index(
             &mut self.host,
             &self.vfs,
             &self.root,
@@ -1368,7 +1368,7 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
             .map(|(name, _, source)| (name.into(), [source.into()].into()))
             .into(),
     };
-    let index = index(
+    let (index, _) = index(
         &mut host,
         &vfs,
         &root,
@@ -1418,7 +1418,7 @@ fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
                 files: files.to_vec(),
             })
             .collect();
-        let index = index(
+        let (index, _) = index(
             &mut project.host,
             &project.vfs,
             &project.root,
@@ -1576,7 +1576,7 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
         &project.vfs,
         &files,
     ));
-    let index = index(
+    let (index, _) = index(
         &mut project.host,
         &project.vfs,
         &project.root,

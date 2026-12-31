@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Scope};
 
-use super::{Graph, Source, group_ids};
+use super::{Graph, Source, constraint, entities::EntityIndex, group_ids};
 use crate::structure::evidence::Notice;
 use crate::structure::policy::{GroupBy, Policy, Rule};
 
@@ -84,9 +84,9 @@ fn group_coverage<'a>(
     if rule.group_by != GroupBy::File {
         // A module can be entirely absent on this target, yet have all
         // its constrained files checked under another selection.
-        if source.observed.is_some() {
+        if source.observed.is_some() || policy.scope.selected_builds_only {
             for (_, gap) in &snapshot.gaps {
-                if source.covered(gap)
+                if (source.covered(gap) || policy.scope.selected_builds_only && constraint(gap))
                     && let Some(path) = gap.file.as_deref()
                     && policy.scope.contains(path)
                 {
@@ -116,6 +116,7 @@ pub(super) fn add_coverage<'a>(
     policy: &Policy,
     rule: &Rule,
     current: bool,
+    index: &EntityIndex<'_>,
 ) {
     let snapshot = source.snapshot;
     group_coverage(graph, source, policy, rule, current);
@@ -176,14 +177,20 @@ pub(super) fn add_coverage<'a>(
             Some(("manifest.json", 1)),
         );
     }
-    add_gap_coverage(graph, source, policy, rule);
+    add_gap_coverage(graph, source, policy, rule, index);
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "coverage notices and held directions use the same scoped gap"
 )]
-fn add_gap_coverage<'a>(graph: &mut Graph<'a>, source: Source<'a>, policy: &Policy, rule: &Rule) {
+fn add_gap_coverage<'a>(
+    graph: &mut Graph<'a>,
+    source: Source<'a>,
+    policy: &Policy,
+    rule: &Rule,
+    index: &EntityIndex<'_>,
+) {
     let syntax_required = rule.test_attribute_pattern.is_some();
     let mut advisories = BTreeMap::new();
     for (row, gap) in &source.snapshot.gaps {
@@ -206,7 +213,19 @@ fn add_gap_coverage<'a>(graph: &mut Graph<'a>, source: Source<'a>, policy: &Poli
             .gap_rows
             .entry((file, gap.scope.as_deref(), gap.gap))
             .or_default() += 1;
-        let gap_in_tests = rule.exclude_tests && file.is_some_and(|file| rule.test_site(file));
+        let gap_in_tests = rule.exclude_tests
+            && file.is_some_and(|file| {
+                rule.test_site(file)
+                    || constraint(gap)
+                        && gap.range.is_some_and(|range| {
+                            index.tests.iter().any(|key| {
+                                index.entities[key].def.as_ref().is_some_and(|def| {
+                                    def.file == file
+                                        && def.body.is_some_and(|body| body.contains(range))
+                                })
+                            })
+                        })
+            });
         let syntax_loss = syntax_required && gap.may_lose_written_attributes();
         let position_loss =
             gap.gap == GapKind::PositionOutOfRange && matches!(gap.layer, None | Some(Layer::Base));
@@ -227,9 +246,10 @@ fn add_gap_coverage<'a>(graph: &mut Graph<'a>, source: Source<'a>, policy: &Poli
                 .as_deref()
                 .map_or_else(Vec::new, |scope| scope_groups(graph, scope))
         };
-        let prevents_judgment = !gap_in_tests
-            && (file.is_none() || !groups.is_empty())
-            && (gap.loses_base_facts() || syntax_loss || skipped);
+        let outside = gap_in_tests
+            || policy.scope.selected_builds_only && constraint(gap)
+            || file.is_some() && groups.is_empty();
+        let prevents_judgment = !outside && (gap.loses_base_facts() || syntax_loss || skipped);
         if prevents_judgment {
             graph.uncertain_file(&groups, position_loss);
             if syntax_loss || skipped && syntax_required {

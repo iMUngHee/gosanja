@@ -32,7 +32,8 @@ pub fn manifest(indexer: Indexer) -> AdapterManifest {
                 .collect(),
         ),
         markers: Some(vec!["Cargo.toml".into()]),
-        selects: None,
+        selects: matches!(indexer, Indexer::Embedded)
+            .then(|| vec![gosanja_schema::contract::Selectable::Target]),
     }
 }
 pub struct Problem {
@@ -61,6 +62,9 @@ pub fn failed(code: &str) -> LayerResult {
 /// What a run has to report beside its layers' outcomes.
 #[derive(Debug, Default)]
 pub struct Record {
+    pub context: Option<gosanja_schema::snapshot::Context>,
+    pub inactive: Vec<gosanja_schema::position::Site>,
+    pub skipped: Vec<gosanja_schema::contract::SkippedFile>,
     /// The tools that were run.
     pub tools: Vec<Tool>,
     /// What is to be said about the base layer when it is `ok`.
@@ -88,7 +92,13 @@ pub struct Layers {
 }
 
 pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
-    let Record { mut tools, notes } = record;
+    let Record {
+        mut tools,
+        notes,
+        context,
+        skipped,
+        inactive,
+    } = record;
     let Layers {
         base,
         syntax,
@@ -99,7 +109,7 @@ pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
         Ok(()) => LayerResult {
             status: LayerStatus::Ok,
             diagnostics: (!notes.is_empty()).then_some(notes),
-            skipped: None,
+            skipped: (!skipped.is_empty()).then_some(skipped),
             merged: None,
         },
         Err(p) => {
@@ -131,8 +141,9 @@ pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
         contract: CONTRACT_VERSION.to_string(),
         layers: entries,
         tools: (!tools.is_empty()).then_some(tools),
-        context: None,
+        context,
         builds,
+        inactive: (!inactive.is_empty()).then_some(inactive),
         unresolved_modules: None,
     };
     serde_json::to_writer(File::create(out.join(RESULT_FILE))?, &result)?;

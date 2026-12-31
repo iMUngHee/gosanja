@@ -545,8 +545,14 @@
           "layer",
           "code"
         ],
+        "if": {"required": ["range"]},
+        "then": {
+          "properties": {
+            "layer": {"const": "base"},
+            "code": {"const": "build-constraint"}
+          }
+        },
         "properties": {
-          "range": false,
           "count": false,
           "keys": false,
           "anchor": false,

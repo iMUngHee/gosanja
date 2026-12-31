@@ -162,6 +162,33 @@ target/debug/gosanja index --root fixtures/rust-flow --out /tmp/gosanja-rust-flo
 target/debug/gosanja validate /tmp/gosanja-rust-flow --root fixtures/rust-flow
 ```
 
+### Choosing a platform
+
+```sh
+gosanja index --root . --out ../linux --target x86_64-unknown-linux-gnu --layers base,syntax
+gosanja index --root . --out ../windows --target x86_64-pc-windows-gnu --layers base,syntax
+gosanja structure check ../linux --also ../windows
+```
+
+Use a built-in triple from the project's `rustc --print target-list`. Install its
+standard library for Cargo checks. The calls layer can need a cross linker as well.
+The adapter supplies the target to Cargo and to the analyser. Without an option it
+uses the single target Cargo probes, falling back to the compiler host. A shell's
+`CARGO_BUILD_TARGET` is ignored. The snapshot scope records the triple in `context.target`.
+A custom target file or several configured targets require choosing one built-in triple.
+Cargo features cannot be selected through the adapter.
+
+The base layer checks written `cfg` and `cfg_attr` predicates involving `windows`,
+`unix` or `target_*` against the analyser's crate configuration. It filters tokens
+inside disabled regions, including references the analyser could still resolve.
+For an external module the adapter looks for its direct source file, including a
+literal `#[path]` or a module directory's `mod.rs`. It reports the file if found
+inside the root and absent from the index. Otherwise it reports the inactive
+region in the containing file. Both appear as `build-constraint` gaps. This does
+not enumerate descendants of an unopened module, macro-generated declarations,
+or code gated only by features or custom cfgs. A target can have different build
+dependencies. Check any build diagnostics before relying on the index.
+
 ### Choosing build facts
 
 Use `--layers base,build` to publish Cargo targets and file membership without the syntax and
@@ -319,6 +346,7 @@ marker file there.)
 | `indexer-failed` | the analyser, which runs in a child process of the adapter, failed or wrote no index; the child's message is on stderr |
 | `proc-macro-server-unavailable` | a procedural macro that a crate of the build depends on could not be loaded |
 | `index-unreadable` | the index could not be decoded |
+| `target-unsupported` | the selected platform is unknown or Cargo names more than one target |
 | `index-incomplete` | the index lists no file, or lacks the root file of a library, procedural macro or binary of the workspace (a binary with `required-features` may be absent); after a failed check of split configurations, see "A target that does not compile" |
 
 These codes are what you see through `gosanja index`, which creates the output directory
@@ -603,8 +631,8 @@ does a workspace member.
   make deeper than 32 levels is sent without them.
 - **Items that exist only after expansion** have no syntax row.
 - **Items under a `#[cfg]` that is not active.** In a file the index lists, the adapter sees
-  them, the index does not, and each becomes an `unanchored` gap. A file that the index does
-  not list at all, such as the file of an inactive `mod`, is never read.
+  them and may report an `unanchored` syntax gap. The base layer separately reports
+  [platform exclusions](#choosing-a-platform), even without the syntax layer.
 - **Enum variants, fields and items in `extern` blocks** have no syntax row, and constants and
   statics have no outline.
 - **The attributes of `mod name;`** are in no syntax row, because the definition is the file.

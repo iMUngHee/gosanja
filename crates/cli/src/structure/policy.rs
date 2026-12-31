@@ -32,6 +32,8 @@ pub(super) struct Scope {
     pub include: Vec<String>,
     #[serde(default)]
     pub exclude: Vec<String>,
+    #[serde(default, rename = "selected-builds-only")]
+    pub selected_builds_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

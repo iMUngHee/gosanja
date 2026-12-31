@@ -189,6 +189,9 @@ impl Input<'_> {
                 enum_name(scope.layers.base),
                 enum_name(scope.layers.syntax)
             )?;
+            if let Some(context) = &scope.context {
+                writeln!(out, "    build {context}")?;
+            }
             if detailed {
                 if let Some(adapter) = &scope.adapter {
                     writeln!(out, "    adapter: {} {}", adapter.name, adapter.version)?;
@@ -578,6 +581,13 @@ pub(in crate::structure) fn write_builds(
                 c.observed_pairs,
                 c.held.count
             )?;
+            for note in c
+                .notes
+                .iter()
+                .filter(|note| !note.held && note.code == Some("build-constraint"))
+            {
+                write_notices(&mut out, "current", std::slice::from_ref(note))?;
+            }
             if let Some(comparison) = &rule.comparison {
                 write_comparison(&mut out, comparison)?;
             }

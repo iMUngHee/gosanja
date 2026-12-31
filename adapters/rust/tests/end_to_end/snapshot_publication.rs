@@ -329,7 +329,7 @@ fn the_engine_finds_and_runs_the_adapter_and_gives_the_golden_snapshot() {
         .expect("gosanja runs"));
     assert_eq!(
         on_golden_host(snapshot_bytes(&out)),
-        snapshot_bytes(&fixture().join("expected"))
+        program_golden(&fixture().join("expected"))
     );
     let manifest: Value =
         serde_json::from_slice(&fs::read(out.join("manifest.json")).expect("a manifest"))

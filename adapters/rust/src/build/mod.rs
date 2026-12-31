@@ -551,41 +551,45 @@ fn probe(launch: &mut Launch<'_>, tool: &str, args: &[&str]) -> Option<String> {
         .flatten()
 }
 
-/// Run the four checks needed by build or syntax.
-///
-/// The launcher supplies the project environment before applying the check's overrides. With
-/// `cache`, the checks share directories kept there between runs, when an earlier run's are
-/// trusted.
-pub fn collect(
-    root: &Path,
-    out: &Path,
-    meta: &Value,
-    index: &Index,
-    syntax_hashes: Option<&BTreeMap<String, [u8; 32]>>,
-    cache: Option<&Path>,
-    launch: &mut Launch<'_>,
-) -> Build {
-    let documents = files(index, root);
-    let (targets, diagnostic) = targets(meta, root, index);
-    if let Some(code @ ("duplicate-target" | "target-key-invalid")) = diagnostic {
-        return Build::failed(&documents, code);
-    }
-    let Some(sysroot) = probe(launch, "rustc", &["--print", "sysroot"]) else {
-        return Build::failed(&documents, "check-failed");
-    };
+fn compiler_version(launch: &mut Launch<'_>) -> Option<(PathBuf, String)> {
+    let sysroot = probe(launch, "rustc", &["--print", "sysroot"])?;
     let compiler = Path::new(sysroot.trim()).join(if cfg!(windows) {
         "bin/rustc.exe"
     } else {
         "bin/rustc"
     });
-    let Some(version) = compiler
-        .to_str()
-        .filter(|_| compiler.is_absolute())
-        .and_then(|compiler| probe(launch, compiler, &["-vV"]))
-    else {
+    let path = compiler.to_str().filter(|_| compiler.is_absolute())?;
+    let version = probe(launch, path, &["-vV"])?;
+    Some((compiler, version))
+}
+
+/// Run the four checks needed by build or syntax.
+///
+/// The launcher supplies the project environment before applying the check's overrides. With
+/// `cache`, the checks share directories kept there between runs, when an earlier run's are
+/// trusted.
+pub(crate) fn collect(
+    project: &crate::project::Project<'_>,
+    out: &Path,
+    meta: &Value,
+    index: &Index,
+    syntax_hashes: Option<&BTreeMap<String, [u8; 32]>>,
+    cache: Option<&Path>,
+    platform: Option<&str>,
+) -> Build {
+    let launch: &mut Launch<'_> = &mut |tool, args, vars| project.run_with(tool, args, vars);
+    let root = project.root;
+    let documents = files(index, root);
+    let (targets, diagnostic) = targets(meta, root, index);
+    if let Some(code @ ("duplicate-target" | "target-key-invalid")) = diagnostic {
+        return Build::failed(&documents, code);
+    }
+    let Some((compiler, version)) = compiler_version(launch) else {
         return Build::failed(&documents, "check-failed");
     };
-    let Some(host) = version.lines().find_map(|line| line.strip_prefix("host: ")) else {
+    let Some(host) =
+        platform.or_else(|| version.lines().find_map(|line| line.strip_prefix("host: ")))
+    else {
         return Build::failed(&documents, "check-failed");
     };
     let before: BTreeMap<_, _> = documents
@@ -604,7 +608,7 @@ pub fn collect(
     let sources = cache::Sources::new(meta);
     let mut cache = cache.and_then(|dir| {
         cache::Cache::open(dir, root, out, || {
-            cache::identity(root, out, meta, &compiler, &version, launch)
+            cache::identity(project, meta, &compiler, &version, launch)
         })
     });
     let (runs, unstable) = loop {

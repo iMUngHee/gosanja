@@ -58,6 +58,8 @@ const STACK: usize = 16 * 1024 * 1024;
 pub struct Request {
     /// The directory whose files become documents, named by their paths from it.
     pub root: PathBuf,
+    /// The selected platform for Cargo. A split graph sets this per compiler invocation.
+    pub target: Option<String>,
     /// The project: a `Cargo.toml`, or a `rust-project.json` that describes each compiler
     /// invocation.
     pub manifest: PathBuf,
@@ -81,6 +83,7 @@ impl Request {
     pub fn to_json(&self) -> Value {
         json!({
             "root": self.root,
+            "target": self.target,
             "manifest": self.manifest,
             "output": self.output,
             "sysroot": self.sysroot,
@@ -112,6 +115,7 @@ impl Request {
         };
         Ok(Self {
             root: path("root")?,
+            target: value["target"].as_str().map(str::to_owned),
             manifest: path("manifest")?,
             output: path("output")?,
             sysroot: value["sysroot"].as_str().map(PathBuf::from),
@@ -168,6 +172,7 @@ fn dev_profile_cfgs() -> Vec<CfgAtom> {
 fn cargo_config(request: &Request) -> Result<CargoConfig, String> {
     Ok(CargoConfig {
         all_targets: true,
+        target: request.target.clone(),
         sysroot: request
             .sysroot
             .as_deref()
@@ -313,7 +318,7 @@ fn index(request: &Request) -> Result<(), Failure> {
         parts.iter().map(|part| part.files.len()).sum::<usize>(),
         std::env::var(ARENAS).unwrap_or_default()
     );
-    let index = scip::index(
+    let (index, excluded) = scip::index(
         &mut host,
         &vfs,
         &root,
@@ -325,6 +330,11 @@ fn index(request: &Request) -> Result<(), Failure> {
         },
         &mut |_| (),
     );
+    std::fs::write(
+        request.output.with_extension("inactive"),
+        serde_json::to_vec(&excluded).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     ::scip::write_message_to_file(&request.output, index)
         .map_err(|error| format!("{}: {error}", request.output.display()))?;
     Ok(())
@@ -468,6 +478,7 @@ mod tests {
     fn a_request_reads_back_as_it_was_written() {
         let request = Request {
             root: "/project".into(),
+            target: Some("aarch64-unknown-linux-gnu".into()),
             manifest: "/out/work/rust-project/rust-project.json".into(),
             output: "/out/work/index.scip".into(),
             sysroot: Some("/toolchain".into()),

@@ -17,6 +17,7 @@
 //! A process indexes one project at a time: two databases indexed at once in one process end
 //! in a segmentation fault.
 
+mod inactive;
 mod merge;
 mod names;
 mod part;
@@ -33,6 +34,7 @@ use ra_ap_ide::{Analysis, AnalysisHost, FileId, RootDatabase};
 use ra_ap_vfs::{AbsPath, Vfs};
 use scip::types::Index;
 
+pub use inactive::Excluded;
 use merge::Merge;
 use names::Names;
 pub use part::Part;
@@ -92,7 +94,8 @@ pub fn index(
     workers: usize,
     options: Options<'_>,
     observe: &mut dyn FnMut(Batch),
-) -> Index {
+) -> (Index, Excluded) {
+    let mut excluded = Excluded::default();
     let workers = workers.clamp(1, WORKERS);
     let names = Names::read(host.raw_database(), options.split);
     let mut merge = Merge::default();
@@ -107,7 +110,8 @@ pub fn index(
         let batch = &parts[next..end];
         next = end;
         let gauge = Gauge::default();
-        for output in run(host, vfs, root, batch, workers, &gauge, &names) {
+        for mut output in run(host, vfs, root, batch, workers, &gauge, &names) {
+            excluded.extend(std::mem::take(&mut output.excluded));
             merge.add(output);
         }
         host.trigger_garbage_collection();
@@ -118,7 +122,10 @@ pub fn index(
             alive: gauge.alive.load(Ordering::Relaxed),
         });
     }
-    merge.finish(host.raw_database(), vfs, root, options)
+    (
+        merge.finish(host.raw_database(), vfs, root, options),
+        excluded,
+    )
 }
 
 /// Counts what a batch has in flight.

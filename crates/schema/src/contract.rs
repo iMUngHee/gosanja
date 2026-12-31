@@ -275,6 +275,9 @@ pub struct AdapterResult {
     /// Tools that were run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<Tool>>,
+    /// Regions of indexed files left out of this build by the language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive: Option<Vec<Site>>,
     /// Written module specifiers the base layer's resolver could not resolve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unresolved_modules: Option<Vec<Site>>,

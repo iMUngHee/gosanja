@@ -46,6 +46,7 @@ pub(super) struct IndexedDocument {
 /// What one part gives: its documents, each with the symbol information still to pass the
 /// duplicate check, and the symbols its files refer to and do not define.
 pub(super) struct Output {
+    pub excluded: super::Excluded,
     pub(super) unit: bool,
     pub(super) documents: Vec<IndexedDocument>,
     pub(super) externals: Vec<(FileId, SymbolInformation, TextRange)>,
@@ -63,7 +64,10 @@ pub(super) fn index_part(
         Some((krate, _)) => StaticIndex::compute_files_in_crate(analysis, *krate, &part.files),
         None => StaticIndex::compute_files(analysis, &part.files, false),
     };
+    let unit = part.unit.as_ref().map(|(krate, _)| *krate);
+
     let mut output = Output {
+        excluded: super::Excluded::filter(analysis, db, vfs, root, unit, &mut si.files),
         unit: part.unit.is_some(),
         documents: Vec::new(),
         externals: Vec::new(),
@@ -81,11 +85,11 @@ pub(super) fn index_part(
         let Some(path) = relative_path(vfs, root, file_id) else {
             continue;
         };
+        let lines = line_index(db, file_id);
         let path = match &part.unit {
             Some((_, unit)) => format!("{unit}/{path}"),
             None => path,
         };
-        let lines = line_index(db, file_id);
         let mut occurrences = Vec::new();
         let mut pending = Vec::new();
         let mut items = Vec::new();

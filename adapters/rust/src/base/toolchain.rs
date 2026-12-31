@@ -53,6 +53,7 @@ pub(super) fn standing(version: &str) -> Standing {
 #[derive(Debug)]
 pub(super) struct Toolchain {
     pub compiler: PathBuf,
+    pub target: String,
     /// What it calls itself, for a message.
     pub release: String,
     pub standing: Standing,
@@ -64,7 +65,7 @@ pub(super) struct Toolchain {
 /// Asks Cargo which compiler it runs for the project, and that compiler for its sysroot.
 pub(super) fn find(project: &Project<'_>, work: &std::path::Path) -> Result<Toolchain, Problem> {
     let missing = |detail: String| Problem::new("toolchain-missing", detail);
-    let (compiler, version) =
+    let (compiler, version, targets) =
         capture::compiler(project, work).map_err(|error| missing(error.to_string()))?;
     let output = project
         .run(&compiler, &["--print", "sysroot"])
@@ -76,7 +77,37 @@ pub(super) fn find(project: &Project<'_>, work: &std::path::Path) -> Result<Tool
         )));
     }
     let sysroot = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let target = project
+        .selected()
+        .or_else(|| targets.first().map(String::as_str))
+        .or_else(|| version.lines().find_map(|line| line.strip_prefix("host: ")))
+        .ok_or_else(|| missing("rustc did not report its host".into()))?;
+    if targets.len() > 1
+        || targets.iter().any(|name| name != target)
+        || !gosanja_schema::snapshot::Context::is_target(target)
+    {
+        return Err(Problem::new(
+            "target-unsupported",
+            "select one built-in Rust target with --target",
+        ));
+    }
+    if project.selected().is_some() {
+        let list = project
+            .run(&compiler, &["--print", "target-list"])
+            .map_err(|e| missing(e.to_string()))?;
+        if !list.status.success()
+            || !String::from_utf8_lossy(&list.stdout)
+                .lines()
+                .any(|name| name == target)
+        {
+            return Err(Problem::new(
+                "target-unsupported",
+                format!("unknown Rust target {target}"),
+            ));
+        }
+    }
     Ok(Toolchain {
+        target: target.to_owned(),
         release: version
             .lines()
             .find_map(|line| line.strip_prefix("release: "))

@@ -123,6 +123,17 @@ impl<'a> Project<'a> {
         Ok(Self { root, vars })
     }
 
+    pub fn select(mut self, target: Option<&str>) -> Self {
+        if let Some(target) = target {
+            self.vars.insert("CARGO_BUILD_TARGET".into(), target.into());
+        }
+        self
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.vars.get(OsStr::new("CARGO_BUILD_TARGET"))?.to_str()
+    }
+
     /// The environment every tool runs with, before a run's own overrides.
     pub const fn vars(&self) -> &BTreeMap<OsString, OsString> {
         &self.vars

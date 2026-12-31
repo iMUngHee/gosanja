@@ -284,3 +284,38 @@ fn identical_findings_share_their_build_list_but_distinct_sites_stay_separate() 
         "{duplicate}"
     );
 }
+
+#[test]
+fn a_guarded_region_needs_a_build_that_observed_the_whole_region() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let snapshot_for = |target: &str, ranges: &[[u32; 4]]| {
+        let gaps: Vec<_> = ranges
+            .iter()
+            .map(|range| {
+                json!({
+                    "gap":"skipped-file","layer":"base","file":"alpha/lib.rs",
+                    "range":range,"code":"build-constraint","src":"adapter:fixture/base"
+                })
+            })
+            .collect();
+        let dir = snapshot(root, target, &[FILES[0], FILES[1], FILES[3]], vec![], &gaps);
+        select(&dir, target, &[]);
+    };
+    snapshot_for("one", &[[1, 0, 3, 0], [5, 0, 6, 0]]);
+    snapshot_for("two", &[[3, 0, 5, 0]]);
+    snapshot_for("three", &[[2, 0, 3, 0]]);
+    let single = run(root, &["one"], 4);
+    assert!(single.contains("build one"));
+    assert!(single.contains("alpha/lib.rs:2"));
+    assert!(single.contains("alpha/lib.rs:6"));
+    run(root, &["one", "--also", "two"], 0);
+    run(root, &["one", "--also", "three"], 4);
+    run(root, &["one", "--also", "three", "--also", "two"], 0);
+    let limited = DIRECTIONS.replace("[scope]", "[scope]\nselected-builds-only = true");
+    fs::write(root.join("gosanja.toml"), limited).expect("policy");
+    assert!(run(root, &["one"], 0).contains("build-constraint"));
+    build(root, "broken", Some("parse-failed"), vec![]);
+    run(root, &["broken"], 4);
+}

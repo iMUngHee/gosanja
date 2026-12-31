@@ -477,7 +477,7 @@ impl Checks {
             .map(|(_, e)| e.key.as_str())
             .chain(snap.externals.iter().map(|(_, e)| e.key.as_str()))
             .collect();
-        // One `skipped-file` row per distinct file and code of a layer; its copies need not be
+        // One `skipped-file` row per distinct file, range and code of a layer; its copies need not be
         // neighbours, since unknown fields take part in the byte order.
         let mut skipped = BTreeMap::new();
         let mut unresolved_modules = BTreeSet::new();
@@ -489,7 +489,7 @@ impl Checks {
                     None
                 };
                 let first = *skipped
-                    .entry((g.layer, &g.file, &g.code, owner))
+                    .entry((g.layer, &g.file, &g.code, g.range, owner))
                     .or_insert(*line);
                 if first != *line {
                     self.diag(
@@ -512,6 +512,14 @@ impl Checks {
             }
             if let (Some(file), Some(range)) = (&g.file, g.range) {
                 self.position("gaps.jsonl", *line, lines, file, range);
+                if g.gap == GapKind::SkippedFile && range.start() == range.end() {
+                    self.diag(
+                        "gaps.jsonl",
+                        *line,
+                        "empty-range",
+                        "an inactive region has an empty range".into(),
+                    );
+                }
                 if g.gap == GapKind::UnresolvedModule {
                     if range.start() == range.end() {
                         self.diag(

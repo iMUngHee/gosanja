@@ -667,6 +667,7 @@ pub fn build(
         build,
         build_skipped,
         merged,
+        inactive,
         unresolved_modules,
         mut gaps,
         ..
@@ -682,6 +683,7 @@ pub fn build(
         .chain(
             unresolved_modules
                 .iter()
+                .chain(&inactive)
                 .map(gosanja_schema::position::Site::file),
         )
         .collect();
@@ -714,19 +716,29 @@ pub fn build(
         crate::graph::build_with_tokens(&mut index, &reader, project_name, &merged, |snapshot| {
             let mut tokens = Tokens::default();
             reader.with_columns(manifest.position_encoding, |column| {
-                if !unresolved_modules.is_empty() {
+                if !unresolved_modules.is_empty() || !inactive.is_empty() {
                     let src = format!("adapter:{}/base", manifest.name);
                     let mut bad = BTreeMap::new();
-                    for site in &unresolved_modules {
+                    let sites = unresolved_modules
+                        .iter()
+                        .map(|site| (site, GapKind::UnresolvedModule))
+                        .chain(inactive.iter().map(|site| (site, GapKind::SkippedFile)));
+                    for (site, kind) in sites {
                         if snapshot
                             .files
                             .binary_search_by(|row| row.path.as_str().cmp(site.file()))
                             .is_err()
                         {
+                            if kind == GapKind::SkippedFile {
+                                *bad.entry(site.file().to_owned()).or_default() += 1;
+                            }
                             continue;
                         }
                         if let Some(range) = convert(site.range(), site.file(), column) {
-                            let mut gap = GapRow::new(GapKind::UnresolvedModule, &src);
+                            let mut gap = GapRow::new(kind, &src);
+                            if kind == GapKind::SkippedFile {
+                                gap.code = Some("build-constraint".into());
+                            }
                             gap.file = Some(site.file().into());
                             gap.range = Some(range);
                             gap.layer = Some(Layer::Base);

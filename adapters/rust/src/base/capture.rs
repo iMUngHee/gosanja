@@ -34,6 +34,17 @@ fn probed(record: &Path) -> io::Result<ExitCode> {
         .env_remove(PROBE)
         .stderr(std::process::Stdio::inherit())
         .output()?;
+    // Cargo asks for host cfgs too. Only its target probes have --target.
+    if args.iter().any(|arg| arg == "--print=cfg")
+        && let Some(target) = args.windows(2).find(|pair| pair[0] == "--target")
+    {
+        use std::io::Write as _;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(record.with_extension("targets"))?;
+        writeln!(file, "{}", target[1].to_string_lossy())?;
+    }
     if args == ["-vV"] && output.status.success() {
         fs::write(
             record,
@@ -58,7 +69,10 @@ fn probed(record: &Path) -> io::Result<ExitCode> {
 /// `rustc` on `PATH`. Cargo asks its compiler for its version before anything else, through
 /// the wrapper, when the target directory is one it has not used; `cargo tree` makes it ask
 /// and builds nothing.
-pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<(PathBuf, String)> {
+pub(super) fn compiler(
+    project: &Project<'_>,
+    work: &Path,
+) -> io::Result<(PathBuf, String, BTreeSet<String>)> {
     let record = work.join("compiler.json");
     let wrapper = env::current_exe()?;
     let output = project.run_with(
@@ -88,9 +102,15 @@ pub(super) fn compiler(project: &Project<'_>, work: &Path) -> io::Result<(PathBu
         .as_str()
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("the compiler's path is not UTF-8"))?;
+    let targets = match fs::read_to_string(record.with_extension("targets")) {
+        Ok(text) => text.lines().map(str::to_owned).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(e) => return Err(e),
+    };
     Ok((
         compiler,
         recorded["version"].as_str().unwrap_or_default().to_owned(),
+        targets,
     ))
 }
 

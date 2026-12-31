@@ -17,7 +17,15 @@ use std::{
     process::ExitCode,
 };
 
-fn index_options(args: &[OsString]) -> Result<(PathBuf, PathBuf, LayerRequest), String> {
+struct Options {
+    root: PathBuf,
+    out: PathBuf,
+    request: LayerRequest,
+    target: Option<String>,
+}
+
+fn index_options(args: &[OsString], indexer: Indexer) -> Result<Options, String> {
+    let mut target = None;
     let mut root = None;
     let mut out = None;
     let mut request = None;
@@ -29,6 +37,13 @@ fn index_options(args: &[OsString]) -> Result<(PathBuf, PathBuf, LayerRequest), 
         match name.to_str() {
             Some("--root") if root.is_none() => root = Some(value.into()),
             Some("--out") if out.is_none() => out = Some(value.into()),
+            Some("--target") if target.is_none() && matches!(indexer, Indexer::Embedded) => {
+                let name = value
+                    .to_str()
+                    .filter(|s| gosanja_schema::snapshot::Context::is_target(s))
+                    .ok_or_else(|| format!("invalid target {}", value.to_string_lossy()))?;
+                target = Some(name.to_owned());
+            }
             Some("--layers") if request.is_none() => {
                 let list = value
                     .to_str()
@@ -43,11 +58,12 @@ fn index_options(args: &[OsString]) -> Result<(PathBuf, PathBuf, LayerRequest), 
             }
         }
     }
-    Ok((
-        root.ok_or("missing --root")?,
-        out.ok_or("missing --out")?,
-        request.unwrap_or(LayerRequest::ALL),
-    ))
+    Ok(Options {
+        root: root.ok_or("missing --root")?,
+        out: out.ok_or("missing --out")?,
+        request: request.unwrap_or(LayerRequest::ALL),
+        target,
+    })
 }
 
 #[expect(
@@ -58,6 +74,7 @@ fn index(
     root: &Path,
     out: &Path,
     request: LayerRequest,
+    target: Option<&str>,
     indexer: Indexer,
 ) -> Result<ExitCode, io::Error> {
     if !root.is_dir() {
@@ -88,27 +105,35 @@ fn index(
     let mut compiled_calls = None;
     let mut crates = BTreeSet::new();
     let mut files = None;
-    let outcome = base::build(&root, &out, &mut record, indexer, &mut |project, meta| {
-        if want_build || want_syntax {
-            metadata = Some(meta.clone());
-        }
-        if want_calls {
-            files = Some(RootFiles::owned(Ownership::new(&root, meta)));
-            crates = calls::member_crates(meta);
-            compiled_calls = Some(calls::compile(&out, meta, &mut |args| {
-                project.run("cargo", args)
-            }));
-        }
-    })?;
+    let outcome = base::build(
+        &root,
+        &out,
+        target,
+        &mut record,
+        indexer,
+        &mut |project, meta| {
+            if want_build || want_syntax {
+                metadata = Some(meta.clone());
+            }
+            if want_calls {
+                files = Some(RootFiles::owned(Ownership::new(&root, meta)));
+                crates = calls::member_crates(meta);
+                compiled_calls = Some(calls::compile(&out, meta, &mut |args| {
+                    project.run("cargo", args)
+                }));
+            }
+        },
+    )?;
     let compiled_calls = compiled_calls.transpose()?;
     let layers = match outcome {
         Ok(index) => {
             let mut syntax = want_syntax.then(|| syntax::layer(&root, &index));
             let build_result = if let Some(meta) = metadata {
-                let project =
-                    project::Project::new(&root, &out).map_err(|p| io::Error::other(p.detail))?;
+                let project = project::Project::new(&root, &out)
+                    .map_err(|p| io::Error::other(p.detail))?
+                    .select(target);
                 let evidence = build::collect(
-                    &root,
+                    &project,
                     &out,
                     &meta,
                     &index,
@@ -116,7 +141,10 @@ fn index(
                     std::env::var_os(CACHE_VARIABLE)
                         .map(PathBuf::from)
                         .as_deref(),
-                    &mut |tool, args, vars| project.run_with(tool, args, vars),
+                    record
+                        .context
+                        .as_ref()
+                        .map(|context| context.target.as_str()),
                 );
                 if let Some(syntax) = &mut syntax {
                     syntax
@@ -200,8 +228,14 @@ fn command(args: &[OsString], indexer: Indexer) -> io::Result<ExitCode> {
             serde_json::to_writer(io::stdout().lock(), &result::manifest(indexer))?;
             Ok(ExitCode::SUCCESS)
         }
-        [cmd, opts @ ..] if cmd == "index" => match index_options(opts) {
-            Ok((root, out, request)) => index(&root, &out, request, indexer),
+        [cmd, opts @ ..] if cmd == "index" => match index_options(opts, indexer) {
+            Ok(opts) => index(
+                &opts.root,
+                &opts.out,
+                opts.request,
+                opts.target.as_deref(),
+                indexer,
+            ),
             Err(error) => {
                 eprintln!("{error}");
                 Ok(usage())
@@ -212,7 +246,7 @@ fn command(args: &[OsString], indexer: Indexer) -> io::Result<ExitCode> {
 }
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: gosanja-adapter-rust describe | index --root <dir> --out <dir> [--layers <names>]"
+        "usage: gosanja-adapter-rust describe | index --root <dir> --out <dir> [--layers <names>] [--target <triple>]"
     );
     ExitCode::from(2)
 }

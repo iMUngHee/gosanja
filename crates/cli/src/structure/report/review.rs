@@ -228,6 +228,7 @@ fn same_basis(old: &Policy, new: &Policy, a: &Rule, b: &Rule) -> bool {
         && b.relations.iter().all(|rel| a.relations.contains(rel))
         && selectors(&a.exclude_target_kinds) == selectors(&b.exclude_target_kinds)
         && selectors(&old.scope.include) == selectors(&new.scope.include)
+        && old.scope.selected_builds_only == new.scope.selected_builds_only
         && selectors(&old.scope.exclude) == selectors(&new.scope.exclude)
         && (a.group_by == GroupBy::File
             || (old.modules.len() == new.modules.len()

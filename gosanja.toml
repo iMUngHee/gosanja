@@ -1,6 +1,8 @@
 format-version = 1
 
 [scope]
+# The repository gate checks the platform it runs on.
+selected-builds-only = true
 include = ["crates/", "adapters/rust/"]
 exclude = ["adapters/rust/analyser/vendor/"]
 

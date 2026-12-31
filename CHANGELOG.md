@@ -6,6 +6,20 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Rust platform coverage
+
+- `gosanja index --target x86_64-pc-windows-gnu` selects a Rust platform. The Rust
+  adapter records the target even when Cargo chose it. Base indexes omit references
+  inside inactive platform conditions and report excluded files and regions.
+- In adapter contract 0.9, a new optional `inactive` site list requires a build
+  context when nonempty. Rust callers initialize `AdapterResult.inactive` and
+  `AdapterOutput.inactive`. In snapshot schemas 0.11 and 0.12 a base `skipped-file`
+  with code `build-constraint` may carry a range. Readers must distinguish ranges
+  within one file. These additions share the unreleased versions below.
+- Structure checks hold affected directions until a supplied build covers the region.
+  Set `selected-builds-only = true` in `[scope]` to report other builds' exclusions
+  as notes. This repository uses that option for its platform-specific Rust checks.
+
 ### Maps of another platform and of build tags
 
 A Go module can hold files for platforms and build tags other than those of the machine it is
@@ -16,7 +30,7 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
 ```
 
 - The snapshot's manifest records the build in a scope's new `context`, also when no option chose
-  it. Of this repository's adapters, the Go one reports it. `gosanja diff` says so when both of its
+  it. The Go and Rust adapters report it. `gosanja diff` says so when both of its
   sides record their build and the two differ, since what only one build has is then among the
   differences.
 - One snapshot shows one build. restic (https://github.com/restic/restic), for example, needs

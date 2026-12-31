@@ -1,6 +1,8 @@
 format-version = 1
 
 [scope]
+# The repository gate checks the platform it runs on.
+selected-builds-only = true
 include = ["adapters/rust/src/"]
 exclude = [
   "adapters/rust/src/build/cache/tests.rs",
@@ -64,7 +66,7 @@ paths = ["adapters/rust/src/index/scip/part.rs", "adapters/rust/src/index/scip/s
 
 [[module]]
 name = "scip-shared"
-paths = ["adapters/rust/src/index/scip/scope.rs", "adapters/rust/src/index/scip/source.rs"]
+paths = ["adapters/rust/src/index/scip/inactive.rs", "adapters/rust/src/index/scip/scope.rs", "adapters/rust/src/index/scip/source.rs"]
 
 [[module]]
 name = "scip-names"

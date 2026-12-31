@@ -51,6 +51,8 @@ pub struct AdapterOutput {
     pub merged: Vec<String>,
     /// The base layer's unresolved module sites, in the adapter's coordinates.
     pub unresolved_modules: Vec<Site>,
+    /// Source regions excluded by the build, in the adapter's encoding.
+    pub inactive: Vec<Site>,
     pub gaps: Vec<GapRow>,
     _directory: TempDir,
 }
@@ -136,6 +138,16 @@ fn read_result(directory: &Path, contract: &str, passed: &[&str]) -> io::Result<
     {
         return Err(io::Error::other(
             "empty or reversed unresolved module range",
+        ));
+    }
+    if result
+        .inactive
+        .iter()
+        .flatten()
+        .any(|site| result.context.is_none() || site.range().start() >= site.range().end())
+    {
+        return Err(io::Error::other(
+            "inactive region without a build or a nonempty range",
         ));
     }
     if let Some(merged) = result.layers.get("base").and_then(|b| b.merged.as_deref()) {
@@ -731,6 +743,7 @@ impl Described {
             build: optional.build,
             build_skipped: optional.build_skipped,
             merged,
+            inactive: result.inactive.unwrap_or_default(),
             unresolved_modules: result.unresolved_modules.unwrap_or_default(),
             gaps,
             _directory: dir,
@@ -760,7 +773,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unresolved_module_sites_must_be_distinct_nonempty_ranges() {
+    fn reported_sites_must_be_distinct_nonempty_ranges() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(RESULT_FILE);
         let valid = json!(["a.ts", 1, 3, 1, 8]);
@@ -771,16 +784,18 @@ mod tests {
             (json!([["a.ts", 1, 3, 1, 1]]), false),
             (json!([["../a.ts", 1, 3, 1, 8]]), false),
         ] {
-            let result = json!({
-                "contract": "0.9", "layers": {"base": {"status":"ok"}},
-                "unresolved_modules": sites
-            });
-            fs::write(&file, result.to_string()).unwrap();
-            assert_eq!(
-                read_result(dir.path(), "0.9", &["base"]).is_ok(),
-                accepted,
-                "{result}"
-            );
+            for field in ["unresolved_modules", "inactive"] {
+                let result = json!({
+                    "contract": "0.9", "layers": {"base": {"status":"ok"}},
+                    "context": {"target":"one"}, (field): sites
+                });
+                fs::write(&file, result.to_string()).unwrap();
+                assert_eq!(
+                    read_result(dir.path(), "0.9", &["base"]).is_ok(),
+                    accepted,
+                    "{result}"
+                );
+            }
         }
     }
 

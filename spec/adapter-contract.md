@@ -139,7 +139,17 @@ Options may come in any order.
 | `context` | `{target, features?}`, optional | the build whose files the base, syntax and build layers show; required when the run was given `--target` or `--features` and its base layer succeeds |
 | `builds` | array, optional | the build contexts actually used; reported only when the run was asked for `calls` |
 | `tools` | array of `{name, version}`, optional | tools that were run |
+| `inactive` | array of sites, optional | regions of indexed documents excluded from the recorded build |
 | `unresolved_modules` | array of sites, optional | written module specifiers the base layer's resolver could not resolve |
+
+Each `inactive` site is a distinct `[file, startLine, startCol, endLine, endCol]` with a
+nonempty range in the adapter's coordinates. Reporting any requires `context`. A base
+layer reports the same exclusions when requested alone. A region identifies code left
+out by a build constraint, including the condition itself. Each region of an admitted
+document becomes a base `skipped-file` gap with code `build-constraint` and the converted
+range. A missing document or a position that cannot be converted counts against
+`position-out-of-range` for the file. For a whole file absent from the index use
+`skipped` below. An adapter reporting regions must do so consistently across builds.
 
 An `unresolved_modules` site is `[file, startLine, startCol, endLine, endCol]` in the
 adapter's coordinates. It covers the literal as written, including its delimiters. Each

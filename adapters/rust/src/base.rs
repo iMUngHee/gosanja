@@ -282,6 +282,10 @@ fn embedded(
             |graph| graph.root.join("rust-project.json"),
         ),
         output: staged.to_owned(),
+        target: record
+            .context
+            .as_ref()
+            .map(|context| context.target.clone()),
         sysroot,
         build_messages: build_messages
             .map(|command| command.iter().map(utf8).collect())
@@ -310,6 +314,21 @@ fn embedded(
     let said = String::from_utf8_lossy(&output.stderr);
     if output.status.success() {
         eprint!("{said}");
+        let excluded: crate::index::scip::Excluded =
+            serde_json::from_slice(&fs::read(staged.with_extension("inactive")).map_err(failed)?)
+                .map_err(|e| failed(e.into()))?;
+        record.inactive.extend(excluded.regions);
+        record
+            .skipped
+            .extend(
+                excluded
+                    .files
+                    .into_iter()
+                    .map(|file| gosanja_schema::contract::SkippedFile {
+                        file,
+                        code: "build-constraint".into(),
+                    }),
+            );
         Ok(())
     } else if output.status.code() == Some(i32::from(load::MACROS_UNAVAILABLE)) {
         // An index made without the project's procedural macros would look whole.
@@ -367,6 +386,7 @@ pub type BeforeIndex<'f> = dyn FnMut(&Project<'_>, &Value) + 'f;
 pub fn build(
     root: &Path,
     out: &Path,
+    target: Option<&str>,
     record: &mut Record,
     indexer: Indexer,
     before_index: &mut BeforeIndex<'_>,
@@ -375,7 +395,7 @@ pub fn build(
         return Ok(Err(Problem::new("manifest-missing", "")));
     }
     let project = match Project::new(root, out) {
-        Ok(p) => p,
+        Ok(p) => p.select(target),
         Err(problem) => return Ok(Err(problem)),
     };
     for dir in ["target", "build", "tmp"] {
@@ -432,6 +452,12 @@ fn prepare(
                 toolchain::LOWEST.1
             ),
         ));
+    }
+    if let Some(found) = &toolchain {
+        record.context = Some(gosanja_schema::snapshot::Context {
+            target: found.target.clone(),
+            features: Vec::new(),
+        });
     }
     before_index(project, &meta);
     let failed = |error: io::Error| Problem::new("indexer-failed", error.to_string());
@@ -497,6 +523,17 @@ fn publishable(
             Ok(members)
         })
         .map_err(|error| Problem::new("indexer-failed", error.to_string()))?;
+    let documents: HashSet<_> = index
+        .documents
+        .iter()
+        .map(|doc| doc.relative_path.as_str())
+        .collect();
+    record
+        .inactive
+        .retain(|site| documents.contains(site.file()));
+    record
+        .skipped
+        .retain(|skip| !documents.contains(skip.file.as_str()));
     let failures = graph.and_then(|graph| graph.failures.as_ref());
     let recovered = match (graph, &restored, failures) {
         (Some(graph), Some(members), Some(_)) => Some(Recovered {

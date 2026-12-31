@@ -313,3 +313,81 @@ fn a_program_indexer_is_not_given_a_split_build() {
     );
     assert!(!case.out.join("index.scip").exists());
 }
+
+#[test]
+fn a_target_selects_the_module_and_filters_inactive_references_even_in_base_only() {
+    let files = [
+        FORMATTED[0],
+        (
+            "src/lib.rs",
+            concat!(
+                "pub fn used() {}\n",
+                "#[cfg(windows)] mod windows;\n",
+                "#[cfg(unix)] mod posix;\n",
+                "const _: char = 'é'; #[cfg(windows)] pub fn on_win() { used(); }\n",
+                "#[cfg_attr(unix, cfg(windows))] pub fn win_only() {}\n",
+                "#[cfg(feature = \"extra\")] fn optional() {}\n",
+                "#[cfg(all(windows, feature = \"extra\"))] fn optional_windows() {}\n",
+            ),
+        ),
+        ("src/windows.rs", "pub fn call() { super::used(); }"),
+        ("src/posix/mod.rs", "pub fn other() {}"),
+    ];
+    for (target, active, inactive) in [
+        (
+            "x86_64-unknown-linux-gnu",
+            "src/posix/mod.rs",
+            "src/windows.rs",
+        ),
+        (
+            "x86_64-pc-windows-gnu",
+            "src/windows.rs",
+            "src/posix/mod.rs",
+        ),
+    ] {
+        let case = project(&files);
+        let _turn = analyser_turn();
+        let output = case
+            .command(shipped_binary())
+            .arg("index")
+            .arg("--root")
+            .arg(&case.root)
+            .arg("--out")
+            .arg(&case.out)
+            .args(["--layers", "base", "--target", target])
+            .output()
+            .expect("adapter");
+        let report = result(&case);
+        assert_eq!(
+            report["context"]["target"],
+            target,
+            "{report} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            report["layers"]["base"]["skipped"],
+            serde_json::json!([{"file":inactive,"code":"build-constraint"}])
+        );
+        let index = published(&case);
+        assert!(index.documents.iter().any(|d| d.relative_path == active));
+        let root = index
+            .documents
+            .iter()
+            .find(|d| d.relative_path == "src/lib.rs")
+            .unwrap();
+        let observed = root
+            .occurrences
+            .iter()
+            .any(|o| o.range[0] == 3 && o.symbol.ends_with("used()."));
+        assert_eq!(observed, target.contains("windows"));
+        if observed {
+            assert!(report.get("inactive").is_none());
+        } else {
+            let regions = report["inactive"].as_array().expect("inactive regions");
+            assert_eq!(regions.len(), 2, "{regions:?}");
+            assert_eq!(regions[0][1], 3);
+            assert_eq!(regions[0][2], 21);
+            assert_eq!(regions[1][1], 4);
+        }
+    }
+}

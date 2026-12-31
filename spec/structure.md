@@ -56,13 +56,20 @@ requires single-scope adapter snapshots with present base layers,
 distinct recorded contexts, the same scope path, adapter, indexers and
 engine, identical path sets (files plus base-layer skipped files), and
 matching SHA-256 for each file indexed more than once. A file cannot be
-both indexed and skipped for a build constraint in the same snapshot.
+both indexed and skipped in full for a build constraint in the same snapshot.
 Mismatches exit `3` before output.
 
 For each build, a base-layer `skipped-file` with code `build-constraint`
-is covered if that path occurs in another build's files in the same
-set. Such a path can establish that a declared group has files in scope.
-Other gaps retain their effect. Relations and cycles are evaluated only
+without a range is covered if that path occurs in another build's files in
+the same set. A gap with a range needs another build that indexed the
+file without excluding any part of that range. Such a path can establish
+that a declared group has files in scope. Other gaps retain their effect.
+
+The policy's optional `scope.selected-builds-only` boolean defaults to
+false. When true, uncovered base build constraints become observation
+notes, and constrained paths count toward group membership. A missing
+layer, an unrelated gap or an empty observed scope still affects coverage.
+Changing the setting changes the comparison basis. Relations and cycles are evaluated only
 within each build, with matching previous evidence if supplied. Any
 violation gives exit `1`, otherwise any indeterminate result gives exit
 `4`, otherwise the exit is `0`. For all structure commands, conflicting

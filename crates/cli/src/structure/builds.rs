@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
+use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Context, GapKind, GapRow, Layer, LayerState, Scope};
 
 use super::{Candidate, Checked, Inputs, checked, evaluate, projection::Source, report};
@@ -13,7 +14,8 @@ fn base_skip(gap: &GapRow) -> bool {
 
 // A skipped file has no digest. Compare the inventory as well as every
 // available hash, including overlaps that do not involve the first build.
-fn documents(builds: &[Checked]) -> Result<BTreeSet<&str>, Failure> {
+fn documents(builds: &[Checked]) -> Result<super::projection::Observed<'_>, Failure> {
+    let mut observed = super::projection::Observed::default();
     let mut hashes = BTreeMap::new();
     let mut inventory: Option<BTreeSet<&str>> = None;
     for build in builds {
@@ -30,17 +32,36 @@ fn documents(builds: &[Checked]) -> Result<BTreeSet<&str>, Failure> {
                 ));
             }
         }
+        let mut excluded = BTreeMap::<&str, Vec<Range>>::new();
         for (_, gap) in &snapshot.gaps {
             if base_skip(gap)
                 && gap.code.as_deref() == Some("build-constraint")
                 && let Some(path) = gap.file.as_deref()
-                && paths.contains(path)
             {
+                if let Some(range) = gap.range {
+                    if !paths.contains(path) {
+                        return Err(fail(
+                            INPUT_FAILED,
+                            format!("excluded region without a document for {path:?}"),
+                        ));
+                    }
+                    excluded.entry(path).or_default().push(range);
+                    continue;
+                }
+                if !paths.contains(path) {
+                    continue;
+                }
                 return Err(fail(
                     INPUT_FAILED,
                     format!("conflicting build coverage for {path:?}"),
                 ));
             }
+        }
+        for &path in &paths {
+            observed
+                .entry(path)
+                .or_default()
+                .push(excluded.remove(path).unwrap_or_default());
         }
         paths.extend(
             snapshot
@@ -60,7 +81,7 @@ fn documents(builds: &[Checked]) -> Result<BTreeSet<&str>, Failure> {
             inventory = Some(paths);
         }
     }
-    Ok(hashes.into_keys().collect())
+    Ok(observed)
 }
 
 pub(super) fn compare(

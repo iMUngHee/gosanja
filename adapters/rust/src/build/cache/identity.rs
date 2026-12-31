@@ -70,13 +70,13 @@ impl Identity {
 /// # Errors
 /// The reason, when a part cannot be established.
 pub(in crate::build) fn identity(
-    root: &Path,
-    out: &Path,
+    project: &crate::project::Project<'_>,
     meta: &Value,
     compiler: &Path,
     version: &str,
     launch: &mut Launch<'_>,
 ) -> Result<Identity, String> {
+    let root = project.root;
     let adapter = std::env::current_exe()
         .and_then(fs::read)
         .map_err(|e| format!("the adapter's executable cannot be read: {e}"))?;
@@ -89,8 +89,6 @@ pub(in crate::build) fn identity(
         Err(e) => return Err(format!("Cargo.lock cannot be read: {e}")),
     };
     let cargo = probe(launch, "cargo", &["-V"]).ok_or("cargo -V did not answer")?;
-    let project =
-        crate::project::Project::new(root, out).map_err(|problem| problem.detail.clone())?;
     let vars = project.vars();
     Ok(Identity {
         format: FORMAT,
