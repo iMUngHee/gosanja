@@ -755,7 +755,7 @@ pub enum GapKind {
     SymbolCollision,
     /// A document's position encoding is unspecified.
     UndecodableDocument,
-    /// A document's path is absolute or resolves outside the root.
+    /// A document's path is not a valid path, or resolves outside the root.
     DocumentOutsideRoot,
     /// A document's file is missing or unreadable.
     SourceUnavailable,

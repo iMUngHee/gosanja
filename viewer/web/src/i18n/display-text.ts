@@ -264,8 +264,8 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
     "문서의 위치 인코딩을 알 수 없음",
   ],
   "document-outside-root": [
-    "The document lies outside the project root",
-    "문서가 프로젝트 루트 밖에 있음",
+    "The document has no valid path inside the indexed directory",
+    "문서 경로가 색인한 폴더 안의 올바른 경로가 아님",
   ],
   "source-unavailable": [
     "The source file is missing or unreadable",

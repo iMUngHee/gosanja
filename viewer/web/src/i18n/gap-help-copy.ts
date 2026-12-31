@@ -29,13 +29,13 @@ const kinds: Readonly<Record<string, Readonly<Record<Locale, Help>>>> = {
   },
   "document-outside-root": {
     en: [
-      "This document is outside the project root.",
-      "The index gave an absolute path, or the path resolves outside the root.",
+      "This document has no valid path inside the directory that was indexed.",
+      "The index gave a path that is not allowed, such as an absolute one or ./src/a.rs, or a link leads outside that directory.",
       "Check the project root and index path if you intend to include the file.",
     ],
     ko: [
-      "이 문서는 프로젝트 범위 밖에 있습니다.",
-      "색인 경로가 절대 경로이거나 링크가 프로젝트 루트 밖을 가리킵니다.",
+      "이 문서의 경로가 색인한 폴더 안의 올바른 경로가 아닙니다.",
+      "색인에 절대 경로나 ./src/a.rs처럼 허용되지 않는 경로가 있거나, 링크가 그 폴더 밖을 가리킵니다.",
       "포함할 파일이라면 프로젝트 루트와 색인 경로를 확인하세요.",
     ],
   },

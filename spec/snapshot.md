@@ -622,7 +622,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | --- | --- | --- |
 | `symbol-collision` | several distinct definitions share one symbol | `keys`: the group, then its members |
 | `undecodable-document` | a document's position encoding is unspecified | `file` |
-| `document-outside-root` | a document's path is absolute or resolves outside the root; the file is never opened | `file` when the index gave a valid relative path that escapes through a link; otherwise one row for all such documents with `count` |
+| `document-outside-root` | a document's path is not a valid path, for example absolute or with a `.` segment, or resolves outside the root, which in a composite snapshot is the directory of its scope; the file is never opened | `file` when the index gave a valid relative path that escapes through a link; otherwise one row for all such documents with `count` |
 | `source-unavailable` | a document's file is missing or unreadable | `file` |
 | `position-out-of-range` | positions fall outside their line or inside a multi-byte character, or a call site names a file that cannot be read inside the root; the facts are dropped | `file`, `count`, and `layer` for an adapter-supplied position |
 | `unattributed-references` | references in a file lie in no body | `file`, `count` |

@@ -15,6 +15,9 @@ change may break compatibility, and an entry here says so when it does.
 - `gosanja adapter list` escapes characters that reverse the direction of text, as it does
   control characters.
 - `gosanja-schema` has `GapRow::explains_missing_document`.
+- The snapshot specification says that a `document-outside-root` gap with a `count` stands for
+  documents whose path is not valid, such as `./src/lib.rs`, and the viewer's help on this gap says
+  so too. What the engine records is the same.
 
 ## 0.13.0
 
