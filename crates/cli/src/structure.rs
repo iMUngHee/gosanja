@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -13,6 +13,7 @@ use crate::input::{Checked, checked, checked_with_policy};
 
 mod attachment;
 mod builds;
+mod cycles;
 mod diagram;
 mod draft;
 mod evaluate;
@@ -32,7 +33,7 @@ enum Request<'a> {
 }
 
 impl<'a> Request<'a> {
-    fn parse(command: &std::ffi::OsStr, options: &'a Options) -> Result<Self, Failure> {
+    fn parse(command: &OsStr, options: &'a Options) -> Result<Self, Failure> {
         let request = match (
             command.to_str(),
             options.positional.as_slice(),
@@ -235,16 +236,22 @@ fn json_output(options: &Options) -> Result<bool, Failure> {
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
-    let start = Instant::now();
     let Some((command, args)) = args.split_first() else {
-        return Err(usage("expected draft, diagram, check, review or explain"));
+        return Err(usage(
+            "expected draft, diagram, cycles, check, review or explain",
+        ));
     };
     match command.to_str() {
-        Some("draft") => return draft::run(args),
-        Some("diagram") => return diagram::run(args),
-        Some("review") => return review(args),
-        _ => {}
+        Some("draft") => draft::run(args),
+        Some("diagram") => diagram::run(args),
+        Some("cycles") => cycles::run(args),
+        Some("review") => review(args),
+        _ => check_or_explain(command, args),
     }
+}
+
+fn check_or_explain(command: &OsStr, args: &[OsString]) -> Result<(), Failure> {
+    let start = Instant::now();
     let options = Options::parse_with_repeated(
         args,
         &["--config", "--format", "--config-only"],

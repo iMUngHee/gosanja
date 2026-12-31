@@ -7,6 +7,7 @@ use super::graph::{Graph, Kind, number};
 use super::reach::{Direct, Reach};
 use super::target::{Targets, written};
 use super::unknown::{Place, Words};
+use crate::command::Count;
 
 /// How many lines a list has before it gives way to a count.
 const USES: usize = 50;
@@ -30,16 +31,6 @@ pub(super) struct Report<'a, 'g> {
     pub(super) lost: Vec<String>,
     pub(super) snapshot_id: &'g str,
     pub(super) detail: Detail,
-}
-
-/// A count with its noun, which takes an s for any number but one.
-struct Count<'a>(usize, &'a str);
-
-impl Display for Count<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let plural = if self.0 == 1 { "" } else { "s" };
-        write!(f, "{} {}{plural}", self.0, self.1)
-    }
 }
 
 impl Display for Report<'_, '_> {

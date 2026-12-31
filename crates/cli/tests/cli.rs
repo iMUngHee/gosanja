@@ -247,6 +247,7 @@ fn a_usage_error_shows_the_forms_of_its_command_only() {
             "",
             &[
                 "structure check",
+                "structure cycles",
                 "structure diagram",
                 "structure draft",
                 "structure explain",

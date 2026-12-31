@@ -184,12 +184,14 @@ pairs, also in `--brief`. Keep the two counts separate. A drop never cancels
 a new violation. Renames and deletions can also cause a drop. Suppress both
 figures when pair comparison is held.
 
-**Proposed for the cycle inspector.** Offer a short list of directions
-that would split the selected group. Show the source line, site count,
-predicted group sizes and remaining cyclic files. For an agent, include
-the snapshot identity and the exact check to run again. If no individual
-removal splits a group, say so. The four-file group after this edit was
-such a case.
+**Implemented as `gosanja structure cycles`.** It lists the directions that
+would split each group with the source lines, the number of sites, what they
+refer to, and the predicted sizes of the remaining groups. The output ends
+with the identity of the snapshot. If no individual removal splits a group,
+it says so. The four-file group after this edit was such a case.
+
+**Proposed for the cycle inspector of the viewer.** Offer the same list for
+the selected group.
 
 **Limits.** The simulation assumes no replacement edges. A real edit may
 introduce some. Thirty previously unobserved paths remained in review.

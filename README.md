@@ -155,6 +155,13 @@ draw them as a Mermaid flowchart, which GitHub renders in a Markdown file:
 gosanja structure diagram ../after.gj > modules.mmd
 ```
 
+Files that all depend on each other in a circle are hard to change one at a time. To see which ones do,
+and which single dependency to remove to split them:
+
+```sh
+gosanja structure cycles ../after.gj
+```
+
 The [structure policy guide](docs/structure-policy.md) has the rest.
 
 ## Documentation

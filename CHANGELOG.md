@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### What splits a cycle
+
+- Add `gosanja structure cycles <snapshot>`. It lists the files that all reach
+  each other and the dependencies that each split such a group when it alone is
+  removed, with the lines to change and what is left. It needs no policy.
+  `--rule` asks the same about the modules of a policy. See the
+  [structure policy guide](docs/structure-policy.md#splitting-a-cycle).
+
 ### A picture of the modules
 
 - Add `gosanja structure diagram <snapshot>`. It writes the modules of a

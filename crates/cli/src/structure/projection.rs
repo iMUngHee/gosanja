@@ -33,9 +33,13 @@ pub(super) struct Impact {
 }
 
 impl Impact {
-    pub fn broad(&self, (from, to): Pair) -> bool {
-        self.scope_unavailable
-            || self.incident.contains(&from)
+    pub fn broad(&self, pair: Pair) -> bool {
+        self.scope_unavailable || self.names(pair)
+    }
+
+    /// Whether the doubt is about an end of this direction and not about the whole snapshot.
+    pub fn names(&self, (from, to): Pair) -> bool {
+        self.incident.contains(&from)
             || self.incident.contains(&to)
             || self.outgoing.contains(&from)
     }
@@ -139,6 +143,12 @@ impl<'a> Graph<'a> {
                 .workspace
                 .as_ref()
                 .is_some_and(|workspace| workspace.has_missing_site(pair))
+    }
+
+    /// Whether the snapshot was made without a layer that the rule needs.
+    pub fn lacks_a_layer(&self) -> bool {
+        let mut notes = self.notices.iter();
+        notes.any(|note| note.reason == "required-layer-unavailable")
     }
 
     pub fn is_test_file(&self, path: &str) -> bool {

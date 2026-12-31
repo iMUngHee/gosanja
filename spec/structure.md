@@ -119,6 +119,25 @@ the verdict, `2` for a policy without a matching rule and for a snapshot
 without a layer that the rule needs, and `3` for a snapshot it cannot read.
 The layout of the text is for renderers and people, and its wording may change.
 
+`structure cycles SNAPSHOT` writes text and no report. Without `--rule` it
+groups by file, places references as `target-placement = "unique-group"`
+does, leaves out targets of the kinds `rust:module` and `go:package`, and
+leaves out tests when every scope with a base layer has the layers that tell
+them. A scope without a base layer is named in the text. `--rule NAME`
+selects a rule of the policy, which `--config` or `--snapshot-config` can
+name, and takes its scope, groups and settings. It reads all sites whatever
+the rule's `reference-site`. The rule's `kind` and its `allowed` list do not
+matter. A direction is listed when the members of its cycle no longer all
+reach each other once that direction alone is removed. The text also counts
+the groups that may have more references than the snapshot settles, and
+`--all` names them. The causes are those for which a check holds a direction,
+and for workspace packages also an unresolved external reference or a
+relation without a site. When it can be any group, the text says that
+instead. The command exits `0` when it has written the text, `2` for an
+unknown rule, for a snapshot without a layer that the named rule needs and
+for one without any base layer, and `3` for a snapshot it cannot read. The
+wording may change.
+
 Each `--require-file PATH` on `review` asserts that the current snapshot
 shows an indexed document and at least one applicable rule places it in a
 group. A file row without a language, definition or declaration is

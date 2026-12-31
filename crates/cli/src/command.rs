@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::fmt::{self, Display, Formatter};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,7 @@ pub(super) const USAGE: &str = "usage:
   gosanja impact <snapshot> <name | file | file:line>... [--depth <steps>] [--all]
   gosanja structure draft <snapshot> [<directory>...]
   gosanja structure diagram <snapshot> [--config <path> | --snapshot-config] [--rule <name>]
+  gosanja structure cycles <snapshot> [--rule <name>] [--config <path> | --snapshot-config] [--all]
   gosanja structure check <snapshot> [--previous <snapshot>]
                           [--config <path> | --snapshot-config] [--format text|json] [--timings]
   gosanja structure check <snapshot> --also <snapshot> [--also <snapshot>]...
@@ -121,6 +123,16 @@ pub(super) fn written(result: io::Result<()>) -> Result<(), Failure> {
             Err(fail(INPUT_FAILED, error.to_string()))
         }
         _ => Ok(()),
+    }
+}
+
+/// A count with its noun, which takes an s for any number but one.
+pub(super) struct Count<'a>(pub(super) usize, pub(super) &'a str);
+
+impl Display for Count<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let plural = if self.0 == 1 { "" } else { "s" };
+        write!(f, "{} {}{plural}", self.0, self.1)
     }
 }
 

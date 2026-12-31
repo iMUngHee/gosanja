@@ -14,6 +14,8 @@ mod draft;
 mod explain;
 #[path = "structure_policy/inputs.rs"]
 mod inputs;
+#[path = "structure_policy/listed_cycles.rs"]
+mod listed_cycles;
 #[path = "structure_policy/review.rs"]
 mod review;
 #[path = "structure_policy/support.rs"]

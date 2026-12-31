@@ -165,6 +165,12 @@ impl<'a> Observations<'a> {
         self.missing_sites.contains(&pair)
     }
 
+    /// The directions with a reference that has no place among the edges.
+    pub(in crate::structure) fn unplaced(&self) -> impl Iterator<Item = Pair> {
+        let external = self.external.keys().map(|&(pair, _)| pair);
+        external.chain(self.missing_sites.iter().copied())
+    }
+
     pub(in crate::structure) fn external_count(&self, pair: Pair, test: bool) -> usize {
         self.external
             .get(&(pair, test))

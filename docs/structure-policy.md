@@ -124,6 +124,66 @@ The command exits with 0 when there are violations. Use [`gosanja structure
 check`](#rules-and-verdicts) to fail a build. It refuses a policy without a rule between modules or
 workspace packages, and a snapshot without the layers that the rule needs.
 
+## Splitting a cycle
+
+```sh
+gosanja structure cycles ../map
+```
+
+`cycles` lists the groups of files that all reach each other by references, the largest first, and the
+directions that each split a group when it alone is gone. It needs no policy.
+
+```text
+1 cycle with 4 of 6 files. Tests are left out.
+
+4 files with 5 directions between them
+  src/cart.ts
+  src/orders.ts
+  src/price.ts
+  src/store.ts
+  Removing any one of 5 directions splits it. The most effective first:
+    src/cart.ts -> src/orders.ts
+      1 reference to submit at src/cart.ts:21
+      leaves a cycle of 2 files, and 2 files in none
+    src/price.ts -> src/cart.ts
+      2 references to Cart at src/price.ts:3,9
+      leaves a cycle of 2 files, and 2 files in none
+    ...
+```
+
+The first direction leaves the fewest pairs of files that reach each other. Where two leave the same
+number, the one with fewer references comes first. Removing a direction means that all its references go
+and that nothing takes their place, neither directly nor through other files. This is computed from
+the snapshot. Edit the code, index again and run the command on the new snapshot to see what happened.
+A frequent direction often splits nothing, because other files lead the same way. When no single
+direction splits a group, the command says so.
+
+Which of the directions should go is your decision. The names after `to` are what the one file uses
+of the other. When there are few of them, moving them to a file of their own can be enough.
+
+- **Rust.** A path such as `crate::order::Id` counts for the file of `Id` and not for those of the modules
+  on the way. `mod order;` and `pub(crate)` do not count either. The use of a module that only re-exports
+  `Id` is lost with them. The first line says that references to `rust:module` are left out.
+- **Go.** The compiler refuses cycles between packages, so each group is inside one package. References to
+  a package itself (`go:package`), such as an import, cannot be part of a group and are left out.
+- **Tests** are left out by the marks of the [syntax and build layers](#test-code). When a part of the
+  snapshot lacks them, tests count like other code, and the first line says so.
+
+`--rule <name>` takes the groups, the scope and the other settings of a rule in `gosanja.toml`, or in
+the policy that `--config` or `--snapshot-config` selects. With a rule that has `group-by = "module"`
+the command lists the modules in a circle. It lists every reference of a direction, also under a rule
+with `reference-site = "first"`, because a direction is gone only with its last one. `--all` lists
+everything that is cut otherwise.
+
+A section "Not covered above" follows when the snapshot does not settle every reference. A file
+can be missing from the index, a reference can have more than one possible place, or an adapter can
+have failed. The section says how many files or modules this concerns, or that it can be any of them.
+A listed direction that can have more references because of a certain file or module says so. With
+`--rule` the command refuses a snapshot without a layer that the rule needs.
+
+The command exits with 0 whether or not there are cycles. To fail a build when they grow, use a
+[`no-cycle-regression` rule](#rules-and-verdicts).
+
 ## Reading a policy
 
 `explain` accepts a declared module or a repository-relative file. It prints the

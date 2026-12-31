@@ -231,6 +231,14 @@ impl Rule {
         })
     }
 
+    /// Leaves the groups and what counts as a reference, and drops the verdict. All sites count,
+    /// because a direction is gone only with its last reference.
+    pub fn ask_for_directions(&mut self) {
+        self.kind = Kind::AllowedDependencies;
+        self.allowed = None;
+        self.reference_site = Some(Sites::All);
+    }
+
     pub fn permits(&self, from: &str, to: &str, test: bool) -> bool {
         self.allowed
             .iter()
