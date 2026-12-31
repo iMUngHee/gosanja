@@ -1033,3 +1033,115 @@ relation rows and removed 46. External rows did not change. The two
 new files are `src/source-names.ts` and `test/file-identity.test.ts`.
 The new source naming module refers to `paths` and `vendor.d`, and
 `base` no longer refers directly to `vendor.d`.
+
+## diff (0.9.0 -> 0.10.0, tool-version: 0.10.0)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.9.0`,
+`5fe70095cf514305e14db1e45a7fcb3bbbd0e0e2`. The new source is the
+0.10.0 release source commit `67c8f155969067869567d79ac9854841ac1cc1cc`.
+Gosanja 0.10.0 and the explicit adapters from the new source indexed
+both archives with base and syntax, without embedded source or a
+structure report. Each run had a fresh cache and output directory.
+
+All 12 snapshots validated against their source roots with schema 0.11
+and both requested layers present. Repeating the 6 measurements and
+the 3 diffs gave byte-identical outputs. The diffs use schema 0.12.
+The old column measures 0.9.0 with the new adapters. For example, the
+Go adapter now assigns file-level imports to their packages, and the
+Rust adapter records platform exclusions.
+
+### Rust workspace (0.9.0 to 0.10.0)
+
+Both sides used Rust adapter 0.10.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.4` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.9.0 | 0.10.0 |
+| --- | ---: | ---: |
+| Indexed files | 230 | 246 |
+| Entities | 5,928 | 6,388 |
+| Externals | 2,089 | 2,215 |
+| Relations | 87,906 | 96,110 |
+| Source module pairs | 315 | 336 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 76 | 77 |
+| Gaps | 6,194 | 6,669 |
+| Open calls | 104 | 108 |
+
+The diff added 485 entities, removed 25 and changed 235. It added 141
+external rows and removed 15, added 9,018 relation rows and removed 814,
+and produced 41 rename candidates. The Rust adapter gained 6 files and
+the CLI gained 11 and lost `structure/input.rs`. Of the 22 new module
+pairs, 17 involve the CLI's `impact` or shared `input` module. The other
+5 link the adapter to the schema. The adapter's `build` module no longer
+refers to `result`.
+
+The table applies the 0.10.0 policy to both snapshots. Each has 15
+`build-constraint` gaps covering the Windows test file and 14 ranges
+in other files. The 0.9.0 policy leaves 15 holds on the old snapshot.
+The 0.10.0 policy sets `selected-builds-only = true` and leaves no holds
+on either snapshot. This checks only the selected Linux build.
+
+Opaque regions rose from 6,054 to 6,526. The two largest increases were
+83 in the CLI's impact tests and 77 in its structure tests across builds.
+The impact tests and `syntax/test_gate.rs` each gained 2 open calls.
+The latter lost one overlapping body, leaving 4 in the workspace.
+Unanchored rows stayed at 16. The extra unreferenced candidate is
+`Items::node`, called inside the `nested!` macro in `syntax/test_gate.rs`.
+
+### Go adapter (0.9.0 to 0.10.0)
+
+Both sides used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. The embedded
+indexer and vendor trees contributed zero files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.9.0 | 0.10.0 |
+| --- | ---: | ---: |
+| Indexed files | 46 | 51 |
+| Entities | 552 | 627 |
+| Externals | 526 | 660 |
+| Relations | 6,937 | 7,938 |
+| Source module pairs | 19 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 28 | 35 |
+| Open calls | 16 | 22 |
+
+The diff added 77 entities, removed 2 and changed 20. It added 134
+external rows and 1,021 relation rows, removed 20 relation rows and
+produced 3 rename candidates. Of the 5 new files, 3 are in
+`internal/load`, one handles targets in `internal/base` and one tests
+build selection in the command. Both `internal/base` and `internal/syntax`
+now refer to `internal/load`.
+
+Four new open calls are in `internal/load/load.go` and 2 in the command's
+`main.go`. One more overlapping body in `internal/env/env.go` brings the
+total to 12. Both builds skip `live_test.go` under its build constraint.
+
+### TypeScript adapter (0.9.0 to 0.10.0)
+
+Both sides used TypeScript adapter 0.4.0 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.16`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.9.0 | 0.10.0 |
+| --- | ---: | ---: |
+| Indexed files | 59 | 62 |
+| Entities | 1,858 | 1,923 |
+| Externals | 700 | 705 |
+| Relations | 6,235 | 6,519 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 62 | 63 |
+| Gaps and open calls | 11 | 11 |
+
+The diff added 72 entities, removed 7 and changed 24. It added 5 external
+rows and 297 relation rows, removed 13 relation rows and produced no
+rename candidates. The 3 new files test constructors, the automatic JSX
+runtime and large sources. The source module pairs stayed the same.
+The extra unreferenced candidate is the `.json` property in
+`src/syntax/layer.ts`. The code reads the table by file extension, so
+there is no direct reference to that property.
