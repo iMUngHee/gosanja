@@ -135,7 +135,7 @@ test("a Korean Summary gap tile opens the localized reason and full file path", 
   await page.getByRole("link", { name: /^색인하지 못한 곳/ }).press("Enter");
   const panel = page.locator(".map-selection").getByRole("tabpanel");
   const kind = await openGapKind(page, "skipped-file");
-  await expect(kind).toContainText("계층이 처리하지 못한 파일을 보고함");
+  await expect(kind).toContainText("파일 전체 또는 일부가 색인에서 빠짐");
   const file = panel.getByRole("button", {
     name: /src\/Badge\.svelte/,
   });

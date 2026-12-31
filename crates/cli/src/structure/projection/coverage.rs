@@ -44,14 +44,14 @@ fn scope_groups(graph: &Graph<'_>, scope: &str) -> Vec<usize> {
         .collect()
 }
 
-pub(super) fn document_missing(gap: &GapRow) -> bool {
+pub(in crate::structure) fn document_missing(gap: &GapRow) -> bool {
     matches!(
         gap.gap,
         GapKind::SourceUnavailable
             | GapKind::UndecodableDocument
             | GapKind::DocumentOutsideRoot
             | GapKind::UnknownFile
-    ) || gap.gap == GapKind::SkippedFile && gap.layer == Some(Layer::Base)
+    ) || gap.gap == GapKind::SkippedFile && gap.loses_base_facts()
 }
 
 fn group_coverage<'a>(

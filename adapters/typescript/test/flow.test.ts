@@ -582,3 +582,10 @@ test("a class or namespace whose members all have rows has an empty outline, dec
   assert.ok(!relations.some((row) => row.rel === "call" && onLine50(row.evidence)));
   assert.ok(!gaps.some((row) => row.file === S && (row.range as number[] | undefined)?.[0] === 50));
 });
+
+test("an import alone does not give the file a project input or a document", () => {
+  assert.deepEqual(
+    gaps.filter((gap) => gap.code === "unobserved-source").map((gap) => gap.file),
+    ["extra/only-imported.ts"],
+  );
+});

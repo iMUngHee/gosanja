@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Source files outside the index
+
+- Re-index TypeScript projects to find source paths the selected projects
+  did not account for. `gosanja structure review` lists each such file in
+  policy scope unless another scope accounts for it. With both `--brief`
+  and `--previous`, only newly listed paths appear by name. An import can
+  still use the file. Use `--require-file` to require indexing of a path.
+- The new base `skipped-file` code `unobserved-source` is advisory. Earlier
+  readers may hold a check on that code as they do for an unknown base skip.
+  The adapter contract and snapshot and structure report schemas are unchanged.
+
 ## 0.11.1
 
 Re-index TypeScript projects. `gosanja impact` now follows objects and

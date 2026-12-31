@@ -428,9 +428,43 @@ pub(in crate::structure) fn write_brief(
     Ok(())
 }
 
+fn write_unobserved(
+    review: &super::review::Review<'_>,
+    brief: bool,
+    mut out: impl Write,
+) -> io::Result<()> {
+    if review.unobserved.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "  Source files not accounted for by this index ({})",
+        review.unobserved.len()
+    )?;
+    let mut repeated = 0;
+    for file in &review.unobserved {
+        if brief && review.previously_unobserved.contains(file) {
+            repeated += 1;
+        } else {
+            writeln!(out, "    {file}")?;
+        }
+    }
+    if repeated > 0 {
+        writeln!(
+            out,
+            "    {repeated} already listed in the previous snapshot · omit --brief to see all paths"
+        )?;
+    }
+    writeln!(
+        out,
+        "  Check which build or project should include them. This list does not change the verdict."
+    )
+}
+
 pub(in crate::structure) fn write_review(
     review: &super::review::Review<'_>,
     previous_id: Option<&str>,
+    brief: bool,
     mut out: impl Write,
 ) -> io::Result<()> {
     use super::review::{FileStatus, Finding};
@@ -441,6 +475,7 @@ pub(in crate::structure) fn write_review(
             "previous policy {id} · permissions compared on the current snapshot"
         )?;
     }
+    write_unobserved(review, brief, &mut out)?;
     for (file, state) in &review.required {
         let message = match state {
             FileStatus::NotIncluded => "not-included by policy",

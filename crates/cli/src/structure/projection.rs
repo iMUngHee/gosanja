@@ -14,7 +14,8 @@ mod entities;
 mod test_code;
 pub(super) mod workspace;
 
-use coverage::{add_coverage, document_missing, scope_for, scope_overlaps};
+pub(super) use coverage::document_missing;
+use coverage::{add_coverage, scope_for, scope_overlaps};
 use edges::add_edges;
 pub(super) use entities::definition_paths;
 use entities::{index_entities, workspace_membership};

@@ -237,6 +237,27 @@ written back byte for byte, in their order. Each dropped document is a
 | `source-too-large` | a configured file of more than 1,000,000 bytes, not counting a leading byte order mark, which scip-typescript skips |
 | `configured-source-omitted` | another configured file for which scip-typescript wrote no document |
 
+A separate base skip, `unobserved-source`, lists a source path with neither a
+document nor a skip above. It can be imported or belong to a configuration
+outside the selected graph. For example, `extra/only-imported.ts` in
+`fixtures/ts-flow` is imported by `src/flow.ts`. Neither project lists the file.
+`gosanja structure review` shows these paths without holding the check.
+
+The adapter examines names in the package of each selected or referenced
+configuration. The nearest `package.json` up to the root marks the package,
+with the root as fallback. A nested package needs its own selected configuration.
+The inventory covers TypeScript extensions, JavaScript where the package's
+projects load it, and Svelte where a project selects Svelte. It skips links,
+nonportable paths, `.git`, `node_modules`, `vendor`, `target`, `dist`, `coverage`,
+`generated` and `__generated__`. It skips configured output and declaration
+directories unless they contain selected inputs or lead to a selected
+package. In these mixed directories the inventory ignores JavaScript and
+declaration files, even handwritten ones, because they can be compiler
+output. The adapter applies regular `.gitignore` files from the root down,
+case-sensitively, without consulting Git's index or global settings. These
+filters affect only the extra inventory. A directory or ignore file the
+adapter cannot read leaves a `source-inventory-incomplete` diagnostic.
+
 A `.json` file that a project configures is a file of the map like any other: the file and each
 property name are definitions, and a reference to them ends there. The properties are numbered
 as the members of an object literal are. JSON has no reference of its own and no declaration for

@@ -632,7 +632,7 @@ Sorted by (`gap`, `file`, `range`), absent fields first.
 | `unanchored` | an anchor matched no definition or several | `layer`, `anchor` |
 | `open-call` | a reported call without a local `target` whose callee token matches no reference, or which has no callee token | `file`, `range`: the callee token in the first case, the whole call node in the second |
 | `opaque-region` | the syntax layer marked a region as unreadable | `file`, `range`, `keys`: the entity |
-| `skipped-file` | an adapter layer reported a file it was meant to cover and could not process, in whole or in part | `file`, `layer`, `code`; optional `range` for a base build constraint, one row per distinct file, range and code of a layer |
+| `skipped-file` | an adapter layer left out some or all of a file, or recorded an unobserved source path | `file`, `layer`, `code`; optional `range` for a base build constraint, one row per distinct file, range and code of a layer |
 | `unknown-build-context` | call evidence names a build context the adapter did not report | `layer`, `count` |
 | `unknown-value` | rows were skipped under the compatibility rules | `layer`, `count` |
 | `unresolved-root` | a target's root did not resolve to an entity | `layer`, `target`, and `anchor` in snapshot coordinates when the root kept one |
@@ -669,7 +669,10 @@ A `skipped-file` gap has `file`, `layer`, `code` and `src`, and none of `count`,
 nonempty and in an indexed file. Without a range the file need not be listed in
 `files.jsonl`. The engine records
 what the adapter reported and does not open the file. The layer named in `src` is the field
-`layer`, and it may be `base`. On a row of layer `syntax`, the code `test-rows-incomplete` says
+`layer`, and it may be `base`. A base skip with code `unobserved-source` lists a
+source path the adapter found but could not account for in the selected index.
+It gives no evidence of lost base facts. A reader cannot infer that the file
+is unused or that the inventory lists every source on disk. On a row of layer `syntax`, the code `test-rows-incomplete` says
 that only the evidence for the entities' own `test` is incomplete, as
 [adapter-contract.md](adapter-contract.md#test-rows) defines it. The attributes and the other
 facts of the file's syntax rows are then as complete as its other gaps say. An attribute

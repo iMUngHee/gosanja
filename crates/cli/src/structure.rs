@@ -202,10 +202,11 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
         .as_ref()
         .map(|(_, bytes)| bundle::policy_id(bytes.as_bytes()));
     let mut out = io::stdout().lock();
+    let brief = options.has("--brief");
     written(
-        report::text::write_review(&review, previous_id.as_deref(), &mut out)
+        report::text::write_review(&review, previous_id.as_deref(), brief, &mut out)
             .and_then(|()| {
-                if options.has("--brief") {
+                if brief {
                     report::text::write_brief(&report, &mut out)
                 } else {
                     report::text::write_text(&report, &mut out)

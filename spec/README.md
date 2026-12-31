@@ -77,6 +77,10 @@ The composite profiles were classified this way:
 
 Other current profiles were classified this way:
 
+- **Adapter contract 0.9, snapshot schemas 0.11 and 0.12, `unobserved-source`.**
+  The code of a skipped file is open. An earlier reader can treat this
+  advisory code as loss of base facts. No fields or status meanings change.
+
 - **Adapter contract 0.9.** The manifest gains the optional `selects`, `index` the options
   `--target` and `--features`, which the engine passes only to an adapter that lists them, and
   `result.json` the optional `context` and `inactive` sites (minor). The code

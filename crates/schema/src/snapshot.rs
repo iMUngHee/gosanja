@@ -860,6 +860,15 @@ pub struct GapRow {
 }
 
 impl GapRow {
+    /// A source path found beside the indexed inputs, without evidence that this
+    /// build was meant to index it. It does not account for any lost facts.
+    #[must_use]
+    pub fn unobserved_source(&self) -> bool {
+        self.gap == GapKind::SkippedFile
+            && self.layer == Some(Layer::Base)
+            && self.code.as_deref() == Some("unobserved-source")
+    }
+
     /// Whether facts of the base layer were lost: a document, the position of a reference or a
     /// row. A relation that is absent from the named file or scope may then exist in the code.
     #[must_use]
@@ -870,7 +879,7 @@ impl GapRow {
             | GapKind::UndecodableDocument
             | GapKind::DocumentOutsideRoot
             | GapKind::UnknownFile => true,
-            GapKind::SkippedFile => self.layer == Some(Layer::Base),
+            GapKind::SkippedFile => self.layer == Some(Layer::Base) && !self.unobserved_source(),
             GapKind::PositionOutOfRange => base,
             GapKind::UnknownValue => base || self.layer == Some(Layer::Unknown),
             _ => false,

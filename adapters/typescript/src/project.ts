@@ -18,6 +18,8 @@ export interface Project {
   rel: string;
   /** The project's configured files, absolute, in the compiler's spelling. */
   fileNames: string[];
+  extensions: string[];
+  outputs: string[];
   references?: boolean;
 }
 
@@ -171,6 +173,10 @@ function visit(walk: Walk, projectRoot: string): void {
     config,
     rel,
     fileNames,
+    extensions: loadable,
+    outputs: [parsed.options.outDir, parsed.options.declarationDir].filter(
+      (dir) => dir !== undefined,
+    ),
     ...(parsed.projectReferences?.length && { references: true }),
   });
 }

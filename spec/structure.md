@@ -63,7 +63,9 @@ For each build, a base-layer `skipped-file` with code `build-constraint`
 without a range is covered if that path occurs in another build's files in
 the same set. A gap with a range needs another build that indexed the
 file without excluding any part of that range. Such a path can establish
-that a declared group has files in scope. Other gaps retain their effect.
+that a declared group has files in scope. A base skip with code `unobserved-source` is an observation note in
+single and multiple builds. It creates no file group and holds no judgment.
+Other gaps retain their effect.
 
 The policy's optional `scope.selected-builds-only` boolean defaults to
 false. When true, uncovered base build constraints become observation
@@ -86,7 +88,12 @@ dependencies under a comparable previous policy. It exits `4` for an
 indeterminate judgment, including an unavailable cycle comparison or a
 removed or incomparable rule, unless a violation takes precedence. It
 otherwise exits `0`. Review produces no JSON profile and does not change
-the check and explain reports.
+the check and explain reports. Review lists the distinct in-scope
+`unobserved-source` paths of the current snapshot, excluding paths with a
+file row or a gap that explains a missing document in any scope. With both
+`--brief` and `--previous`, review counts paths on both lists instead of
+printing them individually. Both lists use the current policy scope.
+An `unobserved-source` gap alone does not satisfy `--require-file`.
 
 `structure draft SNAPSHOT [DIRECTORY...]` writes a policy as TOML and no
 report. It exits `0` when it has written one, `2` for a snapshot without

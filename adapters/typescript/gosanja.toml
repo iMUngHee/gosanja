@@ -25,7 +25,7 @@ description = "Describes build targets and produces build facts."
 
 [[module]]
 name = "project"
-paths = ["src/project.ts", "src/project/roots.ts", "src/workspace.ts"]
+paths = ["src/project.ts", "src/project/roots.ts", "src/project/inventory.ts", "src/workspace.ts"]
 description = "Selects root configurations and walks their project references."
 
 [[module]]

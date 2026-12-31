@@ -11,9 +11,15 @@ function check(
   indexed: Indexed,
   files: string[],
   targets: string[],
+  unobserved: string[] = [],
 ): ReturnType<typeof readStream> {
   assert.equal(indexed.status, 0, indexed.stderr);
-  assert.deepEqual(indexed.result.layers.base, { status: "ok" });
+  assert.deepEqual(indexed.result.layers.base, {
+    status: "ok",
+    ...(unobserved.length && {
+      skipped: unobserved.map((file) => ({ file, code: "unobserved-source" })),
+    }),
+  });
   assert.deepEqual(indexed.result.layers.build, { status: "ok" });
   const stream = readStream(fs.readFileSync(path.join(indexed.out, "index.scip")));
   assert.deepEqual(
@@ -58,6 +64,7 @@ test("a read-only jsconfig uses compiler include, exclude and alias resolution",
       index(t, root, "base,build"),
       ["src/used.js", "src/main.js"],
       ["jsconfig.json"],
+      ["outside.js", "src/ignored.js"],
     );
     assert.equal(fileURLToPath(stream.metadata[0]!.projectRoot), root);
     const docs = stream.fields.flatMap((field) => (field.document ? [field.document] : []));

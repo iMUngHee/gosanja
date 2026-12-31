@@ -174,12 +174,12 @@ const kinds: Readonly<Record<string, Readonly<Record<Locale, Help>>>> = {
   "skipped-file": {
     en: [
       "A layer left some or all information out of this file.",
-      "The adapter reported that it skipped part or all of a file the layer was meant to cover. The reason is recorded as a code.",
+      "The diagnostic code tells you why. For unobserved-source, the adapter found a source file but could not confirm its use in this index.",
       "Check the file’s diagnostic code and the adapter documentation.",
     ],
     ko: [
-      "이 파일에서 계층이 처리하지 못한 정보가 있습니다.",
-      "어댑터가 처리할 파일에서 전체 또는 일부 작업을 건너뛰었다고 보고했습니다. 원인은 코드로 기록됩니다.",
+      "파일 전체나 일부가 색인에서 빠졌습니다.",
+      "진단 코드에 이유가 나옵니다. unobserved-source는 소스 파일을 찾았지만 이번 색인에서 쓰이는지 확인하지 못했다는 뜻입니다.",
       "파일의 진단 코드와 어댑터 문서를 확인하세요.",
     ],
   },

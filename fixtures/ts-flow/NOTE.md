@@ -27,7 +27,7 @@ multibyte character, for example on `flow.ts` line 11.
 | `src/commonjs.cjs` | Configured by the root project only. Its file and definitions have no test mark, although the fixture's test imports it. |
 | `packages/lib/src/index.ts` | Configured by `packages/lib/tsconfig.json` only. It is a document. |
 | `src/Badge.svelte` | Configured by the root project through its `.svelte` extension. It is not a TypeScript or JavaScript source, so it is absent from `files.jsonl`. |
-| `extra/only-imported.ts` | Configured by neither project. It has no document and is absent from `files.jsonl`. The symbol of `onlyImported` has no definition, and the reference at `flow.ts [47,13,25]` reaches it as an external. |
+| `extra/only-imported.ts` | Configured by neither project. Its path has an `unobserved-source` base skip. It has no document and is absent from `files.jsonl`. The symbol of `onlyImported` has no definition, and the reference at `flow.ts [47,13,25]` reaches it as an external. |
 
 Build targets are the two configs, keyed `tsconfig:tsconfig.json` and
 `tsconfig:packages/lib/tsconfig.json`, each of kind `project` and named by its path. The

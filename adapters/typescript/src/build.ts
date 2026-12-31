@@ -41,7 +41,7 @@ export function targetKey(rel: string): string {
 
 export function buildLayer(
   root: string,
-  projects: Project[],
+  projects: Pick<Project, "rel" | "fileNames" | "config">[],
   documents: Admitted[],
 ): { entry: Entry; rows: (TargetRow | FileRow)[] } {
   const targets = projects.map((project) => ({ project, key: targetKey(project.rel) }));

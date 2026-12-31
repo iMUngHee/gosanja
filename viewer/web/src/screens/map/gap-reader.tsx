@@ -165,6 +165,9 @@ export function GapReader({
                           {gap.anchor && (
                             <small>{anchorText(gap.anchor)}</small>
                           )}
+                          {gap.code === "unobserved-source" && (
+                            <small>{copy.unobservedSource}</small>
+                          )}
                           {(gap.code || detailText) && (
                             <small>
                               {gap.code && <code>{gap.code}</code>}

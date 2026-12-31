@@ -59,6 +59,11 @@ pub(super) fn find<'a>(
     Ok(targets)
 }
 
+fn numbered(text: &str) -> Option<(&str, u32)> {
+    let (path, number) = text.rsplit_once(':')?;
+    Some((path, number.parse().ok()?))
+}
+
 fn add<'a>(
     snapshot: &'a ReadSnapshot,
     graph: &Graph<'a>,
@@ -70,14 +75,10 @@ fn add<'a>(
         files.find(|file| *file == path)
     };
     let path = text.strip_prefix("./").unwrap_or(text);
-    let numbered = |text: &str| {
-        let (path, number) = text.rsplit_once(':')?;
-        Some((file(path)?, number.parse::<u32>().ok()?))
-    };
+    let indexed_line = |(path, line)| Some((file(path)?, line));
     // Compilers and search tools write a column after the line.
-    let at_line = numbered(path).or_else(|| {
-        let (path, column) = path.rsplit_once(':')?;
-        column.parse::<u32>().ok().and_then(|_| numbered(path))
+    let at_line = numbered(path).and_then(|location| {
+        indexed_line(location).or_else(|| numbered(location.0).and_then(indexed_line))
     });
     if let Some((file, line)) = at_line {
         let line = line
@@ -330,11 +331,16 @@ fn not_found(
     last: &str,
     called: &[&EntityRow],
 ) -> String {
-    let file = text.rsplit_once(':').map_or(text, |(file, _)| file);
+    let path = text.strip_prefix("./").unwrap_or(text);
+    let file = numbered(path).map_or(path, |(path, _)| {
+        numbered(path).map_or(path, |(file, _)| file)
+    });
     let left_out = snapshot
         .gaps
         .iter()
-        .any(|(_, gap)| gap.gap == GapKind::SkippedFile && gap.file.as_deref() == Some(file));
+        .map(|(_, gap)| gap)
+        .filter(|gap| gap.gap == GapKind::SkippedFile && gap.file.as_deref() == Some(file))
+        .min_by_key(|gap| gap.unobserved_source());
     let mut files = snapshot.files.iter().map(|(_, file)| file.path.as_str());
     let directory = text.trim_start_matches("./").trim_end_matches('/');
     let mut modules = snapshot.entities.iter().map(|(_, entity)| entity);
@@ -342,8 +348,19 @@ fn not_found(
         let named = entity.key == text || entity.name == text;
         named && graph.is_container(&entity.key) && entity.sites().next().is_some()
     });
-    if left_out {
-        format!("the snapshot leaves out {file}, which belongs to another build")
+    if let Some(gap) = left_out {
+        if gap.unobserved_source() {
+            format!(
+                "this index did not account for {file}. Check which build or project includes it"
+            )
+        } else if gap.code.as_deref() == Some("build-constraint") {
+            format!("the snapshot leaves out {file}, which belongs to another build")
+        } else {
+            format!(
+                "the adapter skipped {file} ({})",
+                gap.code.as_deref().unwrap_or("unknown")
+            )
+        }
     } else if files.any(|file| {
         let inside = file.strip_prefix(directory);
         inside.is_some_and(|inside| inside.starts_with('/'))

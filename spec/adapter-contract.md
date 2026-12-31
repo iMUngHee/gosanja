@@ -189,8 +189,13 @@ document what it means.
 `skipped` lets a layer succeed without hiding what it left out: a source file that does not
 parse, a file that is not valid text, or a file for which the layer reports some facts and had
 to leave others out; the `code` says which. `file` is a path relative to `--root` and `code`
-has the form of a diagnostic code. One code of the base layer has a fixed meaning,
-`build-constraint`: the language leaves the file out of the build that `context` names, and another
+has the form of a diagnostic code. A base layer may also report
+`unobserved-source` for a source path in its inventory that it cannot account for
+in this index. It does not use that code for a document it indexed, a known input
+it failed to analyse, or a known build constraint. The code makes no claim about
+whether any project uses the file.
+
+The base code `build-constraint` means the language leaves the file out of the build that `context` names, and another
 build may include it. A reader that has a snapshot of such a build may take the file's facts from
 there, so an adapter does not use the code for a file of this build that it failed to read or
 analyse. What remains of `result.json` once the engine has removed

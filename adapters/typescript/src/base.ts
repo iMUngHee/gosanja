@@ -19,6 +19,7 @@ import {
 import { childEnvironment } from "./env.ts";
 import { INDEXER_VERSION } from "./indexer.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
+import { unobservedSources } from "./project/inventory.ts";
 import { type Admitted, readStream, writeStream } from "./scip.ts";
 import type { RenderSite, RenderValues } from "./syntax/renders.ts";
 
@@ -167,6 +168,13 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     );
     const skipped = [...admission.skipped, ...omissions(root, graph.projects, emitted)];
     const diagnostics = [...graph.diagnostics];
+    const inventory = unobservedSources(
+      root,
+      graph.projects,
+      new Set([...emitted, ...skipped.map((skip) => skip.file)]),
+    );
+    for (const file of inventory.sources) skipped.push({ file, code: "unobserved-source" });
+    if (inventory.incomplete) diagnostics.push("source-inventory-incomplete");
     const unresolvedModules = readObservation(
       moduleOutput,
       "unresolved module sites",

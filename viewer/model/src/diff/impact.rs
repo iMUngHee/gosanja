@@ -256,10 +256,12 @@ fn observations(snapshot: &SnapshotModel, anchors: &[Anchor]) -> Vec<Observation
         for &id in &snapshot.files[file].gaps {
             let gap = &snapshot.tables.gaps[id];
             let observation = match gap.gap {
-                GapKind::SkippedFile => Some(Observation::FileFailure {
-                    kind: gap.gap,
-                    layer: gap.layer,
-                }),
+                GapKind::SkippedFile if !gap.unobserved_source() => {
+                    Some(Observation::FileFailure {
+                        kind: gap.gap,
+                        layer: gap.layer,
+                    })
+                }
                 GapKind::FailedLayer => Some(Observation::LayerFailure { layer: gap.layer }),
                 _ => gap
                     .range

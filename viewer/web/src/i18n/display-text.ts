@@ -312,8 +312,8 @@ const gapDescriptions: Record<string, readonly [string, string]> = {
     "호환성을 위해 일부 레코드를 건너뜀",
   ],
   "skipped-file": [
-    "A layer reported a file it could not process",
-    "계층이 처리하지 못한 파일을 보고함",
+    "A file was left out in whole or in part",
+    "파일 전체 또는 일부가 색인에서 빠짐",
   ],
   "unresolved-root": [
     "The target root could not be matched to an entity",

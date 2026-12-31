@@ -648,3 +648,35 @@ fn usage_is_checked_before_the_snapshot() {
     let output = gosanja(&["impact", "missing", "name"]);
     assert_eq!(output.status.code(), Some(3));
 }
+
+#[test]
+fn an_unobserved_source_does_not_imply_another_build() {
+    let snapshot = expected("ts-flow");
+    let file = "extra/only-imported.ts";
+    let message = refusal(&["impact", snapshot.to_str().unwrap(), file]);
+    assert!(
+        message.contains("this index did not account for extra/only-imported.ts"),
+        "{message}"
+    );
+    assert!(!message.contains("another build"));
+}
+
+#[test]
+fn a_missing_source_location_uses_the_most_specific_skip() {
+    let original = expected("ts-flow");
+    let location = "./extra/only-imported.ts:10:2";
+    let message = refusal(&["impact", original.to_str().unwrap(), location]);
+    assert!(
+        message.contains("this index did not account for extra/only-imported.ts"),
+        "{message}"
+    );
+    let both = edited(&original, "gaps", |rows| {
+        rows.replace("src/Badge.svelte", "extra/only-imported.ts")
+    });
+    let message = refusal(&[
+        "impact",
+        both.path().to_str().unwrap(),
+        "extra/only-imported.ts",
+    ]);
+    assert!(message.contains("unsupported-document"), "{message}");
+}

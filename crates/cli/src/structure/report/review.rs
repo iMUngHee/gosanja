@@ -10,6 +10,8 @@ use crate::structure::projection;
 
 pub(in crate::structure) struct Review<'a> {
     pub status: Status,
+    pub(super) unobserved: BTreeSet<&'a str>,
+    pub(super) previously_unobserved: BTreeSet<&'a str>,
     pub(super) required: BTreeMap<&'a str, FileStatus>,
     pub(super) findings: Vec<(&'a str, Finding<'a>)>,
 }
@@ -140,11 +142,35 @@ impl<'a> Review<'a> {
     }
 }
 
+fn unobserved<'a>(snapshot: &'a ReadSnapshot, policy: &Policy) -> BTreeSet<&'a str> {
+    let mut paths: BTreeSet<_> = snapshot
+        .gaps
+        .iter()
+        .filter(|(_, gap)| gap.unobserved_source())
+        .filter_map(|(_, gap)| gap.file.as_deref())
+        .filter(|path| policy.scope.contains(path))
+        .collect();
+    // A skip belongs to one scope. Another scope may have the document or explain its absence.
+    if !paths.is_empty() {
+        for (_, file) in &snapshot.files {
+            paths.remove(file.path.as_str());
+        }
+        for (_, gap) in &snapshot.gaps {
+            if let Some(path) = &gap.file
+                && projection::document_missing(gap)
+            {
+                paths.remove(path.as_str());
+            }
+        }
+    }
+    paths
+}
+
 pub(in crate::structure) fn assess<'a>(
     report: &Report<'a>,
     policy: &'a Policy,
     snapshot: &'a ReadSnapshot,
-    previous_snapshot: Option<&ReadSnapshot>,
+    previous_snapshot: Option<&'a ReadSnapshot>,
     prior: Option<&'a Policy>,
     paths: BTreeSet<&'a str>,
 ) -> Review<'a> {
@@ -160,6 +186,10 @@ pub(in crate::structure) fn assess<'a>(
         status: required
             .values()
             .fold(report.status, |status, file| status.max(file.status())),
+        unobserved: unobserved(snapshot, policy),
+        previously_unobserved: previous_snapshot
+            .map(|input| unobserved(input, policy))
+            .unwrap_or_default(),
         required,
         findings: Vec::new(),
     };

@@ -21,7 +21,8 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   const help = page.getByRole("tooltip");
   await kind.hover();
   await expect(help).toContainText("unsupported-document");
-  await expect(help).toContainText("1 site");
+  await expect(help).toContainText("2 sites");
+  await expect(help).toContainText("unobserved-source");
   await expect(help).toContainText("Check the file’s diagnostic code");
   await page.mouse.move(0, 0);
   await expect(help).toBeHidden();
@@ -33,6 +34,14 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   await expect(help).toBeHidden();
 
   await openGapKind(page, "skipped-file");
+  await page
+    .locator(".map-gap-files")
+    .getByRole("button", { name: /only-imported\.ts/ })
+    .click();
+  await expect(page.locator(".map-gap-locations")).toContainText(
+    "Check which project or build includes this file",
+  );
+  await page.locator(".map-gap-current-file button").click();
   await page
     .locator(".map-gap-files")
     .getByRole("button", { name: /Badge\.svelte/ })
@@ -50,9 +59,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   const summary = page.getByRole("dialog", {
     name: "Unindexed places by kind",
   });
-  await summary
-    .getByText("A layer reported a file it could not process")
-    .hover();
+  await summary.getByText("A file was left out in whole or in part").hover();
   await expect(help).toContainText("unsupported-document");
   await expect(help).toContainText("Check the file’s diagnostic code");
   await page.keyboard.press("Escape");
@@ -66,7 +73,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
     .click();
   await page
     .getByRole("dialog", { name: "Unindexed places by kind" })
-    .getByText("A layer reported a file it could not process")
+    .getByText("A file was left out in whole or in part")
     .hover();
   await expect(help).toContainText("unsupported-document");
 });

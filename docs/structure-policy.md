@@ -183,6 +183,14 @@ gosanja structure review candidate --previous baseline \
   --config gosanja.toml --previous-config baseline.toml
 ```
 
+- **Source files outside the index.** Review lists each in-scope file with
+  the base code `unobserved-source` unless a scope recorded the file or
+  explained why it was skipped. With `--brief --previous BASELINE`, review
+  names newly listed paths and counts those already listed. Omit `--brief`
+  to see every path. Check the project configuration or try another build.
+  The file may still be imported. A
+  listing alone has no effect on the verdict. To require that a file be
+  indexed and placed, use [`--require-file`](#check-the-files-you-edited).
 - **Module assignment.** Each indexed file in scope must match exactly one
   module in each `group-by = "module"` rule. The rule's test-file exclusions
   still apply. If a dependency moves behind an unassigned file, the file

@@ -282,3 +282,13 @@ nor what it returns is typed.
 
 Known gaps of these measurements: five projects; Node 22 ran the adapter's tests and the
 fixtures, not these projects; macOS was not run.
+
+## Source inventory dependency, 2026-12-31
+
+The adapter pins `ignore` 7.0.17 for the rules in each package's `.gitignore`.
+https://registry.npmjs.org/ignore/-/ignore-7.0.17.tgz
+
+With Node 26.14.0, `npm install --offline --ignore-scripts --save-exact ignore@7.0.17`
+added one package. Its installed `package.json` and `LICENSE-MIT` give the MIT
+licence. The adapter uses the matcher on relative paths. It does not query
+the Git index or read a user's global excludes.

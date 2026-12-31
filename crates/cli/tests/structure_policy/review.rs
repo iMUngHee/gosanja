@@ -443,3 +443,75 @@ fn a_file_row_alone_does_not_confirm_indexing_a_required_document() {
         "{out}"
     );
 }
+
+#[test]
+fn unobserved_sources_are_listed_individually_without_holding_judgment() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let skip = |file: &str, code: &str| serde_json::json!({"gap":"skipped-file","layer":"base","file":file,"code":code,"src":"adapter:fixture/base"});
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let after = snapshot(
+        root,
+        "after",
+        &files,
+        vec![],
+        &[
+            skip("alpha/extra.rs", "unobserved-source"),
+            skip("alpha/lib.rs", "unobserved-source"),
+            skip("alpha/next.rs", "unobserved-source"),
+            skip("other/missing.rs", "unobserved-source"),
+            skip("outside.rs", "unobserved-source"),
+        ],
+    );
+    let policy = DIRECTIONS.replace("[scope]", "[scope]\nexclude = [\"outside.rs\"]");
+    fs::write(root.join("gosanja.toml"), policy).unwrap();
+    check(root, &after, None, 0);
+    let brief = review(root, &["--brief"], 0);
+    for file in ["alpha/extra.rs", "alpha/next.rs", "other/missing.rs"] {
+        assert!(brief.contains(file), "{brief}");
+    }
+    assert!(!brief.contains("outside.rs"));
+    assert!(!brief.contains("    alpha/lib.rs"), "{brief}");
+    snapshot(
+        root,
+        "earlier",
+        &files,
+        vec![],
+        &[skip("alpha/extra.rs", "unobserved-source")],
+    );
+    let compared = review(root, &["--brief", "--previous", "earlier"], 0);
+    assert!(!compared.contains("alpha/extra.rs"), "{compared}");
+    assert!(compared.contains("alpha/next.rs"), "{compared}");
+    assert!(compared.contains("1 already listed"), "{compared}");
+    assert!(review(root, &["--previous", "earlier"], 0).contains("alpha/extra.rs"));
+    assert!(review(root, &["--require-file", "alpha/extra.rs"], 4).contains("not indexed"));
+    let before = snapshot(
+        root,
+        "before",
+        &files,
+        vec![],
+        &[skip("alpha/code.rs", "included-source")],
+    );
+    check(root, &before, None, 4);
+    fs::write(root.join("gosanja.toml"), CYCLES).unwrap();
+    check(root, &after, Some(&after), 0);
+}
+
+#[test]
+fn a_specific_skip_explains_an_unobserved_source_without_lifting_the_hold() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).unwrap();
+    let gaps = ["build-constraint", "unobserved-source"].map(|code| {
+        serde_json::json!({"gap":"skipped-file","layer":"base","file":"alpha/other.rs","code":code,"src":"adapter:fixture/base"})
+    });
+    snapshot(
+        root,
+        "after",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![],
+        &gaps,
+    );
+    let brief = review(root, &["--brief"], 4);
+    assert!(!brief.contains("not accounted for"), "{brief}");
+}

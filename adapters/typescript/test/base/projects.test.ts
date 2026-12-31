@@ -120,6 +120,7 @@ test("a referenced config with an error is skipped as the indexer skips it, and 
   assert.deepEqual(base(indexed), {
     status: "ok",
     diagnostics: [{ code: "reference-config-invalid" }],
+    skipped: [{ file: "sub/b.ts", code: "unobserved-source" }],
   });
 });
 
@@ -175,7 +176,10 @@ test("ts-flow without the lib's package.json keeps the lib's document and names 
   const indexed = index(t, root, "base");
   assert.deepEqual(base(indexed), {
     status: "ok",
-    skipped: [{ file: "src/Badge.svelte", code: "unsupported-document" }],
+    skipped: [
+      { file: "extra/only-imported.ts", code: "unobserved-source" },
+      { file: "src/Badge.svelte", code: "unsupported-document" },
+    ],
   });
   const lib = readStream(fs.readFileSync(path.join(indexed.out, "index.scip"))).fields.find(
     (field) => field.document?.relativePath === "packages/lib/src/index.ts",
