@@ -1145,3 +1145,100 @@ runtime and large sources. The source module pairs stayed the same.
 The extra unreferenced candidate is the `.json` property in
 `src/syntax/layer.ts`. The code reads the table by file extension, so
 there is no direct reference to that property.
+
+## diff (0.10.0 -> 0.11.0, tool-version: 0.11.0)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.10.0`,
+`3140de9a8a33c618042bd04569534d4645a00d2f`. The new source is the
+0.11.0 release source commit `59a6225af5e2548a367f9c3f4850aa8a016e5a75`.
+Gosanja 0.11.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.10.0 to 0.11.0)
+
+Both sides used Rust adapter 0.11.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.4` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Indexed files | 246 | 250 |
+| Entities | 6,388 | 6,516 |
+| Externals | 2,215 | 2,219 |
+| Relations | 96,110 | 98,364 |
+| Source module pairs | 336 | 336 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 77 | 77 |
+| Gaps | 6,669 | 6,849 |
+| Open calls | 108 | 108 |
+
+The diff added 132 entities, removed 4 and changed 48. It added 4
+external rows and 2,423 relation rows, removed 169 relation rows and
+found 7 rename candidates. All 4 new files belong to the CLI. Two
+implement policy drafting and test classification. Two test these
+behaviours. The sets of source module pairs and unreferenced candidates
+stayed the same after ignoring line movement.
+
+All 180 additional gaps are opaque regions. The new test files for
+test marks and policy drafts account for 64 and 52 of them. The draft
+implementation accounts for 47. Both snapshots have 16 unanchored
+rows, 15 skipped files or regions and 4 overlapping bodies. The package
+check covers the selected Linux build.
+
+### Go adapter (0.10.0 to 0.11.0)
+
+Both sources used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+The Go sources did not change. The diff found no changes or rename
+candidates. Both snapshots have 12 overlapping bodies and one skipped
+file in addition to the 22 open calls.
+
+### TypeScript adapter (0.10.0 to 0.11.0)
+
+Both sources used TypeScript adapter 0.4.1 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.20`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.10.0 | 0.11.0 |
+| --- | ---: | ---: |
+| Indexed files | 62 | 66 |
+| Entities | 2,085 | 2,129 |
+| Externals | 707 | 707 |
+| Relations | 6,639 | 6,896 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 64 | 64 |
+| Gaps and open calls | 10 | 10 |
+
+The diff added 44 entities and 257 relations. It removed or changed
+none and found no external changes or rename candidates. The 4 new
+files test accessors, assignment patterns, the identity of literal
+members across projects and members of inline types. The module pairs,
+gap counts and unreferenced candidates stayed the same.
+
+The 0.10.0 source has more entities here than in the previous release
+measurement. The new indexer records members of inline types that the
+previous one missed. Both columns here use that same new indexer.
