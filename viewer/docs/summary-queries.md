@@ -18,24 +18,24 @@ figures.
 
 For cycles, a target without a primary definition also counts if all its
 declarations or all members of an overload group share one file. A path
-inherited solely from a parent does not count. The default `structure cycles`
-command can place a virtual target from its descendants instead. It also
-omits `go:package`, which the viewer retains when it has a unique file.
+inherited solely from a parent does not count. The default `structure
+cycles` command can place a virtual target from its descendants instead. It
+also omits `go:package`, which the viewer retains when it has a unique file.
 
-A reference to `rust:module` is excluded even when it names a
-module that re-exports a definition. The direction survives when another
-site on it targets an eligible definition. Other reference queries and
-policy verdicts keep their own rules.
+A reference to `rust:module` is excluded even when it names a module that
+re-exports a definition. The direction survives when another site on it
+targets an eligible definition. Other reference queries and policy verdicts
+keep their own rules.
 
 `SummaryView::cycle_splits` considers each directed pair of files in a
 selected cycle. Each result gives the number of eligible sites on that
 direction and the number of unordered file pairs that would lose mutual
-reachability if only that direction disappeared. An empty list means
-that no single direction splits the group. The method returns `None`
-outside a cycle or when the file count times the eligible direction count
-exceeds 1,048,576. This bounds repeated graph traversals in the worker.
-The browser also omits the list when a role filter or minimum above 1
-could hide the evidence behind a split.
+reachability if only that direction disappeared. An empty list means that no
+single direction splits the group. The method returns `None` outside a cycle
+or when the file count times the eligible direction count exceeds 1,048,576.
+This bounds repeated graph traversals in the worker. The browser also omits
+the list when a role filter or minimum above 1 could hide the evidence
+behind a split.
 
 All paths are included by default. To exclude tests, supply the selected
 policy rule's path pattern and the complete set of indexed paths matched by

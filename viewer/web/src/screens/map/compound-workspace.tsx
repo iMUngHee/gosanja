@@ -1713,6 +1713,10 @@ export function CompoundWorkspace({
       : policyMapDirection
         ? scene?.directions.indexOf(policyMapDirection)
         : undefined;
+  const split = scene?.cycle_analysis?.splits.find(
+    (row) => row.direction === directionId,
+  );
+  const splitTotal = split && scene?.directions[split.direction].references;
   const selected: MapItem | undefined =
     selectedId !== undefined
       ? { kind: "card", id: selectedId }
@@ -3088,6 +3092,14 @@ export function CompoundWorkspace({
               const evidence = (
                 <MapDependencyEvidence
                   detail={detail}
+                  splitBasis={
+                    split && splitTotal && split.references !== splitTotal
+                      ? copy.splitBasis(
+                          formatNumber(split.references),
+                          formatNumber(splitTotal),
+                        )
+                      : undefined
+                  }
                   unavailable={detailUnavailable}
                   drawnDirection={drawnDirection || !!neighborDirection}
                   filesOnly={!!neighborDirection}

@@ -465,6 +465,8 @@ pub struct MapLegacySelection {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct MapGroupRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts_in_cycle: Option<bool>,
     key: MapDependencyGroupKey,
     label: Option<String>,
     references: usize,
@@ -483,6 +485,8 @@ pub struct MapRoleCount {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct MapSiteRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts_in_cycle: Option<bool>,
     location: Option<Location>,
     target: Option<Location>,
     from: String,
@@ -1333,6 +1337,7 @@ fn dependency_page(
     };
     paged_dependencies(
         snapshot,
+        matches!(request.selection, MapSelectionKey::Direction { .. }).then_some(view),
         &dependencies,
         request.group.as_ref(),
         request.offset,
@@ -1354,6 +1359,7 @@ fn role_counts(
 
 pub(crate) fn paged_dependencies(
     snapshot: &SnapshotModel,
+    direction_view: Option<&SummaryView<'_, '_>>,
     dependencies: &Dependencies<'_>,
     group: Option<&MapDependencyGroupKey>,
     offset: usize,
@@ -1373,6 +1379,8 @@ pub(crate) fn paged_dependencies(
                         .items
                         .into_iter()
                         .map(|row| MapSiteRow {
+                            counts_in_cycle: direction_view
+                                .and_then(|view| view.counts_in_cycle(row.to)),
                             location: row.site.map(|site| {
                                 Location::range(site.file(), site.range())
                                     .with_kind(LocationKind::Reference)
@@ -1406,6 +1414,13 @@ pub(crate) fn paged_dependencies(
             .items
             .into_iter()
             .map(|row| MapGroupRow {
+                counts_in_cycle: match row.item {
+                    DependencyItem::DependingFile(_) => None,
+                    DependencyItem::ReferencedDefinition(key)
+                    | DependencyItem::UnplacedTarget(key) => {
+                        direction_view.and_then(|view| view.counts_in_cycle(key))
+                    }
+                },
                 key: row.item.into(),
                 label: match row.item {
                     DependencyItem::DependingFile(path) => path.map(str::to_owned),

@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use gosanja_structure_graph::{DEFAULT_EXCLUDED_KINDS, LayoutEdge, order, splits};
 
-use crate::{PageRequest, query::page_window};
+use crate::{PageRequest, SnapshotModel, query::page_window};
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId, StructureError, StructureModel};
@@ -20,6 +20,29 @@ pub(super) struct ReferencePair {
     sites: Vec<usize>,
     cycle_sites: usize,
     excluded_kind: bool,
+}
+
+enum CycleTarget {
+    Counted,
+    ExcludedKind,
+    Inherited,
+}
+
+// File projection already requires declarations or group members to share
+// a file. A path inherited from a parent alone provides no cycle evidence.
+fn cycle_target(snapshot: &SnapshotModel, id: usize) -> CycleTarget {
+    let entity = &snapshot.tables.entities[id];
+    if entity.def.is_none() && entity.decls.is_none() && snapshot.entities[id].members.is_empty() {
+        CycleTarget::Inherited
+    } else if entity
+        .kind
+        .as_deref()
+        .is_some_and(|kind| DEFAULT_EXCLUDED_KINDS.contains(&kind))
+    {
+        CycleTarget::ExcludedKind
+    } else {
+        CycleTarget::Counted
+    }
 }
 
 pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> {
@@ -39,23 +62,13 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
             let mut sites = Vec::new();
             for (at, site) in edge.sites.iter().enumerate() {
                 let id = snapshot.relations[site.row].to as usize;
-                let entity = &snapshot.tables.entities[id];
-                if entity.def.is_some() {
+                if snapshot.tables.entities[id].def.is_some() {
                     sites.push(at);
-                } else if entity.decls.is_none() && snapshot.entities[id].members.is_empty() {
-                    // The file projection places declarations or group members
-                    // only if they share a file. A path inherited from a parent
-                    // alone provides no file evidence for a cycle.
-                    continue;
                 }
-                if entity
-                    .kind
-                    .as_deref()
-                    .is_some_and(|kind| DEFAULT_EXCLUDED_KINDS.contains(&kind))
-                {
-                    excluded_kind = true;
-                } else {
-                    cycle_sites += 1;
+                match cycle_target(snapshot, id) {
+                    CycleTarget::Counted => cycle_sites += 1,
+                    CycleTarget::ExcludedKind => excluded_kind = true,
+                    CycleTarget::Inherited => {}
                 }
             }
             (cycle_sites > 0 || excluded_kind).then_some(ReferencePair {
@@ -239,6 +252,18 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
 
     fn cycle_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
         self.cycle_scope().filter(|pair| pair.cycle_sites != 0)
+    }
+
+    /// Whether a target on a projected file direction counts in the selected
+    /// cycle. Returns `None` outside a cycle or for an unknown target.
+    #[must_use]
+    pub fn counts_in_cycle(&self, target: &str) -> Option<bool> {
+        if self.selection != Selection::Cycle {
+            return None;
+        }
+        let snapshot = self.summary.graph.snapshot;
+        let id = snapshot.entity_index(target)?;
+        Some(matches!(cycle_target(snapshot, id), CycleTarget::Counted))
     }
 
     /// The default exclusions when they affect at least one site in this view.

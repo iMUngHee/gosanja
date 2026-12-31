@@ -40,6 +40,7 @@ export function CycleSplits({
             .map(({ direction, lost_pairs, references }) => {
               const {
                 key: { from, to },
+                references: total,
               } = directions[direction];
               return (
                 <li key={direction}>
@@ -48,6 +49,8 @@ export function CycleSplits({
                     <span className="cycle-split-path">
                       {title(from)} → {title(to)} ·{" "}
                       {copy.siteCount(formatNumber(references))}
+                      {total !== references &&
+                        " " + copy.splitTotal(formatNumber(total))}
                     </span>
                     <small>{copy.fewerPairs(formatNumber(lost_pairs))}</small>
                     <AtlasIcon name="forward" />

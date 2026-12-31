@@ -55,6 +55,11 @@ const en = {
     "Clear the role filter and set minimum references to 1 to see which directions split this cycle.",
   splitLimit:
     "This cycle is too large to check each direction here. Run gosanja structure cycles on the snapshot.",
+  splitTotal: (count: string) => `(${count} total)`,
+  splitBasis: (count: string, total: string) =>
+    `${count} of ${total} sites ${count === "1" ? "counts" : "count"} toward this split.`,
+  cycleTarget: (included: boolean): string =>
+    included ? "Counted in cycle" : "Excluded from cycle",
   splitDirections: "Directions that split this cycle",
   splitHelp:
     "Removing all counted sites in one direction would leave fewer file pairs able to reach each other. Select a direction to inspect its sites.",
@@ -253,6 +258,11 @@ const ko: typeof en = {
     "순환을 나누는 방향을 보려면 참조 역할 필터를 해제하고 최소 참조 수를 1로 설정하세요.",
   splitLimit:
     "이 순환은 파일과 방향이 많아 화면에서 분리 효과를 계산하기 어렵습니다. 스냅샷에 gosanja structure cycles를 실행하세요.",
+  splitTotal: (count) => `(전체 ${count}곳)`,
+  splitBasis: (count, total) =>
+    `전체 ${total}곳 중 ${count}곳이 순환 계산에 쓰였습니다.`,
+  cycleTarget: (included) =>
+    included ? "순환 계산에 포함" : "순환 계산에서 제외",
   splitDirections: "순환을 나누는 방향",
   splitHelp:
     "한 방향의 참조를 모두 없앴을 때 서로 오갈 수 있는 파일 쌍이 얼마나 줄어드는지 보여 줍니다. 방향을 선택해 참조 위치를 확인하세요.",

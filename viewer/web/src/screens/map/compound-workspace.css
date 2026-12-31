@@ -420,6 +420,17 @@
   grid-column: 3;
   grid-row: 1;
 }
+.map-site-rows .map-cycle-mark {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding-inline: 8px;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.map-selection .map-cycle-mark[data-counted="true"] {
+  color: var(--indigo);
+  font-weight: 600;
+}
 .map-site-definition {
   grid-column: 2 / -1;
   grid-row: 2;

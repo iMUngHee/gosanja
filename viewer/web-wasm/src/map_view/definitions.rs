@@ -462,6 +462,7 @@ fn dependencies(
             .map(|(key, row)| {
                 let roles = row.role_counts();
                 MapGroupRow {
+                    counts_in_cycle: None,
                     key,
                     label: row.label,
                     references: row.references,
@@ -563,6 +564,7 @@ fn site(row: &DefinitionReference<'_>) -> MapSiteRow {
         DefinitionEndpoint::External(external) => external.symbol.clone(),
     };
     MapSiteRow {
+        counts_in_cycle: None,
         location: row.site.map(|site| {
             Location::range(site.file(), site.range()).with_kind(LocationKind::Reference)
         }),

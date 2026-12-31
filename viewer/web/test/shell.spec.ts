@@ -223,10 +223,32 @@ async function serveCycles(
           ];
       }
     });
+    const mixed = paths.find((path) => targets[path] === "group");
+    const extra = mixed
+      ? [
+          {
+            from: symbol(groups[0][0]),
+            to: "module",
+            rel: "ref",
+            roles: ["import"],
+            sites: [[groups[0][0], 1, 0, 1, 1]],
+            src: "fixture",
+          },
+        ]
+      : [];
+    if (mixed) {
+      entities.push({
+        key: "module",
+        kind: "rust:module",
+        name: "module",
+        def: { file: mixed, name: [0, 0, 0, 1] },
+        src: "fixture",
+      });
+    }
     Object.assign(manifest.counts, {
       files: paths.length,
       entities: entities.length,
-      relations: paths.length,
+      relations: paths.length + extra.length,
     });
     const tables: Record<string, string> = {
       "manifest.json": JSON.stringify(manifest),
@@ -240,8 +262,9 @@ async function serveCycles(
         })),
       ),
       "entities.jsonl": encode(entities),
-      "relations.jsonl": encode(
-        groups.flatMap((group) =>
+      "relations.jsonl": encode([
+        ...extra,
+        ...groups.flatMap((group) =>
           group.map((path, index) => ({
             from: symbol(path),
             to: symbol(group[(index + 1) % group.length]),
@@ -251,7 +274,7 @@ async function serveCycles(
             src: "fixture",
           })),
         ),
-      ),
+      ]),
     };
     await page.route(`**/cycle-fixture-${side}/**`, (route) => {
       const file = new URL(route.request().url()).pathname.split("/").at(-1)!;
@@ -377,6 +400,7 @@ test("cycle membership skips Rust module targets and a split opens the original 
   await expect(splits.getByRole("button")).toHaveCount(3);
   const edge = splits.getByRole("button", { name: /a.rs → b.rs/ });
   await expect(edge).toContainText("3 fewer pairs");
+  await expect(edge).toContainText("1 site (2 total)");
   const filters = page.getByRole("button", { name: "Filter", exact: true });
   const read = page.getByRole("checkbox", { name: "Read", exact: true });
   await filters.click();
@@ -411,6 +435,34 @@ test("cycle membership skips Rust module targets and a split opens the original 
         to: { kind: "file", path: "real/b.rs" },
       },
     });
+  await expect(
+    page.getByText("1 of 2 sites counts toward this split."),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Referenced definition", exact: true })
+    .click();
+  const groups = page.locator(".map-evidence-rows");
+  await expect(
+    groups.getByText("Counted in cycle", { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    groups.getByText("Excluded from cycle", { exact: true }),
+  ).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "Depending file", exact: true })
+    .click();
+  await page
+    .locator(".map-evidence-rows button")
+    .filter({ hasText: "a.rs" })
+    .first()
+    .click();
+  const sites = page.locator(".map-site-rows");
+  await expect(
+    sites.getByText("Counted in cycle", { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    sites.getByText("Excluded from cycle", { exact: true }),
+  ).toHaveCount(1);
 });
 
 test("a large cycle opens with a way to check splits outside the viewer", async ({

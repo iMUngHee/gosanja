@@ -426,6 +426,7 @@ pub(crate) fn direction_evidence(
             } else if observed.references > 0 {
                 Observation::Value(map_view::paged_dependencies(
                     snapshots[side].model(),
+                    None,
                     &observed,
                     request.group.as_ref(),
                     request.offset,
@@ -456,6 +457,7 @@ pub(crate) fn direction_evidence(
         let evidence = match &selected[request.side.index()] {
             MapObservation::Value(direction) => Observation::Value(map_view::paged_dependencies(
                 snapshots[request.side.index()].model(),
+                None,
                 &direction.grouped(grouping),
                 request.group.as_ref(),
                 request.offset,

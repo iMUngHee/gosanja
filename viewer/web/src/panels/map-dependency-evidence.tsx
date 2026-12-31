@@ -22,6 +22,7 @@ import type { CachedSource } from "./source.tsx";
 
 type Props = {
   detail?: MapReply;
+  splitBasis?: string;
   unavailable: boolean;
   drawnDirection: boolean;
   filesOnly: boolean;
@@ -117,6 +118,7 @@ export function useSourcePreviews(
 
 export function MapDependencyEvidence({
   detail,
+  splitBasis,
   unavailable,
   drawnDirection,
   filesOnly,
@@ -168,7 +170,7 @@ export function MapDependencyEvidence({
         </div>
       )}
       {(!filesOnly || detail?.kind === "sites") && (
-        <p className="map-detail-basis">{basis}</p>
+        <p className="map-detail-basis">{splitBasis ?? basis}</p>
       )}
       {unavailable && <p role="status">{copy.evidenceUnavailable}</p>}
       {!detail && !unavailable && (
@@ -199,7 +201,14 @@ export function MapDependencyEvidence({
           )}
           <ul className="map-evidence-rows">
             {detail.rows.map(
-              ({ key, label, references, unlocated, unplaced_targets }) => (
+              ({
+                key,
+                label,
+                references,
+                unlocated,
+                unplaced_targets,
+                counts_in_cycle,
+              }) => (
                 <li key={JSON.stringify(key)}>
                   <button
                     type="button"
@@ -220,6 +229,14 @@ export function MapDependencyEvidence({
                     <small>{copy.siteCount(formatNumber(references))}</small>
                     <span aria-hidden="true">▸</span>
                   </button>
+                  {splitBasis && counts_in_cycle !== undefined && (
+                    <small
+                      className="map-cycle-mark"
+                      data-counted={counts_in_cycle}
+                    >
+                      {copy.cycleTarget(counts_in_cycle)}
+                    </small>
+                  )}
                   {unlocated > 0 && (
                     <small>
                       {formatNumber(unlocated)} {copy.unlocated}
@@ -287,6 +304,14 @@ export function MapDependencyEvidence({
                     )}
                     {site.location && snippet !== undefined && (
                       <SitePreview line={snippet} location={site.location} />
+                    )}
+                    {splitBasis && site.counts_in_cycle !== undefined && (
+                      <small
+                        className="map-cycle-mark"
+                        data-counted={site.counts_in_cycle}
+                      >
+                        {copy.cycleTarget(site.counts_in_cycle)}
+                      </small>
                     )}
                     {site.definition && (
                       <small
