@@ -53,7 +53,7 @@ pub(super) fn impact(options: &Options) -> Result<(), Failure> {
     let names: BTreeSet<_> = targets
         .named
         .iter()
-        .map(|entity| target::unquoted(&entity.name))
+        .map(|entity| target::written(&entity.name))
         .collect();
     let report = Report {
         reach: Reach::new(&graph, &targets),

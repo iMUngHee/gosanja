@@ -18,10 +18,14 @@ The snapshot is a directory or a bundle (`.gj`). The answer is as old as the sna
 ## Naming a definition
 
 A name can carry the names around it, from the outside in, separated by `.`, `::`, `#` or `/`:
-`Save`, `Repository.Save` and `store::Repository::save` are all names. The `key` of a definition
-in the snapshot works as well. When a name means several definitions, the command lists them with
-their places and exits with 2. Name the one you mean by its file and line. A column after the line,
-as compilers print it, is allowed and not used. A module or package goes by its files.
+`Save`, `Repository.Save` and `store::Repository::save` are all names. Type arguments can be left
+out: `Cache.get` finds a method written for `Cache<K, V>`. A private member of a JavaScript class
+keeps its sign, as in `Cache.#store`. The `key` of a definition in the snapshot works as well.
+
+When a name means several definitions, the command lists them with their places and exits with 2.
+Name the one you mean by its file and line. A column after the line, as compilers print it, is
+allowed and not used. When no definition has the names around it that you gave, the command also
+exits with 2 and lists definitions with the same last name. A module or package goes by its files.
 
 ## Reading the answer
 
@@ -43,6 +47,8 @@ Not covered above
   Syntax or build facts are incomplete in 2 files, such as calls-lib/src/bom.rs. Uses and test code there can be missing.
 ```
 
+- **implements** names the declarations that the definition implements, with their place, or with
+  their package when they are outside the snapshot.
 - **Used at** lists the lines outside tests that use the definition or something written inside
   it, such as a field of a type. A call through an interface or trait counts as a use of every
   implementation, because the snapshot does not say which of them runs. A definition written

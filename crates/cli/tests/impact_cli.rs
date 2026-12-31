@@ -116,12 +116,18 @@ Not covered above
 #[test]
 fn an_implementation_of_an_outside_trait_can_be_called_wherever_its_type_is() {
     let answer = answer(&expected("rust-calls"), &["Guard.drop", "--depth", "2"]);
-    assert!(answer.contains("\n  implements Drop, as do 3 other definitions\n"));
+    // Two outside packages can each have a trait of that name.
+    assert!(
+        answer.contains(
+            "\n  implements Drop from cargo:core:lib/ops/drop, as do 3 other definitions\n"
+        ),
+        "{answer}"
+    );
     assert_eq!(section(&answer, "No use is"), "No use is recorded.");
     let further = section(&answer, "12 definitions of 1 file can depend on it");
     assert!(further.contains("  calls-lib/src/drops.rs:23  drop_at_end\n"));
     assert!(answer.contains(
-        "Code outside the snapshot can call Guard.Drop.drop as Drop. Each use of its type counts as 2 steps away."
+        "Code outside the snapshot can call Guard.Drop.drop as Drop from cargo:core:lib/ops/drop. Each use of its type counts as 2 steps away."
     ));
 }
 
@@ -467,6 +473,10 @@ fn a_name_can_carry_the_names_around_it() {
         ("Square.area", "Square.Shape.area"),
         ("lib/Square#area()", "Square.Shape.area"),
         ("cargo:calls-lib:lib/Shape#area().", "Shape.area"),
+        // An implementation block is written with the arguments of its type.
+        ("Slot.run", "Slot<u8>.run"),
+        ("Slot<u8>::run", "Slot<u8>.run"),
+        ("Meters.Add.add", "Meters.Add<Self>.add"),
     ] {
         let answer = answer(&expected("rust-calls"), &[name]);
         let first = answer.lines().next().expect("a line");
@@ -492,6 +502,27 @@ Used at 57 lines of 4 files
     let all = section(&all, "Used at 57 lines");
     assert!(all.contains("\n    17  direct  calls\n"), "{all}");
     assert!(!all.contains("--all"));
+}
+
+#[test]
+fn a_private_name_keeps_its_sign() {
+    // Another field of the class has the name without the sign.
+    let snapshot = edited(&expected("ts-flow"), "entities", |rows| {
+        assert_eq!(rows.matches(r#""name":"unit""#).count(), 1);
+        rows.replace(r#""name":"unit""#, r#""name":"secret""#)
+    });
+    for (name, called) in [
+        ("Gauge.#secret", "Gauge.#secret"),
+        ("Gauge##secret", "Gauge.#secret"),
+        ("#secret", "Gauge.#secret"),
+        ("Gauge.secret", "Gauge.secret"),
+        ("Gauge.constructor", "Gauge.<constructor>"),
+        ("Gauge#secret", "Gauge.secret"),
+    ] {
+        let answer = answer(snapshot.path(), &[name]);
+        let first = answer.lines().next().expect("a line");
+        assert!(first.contains(&format!("  {called}  ")), "{name}: {first}");
+    }
 }
 
 #[test]
@@ -528,6 +559,48 @@ gosanja: 3 definitions are called area. Name one by its file and line:
   src/shapes.ts:48  Base.area
   src/shapes.ts:71  Gauge.area
 "
+    );
+    assert_eq!(
+        refusal(&["impact", snapshot, "Flow.area"]),
+        "\
+gosanja: the snapshot has no definition or file called Flow.area. These are called area:
+  src/shapes.ts:16  Shape.area
+  src/shapes.ts:48  Base.area
+  src/shapes.ts:71  Gauge.area
+"
+    );
+    assert_eq!(
+        refusal(&["impact", snapshot, "Gauge.double"]),
+        "\
+gosanja: 2 definitions are called Gauge.double. Name one by its file and line:
+  src/shapes.ts:75  Gauge.<get>double
+  src/shapes.ts:79  Gauge.<set>double
+"
+    );
+    // Those with a name around them that was asked for come first, and the list has an end.
+    let many = edited(&expected("rust-calls"), "entities", |rows| {
+        rows.replace(r#""name":"go""#, r#""name":"run""#)
+    });
+    let many = many.path().to_str().expect("UTF-8");
+    let refused = refusal(&["impact", many, "Slot<u16>::run"]);
+    let lines: Vec<_> = refused.lines().collect();
+    assert!(lines[1].ends_with("  Slot<u8>.run"), "{refused}");
+    assert_eq!(
+        lines.last().map(|line| line.trim_start()),
+        Some("and 6 more")
+    );
+    // A block for one type argument, and one for a type of that name without any.
+    let twice = edited(&expected("rust-calls"), "entities", |rows| {
+        let named = r#"lib/impl#[`Wrapper<i16>`]","role":"container","name":"Wrapper<i16>""#;
+        assert_eq!(rows.matches(named).count(), 1);
+        rows.replace(named, &named.replace(r#""Wrapper<i16>""#, r#""Slot""#))
+            .replace(r#""name":"concrete""#, r#""name":"run""#)
+    });
+    let twice = twice.path().to_str().expect("UTF-8");
+    let refused = refusal(&["impact", twice, "Slot.run"]);
+    assert!(
+        refused.contains("  Slot.run\n") && refused.contains("Slot<u8>.run\n"),
+        "{refused}"
     );
     for (target, why) in [
         ("missing", "no definition or file called missing"),

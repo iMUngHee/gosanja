@@ -234,6 +234,13 @@ impl<'a> Graph<'a> {
         self.uses.get(key).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// The package and module of a symbol that the snapshot does not define, as its key has them.
+    pub(super) fn origin(&self, key: &str) -> Option<String> {
+        let (origin, _) = external(key);
+        let is_outside = self.entity(key).is_none() && !origin.is_empty();
+        is_outside.then(|| origin.replace('`', ""))
+    }
+
     /// Where a definition is, by file and line.
     pub(super) fn place(&self, key: &str) -> Option<(&'a str, u32)> {
         let site = self.entity(key)?.sites().next()?;
@@ -502,11 +509,16 @@ pub(super) fn number(line: u32) -> u64 {
     u64::from(line) + 1
 }
 
-/// A short name for a symbol that the snapshot does not define: its descriptors without the
-/// package or crate before them.
+/// The key of a symbol that the snapshot does not define, cut into its package and module and the
+/// descriptors in them.
+fn external(key: &str) -> (&str, &str) {
+    key.rsplit_once('/').unwrap_or(("", key))
+}
+
+/// A short name for a symbol that the snapshot does not define.
 fn external_name(key: &str) -> String {
-    let start = key.rfind('/').map_or(0, |at| at + 1);
-    let name = key[start..].trim_end_matches(['.', '#', '(', ')', ':', '!']);
+    let (_, name) = external(key);
+    let name = name.trim_end_matches(['.', '#', '(', ')', ':', '!']);
     let name = name.replace('#', ".").replace("().", ".");
     if name.is_empty() {
         key.to_owned()

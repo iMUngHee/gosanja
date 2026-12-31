@@ -5,7 +5,7 @@ use std::fmt::{self, Display, Formatter};
 
 use super::graph::{Graph, Kind, number};
 use super::reach::{Direct, Reach};
-use super::target::{Targets, unquoted};
+use super::target::{Targets, written};
 use super::unknown::{Place, Words};
 
 /// How many lines a list has before it gives way to a count.
@@ -74,11 +74,7 @@ impl Report<'_, '_> {
             let name = self.graph.name(&entity.key);
             writeln!(f, "{file}:{}  {name}  {kind}", number(line))?;
             for (declaration, others) in self.graph.implemented(&entity.key) {
-                let name = self.graph.name(declaration);
-                let place = self.graph.place(declaration);
-                let place = place.map(|(file, line)| format!(" at {file}:{}", number(line)));
-                let place = place.unwrap_or_default();
-                write!(f, "  implements {name}{place}")?;
+                write!(f, "  implements {}", self.declaration(declaration))?;
                 match others {
                     0 => writeln!(f)?,
                     1 => writeln!(f, ", as does 1 other definition")?,
@@ -94,6 +90,19 @@ impl Report<'_, '_> {
             }
         }
         self.rest(f, named.len(), FILES, "definition", "")
+    }
+
+    /// The name of a declaration that others implement, with its place or, when it is outside the
+    /// snapshot, its package.
+    fn declaration(&self, key: &str) -> String {
+        let name = self.graph.name(key);
+        if let Some((file, line)) = self.graph.place(key) {
+            format!("{name} at {file}:{}", number(line))
+        } else if let Some(origin) = self.graph.origin(key) {
+            format!("{name} from {origin}")
+        } else {
+            name
+        }
     }
 
     /// Says how many entries a list left out.
@@ -296,7 +305,7 @@ impl Report<'_, '_> {
             .outside
             .iter()
             .filter(|(key, _)| self.targets.keys.contains(key))
-            .map(|(key, declaration)| (self.graph.name(key), self.graph.name(declaration)))
+            .map(|(key, declaration)| (self.graph.name(key), self.declaration(declaration)))
             .collect();
         for (name, declaration) in &outside {
             lines.push(format!(
@@ -323,7 +332,7 @@ impl Report<'_, '_> {
             ));
         }
         let names = self.targets.named.iter();
-        let names: BTreeSet<_> = names.map(|entity| unquoted(&entity.name)).collect();
+        let names: BTreeSet<_> = names.map(|entity| written(&entity.name)).collect();
         let name = match names.first() {
             Some(name) if names.len() == 1 => format!("The word {name}"),
             _ => "One of these names".to_owned(),

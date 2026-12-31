@@ -1,12 +1,17 @@
 //! What a target written on the command line means in a snapshot.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{Def, EntityRow, GapKind};
 
 use super::graph::{Graph, number};
+
+/// How many definitions are offered in place of one that does not exist.
+const SIMILAR: usize = 10;
 
 /// What was asked about.
 #[derive(Default)]
@@ -163,54 +168,138 @@ fn by_name<'a>(
     if let Some(entity) = definitions(snapshot, graph).find(|entity| entity.key == text) {
         return Ok(entity);
     }
-    let mut parts: Vec<_> = text
-        .split(['.', ':', '#', '/'])
-        .map(|part| part.trim_end_matches("()"))
-        .filter(|part| !part.is_empty())
-        .collect();
+    let mut parts = parts(text);
     let last = parts.pop().unwrap_or(text);
     let mut found: Vec<_> = definitions(snapshot, graph)
         .filter(|entity| {
             let around = graph
                 .parents(&entity.key)
                 .map(|around| around.name.as_str());
-            entity.name == text || unquoted(&entity.name) == last && is_in(around, &parts)
+            entity.name == text || is_called(&entity.name, last) && is_in(around, &parts)
         })
         .collect();
     found.sort_by_key(|entity| graph.place(&entity.key));
     // With names around it, the one that has exactly these is meant.
     if !parts.is_empty() {
         let whole = [parts.as_slice(), &[last]].concat().join(".");
-        let mut exact = found
-            .iter()
-            .filter(|entity| graph.name(&entity.key) == whole);
+        // `Slot.run` can mean a definition of `Slot<u8>` as well as one of another `Slot`.
+        let mut exact = found.iter().filter(|entity| {
+            let name = graph.name(&entity.key);
+            name == whole || without_arguments(&name) == whole
+        });
         if let (Some(entity), None) = (exact.next(), exact.next()) {
             return Ok(entity);
         }
     }
     match found.as_slice() {
         [entity] => Ok(entity),
-        [] => Err(not_found(snapshot, graph, text)),
-        _ => {
-            let several = found
-                .iter()
-                .map(|entity| {
-                    let (file, line) = graph.place(&entity.key).unwrap_or_default();
-                    format!("  {file}:{}  {}", number(line), graph.name(&entity.key))
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            Err(format!(
-                "{} definitions are called {text}. Name one by its file and line:\n{several}",
-                found.len()
-            ))
+        [] => {
+            let mut called: Vec<_> = definitions(snapshot, graph)
+                .filter(|entity| is_called(&entity.name, last))
+                .collect();
+            // The most likely ones have a name around them that was asked for.
+            let shared = |entity: &EntityRow| {
+                let around: Vec<_> = graph.parents(&entity.key).collect();
+                let has = |part: &str| {
+                    let mut names = around.iter().map(|around| unquoted(&around.name));
+                    names.any(|name| without_arguments(name) == without_arguments(part))
+                };
+                parts.iter().filter(|part| has(part)).count()
+            };
+            called.sort_by_key(|entity| (Reverse(shared(entity)), graph.place(&entity.key)));
+            Err(not_found(snapshot, graph, text, last, &called))
         }
+        _ => Err(format!(
+            "{} definitions are called {text}. Name one by its file and line:\n{}",
+            found.len(),
+            places(graph, &found)
+        )),
     }
 }
 
+/// The names that a text gives, from the outside in. The sign of a private name such as `#count`
+/// stands where a name begins, unlike the `#` between two names.
+fn parts(text: &str) -> Vec<&str> {
+    let mut arguments = Arguments::default();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (at, next) in text.char_indices() {
+        let between = !arguments.holds(next) && ['.', ':', '#', '/'].contains(&next);
+        if between && !(next == '#' && at == start) {
+            parts.push(&text[start..at]);
+            start = at + next.len_utf8();
+        }
+    }
+    parts.push(&text[start..]);
+    for part in &mut parts {
+        *part = part.trim_end_matches("()");
+    }
+    parts.retain(|part| !part.is_empty() && *part != "#");
+    parts
+}
+
+/// A line for each definition with its place and name.
+fn places(graph: &Graph<'_>, entities: &[&EntityRow]) -> String {
+    let lines = entities.iter().map(|entity| {
+        let (file, line) = graph.place(&entity.key).unwrap_or_default();
+        format!("  {file}:{}  {}", number(line), graph.name(&entity.key))
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Tells the characters of a name's type arguments from the others.
+#[derive(Default)]
+struct Arguments {
+    depth: usize,
+    before: Option<char>,
+}
+
+impl Arguments {
+    /// Whether the next character belongs to type arguments. They follow a name, unlike the
+    /// brackets of `<constructor>`.
+    fn holds(&mut self, next: char) -> bool {
+        let before = self.before.replace(next);
+        let after_name = before.is_some_and(|before| before.is_alphanumeric() || before == '_');
+        match next {
+            '<' if self.depth > 0 || after_name => self.depth += 1,
+            // The arrow of a function type closes nothing.
+            '>' if self.depth > 0 && before != Some('-') => {
+                self.depth -= 1;
+                return true;
+            }
+            _ => {}
+        }
+        self.depth > 0
+    }
+}
+
+/// A name as one says it, without the type arguments that an implementation block is written with.
+fn without_arguments(name: &str) -> String {
+    let mut arguments = Arguments::default();
+    name.chars()
+        .filter(|next| !arguments.holds(*next))
+        .collect()
+}
+
 /// A name without the quotes that it has in the source, such as that of a property.
-pub(super) fn unquoted(name: &str) -> &str {
+fn unquoted(name: &str) -> &str {
     name.trim_matches(['"', '\''])
+}
+
+/// The name of a definition as the source writes it, without the mark that tells a getter from its
+/// setter.
+pub(super) fn written(name: &str) -> &str {
+    let name = unquoted(name);
+    ["<get>", "<set>"]
+        .iter()
+        .find_map(|mark| name.strip_prefix(mark))
+        .unwrap_or(name)
+}
+
+fn is_called(name: &str, text: &str) -> bool {
+    unquoted(name) == text
+        || written(name) == text
+        || name == "<constructor>" && text == "constructor"
 }
 
 /// Whether the names before the last one occur in this order among those around a definition.
@@ -218,12 +307,18 @@ fn is_in<'a>(mut around: impl Iterator<Item = &'a str>, parts: &[&str]) -> bool 
     parts.iter().rev().all(|part| {
         around.any(|name| {
             let name = unquoted(name).rsplit('/').next();
-            name.is_some_and(|name| name == *part)
+            name.is_some_and(|name| name == *part || without_arguments(name) == *part)
         })
     })
 }
 
-fn not_found(snapshot: &ReadSnapshot, graph: &Graph<'_>, text: &str) -> String {
+fn not_found(
+    snapshot: &ReadSnapshot,
+    graph: &Graph<'_>,
+    text: &str,
+    last: &str,
+    called: &[&EntityRow],
+) -> String {
     let file = text.rsplit_once(':').map_or(text, |(file, _)| file);
     let left_out = snapshot
         .gaps
@@ -251,6 +346,60 @@ fn not_found(snapshot: &ReadSnapshot, graph: &Graph<'_>, text: &str) -> String {
             files.join(", ")
         )
     } else {
-        format!("the snapshot has no definition or file called {text}")
+        let mut answer = format!("the snapshot has no definition or file called {text}");
+        if !called.is_empty() {
+            let shown = &called[..called.len().min(SIMILAR)];
+            let _ = write!(
+                answer,
+                ". These are called {last}:\n{}",
+                places(graph, shown)
+            );
+            if let Some(left @ 1..) = called.len().checked_sub(SIMILAR) {
+                let _ = write!(answer, "\n  and {left} more");
+            }
+        }
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_arguments_are_no_part_of_a_name() {
+        for (name, plain) in [
+            ("Slot<u8>.run", "Slot.run"),
+            ("Map<K, Vec<io::Error>>.From<&'a str>.from", "Map.From.from"),
+            ("Task<dyn Fn(u8) -> io::Result<()>>.run", "Task.run"),
+            ("RegExpRouter.<constructor>", "RegExpRouter.<constructor>"),
+            ("a < b", "a < b"),
+        ] {
+            assert_eq!(without_arguments(name), plain);
+        }
+    }
+
+    #[test]
+    fn a_text_is_cut_between_names_only() {
+        for (text, names) in [
+            (
+                "store::Repository::save",
+                &["store", "Repository", "save"][..],
+            ),
+            ("Shape#area().", &["Shape", "area"]),
+            ("lib/`shapes.ts`", &["lib", "`shapes", "ts`"]),
+            (
+                "CommandError.From<io::Error>.from",
+                &["CommandError", "From<io::Error>", "from"],
+            ),
+            ("Hono.#dispatch", &["Hono", "#dispatch"]),
+            ("Hono##dispatch", &["Hono", "#dispatch"]),
+            ("#dispatch", &["#dispatch"]),
+            ("Hono#", &["Hono"]),
+            ("::", &[]),
+            ("한글.이름", &["한글", "이름"]),
+        ] {
+            assert_eq!(parts(text), names, "{text}");
+        }
     }
 }
