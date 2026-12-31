@@ -60,6 +60,13 @@ For rules without a pattern this changes three results:
   `#` of a private TypeScript or JavaScript name: `Gauge.#unit` offers `unit`, and `Gauge.secret`
   offers `#secret`.
 
+### Rust test marks
+
+- A Rust file that a test build reads through a symbolic link still gets no test mark, and the
+  snapshot now says so with a `test-rows-incomplete` gap. Before, such a test file looked like
+  production code. The gap also names production files that a test build reads through a link, and
+  a structure rule that leaves tests out can then answer that it cannot tell (exit 4).
+
 ## 0.10.0
 
 Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are

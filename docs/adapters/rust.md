@@ -637,7 +637,8 @@ verify the compiler's dependency file.
   build script and no concurrent compiler errors.
 
 A missing target, an unexplained failure in a supplemental check or unverified production
-reads withhold test marks (`test-rows-incomplete`). Missing test dependency files and
+reads withhold test marks (`test-rows-incomplete`), and so does a file that a test build reads
+through a symbolic link. Missing test dependency files and
 blocked targets with all features leave membership incomplete (`targets-incomplete`).
 A file without any proven membership gets `target-unknown`. Failed checks leave no reusable
 cache record.

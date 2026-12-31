@@ -550,7 +550,14 @@ fn build_alias_withholds_marks_on_both_document_paths() {
     let out = snapshot(&case, Some("base,syntax,build"));
     let files = table(&out, "files.jsonl");
     let entities = table(&out, "entities.jsonl");
+    let gaps = table(&out, "gaps.jsonl");
+    let incomplete = |path| {
+        gaps.iter()
+            .any(|gap| gap["code"] == "test-rows-incomplete" && gap["file"] == path)
+    };
+    assert!(!incomplete("src/lib.rs"));
     for path in [original, alias] {
+        assert!(incomplete(path), "{path}");
         let file = files.iter().find(|row| row["path"] == path).unwrap();
         assert_eq!(
             file["targets"],

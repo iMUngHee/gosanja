@@ -775,12 +775,11 @@ fn summarise(
         let ev = evidence.get(&path);
         if !complete
             || unstable.contains(&path)
-            || ev.is_some_and(|ev| ev.contradicts || (ev.unadmitted && ev.eligible))
+            || ev.is_some_and(|ev| ev.contradicts || ((ev.unadmitted || ev.aliased) && ev.eligible))
         {
             layer.withheld.insert(file.clone());
         }
-        let eligible =
-            !layer.withheld.contains(&file) && ev.is_some_and(|ev| ev.eligible && !ev.aliased);
+        let eligible = !layer.withheld.contains(&file) && ev.is_some_and(|ev| ev.eligible);
         if eligible {
             layer.eligible.insert(file.clone());
         }
