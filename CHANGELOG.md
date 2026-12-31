@@ -8,7 +8,7 @@ change may break compatibility, and an entry here says so when it does.
 
 ### TypeScript property references
 
-Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.19`.
+Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.20`.
 For a paired getter and setter, `gosanja impact` now shows reads for the
 getter, writes for the setter and updates such as `+=` for both.
 In an object binding, renaming a property no longer adds a reference to
@@ -21,8 +21,11 @@ the property read.
 Projects that share a file now agree on the symbols for properties in
 object and type literals. A read of a property initialized with
 `satisfies` can now reach the declared member. A computed string key
-such as `["max-age"]` can define a member. These fixes keep references
-to the project's own properties out of the external symbol list.
+such as `["max-age"]` can define a member. This also fixes reads that
+pointed at a different property with the same name in a shared file.
+Members of inline types in unions, arrays, parameters and assertions
+now have definitions that `gosanja impact` can find. This includes
+numeric keys and keys declared with a `unique symbol`.
 Re-index both sides of a comparison because literal numbers can change.
 
 ### A first structure policy

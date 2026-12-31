@@ -1,0 +1,67 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -108,6 +108,18 @@
+         }));
+     }
+     visit(node) {
++        if (ts.isElementAccessExpression(node)) {
++            // The identifier in obj[tag] names the symbol as well as the member.
++            const key = this.checker.getTypeAtLocation(node.argumentExpression);
++            if (key.flags & ts.TypeFlags.UniqueESSymbol) {
++                const receiver = this.checker.getTypeAtLocation(node.expression).getNonNullableType();
++                const property = receiver.getProperties().find(p => p.escapedName === key.escapedName);
++                const range = this.sourceInfo.range(node.argumentExpression);
++                if (range && property?.declarations?.every(d => ts.isPropertySignature(d) || ts.isMethodSignature(d))) {
++                    this.readProperty(property, range);
++                }
++            }
++        }
+         if (ts.isAssignmentPattern(node) && !this.assignmentTypes.has(node) &&
+             (ts.isBinaryExpression(node.parent) && node.parent.left === node &&
+                 node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
+@@ -147,6 +159,11 @@
+             ts.isIdentifier(node) ||
+             ts.isPrivateIdentifier(node) ||
+             ts.isStringLiteralLike(node) ||
++            (ts.isNumericLiteral(node) && (ts.isPropertySignature(node.parent) ||
++                ts.isMethodSignature(node.parent) || ts.isElementAccessExpression(node.parent))) ||
++            (ts.isComputedPropertyName(node) && (ts.isPropertySignature(node.parent) ||
++                ts.isMethodSignature(node.parent)) &&
++                (this.checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.UniqueESSymbol) !== 0) ||
+             (ts.isComputedPropertyName(node) && intersectionOfMember(node.parent) !== undefined &&
+                 intersectionMemberName(this.checker, node) !== undefined)) {
+             const sym = this.getTSSymbolAtLocation(node);
+@@ -848,6 +865,8 @@
+                     return this.cached(node, ScipSymbol.global(ownerSymbol, descriptor));
+                 }
+             }
++            // An ambiguous intersection still needs declaration-specific evidence.
++            if (name !== undefined) return local ?? this.newLocalSymbol(node);
+         }
+         if (local) return local;
+         if (ts.isBlock(node)) {
+@@ -929,7 +948,23 @@
+                 }
+             }
+         }
+-        const owner = this.scipSymbol(node.parent);
++        let container = node.parent;
++        if (ts.isTypeLiteralNode(node)) {
++            // A union branch or array element has no declaration of its own.
++            // Each literal keeps its own ordinal under the enclosing declaration.
++            while (ts.isUnionTypeNode(container) || ts.isArrayTypeNode(container) ||
++                ts.isParenthesizedTypeNode(container) || ts.isTypeOperatorNode(container) ||
++                ts.isTupleTypeNode(container) || ts.isOptionalTypeNode(container) ||
++                ts.isRestTypeNode(container) || ts.isNamedTupleMember(container)) {
++                container = container.parent;
++            }
++        }
++        let owner = this.scipSymbol(container);
++        if (ts.isTypeLiteralNode(node) && (owner.isEmpty() || owner.isLocal())) {
++            // Inline types in assertions and type arguments may have no named owner.
++            // The literal is numbered within its file. Leave local values local.
++            owner = this.scipSymbol(node.getSourceFile());
++        }
+         if (owner.isEmpty() || owner.isLocal()) {
+             return this.newLocalSymbol(node);
+         }

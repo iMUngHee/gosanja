@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.19`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.20`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -266,7 +266,18 @@ Other readings of the index:
   properties with the same name. Inserting an earlier literal can change
   these numbers. If a property initializer refers to a single declared
   member, as in `const opts = { limit: 1 } satisfies Options`, a read
-  of `opts.limit` can refer to `Options.limit` too.
+  of `opts.limit` can refer to `Options.limit` too. A computed key written
+  as `[key]` with a variable can lack a property definition even when
+  the variable has a constant string value.
+
+- **Inline types.** A type literal under a union, array or tuple keeps its
+  own number under the enclosing declaration. In a type assertion or type
+  argument where there is no global owner, the file owns the literal.
+  Its property and method signatures can have references even when a
+  local variable using the type has no symbol in the snapshot. Numeric
+  keys and `unique symbol` keys are included. A read of `obj[tag]` with
+  a unique symbol can refer to both the symbol and the member. A named
+  intersection can still leave ambiguous members local as described below.
 
 - **Object destructuring assignments.** In `({ size } = box)`, `size` refers
   both to the property being read and to the binding being assigned.
