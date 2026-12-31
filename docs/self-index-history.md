@@ -1632,3 +1632,104 @@ dependencies and indexer patches. The diff lists `calls` under
 
 The TypeScript sources did not change. The diff found no changes or
 rename candidates. All 15 gaps on each side are open calls.
+
+## diff (0.14.0 -> 0.15.0, tool-version: 0.15.0)
+
+Measured on 2027-01-01 on Linux x86-64. The old source is `v0.14.0`,
+`5d987b4822140984dbf78865c7a4781e5798a761`. The new source is the
+0.15.0 release source commit `9c218af46934cfcb72caa55a0f52e710afee25ff`.
+Gosanja 0.15.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.14.0 to 0.15.0)
+
+Both sides used Rust adapter 0.15.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.374+gosanja.1` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.14.0 | 0.15.0 |
+| --- | ---: | ---: |
+| Indexed files | 277 | 278 |
+| Entities | 7,028 | 7,082 |
+| Externals | 2,344 | 2,347 |
+| Relations | 107,414 | 108,285 |
+| Source module pairs | 371 | 372 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 81 | 81 |
+| Gaps | 7,613 | 7,661 |
+| Open calls | 108 | 108 |
+
+The diff added 58 entities, removed 4 and changed 44. It added 13
+externals and removed 10, added 1,034 relations and removed 163, and
+found one rename candidate. The new file, `discover/nested.rs`, finds
+the projects below the root that other adapters read, and holds 24 of
+the added entities. It makes the one new source module pair, from the
+CLI's `discover` to the core's `graph`, with which it checks a path.
+In the Rust adapter, 11 of the added entities tell a macro crate that
+Cargo left out from one that is missing. The rename candidate is
+there, `unusable` to `absence`. The other 3 removed entities allowed a
+lint exception that the viewer no longer needs. The list of
+unreferenced candidates did not change. The package check covers the
+selected Linux build.
+
+Opaque regions grew from 7,469 to 7,517, all of them macro calls. Files
+under `tests/` have 22 more and the other files 26, of which 18 are in
+`discover`. Each side has 108 open calls, 17 unanchored rows, 15
+skipped files or regions and 4 overlapping bodies.
+
+### Go adapter (0.14.0 to 0.15.0)
+
+Both sources used Go adapter 0.4.1 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.3`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.14.0 | 0.15.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+Outside the embedded indexer, only version numbers and the text of one
+test changed. The diff found no changes or rename candidates. Both
+snapshots have 12 overlapping bodies and one skipped file in addition
+to the 22 open calls.
+
+### TypeScript adapter (0.14.0 to 0.15.0)
+
+Both sources used TypeScript adapter 0.5.1 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.22`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.14.0 | 0.15.0 |
+| --- | ---: | ---: |
+| Indexed files | 68 | 68 |
+| Entities | 2,217 | 2,218 |
+| Externals | 724 | 725 |
+| Relations | 7,126 | 7,139 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 42 | 42 |
+| Gaps and open calls | 15 | 10 |
+
+The adapter's own sources did not change; the correction is in a patch
+of the indexer. The diff added 3 entities, removed 2 and changed one,
+all in `test/type-members.test.ts`. It added 47 relations and removed
+34, added one external and found 2 rename candidates. In 5 places the
+test called a function that a helper had returned in an object. It now
+calls a declared function there, so 5 open calls are gone. All
+remaining gaps are open calls.
