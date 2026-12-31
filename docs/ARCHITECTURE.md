@@ -84,7 +84,7 @@ evidence they were ranked by. See [diff.md](diff.md) and
 | --- | --- | --- |
 | `gosanja-schema` | `crates/schema` | Types of the three interfaces and the version compatibility rules. Shared with adapters written in Rust. |
 | `gosanja-core` | `crates/core` | Decoding, keys, the graph, side-car joins, writing, validation, running adapters, comparing two snapshots. Knows no language. |
-| `gosanja-structure-graph` | `crates/structure-graph` | Module placement, directed reference counts, strongly connected components and stable layout from loaded facts. Depends on the schema. |
+| `gosanja-structure-graph` | `crates/structure-graph` | Module placement, directed reference counts, strongly connected components, the directions that split one, and stable layout from loaded facts. Depends on the schema. |
 | `gosanja` | `crates/cli` | The command line. Reads files, finds installed adapters (`discover`), calls the core, sets exit codes. |
 | `gosanja-adapter-rust` | `adapters/rust` | The Rust adapter makes the base layer's index with rust-analyzer's libraries, pinned and patched under `adapters/rust/analyser`, and reads source with `syn` for the syntax layer. It depends on `gosanja-schema`, and its tests also use the core. |
 

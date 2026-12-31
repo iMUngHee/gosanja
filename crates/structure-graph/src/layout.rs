@@ -114,7 +114,8 @@ pub fn order(clusters: &[&str], edges: &[LayoutEdge], rank_clusters: bool) -> Ve
         .collect()
 }
 
-fn levels(graph: &[BTreeSet<usize>]) -> (Vec<usize>, Vec<usize>) {
+/// A number for each vertex, shared by those that reach each other. Edges lead to higher ones.
+pub(crate) fn components(graph: &[BTreeSet<usize>]) -> Vec<usize> {
     let mut reverse = vec![Vec::new(); graph.len()];
     for (from, next) in graph.iter().enumerate() {
         for &to in next {
@@ -141,6 +142,7 @@ fn levels(graph: &[BTreeSet<usize>]) -> (Vec<usize>, Vec<usize>) {
             }
         }
     }
+    // Kosaraju discovers components in topological order.
     let mut component = vec![None; graph.len()];
     let mut components = 0;
     for start in finished.into_iter().rev() {
@@ -159,7 +161,12 @@ fn levels(graph: &[BTreeSet<usize>]) -> (Vec<usize>, Vec<usize>) {
         }
         components += 1;
     }
-    let component: Vec<_> = component.into_iter().flatten().collect();
+    component.into_iter().flatten().collect()
+}
+
+fn levels(graph: &[BTreeSet<usize>]) -> (Vec<usize>, Vec<usize>) {
+    let component = components(graph);
+    let components = component.iter().max().map_or(0, |last| last + 1);
     let mut distance = vec![0; components];
     let mut successors = vec![BTreeSet::new(); components];
     for (from, edges) in graph.iter().enumerate() {
@@ -169,7 +176,6 @@ fn levels(graph: &[BTreeSet<usize>]) -> (Vec<usize>, Vec<usize>) {
             }
         }
     }
-    // Kosaraju discovers components in topological order.
     for from in (0..components).rev() {
         distance[from] = successors[from]
             .iter()

@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
+
 use gosanja_schema::position::{Range, Site};
 use gosanja_structure_graph::{
-    Counts, LayoutEdge, ModuleRule, Placement, Reference, ReferenceSite, SiteBasis, order, project,
+    Counts, LayoutEdge, ModuleRule, Placement, Reference, ReferenceSite, SiteBasis, Split, order,
+    project, splits,
 };
 
 #[test]
@@ -204,4 +207,103 @@ fn layout_keeps_cycles_and_uses_allowed_weights_for_stable_ties() {
     edges.reverse();
     assert_eq!(order(&clusters, &edges, false), layout);
     assert_eq!(order(&clusters, &edges, true), grouped);
+}
+
+#[test]
+fn an_edge_splits_a_cycle_when_nothing_else_leads_the_same_way() {
+    // Two triangles, 0 1 2 and 3 4 5, that reach each other over 2 -> 3 and over 5 -> 0 or 5 -> 1.
+    let triangles = [
+        (0, 1),
+        (1, 2),
+        (2, 0),
+        (3, 4),
+        (4, 5),
+        (5, 3),
+        (2, 3),
+        (5, 0),
+        (5, 1),
+    ];
+    let split = |edge, rest: &[&[usize]]| Split {
+        edge,
+        rest: rest.iter().map(|group| group.to_vec()).collect(),
+    };
+    assert_eq!(
+        splits(triangles),
+        [
+            split((0, 1), &[&[1, 2, 3, 4, 5]]),
+            split((1, 2), &[&[3, 4, 5]]),
+            split((2, 3), &[&[0, 1, 2], &[3, 4, 5]]),
+            split((3, 4), &[&[0, 1, 2]]),
+            split((4, 5), &[&[0, 1, 2]]),
+        ]
+    );
+    assert_eq!(splits(triangles)[2].pairs(), 6);
+
+    // Each vertex reaches the others in two ways.
+    let both_ways = (0..4).flat_map(|from| {
+        (0..4)
+            .filter(move |&to| to != from)
+            .map(move |to| (from, to))
+    });
+    assert_eq!(splits(both_ways), []);
+    assert_eq!(
+        splits([(7, 9), (9, 7)]),
+        [split((7, 9), &[]), split((9, 7), &[])]
+    );
+    assert_eq!(splits([]), []);
+}
+
+#[test]
+fn splits_agree_with_removing_every_edge_in_turn() {
+    let mut seed = 7_u64;
+    let mut next = |below: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        usize::try_from((seed >> 33) % below).expect("a small number")
+    };
+    let groups = |edges: &BTreeSet<(usize, usize)>, count: usize| {
+        let mut reach: Vec<Vec<bool>> = (0..count)
+            .map(|from| (0..count).map(|to| edges.contains(&(from, to))).collect())
+            .collect();
+        for over in 0..count {
+            for from in 0..count {
+                for to in 0..count {
+                    reach[from][to] |= reach[from][over] && reach[over][to];
+                }
+            }
+        }
+        let mut groups: Vec<Vec<usize>> = (0..count)
+            .map(|from| {
+                (0..count)
+                    .filter(|&to| to == from || reach[from][to] && reach[to][from])
+                    .collect()
+            })
+            .collect();
+        groups.retain(|group| group.len() > 1);
+        groups.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        groups.dedup();
+        groups
+    };
+    let mut found = 0;
+    for _ in 0..400 {
+        let count = 2 + next(7);
+        let mut edges: BTreeSet<_> = (0..count).map(|from| (from, (from + 1) % count)).collect();
+        for _ in 0..next(12) {
+            let (from, to) = (next(count as u64), next(count as u64));
+            if from != to {
+                edges.insert((from, to));
+            }
+        }
+        let expected: Vec<_> = edges
+            .iter()
+            .filter_map(|&edge| {
+                let mut left = edges.clone();
+                left.remove(&edge);
+                let rest = groups(&left, count);
+                (rest.first().map(Vec::len) != Some(count)).then_some(Split { edge, rest })
+            })
+            .collect();
+        found += expected.len();
+        assert_eq!(splits(edges.iter().copied()), expected, "{edges:?}");
+    }
+    assert!(found > 500, "{found}");
 }
