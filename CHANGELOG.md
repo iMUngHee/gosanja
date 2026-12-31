@@ -54,6 +54,12 @@ For rules without a pattern this changes three results:
 - References from and to marked code appear under the scope `test`. In reports
   `test-entity-and-ancestors` is `true`. No field or report version changed.
 
+### Names in `gosanja impact`
+
+- When no definition has the name that you asked for, the answer offers the ones that differ in the
+  `#` of a private TypeScript or JavaScript name: `Gauge.#unit` offers `unit`, and `Gauge.secret`
+  offers `#secret`.
+
 ## 0.10.0
 
 Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are

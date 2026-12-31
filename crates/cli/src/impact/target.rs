@@ -194,9 +194,20 @@ fn by_name<'a>(
     match found.as_slice() {
         [entity] => Ok(entity),
         [] => {
-            let mut called: Vec<_> = definitions(snapshot, graph)
-                .filter(|entity| is_called(&entity.name, last))
-                .collect();
+            let called = |name: &str| -> Vec<_> {
+                definitions(snapshot, graph)
+                    .filter(|entity| is_called(&entity.name, name))
+                    .collect()
+            };
+            // One can miss or add the sign of a private name.
+            let other = match last.strip_prefix('#') {
+                Some(public) => public.to_owned(),
+                None => format!("#{last}"),
+            };
+            let (last, mut called) = match called(last) {
+                found if found.is_empty() => (other.as_str(), called(&other)),
+                found => (last, found),
+            };
             // The most likely ones have a name around them that was asked for.
             let shared = |entity: &EntityRow| {
                 let around: Vec<_> = graph.parents(&entity.key).collect();

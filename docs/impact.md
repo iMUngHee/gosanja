@@ -25,7 +25,8 @@ keeps its sign, as in `Cache.#store`. The `key` of a definition in the snapshot 
 When a name means several definitions, the command lists them with their places and exits with 2.
 Name the one you mean by its file and line. A column after the line, as compilers print it, is
 allowed and not used. When no definition has the names around it that you gave, the command also
-exits with 2 and lists definitions with the same last name. A module or package goes by its files.
+exits with 2 and lists definitions with the same last name. When there are none, it lists those
+whose name differs in the `#` of a private member. A module or package goes by its files.
 
 ## Reading the answer
 

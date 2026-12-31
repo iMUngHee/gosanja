@@ -545,6 +545,15 @@ fn a_name_in_text_that_no_use_explains_is_told() {
         assert!(answer.contains(told), "{answer}");
         assert!(!answer.contains("has no sources"), "{answer}");
     }
+    // The source has the name of a getter without the mark that the snapshot gives it.
+    let sources = with_sources("ts-flow");
+    let snapshot = edited(sources.path(), "entities", |rows| {
+        assert_eq!(rows.matches(r#""name":"<get>double""#).count(), 1);
+        rows.replace(r#""name":"<get>double""#, r#""name":"<get>gauge""#)
+    });
+    let answer = answer(snapshot.path(), &["Gauge.gauge"]);
+    let told = "The word gauge is also in 3 lines that no recorded use explains, such as comments, strings and local names: src/shapes.ts:51, src/shapes.ts:55, src/shapes.ts:56\n";
+    assert!(answer.contains(told), "{answer}");
 }
 
 #[test]
@@ -577,6 +586,11 @@ gosanja: 2 definitions are called Gauge.double. Name one by its file and line:
   src/shapes.ts:79  Gauge.<set>double
 "
     );
+    for (name, called) in [("Gauge.#unit", "unit"), ("Gauge.secret", "#secret")] {
+        let refused = refusal(&["impact", snapshot, name]);
+        let told = format!("called {name}. These are called {called}:\n  src/shapes.ts:");
+        assert!(refused.contains(&told), "{refused}");
+    }
     // Those with a name around them that was asked for come first, and the list has an end.
     let many = edited(&expected("rust-calls"), "entities", |rows| {
         rows.replace(r#""name":"go""#, r#""name":"run""#)
