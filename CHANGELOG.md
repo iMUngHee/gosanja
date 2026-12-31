@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.11.0
+
+Start a structure policy with `gosanja structure draft` and use test
+marks from the snapshot in your rules. Re-index for the TypeScript
+property fixes and the Rust build evidence described below.
+
+Gosanja and its Rust adapter are 0.11.0. The TypeScript adapter is
+0.4.1. The Go adapter stays at 0.4.0. The adapter contract stays at
+0.9 and the snapshot, diff, bundle and structure report versions are
+unchanged.
+
 ### TypeScript property references
 
 Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.20`.
