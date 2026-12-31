@@ -11,7 +11,8 @@ The source pane scrolls continuously through the verified file. Use
 **Find in source** to search the whole file or **Select and copy source** to
 select across the rendered rows. The read-only selection field initially selects
 the recorded body or the current search match when available. Syntax colors for
-Rust, Go, JavaScript, TypeScript and JSX/TSX load from the static app.
+Rust, Go, JavaScript, TypeScript, JSX/TSX and the code of Svelte and Astro
+components load from the static app.
 
 Press **Ctrl+K** or **Command+K** to find files, definitions and commands in
 an open snapshot. The list holds every match, and the arrow keys, **Page Up**

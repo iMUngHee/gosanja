@@ -38,6 +38,11 @@ change may break compatibility, and an entry here says so when it does.
 - The adapter reports scip-typescript `0.6.2+gosanja.23`, and names `svelte2tsx` or `astro2tsx`
   among the tools of a project with components.
 
+### Viewer
+
+- The source of `.svelte` and `.astro` components is colored: scripts, expressions, element and
+  component names, attribute values and comments.
+
 ## 0.15.0
 
 `gosanja index` now says how many parts of a mixed project its adapter

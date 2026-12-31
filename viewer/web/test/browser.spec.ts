@@ -796,9 +796,11 @@ test("verified source highlights the supported grammars offline and follows the 
   page,
 }) => {
   const probes = [
+    ["demo.astro", "---\nconst value = 1;\n---\n<p>{value}</p>\n"],
     ["demo.go", "package demo\nconst value = 1\n"],
     ["demo.js", "const value = 'js';\n"],
     ["demo.rs", "pub const VALUE: i32 = 1;\n"],
+    ["demo.svelte", "<script>let value = 1;</script>\n<p>{value}</p>\n"],
     ["demo.ts", "const value: number = 1;\n"],
     ["demo.tsx", "const view: JSX.Element = <strong>typed</strong>;\n"],
   ] as const;
