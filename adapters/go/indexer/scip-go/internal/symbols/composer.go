@@ -212,7 +212,14 @@ func (c *Composer) describeVar(variable *types.Var) []*scip.Descriptor {
 	}
 }
 
+// locateOwner finds the type whose declaration writes the field. A type declared as another one,
+// type A B, has the fields of B too, so the declaration that starts last before the field is it.
 func (c *Composer) locateOwner(field *types.Var) *types.TypeName {
+	var owner *types.TypeName
+	nearer := func(name *types.TypeName) bool {
+		return owner == nil || name.Pos() <= field.Pos() &&
+			(owner.Pos() > field.Pos() || name.Pos() > owner.Pos())
+	}
 	scope := field.Pkg().Scope()
 	for _, name := range scope.Names() {
 		typeName, ok := scope.Lookup(name).(*types.TypeName)
@@ -231,11 +238,11 @@ func (c *Composer) locateOwner(field *types.Var) *types.TypeName {
 		}
 
 		for f := range structType.Fields() {
-			if f == field {
-				return typeName
+			if f == field && nearer(typeName) {
+				owner = typeName
 			}
 		}
 	}
 
-	return nil
+	return owner
 }

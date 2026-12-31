@@ -16,7 +16,8 @@ copied upstream from gopls and carries the Go Authors' BSD licence in
 first patch adds the bridge and its tests, gives the linked tool a patch-set version,
 and removes terminal progress and CLI-specific environment and VCS discovery
 from the linked code. The second patch lets the caller of the bridge supply the function that
-loads the packages. The selected release and the adapter already use the same
+loads the packages. The third gives a field of a dependency to the type that writes it when another
+type is declared as that one. The selected release and the adapter already use the same
 Go and dependency versions. The patched manifest keeps the libraries used by
 the bridge.
 

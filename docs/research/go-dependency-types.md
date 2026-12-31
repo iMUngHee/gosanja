@@ -77,6 +77,16 @@ packages the types reachable from the exported declarations of those.
 `k8s.io/kubernetes` could not be compared. Its `vendor/modules.txt` belongs to a Go workspace, so
 both adapters stop with `vendor-inconsistent`.
 
+## Fields of a type another one is declared as
+
+The new adapter also differs in 326 relations of etcd/server and 158 of prometheus that the table
+leaves out. All are uses of the fields of `Opts` in the Prometheus client library, which also
+declares `type CounterOpts Opts`. scip-go looked for the first type name of the package, in
+alphabetical order, whose struct has the field, and gave `CounterOpts#Name` and the like. The
+embedded copy now takes the type whose declaration writes the field, `Opts`. The error did not
+depend on how the types were loaded. The complete scopes of the new loader would have spread it to
+packages that the project does not import itself.
+
 ## A Go newer than the adapter's
 
 Go 1.28rc1 (https://go.dev/dl/) was put first on `PATH` for the old adapter, which Go 1.27.3 had

@@ -1,0 +1,85 @@
+diff --git a/internal/symbols/composer.go b/internal/symbols/composer.go
+index b2bcfea..cbf823f 100644
+--- a/internal/symbols/composer.go
++++ b/internal/symbols/composer.go
+@@ -212,7 +212,14 @@ func (c *Composer) describeVar(variable *types.Var) []*scip.Descriptor {
+ 	}
+ }
+ 
++// locateOwner finds the type whose declaration writes the field. A type declared as another one,
++// type A B, has the fields of B too, so the declaration that starts last before the field is it.
+ func (c *Composer) locateOwner(field *types.Var) *types.TypeName {
++	var owner *types.TypeName
++	nearer := func(name *types.TypeName) bool {
++		return owner == nil || name.Pos() <= field.Pos() &&
++			(owner.Pos() > field.Pos() || name.Pos() > owner.Pos())
++	}
+ 	scope := field.Pkg().Scope()
+ 	for _, name := range scope.Names() {
+ 		typeName, ok := scope.Lookup(name).(*types.TypeName)
+@@ -231,11 +238,11 @@ func (c *Composer) locateOwner(field *types.Var) *types.TypeName {
+ 		}
+ 
+ 		for f := range structType.Fields() {
+-			if f == field {
+-				return typeName
++			if f == field && nearer(typeName) {
++				owner = typeName
+ 			}
+ 		}
+ 	}
+ 
+-	return nil
++	return owner
+ }
+diff --git a/internal/symbols/owner_test.go b/internal/symbols/owner_test.go
+new file mode 100644
+index 0000000..4343ac4
+--- /dev/null
++++ b/internal/symbols/owner_test.go
+@@ -0,0 +1,45 @@
++package symbols
++
++import (
++	"go/ast"
++	"go/importer"
++	"go/parser"
++	"go/token"
++	"go/types"
++	"testing"
++)
++
++func TestAFieldBelongsToTheTypeThatWritesIt(t *testing.T) {
++	const real = "package p\n\ntype Real struct{ Size int }\n"
++	for name, sources := range map[string][]string{
++		"alone":           {real},
++		"copied after":    {real + "\ntype Alike Real\n"},
++		"copied before":   {"package p\n\ntype Alike Real\n\ntype Real struct{ Size int }\n"},
++		"in a later file": {real, "package p\n\ntype Alike Real\n"},
++		"in an earlier file": {
++			"package p\n\ntype Alike Real\n",
++			real,
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			fset := token.NewFileSet()
++			var files []*ast.File
++			for _, source := range sources {
++				file, err := parser.ParseFile(fset, "p.go", source, 0)
++				if err != nil {
++					t.Fatal(err)
++				}
++				files = append(files, file)
++			}
++			conf := types.Config{Importer: importer.Default()}
++			pkg, err := conf.Check("p", fset, files, nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			field := pkg.Scope().Lookup("Real").Type().Underlying().(*types.Struct).Field(0)
++			if owner := new(Composer).locateOwner(field); owner == nil || owner.Name() != "Real" {
++				t.Errorf("the field belongs to %v", owner)
++			}
++		})
++	}
++}

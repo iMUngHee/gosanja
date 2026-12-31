@@ -30,6 +30,13 @@ to 15 GB. No interface changes.
   `package-error` gaps. A snapshot of such a project has more syntax and fewer gaps.
 - The embedded indexer reports itself as `scip-go 0.2.10+gosanja.2`.
 
+### Go adapter: a field of a type another one is declared as
+
+With `type Real struct{ Size int }` and `type Alike Real` in a dependency, the use of a field of
+`Real` was recorded as a reference to `Alike#Size`, the first of the two names in the alphabet. It
+is now one to `Real#Size`, the type that writes the field. In snapshots of two public servers, 484
+uses of the option fields of one metrics library had the wrong type.
+
 ### TypeScript adapter: large sources
 
 - A file with more than about 120,000 references or calls, or 60,000 definitions, made the whole

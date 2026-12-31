@@ -8,6 +8,7 @@
   "fingerprint_licence_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
   "patches": {
     "0001-embed-indexer.patch": "34c4f5cd00ab849e882c8a0b64c421670bbf0789430148f5ee8c2be6d1674973",
-    "0002-caller-package-loader.patch": "b5ac0d572ef3137c94bc04b8c8c3e4ef47843f5488e7e5cfe4c6d7e4e3dc7ca5"
+    "0002-caller-package-loader.patch": "b5ac0d572ef3137c94bc04b8c8c3e4ef47843f5488e7e5cfe4c6d7e4e3dc7ca5",
+    "0003-field-owner.patch": "0c871bba5426a0271606e5df540a4d1fc89482e847873c9e5005c6dca3c3b0af"
   }
 }

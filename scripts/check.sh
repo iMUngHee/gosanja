@@ -277,7 +277,7 @@ embedded_go=github.com/scip-code/scip-go
 stage go-vet
 go vet ./... "$embedded_go/..."
 stage go-tests
-go test -count=1 -v ./...
+go test -count=1 -v ./... "$embedded_go/internal/..."
 stage go-race
 if ! CGO_ENABLED=1 go test -race -count=1 -v -run '^TestConcurrentIndex$' "$embedded_go" >"$go_scratch/scip-go-race.log" 2>&1; then
     cat "$go_scratch/scip-go-race.log" >&2
