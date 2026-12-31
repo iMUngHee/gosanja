@@ -6,13 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-### TypeScript accessor references
+### TypeScript accessors and destructuring assignments
 
-Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.17`.
+Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.18`.
 For a paired getter and setter, `gosanja impact` now shows reads for the
 getter, writes for the setter and updates such as `+=` for both.
 In an object binding, renaming a property no longer adds a reference to
 a second property that happens to share the local name.
+Object assignments such as `({ size: n } = box)` now refer to the property
+they read. The assignment key no longer creates a property definition.
+Quoted keys and constant computed keys in object bindings also record
+the property read.
 
 ## 0.10.0
 

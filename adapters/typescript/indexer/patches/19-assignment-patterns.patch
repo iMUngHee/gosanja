@@ -1,0 +1,165 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -26,6 +26,7 @@
+     localSymbolTable = new Map();
+     symbolInformation = new Map();
+     occurrenceKeys = new Set();
++    assignmentTypes = new WeakMap();
+     objectLiteralDeclarations = new Map();
+     workingDirectoryRegExp;
+     constructor(checker, options, input, document, globalSymbolTable, globalConstructorTable, packages, sourceFile, sourceInfo, sourceInfos, transformDocumentation = value => value) {
+@@ -81,6 +82,22 @@
+         }));
+     }
+     visit(node) {
++        if (ts.isAssignmentPattern(node) && !this.assignmentTypes.has(node) &&
++            (ts.isBinaryExpression(node.parent) && node.parent.left === node &&
++                node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken ||
++             ts.isForOfStatement(node.parent) && node.parent.initializer === node)) {
++            this.assignmentPattern(node, [this.checker.getTypeOfAssignmentPattern(node)]);
++        }
++        // A literal key in a binding can lack its own symbol. A computed key may
++        // resolve to a constant whose use and the property read share a range.
++        if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) &&
++            node.propertyName && !ts.isIdentifier(node.propertyName)) {
++            this.readKey(node.propertyName, [this.checker.getTypeAtLocation(node.parent)]);
++        }
++        if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
++            const sources = this.assignmentTypes.get(node.parent);
++            if (sources) this.readKey(node.name, sources);
++        }
+         if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
+             this.jsxRuntimeReference(node);
+         }
+@@ -261,8 +278,77 @@
+         this.globalConstructorTable.set(classDeclaration, false);
+         return false;
+     }
+-    getDeclarationsForPropertyAssignment(node) {
+-        const objectElement = ts_inline.getContainingObjectLiteralElement(node);
++    readKey(key, sources) {
++        const name = this.propertyName(key);
++        if (name === undefined) return;
++        const range = this.sourceInfo.range(ts.isComputedPropertyName(key) ? key.expression : key);
++        if (range) {
++            for (const source of sources) this.readProperty(source.getProperty(name), range);
++        }
++    }
++    propertyName(node) {
++        const name = ts_inline.getNameFromPropertyName(node);
++        if (name !== undefined || !ts.isComputedPropertyName(node)) return name;
++        const type = this.checker.getTypeAtLocation(node.expression);
++        if (type.isStringLiteral() || type.isNumberLiteral()) return String(type.value);
++    }
++    // The checker follows iterables, computed keys and tuples. Below a default it sees
++    // just the initializer, and it cannot walk through a spread. Carry those types down.
++    assignmentPattern(pattern, types, derived = false, offset = 0) {
++        this.assignmentTypes.set(pattern, types);
++        const nested = (target, childType) => {
++            const assignment = ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken;
++            const child = assignment ? target.left : target;
++            if (!ts.isAssignmentPattern(child)) return;
++            if (!assignment && !derived) {
++                this.assignmentPattern(child, [this.checker.getTypeOfAssignmentPattern(child)]);
++                return;
++            }
++            const sources = new Set();
++            for (const type of types) {
++                const source = childType(type);
++                if (source) sources.add(source.getNonNullableType());
++            }
++            if (assignment) sources.add(this.checker.getTypeAtLocation(target.right));
++            this.assignmentPattern(child, [...sources], true);
++        };
++        if (ts.isObjectLiteralExpression(pattern)) {
++            for (const property of pattern.properties) {
++                if (!ts.isPropertyAssignment(property)) continue;
++                nested(property.initializer, type => {
++                    const name = this.propertyName(property.name);
++                    if (name !== undefined) return this.checker.getTypeOfPropertyOfType(type, name) ??
++                        type.getStringIndexType();
++                });
++            }
++            return;
++        }
++        pattern.elements.forEach((element, index) => {
++            if (ts.isSpreadElement(element)) {
++                const rest = element.expression;
++                if (ts.isArrayLiteralExpression(rest)) {
++                    this.assignmentPattern(rest, types, true, offset + index);
++                }
++                else if (ts.isObjectLiteralExpression(rest)) {
++                    const arrays = types.map(type =>
++                        this.checker.createArrayType(type.getNumberIndexType() ?? this.checker.getUnknownType()));
++                    this.assignmentPattern(rest, arrays, true);
++                }
++                return;
++            }
++            nested(element, type => {
++                const position = offset + index;
++                if (!this.checker.isTupleType(type)) return type.getNumberIndexType();
++                // A tuple's numeric index also includes the entries before its rest.
++                const items = this.checker.getTypeArguments(type);
++                const fixed = type.target.fixedLength;
++                if (position < fixed) return items[position];
++                // In [...A[], B] the element can come from either the rest or the tail.
++                if (items.length > fixed) return this.checker.getUnionType(items.slice(fixed));
++            });
++        });
++    }
++    getDeclarationsForPropertyAssignment(objectElement) {
+         if (!objectElement) {
+             return;
+         }
+@@ -277,7 +363,9 @@
+             ? this.checker.getNonNullableType(contextualType)
+             : contextualType;
+         const symbol = ts_inline.getPropertySymbolFromContextualType(objectElement, propertyOwner);
+-        const declarations = symbol?.getDeclarations();
++        // A pattern can provide the contextual type for its source literal.
++        // The pattern reads that literal's member and cannot define it.
++        const declarations = symbol?.getDeclarations()?.filter(d => !this.assignmentTypes.has(d.parent));
+         // Inferred object types can contextually resolve a property back to its
+         // own declaration. Treat that circular result as a definition instead of
+         // emitting a reference to a symbol that never gets SymbolInformation.
+@@ -290,7 +378,13 @@
+             return;
+         }
+         let role = 0;
+-        let declarations = this.getDeclarationsForPropertyAssignment(node) ?? [];
++        const element = ts_inline.getContainingObjectLiteralElement(node);
++        if (element && this.assignmentTypes.has(element.parent)) {
++            // In ({ size } = box) the token reads box.size and also names the local target.
++            this.handleShorthandPropertyValue(element, range);
++            return;
++        }
++        let declarations = this.getDeclarationsForPropertyAssignment(element) ?? [];
+         const isPrototypeMemberDefinition = (accessName(node.parent) !== undefined ||
+             (ts.isCallExpression(node.parent) &&
+                 node.parent.arguments[1] === node)) &&
+@@ -428,8 +522,10 @@
+             return;
+         }
+         const tpe = this.checker.getTypeAtLocation(node.parent.parent);
+-        const property = tpe.getProperty(node.getText());
+-        for (const declaration of accessorTargets(node, property?.declarations || [])) {
++        this.readProperty(tpe.getProperty(node.getText()), range);
++    }
++    readProperty(property, range) {
++        for (const declaration of accessorTargets(undefined, property?.declarations || [])) {
+             const scipSymbol = this.scipSymbol(declaration);
+             if (scipSymbol.isEmpty()) {
+                 continue;
+@@ -1065,10 +1161,9 @@
+     const getter = declarations.find(ts.isGetAccessorDeclaration);
+     const setter = declarations.find(ts.isSetAccessorDeclaration);
+     if (!getter || !setter || getter.parent !== setter.parent) return declarations;
++    // Object bindings and assignment patterns always read the source property.
++    if (!node || ts.isBindingElement(node.parent)) return [getter];
+     let access = node.parent;
+-    if (ts.isBindingElement(access) && ts.isObjectBindingPattern(access.parent)) {
+-        return [getter];
+-    }
+     if (!(ts.isPropertyAccessExpression(access) && access.name === node ||
+           ts.isElementAccessExpression(access) && access.argumentExpression === node)) {
+         return declarations;

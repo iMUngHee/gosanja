@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.17`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.18`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -258,6 +258,22 @@ A file outside the root with no named `package.json` above it is an external of 
 where the file lies, which can differ between machines.
 
 Other readings of the index:
+
+- **Object destructuring assignments.** In `({ size } = box)`, `size` refers
+  both to the property being read and to the binding being assigned.
+  In `({ size: n } = box)` the reference to the property is at `size`.
+  For a nested pattern with a default, the indexer looks up the key on
+  both the source and the default. It also follows elements of a `for...of`
+  loop and array rest patterns. Both declarations and assignments can
+  read quoted keys and computed keys with a known string or number.
+  Pattern keys do not declare properties. As elsewhere, a local symbol
+  can be present only in the SCIP index.
+
+  The checker must be able to resolve the property. Inside an array rest
+  pattern or a pattern with a default, an iterable without a numeric
+  index type can lose a reference. For example, in `[{ size: n } = {}] = boxes`
+  the indexer finds the source of `size` on `Box[]` but misses it on
+  `Set<Box>`.
 
 - **Paired accessors.** When the checker finds a getter and setter on the same
   declaration, reading `meter.value` or `meter["value"]` refers to the getter.
