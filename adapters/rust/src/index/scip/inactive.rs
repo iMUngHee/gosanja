@@ -9,7 +9,7 @@ use ra_ap_cfg::{CfgAtom, CfgExpr, CfgOptions};
 use ra_ap_hir::Crate;
 use ra_ap_ide::{Analysis, FileId, RootDatabase, TextRange};
 use ra_ap_ide_db::line_index::{LineIndex, WideEncoding};
-use ra_ap_syntax::{AstNode, ast};
+use ra_ap_syntax::{AstNode, ast, ast::HasAttrs};
 use ra_ap_vfs::AbsPath;
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +72,39 @@ struct Document<'a> {
 }
 
 impl Excluded {
+    pub(super) fn roots(
+        analysis: &Analysis,
+        db: &RootDatabase,
+        vfs: &ra_ap_vfs::Vfs,
+        root: &AbsPath,
+    ) -> Self {
+        let mut excluded = Self::default();
+        // A crate with an inner cfg can disappear before the analyser lists
+        // its files. Cargo still supplied the crate root to the database.
+        for krate in Crate::all(db) {
+            let file = krate.root_file(db);
+            let Some(path) = super::source::relative_path(vfs, root, file) else {
+                continue;
+            };
+            let tree = analysis.parse(file).expect("the index is not cancelled");
+            let cfg = krate.cfg(db);
+            if tree
+                .attrs()
+                .filter_map(|attr| attr.meta())
+                .any(|meta| disabled(meta, cfg, false))
+            {
+                excluded.files.insert(path.clone());
+                let modules = files::Modules {
+                    root: Path::new(root.as_str()),
+                    indexed: &BTreeSet::new(),
+                    cfg,
+                };
+                modules.follow_tree(&path, true, tree, &mut excluded.files);
+            }
+        }
+        excluded
+    }
+
     pub(super) fn extend(&mut self, other: Self) {
         self.files.extend(other.files);
         self.regions.extend(other.regions);
@@ -143,21 +176,8 @@ impl Excluded {
             )
         });
         let handled = self.modules(doc, syntax.syntax(), &crates);
-        let mut record = |range: TextRange| {
-            let position = |offset| {
-                lines
-                    .to_wide(WideEncoding::Utf32, lines.line_col(offset))
-                    .expect("syntax nodes end at character boundaries")
-            };
-            let start = position(range.start());
-            let end = position(range.end());
-            self.regions.insert(Site(
-                path.to_owned(),
-                start.line,
-                start.col,
-                end.line,
-                end.col,
-            ));
+        let mut record = |range| {
+            self.regions.insert(site(path, lines, range));
         };
         for attr in syntax.syntax().descendants().filter_map(ast::Attr::cast) {
             let Some(meta @ (ast::Meta::CfgMeta(_) | ast::Meta::CfgAttrMeta(_))) = attr.meta()
@@ -190,12 +210,28 @@ impl Excluded {
         {
             let mut arms = crates
                 .iter()
-                .map(|krate| branches::excluded(&call, krate.cfg(db)).unwrap_or_default());
+                .map(|krate| branches::arms(&call, krate.cfg(db), false).unwrap_or_default());
             if let Some(mut common) = arms.next() {
                 for other in arms {
                     common.retain(|arm| other.contains(arm));
                 }
-                for arm in common {
+                for body in common {
+                    let arm = body.syntax().text_range();
+                    for krate in crates.iter() {
+                        let modules = files::Modules {
+                            root: Path::new(doc.root.as_str()),
+                            indexed: doc.indexed,
+                            cfg: krate.cfg(db),
+                        };
+                        if let Some(items) = branches::items(&body) {
+                            modules.follow_tree(
+                                path,
+                                krate.root_file(db) == file,
+                                items,
+                                &mut self.files,
+                            );
+                        }
+                    }
                     if !ranges.iter().any(|r| r.contains_range(arm)) {
                         record(arm);
                         ranges.push(arm);
@@ -245,4 +281,14 @@ impl Excluded {
         }
         handled
     }
+}
+fn site(path: &str, lines: &LineIndex, range: TextRange) -> Site {
+    let position = |offset| {
+        lines
+            .to_wide(WideEncoding::Utf32, lines.line_col(offset))
+            .expect("syntax nodes end at character boundaries")
+    };
+    let start = position(range.start());
+    let end = position(range.end());
+    Site(path.to_owned(), start.line, start.col, end.line, end.col)
 }

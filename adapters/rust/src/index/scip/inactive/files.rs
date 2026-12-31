@@ -8,7 +8,7 @@ use ra_ap_syntax::{
     ast::{self, HasAttrs, HasName},
 };
 
-use super::{disabled, possible};
+use super::{branches, disabled, possible};
 
 fn alternatives(meta: &ast::Meta, cfg: &CfgOptions, paths: &mut Vec<PathBuf>) -> bool {
     if let ast::Meta::CfgAttrMeta(attr) = &meta {
@@ -99,6 +99,39 @@ impl Modules<'_> {
             .collect()
     }
 
+    // Inside a disabled file, even the arm selected by the current
+    // configuration is absent. Inspect all reachable arms and nested calls.
+    fn children(&self, tree: SourceFile) -> Vec<ast::Module> {
+        let mut pending = vec![tree];
+        let mut modules = vec![];
+        while let Some(tree) = pending.pop() {
+            for node in tree.syntax().descendants() {
+                if let Some(module) = ast::Module::cast(node.clone())
+                    && module.semicolon_token().is_some()
+                {
+                    modules.push(module);
+                } else if let Some(call) = ast::MacroCall::cast(node)
+                    && let Some(arms) = branches::arms(&call, self.cfg, true)
+                {
+                    pending.extend(arms.iter().filter_map(branches::items));
+                }
+            }
+        }
+        modules
+    }
+
+    pub(super) fn follow_tree(
+        &self,
+        file: &str,
+        is_root: bool,
+        tree: SourceFile,
+        files: &mut BTreeSet<String>,
+    ) {
+        for module in self.children(tree) {
+            self.follow(file, is_root, &module, true, files);
+        }
+    }
+
     pub(super) fn follow(
         &self,
         file: &str,
@@ -132,12 +165,7 @@ impl Modules<'_> {
                 continue;
             }
             files.insert(path.clone());
-            for child in tree
-                .syntax()
-                .descendants()
-                .filter_map(ast::Module::cast)
-                .filter(|module| module.semicolon_token().is_some())
-            {
+            for child in self.children(tree) {
                 pending.extend(
                     self.paths(&path, explicit, &child)
                         .into_iter()

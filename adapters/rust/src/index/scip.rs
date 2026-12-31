@@ -95,7 +95,7 @@ pub fn index(
     options: Options<'_>,
     observe: &mut dyn FnMut(Batch),
 ) -> (Index, Excluded) {
-    let mut excluded = Excluded::default();
+    let mut excluded = Excluded::roots(&host.analysis(), host.raw_database(), vfs, root);
     let workers = workers.clamp(1, WORKERS);
     let names = Names::read(host.raw_database(), options.split);
     let mut merge = Merge::default();

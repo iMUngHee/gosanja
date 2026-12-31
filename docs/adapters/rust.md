@@ -186,11 +186,13 @@ of a disabled module, literal `path` alternatives in `cfg_attr`, a directory's
 `mod.rs` and a leading inner `#![cfg(...)]`. A file absent from the index gets a
 file gap. Disabled code within a document gets a range. Both are `build-constraint`
 gaps. For calls named `cfg_select!` and `cfg_if!` the adapter assumes the standard
-first-match semantics for braced arms and records disabled arms separately.
+first-match semantics for braced arms. It records disabled arms separately,
+follows written module declarations in them and checks Cargo crate roots for
+inner conditions, including roots of integration tests and examples.
 
 This does not enumerate files introduced by macro expansion or `include!`,
 nonstandard macro syntax, or code gated only by features or custom cfgs. When the
-file inventories still disagree, `structure check --also` rejects the comparison.
+file inventories still disagree, see the [comparison checks](../structure-policy.md#checking-several-builds-of-one-revision).
 A target can have different build
 dependencies. Check any build diagnostics before relying on the index.
 
