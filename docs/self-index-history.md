@@ -1534,3 +1534,101 @@ dependencies and indexer patches. The diff lists `calls` under
 
 The TypeScript sources did not change. The diff found no changes or
 rename candidates. All 15 gaps on each side are open calls.
+
+## diff (0.13.0 -> 0.14.0, tool-version: 0.14.0)
+
+Measured on 2027-01-01 on Linux x86-64. The old source is `v0.13.0`,
+`3b326716dd9cc6616ba57d3f1744e1ef24b3e444`. The new source is the
+0.14.0 release source commit `87953b87bf2c6ed2ba28e2b70ab1ac20367b8755`.
+Gosanja 0.14.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.13.0 to 0.14.0)
+
+Both sides used Rust adapter 0.14.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.6` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.13.0 | 0.14.0 |
+| --- | ---: | ---: |
+| Indexed files | 266 | 277 |
+| Entities | 6,882 | 7,028 |
+| Externals | 2,330 | 2,344 |
+| Relations | 104,870 | 107,414 |
+| Source module pairs | 341 | 371 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 80 | 81 |
+| Gaps | 7,427 | 7,613 |
+| Open calls | 108 | 108 |
+
+The diff added 292 entities, removed 146 and changed 74. It added 15
+externals and removed one, added 6,187 relations and removed 3,643,
+and found 156 rename candidates. Most of this is code that moved
+inside the core so that its modules no longer form a cycle. The
+comparison behind `gosanja diff` is now the module `changes` with
+6 files that were under `diff`, and `names`, `outline` and `source`
+came out of `write` and `sidecar`. The other new files hold the account
+that an index run prints, the rule that refuses cycles, and tests.
+
+There are 39 new source module pairs, and 9 are gone. Of the new ones,
+4 lead from the CLI to `changes`, `names` and `source`, and the others
+start in the core. The new unreferenced candidate is a tuple field in
+the account of an index run. Three more are the fields of
+`CompareError`, which moved from `diff` to `changes`. The package check
+covers the selected Linux build.
+
+Opaque regions grew from 7,283 to 7,469, all of them macro calls. Tests
+have 141 more and the other code 45, of which 38 are in the code that
+prints the account. Each side has 108 open calls, 17 unanchored rows,
+15 skipped files or regions and 4 overlapping bodies.
+
+### Go adapter (0.13.0 to 0.14.0)
+
+Both sources used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.13.0 | 0.14.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+The Go sources did not change. The diff found no changes or rename
+candidates. Both snapshots have 12 overlapping bodies and one skipped
+file in addition to the 22 open calls.
+
+### TypeScript adapter (0.13.0 to 0.14.0)
+
+Both sources used TypeScript adapter 0.5.0 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.21`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.13.0 | 0.14.0 |
+| --- | ---: | ---: |
+| Indexed files | 68 | 68 |
+| Entities | 2,217 | 2,217 |
+| Externals | 724 | 724 |
+| Relations | 7,126 | 7,126 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 42 | 42 |
+| Gaps and open calls | 15 | 15 |
+
+The TypeScript sources did not change. The diff found no changes or
+rename candidates. All 15 gaps on each side are open calls.
