@@ -56,6 +56,17 @@ case "$hook_index" in
     *) die "record .githooks/pre-push with executable mode in Git" ;;
 esac
 
+# Readers of the repository cannot open a working plan. This finds the common wordings on one line. A
+# bare number such as D3 passes, since the name of a program can look like it.
+found=0
+git grep -nIiwE '\.agents/[a-z]+|(the|our|this) (working |approved )?plan|plan (d|(steps?|decisions?|criteri(on|a)) d?)[0-9]+|decisions? d[0-9]+' \
+    -- ':!scripts/check-guidance.sh' ':!adapters/rust/analyser/vendor' >&2 || found=$?
+case "$found" in
+    0) die "state the reason itself instead of citing a working plan" ;;
+    1) ;;
+    *) die "cannot search the tracked files" ;;
+esac
+
 stages=$(sed -n 's/^[[:space:]]*stage \([a-z][a-z-]*\)$/\1/p' scripts/check.sh viewer/check.sh)
 awk -v stages="$stages" '
     BEGIN {

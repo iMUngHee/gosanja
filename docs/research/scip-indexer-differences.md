@@ -48,8 +48,8 @@ The script copies the fixture to `/tmp/gosanja-fixtures/rust-basic` and runs
 
 ### Decoder
 
-The decoder is a scratch Cargo project outside the repository with the dependencies the
-plan pins (`Cargo.lock` resolved `scip 0.10.0` and `protobuf 3.7.2`):
+The decoder is a scratch Cargo project outside the repository with the
+dependencies pinned below (`Cargo.lock` resolved `scip 0.10.0` and `protobuf 3.7.2`):
 
 ```toml
 [dependencies]
@@ -418,7 +418,7 @@ Producer sources:
 
 ## Typed ranges with the pinned Rust bindings
 
-The plan reads typed ranges through `scip` 0.10.0 and `protobuf` 3.7.2. Two checks, both
+The core is to read typed ranges through `scip` 0.10.0 and `protobuf` 3.7.2. Two checks, both
 run with the decoder above.
 
 **Real producer output.** Decoding the checked-in Go index with
@@ -523,8 +523,8 @@ d: typed_range=none range=[5, 6, 7] typed_enclosing_range=none enclosing_range=[
 
 Every variant decodes into the matching `Typed_range` or `Typed_enclosing_range` arm,
 fields omitted on the wire decode as 0, and an occurrence carrying both `range` and
-`typed_range` keeps both, so choosing typed first, as `scip.proto` and plan D2 require, is
-the reader's job. The generated `Typed_range` and `Typed_enclosing_range` enums are
+`typed_range` keeps both, so choosing typed first, as `scip.proto` requires, is the
+reader's job. The generated `Typed_range` and `Typed_enclosing_range` enums are
 `#[non_exhaustive]`, so a `match` on them does not compile without a wildcard arm; the
 first build of the decoder failed with `error[E0004]: non-exhaustive patterns: &Some(_) not
 covered`.
@@ -585,23 +585,23 @@ Go index can therefore differ from the checked-in one without any change in its 
 
 ## What this means for the contract
 
-Proposed design input for plan step 2, not a decision:
+Proposed input for the snapshot and adapter contract, not a decision:
 
 - Body ranges for ownership come only from occurrences with the `Definition` bit. A
   reference's `enclosing_range` is ignored, because rust-analyzer fills it with the target's
   body; if a later indexer fills it as `scip.proto` describes, using it is a separate
   decision.
-- Both range forms occur in practice (Go typed, Rust and TypeScript legacy), so D2's
-  reading of both is required, not defensive.
+- Both range forms occur in practice (Go typed, Rust and TypeScript legacy), so a
+  reader has to accept both.
 - Package versions can contain `:` and `/` (`https://github.com/rust-lang/rust/library/alloc`),
-  so the D3 escape of key components has real input from the first fixture.
+  so the escaping of key components has real input from the first fixture.
 - A name range can cover a whole file (rust-analyzer modules), so code must not assume a
   name range is one token on one line.
 - Two different symbols can occur on one range (Rust field shorthand); the core keeps both.
 - Nothing may depend on the order of `Document.symbols` (scip-go) and nothing may read
   `Metadata.project_root`; the core locates documents relative to `--root`.
-- A reader that matches on the typed-range enums needs a wildcard arm for future variants,
-  which D9's handling of unknown values already implies.
+- A reader that matches on the typed-range enums needs a wildcard arm for future variants, as
+  a reader that tolerates unknown values has anyway.
 
 ## Known gaps
 
@@ -612,4 +612,4 @@ Proposed design input for plan step 2, not a decision:
 - Only one rust-analyzer build was run; the source link above is for current `master`, not
   for that exact build.
 - Only the Rust fixture has non-ASCII text, so UTF-16 conversion is not exercised by real
-  scip-typescript output here; plan criterion 6 covers it with synthetic documents.
+  scip-typescript output here. The core's tests cover it with synthetic documents.

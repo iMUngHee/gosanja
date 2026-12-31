@@ -27,6 +27,7 @@ and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/re
 ## Repository-wide rules
 
 - Edit scoped agent rules under `.ai/rules/`. Keep the Claude links and the Codex path index consistent with the source frontmatter. [check: guidance]
+- State the reason itself in a tracked file. Do not cite a working plan, which a reader cannot open. The check knows the common wordings. [check: guidance]
 - Keep the root Cargo declaration policy aligned with the observed root package rule and preserve the recorded viewer boundary. [check: cargo-declarations]
 - Review observed package and module directions using the existing policy files. [unchecked: run scripts/self-check.sh and inspect its structure report]
 

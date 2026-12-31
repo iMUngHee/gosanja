@@ -1,4 +1,4 @@
-//! The control-flow outline of a body, as the syntax decision of the plan defines it.
+//! The control-flow outline of a body, as `spec/snapshot.md` defines it.
 
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::{OutlineKind, OutlineNode};
