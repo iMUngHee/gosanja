@@ -32,7 +32,7 @@ var versionFile string
 var ScipGoVersion = strings.TrimSpace(versionFile)
 
 func GetPackages(opts config.IndexOpts) (current []newtypes.PackageID, deps []newtypes.PackageID, err error) {
-	pkgs, pkgLookup, err := loader.LoadPackages(opts, opts.ModuleRoot)
+	pkgs, pkgLookup, _, err := loader.LoadPackages(opts, opts.ModuleRoot)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,7 +57,7 @@ func GetPackages(opts config.IndexOpts) (current []newtypes.PackageID, deps []ne
 }
 
 func ListMissing(opts config.IndexOpts) (missing []string, err error) {
-	projectPackages, _, err := loader.LoadPackages(opts, opts.ModuleRoot)
+	projectPackages, _, _, err := loader.LoadPackages(opts, opts.ModuleRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func Index(writer func(proto.Message) error, opts config.IndexOpts) error {
 		return err
 	}
 
-	projectPackages, allPackages, err := loader.LoadPackages(opts, opts.ModuleRoot)
+	projectPackages, allPackages, views, err := loader.LoadPackages(opts, opts.ModuleRoot)
 	if err != nil {
 		return err
 	}
@@ -108,13 +108,9 @@ func Index(writer func(proto.Message) error, opts config.IndexOpts) error {
 	var externalSymbols []*scip.SymbolInformation
 	pathToDocument, globalSymbols := indexVisitPackages(opts, projectPackages, allPackages)
 	if !opts.SkipImplementations {
-		implSymbols, err := impls.AddImplementationRelationships(
-			projectPackages, allPackages, impls.NewExtractor(globalSymbols),
+		externalSymbols = impls.AddImplementationRelationships(
+			views, impls.NewExtractor(globalSymbols, projectPackages, allPackages),
 		)
-		if err != nil {
-			return err
-		}
-		externalSymbols = implSymbols
 	}
 
 	pkgIDs := slices.Sorted(maps.Keys(projectPackages))

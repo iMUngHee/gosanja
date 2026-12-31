@@ -8,12 +8,14 @@ import (
 )
 
 // exposeDependencies leaves of every dependency what the packages of pkgs can see. A directly
-// imported package keeps its scope. Any other package keeps the types that the exported
-// objects of the directly imported ones lead to.
+// imported package keeps its scope, and so does one of pkgs that was checked again for a test. Any
+// other package keeps the types that the exported objects of the directly imported ones lead to.
 func exposeDependencies(pkgs []*packages.Package) {
 	roots, direct := map[*packages.Package]bool{}, map[*packages.Package]bool{}
+	paths := map[string]bool{}
 	for _, pkg := range pkgs {
 		roots[pkg] = true
+		paths[pkg.PkgPath] = true
 		for _, imp := range pkg.Imports {
 			direct[imp] = true
 		}
@@ -35,7 +37,7 @@ func exposeDependencies(pkgs []*packages.Package) {
 			return
 		}
 		pkg.Syntax, pkg.TypesInfo = nil, nil
-		if direct[pkg] || pkg.Types == nil {
+		if direct[pkg] || paths[pkg.PkgPath] || pkg.Types == nil {
 			return
 		}
 		visible := types.NewPackage(pkg.PkgPath, pkg.Name)

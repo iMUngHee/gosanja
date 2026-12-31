@@ -419,3 +419,403 @@ func TestAnUnfinishedFileKeepsItsPackage(t *testing.T) {
 		}
 	}
 }
+
+// Go checks a package once more for the tests inside it, so its importers and its own files see
+// two types for each of its declarations.
+func TestAnInterfaceKeepsItsImplementationsNextToTests(t *testing.T) {
+	const module = "example.com/kept"
+	repeated := func(format string, count int) string {
+		var all strings.Builder
+		for i := range count {
+			fmt.Fprintf(&all, format, i, i+1)
+		}
+		return all.String()
+	}
+	files := map[string]string{
+		"store/store.go": `package store
+
+type Item struct{ N int }
+
+type Store interface {
+	Save(items ...Item) error
+}
+
+type Sealed interface {
+	Open() Item
+	sealed()
+}
+
+type Unimplemented struct{}
+
+func (Unimplemented) Open() Item { return Item{} }
+func (Unimplemented) sealed()    {}
+
+type Wrapped struct{ Store }
+
+type Cell[T any] interface {
+	Get() T
+	Put(value T)
+}
+
+type Visitor interface {
+	Visit(named interface{ Name() Item })
+}
+
+type Getter interface{ Get() Item }
+
+type typeparam struct{}
+
+type User[T any] interface{ Use(typeparam, T) }
+
+type Used struct{}
+
+func (Used) Use(typeparam, int) {}
+
+type Text interface{ ~string | Item }
+
+type Reader[T Text] interface{ Read(T) }
+
+type Made[T any, P interface {
+	*T
+	Reset()
+}] interface{ Make() P }
+
+type Word interface {
+	~string
+	Spell() Item
+}
+
+type Sorter[S ~[]E, E any] interface{ Sort(S) }
+
+type Table[K comparable, V any] interface{ Find(K) V }
+
+type Decoder[T any, P interface {
+	*T
+	Reset()
+}] interface{ Decode() T }
+
+type Converts interface{ Convert(int) }
+
+type Uses[C Converts] interface{ Convert(C) }
+
+type Counter interface{ Count(int) }
+
+type Base struct{}
+
+func (Base) Count(string) {}
+
+type Counts struct{ Base }
+
+type Prints interface{ Print() Item }
+
+type Printer[P Prints] interface{ Out(P) }
+
+type Bare struct{}
+
+type Outs struct{}
+
+func (Outs) Out(Bare) {}
+`,
+		"mem/mem.go": `package mem
+
+import (
+	"` + module + `/deep"
+	"` + module + `/store"
+)
+
+var _ deep.Diver
+
+type Item struct{ N int }
+
+type Mem struct{}
+
+func (*Mem) Save(items ...store.Item) error { return nil }
+
+type Other struct{}
+
+func (Other) Save(items ...Item) error { return nil }
+
+type One struct{}
+
+func (One) Save(items []store.Item) error { return nil }
+
+type Served struct{ store.Unimplemented }
+
+func (Served) Open() store.Item { return store.Item{} }
+
+type Unsealed struct{}
+
+func (Unsealed) Open() store.Item { return store.Item{} }
+func (Unsealed) sealed()          {}
+
+type Pair struct{}
+
+func (Pair) Get() (item store.Item) { return }
+func (Pair) Put(store.Item)         {}
+
+type Mixed struct{}
+
+func (Mixed) Get() (number int) { return }
+func (Mixed) Put(store.Item)    {}
+
+type Box[T any] struct{ value T }
+
+func (box Box[T]) Get() T { return box.value }
+
+type Twin[A, B any] struct{ value B }
+
+func (twin Twin[A, B]) Get() B { return twin.value }
+func (Twin[A, B]) Put(A)       {}
+
+type Nested[T any] struct{ value T }
+
+func (nested Nested[T]) Get() []T { return nil }
+func (Nested[T]) Put(T)           {}
+
+type Walk struct{}
+
+func (Walk) Visit(interface{ Name() store.Item }) {}
+
+type Stray struct{}
+
+func (Stray) Visit(interface{ Size() store.Item }) {}
+
+type Page string
+
+type ReadsPage struct{}
+
+func (ReadsPage) Read(Page) {}
+
+type ReadsItem struct{}
+
+func (ReadsItem) Read(store.Item) {}
+
+type ReadsNumber struct{}
+
+func (ReadsNumber) Read(int) {}
+
+type Cleared struct{}
+
+func (*Cleared) Reset() {}
+
+type MakesCleared struct{}
+
+func (MakesCleared) Make() *Cleared { return nil }
+
+type MakesPage struct{}
+
+func (MakesPage) Make() *Page { return nil }
+
+func (Page) Spell() (item store.Item) { return }
+
+func (ReadsNumber) Spell() (item store.Item) { return }
+
+type Reads[T store.Text] struct{}
+
+func (Reads[T]) Read(T) {}
+
+type Makes[T any, P interface {
+	*T
+	Reset()
+}] struct{}
+
+func (Makes[T, P]) Make() P { return nil }
+
+type Sorts[S ~[]E, E any] struct{}
+
+func (Sorts[S, E]) Sort(S) {}
+
+type Key[T any] struct{ value T }
+
+type Finds[T any] struct{}
+
+func (Finds[T]) Find(Key[T]) (value T) { return }
+
+type DecodesCleared struct{}
+
+func (DecodesCleared) Decode() (value Cleared) { return }
+
+type DecodesNumber struct{}
+
+func (DecodesNumber) Decode() (number int) { return }
+
+type Generic struct{}
+
+func (Generic) Convert[P any](P) {}
+
+type UsesGeneric struct{}
+
+func (UsesGeneric) Convert(Generic) {}
+`,
+		"deep/deep.go": `package deep
+
+import "` + module + `/store"
+
+type Diver interface{ Dive(store.Item) }
+
+type diver struct{}
+
+func (diver) Float(store.Item) {}
+`,
+		// The arguments of Grows would have 2 to the power of 18 parts.
+		"grown/grown.go": `package grown
+
+type Pair[A, B any] struct{}
+
+type Same[` + repeated("P%[1]d, ", 18) + `Z any] interface {
+	Grow(` + repeated("P%[1]d, ", 18) + `)
+	Keep(` + repeated("P%[1]d, ", 18) + `)
+}
+
+type Grows[` + repeated("P%[1]d, ", 18) + `P18 any] struct{}
+
+func (Grows[` + repeated("P%[1]d, ", 18) + `P18]) Grow(` + repeated("Pair[P%[2]d, P%[2]d], ", 18) + `) {}
+func (Grows[` + repeated("P%[1]d, ", 18) + `P18]) Keep(` + repeated("P%[1]d, ", 18) + `) {}
+`,
+		// An editor can save code that does not compile.
+		"broken/broken.go": `package broken
+
+type Loop interface{ Turn(interface{ Loop }) }
+
+type Turns struct{}
+
+func (Turns) Turn(interface{ Loop }) {}
+
+type Misses interface{ Miss(Missing) }
+
+type Missed struct{}
+
+func (Missed) Miss(Absent) {}
+`,
+	}
+	want := []string{
+		"broken.Turns -> broken.Loop",
+		"broken.Turns.Turn -> broken.Loop.Turn",
+		"mem.Box -> store.Getter",
+		"mem.Box.Get -> store.Getter.Get",
+		"mem.DecodesCleared -> store.Decoder",
+		"mem.DecodesCleared.Decode -> store.Decoder.Decode",
+		"mem.Finds -> store.Table",
+		"mem.Finds.Find -> store.Table.Find",
+		"mem.Makes -> store.Made",
+		"mem.Makes.Make -> store.Made.Make",
+		"mem.MakesCleared -> store.Made",
+		"mem.MakesCleared.Make -> store.Made.Make",
+		"mem.Mem -> store.Store",
+		"mem.Mem.Save -> store.Store.Save",
+		"mem.Page -> store.Word",
+		"mem.Page.Spell -> store.Word.Spell",
+		"mem.Pair -> store.Cell",
+		"mem.Pair -> store.Getter",
+		"mem.Pair.Get -> store.Cell.Get",
+		"mem.Pair.Get -> store.Getter.Get",
+		"mem.Pair.Put -> store.Cell.Put",
+		"mem.Reads -> store.Reader",
+		"mem.Reads.Read -> store.Reader.Read",
+		"mem.ReadsItem -> store.Reader",
+		"mem.ReadsItem.Read -> store.Reader.Read",
+		"mem.ReadsPage -> store.Reader",
+		"mem.ReadsPage.Read -> store.Reader.Read",
+		"mem.Served -> store.Sealed",
+		"mem.Served.Open -> store.Sealed.Open",
+		"mem.Sorts -> store.Sorter",
+		"mem.Sorts.Sort -> store.Sorter.Sort",
+		"mem.Twin -> store.Cell",
+		"mem.Twin -> store.Getter",
+		"mem.Twin.Get -> store.Cell.Get",
+		"mem.Twin.Get -> store.Getter.Get",
+		"mem.Twin.Put -> store.Cell.Put",
+		"mem.Walk -> store.Visitor",
+		"mem.Walk.Visit -> store.Visitor.Visit",
+		"store.Unimplemented -> store.Sealed",
+		"store.Unimplemented.Open -> store.Sealed.Open",
+		"store.Unimplemented.sealed -> store.Sealed.sealed",
+		"store.Used -> store.User",
+		"store.Used.Use -> store.User.Use",
+		"store.Wrapped -> store.Store",
+	}
+	short := func(key any) string {
+		name := strings.TrimPrefix(key.(string), "gomod:"+module+":`"+module+"/")
+		return strings.TrimRight(strings.NewReplacer("`/", ".", "#", ".", "()", "").Replace(name), ".")
+	}
+	for _, tested := range []bool{false, true} {
+		if tested {
+			// The first test adds methods to types of its package. One hides the method of an embedded
+			// type, and one makes a type an argument for another interface. The second test's package
+			// sees them, and meets the types of a package that it does not import itself. The types of
+			// the last one meet none of theirs.
+			files["store/inside_test.go"] = `package store
+
+type hidden interface{ hide() }
+
+func (Item) hide() {}
+
+func (Counts) Count(int) {}
+
+func (Bare) Print() (item Item) { return }
+`
+			files["store/outside_test.go"] = `package store_test
+
+import (
+	"` + module + `/mem"
+	"` + module + `/store"
+)
+
+type fake struct{}
+
+func (fake) Save(...store.Item) error { return nil }
+func (fake) Dive(store.Item)          {}
+
+type floater interface{ Float(store.Item) }
+
+type closer interface{ Close() }
+
+type reader interface{ Read(store.Item) }
+
+var _ reader = mem.ReadsItem{}
+`
+			files["mem/mem_test.go"] = `package mem
+
+type closes struct{}
+
+func (closes) Close() {}
+`
+			want = append(want,
+				"deep.diver -> store_test.floater",
+				"deep.diver.Float -> store_test.floater.Float",
+				"mem.Reads -> store_test.reader",
+				"mem.Reads.Read -> store_test.reader.Read",
+				"mem.ReadsItem -> store_test.reader",
+				"mem.ReadsItem.Read -> store_test.reader.Read",
+				"store.Bare -> store.Prints",
+				"store.Bare.Print -> store.Prints.Print",
+				"store.Counts -> store.Counter",
+				"store.Counts.Count -> store.Counter.Count",
+				"store.Item -> store.hidden",
+				"store.Item.hide -> store.hidden.hide",
+				"store.Outs -> store.Printer",
+				"store.Outs.Out -> store.Printer.Out",
+				"store_test.fake -> deep.Diver",
+				"store_test.fake -> store.Store",
+				"store_test.fake.Dive -> deep.Diver.Dive",
+				"store_test.fake.Save -> store.Store.Save")
+			slices.Sort(want)
+		}
+		w := newEmbeddedWorld(t)
+		root := w.simple("kept", files)
+		out := filepath.Join(w.dir, "snapshot")
+		if code, stderr := w.engine("index", "--root", root, "--out", out); code != 0 {
+			t.Fatalf("gosanja index exit %d: %s", code, stderr)
+		}
+		var got []string
+		for _, row := range jsonl(t, filepath.Join(out, "relations.jsonl")) {
+			if row["rel"] == "implements" {
+				got = append(got, short(row["from"])+" -> "+short(row["to"]))
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("tests inside the package: %t\n got %q\nwant %q", tested, got, want)
+		}
+	}
+}

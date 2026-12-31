@@ -12,15 +12,16 @@ The fingerprint file in `scip-go/internal/implementations/fingerprint/` is
 copied upstream from gopls and carries the Go Authors' BSD licence in
 `LICENSE-BSD`. The checked copy matches gopls v0.23.0.
 
-`upstream-files.txt` selects production indexer sources and module files. The
-first patch adds the bridge and its tests, gives the linked tool a patch-set version,
-and removes terminal progress and CLI-specific environment and VCS discovery
-from the linked code. The second patch lets the caller of the bridge supply the function that
-loads the packages. The third gives a field of a dependency to the type that writes it when another
-type is declared as that one. The fourth gives a package the declarations of each file as its extent
-there. The selected release and the adapter already use the same
-Go and dependency versions. The patched manifest keeps the libraries used by
-the bridge.
+`upstream-files.txt` selects production indexer sources and module files. The first patch adds the
+bridge and its tests, gives the linked tool a patch-set version, and removes terminal progress and
+CLI-specific environment and VCS discovery from the linked code. The second patch lets the caller
+of the bridge supply the function that loads the packages. The third gives a field of a dependency
+to the type that writes it when another type is declared as that one. The fourth gives a package
+the declarations of each file as its extent there. The fifth compares a type only with
+the interfaces that were type-checked against it, so that a package checked with and without its
+tests counts once, and finds type arguments for generic ones. The selected release and the
+adapter already use the same Go and dependency versions. The patched manifest keeps the libraries
+used by the bridge.
 
 Run `scripts/scip-go-pin.sh check` from any checkout directory by invoking the
 path to that script. This reverses the patches in a temporary directory, checks

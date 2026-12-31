@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,14 @@ import (
 
 type PackageLookup map[newtypes.PackageID]*packages.Package
 
+// Views groups the packages that were type-checked against one another. The first view holds the
+// packages without tests. A package with tests is checked again with them, and so is what lies
+// between it and its external tests. Each package under test has a view with these results.
+// Types of different views are not identical, even for one declaration.
+type Views []PackageLookup
+
 var loadMode = packages.NeedExportFile |
+	packages.NeedForTest |
 	packages.NeedImports |
 	packages.NeedSyntax |
 	packages.NeedTypes |
@@ -83,10 +91,38 @@ func addImportsToPkgs(pkgLookup PackageLookup, opts *config.IndexOpts, pkg *pack
 	}
 }
 
+func newViews(roots []*packages.Package) Views {
+	tests := map[string]PackageLookup{"": {}}
+	for _, root := range roots {
+		if tests[root.ForTest] == nil {
+			tests[root.ForTest] = PackageLookup{}
+		}
+		tests[root.ForTest].add(root)
+	}
+	views := make(Views, 0, len(tests))
+	for _, test := range slices.Sorted(maps.Keys(tests)) {
+		views = append(views, tests[test])
+	}
+	return views
+}
+
+// add adds a package and everything that it imports. Of two packages with one path, which a
+// packages driver can report without saying that one is for a test, the one with more files stays.
+func (view PackageLookup) add(pkg *packages.Package) {
+	id := newtypes.GetID(pkg)
+	if known, ok := view[id]; ok && len(pkg.Syntax) <= len(known.Syntax) {
+		return
+	}
+	view[id] = pkg
+	for _, imported := range pkg.Imports {
+		view.add(imported)
+	}
+}
+
 func LoadPackages(
 	opts config.IndexOpts,
 	moduleRoot string,
-) (PackageLookup, PackageLookup, error) {
+) (PackageLookup, PackageLookup, Views, error) {
 	// Force a module version, even if it's just a dot for non-cross repo look ups.
 	if opts.ModuleVersion == "" {
 		opts.ModuleVersion = "."
@@ -116,9 +152,10 @@ func LoadPackages(
 	}
 	pkgs, err := load(cfg, patterns...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
+	roots := make([]*packages.Package, 0, len(pkgs))
 	for _, pkg := range pkgs {
 		// Generated test runners import testing/internal/testdeps.
 		if pkg.Name == "main" && pkg.Imports["testing/internal/testdeps"] != nil {
@@ -126,8 +163,9 @@ func LoadPackages(
 		}
 		addImportsToPkgs(allPackages, &opts, pkg)
 		projectPackages[newtypes.GetID(pkg)] = allPackages[newtypes.GetID(pkg)]
+		roots = append(roots, pkg)
 	}
-	return projectPackages, allPackages, nil
+	return projectPackages, allPackages, newViews(roots), nil
 }
 
 func isStandardLib(pkg *packages.Package) bool {

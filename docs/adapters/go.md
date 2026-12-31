@@ -192,9 +192,18 @@ them. Three of them read differently from what a Go programmer may expect:
 - **`implements` has two forms.** A row from a named type to an interface, and one from a
   method to the interface's method. `T implements I` is written also when only `*T` has the
   methods: in `fixtures/go-flow`, `Gauge implements Loader` although `Load` has a pointer
-  receiver. Read it as "`T` or `*T` implements `I`". The interfaces and types compared are
-  the project's own, those of the packages it imports directly, and those of other packages
-  that the exported declarations of the directly imported ones lead to.
+  receiver. Read it as "`T` or `*T` implements `I`". When one of them is generic, the row says
+  that `T` implements `I` for some type arguments that the constraints admit: the indexer looks
+  for such arguments, and the type checker decides about the types that they give. It can miss a
+  row for constraints that admit few arguments or for very large arguments, and reports none that
+  it did not check.
+  A method with a type that could not be resolved implements nothing. Two types are compared if
+  one program can hold both, the project without its tests or one package's test. So a fake type
+  that a test declares does not implement an interface that only another package's test declares.
+  `T` can have a method from a type that it embeds. The row between the methods then starts at
+  that type's method. There is none when a dependency declares that type, or `T` embeds `I` itself. The interfaces and types
+  compared are the project's own, those of the packages it imports directly, and those of other
+  packages that the exported declarations of the directly imported ones lead to.
 - **The names of one declaration share an enclosing range.** scip-go gives `var A, B = f(), g()`
   one extent for both names, so the engine reports one `overlapping-bodies` gap that names
   them and leaves their extents out of reference ownership: a reference inside the initializers
