@@ -176,7 +176,7 @@ func TestInstalledAdapterEmbedsScipGo(t *testing.T) {
 			if entry := result.Layers["base"]; entry.Status != "ok" {
 				t.Fatalf("base = %+v: %s", entry, diagnostics.String())
 			}
-			if tools := result.Tools; len(tools) != 2 || tools[1].Name != "scip-go" || tools[1].Version != "0.2.10+gosanja.1" {
+			if tools := result.Tools; len(tools) != 2 || tools[1].Name != "scip-go" || tools[1].Version != "0.2.10+gosanja.2" {
 				t.Fatalf("tools = %+v", tools)
 			}
 			record := readRecord(t, w.gorec)
@@ -192,6 +192,11 @@ func TestInstalledAdapterEmbedsScipGo(t *testing.T) {
 	out := filepath.Join(w.dir, "snapshot")
 	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "index", "--root", root, "--out", out); code != 0 {
 		t.Fatalf("gosanja index exited %d: %s", code, output)
+	}
+	for _, inv := range readRecord(t, w.gorec) {
+		if slices.Contains(inv.args, "-export=true") || inv.args[0] == "build" {
+			t.Errorf("go %v compiles packages", inv.args)
+		}
 	}
 	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "validate", out, "--root", root); code != 0 {
 		t.Fatalf("gosanja validate exited %d: %s", code, output)

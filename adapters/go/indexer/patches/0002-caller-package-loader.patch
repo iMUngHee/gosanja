@@ -1,0 +1,78 @@
+diff --git a/bridge.go b/bridge.go
+index 02ce78e..1fecc77 100644
+--- a/bridge.go
++++ b/bridge.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/scip-code/scip-go/internal/config"
+ 	"github.com/scip-code/scip-go/internal/index"
+ 	"github.com/scip-code/scip/bindings/go/scip"
++	"golang.org/x/tools/go/packages"
+ 	"google.golang.org/protobuf/proto"
+ )
+ 
+@@ -17,6 +18,9 @@ import (
+ type Request struct {
+ 	Root, Output, ModulePath, GoVersion string
+ 	ChildEnv                            []string
++	// Load replaces packages.Load, when set. It gives the named packages syntax and type
++	// information, and their dependencies types without either.
++	Load func(*packages.Config, ...string) ([]*packages.Package, error)
+ }
+ 
+ // Version reports the version of the embedded scip-go.
+@@ -54,6 +58,7 @@ func Write(ctx context.Context, req Request) (err error) {
+ 	}, config.IndexOpts{
+ 		Context:          ctx,
+ 		ChildEnv:         req.ChildEnv,
++		Load:             req.Load,
+ 		ModuleRoot:       req.Root,
+ 		ModulePath:       req.ModulePath,
+ 		ModuleVersion:    "v0.0.0",
+diff --git a/internal/config/config.go b/internal/config/config.go
+index fe5a1fb..1adc1c7 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1,11 +1,18 @@
+ package config
+ 
+-import "context"
++import (
++	"context"
++
++	"golang.org/x/tools/go/packages"
++)
+ 
+ type IndexOpts struct {
+ 	Context  context.Context
+ 	ChildEnv []string
+ 
++	// Load loads the packages in place of packages.Load, when set.
++	Load func(*packages.Config, ...string) ([]*packages.Package, error)
++
+ 	ModuleRoot    string
+ 	ModuleVersion string
+ 
+diff --git a/internal/index/version.txt b/internal/index/version.txt
+index af6db37..4e016dd 100644
+--- a/internal/index/version.txt
++++ b/internal/index/version.txt
+@@ -1 +1 @@
+-0.2.10+gosanja.1
++0.2.10+gosanja.2
+diff --git a/internal/loader/loader.go b/internal/loader/loader.go
+index 2c5c8f1..bb76317 100644
+--- a/internal/loader/loader.go
++++ b/internal/loader/loader.go
+@@ -110,7 +110,11 @@ func LoadPackages(
+ 		slog.Warn("No target patterns provided using default './...'")
+ 	}
+ 
+-	pkgs, err := packages.Load(cfg, patterns...)
++	load := opts.Load
++	if load == nil {
++		load = packages.Load
++	}
++	pkgs, err := load(cfg, patterns...)
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}

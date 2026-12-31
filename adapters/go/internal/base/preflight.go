@@ -13,6 +13,7 @@ import (
 	scipgo "github.com/scip-code/scip-go"
 	"gosanja/adapters/go/internal/contract"
 	"gosanja/adapters/go/internal/env"
+	"gosanja/adapters/go/internal/load"
 )
 
 var requiresGo = regexp.MustCompile(`go\.mod requires go >= \S+`)
@@ -90,7 +91,7 @@ func run(ctx context.Context, cfg Config, out *Outcome, writeIndex Indexer) erro
 	out.Inventory = inv
 	req := scipgo.Request{
 		Root: cfg.Root, Output: filepath.Join(work.Dir, "index.scip"),
-		ModulePath: module.Path, GoVersion: module.GoVersion, ChildEnv: out.Env,
+		ModulePath: module.Path, GoVersion: module.GoVersion, ChildEnv: out.Env, Load: load.Packages,
 	}
 	return index(ctx, cfg, out, inv, modfile.Ignore, goTool, req, writeIndex)
 }

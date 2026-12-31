@@ -110,7 +110,11 @@ func LoadPackages(
 		slog.Warn("No target patterns provided using default './...'")
 	}
 
-	pkgs, err := packages.Load(cfg, patterns...)
+	load := opts.Load
+	if load == nil {
+		load = packages.Load
+	}
+	pkgs, err := load(cfg, patterns...)
 	if err != nil {
 		return nil, nil, err
 	}

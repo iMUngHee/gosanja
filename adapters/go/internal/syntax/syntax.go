@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 	"gosanja/adapters/go/internal/contract"
+	"gosanja/adapters/go/internal/load"
 	"gosanja/adapters/go/internal/scipindex"
 )
 
@@ -43,7 +44,7 @@ type Input struct {
 
 // Layer loads the module and its test packages and extracts its syntax facts.
 func Layer(ctx context.Context, in Input) (contract.Entry, []contract.SyntaxFact) {
-	return loadLayer(ctx, in, packages.Load)
+	return loadLayer(ctx, in, load.Packages)
 }
 
 type loader func(*packages.Config, ...string) ([]*packages.Package, error)

@@ -10,6 +10,7 @@ import (
 	"github.com/scip-code/scip-go/internal/config"
 	"github.com/scip-code/scip-go/internal/index"
 	"github.com/scip-code/scip/bindings/go/scip"
+	"golang.org/x/tools/go/packages"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -17,6 +18,9 @@ import (
 type Request struct {
 	Root, Output, ModulePath, GoVersion string
 	ChildEnv                            []string
+	// Load replaces packages.Load, when set. It gives the named packages syntax and type
+	// information, and their dependencies types without either.
+	Load func(*packages.Config, ...string) ([]*packages.Package, error)
 }
 
 // Version reports the version of the embedded scip-go.
@@ -54,6 +58,7 @@ func Write(ctx context.Context, req Request) (err error) {
 	}, config.IndexOpts{
 		Context:          ctx,
 		ChildEnv:         req.ChildEnv,
+		Load:             req.Load,
 		ModuleRoot:       req.Root,
 		ModulePath:       req.ModulePath,
 		ModuleVersion:    "v0.0.0",

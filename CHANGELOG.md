@@ -14,6 +14,22 @@ change may break compatibility, and an entry here says so when it does.
 - Indexing a file with tens of thousands of positions on one line, such as generated or minified
   code, no longer takes time in proportion to the square of the line's length.
 
+### Go adapter: no compilation of dependencies
+
+The adapter made the go command compile every dependency, the standard library included, on each
+run. It now reads their types from their sources. On seven public modules the base layer takes
+0.7 to 3.8 seconds instead of 6 to 191, and its temporary files take 12 to 36 MB instead of 0.4
+to 15 GB. No interface changes.
+
+- A call or reference whose package the project does not import itself, such as a field promoted
+  from a type of an indirect dependency, can gain a target that was missing.
+- An `implements` relation to a type of an indirect dependency is left out when no exported
+  declaration of a directly imported package leads to that type.
+- An error in the project that only the compiler finds, such as a function without a body or an
+  assembly file that does not assemble, no longer holds back the syntax of the whole package with
+  `package-error` gaps. A snapshot of such a project has more syntax and fewer gaps.
+- The embedded indexer reports itself as `scip-go 0.2.10+gosanja.2`.
+
 ### TypeScript adapter: large sources
 
 - A file with more than about 120,000 references or calls, or 60,000 definitions, made the whole

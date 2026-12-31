@@ -53,9 +53,11 @@ The layers are tested on a copy of a module whose every file and directory is re
 
 These stay in force, outside the measures, and you should know them:
 
-- **The tools compile your packages.** scip-go and `go/packages` parse and type-check them.
-  No code of the project runs: Go has no build scripts, cgo is off, and `go generate` is never
-  run.
+- **The adapter reads your packages and every package they depend on.** It parses and
+  type-checks their sources, the standard library's included, and compiles none of them. When
+  a package outside the module does not type-check that way, the go command compiles the
+  dependencies into the adapter's work directory, which takes longer. No code of the project
+  runs in either case: Go has no build scripts, cgo is off, and `go generate` is never run.
 - **A relative `replace` to a directory outside the project is read**, as the go command reads
   it.
 - **The type checker runs inside the adapter.** Its Go runtime settings, such as
@@ -74,7 +76,7 @@ These stay in force, outside the measures, and you should know them:
 ## What it needs
 
 The adapter needs `go` on `PATH`. `gosanja adapter list` reports where it is found.
-The binary includes scip-go `0.2.10+gosanja.1`. Go must be at least the version
+The binary includes scip-go `0.2.10+gosanja.2`. Go must be at least the version
 the module's `go` line names, since the adapter never fetches another toolchain.
 The root must hold the module's `go.mod`. The adapter indexes one Go module.
 
@@ -166,7 +168,9 @@ them. Three of them read differently from what a Go programmer may expect:
 - **`implements` has two forms.** A row from a named type to an interface, and one from a
   method to the interface's method. `T implements I` is written also when only `*T` has the
   methods: in `fixtures/go-flow`, `Gauge implements Loader` although `Load` has a pointer
-  receiver. Read it as "`T` or `*T` implements `I`".
+  receiver. Read it as "`T` or `*T` implements `I`". The interfaces and types compared are
+  the project's own, those of the packages it imports directly, and those of other packages
+  that the exported declarations of the directly imported ones lead to.
 - **The names of one declaration share an enclosing range.** scip-go gives `var A, B = f(), g()`
   one extent for both names, so the engine reports one `overlapping-bodies` gap that names
   them and leaves their extents out of reference ownership: a reference inside the initializers

@@ -8,7 +8,7 @@ paths:
 
 - Keep the command entry point and process wiring in `adapters/go/cmd/gosanja-adapter-go/`. [unchecked: inspect the command-to-package call path]
 - Keep the syntax loader responsible for its inputs and assemble requested layers from the base outcome at the command. [unchecked: trace the command and syntax loader]
-- Put environment, paths, admission, build, syntax and SCIP ingestion in the corresponding existing `internal/` package. See `internal/env`, `internal/paths`, `internal/base`, `internal/build`, `internal/syntax` and `internal/scipindex`. [unchecked: review the package owner's responsibilities]
+- Put environment, paths, admission, build, package loading, syntax and SCIP ingestion in the corresponding existing `internal/` package. See `internal/env`, `internal/paths`, `internal/base`, `internal/build`, `internal/load`, `internal/syntax` and `internal/scipindex`. [unchecked: review the package owner's responsibilities]
 - Preserve the dependency directions in `adapters/go/gosanja.toml` when splitting files inside a package. [unchecked: run self-check and verify that removing base to env in a scratch policy rejects the observed edge]
 - Name packages with short words and use standard initialisms such as URL and ID. [unchecked: compare identifiers with neighbouring names]
 - Export an identifier only for a package caller, as `ParseRequest` is exported by `internal/contract`. [unchecked: inspect callers before widening the package API]

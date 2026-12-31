@@ -30,6 +30,11 @@ paths = ["internal/syntax/"]
 description = "Extracts written declarations and other syntax facts from indexed Go files."
 
 [[module]]
+name = "load"
+paths = ["internal/load/"]
+description = "Loads packages with their syntax and types."
+
+[[module]]
 name = "contract"
 paths = ["internal/contract/"]
 description = "Defines the adapter result and layer contract."
@@ -66,12 +71,14 @@ allowed = [
   { from = "cmd", to = "syntax" },
   { from = "base", to = "contract" },
   { from = "base", to = "env" },
+  { from = "base", to = "load" },
   { from = "base", to = "paths" },
   { from = "base", to = "scipindex" },
   { from = "build", to = "base" },
   { from = "build", to = "contract" },
   { from = "build", to = "scipindex" },
   { from = "syntax", to = "contract" },
+  { from = "syntax", to = "load" },
   { from = "syntax", to = "scipindex" },
   { from = "cmd", to = "scipindex", scope = "test" },
   { from = "syntax", to = "base", scope = "test" },

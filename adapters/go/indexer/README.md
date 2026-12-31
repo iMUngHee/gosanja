@@ -13,9 +13,10 @@ copied upstream from gopls and carries the Go Authors' BSD licence in
 `LICENSE-BSD`. The checked copy matches gopls v0.23.0.
 
 `upstream-files.txt` selects production indexer sources and module files. The
-patch adds the bridge and its tests, gives the linked tool a patch-set version,
+first patch adds the bridge and its tests, gives the linked tool a patch-set version,
 and removes terminal progress and CLI-specific environment and VCS discovery
-from the linked code. The selected release and the adapter already use the same
+from the linked code. The second patch lets the caller of the bridge supply the function that
+loads the packages. The selected release and the adapter already use the same
 Go and dependency versions. The patched manifest keeps the libraries used by
 the bridge.
 

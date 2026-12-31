@@ -1,10 +1,17 @@
 package config
 
-import "context"
+import (
+	"context"
+
+	"golang.org/x/tools/go/packages"
+)
 
 type IndexOpts struct {
 	Context  context.Context
 	ChildEnv []string
+
+	// Load loads the packages in place of packages.Load, when set.
+	Load func(*packages.Config, ...string) ([]*packages.Package, error)
 
 	ModuleRoot    string
 	ModuleVersion string

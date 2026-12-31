@@ -20,6 +20,7 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [go-dependency-types.md](go-dependency-types.md) | 2026-12-31 | What the Go adapter's time, memory, disk and snapshots become on seven public modules when it reads dependency types from sources instead of compiling them, and what a snapshot loses when the Go on `PATH` is newer than the one that built the adapter |
 | [go-build-contexts.md](go-build-contexts.md) | 2026-12-31 | Which Go dependencies appear in other builds and how combining documents changes reference ownership and cycles |
 | [rust-index-part-reuse.md](rust-index-part-reuse.md) | 2026-12-05 | Which Rust body edits change references in untouched files, and why the fixed public regex sample fell short of the part-reuse preflight |
 | [graph-layout-references.md](graph-layout-references.md) | 2026-12-04 | Layered graph methods, route ambiguity and reader studies, editor precedents, and a deterministic structure-map evaluation plan |
