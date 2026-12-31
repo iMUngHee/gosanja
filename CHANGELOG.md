@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.10.0
+
+Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are
+both 0.4.0. Install the engine and adapters together for adapter contract 0.9.
+Use `gosanja impact` to find the code and tests that can depend on a change.
+Index the same source for several builds to check a policy across platforms.
+See [Upgrading](#upgrading) for snapshot and diff compatibility.
+
 ### Rust build checks
 
 - Re-index to keep Cargo targets and test marks when a test, benchmark, example
@@ -25,6 +33,15 @@ change may break compatibility, and an entry here says so when it does.
   function counts with the function. A last section says where a use can be that the snapshot
   lacks, such as text inside a macro. See [docs/impact.md](docs/impact.md).
 - Rust callers read the sources stored with a snapshot through `bundle::Input::read_sources`.
+
+### Viewer
+
+- Summary shows the recorded target and features. Summary and Compare flag
+  different builds of the same scope so you can tell when a change in build
+  settings might explain a difference.
+- For a package declared across several files, use Ctrl+K to find it and
+  Definitions to open a particular declaration. Incoming and Outgoing show
+  the references recorded for that package.
 
 ### Rust test marks
 
@@ -64,7 +81,7 @@ these dependencies in structure checks and comparisons.
   context when nonempty. Rust callers initialize `AdapterResult.inactive` and
   `AdapterOutput.inactive`. In snapshot schemas 0.11 and 0.12 a base `skipped-file`
   with code `build-constraint` may carry a range. Readers must distinguish ranges
-  within one file. These additions share the unreleased versions below.
+  within one file. These additions use the versions listed under Upgrading.
 - Structure checks hold affected directions until a supplied build covers the region.
   Set `selected-builds-only = true` in `[scope]` to report other builds' exclusions
   as notes. This repository uses that option for its platform-specific Rust checks.
