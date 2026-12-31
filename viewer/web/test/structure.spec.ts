@@ -875,6 +875,15 @@ test("a forbidden dependency shows separate verified report and map counts", asy
   const opened = source(page).locator('.code-line[data-anchor="true"]');
   await expect(opened.locator(".line-number")).toHaveText("3");
   await expect(opened.locator("code")).toHaveText("pub mod views;");
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect
+    .poll(() =>
+      panel(page)
+        .locator(".map-inspector-metadata")
+        .evaluate((box) => box.scrollHeight - box.clientHeight),
+    )
+    .toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await showSummary(page);
   const row = page.locator(".summary-rules").getByRole("row", {
     name: /Forbidden entry → views/,

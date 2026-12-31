@@ -886,6 +886,14 @@
   max-block-size: 45%;
   overflow: auto;
 }
+/* When nothing follows on the source tab, the tabs are as high as what they hold, so a share of
+   that height would always cut it. */
+.map-inspector-tabs[data-source="true"]
+  .map-inspector-metadata:has(+ .react-aria-TabPanel:empty) {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  max-block-size: none;
+}
 .map-inspector-tabs[data-source="true"] .react-aria-TabPanel:not(:empty) {
   border-block-end: 1px solid var(--line);
   overscroll-behavior-block: contain;

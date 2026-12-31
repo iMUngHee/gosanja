@@ -219,6 +219,29 @@ test("folding outside peers preserves distinct sites across the visible line and
   );
 });
 
+test("counts without room on their line are shown whole above the source", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await openDirectory(page);
+  await cards(page)
+    .getByRole("button", { name: "views.rs", exact: true })
+    .press("Enter");
+  await cards(page)
+    .getByRole("button", { name: "views", exact: true })
+    .press("Space");
+  const counts = panel(page).getByRole("region", {
+    name: "Unplaced direction counts",
+    exact: true,
+  });
+  await expect(counts.getByRole("button")).toContainText("views → Joined");
+  await expect(panel(page).locator(".map-reader-source")).toBeVisible();
+  const metadata = panel(page).locator(".map-inspector-metadata");
+  await expect
+    .poll(() => metadata.evaluate((box) => box.scrollHeight - box.clientHeight))
+    .toBe(0);
+});
+
 test("a reference without a placed target keeps its original text and reason", async ({
   page,
 }) => {

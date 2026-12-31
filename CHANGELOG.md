@@ -67,6 +67,11 @@ For rules without a pattern this changes three results:
   production code. The gap also names production files that a test build reads through a link, and
   a structure rule that leaves tests out can then answer that it cannot tell (exit 4).
 
+### Viewer
+
+- On the Source tab, the side panel no longer cuts off the end of a structure rule's evidence and of
+  the counts of an unplaced direction.
+
 ## 0.10.0
 
 Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are
