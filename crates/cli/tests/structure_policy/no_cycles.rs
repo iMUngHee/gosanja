@@ -193,25 +193,61 @@ fn an_unresolved_package_reference_can_close_a_cycle() {
     write_rows(
         &current,
         "externals",
-        &[json!({"key":"cargo:alpha:pending().",
-            "symbol":"fixture cargo alpha 1.0.0 pending().",
-            "package":{"manager":"cargo","name":"alpha","version":"1.0.0"},
-            "src":"scip:fixture"})],
+        &[
+            ("alpha", "other"),
+            ("alpha", "pending"),
+            ("beta", "pending"),
+        ]
+        .map(|(name, item)| {
+            json!({"key":format!("cargo:{name}:{item}()."),
+                "symbol":format!("fixture cargo {name} 1.0.0 {item}()."),
+                "package":{"manager":"cargo","name":name,"version":"1.0.0"},
+                "src":"scip:fixture"})
+        }),
     );
     let mut relations = read_rows(&current, "relations");
-    let mut back = reference("beta", "alpha", "beta/lib.rs", &[3]);
-    back["to"] = json!("cargo:alpha:pending().");
-    relations.push(back);
+    // The one from alpha adds nothing to a direction that is already there. The policy selects the
+    // first site of each relation.
+    for (from, to, item, lines) in [
+        ("alpha", "beta", "pending", &[3][..]),
+        ("beta", "alpha", "other", &[5, 8]),
+        ("beta", "alpha", "pending", &[3]),
+    ] {
+        let mut unresolved = reference(from, to, &format!("{from}/lib.rs"), lines);
+        unresolved["to"] = json!(format!("cargo:{to}:{item}()."));
+        relations.push(unresolved);
+    }
     write_rows(&current, "relations", &relations);
     update_manifest(&current, |m| {
-        m["counts"]["relations"] = json!(2);
-        m["counts"]["externals"] = json!(1);
+        m["counts"]["relations"] = json!(4);
+        m["counts"]["externals"] = json!(3);
     });
+    assert_status(&gosanja(root, &["validate", path_text(&current)]), 0);
     let report = check(root, &current, None, 4);
+    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 1);
     assert_eq!(
         report["rules"][0]["coverage"]["held"]["pairs"],
         json!([{"from":"beta","to":"alpha","scope":"all"}])
     );
+    let cause = json!([{
+        "reason":"unresolved-external-reference",
+        "path":"beta/lib.rs",
+        "line":4,
+        "occurrences":2,
+        "groups":["beta", "alpha"]
+    }]);
+    assert_eq!(report["rules"][0]["coverage"]["notes"], cause);
+    let text = gosanja(root, &["structure", "check", path_text(&current)]);
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains(
+            "unresolved-external-reference beta/lib.rs:4 [beta, alpha] · 2 occurrences\n"
+        )
+    );
+    for subject in ["alpha", "beta/lib.rs"] {
+        let report = explain(root, &current, subject);
+        assert_eq!(report["status"], "indeterminate", "{subject}");
+        assert_eq!(report["rules"][0]["coverage"]["notes"], cause, "{subject}");
+    }
 }
 
 #[test]
@@ -243,6 +279,50 @@ fn an_explanation_shows_the_cycles_of_its_subject() {
     assert_eq!(delta["status"], "no-observed-violations");
 }
 
+/// Adds a reference to something that two modules both declare.
+fn refer_to_either(root: &Path, current: &Path, from: &str, modules: [&str; 2]) {
+    let mut entities = read_rows(current, "entities");
+    let mut shared = entities[0].clone();
+    let sites = modules.map(
+        |module| json!({"file":format!("{module}/lib.rs"), "name":[9,0,9,1], "src":"scip:fixture"}),
+    );
+    shared["key"] = json!(key("zz"));
+    shared["symbol"] = json!("fixture cargo zz 1.0.0 zz().");
+    shared.as_object_mut().expect("entity").remove("def");
+    shared["decls"] = json!(sites);
+    entities.push(shared);
+    write_rows(current, "entities", &entities);
+    let mut relations = read_rows(current, "relations");
+    relations.push(reference(from, "zz", &format!("{from}/lib.rs"), &[2]));
+    relations.sort_by_key(|row| [&row["from"], &row["to"]].map(ToString::to_string));
+    write_rows(current, "relations", &relations);
+    update_manifest(current, |m| {
+        m["counts"]["entities"] = json!(entities.len());
+        m["counts"]["relations"] = json!(relations.len());
+    });
+    assert_status(&gosanja(root, &["validate", path_text(current)]), 0);
+}
+
+#[test]
+fn an_observed_direction_is_not_held() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let current = setup(
+        root,
+        "current",
+        &[("alpha", "beta"), ("delta", "alpha")],
+        &[],
+    );
+    refer_to_either(root, &current, "alpha", ["beta", "delta"]);
+    let report = check(root, &current, None, 4);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 1);
+    assert_eq!(
+        held["pairs"],
+        json!([{"from":"alpha","to":"delta","scope":"all"}])
+    );
+}
+
 #[test]
 fn an_explanation_is_held_when_a_cycle_could_close_around_its_subject() {
     let tmp = tempfile::tempdir().expect("scratch");
@@ -253,26 +333,7 @@ fn an_explanation_is_held_when_a_cycle_could_close_around_its_subject() {
         &[("alpha", "beta"), ("beta", "gamma")],
         &[],
     );
-    // Gamma uses something that alpha and delta both declare.
-    let mut entities = read_rows(&current, "entities");
-    let mut shared = entities[0].clone();
-    let sites = ["alpha", "delta"].map(
-        |module| json!({"file":format!("{module}/lib.rs"), "name":[9,0,9,1], "src":"scip:fixture"}),
-    );
-    shared["key"] = json!(key("zz"));
-    shared["symbol"] = json!("fixture cargo zz 1.0.0 zz().");
-    shared.as_object_mut().expect("entity").remove("def");
-    shared["decls"] = json!(sites);
-    entities.push(shared);
-    write_rows(&current, "entities", &entities);
-    let mut relations = read_rows(&current, "relations");
-    relations.push(reference("gamma", "zz", "gamma/lib.rs", &[2]));
-    write_rows(&current, "relations", &relations);
-    update_manifest(&current, |m| {
-        m["counts"]["entities"] = json!(5);
-        m["counts"]["relations"] = json!(3);
-    });
-    assert_status(&gosanja(root, &["validate", path_text(&current)]), 0);
+    refer_to_either(root, &current, "gamma", ["alpha", "delta"]);
 
     let report = check(root, &current, None, 4);
     assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 2);

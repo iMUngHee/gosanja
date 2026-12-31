@@ -10,6 +10,12 @@ change may break compatibility, and an entry here says so when it does.
   property of a default held in a constant. A nested pattern reads both. A later read of
   the assignment result no longer points to the default. Reindex with the adapter's
   scip-typescript `0.6.2+gosanja.22` to see the corrected references.
+- `held.pairs` in the report of a `no-cycles` rule leaves out the directions that are already
+  observed. They hid the ones that could close a cycle.
+- The report of a `no-cycles` rule for workspace packages names references to another package that
+  could not be resolved, with the reason `unresolved-external-reference`, the first place in the
+  source and their number. It does so for each direction that is not observed, also when the check
+  passes. Before, a report could say that such a direction is held and not why.
 
 ## 0.14.0
 

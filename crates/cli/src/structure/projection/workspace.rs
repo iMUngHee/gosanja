@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::edges::selected_sites;
 use super::entities::{EntityIndex, package_key};
 use super::{Graph, Pair};
-use crate::structure::evidence::{Direction, Location};
+use crate::structure::evidence::{Direction, Location, Notice};
 use crate::structure::policy::{Policy, Rule, TargetPlacement};
 
 #[derive(Debug)]
@@ -163,6 +163,36 @@ impl<'a> Observations<'a> {
 
     pub(super) fn has_missing_site(&self, pair: Pair) -> bool {
         self.missing_sites.contains(&pair)
+    }
+
+    /// Doubts the directions with a reference that has no place among the edges, and says which
+    /// reference for those without an edge. A relation without a site already has a notice.
+    pub(super) fn hold_unplaced(&self, graph: &mut Graph<'a>) {
+        graph.impact.pairs.extend(self.unplaced());
+        let mut references: BTreeMap<Pair, (usize, Location<'a>)> = BTreeMap::new();
+        for (&(pair, _), &(count, site)) in &self.external {
+            if graph.edges.contains_key(&pair) {
+                continue;
+            }
+            let (total, first) = references.entry(pair).or_insert((0, site));
+            *total += count;
+            *first = (*first).min(site);
+        }
+        for ((from, to), (count, site)) in references {
+            graph.notices.push(Notice {
+                reason: "unresolved-external-reference",
+                scope_id: graph.file_owners.get(site.file).copied(),
+                path: Some(site.file),
+                line: Some(site.line),
+                gap: None,
+                layer: None,
+                code: None,
+                occurrences: Some(count as u64),
+                groups: vec![graph.nodes[from], graph.nodes[to]],
+                held: true,
+                record: None,
+            });
+        }
     }
 
     /// The directions with a reference that has no place among the edges.

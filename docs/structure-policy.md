@@ -524,7 +524,8 @@ When something is missing from the index, the rule holds its judgment (4) only i
 could close a cycle. For example, a reference that can mean a definition in either of two modules
 changes nothing when neither of them leads back. A file that could not be read can refer to
 everything and be referred to by everything, so one in a module that the rule judges holds it, unless
-the rule leaves the file out as a test.
+the rule leaves the file out as a test. The report says which directions are still open (`held`) and
+what is missing.
 
 Releases before 0.14 do not know this kind. They refuse such a policy, and they refuse a bundle that
 carries the report of one.

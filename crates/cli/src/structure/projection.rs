@@ -360,7 +360,7 @@ pub(super) fn build<'a>(
         let observations = Observations::collect(&mut graph, snapshot, policy, rule, &index);
         if rule.kind == Kind::NoCycles {
             // A reference to a package that has no place yet can close a cycle.
-            graph.impact.pairs.extend(observations.unplaced());
+            observations.hold_unplaced(&mut graph);
         }
         graph.workspace = Some(observations);
     }

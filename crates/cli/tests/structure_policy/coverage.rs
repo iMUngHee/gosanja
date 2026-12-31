@@ -785,6 +785,8 @@ fn direct_placement_and_excluded_kinds_filter_targets() {
         "no-direct-definition"
     );
     assert_eq!(report["rules"][0]["coverage"]["notes"][0]["occurrences"], 1);
+    let text = gosanja(root, &["structure", "check", path_text(&current)]);
+    assert!(String::from_utf8_lossy(&text.stdout).contains(" · 1 occurrence\n"));
     fs::write(
         root.join("gosanja.toml"),
         direct + "\nexclude-target-kinds = [\"rust:module\"]\n",

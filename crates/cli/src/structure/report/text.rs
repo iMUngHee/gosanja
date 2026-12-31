@@ -346,7 +346,8 @@ fn write_notices(out: &mut impl Write, side: &str, notes: &[Notice<'_>]) -> io::
             write!(out, " [{}]", notice.groups.join(", "))?;
         }
         if let Some(count) = notice.occurrences {
-            write!(out, " · {count} occurrences")?;
+            let plural = if count == 1 { "" } else { "s" };
+            write!(out, " · {count} occurrence{plural}")?;
         }
         writeln!(out)?;
     }

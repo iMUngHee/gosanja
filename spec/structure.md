@@ -368,8 +368,16 @@ observed, and `no-observed-violations` when neither holds. `coverage.held`
 describes the unsettled directions when all of them together could close a
 cycle or add a member to one, and is empty when they could not. Its fields
 have the meaning that they have for an allowed-dependencies rule, without
-permissions. For workspace packages an unresolved external reference and a
-relation without a site are such directions. Under file and module grouping
+permissions. `pairs` leaves out a direction that is observed, because more
+references in it change no cycle. For workspace packages an unresolved
+external reference and a relation without a site are unsettled directions.
+Each such direction that is not observed has a notice. Its reason is
+`unresolved-external-reference`, `reference-site-unavailable`, or
+`test-classification-unavailable` when the rule leaves out tests and the
+reference may be one. The first gives the earliest `path` and `line` of the
+occurrences that the rule selects in that direction and their number in
+`occurrences`. Like every notice it is also given when the direction could not
+close a cycle. Under file and module grouping
 a relation without a site makes no direction and holds nothing, and an
 `unattributed-references` gap is an observation note, as for an
 allowed-dependencies rule. The rule has neither `comparison` nor

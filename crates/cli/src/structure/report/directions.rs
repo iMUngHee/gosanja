@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{Held, IncomingDirection, RuleGuidance, SiteEvidence, Status, Violation, evidence};
 use crate::structure::evidence::Direction;
-use crate::structure::policy::{AllowScope, Rule};
+use crate::structure::policy::{AllowScope, Kind, Rule};
 use crate::structure::projection::Graph;
 
 pub(in crate::structure) fn allowed(rule: &Rule) -> Vec<Direction<'_>> {
@@ -144,10 +144,13 @@ pub(super) fn held_directions<'a>(
             test_permitted.push(direction);
         }
     }
+    // More references in a direction that is already there change no cycle.
+    let settled = |pair| rule.kind == Kind::NoCycles && graph.edges.contains_key(&pair);
     let mut pairs = Vec::new();
     for &(from, to) in &impact.pairs {
         let (from_name, to_name) = (graph.nodes[from], graph.nodes[to]);
         if !impact.broad((from, to))
+            && !settled((from, to))
             && chosen.is_none_or(|names| names.contains(from_name) || names.contains(to_name))
             && !rule.permits(from_name, to_name, false)
         {
