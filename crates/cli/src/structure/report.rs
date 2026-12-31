@@ -315,6 +315,12 @@ impl Violation<'_> {
     }
 }
 
+pub(super) struct Unreported<'a> {
+    pub previous: bool,
+    pub context: &'a Context,
+    pub path: &'a str,
+}
+
 pub(super) struct BuildReport<'a> {
     pub context: &'a Context,
     pub report: Report<'a>,

@@ -570,10 +570,25 @@ pub(in crate::structure) fn write_builds(
     builds: &[super::BuildReport<'_>],
     status: Status,
     unused: &[(&str, Direction<'_>)],
+    unreported: &[super::Unreported<'_>],
     mut out: impl Write,
 ) -> io::Result<()> {
     writeln!(out, "{} · {} builds", status.label(), builds.len())?;
     write_findings(builds, &mut out)?;
+    if !unreported.is_empty() {
+        writeln!(
+            out,
+            "warning: different source inventories. Verify that the builds of each revision used the same source."
+        )?;
+        for row in unreported {
+            let side = if row.previous { "previous" } else { "current" };
+            writeln!(
+                out,
+                "  {side} {} neither indexed nor reported skipping {:?}",
+                row.context, row.path
+            )?;
+        }
+    }
     writeln!(out)?;
     for build in builds {
         for rule in &build.report.rules {

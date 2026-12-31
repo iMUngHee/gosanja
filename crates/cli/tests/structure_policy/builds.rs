@@ -176,7 +176,20 @@ fn check_every_overlap_and_refuse_incompatible_inputs_before_output() {
     run(root, &["one", "--also", "two", "--timings"], 2);
     let extra = snapshot(root, "extra", FILES, vec![], &[]);
     select(&extra, "extra", &[]);
-    assert!(run(root, &["one", "--also", "extra"], 3).contains("inventories"));
+    let report = run(root, &["one", "--also", "extra"], 4);
+    assert!(
+        report.contains("warning: different source inventories"),
+        "{report}"
+    );
+    assert!(report.contains("current one neither indexed nor reported skipping \"delta/lib.rs\""));
+    assert!(
+        report.contains("current extra neither indexed nor reported skipping \"alpha/extra.rs\"")
+    );
+    assert!(!report.contains("permissions with no use observed"));
+    assert_eq!(report, run(root, &["extra", "--also", "one"], 4));
+    let disjoint = snapshot(root, "disjoint", &[FILES[2]], vec![], &[]);
+    select(&disjoint, "disjoint", &[]);
+    assert!(run(root, &["one", "--also", "disjoint"], 3).contains("without a common indexed file"));
     update_manifest(&root.join("two"), |m| {
         m["scopes"][0]["adapter"]["version"] = json!("2");
     });

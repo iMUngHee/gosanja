@@ -14,10 +14,15 @@ fn base_skip(gap: &GapRow) -> bool {
 
 // A skipped file has no digest. Compare the inventory as well as every
 // available hash, including overlaps that do not involve the first build.
-fn documents(builds: &[Checked]) -> Result<super::projection::Observed<'_>, Failure> {
+fn documents<'a>(
+    builds: &'a [Checked],
+    previous: bool,
+    unreported: &mut Vec<report::Unreported<'a>>,
+) -> Result<super::projection::Observed<'a>, Failure> {
     let mut observed = super::projection::Observed::default();
     let mut hashes = BTreeMap::new();
-    let mut inventory: Option<BTreeSet<&str>> = None;
+    let mut inventories = BTreeMap::new();
+    let mut union = BTreeSet::new();
     for build in builds {
         let snapshot = &build.snapshot;
         let mut paths = BTreeSet::new();
@@ -70,15 +75,29 @@ fn documents(builds: &[Checked]) -> Result<super::projection::Observed<'_>, Fail
                 .filter(|(_, gap)| base_skip(gap))
                 .filter_map(|(_, gap)| gap.file.as_deref()),
         );
-        if let Some(first) = &inventory {
-            if let Some(path) = first.symmetric_difference(&paths).next() {
-                return Err(fail(
-                    INPUT_FAILED,
-                    format!("different source inventories across builds at {path:?}"),
-                ));
-            }
-        } else {
-            inventory = Some(paths);
+        union.extend(paths.iter().copied());
+        let context = build_scope(build)?.context.as_ref().expect("checked build");
+        inventories.insert(context, paths);
+    }
+    // A macro can introduce a file without leaving a skipped-file row on
+    // another target. Require a common checked source before trusting a
+    // partial inventory, and preserve the uncertainty in the report.
+    if inventories.values().any(|paths| paths.len() != union.len()) {
+        if !observed
+            .values()
+            .any(|instances| instances.len() == builds.len())
+        {
+            return Err(fail(
+                INPUT_FAILED,
+                "different source inventories without a common indexed file across builds",
+            ));
+        }
+        for (context, paths) in inventories {
+            unreported.extend(union.difference(&paths).map(|&path| report::Unreported {
+                previous,
+                context,
+                path,
+            }));
         }
     }
     Ok(observed)
@@ -195,8 +214,9 @@ pub(super) fn run(path: &Path, options: &Options) -> Result<(), Failure> {
         .collect::<Result<Vec<_>, _>>()?;
     let current = by_selection(&builds)?;
     let prior = by_selection(&previous)?;
-    let observed = documents(&builds)?;
-    let baseline = documents(&previous)?;
+    let mut unreported = Vec::new();
+    let observed = documents(&builds, false, &mut unreported)?;
+    let baseline = documents(&previous, true, &mut unreported)?;
     if !prior.is_empty() && current.keys().ne(prior.keys()) {
         return Err(fail(
             INPUT_FAILED,
@@ -233,9 +253,14 @@ pub(super) fn run(path: &Path, options: &Options) -> Result<(), Failure> {
         .map(|build| build.report.status)
         .max()
         .expect("at least two builds");
+    let unused = if unreported.iter().any(|row| !row.previous) {
+        vec![]
+    } else {
+        report::unused(&reports)
+    };
     let mut out = io::stdout().lock();
     written(
-        report::text::write_builds(&reports, status, &report::unused(&reports), &mut out)
+        report::text::write_builds(&reports, status, &unused, &unreported, &mut out)
             .and_then(|()| out.flush()),
     )?;
     if status.code() != 0 {

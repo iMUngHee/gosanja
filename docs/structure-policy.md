@@ -86,10 +86,15 @@ unused only when every build has complete evidence for that direction. Exit 1 ta
 covers only the builds you supplied.
 
 Each snapshot must record one adapter scope and a distinct build context.
-All snapshots of a revision must agree on their tools, the inventory of
-indexed and base-skipped paths, and SHA-256 wherever a path was indexed
-more than once. Skipped files lack hashes. These checks cannot prove
-that a file seen in just one build was identical in the others.
+All snapshots of a revision must agree on their tools and SHA-256 wherever a
+path was indexed more than once. If the inventories of indexed and base-skipped
+files differ, the check requires at least one indexed file common to all builds.
+It then warns about each path a build neither indexed nor reported skipping.
+The warning leaves the verdict on observed dependencies intact. A discrepancy
+among current builds suppresses suggestions to remove unused permissions.
+Verify that the builds used the same source before acting on the verdict.
+Skipped files lack hashes, so the check cannot establish whether a file seen
+in only one build was identical in the others.
 
 Only a base `build-constraint` skip can be covered by a document in
 another build. A module made entirely of such files can therefore be
