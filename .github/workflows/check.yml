@@ -1,0 +1,59 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned versions
+        id: pin
+        run: |
+          echo "go=$(sed -n 's/^go_needed=go//p' scripts/check.sh)" >> "$GITHUB_OUTPUT"
+          echo "bindgen=$(sed -n 's/^bindgen_version=//p' viewer/check.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            adapters/typescript/package-lock.json
+            adapters/typescript/tools/eslint/package-lock.json
+            viewer/web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.pin.outputs.go }}
+          cache-dependency-path: |
+            adapters/go/go.sum
+            fixtures/go-flow/go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/tools
+          key: tools-${{ runner.os }}-cargo-deny-0.20.2-wasm-bindgen-${{ steps.pin.outputs.bindgen }}
+      - name: Install the toolchain and the tools
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked --root ~/tools cargo-deny@0.20.2 wasm-bindgen-cli@${{ steps.pin.outputs.bindgen }}
+          echo "$HOME/tools/bin" >> "$GITHUB_PATH"
+
+      # The gate downloads nothing.
+      - name: Fill the caches that the gate reads
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path viewer/Cargo.toml
+          npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix adapters/typescript ci --ignore-scripts --no-audit --no-fund
+          npm --prefix adapters/typescript/tools/eslint ci --ignore-scripts --no-audit --no-fund
+          (cd adapters/go && go mod download && go list -m -json all > /dev/null)
+          (cd fixtures/go-flow && go mod download && go list -m -json all > /dev/null)
+
+      - run: scripts/check.sh

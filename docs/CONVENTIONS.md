@@ -204,7 +204,13 @@ scip-go pin and uses a C compiler to run the named bridge test under the
 race detector with the adapter's build list. The only tests it may skip are the
 case-alias cases, which need a case-insensitive volume, and the tool-tag case on an
 architecture that has no architecture-level build tag.
-There is no hosted CI yet, so this script is what a change has to pass.
+
+### Hosted run
+
+`.github/workflows/check.yml` runs the full gate on Linux for each push to `main`. It installs the
+prerequisites above from nothing, so it also shows when they are incomplete. It runs after the
+push and holds nothing back: a change has to pass the gate before it is merged. The live checks
+and `scripts/self-check.sh` are not part of it.
 
 ### Local pre-push hook
 
