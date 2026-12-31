@@ -20,6 +20,8 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [change-impact-measurements.md](change-impact-measurements.md) | 2026-12-31 | How many of the tests that really execute a function `gosanja impact` lists on restic, ripgrep and hono, beside a search for its name, how long the answers are, and what is missed |
+| [structure-check-comparison.md](structure-check-comparison.md) | 2026-12-31 | Which of 45 edits to hono, restic and ripgrep `gosanja structure check`, dependency-cruiser, eslint-plugin-boundaries, go-arch-lint, depguard and cargo-pup notice, how long a check takes and how long each rule set is |
 | [go-dependency-types.md](go-dependency-types.md) | 2026-12-31 | What the Go adapter's time, memory, disk and snapshots become on seven public modules when it reads dependency types from sources instead of compiling them, and what a snapshot loses when the Go on `PATH` is newer than the one that built the adapter |
 | [go-build-contexts.md](go-build-contexts.md) | 2026-12-31 | Which Go dependencies appear in other builds and how combining documents changes reference ownership and cycles |
 | [rust-index-part-reuse.md](rust-index-part-reuse.md) | 2026-12-05 | Which Rust body edits change references in untouched files, and why the fixed public regex sample fell short of the part-reuse preflight |
