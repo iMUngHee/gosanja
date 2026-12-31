@@ -129,6 +129,7 @@ allowed = [
   { from = "tests", to = "base", scope = "test" },
   { from = "tests", to = "base-admission", scope = "test" },
   { from = "tests", to = "build", scope = "test" },
+  { from = "tests", to = "components", scope = "test" },
   { from = "tests", to = "project", scope = "test" },
   { from = "tests", to = "indexer", scope = "test" },
   { from = "tests", to = "scip-source", scope = "test" },
