@@ -160,7 +160,8 @@ If a project checks only the platforms supplied to each run, set
 `selected-builds-only = true` in `[scope]`. Uncovered build constraints then
 appear as observation notes. An observed violation still fails the check, as does
 missing evidence for reasons such as a read error. The default holds judgment
-on dependencies that may be missing in other builds.
+on dependencies that may be missing in other builds. The text of a held check
+counts those places, names the first and repeats the ways out.
 
 For cycle rules, pass one `--previous` per build. The command pairs
 builds by target and features, regardless of argument order. Each

@@ -4,7 +4,10 @@ use std::io::{self, Write};
 use serde::Serialize;
 
 use super::check::RuleCheck;
-use super::{Comparison, ConfigReport, Evidence, Held, Input, Report, SiteEvidence, Status};
+use super::{
+    Comparison, ConfigReport, Evidence, Held, Input, ModuleView, Report, SiteEvidence, Status,
+    steps,
+};
 use crate::structure::evidence::{Direction, Notice};
 use crate::structure::policy::{GroupBy, Kind};
 
@@ -73,17 +76,7 @@ impl SiteEvidence<'_> {
 pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write) -> io::Result<()> {
     if let Some(module) = report.module {
         writeln!(out, "# {module}")?;
-        for module in &report.modules {
-            writeln!(out, "\nmodule {}", module.name)?;
-            if let Some(description) = module.description {
-                writeln!(out, "{description}")?;
-            }
-            writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
-            writeln!(out, "  resolved files: {}", module.files.len())?;
-            for file in &module.files {
-                writeln!(out, "    {file}")?;
-            }
-        }
+        write_modules(&report.modules, &mut out)?;
     }
     writeln!(out, "{}", report.status.label())?;
     if report.module.is_none() {
@@ -98,6 +91,7 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
             }
         }
     }
+    steps::write(&[report], &mut out)?;
     for (label, input) in std::iter::once(("current", &report.inputs.current)).chain(
         report
             .inputs
@@ -168,6 +162,21 @@ pub(in crate::structure) fn write_text(report: &Report<'_>, mut out: impl Write)
             for violation in &rule.violations {
                 write_violation(&mut out, violation)?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn write_modules(modules: &[ModuleView<'_>], out: &mut impl Write) -> io::Result<()> {
+    for module in modules {
+        writeln!(out, "\nmodule {}", module.name)?;
+        if let Some(description) = module.description {
+            writeln!(out, "{description}")?;
+        }
+        writeln!(out, "  declared paths: {}", module.paths.join(", "))?;
+        writeln!(out, "  resolved files: {}", module.files.len())?;
+        for file in &module.files {
+            writeln!(out, "    {file}")?;
         }
     }
     Ok(())
@@ -393,6 +402,7 @@ pub(in crate::structure) fn write_brief(
     mut out: impl Write,
 ) -> io::Result<()> {
     writeln!(out, "{}", report.status.label())?;
+    steps::write(&[report], &mut out)?;
     for row in &report.rules {
         let coverage = &row.coverage;
         writeln!(
@@ -574,6 +584,10 @@ pub(in crate::structure) fn write_builds(
     mut out: impl Write,
 ) -> io::Result<()> {
     writeln!(out, "{} · {} builds", status.label(), builds.len())?;
+    steps::write(
+        &builds.iter().map(|build| &build.report).collect::<Vec<_>>(),
+        &mut out,
+    )?;
     write_findings(builds, &mut out)?;
     if !unreported.is_empty() {
         writeln!(

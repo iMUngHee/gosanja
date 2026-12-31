@@ -13,6 +13,7 @@ pub(super) mod check;
 pub(super) mod comparison;
 pub(super) mod directions;
 pub(super) mod review;
+mod steps;
 pub(super) mod text;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

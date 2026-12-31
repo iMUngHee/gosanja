@@ -16,6 +16,16 @@ its own, and it no longer uses the `type` of the other types. Reads of
 a literal checked with `satisfies` reach all members that the literal
 was written for, its methods included.
 
+### Held structure checks
+
+- `gosanja structure check`, `review` and `explain` now say how to
+  resolve a held judgment. For code that this build leaves out, such as
+  `#[cfg(windows)]` code on Linux, they name `--also` and
+  `selected-builds-only`. When a rule about tests lacks its layers, they
+  name the layers and the snapshot to index again. For a cycle rule
+  without an earlier snapshot, they name `--previous`. JSON reports and
+  exit codes are as before.
+
 ## 0.11.0
 
 Start a structure policy with `gosanja structure draft` and use test

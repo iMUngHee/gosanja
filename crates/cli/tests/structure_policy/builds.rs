@@ -80,6 +80,104 @@ fn only_build_constraints_are_covered_and_permissions_are_checked_in_each_build(
 }
 
 #[test]
+fn a_check_held_for_another_build_says_how_to_judge_it() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    build(root, "one", Some("build-constraint"), vec![]);
+    build(root, "other", Some("build-constraint"), vec![]);
+    build(root, "broken", Some("parse-failed"), vec![]);
+    let review = gosanja(root, &["structure", "review", "one", "--brief"]);
+    assert_status(&review, 4);
+    for text in [
+        run(root, &["one"], 4),
+        run(root, &["one", "--also", "other"], 4),
+        String::from_utf8(review.stdout).expect("review"),
+    ] {
+        let (_, steps) = text
+            .split_once(": alpha/extra.rs\n")
+            .expect("the first place");
+        assert!(text.contains("  1 place is "), "{text}");
+        assert!(!text.contains("With --previous"), "{text}");
+        let steps: Vec<_> = steps.lines().take(2).collect();
+        assert!(
+            steps[0].contains("gosanja structure check --also"),
+            "{text}"
+        );
+        assert!(steps[1].contains("selected-builds-only = true"), "{text}");
+    }
+    // Indexing another build does not repair a file that could not be parsed.
+    assert!(!run(root, &["broken"], 4).contains("selected-builds-only"));
+    // Such a snapshot cannot stand beside another build.
+    let scip = build(root, "scip", Some("build-constraint"), vec![]);
+    update_manifest(&scip, |m| {
+        m["scopes"][0]
+            .as_object_mut()
+            .expect("scope")
+            .remove("context");
+    });
+    let text = run(root, &["scip"], 4);
+    assert!(!text.contains("--also"), "{text}");
+    assert!(text.contains("selected-builds-only = true"), "{text}");
+    let selected = DIRECTIONS.replace("[scope]", "[scope]\nselected-builds-only = true");
+    fs::write(root.join("gosanja.toml"), selected).expect("policy");
+    assert!(!run(root, &["one"], 0).contains("1 place is "));
+}
+
+#[test]
+fn a_snapshot_with_several_scopes_gets_only_the_steps_that_help() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let partial = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/multi-language/expected-partial");
+    let several = root.join("several");
+    fs::create_dir(&several).expect("snapshot directory");
+    for entry in fs::read_dir(partial).expect("fixture") {
+        let entry = entry.expect("table");
+        fs::copy(entry.path(), several.join(entry.file_name())).expect("copied table");
+    }
+    fs::write(
+        root.join("gosanja.toml"),
+        "format-version = 1\n[scope]\ninclude = [\"nested/\"]\n[[rule]]\nname = \"files\"\n\
+         kind = \"allowed-dependencies\"\ngroup-by = \"file\"\nallowed = []\n",
+    )
+    .expect("policy");
+    // The rule needs no syntax layer. The scope that failed to index holds it.
+    let mut gaps = read_rows(&several, "gaps");
+    gaps.retain(|gap| gap["layer"] != "syntax" && gap["gap"] != "opaque-region");
+    for (table, rows) in [
+        ("gaps", gaps.as_slice()),
+        ("syntax", &[]),
+        ("relations", &[]),
+    ] {
+        write_rows(&several, table, rows);
+    }
+    update_manifest(&several, |m| {
+        assert_eq!(m["scopes"][2]["layers"]["base"], "failed");
+        for scope in 0..3 {
+            m["scopes"][scope]["layers"]["syntax"] = json!("not-requested");
+        }
+        m["counts"]["gaps"] = json!(gaps.len());
+        m["counts"]["syntax"] = json!(0);
+        m["counts"]["relations"] = json!(0);
+    });
+    let text = run(root, &["several"], 4);
+    assert!(text.contains("adapter-index-failed nested"), "{text}");
+    assert!(!text.contains("--layers"), "{text}");
+
+    gaps.push(
+        json!({"gap":"skipped-file","layer":"base","file":"nested/other.go","scope":"go@nested",
+               "code":"build-constraint","src":"adapter:go/base"}),
+    );
+    write_rows(&several, "gaps", &gaps);
+    update_manifest(&several, |m| m["counts"]["gaps"] = json!(gaps.len()));
+    let text = run(root, &["several"], 4);
+    assert!(text.contains(": nested/other.go\n"), "{text}");
+    assert!(!text.contains("--also"), "{text}");
+    assert!(text.contains("selected-builds-only = true"), "{text}");
+}
+
+#[test]
 fn cycle_comparisons_pair_builds_by_selection_and_never_join_their_edges() {
     let tmp = tempfile::tempdir().expect("scratch");
     let root = tmp.path();
@@ -140,7 +238,21 @@ fn cycle_comparisons_pair_builds_by_selection_and_never_join_their_edges() {
         1,
     );
     assert!(regression.contains("observed cyclic nodes 0 -> 2"));
-    run(root, &["one", "--also", "two"], 4);
+    let held = run(root, &["one", "--previous", "one"], 4);
+    assert!(
+        held.contains("With --previous, add that build of the previous revision too."),
+        "{held}"
+    );
+    // Whether the cycle is new depends on the file that only the previous snapshot left out.
+    select(&cycle, "one", &[]);
+    let older = run(root, &["cycle", "--previous", "one"], 4);
+    assert!(
+        older.contains("  1 place is not in this build of the previous revision: alpha/extra.rs\n"),
+        "{older}"
+    );
+    let alone = run(root, &["one", "--also", "two"], 4);
+    let step = "rule cycles compares two revisions\n    For each build, pass its snapshot of the earlier one with --previous.";
+    assert_eq!(alone.matches(step).count(), 1, "{alone}");
     run(root, &["one", "--also", "two", "--previous", "one"], 2);
     build(root, "three", None, vec![]);
     run(

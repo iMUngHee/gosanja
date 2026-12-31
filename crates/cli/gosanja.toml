@@ -63,7 +63,7 @@ paths = [
 
 [[module]]
 name = "text"
-paths = ["crates/cli/src/structure/report/text.rs"]
+paths = ["crates/cli/src/structure/report/text.rs", "crates/cli/src/structure/report/steps.rs"]
 
 [[module]]
 name = "evidence"

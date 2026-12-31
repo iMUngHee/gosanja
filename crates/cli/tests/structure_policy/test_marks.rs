@@ -298,6 +298,13 @@ fn a_cycle_through_test_code_is_not_a_regression() {
         comparison["reason"],
         "snapshot scopes, required layers or tooling cannot be compared"
     );
+    let (tested, before) = (path_text(&tested), path_text(&before));
+    let output = gosanja(root, &["structure", "check", tested, "--previous", before]);
+    let text = String::from_utf8(output.stdout).expect("report");
+    let steps = "the rules need the build layer, which the previous snapshot was made without\n    \
+                 Index that revision again with --layers base,syntax,build.";
+    assert!(text.contains(steps), "{text}");
+    assert!(!text.contains("the snapshot was made without"), "{text}");
 }
 
 #[test]
@@ -486,6 +493,38 @@ fn a_snapshot_without_the_marks_holds_only_rules_about_tests() {
             )
         );
     }
+    let args = ["structure", "check", path_text(&current)];
+    let hint = "rules need the syntax and build layers";
+    let text = |code| {
+        let output = gosanja(root, &args);
+        assert_status(&output, code);
+        String::from_utf8(output.stdout).expect("report")
+    };
+    assert!(!text(4).contains(hint), "the adapter offers no such layers");
+    update_manifest(&current, |m| {
+        for layer in ["syntax", "build"] {
+            m["scopes"][0]["layers"][layer] = json!("not-requested");
+        }
+    });
+    let report = text(4);
+    assert!(report.contains(hint), "{report}");
+    assert!(
+        report.contains("    Index again with --layers base,syntax,build."),
+        "{report}"
+    );
+    // A rule that reads written attributes needs the syntax layer alone.
+    let exclude = "exclude-tests = true";
+    let written = DIRECTIONS.replace(
+        exclude,
+        &format!("{exclude}\ntest-attribute-pattern = 'test'"),
+    );
+    fs::write(root.join("gosanja.toml"), written).expect("policy");
+    let report = text(4);
+    assert!(
+        report.contains("the rules need the syntax layer, "),
+        "{report}"
+    );
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
     let allowed = r#"allowed = [{ from = "beta", to = "alpha" }]"#;
     fs::write(
         root.join("gosanja.toml"),
