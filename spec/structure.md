@@ -100,7 +100,10 @@ report. It exits `0` when it has written one, `2` for a snapshot without
 syntax or build facts, without production code, without any in a named
 directory, or with a path that no module can be called after, and `3`
 for a snapshot it cannot read. A check of the
-same snapshot under the written policy has no violation.
+same snapshot under the written policy has no violation. The policy excludes
+targets of the kind `rust:module` when references to them alone make a
+direction between two modules of the policy inside one crate. A comment names
+the directions between crates that the exclusion hides.
 
 `structure diagram SNAPSHOT` writes the text of a Mermaid flowchart and no
 report. It accepts `--config` or `--snapshot-config`, and `--rule NAME` to

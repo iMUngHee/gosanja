@@ -2,17 +2,18 @@
 //! that a snapshot shows.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter};
 use std::io::{self, Write as _};
 
 use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::snapshot::{Context, Layer, Role};
+use gosanja_structure_graph::DEFAULT_EXCLUDED_KINDS;
 
 use super::evaluate::evaluate;
 use super::policy::{Policy, valid_name};
-use super::projection::{self, constraint, layer_present};
+use super::projection::{self, Graph, Pair, constraint, layer_present};
 use super::report::comparison::components;
 use super::report::{Inputs, Status};
 use crate::command::{Failure, Options, REFUSED, fail, tell, usage, written};
@@ -61,6 +62,9 @@ struct Draft<'a> {
     snapshot_id: &'a str,
     left_out: LeftOut<'a>,
     layout: Layout<'a>,
+    excluded_kinds: &'static [&'static str],
+    /// The directions between crates that the exclusion hides.
+    hidden: Vec<(&'a str, &'a str)>,
     circles: Vec<Vec<&'a str>>,
     directions: Vec<Direction<'a>>,
 }
@@ -83,16 +87,31 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         snapshot_id: &current.snapshot_id,
         left_out: left_out(snapshot),
         layout: layout(&files, &packaged(snapshot, &files), &opened)?,
+        excluded_kinds: &[],
+        hidden: Vec::new(),
         circles: Vec::new(),
         directions: Vec::new(),
     };
     // The check itself says which directions there are, so that the policy fits what it will say.
-    let parse = |text: &str| {
-        Policy::parse(text)
+    let policy_of = |draft: &Draft<'_>| {
+        Policy::parse(&draft.to_string())
             .map_err(|error| fail(REFUSED, format!("no policy fits these paths: {error}")))
     };
-    let policy = parse(&draft.to_string())?;
-    let graph = projection::build(snapshot.into(), &policy, &policy.rules[0], true, false);
+    let policy = policy_of(&draft)?;
+    let mut graph = projection::build(snapshot.into(), &policy, &policy.rules[0], true, false);
+    draft.excluded_kinds = DEFAULT_EXCLUDED_KINDS;
+    let policy = policy_of(&draft)?;
+    let without = projection::build(snapshot.into(), &policy, &policy.rules[0], true, false);
+    let by_path = by_path(snapshot, &graph, &without);
+    if by_path.inside {
+        let names = by_path.between.into_iter();
+        draft.hidden = names
+            .map(|(from, to)| (graph.nodes[from], graph.nodes[to]))
+            .collect();
+        graph = without;
+    } else {
+        draft.excluded_kinds = &[];
+    }
     let references = |pair| {
         let edge = graph.edges.get(&pair);
         edge.map_or(0, |edge| edge.counts.recorded as u64)
@@ -111,7 +130,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Failure> {
         .into_iter()
         .collect();
     let text = draft.to_string();
-    let policy = parse(&text)?;
+    let policy = policy_of(&draft)?;
     let inputs = Inputs {
         current: current.input(),
         previous: None,
@@ -150,6 +169,60 @@ fn can_tell_tests(snapshot: &ReadSnapshot) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// The directions between modules that only names on a path make.
+#[derive(Default)]
+struct ByPath {
+    /// Whether one of them stays inside a crate.
+    inside: bool,
+    between: BTreeSet<Pair>,
+}
+
+/// Compares the graph of everything with the one without the kinds that a path names on the way.
+fn by_path(snapshot: &ReadSnapshot, all: &Graph<'_>, without: &Graph<'_>) -> ByPath {
+    let gone: HashMap<_, _> = all
+        .edges
+        .iter()
+        .filter(|(pair, _)| !without.edges.contains_key(pair))
+        .flat_map(|(&pair, edge)| edge.sites.iter().map(move |found| (found, pair)))
+        .map(|(found, pair)| (std::ptr::from_ref(found.site), pair))
+        .collect();
+    let mut by_path = ByPath::default();
+    if gone.is_empty() {
+        return by_path;
+    }
+    let targets: HashMap<_, _> = snapshot
+        .files
+        .iter()
+        .map(|(_, file)| (file.path.as_str(), file.targets.as_deref()))
+        .collect();
+    // Each target is a crate. A library and a binary can have files in common.
+    let in_one_crate = |from: &str, to: &str| {
+        let [from, to] = [from, to].map(|file| targets.get(file).copied().flatten());
+        from.unwrap_or_default()
+            .iter()
+            .any(|target| to.unwrap_or_default().contains(target))
+    };
+    let homes: HashMap<_, _> = snapshot
+        .entities
+        .iter()
+        .filter_map(|(_, entity)| Some((entity.key.as_str(), entity.def.as_ref()?.file.as_str())))
+        .collect();
+    for (_, relation) in &snapshot.relations {
+        let home = homes.get(relation.to.as_str());
+        for site in relation.sites.iter().flatten() {
+            let Some(&pair) = gone.get(&std::ptr::from_ref(site)) else {
+                continue;
+            };
+            if home.is_some_and(|home| in_one_crate(site.file(), home)) {
+                by_path.inside = true;
+            } else {
+                by_path.between.insert(pair);
+            }
+        }
+    }
+    by_path
 }
 
 fn left_out(snapshot: &ReadSnapshot) -> LeftOut<'_> {
@@ -491,8 +564,26 @@ impl Display for Draft<'_> {
         }
         f.write_str(
             "name = \"directions\"\nkind = \"allowed-dependencies\"\ngroup-by = \"module\"\n\
-             exclude-tests = true\nallowed = [\n",
+             exclude-tests = true\n",
         )?;
+        if !self.excluded_kinds.is_empty() {
+            writeln!(
+                f,
+                "# The names on the path to an item make no direction. The item itself does.\n\
+                 exclude-target-kinds = [{}]",
+                listed(self.excluded_kinds, |kind| quoted(kind), ", ")
+            )?;
+        }
+        if !self.hidden.is_empty() {
+            let arrow = |(from, to): &(&str, &str)| format!("{} -> {}", plain(from), plain(to));
+            writeln!(
+                f,
+                "# The check therefore does not see these directions between crates. Only such names show them:\n\
+                 # {}.",
+                listed(&self.hidden, arrow, ", ")
+            )?;
+        }
+        f.write_str("allowed = [\n")?;
         for direction in &self.directions {
             write!(
                 f,

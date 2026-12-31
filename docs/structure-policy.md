@@ -55,6 +55,12 @@ Some things a check under the draft does not say:
   them, [check several builds](#checking-several-builds-of-one-revision) together.
 - **Tests.** They are left out by the marks of the [syntax and build layers](#test-code). Without
   those layers the command refuses the snapshot.
+- **Rust modules.** `mod order;`, `pub(crate)` and the names on a path such as `crate::order::Id` refer to
+  modules. When nothing else makes a direction between two parts of one crate, the draft leaves these
+  references out with `exclude-target-kinds`, because `Id` has one of its own. This holds for the whole
+  rule. The use of a module or a crate that only re-exports `Id` is lost with them, and so is
+  `pub use order::*`. The draft names the directions between crates that go this way. When it cuts no
+  crate into parts, it leaves nothing out.
 
 When the snapshot cannot judge a direction, such as one whose code may be a test, the draft leaves it
 out, the command says so on standard error, and the check exits with 4.

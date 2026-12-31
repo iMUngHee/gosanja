@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Drafts of Rust projects
+
+- `gosanja structure draft` no longer counts `mod name;`, `pub(crate)` and the
+  names on a path such as `crate::order::Id` when they alone make a direction
+  between two parts of one crate. They made 20 to 37 % of the directions in
+  the drafts of four of Gosanja's own crates. A dependency between crates that
+  only such names show goes with them, and the draft names each one.
+- An existing policy keeps its meaning. To get the same in one, add
+  `exclude-target-kinds = ["rust:module"]` to its rule.
+
 ### What splits a cycle
 
 - Add `gosanja structure cycles <snapshot>`. It lists the files that all reach

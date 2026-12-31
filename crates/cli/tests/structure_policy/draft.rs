@@ -1,10 +1,11 @@
 //! `structure draft` writes a first policy from what a snapshot shows.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::support::{
     assert_status, check, gosanja, mark, path_text, read_rows, reference, snapshot,
@@ -123,6 +124,94 @@ fn a_drafted_policy_passes_for_each_language() {
         }
         check(root, &current, None, 0);
     }
+}
+
+#[test]
+fn a_name_on_the_path_to_a_rust_item_makes_no_direction_inside_a_crate() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let files = [
+        ("item", "src/item.rs"),
+        ("lib", "src/lib.rs"),
+        ("user", "src/user.rs"),
+    ];
+    let relations = [
+        reference("item", "lib", "src/item.rs", &[1]),
+        reference("lib", "item", "src/lib.rs", &[1]),
+        reference("user", "lib", "src/user.rs", &[1]),
+    ];
+    // Each target is a crate.
+    let map = |name: &str, relations: &[Value], targets: [&[&str]; 3]| {
+        let map = snapshot(root, name, &files, relations.to_vec(), &[]);
+        mark(&map, &[], &[]);
+        let mut rows = read_rows(&map, "files");
+        for (row, targets) in rows.iter_mut().zip(targets) {
+            row["targets"] = json!(targets);
+        }
+        write_rows(&map, "files", &rows);
+        let all: BTreeSet<_> = targets.concat().into_iter().collect();
+        let row = read_rows(&map, "targets").remove(0);
+        let rows: Vec<_> = all
+            .iter()
+            .map(|target| {
+                let mut row = row.clone();
+                row["key"] = json!(target);
+                row
+            })
+            .collect();
+        write_rows(&map, "targets", &rows);
+        update_manifest(&map, |manifest| {
+            manifest["counts"]["targets"] = json!(rows.len());
+        });
+        let mut entities = read_rows(&map, "entities");
+        entities[1]["kind"] = json!("rust:module");
+        write_rows(&map, "entities", &entities);
+        assert_status(&gosanja(root, &["validate", name]), 0);
+        map
+    };
+
+    // Three crates. The use of a crate is a dependency, whatever names it.
+    let text = draft(
+        root,
+        &map("crates", &relations, [&["a"], &["b"], &["c"]]),
+        &["src"],
+    );
+    assert!(text.contains("in a circle: item, lib."), "{text}");
+    assert!(text.contains("{ from = \"item\", to = \"lib\" }"), "{text}");
+    assert!(!text.contains("exclude-target-kinds"), "{text}");
+
+    // The file of `item` belongs to two crates, and one of them is that of `lib`.
+    let targets: [&[&str]; 3] = [&["a", "b"], &["b"], &["c"]];
+    let current = map("parts", &relations, targets);
+    let text = draft(root, &current, &["src"]);
+    assert!(
+        text.ends_with(
+            "\n[[rule]]\nname = \"directions\"\nkind = \"allowed-dependencies\"\n\
+             group-by = \"module\"\nexclude-tests = true\n\
+             # The names on the path to an item make no direction. The item itself does.\n\
+             exclude-target-kinds = [\"rust:module\"]\n\
+             # The check therefore does not see these directions between crates. \
+             Only such names show them:\n# user -> lib.\n\
+             allowed = [\n  { from = \"lib\", to = \"item\" }, # 1 reference\n]\n"
+        ),
+        "{text}"
+    );
+    check(root, &current, None, 0);
+
+    // A definition is used in each direction inside the crate, so nothing is left out.
+    let [to_root, back, between] = relations;
+    let of_item = reference("item", "user", "src/item.rs", &[1]);
+    let current = map("used", &[to_root, of_item, back, between], targets);
+    let mut entities = read_rows(&current, "entities");
+    entities[2]["def"] = json!({"file":"src/lib.rs", "name":[2, 0, 2, 1], "body":[2, 0, 3, 0],
+                                "body_src":"scip:fixture"});
+    write_rows(&current, "entities", &entities);
+    let text = draft(root, &current, &["src"]);
+    assert!(
+        text.contains("{ from = \"item\", to = \"lib\" }, # 2 references"),
+        "{text}"
+    );
+    assert!(!text.contains("exclude-target-kinds"), "{text}");
 }
 
 #[test]
