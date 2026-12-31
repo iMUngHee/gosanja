@@ -242,11 +242,12 @@ this entry when the adapter's policy and witnesses exist.
 - The eight graph files carry paths, sizes and digests. The [source set and structure attachment](../spec/snapshot-bundle.md) carry exact originals and the policy with its input-bound report. The snapshot bundle transports these optional members with the graph. A comparison bundle carries the ordered snapshot graphs, their attachments and the diff, sharing originals by content digest. The native reader recomputes the diff from the carried graphs.
 - No incremental indexing. Every row is tied to a file, which keeps that possible later.
 - No adapter for a language other than Rust, Go, TypeScript and JavaScript, and no calls layer
-  for Go or TypeScript (see [adapters/go.md](adapters/go.md) and
-  [adapters/typescript.md](adapters/typescript.md)). The Rust adapter's calls layer covers direct
-  calls between definitions of the project that the calling target's own build defines;
-  destructor calls, dynamic dispatch and calls into another target's build are not recorded
-  (see [adapters/rust.md](adapters/rust.md)).
+  for TypeScript (see [adapters/typescript.md](adapters/typescript.md)). The Rust adapter's calls
+  layer covers direct calls between definitions of the project that the calling target's own
+  build defines; destructor calls, dynamic dispatch and calls into another target's build are
+  not recorded (see [adapters/rust.md](adapters/rust.md)). That of the Go adapter covers direct
+  calls between functions of the module outside its tests (see
+  [adapters/go.md](adapters/go.md#what-the-calls-layer-reports)).
 - No assertion that something was renamed or moved, and no diff of gaps, of more than two
   snapshots or of snapshots with several scopes.
 - No defence against a tree that changes while it is being indexed. A path is resolved, checked

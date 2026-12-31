@@ -338,6 +338,18 @@ fn model(name: &str) -> SnapshotModel {
     model_from_files(&fixture(name))
 }
 
+/// A fixture's snapshot with a manifest that says the calls layer is absent.
+fn without_calls_layer(name: &str) -> SnapshotModel {
+    let mut files = fixture(name);
+    let mut manifest: gosanja_schema::snapshot::Manifest =
+        serde_json::from_slice(files.manifest.as_deref().unwrap()).unwrap();
+    for scope in &mut manifest.scopes {
+        scope.layers.calls = LayerState::Absent;
+    }
+    files.manifest = Some(serde_json::to_vec(&manifest).unwrap());
+    model_from_files(&files)
+}
+
 fn model_from_files(files: &SnapshotFiles) -> SnapshotModel {
     let mut build =
         SnapshotBuilder::begin(files.manifest.as_deref().unwrap(), Limits::default()).unwrap();
@@ -488,7 +500,7 @@ fn relationship_sites_mark_imports_after_normalizing_input_order() {
 
 #[test]
 fn partial_calls_preserve_syntax_observations_when_calls_layer_is_absent() {
-    let snapshot = model("go-flow");
+    let snapshot = without_calls_layer("go-flow");
     let EntityRow { key, .. } = snapshot
         .search("TestPublicCalls", PageRequest::default())
         .unwrap()
@@ -1069,7 +1081,7 @@ fn target_root_is_visible_only_in_its_selected_scope() {
 
 #[test]
 fn targets_gaps_and_unavailable_calls_are_queryable() {
-    let snapshot = model("go-flow");
+    let snapshot = without_calls_layer("go-flow");
     let targets = snapshot.targets(PageRequest::default()).unwrap();
     let TargetRow { key, entity, .. } = targets
         .items

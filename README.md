@@ -25,10 +25,10 @@ made from surveyed facts.
 
 Early. The engine reads a [SCIP](https://github.com/scip-code/scip) index, or runs an
 installed adapter, and writes a snapshot; it compares two snapshots and writes what differs
-between them. A Rust adapter gives the base graph, syntactic facts and compiler-backed call
-evidence: calls that a build of the project emitted and that a reference in the source on the
-same line corroborates. Both the Rust and Go adapters report build targets, file membership
-and test evidence. A TypeScript adapter gives the base graph, syntactic facts and the tsconfig
+between them. A Rust and a Go adapter give the base graph, syntactic facts and compiler-backed
+call evidence: calls that a build of the project emitted and that a reference in the source on
+the same line corroborates. Both report build targets, file membership and test evidence. A
+TypeScript adapter gives the base graph, syntactic facts and the tsconfig
 projects of TypeScript and JavaScript code. The snapshot is at version 0.11 for one adapter
 scope and 0.12 for several, the diff at 0.12 and 0.13, and the adapter contract at 0.9.
 

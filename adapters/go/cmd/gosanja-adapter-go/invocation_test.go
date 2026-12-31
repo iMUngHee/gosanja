@@ -30,7 +30,7 @@ func TestDescribe(t *testing.T) {
 	}
 	want := map[string]any{
 		"contract": "0.9", "name": "go", "version": strings.TrimSuffix(string(version), "\n"),
-		"languages": []any{"go"}, "position_encoding": "utf-8", "layers": []any{"base", "syntax", "build"},
+		"languages": []any{"go"}, "position_encoding": "utf-8", "layers": []any{"base", "syntax", "calls", "build"},
 		"requires": []any{map[string]any{"tool": "go"}},
 		"markers":  []any{"go.mod"},
 		"selects":  []any{"target", "features"},

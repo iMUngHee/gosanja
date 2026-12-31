@@ -91,10 +91,10 @@ temporary directory, or uses those in the directory named by `GOSANJA_BIN`. It t
 `gosanja index --adapter <that adapter>` on each copy, in the same environment as the
 indexer.
 
-A staged snapshot replaces nothing unless both of these hold:
+A staged snapshot of these fixtures or of `go-flow` replaces nothing unless both of these hold:
 - every scope of its `manifest.json` has `layers.calls` equal to `present`;
-- its `relations.jsonl` holds a `call` row with `src` `adapter:rust/calls` from the control
-  caller to the control callee named below.
+- its `relations.jsonl` holds a `call` row with `src` `adapter:rust/calls`, or `adapter:go/calls`
+  for `go-flow`, from the control caller to the control callee named below.
 
 A failed or empty calls layer therefore cannot become a golden. A fixture's files are put
 in place only once all of them are staged and checked, so a failed run leaves the fixture as
@@ -106,7 +106,8 @@ example, nor `diff-public`.
 The script reads this table. Each row names a snapshot, then the entity keys of its control
 call's caller and callee. Each control is a direct call between two functions of one target,
 each on lines of its own, chosen from the source and the fixture's index. The IR of rustc 1.99.1
-at opt-level 0 holds each of the calls, and each regenerated snapshot must hold its control relation.
+at opt-level 0, or the code of Go 1.27.3 without optimization, holds each of the calls, and each
+regenerated snapshot must hold its control relation.
 
 | Snapshot | Caller | Callee | Where |
 | --- | --- | --- | --- |
@@ -115,6 +116,7 @@ at opt-level 0 holds each of the calls, and each regenerated snapshot must hold 
 | `rust-targets/expected` | `cargo:rust-targets:lib/control_caller().` | `cargo:rust-targets:lib/control_callee().` | `src/lib.rs` 33-35 |
 | `diff-basic/old/expected` | `cargo:diff-basic:lib/caller().` | `cargo:diff-basic:lib/hidden().` | `old/src/lib.rs` 31-33 |
 | `diff-basic/new/expected` | `cargo:diff-basic:lib/caller().` | `cargo:diff-basic:lib/hidden().` | `new/src/lib.rs` 31-33 |
+| `go-flow/expected` | `` gomod:example.com/goflow:`example.com/goflow`/Flow(). `` | `` gomod:example.com/goflow:`example.com/goflow`/signal(). `` | `flow.go` 68 |
 
 ### Control membership
 

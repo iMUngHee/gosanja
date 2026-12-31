@@ -190,11 +190,12 @@ func TestInstalledAdapterEmbedsScipGo(t *testing.T) {
 		})
 	}
 	out := filepath.Join(w.dir, "snapshot")
-	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "index", "--root", root, "--out", out); code != 0 {
+	if code, output := w.engineWith(map[string]string{"PATH": w.bin}, "index", "--root", root, "--out", out,
+		"--layers", "base,syntax,build"); code != 0 {
 		t.Fatalf("gosanja index exited %d: %s", code, output)
 	}
 	for _, inv := range readRecord(t, w.gorec) {
-		if slices.Contains(inv.args, "-export=true") || inv.args[0] == "build" {
+		if compiles(inv.args) {
 			t.Errorf("go %v compiles packages", inv.args)
 		}
 	}

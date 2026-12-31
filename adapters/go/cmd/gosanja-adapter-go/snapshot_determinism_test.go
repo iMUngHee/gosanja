@@ -33,7 +33,7 @@ func TestDeterminism(t *testing.T) {
 		}
 		outs = append(outs, out)
 	}
-	for _, name := range []string{"result.json", "syntax.jsonl", "build.jsonl"} {
+	for _, name := range []string{"result.json", "syntax.jsonl", "calls.jsonl", "build.jsonl"} {
 		a, _ := os.ReadFile(filepath.Join(outs[0], name))
 		b, _ := os.ReadFile(filepath.Join(outs[1], name))
 		if len(a) == 0 || !bytes.Equal(a, b) {
@@ -50,7 +50,7 @@ func TestDeterminism(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	for _, name := range []string{"result.json", "syntax.jsonl", "build.jsonl"} {
+	for _, name := range []string{"result.json", "syntax.jsonl", "calls.jsonl", "build.jsonl"} {
 		a, _ := os.ReadFile(filepath.Join(outs[0], name))
 		b, _ := os.ReadFile(filepath.Join(out, name))
 		if !bytes.Equal(a, b) {
@@ -61,7 +61,7 @@ func TestDeterminism(t *testing.T) {
 	if code, stderr := w.engine("index", "--without-sources", "--root", root, "--out", snap); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, stderr)
 	}
-	if differ := sameTree(t, snap, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {
+	if differ := goldenDiffers(t, snap); len(differ) != 0 {
 		t.Errorf("the reversed index gives a snapshot that differs in %v", differ)
 	}
 }

@@ -34,3 +34,11 @@ relations from `Circle` and `EmbeddedValue` to `Shape`, and from `Gauge` and
 `EmbeddedPointer` to `Loader`. It also has method-level relations from `Circle.Score`
 and `Gauge.Load` to the corresponding interface members. `Gauge.Load` is a pointer-receiver
 method.
+
+The calls layer compiles the three files outside the tests. It has a `direct` relation for each
+call in a function's body whose target the compiler knows, such as both calls of `Circle.Score`
+in `Promoted`, the call of the generic `Max` with `[int]`, and the ones in `go signal(done)`,
+`defer awaitSignal(done)` and the literal bound to `bump`. `fs[0]()`, `make2()(1)` and
+`bump(total)` go through a function value (`indirect-call`). The calls in the initializers of
+`A`, `B`, `F` and `G` belong to no function of the source (`package-initializer`). A test's
+calls and those of `semver.IsValid` have no such relation.

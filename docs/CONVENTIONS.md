@@ -141,7 +141,7 @@ comparisons to check the unchanged behavior.
   when its calls layer is present and holds the control relation `fixtures/README.md` names.
   It also rebuilds `go-flow/expected` with the Go adapter and `ts-flow/expected` with the
   TypeScript adapter, which it replaces only when the base, syntax and build layers are
-  present.
+  present, and for `go-flow` also the calls layer with its control relation.
   With `--out` it writes elsewhere and touches nothing under `fixtures/`. The tests need no
   indexer.
 - `fixtures/diff-public` is the exception: a frozen pair of snapshots of a public crate, kept as

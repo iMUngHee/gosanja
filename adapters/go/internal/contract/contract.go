@@ -44,6 +44,7 @@ type Result struct {
 	Contract string           `json:"contract"`
 	Layers   map[string]Entry `json:"layers"`
 	Context  *Context         `json:"context,omitempty"`
+	Builds   []BuildContext   `json:"builds,omitempty"`
 	Tools    []Tool           `json:"tools,omitempty"`
 }
 
@@ -51,6 +52,15 @@ type Result struct {
 type Context struct {
 	Target   string   `json:"target"`
 	Features []string `json:"features,omitempty"` // sorted, each once
+}
+
+// BuildContext is a build in which calls were seen.
+type BuildContext struct {
+	ID        string   `json:"id"`
+	Toolchain string   `json:"toolchain,omitempty"`
+	Target    string   `json:"target,omitempty"`
+	Profile   string   `json:"profile,omitempty"`
+	Features  []string `json:"features,omitempty"`
 }
 
 var (
@@ -158,6 +168,23 @@ type SyntaxFact struct {
 	Anchor     Anchor        `json:"anchor"`
 	Attributes []string      `json:"attributes,omitempty"`
 	Outline    []OutlineNode `json:"outline,omitempty"`
+}
+
+// CallEvidence is one row of calls.jsonl.
+type CallEvidence struct {
+	Caller     Anchor `json:"caller"`
+	Callee     Anchor `json:"callee"`
+	Mechanism  string `json:"mechanism"`
+	Resolution string `json:"resolution"`
+	Site       Site   `json:"site"`
+	Build      string `json:"build"`
+}
+
+// Site is where a call was seen, zero-based, without a column when only the line is known.
+type Site struct {
+	File string  `json:"file"`
+	Line uint32  `json:"line"`
+	Col  *uint32 `json:"col,omitempty"`
 }
 
 // Anchor points at a definition by the position of its name token, zero-based, the column in

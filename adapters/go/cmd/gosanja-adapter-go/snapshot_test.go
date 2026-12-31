@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -64,10 +65,34 @@ func sameTree(t *testing.T, got, want string) []string {
 	return differ
 }
 
+// goVersion is the version word in the build of a manifest.
+var goVersion = regexp.MustCompile(`"toolchain":"[^"]*"`)
+
+// goldenDiffers gives the files in which a snapshot of go-flow differs from the checked-in one,
+// whatever version of Go the host has.
+func goldenDiffers(t *testing.T, snapshot string) []string {
+	t.Helper()
+	golden := filepath.Join(t.TempDir(), "expected")
+	copyTree(t, filepath.Join(repo(t), "fixtures", "go-flow", "expected"), golden)
+	own, err := os.ReadFile(filepath.Join(snapshot, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(golden, "manifest.json")
+	checkedIn, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, goVersion.ReplaceAllLiteral(checkedIn, goVersion.Find(own)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return sameTree(t, snapshot, golden)
+}
+
 func TestEndToEnd(t *testing.T) {
 	w := newWorld(t)
 	_, out := flowSnapshot(t, w, "--target", "linux-amd64")
-	if differ := sameTree(t, out, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {
+	if differ := goldenDiffers(t, out); len(differ) != 0 {
 		t.Errorf("the snapshot differs from fixtures/go-flow/expected in %v", differ)
 	}
 	var manifest struct {
@@ -82,11 +107,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 	scope := manifest.Scopes[0]
 	if scope.Adapter.Name != "go" || scope.Adapter.Contract != "0.9" ||
-		!reflect.DeepEqual(scope.Layers, map[string]string{"base": "present", "syntax": "present", "calls": "absent", "build": "present"}) {
+		!reflect.DeepEqual(scope.Layers, map[string]string{"base": "present", "syntax": "present", "calls": "present", "build": "present"}) {
 		t.Errorf("scope %+v", scope)
-	}
-	if n := countGaps(readSnapshot(t, out), "missing-layer", "calls"); n != 1 {
-		t.Errorf("%d missing-layer gaps for calls", n)
 	}
 
 	_, requested := flowSnapshot(t, w, "--layers", "base,syntax")
@@ -139,8 +161,8 @@ func TestSnapshotFacts(t *testing.T) {
 			t.Errorf("%s: single-file meter package missing def: %v", dir, meter)
 		}
 	}
-	if len(s.gaps) != 8 {
-		t.Errorf("got %d gaps, want 8", len(s.gaps))
+	if len(s.gaps) != 9 {
+		t.Errorf("got %d gaps, want 9", len(s.gaps))
 	}
 
 	// Each item, at the name position read off the source (zero-based line, byte column), has
@@ -288,6 +310,7 @@ func TestSnapshotFacts(t *testing.T) {
 	}
 	if got, want := s.skippedGaps(), []string{
 		"base cgo.go build-constraint", "base ignored.go build-constraint", "base ignored/ignored.go build-constraint",
+		"calls flow.go indirect-call", "calls flow.go package-initializer",
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("skipped-file gaps %v, want %v", got, want)
 	}

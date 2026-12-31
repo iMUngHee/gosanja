@@ -1,17 +1,20 @@
 # The Go adapter
 
-`gosanja-adapter-go` gives the engine three layers for a Go module:
+`gosanja-adapter-go` gives the engine four layers for a Go module:
 
 - the base layer, an index made by the embedded `scip-go`;
 - the syntax layer, read from the source with `go/packages` and `go/types`;
+- the calls layer, the calls that the Go compiler made direct;
 - the build layer, targets and file facts from the Go listing and source headers.
 
-It has no calls layer. A snapshot made without `--layers`, or with `calls` among them,
-records the calls layer `absent` with one `missing-layer` gap; one made with
-`--layers base,syntax` records it `not-requested`, with no gap. A call of the syntax layer
-becomes a `declared` call when the base layer holds a reference on its callee's name: the call
-is bound to that declaration, and nothing is claimed about what runs. A call without such a
-reference is an `open-call` gap unless the outline links it to a local closure.
+A call of the syntax layer becomes a `declared` call when the base layer holds a reference on
+its callee's name: the call is bound to that declaration, and nothing is claimed about what
+runs. A call without such a reference is an `open-call` gap unless the outline links it to a
+local closure. The calls layer adds a `direct` relation where the compiler's code calls that
+declaration itself.
+
+The calls layer compiles the module and is by far the slowest. `--layers base,syntax,build`
+leaves it out, and nothing is then compiled for it (see [what it costs](#what-it-costs)).
 
 ## What it does to your project
 
@@ -31,11 +34,12 @@ project, and each is tested:
   eight you exported. Every later Go command gets those eight values and `GOENV=off`, so no
   env file is read again and nothing else of it is in force.
 - Go's build cache, its temporary files, and the `HOME` and `XDG_CONFIG_HOME` its tools see
-  go to `work/` in the adapter's output directory, and Go telemetry is off there: the
-  adapter's Go processes write no counters and start no telemetry process, and your own
-  telemetry settings and files are not touched. When `GOPATH` and
-  `GOMODCACHE` are set nowhere, the tools still get Go's defaults for you, `$HOME/go` and
-  `$HOME/go/pkg/mod`.
+  go to `work/` in the adapter's output directory, which `gosanja index` removes after the
+  run. Go telemetry is off there: the adapter's Go processes write no counters and start no
+  telemetry process, and your own telemetry settings and files are not touched. When `GOPATH`
+  and `GOMODCACHE` are set nowhere, the tools still get Go's defaults for you, `$HOME/go` and
+  `$HOME/go/pkg/mod`. With `--cache` the calls layer keeps its build cache in the directory
+  that you name.
 - It refuses to run when a directory the go command may write to is the project or lies
   inside it: any `GOPATH` entry, the module cache, its `cache/download` and `cache/vcs`, and
   the checksum database's `pkg/sumdb` under the first `GOPATH` entry. It decides this by file
@@ -54,10 +58,11 @@ The layers are tested on a copy of a module whose every file and directory is re
 These stay in force, outside the measures, and you should know them:
 
 - **The adapter reads your packages and every package they depend on.** It parses and
-  type-checks their sources, the standard library's included, and compiles none of them. When
-  a package outside the module does not type-check that way, the go command compiles the
-  dependencies into the adapter's work directory, which takes longer. No code of the project
-  runs in either case: Go has no build scripts, cgo is off, and `go generate` is never run.
+  type-checks their sources, the standard library's included. The calls layer compiles them
+  as well, without the tests. Without that layer they are compiled only when a package outside
+  the module does not type-check from its source. No code of the project runs in any case: Go
+  has no build scripts, cgo is off, nothing is linked or started, and `go generate` is never
+  run.
 - **A relative `replace` to a directory outside the project is read**, as the go command reads
   it.
 - **The type checker runs inside the adapter.** Its Go runtime settings, such as
@@ -110,7 +115,7 @@ target/debug/gosanja index --root fixtures/go-flow --out "$out/go-flow"
 target/debug/gosanja validate "$out/go-flow" --root fixtures/go-flow
 ```
 
-With `--layers base` the adapter skips both optional layers. With `--layers base,build` it
+With `--layers base` the adapter skips the other layers. With `--layers base,build` it
 reports build targets and file facts without loading packages for syntax. The indexer runs
 once in either case.
 
@@ -279,9 +284,106 @@ package level, such as the initializer of a `var`, has no outline.
 Positions are physical: a `//line` directive moves no anchor or range, and columns count
 UTF-8 bytes.
 
+## What the calls layer reports
+
+The adapter has the go command compile the module's packages in the
+[build context](#the-build-context) without optimization and inlining, and reads the assembly
+that the compiler prints:
+
+```text
+go list -e -export -json=ImportPath,Export -pgo=off '-gcflags=./...=-S -N -l' ./...
+```
+
+A call instruction that names a function, and not a register, becomes a row when the source
+confirms it:
+
+1. The place of the instruction is a line in a Go file of the module. A `//line` directive does
+   not hide the real line.
+2. The function with that name is declared in the module, and the index defines it at its
+   declaration.
+3. The function whose code this is contains a written call on that line, and the index refers
+   to the called function at the name in that call. Code that the compiler took out of a
+   function belongs to that function: that of a function literal, of the body of a `range` over
+   a function, or of a `go` or `defer` statement.
+
+The row has the mechanism `static` and the resolution `direct`. Its site is the name in the
+written call. When the code has fewer calls of a function than a line does, the row has the line
+only, since the compiler does not say which of them it left out. A call of a generic function
+refers to its declaration, whatever the type arguments.
+
+Every row names the one build context in the manifest:
+
+| Field | Value |
+| --- | --- |
+| `id` | `packages` |
+| `toolchain` | the version word of `go version`, such as `go1.27.3` |
+| `target` | the platform, such as `linux-amd64` |
+| `profile` | `unoptimized` |
+| `features` | the build tags given with `--features` |
+
+A row says that this build calls the function there. It does not say that the call runs, and a
+call without a row can be direct as well. These have none:
+
+- a call in a test, since the tests are not compiled for this layer;
+- a call in the initial value of a package variable, which belongs to no function of the source;
+- a call in a generic function that nothing in the module instantiates, or in code that can never
+  run, such as behind `if false`;
+- a call of a function in another module or the standard library, or of one that a
+  `//go:linkname` directive gives another name;
+- a `go` or `defer` statement with a function or a function value that has neither parameters
+  nor results, as in `defer cancel()`, since the compiler gives the function itself to the
+  runtime;
+- a call whose name and opening parenthesis are on different lines, as with type arguments over
+  several lines.
+
+The layer names what it leaves out in a file as a `skipped-file` gap, once for each code:
+
+| Code | When |
+| --- | --- |
+| `indirect-call` | a call goes through an interface, a function value or a method value, or the runtime calls a function of the module that a `go` or `defer` statement names |
+| `callee-not-indexed` | the called function is in the module and has no definition of its own, as a function literal that is called at once |
+| `package-initializer` | a call is in the initial value of a package variable |
+| `uncorroborated` | the code calls a function of the module, and no written call on that line confirms it, as in the function that the compiler makes for a method value |
+| `build-failed` | the package of the file does not compile, or one that it imports does not |
+
+### When the calls layer fails
+
+The assembly has no specification, so the adapter checks what it reads. Each line must have a
+known form, and the addresses that the linker has to fill in for calls must match the call
+instructions. Each package that compiles must have one listing that goes on to its data, which
+the compiler prints behind the last function, and code for each declared function that is neither
+a method nor generic. When one of these does not hold, the whole layer fails, and no row is
+written:
+
+| Code | Meaning |
+| --- | --- |
+| `listing-unreadable` | the assembly is cut off, incomplete or in a form that the adapter does not know, as that of a later Go can be |
+| `build-failed` | the go command could not compile the packages at all |
+| `sources-changed` | a Go file no longer parses as it did for the base layer |
+| `base-failed` | the base layer failed |
+
+The snapshot then has a `failed-layer` gap, and the other layers stand. With Go 1.27.4 the layer
+gave the same rows for a sample module on 19 platforms, which cover every instruction set that
+Go supports.
+
+### What it costs
+
+The first run compiles the standard library and every dependency too, because the adapter does
+not use your own build cache. With 8 processors the adapter took 22.5 seconds instead of 3.4
+for hugo, 13.6 instead of 2.2 for the GitHub CLI and 2.1 instead of 0.3 for cobra. The compiled
+packages take disk space under `work/` during the run, 2.3 GB for hugo.
+
+With `gosanja index --cache <dir>` the build cache stays in `<dir>/go/go-build`, and a second run
+on an unchanged hugo took 4.6 seconds. The go command decides what it can use again, so the
+rows are those of a run without the cache. The go command also keeps the assembly there, and it
+does not notice when only that is gone: if the layer fails with `listing-unreadable` again and
+again, delete the directory, which is always safe.
+[The measurements](../research/go-adapter-measurements.md#the-calls-layer) have the details.
+
 ## What it cannot see
 
-Each of these is a `skipped-file` gap with the code named, and the other files are unaffected:
+Each of these is a `skipped-file` gap with the code named, and the other files are unaffected.
+The calls layer has [codes of its own](#what-the-calls-layer-reports).
 
 - **A file that cannot be read, is not UTF-8, or does not parse** (`unreadable`,
   `invalid-utf8`, `parse-failed`) has no syntax row, and the code is reported under both

@@ -1330,6 +1330,109 @@ The two YAML modules assign MIT to the listed ports of libyaml files and
 Apache-2.0 to the remaining files. The MPL-2.0 entry, `pgregory.net/rapid`,
 appeared in the build list with no packages in either dependency query.
 
+## The calls layer
+
+Local observations on 2027-01-01, Linux x86_64, AMD Ryzen 7 9850X3D with 8 cores and 16
+threads. Every run was limited to 8 CPUs and 16 GiB (`systemd-run --user --scope -p
+CPUQuota=800% -p MemoryHigh=16G`). Go was `go1.27.4-X:nodwarf5`. The layer gets the listing of
+[the section above](#call-instructions-in-the-compilers-listing) from
+
+```sh
+go list -e -export -json=ImportPath,Export -pgo=off '-gcflags=./...=-S -N -l' ./...
+```
+
+which prints it to standard error, writes nothing but the build cache and links nothing.
+
+Inputs are three public repositories, their modules downloaded beforehand:
+
+| Repository | Commit |
+| --- | --- |
+| https://github.com/spf13/cobra | `7e347144575b042e329f09a3d14110197f6d293a` |
+| https://github.com/cli/cli | `fea3a83c6647560cbab9245ac8c3056a7c78e646` |
+| https://github.com/gohugoio/hugo | `76208f2de18f6e02faa5cc8d6060098dd1985173` |
+
+### Compared with the type checker
+
+A scratch program loaded the same packages with `go/packages` and listed each call in a
+function's body for which `typeutil.StaticCallee`
+(https://pkg.go.dev/golang.org/x/tools/go/types/typeutil#StaticCallee) gives a function
+declared in the module, with the positions of the names of the caller, the callee and the call.
+The type checker and the compiler decide separately which calls are direct.
+
+| Repository | Direct calls of the type checker | Rows with the same three positions | Other rows |
+| --- | --- | --- | --- |
+| cobra | 722 | 722 | 0 |
+| cli | 9,839 | 9,830 | 0 |
+| hugo | 12,208 | 12,201 | 0 |
+
+The 16 calls without a row are in code that the compiler left out as unreachable, in generic
+functions that nothing instantiates, and one with its type arguments on two lines.
+
+Per file, hugo had the codes `indirect-call` in 354 files, `callee-not-indexed` in 30,
+`package-initializer` in 19 and `uncorroborated` in 2.
+
+### Costs
+
+Time of the whole adapter with an empty build cache, and with the calls layer left out:
+
+| Repository | Without `calls` | With `calls` |
+| --- | --- | --- |
+| cobra | 0.3 s | 2.1 s |
+| cli | 2.2 s | 13.6 s |
+| hugo | 3.4 s | 22.5 s |
+
+- The listing of hugo is 1.57 GB of text and that of cli 406 MB. The adapter reads it as it
+  comes. The largest process of a hugo run held 1,212 MiB with the layer and 1,093 MiB without.
+- The build cache of hugo takes 2.3 GB. With it kept between runs (`GOSANJA_CACHE_DIR`), a second
+  run took 4.6 s, and `calls.jsonl` and `result.json` had the same bytes.
+- With `-test`, the listing of hugo grew to 45.7 GB and took 266 s, since a package is compiled
+  again for each test that it depends on. The layer therefore leaves out the tests.
+- Compiling the dependencies with `-N -l` or without DWARF took 16.3 to 21.7 s for hugo, against
+  18.8 s with their default flags in the same command. The layer keeps the defaults.
+
+### Platforms
+
+With Go 1.27.3 the adapter indexed one sample module, with calls between packages, through an
+interface, of methods, of a promoted method, of generic functions and of closures, for 19
+platforms: linux on 386, amd64, arm, arm64, loong64, mips, mipsle, mips64, mips64le, ppc64,
+ppc64le, riscv64 and s390x, aix on ppc64, darwin on arm64, windows and freebsd on amd64, and js
+and wasip1 on wasm. That is every instruction set that Go 1.27 supports. `calls.jsonl` had the
+same 25 rows, byte for byte, for each. Hugo had the same number of rows on linux with amd64,
+arm64, riscv64 and mips64le, and golang.org/x/text v0.45.0 on the last two and amd64.
+
+The names of the instructions differ: `CALL` on most, `Call` and `CallIndirect` on wasm, `JAL`
+and `JALR` on riscv64, and `BCL` for a call through the link register on ppc64. The method that
+the compiler makes for a promoted one can end with a jump to it. On MIPS its address has the
+type `R_JMPMIPS`, and on riscv64 the jump can be printed as `JAL X0` without the method.
+
+### Other modules
+
+The layer read the listing of each of these with Go 1.27.3 on linux-amd64. The rows were counted
+and not compared with the type checker.
+
+| Module | Rows |
+| --- | --- |
+| github.com/klauspost/compress v1.21.0 | 3,792 |
+| github.com/spf13/afero v1.16.1 | 301 |
+| github.com/tetratelabs/wazero v1.12.0 | 14,372 |
+| golang.org/x/crypto v0.62.0 | 2,973 |
+| golang.org/x/net v0.65.0 | 4,180 |
+| golang.org/x/sys v0.51.0 | 1,107 |
+| golang.org/x/text v0.45.0 | 2,996 |
+| golang.org/x/tools v0.54.0 | 10,190 |
+| google.golang.org/protobuf v1.36.12 | 20,723 |
+
+### The order of a listing
+
+The compiler prints the functions of a package and then its data. The data started with
+`go:cuinfo.producer.<package>` on linux, also for a package that declares one constant and
+nothing else. For AIX the compiler sorts the data by name.
+Read in `cmd/internal/obj/objfile.go` (`debugAsmEmit`) and `cmd/internal/obj/sym.go`
+(`traverseSyms`) of Go 1.27.3. The name of a data symbol can hold a struct tag as it is written,
+with its line ends, so the layer reads nothing behind the start of the data.
+
+Not measured: Go before 1.27, and a host other than Linux.
+
 ## Gate timings
 
 Observed on 2026-11-25 on an x86-64 Linux host with 16 hardware threads and 31 GiB of
@@ -1383,8 +1486,6 @@ other hosts; the live check.
 - The engine's handling of a `call` node on a conversion or a builtin. Unverified: it would record
   an `open-call` gap, since scip-go writes no occurrence there.
 - `go tool objdump`, and what `go/types` reports for a package with type errors.
-- Mapping compiler symbols to definitions beyond the probe: methods of generic types with
-  several type parameters, method values, and closures (`func1` symbols).
 
 ## Sources
 

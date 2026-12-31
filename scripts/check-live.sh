@@ -231,6 +231,10 @@ fi
 if selected go-fixtures; then
     echo "== go-fixtures"
     regenerate "$fresh/go" go-basic go-flow
+    # The build in go-flow's manifest names the whole version word.
+    sed "s/\"toolchain\":\"$go_word\"/\"toolchain\":\"go1.27.3\"/" "$fresh/go/go-flow/expected/manifest.json" \
+        >"$fresh/manifest.json"
+    mv "$fresh/manifest.json" "$fresh/go/go-flow/expected/manifest.json"
     # scip-go's index bytes vary between runs. Compare the engine snapshot.
     for fixture in go-basic go-flow; do
         if ! diff -r "$fresh/go/$fixture/expected" "fixtures/$fixture/expected" >"$fresh/diff" 2>&1; then

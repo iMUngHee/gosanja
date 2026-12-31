@@ -37,6 +37,17 @@ change may break compatibility, and an entry here says so when it does.
   went to the copy that the adapter brings.
 - The adapter reports scip-typescript `0.6.2+gosanja.23`, and names `svelte2tsx` or `astro2tsx`
   among the tools of a project with components.
+- The Go adapter has a calls layer. It compiles the module's packages without their tests and
+  reports each call that the Go compiler made direct, where a written call on the same line
+  confirms it. Calls through an interface or a function value, and of a function that the
+  runtime starts for `go f()` or `defer f()`, get a `skipped-file` gap with the code
+  `indirect-call` and no target. The snapshot names the build that the calls were seen in.
+  See [what the calls layer reports](docs/adapters/go.md#what-the-calls-layer-reports).
+- A run of `gosanja index` on a Go module without `--layers` asks for that layer too, and takes
+  longer because it compiles: 22.5 seconds instead of 3.4 for hugo with 8 processors.
+  `--layers base,syntax,build` leaves it out, and `--cache <dir>` keeps the compiled packages for
+  the next run. `gosanja diff` compares direct calls only between snapshots that both have the
+  layer, so index the older version of a module again before comparing them.
 
 ### Viewer
 

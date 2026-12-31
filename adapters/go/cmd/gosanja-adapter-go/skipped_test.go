@@ -14,7 +14,8 @@ import (
 const skipModule = "example.com/m"
 
 // skipCase is a module of three files, p/keep.go, p/source.go and independent/ok.go, of which
-// source.go is the case, run through the adapter and the engine.
+// source.go is the case, run through the adapter and the engine. The calls layer needs the
+// references that these indexes do not have; its own tests cover the packages that it skips.
 type skipCase struct {
 	name     string
 	source   string // p/source.go; empty leaves it out
@@ -137,7 +138,7 @@ func runSkipCase(t *testing.T, c skipCase) {
 		w.fakeGo(c.goScript)
 	}
 	out := filepath.Join(w.dir, "snapshot")
-	code, stderr := w.engine("index", "--root", root, "--out", out)
+	code, stderr := w.engine("index", "--root", root, "--out", out, "--layers", "base,syntax,build")
 	if code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, stderr)
 	}
@@ -146,7 +147,7 @@ func runSkipCase(t *testing.T, c skipCase) {
 	}
 	s := readSnapshot(t, out)
 	// The adapter's own result, from a direct run on the same module.
-	adapterOut, code, stderr := w.index(w.caller(nil), root)
+	adapterOut, code, stderr := w.index(w.caller(nil), root, "--layers", "base,syntax,build")
 	if code != 0 {
 		t.Fatalf("adapter exit %d: %s", code, stderr)
 	}

@@ -5,15 +5,16 @@ from an adapter: a separate program that knows one language ecosystem and speaks
 [adapter contract](../spec/adapter-contract.md). Adapters are installed next to the engine,
 not built into it, so a language can be added without rebuilding the engine.
 
-Three adapters are in this repository. [The Rust adapter](adapters/rust.md) gives all three
-layers of the contract: the base layer from an index it makes with rust-analyzer's libraries, the syntax layer from the
+Three adapters are in this repository. [The Rust adapter](adapters/rust.md) gives every
+layer of the contract: the base layer from an index it makes with rust-analyzer's libraries, the syntax layer from the
 source, and the calls layer from the LLVM IR of a build of the project. [The Go
 adapter](adapters/go.md), a Go program under `adapters/go`, gives the base layer from
-scip-go's index and the syntax layer from `go/packages`; it has no calls layer yet. [The
-TypeScript adapter](adapters/typescript.md), a Node program under `adapters/typescript`,
-gives the base layer from scip-typescript's index, the syntax layer from the TypeScript
-parser and the build layer from the tsconfig projects; it has no calls layer. This page
-describes how the engine finds and uses whatever is installed.
+scip-go's index, the syntax layer from `go/packages`, the calls layer from the assembly that the
+Go compiler prints and the build layer from the go command's package list. [The TypeScript
+adapter](adapters/typescript.md), a Node program under `adapters/typescript`, gives the base
+layer from scip-typescript's index, the syntax layer from the TypeScript parser and the build
+layer from the tsconfig projects; it has no calls layer. This page describes how the engine
+finds and uses whatever is installed.
 
 ## What an installed adapter is
 
@@ -134,9 +135,9 @@ one, give its path.
 A run that wrote a snapshot says on standard output what is in it and what is not:
 
 ```text
-../map: 6 files, 44 definitions, 115 relations (go, linux-amd64)
+../map: 6 files, 44 definitions, 128 relations (go, linux-amd64)
 Not in it:
-  the calls layer, which the adapter does not offer
+  some facts of the calls layer in 1 file (indirect-call, package-initializer), flow.go
   code that this build leaves out, in 3 files, such as cgo.go
 It also records 4 finer gaps: overlapping-bodies, open-call.
 ```
@@ -240,7 +241,8 @@ adapter's environment, so a value set in yours does not change what `gosanja ind
 What an adapter keeps there and when it trusts it is the adapter's to say: the Rust adapter
 keeps its build layer's Cargo directories (see
 [adapters/rust.md](adapters/rust.md#keeping-the-checks-directories-between-runs)), and the
-Go adapter keeps nothing.
+Go adapter keeps the build cache of its calls layer (see
+[adapters/go.md](adapters/go.md#what-it-costs)).
 
 ### Upgrading to adapter contract 0.3
 

@@ -37,7 +37,8 @@ func TestLayers(t *testing.T) {
 		{[]string{"--layers", "base,syntax"}, []string{"base", "syntax"}},
 		{[]string{"--layers", "syntax,base"}, []string{"base", "syntax"}},
 		{[]string{"--layers", "base,build"}, []string{"base", "build"}},
-		{nil, []string{"base", "build", "syntax"}},
+		{[]string{"--layers", "base,calls"}, []string{"base", "calls"}},
+		{nil, []string{"base", "build", "calls", "syntax"}},
 	}
 	for _, c := range cases {
 		name := "no --layers"

@@ -34,12 +34,13 @@
 # of go-basic, go-flow and ts-flow, written by the engine from SCIP or with the adapters.
 # The engine and the adapters are built into a temporary directory. GOSANJA_BIN names a
 # directory holding gosanja, gosanja-adapter-rust and gosanja-adapter-go to use instead. A
-# staged Rust snapshot replaces nothing unless every scope of its manifest has the calls
-# layer present and its relations hold the call relation from the Rust adapter's calls layer
-# that fixtures/README.md names as the fixture's control. The go-flow and ts-flow snapshots
-# require base and syntax present. Each snapshot also requires build present in every scope and
-# the control file membership documented in fixtures/README.md. A fixture's files are put in place
-# only once all of them are staged and checked, so a failed run leaves it as it was.
+# staged snapshot of a Rust fixture or of go-flow replaces nothing unless every scope of its
+# manifest has the calls layer present and its relations hold the call relation from the
+# adapter's calls layer that fixtures/README.md names as the fixture's control. The go-flow and
+# ts-flow snapshots require base and syntax present. Each snapshot also requires build present
+# in every scope and the control file membership documented in fixtures/README.md. A fixture's
+# files are put in place only once all of them are staged and checked, so a failed run leaves it
+# as it was.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -171,11 +172,16 @@ rust_index() {
     mv "$work/base/index.scip" "$2"
 }
 
-# control <table name> <snapshot path relative to fixtures/>: the row's two keys.
+# control <table name> <snapshot path relative to fixtures/>: the row's two keys. A key that holds
+# backticks stands between double ones.
 control() {
-    sed -n "/^### Control $1\$/,/^### /{
-        s#^| \`$2\` | \`\([^\`]*\)\` | \`\([^\`]*\)\` |.*#\1 \2#p
-    }" "$here/README.md"
+    sed -n "/^### Control $1\$/,/^### /p" "$here/README.md" | awk -F ' *[|] *' -v name="\`$2\`" '
+        function bare(cell) {
+            sub(/^`+ ?/, "", cell)
+            sub(/ ?`+$/, "", cell)
+            return cell
+        }
+        $2 == name { print bare($3), bare($4) }'
 }
 
 # require_layer <staged snapshot> <snapshot path relative to fixtures/> <layer>
@@ -200,21 +206,27 @@ require_build() {
     fi
 }
 
+# require_calls <staged snapshot> <snapshot path relative to fixtures/> <adapter>: the calls layer
+# is present and holds the control relation of fixtures/README.md.
+require_calls() {
+    require_layer "$1" "$2" calls
+    keys=$(control relations "$2")
+    [ -n "$keys" ] || die "$2: fixtures/README.md names no control relation; nothing replaced"
+    from=${keys% *}
+    to=${keys#* }
+    if ! grep -F "{\"from\":\"$from\",\"to\":\"$to\",\"rel\":\"call\"," "$1/relations.jsonl" |
+        grep -qF '"src":"adapter:'"$3"'/calls"}'; then
+        die "$2: no call relation $from -> $to from adapter:$3/calls; nothing replaced"
+    fi
+}
+
 # snapshot <copy directory> <staged snapshot> <snapshot path relative to fixtures/>
 snapshot() {
     tools gosanja
     rust_env XDG_CACHE_HOME="$work/cache" "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-rust" \
         --root "$1" --out "$2" >&2
-    require_layer "$2" "$3" calls
+    require_calls "$2" "$3" rust
     require_build "$2" "$3"
-    keys=$(control relations "$3")
-    [ -n "$keys" ] || die "$3: fixtures/README.md names no control relation; nothing replaced"
-    from=${keys% *}
-    to=${keys#* }
-    if ! grep -F "{\"from\":\"$from\",\"to\":\"$to\",\"rel\":\"call\"," "$2/relations.jsonl" |
-        grep -qF '"src":"adapter:rust/calls"}'; then
-        die "$3: no call relation $from -> $to from adapter:rust/calls; nothing replaced"
-    fi
 }
 
 # install <fixture>: moves everything staged for the fixture to the destination.
@@ -239,11 +251,9 @@ go_env() {
 go_snapshot() {
     go_env "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-go" --target linux-amd64 \
         --root "$1" --out "$2" >&2
-    layers=$(grep -o '"layers":{[^}]*}' "$2/manifest.json")
-    case $layers in
-    *'"base":"present"'*'"syntax":"present"'*) ;;
-    *) die "go-flow: the snapshot's layers are $layers, not base and syntax present; nothing replaced" ;;
-    esac
+    require_layer "$2" go-flow/expected base
+    require_layer "$2" go-flow/expected syntax
+    require_calls "$2" go-flow/expected go
     require_build "$2" go-flow/expected
 }
 

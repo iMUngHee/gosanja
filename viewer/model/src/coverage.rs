@@ -300,6 +300,7 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/go-flow/expected");
         let mut manifest: gosanja_schema::snapshot::Manifest =
             serde_json::from_slice(&fs::read(fixture.join("manifest.json")).unwrap()).unwrap();
+        manifest.scopes[0].layers.calls = LayerState::Absent;
         let mut nested = manifest.scopes[0].clone();
         nested.path = "nested".into();
         manifest.scopes.push(nested);

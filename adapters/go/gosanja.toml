@@ -25,6 +25,11 @@ paths = ["internal/build/"]
 description = "Produces Go build facts."
 
 [[module]]
+name = "calls"
+paths = ["internal/calls/"]
+description = "Finds the direct calls in the code that the Go compiler makes."
+
+[[module]]
 name = "syntax"
 paths = ["internal/syntax/"]
 description = "Extracts written declarations and other syntax facts from indexed Go files."
@@ -65,6 +70,7 @@ allowed = [
   { from = "cmd", to = "version" },
   { from = "cmd", to = "base" },
   { from = "cmd", to = "build" },
+  { from = "cmd", to = "calls" },
   { from = "cmd", to = "contract" },
   { from = "cmd", to = "env" },
   { from = "cmd", to = "paths" },
@@ -77,6 +83,9 @@ allowed = [
   { from = "build", to = "base" },
   { from = "build", to = "contract" },
   { from = "build", to = "scipindex" },
+  { from = "calls", to = "base" },
+  { from = "calls", to = "contract" },
+  { from = "calls", to = "scipindex" },
   { from = "syntax", to = "contract" },
   { from = "syntax", to = "load" },
   { from = "syntax", to = "scipindex" },

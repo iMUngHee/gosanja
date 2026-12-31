@@ -454,7 +454,7 @@ fn relation_and_gap_joins_reject_damaged_evidence() {
             LoadErrorKind::Dangling,
         ),
     ] {
-        let error = malformed_row("go-flow", Table::Gaps, |row| row[field] = value);
+        let error = malformed_row("ts-flow", Table::Gaps, |row| row[field] = value);
         assert_eq!(
             (error.kind, error.file),
             (expected, "gaps.jsonl"),
@@ -548,7 +548,7 @@ fn load(files: &SnapshotFiles, limits: Limits) -> Result<SnapshotModel, LoadErro
 fn all_snapshot_tables_are_loaded() {
     for (name, expected) in [
         ("rust-basic", (2, 13, 27, 0)),
-        ("go-flow", (6, 44, 115, 3)),
+        ("go-flow", (6, 44, 128, 3)),
         ("ts-flow", (11, 84, 151, 2)),
     ] {
         let model = load(&fixture(name), Limits::default()).unwrap();

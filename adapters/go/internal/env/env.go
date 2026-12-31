@@ -83,6 +83,15 @@ func (c Caller) DefaultGOPATH() string {
 	return def
 }
 
+// BuildCache is where a build can keep its results for a later run: below the directory that the
+// engine names when the user asked for a cache. It is empty without one.
+func (c Caller) BuildCache() string {
+	if dir := c.Vars["GOSANJA_CACHE_DIR"]; filepath.IsAbs(dir) {
+		return filepath.Join(dir, "go-build")
+	}
+	return ""
+}
+
 // Work holds the directories the adapter owns under its output directory.
 type Work struct{ Dir string }
 

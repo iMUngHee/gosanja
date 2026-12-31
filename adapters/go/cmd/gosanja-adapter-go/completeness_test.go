@@ -227,7 +227,7 @@ func TestExtraDocument(t *testing.T) {
 	if code, output := w.engine("index", "--without-sources", "--target", "linux-amd64", "--root", root, "--out", snap); code != 0 {
 		t.Fatalf("gosanja index exit %d: %s", code, output)
 	}
-	if differ := sameTree(t, snap, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {
+	if differ := goldenDiffers(t, snap); len(differ) != 0 {
 		t.Errorf("the snapshot differs from fixtures/go-flow/expected in %v", differ)
 	}
 }

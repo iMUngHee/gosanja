@@ -19,6 +19,7 @@ import (
 	adaptergo "gosanja/adapters/go"
 	"gosanja/adapters/go/internal/base"
 	buildlayer "gosanja/adapters/go/internal/build"
+	"gosanja/adapters/go/internal/calls"
 	"gosanja/adapters/go/internal/contract"
 	"gosanja/adapters/go/internal/env"
 	"gosanja/adapters/go/internal/paths"
@@ -49,7 +50,7 @@ func Manifest() contract.Manifest {
 		Version:          adaptergo.Version(),
 		Languages:        []string{"go"},
 		PositionEncoding: "utf-8",
-		Layers:           []string{contract.Base, contract.Syntax, contract.Build},
+		Layers:           []string{contract.Base, contract.Syntax, contract.Calls, contract.Build},
 		Requires:         []contract.Requirement{{Tool: "go"}},
 		Markers:          []string{"go.mod"},
 		Selects:          []string{"target", "features"},
@@ -114,7 +115,7 @@ func parse(args []string) (options, error) {
 		values[name] = args[i+1]
 	}
 	o.root, o.out = values["--root"], values["--out"]
-	o.request = contract.Request{Syntax: true, Build: true}
+	o.request = contract.Request{Syntax: true, Calls: true, Build: true}
 	if o.root == "" || o.out == "" {
 		return o, invalid{"--root and --out are required"}
 	}
@@ -167,6 +168,13 @@ func index(args []string, caller env.Caller, goos string, stderr io.Writer, writ
 		}
 		result.Layers[contract.Syntax] = entry
 	}
+	if o.request.Calls {
+		entry, builds, err := callsLayer(root, out, outcome, caller, stderr)
+		if err != nil {
+			return err
+		}
+		result.Layers[contract.Calls], result.Builds = entry, builds
+	}
 	if o.request.Build {
 		entry := contract.Failed("base-failed")
 		if !outcome.Failed() {
@@ -212,15 +220,34 @@ func syntaxLayer(root, out string, outcome base.Outcome, stderr io.Writer) (cont
 	if entry.Status != "ok" {
 		return entry, nil
 	}
+	return entry, writeRows(filepath.Join(out, "syntax.jsonl"), facts)
+}
+
+func writeRows[T any](path string, facts []T) error {
 	var rows []byte
 	for _, fact := range facts {
 		row, err := json.Marshal(fact)
 		if err != nil {
-			return contract.Entry{}, err
+			return err
 		}
 		rows = append(append(rows, row...), '\n')
 	}
-	return entry, os.WriteFile(filepath.Join(out, "syntax.jsonl"), rows, 0o644)
+	return os.WriteFile(path, rows, 0o644)
+}
+
+// callsLayer compiles the module over the base layer's outcome and writes calls.jsonl when the
+// layer succeeds.
+func callsLayer(root, out string, outcome base.Outcome, caller env.Caller, stderr io.Writer) (contract.Entry, []contract.BuildContext, error) {
+	if outcome.Failed() {
+		return contract.Failed("base-failed"), nil, nil
+	}
+	entry, rows, builds := calls.Layer(context.Background(), calls.Input{
+		Root: root, Go: env.Go(caller), Outcome: outcome, Cache: caller.BuildCache(), Stderr: stderr,
+	})
+	if entry.Status != "ok" {
+		return entry, nil, nil
+	}
+	return entry, builds, writeRows(filepath.Join(out, "calls.jsonl"), rows)
 }
 
 // locations checks --root and --out and resolves both: the root an existing directory, the
