@@ -110,9 +110,10 @@ export function syntaxLayer(
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
     const rendered = renderSites(
-      written === undefined
-        ? (renderValues.get(admitted.rel) ?? [])
-        : componentRenders(written, index),
+      [
+        ...(renderValues.get(admitted.rel) ?? []),
+        ...(written === undefined ? [] : componentRenders(written, index)),
+      ],
       index,
     );
     if (rendered.length > 0) renders.push({ row: "renders", file: admitted.rel, sites: rendered });

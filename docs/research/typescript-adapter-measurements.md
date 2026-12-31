@@ -40,6 +40,9 @@ The packages of `adapters/typescript/package-lock.json` and their licences, from
 | `@bufbuild/protobuf` | 2.17.0 | Apache-2.0 AND BSD-3-Clause | run |
 | `svelte` | 5.59.2 | MIT | run, scip-typescript's and the adapter's |
 | `svelte2tsx` | 0.7.63 | MIT | run, scip-typescript's and the adapter's |
+| `@astrojs/astro2tsx` | 0.1.6 | MIT | run |
+| `@emnapi/core` 2.0.0-beta.3, `@emnapi/runtime` 2.0.0-beta.3, `@emnapi/wasi-threads` 2.2.0, `@napi-rs/wasm-runtime` 1.2.7, `@tybys/wasm-util` 0.10.5 | | MIT | run, astro2tsx's |
+| `tslib` | 2.9.1 | 0BSD | run, astro2tsx's |
 | `aria-query` 5.3.1, `axobject-query` 4.1.0 | | Apache-2.0 | run, svelte's |
 | `@jridgewell/gen-mapping` 0.3.13, `remapping` 2.3.5, `resolve-uri` 3.1.3, `sourcemap-codec` 1.6.0, `trace-mapping` 0.3.31, `@sveltejs/acorn-typescript` 1.0.13, `@types/estree` 1.0.11, `acorn` 8.19.0, `clsx` 2.1.1, `commander` 15.1.0, `dedent-js` 1.0.1, `devalue` 6.0.4, `esm-env` 1.2.2, `esrap` 2.4.2, `is-reference` 3.0.3, `locate-character` 3.0.0, `magic-string` 0.30.21, `progress` 2.0.3, `scule` 1.3.0, `zimmerframe` 1.1.5 | | MIT | run, scip-typescript's and svelte's |
 | `ajv` 8.20.0, `fast-deep-equal` 3.1.3, `json-schema-traverse` 1.0.0, `require-from-string` 2.0.2, `prettier` 3.10.1, `@types/node` 22.20.7, `undici-types` 6.21.0 | | MIT | dev |
@@ -338,3 +341,47 @@ to Svelte carry the installed version, and without one they are unresolved impor
 Known gaps: the dependencies of the five trees were not installed, `svelte-kit sync` was not
 run, and no component of these trees fails to transform, so both component gap codes are
 covered by the adapter's tests alone.
+
+## Astro components, 2027-01-01
+
+Node 26.14.0, Linux x86_64, the patched scip-typescript `0.6.2+gosanja.23` with
+`@astrojs/astro2tsx` 0.1.6, which Astro publishes to "Convert .astro files to TSX for TypeScript
+editor tooling" as WebAssembly (https://www.npmjs.com/package/@astrojs/astro2tsx,
+https://github.com/withastro/compiler-rs). With the packages it needs it takes 4.9 MB, and none
+of them has an install script. Four public trees were cloned and their locked dependencies
+installed with install scripts off. Their own configurations were used.
+
+| Tree | Commit | Astro |
+| --- | --- | --- |
+| https://github.com/onwidget/astrowind | `14e1a691f805` | 7.3.1 |
+| https://github.com/saicaca/fuwari | `6d39b0dec412` | 5.13.10 |
+| https://github.com/withastro/docs | `fbbff1e3ad41` | 7.4.2 |
+| https://github.com/withastro/starlight | `e83606a0f1a3` | 7.4.4 |
+
+Three runs each of the base and syntax layers, with adapter 0.5.1, which did not select the
+components, and with them. The runs of one kind differed by at most 0.1 s, and the peak is the
+median. Definitions, references and "from elsewhere" are counted as for Svelte above, for the
+`.astro` files alone. fuwari also has 4 Svelte components.
+
+| Tree | Components | Definitions | References | From elsewhere | Seconds | Peak RSS, MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| astrowind | 91 | 1,648 | 11,019 | 1,035 | 1.3 to 2.3 | 471 to 552 |
+| fuwari | 27 | 453 | 2,937 | 125 | 1.3 to 1.7 | 473 to 521 |
+| docs | 81 | 691 | 3,404 | 166 | 2.5 to 3.1 | 823 to 876 |
+| starlight | 95 | 833 | 4,532 | 454 | 3.5 to 4.2 | 842 to 930 |
+
+- All 294 components transformed and parsed, no two parts of the generated text overlapped, and
+  each part that the converter calls verbatim equals the written text at its place.
+- Every occurrence covers a whole token of the component's text on one line, and no reference
+  names a member of a component that the component does not define.
+- The components hold 47 scripts that Astro bundles, two of which name a file with `src`.
+- In the other files no reference between files was lost. 120 were added, all to components
+  that a `.ts` file imports.
+- An attribute refers to the prop of a Svelte component with and without runes. JSX passes the
+  props as the first argument and a Svelte component takes them as the second, so the indexer
+  has a rule for it.
+
+Known gaps: `astro sync` was not run, so 9 imports of `astro:content` in docs are unresolved
+modules, and 27 imports of images, styles and `astro:assets` with them. No component of these
+trees fails to transform or has an ambiguous place, so both gap codes are covered by the
+adapter's tests alone. Vue and React components in Astro pages were not tried.

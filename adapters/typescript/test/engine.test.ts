@@ -108,6 +108,45 @@ test("a base-only snapshot locates regular and empty unresolved modules in UTF-8
   ]);
 });
 
+test("a change is followed through a Svelte component to the Astro page that renders it", (t) => {
+  const dir = scratch(t);
+  const root = path.join(dir, "project");
+  writeTree(root, {
+    "package.json": '{"name":"probe","version":"1.0.0","type":"module"}',
+    "tsconfig.json": '{"include":["src"]}',
+    "src/lib.ts": "export function format(n: number) { return `${n}`; }\n",
+    "src/Badge.svelte":
+      '<script lang="ts">\n  import { format } from "./lib";\n  let { n }: { n: number } = $props();\n</script>\n<b>🦀 {format(n)}</b>\n',
+    "src/Page.astro": '---\nimport Badge from "./Badge.svelte";\n---\n<p>🦀 <Badge n={1} /></p>\n',
+    "src/Other.astro": "<p>{1}</p>\n",
+  });
+  const out = path.join(dir, "out");
+  const adapters = installed(t);
+  const indexed = runEngine(t, ["index", "--root", root, "--out", out], adapters);
+  assert.equal(indexed.status, 0, indexed.stderr);
+  const validated = runEngine(t, ["validate", out, "--root", root], adapters);
+  assert.equal(validated.status, 0, validated.stderr);
+
+  // Columns count UTF-8 bytes here, four of them for the crab.
+  const sites = readJsonl(path.join(out, "relations.jsonl"))
+    .filter(({ from }) => String(from).includes("Page.astro"))
+    .flatMap((relation) => relation.sites as unknown[])
+    .map((site) => JSON.stringify(site));
+  assert.deepEqual(sites.sort(), [
+    '["src/Page.astro",1,18,1,34]',
+    '["src/Page.astro",1,7,1,12]',
+    '["src/Page.astro",3,15,3,16]',
+    '["src/Page.astro",3,9,3,14]',
+  ]);
+  const impact = runEngine(t, ["impact", out, "format", "--depth", "2"], adapters);
+  assert.equal(impact.status, 0, impact.stderr);
+  assert.match(
+    impact.stdout,
+    /\n {2}2 steps {2}code outside definitions in 1 file\n {4}src\/Page\.astro /,
+  );
+  assert.doesNotMatch(impact.stdout, /Other\.astro/);
+});
+
 test("a JSON module a project includes is a file whose names references reach", (t) => {
   const dir = scratch(t);
   const root = path.join(dir, "project");

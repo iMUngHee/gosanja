@@ -1,0 +1,164 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -91,6 +91,17 @@ export class FileIndexer {
+         }
+         this.visit(this.sourceFile);
+     }
++    // Adds a further module of a component to the component's document.
++    indexPart(sourceFile, sourceInfo) {
++        const { sourceFile: component, sourceInfo: componentInfo } = this;
++        Object.assign(this, { sourceFile, sourceInfo });
++        try {
++            this.visit(sourceFile);
++        }
++        finally {
++            Object.assign(this, { sourceFile: component, sourceInfo: componentInfo });
++        }
++    }
+     emitSourceFileOccurrence() {
+         const symbol = this.scipSymbol(this.sourceFile);
+         if (symbol.isEmpty()) {
+@@ -1050,9 +1061,7 @@ export class FileIndexer {
+             // attribute node. Through the signature of the opening element, we get
+             // the permitted attributes by querying the type of the first parameter.
+             const jsxElement = node.parent.parent;
+-            const props = this.checker
+-                .getResolvedSignature(jsxElement)
+-                ?.getParameters()?.[0];
++            const props = this.jsxProps(jsxElement);
+             if (props) {
+                 try {
+                     const tpe = this.checker.getTypeOfSymbolAtLocation(props, node);
+@@ -1068,6 +1077,10 @@ export class FileIndexer {
+                     // don't know why yet.
+                 }
+             }
++            if (sourceInfo?.isComponent) {
++                // An attribute that no type knows declares nothing in the markup.
++                return ScipSymbol.empty();
++            }
+         }
+         let container = node.parent;
+         if (ts.isTypeLiteralNode(node)) {
+@@ -1124,6 +1137,20 @@ export class FileIndexer {
+         // functions).
+         return this.newLocalSymbol(node);
+     }
++    // The parameter with the props of a rendered component. A component of another format is not
++    // called as JSX calls one, and can take other values before its props.
++    jsxProps(jsxElement) {
++        const { tagName } = jsxElement;
++        let symbol = this.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(tagName) ? tagName.name : tagName);
++        if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
++            symbol = this.checker.getAliasedSymbol(symbol);
++        }
++        const file = symbol?.declarations?.[0]?.getSourceFile();
++        const position = file && this.sourceInfos.get(file)?.propsParameter;
++        return position === undefined
++            ? this.checker.getResolvedSignature(jsxElement)?.getParameters()?.[0]
++            : this.checker.getTypeAtLocation(tagName).getCallSignatures()[0]?.getParameters()[position];
++    }
+     newLocalSymbol(node) {
+         const symbol = ScipSymbol.local(this.localCounter.next());
+         this.localSymbolTable.set(node, symbol);
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -177,6 +177,12 @@ export class ProjectIndexer {
+             try {
+                 visitor.jsxMode = this.config.options.jsx;
+                 visitor.index();
++                for (const part of sourceInfo.parts ?? []) {
++                    const partFile = this.program.getSourceFile(part);
++                    if (partFile) {
++                        visitor.indexPart(partFile, this.sourceInfos.get(partFile));
++                    }
++                }
+             }
+             catch (error) {
+                 console.error(`unexpected error indexing project root '${this.options.cwd}'`, error);
+--- a/dist/src/Svelte.js
++++ b/dist/src/Svelte.js
+@@ -8,7 +8,10 @@ import { ScipSymbol } from './ScipSymbol.js';
+ import { typescriptSourceInfo } from './SourceInfo.js';
+ // The component formats read through generated TypeScript. Each transforms a file
+ // into `code` and gives the source info that maps its tokens back to the written
+-// ones. A module loaded before the indexer can add a format.
++// ones. A module loaded before the indexer can add a format. One that needs no
++// declarations beside its transformer has no `framework`. `parts` of a transformed
++// file are the texts of further modules in it, each at its own position in a text
++// as long as the file's. The generated code imports them by `componentPartName`.
+ export const componentFormats = [{
+         extension: '.svelte',
+         framework: 'svelte',
+@@ -23,6 +26,11 @@ export const componentFormats = [{
+ export function componentFormat(fileName) {
+     return componentFormats.find(({ extension }) => fileName.endsWith(extension));
+ }
++// Shared by the projects of an index, as source files are.
++const componentParts = new Map();
++export function componentPartName(fileName, index) {
++    return `${fileName}.${index}.ts`;
++}
+ export function componentFileExtensions() {
+     return componentFormats.map(({ extension }) => ({
+         extension, isMixedContent: true, scriptKind: ts.ScriptKind.Deferred,
+@@ -50,7 +58,7 @@ export class ComponentSupport {
+     sourceInfos;
+     fileNames;
+     ambientFormats = new Map(componentFormats.flatMap(format => format.ambientFiles().map(file => [file, format])));
+-    ownFrameworks = componentFormats.map(({ framework }) => ownFrameworkDirectory(framework) + path.sep);
++    ownFrameworks = componentFormats.flatMap(({ framework }) => framework ? [ownFrameworkDirectory(framework) + path.sep] : []);
+     moduleResolutionCache;
+     constructor(host, compilerOptions, sourceInfos, fileNames) {
+         this.host = host;
+@@ -60,7 +68,7 @@ export class ComponentSupport {
+         this.moduleResolutionCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), fileName => host.getCanonicalFileName(fileName), compilerOptions);
+     }
+     fileExists(fileName) {
+-        return this.host.fileExists(this.realFileName(fileName));
++        return componentParts.has(fileName) || this.host.fileExists(this.realFileName(fileName));
+     }
+     readFile(fileName) {
+         return this.host.readFile(this.realFileName(fileName));
+@@ -70,6 +78,18 @@ export class ComponentSupport {
+         return this.host.realpath?.(realFileName) ?? realFileName;
+     }
+     getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile) {
++        const part = componentParts.get(fileName);
++        if (part) {
++            const sourceFile = ts.createSourceFile(fileName, part.text, languageVersion, true, ts.ScriptKind.TS);
++            // It is a module, even if it imports and exports nothing.
++            sourceFile.externalModuleIndicator ??= true;
++            this.sourceInfos.set(sourceFile, {
++                ...typescriptSourceInfo(sourceFile),
++                declarationSymbol: (node, symbolForNode) => ts.isSourceFile(node)
++                    ? ScipSymbol.global(symbolForNode(part.component), metaDescriptor(`script-${part.index}`)) : undefined,
++            });
++            return sourceFile;
++        }
+         const format = componentFormat(fileName);
+         if (!format) {
+             const sourceFile = this.host.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+@@ -106,7 +126,12 @@ export class ComponentSupport {
+         }
+         const sourceFile = ts.createSourceFile(fileName, transformed.code, languageVersion, true, scriptKind);
+         sourceFile.impliedNodeFormat = ts.getImpliedNodeFormatForFile(fileName, this.moduleResolutionCache, this.host, this.compilerOptions);
+-        this.sourceInfos.set(sourceFile, format.sourceInfo(sourceFile, text, transformed));
++        const parts = (transformed.parts ?? []).map((text, index) => {
++            const name = componentPartName(fileName, index);
++            componentParts.set(name, { text, index, component: sourceFile });
++            return name;
++        });
++        this.sourceInfos.set(sourceFile, Object.assign(format.sourceInfo(sourceFile, text, transformed), { parts }));
+         return sourceFile;
+     }
+     resolveModuleNameLiterals(moduleLiterals, containingFile, redirectedReference, options, containingSourceFile) {
+@@ -182,6 +207,8 @@ class SvelteSourceInfo {
+     fileName;
+     language = 'Svelte';
+     isComponent = true;
++    // A Svelte component is called with its internals and its props.
++    propsParameter = 1;
+     lines;
+     storeDeclarations = new Map();
+     // The written tokens that define props whose generated type has no written name.

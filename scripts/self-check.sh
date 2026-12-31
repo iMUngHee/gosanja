@@ -135,9 +135,9 @@ policy() {
             elif $area == "go" then
                 endswith(".go") and (test("^adapters/go/indexer/|/testdata/|_test\\.go$") | not)
             elif $area == "typescript" then
-                test("^adapters/typescript/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte)|indexer/pin\\.ts)$")
+                test("^adapters/typescript/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte|astro)|indexer/pin\\.ts)$")
             else
-                test("^viewer/web/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte)|vite\\.config\\.ts)$")
+                test("^viewer/web/(src/.*\\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|svelte|astro)|vite\\.config\\.ts)$")
             end) | ltrimstr($snapshot_prefix))
     '
     if ! sh "$jqdir/check-policy.sh" "$gosanja" "$3" "$4" "$work/$1.policy.json" "$work/$1.expected.json" "$6"; then

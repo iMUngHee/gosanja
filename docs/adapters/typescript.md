@@ -7,8 +7,8 @@ project:
 - the syntax layer, read from the source with the TypeScript parser;
 - the build layer, the configured projects and which of them includes each file.
 
-It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files, `.svelte`
-[components](#components), and the `.json` files a project includes. It has no calls layer. A snapshot made without `--layers`,
+It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files, `.svelte` and
+`.astro` [components](#components), and the `.json` files a project includes. It has no calls layer. A snapshot made without `--layers`,
 or with `calls` among them, records the calls layer `absent` with one `missing-layer` gap; one
 made with `--layers base,syntax,build` records it `not-requested`, with no gap. A call of the
 syntax layer becomes a `declared` call when the base layer holds a reference on its callee's
@@ -230,7 +230,7 @@ written back byte for byte, in their order. Each document that is dropped or not
 
 | Code | Document |
 | --- | --- |
-| `unsupported-document` | a document of another language than TypeScript, JavaScript, JSON and Svelte, which is dropped |
+| `unsupported-document` | a document of another language than TypeScript, JavaScript, JSON, Svelte and Astro, which is dropped |
 | `component-transform-failed` | a component that its transformer rejects. It has no document |
 | `component-mapping-ambiguous` | a component in which some generated code maps to two written places. Only what stands there is missing from its document |
 | `path-unsupported` | a file whose path holds a control character, such as a tab. It is dropped |
@@ -392,10 +392,11 @@ Other readings of the index:
 
 ## Components
 
-A `.svelte` file is a file of the map when a configuration's `include` or `files` selects it.
-Every token is at its place in the component, in the script and in the markup. The indexer
-reads the component through the TypeScript that the pinned `svelte2tsx` 0.7.63 generates, and
-keeps a name only where the source map ties the generated text to written text of its own.
+A `.svelte` or `.astro` file is a file of the map when a configuration's `include` or `files`
+selects it. Every token is at its place in the component, in the script and in the markup. The
+indexer reads the component through the TypeScript that a pinned transformer generates, which
+is `svelte2tsx` 0.7.63 for Svelte and `@astrojs/astro2tsx` 0.1.6 for Astro, and keeps a name
+only where the transformer's map ties the generated text to written text of its own.
 Helper names, generated types and virtual file names are left out. When one generated token
 maps to two written places, neither is chosen, and the component is a `skipped-file` gap with
 the code `component-mapping-ambiguous`. A component that does not transform is a gap with
@@ -403,20 +404,33 @@ the code `component-transform-failed`. An import of it still refers to its file,
 is known of what it holds. If the indexer's report of these cannot be read, the base layer
 keeps its index and has the diagnostic `component-report-unavailable`.
 
-What a component defines and refers to:
+The file is the component. An import of it and a tag such as `<Card>` refer to the file, also
+from a component of the other format or a `.ts` file. The attribute in `<Card title="…">` and
+its shorthand refer to the prop that they set, so an Astro page refers to the props of the
+Svelte components on it. Other attributes and directives define nothing. Those of an element
+refer to the framework's element types when the framework is installed.
 
-- The file is the component. An import of it and a tag such as `<Card>` refer to the file.
+The syntax layer reads the scripts as it reads other files, with the component's positions.
+It does not read the markup: each stretch of markup that holds code is an `opaque` node in the
+module's outline, which the engine reports as an `opaque-region` gap. Calls in the markup are
+therefore references of the base layer without a `declared` call. A component's tag carries
+a `renders` row when it refers to one value. A component that only the syntax layer's parser
+rejects is a `parse-failed` gap of that layer.
+
+`docs/research/typescript-adapter-measurements.md` lists the projects on which this was
+measured.
+
+### Svelte
+
 - Functions, types and variables at the top level of either script are definitions of the
   file, although a component does not export those of its instance script. As in a module, a
   destructured name is one when it is a `const`. When both scripts declare one name, the one
   of the instance script is named below `instance:`.
-- Props are members of a type of the file, usually `Props`. The attribute in
-  `<Card title="…">`, its shorthand and `bind:title` refer to them. A prop is defined in the
-  written type, or at its name in `let { title } = $props()` when there is none. `export let
-  title` is the prop itself: a read of `title` in the component and the attribute in another
-  one refer to one definition.
-- Attributes, directives and snippets passed to a component or an element define nothing. An
-  element's attributes and events refer to Svelte's element types when Svelte is installed.
+- Props are members of a type of the file, usually `Props`. An attribute and `bind:title`
+  refer to them. A prop is defined in the written type, or at its name in
+  `let { title } = $props()` when there is none. `export let title` is the prop itself: a read
+  of `title` in the component and the attribute in another one refer to one definition.
+- Snippets passed to a component define nothing.
 - `$store` refers to the variable `store`. `$$props`, `$$restProps` and `$$slots` refer to
   nothing, since no source declares them.
 
@@ -424,15 +438,23 @@ The types of Svelte come from the project's own installation, whatever its versi
 one, the generated code is typed with the Svelte beside `svelte2tsx`, nothing refers to that
 copy, and an import of `svelte` is an `unresolved-module` gap as for any missing package.
 
-The syntax layer reads the scripts as it reads other files, with the component's positions.
-It does not read the markup: each stretch of markup that holds code is an `opaque` node in the
-module's outline, which the engine reports as an `opaque-region` gap. Calls in the markup are
-therefore references of the base layer without a `declared` call. A component's tag carries
-a `renders` row when it refers to one value. A component that Svelte's own parser rejects is
-a `parse-failed` gap of the syntax layer.
+### Astro
 
-`docs/research/typescript-adapter-measurements.md` lists the projects on which this was
-measured.
+- What the frontmatter declares at its top level is a definition of the file, as in a module.
+- Each `<script>` that Astro bundles is a module of its own. Its definitions are named below
+  `script-0:`, `script-1:` and so on, in the order of the tags, so two pages can use one name.
+  `<script src="./menu">` imports that file. A script with another attribute, such as
+  `is:inline`, and an attribute such as `onclick="…"` are JavaScript for the browser. They are
+  not read, and the syntax layer marks their code as unknown. It also marks a `src` that has no
+  quotes or holds an `&`, whose file is then missing from the references. A script inside
+  `<svg>` or `<template>` is read as a bundled one, although Astro leaves it in the page.
+- The props are the members of the type `Props` in the frontmatter. `Astro` and `Fragment`
+  refer to nothing, since no source declares them. The members of `Astro`, with `Astro.props`
+  among them, have the types of the `astro` package that the project has installed. Without it
+  a destructured prop does not refer to the member of `Props`.
+- `astro:content` and other modules that Astro generates resolve after `astro sync` has written
+  their types. Before, an import of one is an `unresolved-module` gap.
+- A component with a syntax error in its frontmatter or markup does not transform.
 
 ## What the build layer reports
 
@@ -663,4 +685,4 @@ Limits that leave no gap:
   reach one external. A `package.json` with a `name` beside each keeps them apart. When the
   directories are scopes of one snapshot, such a reference stays an external and does not
   reach the other scope.
-- **Vue and Astro components** are not indexed.
+- **Vue components** are not indexed.

@@ -13,6 +13,9 @@ export interface IdentityFact {
 const METHOD_ORDINAL = /\(ordinal\d+\)\.$/;
 const PROPERTY_ORDINAL = /[.#]ordinal\d+:(?:[\w$+-]+|`(?:[^`]|``)*`)\.$/;
 
+// The script of an Astro component that a name belongs to.
+const SCRIPT = /^script-\d+:(?=.)/;
+
 // Whether a descriptor is that of an object literal's member: the key as written, followed by
 // its ordinal in the file.
 function countsKey(descriptor: string, written: string): boolean {
@@ -45,7 +48,7 @@ export function componentIdentityFacts(
   const lines = text.split("\n");
   return index.soleDefinitions().flatMap(({ symbol, name: [line, col, endLine, endCol] }) => {
     if (!symbol.startsWith(module) || line !== endLine) return [];
-    const descriptor = symbol.slice(module.length);
+    const descriptor = symbol.slice(module.length).replace(SCRIPT, "");
     const written = lines[line]?.slice(col, endCol) ?? "";
     if (
       !countsKey(descriptor, written) &&

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { AST } from "svelte/compiler";
-import type { ComponentFormat, Span } from "../components.ts";
+import type { ComponentFormat } from "../components.ts";
+import { joined, type Span } from "./spans.ts";
 
 const load = createRequire(import.meta.url);
 
@@ -39,29 +40,35 @@ export const svelte: ComponentFormat = {
     try {
       root = parse(text, { modern: true });
     } catch {
-      return undefined;
+      try {
+        // A style can be in another language than CSS, which a preprocessor reads.
+        root = parse(withoutStyles(text), { modern: true });
+      } catch {
+        return undefined;
+      }
     }
     // A missing script is undefined, although the types say null.
     const scripts = [root.module, root.instance].filter((script) => script != null);
     scripts.sort((a, b) => a.start - b.start);
-    const markup: Span[] = [];
-    for (const { start, end } of root.fragment.nodes.filter(holdsCode)) {
-      const last = markup.at(-1);
-      const interrupted = [...scripts, root.css].some(
-        (tag) => tag && last && tag.start >= last.end && tag.end <= start,
-      );
-      if (last === undefined || interrupted) markup.push({ start, end });
-      else last.end = end;
-    }
     return {
       typescript: scripts.some(({ attributes }) => attributes.some(namesTypeScript)),
       // The compiler's node type leaves the offsets out.
       scripts: scripts.map(({ content }) => content as unknown as Span),
-      markup,
+      markup: joined(
+        root.fragment.nodes.filter(holdsCode),
+        root.css ? [...scripts, root.css] : scripts,
+      ),
       tags: root.fragment.nodes.flatMap(componentTags),
     };
   },
 };
+
+function withoutStyles(text: string): string {
+  return text.replace(
+    /(<style\b[^>]*>)([^]*?)(?=<\/style>)/g,
+    (_, tag: string, style: string) => tag + style.replace(/[^\n]/g, " "),
+  );
+}
 
 function namesTypeScript({ name, value }: AST.Attribute): boolean {
   if (name !== "lang" || !Array.isArray(value)) return false;

@@ -26,12 +26,17 @@ change may break compatibility, and an entry here says so when it does.
   another has the code `component-mapping-ambiguous`. See
   [components](docs/adapters/typescript.md#components). Index a project with Svelte again
   before comparing snapshots, since its components are new files of the map.
+- The adapter maps `.astro` components in the same way: the frontmatter, the expressions of
+  the template and the `<script>` tags that Astro bundles. A page that renders a Svelte
+  component refers to that component and its props. Before, the files that a configuration
+  selects as `.astro` were not read and left no gap. See
+  [components](docs/adapters/typescript.md#components).
 - An import that a component cannot resolve is an `unresolved-module` gap, as in other files.
 - References to Svelte in a project with components go to the Svelte that the project has
   installed. Without one, `import … from "svelte"` is an `unresolved-module` gap. Before, it
   went to the copy that the adapter brings.
-- The adapter reports scip-typescript `0.6.2+gosanja.23`, and names `svelte2tsx` among the tools
-  of a project with components.
+- The adapter reports scip-typescript `0.6.2+gosanja.23`, and names `svelte2tsx` or `astro2tsx`
+  among the tools of a project with components.
 
 ## 0.15.0
 

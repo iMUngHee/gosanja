@@ -93,6 +93,9 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     if (formats.size > 0) {
       nodeArgs.push("--import", new URL("./components/observer.ts", import.meta.url).href);
       env.GOSANJA_COMPONENTS = componentOutput;
+      for (const { indexerModule } of formats) {
+        if (indexerModule !== undefined) nodeArgs.push("--import", indexerModule);
+      }
     }
     let indexerArgs: string[];
     if (graph.projects.some((project) => project.references)) {

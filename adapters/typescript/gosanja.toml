@@ -35,7 +35,13 @@ description = "Interprets compiler configurations with the pinned indexer's rule
 
 [[module]]
 name = "components"
-paths = ["src/components.ts", "src/components/svelte.ts"]
+paths = [
+  "src/components.ts",
+  "src/components/astro.ts",
+  "src/components/spans.ts",
+  "src/components/svelte.ts",
+  "src/components/written-text.ts",
+]
 description = "Reads component files, whose scripts and markup share one text."
 
 [[module]]
@@ -44,6 +50,7 @@ paths = [
   "src/indexer.ts",
   "src/index-projects.ts",
   "src/env.ts",
+  "src/components/astro-indexer.ts",
   "src/components/observer.ts",
   "src/module-observer.ts",
   "src/source-names.ts",

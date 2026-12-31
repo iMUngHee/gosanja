@@ -2,7 +2,8 @@
 // other text is blank. Its markup is not read: it is marked unknown where it holds code.
 
 import ts from "typescript";
-import { type Component, type ComponentFormat, scriptText } from "../components.ts";
+import type { Component, ComponentFormat } from "../components.ts";
+import { scriptText } from "../components/spans.ts";
 import type { OutlineNode } from "./outline.ts";
 import { rangeOf } from "../ranges.ts";
 import { compareRange, type IndexedDocument } from "./positions.ts";

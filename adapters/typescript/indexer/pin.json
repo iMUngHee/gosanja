@@ -4,11 +4,11 @@
   "version": "0.6.2+gosanja.23",
   "files": {
     "dist/package.json": "9f46d7ab370bcbecceb28e6d5f9bfd89406203f65219d357edb3d1f40dbd1b1a",
-    "dist/src/FileIndexer.js": "30fc327378097a86c886dd534a7e3ac69a68714db2f6491aa9b6cbbc44eeed8c",
+    "dist/src/FileIndexer.js": "0582c74e6690de5d0b4a99030e63b64d6203020b83f1596aa1a20cd2c15601dc",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
-    "dist/src/ProjectIndexer.js": "12d83841208624e2b3f2ff5616023b4596c0f765a68d16a6f8b86b3e5792fc04",
+    "dist/src/ProjectIndexer.js": "4bd0217fe9100c8e25d432233ae2fd5f53f9ad5ff576eb58740f6b25a05fe15c",
     "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b",
-    "dist/src/Svelte.js": "fa9d85acbfec55179d98cd6b920f3cf3279782fbe332580390e420f27931849b",
+    "dist/src/Svelte.js": "d90d453935abebfef9d59f9d0c6ac53f5cb8ff15ed5d3a97b98f70f35804f3a5",
     "dist/src/SourceInfo.js": "8159b4a70c2d18f898872287239980c02e267bedf00f646734f4b1a58cf9f1dd",
     "dist/src/main.js": "8e02f3c27d24932786abdcb44985f4b3901e7e91e1a6a2cc427e4c555a0898e2"
   },
@@ -37,6 +37,7 @@
     "22-union-members.patch",
     "23-pattern-defaults.patch",
     "24-component-formats.patch",
-    "25-svelte-components.patch"
+    "25-svelte-components.patch",
+    "26-component-parts.patch"
   ]
 }

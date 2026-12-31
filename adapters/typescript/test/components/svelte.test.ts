@@ -442,6 +442,21 @@ test("markup is unknown up to a script or style between it", (t) => {
   ]);
 });
 
+test("a style in another language than CSS leaves the rest of the component readable", (t) => {
+  const style =
+    '<style lang="scss">\n  $wide: 4px;\n  // {note}\n  .a { &:hover { top: $wide } }\n</style>';
+  const root = project(t, {
+    "src/a.ts": "export const a = 1;\n",
+    "src/A.svelte": `<script>let a = 1;</script>\n${style}\n{a}\n`,
+  });
+  const indexed = index(t, root);
+  assert.deepEqual(indexed.result.layers.syntax, { status: "ok" });
+  const row = rows(indexed.out).find(
+    ({ anchor }) => JSON.stringify(anchor) === '{"file":"src/A.svelte","line":0,"col":0}',
+  );
+  assert.deepEqual(row?.outline, [{ k: "opaque", range: [6, 0, 6, 3] }]);
+});
+
 test("a component that only Svelte's parser rejects has no syntax row", (t) => {
   const root = project(t, {
     "src/a.ts": "export const a = 1;\n",
