@@ -1321,8 +1321,18 @@ test("map cards name the gaps recorded against their indexed files", async ({
       }),
     )
     .toBe(true);
+  const gaps = await readFile(
+    resolve(fixtures, "ts-flow/expected/gaps.jsonl"),
+    "utf8",
+  );
+  const count = gaps
+    .trimEnd()
+    .split("\n")
+    .filter((row) => JSON.parse(row).file === "src/flow.ts").length;
+  expect(count).toBeGreaterThan(0);
+  const label = `Unindexed places ${count}`;
   const card = mapRows(page).getByRole("button", {
-    name: "flow.ts · Unindexed places 8",
+    name: `flow.ts · ${label}`,
     exact: true,
   });
   await expect(card).toHaveCount(1);
@@ -1345,7 +1355,7 @@ test("map cards name the gaps recorded against their indexed files", async ({
   const point = await cardPoint(page);
   await page.mouse.move(point.x, point.y);
   await expect(
-    page.getByRole("tooltip").getByText("Unindexed places 8", { exact: true }),
+    page.getByRole("tooltip").getByText(label, { exact: true }),
   ).toBeVisible();
 });
 
