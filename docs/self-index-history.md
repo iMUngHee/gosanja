@@ -1344,3 +1344,102 @@ candidates here than in the previous release measurement. The new
 indexer gives a member of an object literal the definition of the
 union member it stands for, where the previous one recorded a
 definition of its own. Both columns here use that same new indexer.
+
+## diff (0.11.1 -> 0.12.0, tool-version: 0.12.0)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.11.1`,
+`184538c608a379d25480a420486ea9efc36fa5d8`. The new source is the
+0.12.0 release source commit `25774d194e88b03dbcdd84c58ecb6131415dd396`.
+Gosanja 0.12.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.11.1 to 0.12.0)
+
+Both sides used Rust adapter 0.12.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.5` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.11.1 | 0.12.0 |
+| --- | ---: | ---: |
+| Indexed files | 256 | 261 |
+| Entities | 6,574 | 6,712 |
+| Externals | 2,224 | 2,297 |
+| Relations | 99,808 | 101,677 |
+| Source module pairs | 336 | 336 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 77 | 80 |
+| Gaps | 7,016 | 7,128 |
+| Open calls | 108 | 108 |
+
+The diff added 142 entities, removed 4 and changed 81. It added 73
+externals and 2,156 relations, removed 287 relations and found 7 rename
+candidates. The 5 new files belong to the Rust adapter. They track
+source files and compilation contexts, handle included files and test
+both behaviours. The set of source module pairs stayed the same.
+The 3 new unreferenced candidates are tuple fields of `View::Of` and
+`View::Unit` in `adapters/rust/src/index/scip/part.rs`. The match on
+`View` reads all 3 by position.
+
+Opaque regions grew by 112, including 37 in the SCIP tests and 18 each
+in the source inventory and CLI review tests. Both snapshots have
+108 open calls, 17 unanchored rows, 15 skipped files or regions and
+4 overlapping bodies. The package check covers the selected Linux build.
+
+The 0.11.1 source has 5 more indexed files than in the previous release
+measurement. Both columns here use the new adapter, which follows
+`include!` into `build/cli.rs`, `build/diff.rs`, `build/world.rs`,
+`cache/cli.rs` and `tokens/protocol.rs` under `crates/cli/tests/`.
+
+### Go adapter (0.11.1 to 0.12.0)
+
+Both sources used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.11.1 | 0.12.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+The Go sources did not change. The diff found no changes or rename
+candidates. Both snapshots have 12 overlapping bodies and one skipped
+file in addition to the 22 open calls.
+
+### TypeScript adapter (0.11.1 to 0.12.0)
+
+Both sources used TypeScript adapter 0.5.0 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.21`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.11.1 | 0.12.0 |
+| --- | ---: | ---: |
+| Indexed files | 66 | 68 |
+| Entities | 2,106 | 2,217 |
+| Externals | 713 | 724 |
+| Relations | 6,966 | 7,126 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 42 | 42 |
+| Gaps and open calls | 15 | 15 |
+
+The diff added 111 entities, 11 externals and 160 relations, changed
+9 entities and found no removals or rename candidates. The two new
+files are `src/project/inventory.ts`, which finds sources outside the
+selected projects, and `test/base/unobserved.test.ts`, which tests that
+inventory. The module pairs and unreferenced candidates stayed the same.
