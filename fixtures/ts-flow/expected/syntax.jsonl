@@ -4,6 +4,8 @@
 {"key":"npm:ts-flow-lib:src/`index.ts`/Meter#value.","src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow-lib:src/`index.ts`/scale().","visibility":"export","directives":["use server"],"outline":[{"k":"exit","detail":"return","range":[2,2,2,15]}],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/__tests__/`imports.cjs`/","outline":[{"k":"call","range":[0,35,0,61],"callee":[0,35,0,42]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`Badge.svelte`/","outline":[{"k":"opaque","range":[4,0,4,19]}],"src":"adapter:typescript/syntax"}
+{"key":"npm:ts-flow:src/`Badge.svelte`/Props#text.","visibility":"export","qualifiers":["let"],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`commonjs.cjs`/","directives":["use strict"],"outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/","outline":[],"src":"adapter:typescript/syntax"}
 {"key":"npm:ts-flow:src/`flow.ts`/count().","visibility":"export","outline":[{"k":"exit","detail":"return","range":[7,2,7,21]}],"src":"adapter:typescript/syntax"}

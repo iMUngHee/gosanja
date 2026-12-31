@@ -54,22 +54,23 @@ test("documents TypeScript and the engine would count differently are dropped an
   assert.deepEqual(documents, ["src/crlf.ts", "src/ok.ts"]);
 });
 
-test("a Svelte document is dropped and listed, and the TypeScript beside it is kept", (t) => {
+test("a document of a language the adapter does not read is dropped and listed", (t) => {
+  // The compiler loads any named file once a component is among them.
   const root = project(t, {
-    "tsconfig.json": JSON.stringify({ include: ["src/**/*.ts", "src/**/*.svelte"] }),
+    "tsconfig.json": JSON.stringify({ files: ["src/main.ts", "src/A.svelte", "src/b.vue"] }),
     "src/main.ts": "export const main = 1;\n",
-    "src/Badge.svelte":
-      '<script lang="ts">export let label: string;</script>\n<span>{label}</span>\n',
+    "src/A.svelte": "<p>text</p>\n",
+    "src/b.vue": "export const b = 1;\n",
   });
   const indexed = index(t, root);
   assert.deepEqual(base(indexed), {
     status: "ok",
-    skipped: [{ file: "src/Badge.svelte", code: "unsupported-document" }],
+    skipped: [{ file: "src/b.vue", code: "unsupported-document" }],
   });
   const documents = readStream(
     fs.readFileSync(path.join(indexed.out, "index.scip")),
   ).fields.flatMap((field) => (field.document ? [field.document.relativePath] : []));
-  assert.deepEqual(documents, ["src/main.ts"]);
+  assert.deepEqual(documents, ["src/main.ts", "src/A.svelte"]);
 });
 
 test("a configured file over the size limit is listed as too large, and one at the limit with a byte order mark as unsupported", (t) => {

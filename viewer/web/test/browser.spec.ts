@@ -137,12 +137,12 @@ test("a Korean Summary gap tile opens the localized reason and full file path", 
   const kind = await openGapKind(page, "skipped-file");
   await expect(kind).toContainText("파일 전체 또는 일부가 색인에서 빠짐");
   const file = panel.getByRole("button", {
-    name: /src\/Badge\.svelte/,
+    name: /src\/Broken\.svelte/,
   });
   await file.click();
-  await expect(panel).toContainText("src/Badge.svelte");
+  await expect(panel).toContainText("src/Broken.svelte");
   await expect(panel).toContainText("TypeScript 어댑터 · 기본 계층");
-  await expect(panel).toContainText("unsupported-document");
+  await expect(panel).toContainText("component-transform-failed");
 });
 
 test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
@@ -156,7 +156,7 @@ test("gap descriptions fit a narrow evidence panel", async ({ page }) => {
   ).toHaveAttribute("aria-selected", "true");
   await openGapKind(page, "skipped-file");
   await expect(
-    panel.getByRole("button", { name: /Badge\.svelte/ }).first(),
+    panel.getByRole("button", { name: /Broken\.svelte/ }).first(),
   ).toBeVisible();
   expect(
     await panel.evaluate(

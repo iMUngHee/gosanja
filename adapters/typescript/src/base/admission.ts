@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Document, SymbolInformation } from "@scip-code/scip";
+import { COMPONENT_EXTENSIONS } from "../components.ts";
 import type { Skipped } from "../contract.ts";
 import { hasControl, inside, wellFormed } from "../paths.ts";
 import type { Admitted, Field } from "../scip.ts";
@@ -8,7 +9,18 @@ import { readSource } from "../source.ts";
 
 /** The extensions of the documents the adapter publishes. A JSON module has definitions and no
  * reference of its own. */
-const EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"];
+const EXTENSIONS = [
+  ...COMPONENT_EXTENSIONS,
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+];
 
 interface Admission {
   kept: Admitted[];

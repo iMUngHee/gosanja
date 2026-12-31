@@ -1,13 +1,16 @@
 {
   "upstream": "0.6.2",
   "integrity": "sha512-ABean4n8irltY8YAsaJXaJT2QnsM5ZwYjZXiL028HTrbUoAvw+BsIn3rN09lMhl8qH5EgZoq5is6Ux5odP8JMA==",
-  "version": "0.6.2+gosanja.22",
+  "version": "0.6.2+gosanja.23",
   "files": {
-    "dist/package.json": "91e9e5a973b5ec78538da78377ecfccdea502e9951c880e46d619a20afb63468",
-    "dist/src/FileIndexer.js": "7ead91606bceeaa4ba1c2d282bc6005fdb99f50424127bd6950a562408b50e3c",
+    "dist/package.json": "9f46d7ab370bcbecceb28e6d5f9bfd89406203f65219d357edb3d1f40dbd1b1a",
+    "dist/src/FileIndexer.js": "30fc327378097a86c886dd534a7e3ac69a68714db2f6491aa9b6cbbc44eeed8c",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
-    "dist/src/ProjectIndexer.js": "b847d1fc39774f8bbab3afb80db02105cb9d3ca5095e64260f124f483b060da6",
-    "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b"
+    "dist/src/ProjectIndexer.js": "12d83841208624e2b3f2ff5616023b4596c0f765a68d16a6f8b86b3e5792fc04",
+    "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b",
+    "dist/src/Svelte.js": "fa9d85acbfec55179d98cd6b920f3cf3279782fbe332580390e420f27931849b",
+    "dist/src/SourceInfo.js": "8159b4a70c2d18f898872287239980c02e267bedf00f646734f4b1a58cf9f1dd",
+    "dist/src/main.js": "8e02f3c27d24932786abdcb44985f4b3901e7e91e1a6a2cc427e4c555a0898e2"
   },
   "patches": [
     "01-tool-version.patch",
@@ -32,6 +35,8 @@
     "20-literal-ordinals.patch",
     "21-type-member-owners.patch",
     "22-union-members.patch",
-    "23-pattern-defaults.patch"
+    "23-pattern-defaults.patch",
+    "24-component-formats.patch",
+    "25-svelte-components.patch"
   ]
 }

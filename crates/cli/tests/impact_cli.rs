@@ -671,12 +671,22 @@ fn a_missing_source_location_uses_the_most_specific_skip() {
         "{message}"
     );
     let both = edited(&original, "gaps", |rows| {
-        rows.replace("src/Badge.svelte", "extra/only-imported.ts")
+        let skip = |code: &str| {
+            format!(
+                r#"{{"gap":"skipped-file","file":"extra/only-imported.ts","layer":"base","code":"{code}""#
+            )
+        };
+        let unobserved = skip("unobserved-source");
+        let specific = format!(
+            r#"{},"src":"adapter:typescript/base"}}"#,
+            skip("source-not-utf8")
+        );
+        rows.replace(&unobserved, &format!("{specific}\n{unobserved}"))
     });
     let message = refusal(&[
         "impact",
         both.path().to_str().unwrap(),
         "extra/only-imported.ts",
     ]);
-    assert!(message.contains("unsupported-document"), "{message}");
+    assert!(message.contains("source-not-utf8"), "{message}");
 }

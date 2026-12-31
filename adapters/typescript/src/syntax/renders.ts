@@ -1,7 +1,8 @@
 // Join the indexer's value observations to the references in each admitted document.
 
 import { compareBytes } from "../contract.ts";
-import { compareRange, type IndexedDocument, type Range } from "./positions.ts";
+import type { Range } from "../ranges.ts";
+import { compareRange, type IndexedDocument } from "./positions.ts";
 
 export interface RenderSite {
   range: Range;

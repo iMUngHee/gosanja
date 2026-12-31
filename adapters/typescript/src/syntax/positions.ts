@@ -1,30 +1,7 @@
-// Positions in the manifest's unit, UTF-16 code units from the start of the line, which is
-// TypeScript's own `character`; and what the base index says at a position.
+// What the base index says at a position.
 
 import { type Document, SymbolRole } from "@scip-code/scip";
-import ts from "typescript";
-
-/** `[startLine, startCol, endLine, endCol]`, zero-based, end exclusive. */
-export type Range = [number, number, number, number];
-
-export function rangeOf(sf: ts.SourceFile, start: number, end: number): Range {
-  const a = sf.getLineAndCharacterOfPosition(start);
-  const b = sf.getLineAndCharacterOfPosition(end);
-  return [a.line, a.character, b.line, b.character];
-}
-
-/** The range of `node` from its first token, past leading trivia. */
-export function nodeRange(sf: ts.SourceFile, node: ts.Node): Range {
-  return rangeOf(sf, node.getStart(sf), node.end);
-}
-
-/** A SCIP range, three or four integers, as four. */
-export function scipRange(range: number[]): Range | undefined {
-  const [a = 0, b = 0, c = 0, d = 0] = range;
-  if (range.length === 3) return [a, b, a, c];
-  if (range.length === 4) return [a, b, c, d];
-  return undefined;
-}
+import { type Range, scipRange } from "../ranges.ts";
 
 export function compareRange(a: Range, b: Range): number {
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
@@ -97,6 +74,11 @@ export class IndexedDocument {
   definitionAt(line: number, col: number): Definition | undefined {
     const sites = this.definitions.get(`${line}:${col}`);
     return sites !== undefined && sites.length === 1 ? sites[0] : undefined;
+  }
+
+  /** The definitions that definitionAt finds. */
+  soleDefinitions(): Definition[] {
+    return [...this.definitions.values()].filter((sites) => sites.length === 1).flat();
   }
 
   /** The global symbols the document defines. */

@@ -615,7 +615,7 @@ test("gap groups and a legacy Confidence address open native gap evidence", asyn
   ).toHaveAttribute("aria-selected", "true");
   await openGapKind(page, "skipped-file");
   await panel(page)
-    .getByRole("button", { name: /Badge\.svelte/ })
+    .getByRole("button", { name: /Broken\.svelte/ })
     .first()
     .click();
   await expect(

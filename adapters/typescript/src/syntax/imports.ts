@@ -1,7 +1,8 @@
 // Written import and re-export names that have an exact reference in the base index.
 
 import ts from "typescript";
-import { compareRange, type IndexedDocument, nodeRange, type Range } from "./positions.ts";
+import { nodeRange, type Range } from "../ranges.ts";
+import { compareRange, type IndexedDocument } from "./positions.ts";
 
 export function importSites(
   sf: ts.SourceFile,

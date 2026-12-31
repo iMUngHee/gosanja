@@ -7,6 +7,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { type Index, IndexSchema, TextEncoding } from "@scip-code/scip";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
 import ts from "typescript";
+import { componentFormat } from "./components.ts";
 import { INDEXER_VERSION } from "./indexer.ts";
 import { relative, representative } from "./paths.ts";
 import { type Graph, parseProject } from "./project.ts";
@@ -125,7 +126,7 @@ try {
       !!parsed.projectReferences?.length &&
       !parsed.options.disableSourceOfProjectReferenceRedirect;
     if (sourceRedirect) selectReferences(parsed);
-    if (fileNames.some((file) => file.endsWith(".svelte"))) {
+    if (fileNames.some(componentFormat)) {
       Object.assign(parsed.options, { allowNonTsExtensions: true, allowJs: true });
     }
     new ProjectIndexer(

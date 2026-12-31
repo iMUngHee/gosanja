@@ -1,0 +1,363 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -7,6 +7,7 @@ import { Counter } from './Counter.js';
+ import { metaDescriptor, methodDescriptor, packageDescriptor, parameterDescriptor, termDescriptor, typeDescriptor, typeParameterDescriptor, } from './Descriptor.js';
+ import { formatByteSizeAsHumanReadable } from './parseHumanByteSizeIntoNumber.js';
+ import { ScipSymbol } from './ScipSymbol.js';
++import { componentFormat } from './Svelte.js';
+ import * as ts_inline from './TypeScriptInternal.js';
+ // Each project has its own symbol cache. An importing project can encounter a
+ // member before its siblings, so number literals in the declaring file's order.
+@@ -216,7 +217,7 @@ export class FileIndexer {
+     // Use its resolution, including per-file pragmas and project references.
+     jsxRuntimeExports() {
+         const runtimeExports = new Map();
+-        if (this.sourceInfo.isSvelte || this.jsxMode === ts.JsxEmit.Preserve ||
++        if (this.sourceInfo.isComponent || this.jsxMode === ts.JsxEmit.Preserve ||
+             this.jsxMode === ts.JsxEmit.ReactNative || !this.jsxMode) return runtimeExports;
+         const runtime = this.sourceFile.imports?.find(specifier =>
+             specifier.pos < 0 && /\/jsx(?:-dev)?-runtime$/.test(specifier.text));
+@@ -490,7 +491,7 @@ export class FileIndexer {
+         // svelte2tsx gives the generated props object the contextual type
+         // `Props | undefined`. Property lookup on that union cannot find `label`
+         // in `<Component label={value} />`, so remove the nullish branch first.
+-        const propertyOwner = this.sourceInfo.isSvelte
++        const propertyOwner = this.sourceInfo.isComponent
+             ? this.checker.getNonNullableType(contextualType)
+             : contextualType;
+         // A union has just the members that all its types share. Ask each type, less
+@@ -1094,7 +1095,7 @@ export class FileIndexer {
+             const alias = node.name
+                 ? this.checker.getSymbolAtLocation(node.name)
+                 : undefined;
+-            if ((sourceInfo?.isSvelte || isSvelteImport(node)) &&
++            if ((sourceInfo?.isComponent || isComponentImport(node)) &&
+                 alias &&
+                 (alias.flags & ts.SymbolFlags.Alias) !== 0) {
+                 const imported = this.checker.getAliasedSymbol(alias);
+@@ -1562,14 +1563,14 @@ function isAnonymousContainerOfSymbols(node) {
+         ts.isVariableStatement(node) ||
+         ts.isVariableDeclarationList(node));
+ }
+-function isSvelteImport(node) {
++function isComponentImport(node) {
+     let parent = node.parent;
+     while (parent && !ts.isImportDeclaration(parent)) {
+         parent = parent.parent;
+     }
+     return (!!parent &&
+         ts.isStringLiteral(parent.moduleSpecifier) &&
+-        parent.moduleSpecifier.text.endsWith('.svelte'));
++        componentFormat(parent.moduleSpecifier.text) !== undefined);
+ }
+ function scriptElementKind(node, sym) {
+     const flags = sym.getFlags();
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -7,29 +7,29 @@ import { FileIndexer } from './FileIndexer.js';
+ import { Input } from './Input.js';
+ import { Packages } from './Packages.js';
+ import { typescriptSourceInfo } from './SourceInfo.js';
+-import { isSvelteFile, sanitizeSvelteDocumentation, svelteShimPath, SvelteSupport, } from './Svelte.js';
+-function createCompilerHost(cache, compilerOptions, projectOptions, hasSvelte, sourceInfos) {
++import { componentFormats, ComponentSupport, sanitizeSvelteDocumentation, } from './Svelte.js';
++function createCompilerHost(cache, compilerOptions, projectOptions, hasComponents, sourceInfos) {
+     const host = ts.createCompilerHost(compilerOptions);
+     // The adapter supplies the selected spellings for linked TypeScript projects.
+     if (projectOptions.configureHost) {
+         projectOptions.configureHost(host);
+     }
+-    if (!hasSvelte && !projectOptions.globalCaches) {
++    if (!hasComponents && !projectOptions.globalCaches) {
+         return host;
+     }
+     const hostCopy = { ...host };
+-    const svelte = hasSvelte
+-        ? new SvelteSupport(hostCopy, compilerOptions, sourceInfos)
++    const components = hasComponents
++        ? new ComponentSupport(hostCopy, compilerOptions, sourceInfos)
+         : undefined;
+-    if (svelte) {
+-        host.fileExists = fileName => svelte.fileExists(fileName);
+-        host.readFile = fileName => svelte.readFile(fileName);
+-        host.realpath = fileName => svelte.realpath(fileName);
+-        host.resolveModuleNameLiterals = (moduleLiterals, containingFile, redirectedReference, options, containingSourceFile) => svelte.resolveModuleNameLiterals(moduleLiterals, containingFile, redirectedReference, options, containingSourceFile);
++    if (components) {
++        host.fileExists = fileName => components.fileExists(fileName);
++        host.readFile = fileName => components.readFile(fileName);
++        host.realpath = fileName => components.realpath(fileName);
++        host.resolveModuleNameLiterals = (moduleLiterals, containingFile, redirectedReference, options, containingSourceFile) => components.resolveModuleNameLiterals(moduleLiterals, containingFile, redirectedReference, options, containingSourceFile);
+         // A host that resolves modules itself must also provide its cache.
+         // Otherwise createProgram runs without one, and every source file parses
+         // and keeps its own copy of the nearest package.json.
+-        host.getModuleResolutionCache = () => svelte.moduleResolutionCache;
++        host.getModuleResolutionCache = () => components.moduleResolutionCache;
+     }
+     if (projectOptions.globalCaches && hostCopy.getParsedCommandLine) {
+         host.getParsedCommandLine = (fileName) => {
+@@ -57,8 +57,8 @@ function createCompilerHost(cache, compilerOptions, projectOptions, hasSvelte, s
+                 }
+             }
+         }
+-        const result = svelte
+-            ? svelte.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
++        const result = components
++            ? components.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
+             : hostCopy.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+         if (projectOptions.globalCaches && result !== undefined) {
+             // Don't cache undefined results even if they could be cached
+@@ -80,25 +80,21 @@ export class ProjectIndexer {
+     packages;
+     indexedFiles;
+     sourceInfos;
+-    hasSvelte;
++    hasComponents;
+     constructor(config, options, cache) {
+         this.config = config;
+         this.options = options;
+-        const hasSvelte = config.fileNames.some(isSvelteFile);
+-        this.hasSvelte = hasSvelte;
++        const formats = componentFormats.filter(({ extension }) =>
++            config.fileNames.some(fileName => fileName.endsWith(extension)));
++        this.hasComponents = formats.length > 0;
+         const sourceInfos = options.globalCaches
+             ? cache.sourceInfos
+             : new Map();
+-        const host = createCompilerHost(cache, config.options, options, hasSvelte, sourceInfos);
+-        const rootNames = hasSvelte
+-            ? [
+-                ...config.fileNames,
+-                // Ambient declarations for the __sveltets helpers emitted by
+-                // svelte2tsx. They let TypeScript infer component props and generics,
+-                // but are not in config.fileNames and therefore are not indexed.
+-                svelteShimPath(),
+-            ]
+-            : config.fileNames;
++        const host = createCompilerHost(cache, config.options, options, this.hasComponents, sourceInfos);
++        // Ambient declarations for the helpers that a transformer emits. They let
++        // TypeScript infer component props and generics, but are not in
++        // config.fileNames and therefore are not indexed.
++        const rootNames = [...config.fileNames, ...formats.flatMap(format => format.ambientFiles())];
+         const projectReferences = config.projectReferences;
+         if (projectReferences?.length && !config.options.disableSourceOfProjectReferenceRedirect) {
+             host.useSourceOfProjectReferenceRedirect = () => true;
+@@ -163,18 +159,21 @@ export class ProjectIndexer {
+                 }
+             }
+             const sourceInfo = this.sourceInfos.get(sourceFile) ?? typescriptSourceInfo(sourceFile);
++            if (sourceInfo.transformFailed) {
++                continue;
++            }
+             const document = create(DocumentSchema, {
+                 language: sourceInfo.language ?? languageForFileName(sourceInfo.fileName),
+                 relativePath: path.relative(this.options.cwd, sourceInfo.fileName),
+                 occurrences: [],
+-                // TypeScript and Svelte source map positions count UTF-16 code units.
++                // TypeScript and component source map positions count UTF-16 code units.
+                 positionEncoding: PositionEncoding.UTF16CodeUnitOffsetFromLineStart,
+             });
+             const input = new Input(sourceInfo.fileName, sourceInfo.originalText);
+             const visitor = new FileIndexer(this.checker, this.options, input, document, this.symbolCache, this.hasConstructor, this.packages, sourceFile, sourceInfo, this.sourceInfos, 
+             // TypeScript callers can expose generated component types in inferred
+-            // signatures too. Apply cleanup to every file in Svelte projects.
+-            this.hasSvelte ? sanitizeSvelteDocumentation : value => value);
++            // signatures too. Apply cleanup to every file in projects with components.
++            this.hasComponents ? sanitizeSvelteDocumentation : value => value);
+             try {
+                 visitor.jsxMode = this.config.options.jsx;
+                 visitor.index();
+@@ -183,7 +182,7 @@ export class ProjectIndexer {
+                 console.error(`unexpected error indexing project root '${this.options.cwd}'`, error);
+             }
+             sourceInfo.releaseCaches();
+-            if (sourceInfo.isSvelte) {
++            if (sourceInfo.isComponent) {
+                 deduplicateOccurrences(visitor.document);
+             }
+             if (visitor.document.occurrences.length > 0) {
+--- a/dist/src/SourceInfo.js
++++ b/dist/src/SourceInfo.js
+@@ -3,7 +3,7 @@ export function typescriptSourceInfo(sourceFile) {
+     return {
+         fileName: sourceFile.fileName,
+         originalText: sourceFile.getText(),
+-        isSvelte: false,
++        isComponent: false,
+         range: node => Range.fromNode(node).toLsif(),
+         declarationSymbol: () => undefined,
+         releaseCaches: () => { },
+--- a/dist/src/Svelte.js
++++ b/dist/src/Svelte.js
+@@ -4,13 +4,28 @@ import { svelte2tsx } from 'svelte2tsx';
+ import * as ts from 'typescript';
+ import { termDescriptor, typeDescriptor } from './Descriptor.js';
+ import { ScipSymbol } from './ScipSymbol.js';
+-export const svelteFileExtension = {
+-    extension: '.svelte',
+-    isMixedContent: true,
+-    scriptKind: ts.ScriptKind.Deferred,
+-};
+-export function isSvelteFile(fileName) {
+-    return fileName.endsWith('.svelte');
++// The component formats read through generated TypeScript. Each supplies the
++// generated code of a file and a source info that maps its tokens back to the
++// written ones. A module loaded before the indexer can add a format.
++export const componentFormats = [{
++        extension: '.svelte',
++        ambientFiles: () => [svelteShimPath()],
++        scriptKind: text => hasTypeScriptScript(text) ? ts.ScriptKind.TS : ts.ScriptKind.JS,
++        transform(fileName, text) {
++            const { code, map } = svelte2tsx(text, {
++                filename: fileName,
++                isTsFile: hasTypeScriptScript(text),
++            });
++            return { code, sourceInfo: sourceFile => new SvelteSourceInfo(sourceFile, text, map) };
++        },
++    }];
++export function componentFormat(fileName) {
++    return componentFormats.find(({ extension }) => fileName.endsWith(extension));
++}
++export function componentFileExtensions() {
++    return componentFormats.map(({ extension }) => ({
++        extension, isMixedContent: true, scriptKind: ts.ScriptKind.Deferred,
++    }));
+ }
+ // This is the shim documented and used by svelte2tsx for Svelte 4 and 5,
+ // not a requirement to use Svelte 4. Resolve it from the same installed package
+@@ -27,7 +42,7 @@ export function sanitizeSvelteDocumentation(value) {
+         .replace(/\b([A-Za-z_$][\w$]*)__SvelteComponent_/g, '$1')
+         .replace(/\$\$ComponentProps/g, 'Props');
+ }
+-export class SvelteSupport {
++export class ComponentSupport {
+     host;
+     compilerOptions;
+     sourceInfos;
+@@ -49,37 +64,38 @@ export class SvelteSupport {
+         return this.host.realpath?.(realFileName) ?? realFileName;
+     }
+     getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile) {
+-        if (!isSvelteFile(fileName)) {
++        const format = componentFormat(fileName);
++        if (!format) {
+             return this.host.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
+         }
+         const text = this.host.readFile(fileName);
+         if (text === undefined) {
+             return undefined;
+         }
+-        const isTsFile = hasTypeScriptScript(text);
++        const scriptKind = format.scriptKind(text);
+         let transformed;
+         try {
+-            transformed = svelte2tsx(text, {
+-                filename: fileName,
+-                isTsFile,
+-                emitOnTemplateError: true,
+-            });
++            transformed = format.transform(fileName, text);
+         }
+         catch (error) {
+-            const message = `failed to transform ${fileName}: ${error instanceof Error ? error.message : String(error)}`;
+-            if (onError) {
+-                onError(message);
+-            }
+-            else {
+-                console.error(message);
+-            }
+-            const sourceFile = ts.createSourceFile(fileName, '', languageVersion, true, isTsFile ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+-            this.sourceInfos.set(sourceFile, new SvelteSourceInfo(sourceFile, text, undefined));
++            // An empty file keeps the rest of the program usable. It gets no document,
++            // since one without occurrences would read as a complete component.
++            console.error(`failed to transform ${fileName}: ${error instanceof Error ? error.message : String(error)}`);
++            const sourceFile = ts.createSourceFile(fileName, '', languageVersion, true, scriptKind);
++            this.sourceInfos.set(sourceFile, {
++                fileName,
++                originalText: text,
++                transformFailed: true,
++                isComponent: true,
++                range: () => undefined,
++                declarationSymbol: () => undefined,
++                releaseCaches: () => { },
++            });
+             return sourceFile;
+         }
+-        const sourceFile = ts.createSourceFile(fileName, transformed.code, languageVersion, true, isTsFile ? ts.ScriptKind.TS : ts.ScriptKind.JS);
++        const sourceFile = ts.createSourceFile(fileName, transformed.code, languageVersion, true, scriptKind);
+         sourceFile.impliedNodeFormat = ts.getImpliedNodeFormatForFile(fileName, this.moduleResolutionCache, this.host, this.compilerOptions);
+-        this.sourceInfos.set(sourceFile, new SvelteSourceInfo(sourceFile, text, transformed.map));
++        this.sourceInfos.set(sourceFile, transformed.sourceInfo(sourceFile));
+         return sourceFile;
+     }
+     resolveModuleNameLiterals(moduleLiterals, containingFile, redirectedReference, options, containingSourceFile) {
+@@ -98,7 +114,8 @@ export class SvelteSupport {
+                 return result;
+             }
+             const resolvedFileName = this.realFileName(resolved.resolvedFileName);
+-            if (!isSvelteFile(resolvedFileName)) {
++            const format = componentFormat(resolvedFileName);
++            if (!format) {
+                 return result;
+             }
+             const text = this.host.readFile(resolvedFileName) ?? '';
+@@ -107,9 +124,9 @@ export class SvelteSupport {
+                 resolvedModule: {
+                     ...resolved,
+                     resolvedFileName,
+-                    extension: hasTypeScriptScript(text)
+-                        ? ts.Extension.Ts
+-                        : ts.Extension.Js,
++                    extension: format.scriptKind(text) === ts.ScriptKind.JS
++                        ? ts.Extension.Js
++                        : ts.Extension.Ts,
+                 },
+             };
+         });
+@@ -120,12 +137,12 @@ export class SvelteSupport {
+         if (this.host.fileExists(fileName)) {
+             return fileName;
+         }
+-        const match = /^(.*?)(?:\.d)?\.svelte\.(?:ts|tsx|js|jsx)$/.exec(fileName);
+-        if (!match) {
++        const match = /^(.*?)(?:\.d)?(\.[^./\\]+)\.(?:ts|tsx|js|jsx)$/.exec(fileName);
++        if (!match || !componentFormat(match[2])) {
+             return fileName;
+         }
+-        const svelteFileName = `${match[1]}.svelte`;
+-        return this.host.fileExists(svelteFileName) ? svelteFileName : fileName;
++        const componentFileName = match[1] + match[2];
++        return this.host.fileExists(componentFileName) ? componentFileName : fileName;
+     }
+ }
+ class SvelteSourceInfo {
+@@ -134,7 +151,7 @@ class SvelteSourceInfo {
+     sourceMap;
+     fileName;
+     language = 'Svelte';
+-    isSvelte = true;
++    isComponent = true;
+     lines;
+     storeDeclarations = new Map();
+     legacyPropRanges = new Map();
+--- a/dist/src/main.js
++++ b/dist/src/main.js
+@@ -11,7 +11,7 @@ import packageJson from '../package.json' with { type: 'json' };
+ import { mainCommand, } from './CommandLineOptions.js';
+ import { inferTsconfig } from './inferTsconfig.js';
+ import { ProjectIndexer } from './ProjectIndexer.js';
+-import { svelteFileExtension } from './Svelte.js';
++import { componentFileExtensions, componentFormat } from './Svelte.js';
+ export function main() {
+     mainCommand((projects, options) => indexCommand(projects, options)).parse(process.argv);
+     return;
+@@ -156,8 +156,8 @@ function loadConfigFile(file) {
+     const basePath = path.dirname(absolute);
+     // Keep configFileName unset as before: setting it changes module/type-root
+     // resolution for ordinary TypeScript projects based on the indexer cwd.
+-    const result = ts.parseJsonConfigFileContent(config, ts.sys, basePath, undefined, undefined, undefined, [svelteFileExtension]);
+-    if (result.fileNames.some(fileName => fileName.endsWith('.svelte'))) {
++    const result = ts.parseJsonConfigFileContent(config, ts.sys, basePath, undefined, undefined, undefined, componentFileExtensions());
++    if (result.fileNames.some(componentFormat)) {
+         const options = result.options;
+         options.allowNonTsExtensions = true;
+         // A component without `lang="ts"` is represented as JavaScript by

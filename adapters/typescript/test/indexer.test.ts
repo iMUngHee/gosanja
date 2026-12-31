@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SymbolRole } from "@scip-code/scip";
 import { readStream } from "../src/scip.ts";
-import type { Range } from "../src/syntax/positions.ts";
+import type { Range } from "../src/ranges.ts";
 import { index, readJsonl, scratch, writeTree } from "./support/world.ts";
 
 function project(t: TestContext, sources: Record<string, string>): string {

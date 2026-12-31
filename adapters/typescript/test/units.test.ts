@@ -21,7 +21,8 @@ import { compareBytes, ok } from "../src/contract.ts";
 import { hasControl, inside, portable, relative, wellFormed } from "../src/paths.ts";
 import { readStream, writeStream } from "../src/scip.ts";
 import { invariantBreak, type Row } from "../src/syntax/layer.ts";
-import { compareRange, IndexedDocument, scipRange, within } from "../src/syntax/positions.ts";
+import { scipRange } from "../src/ranges.ts";
+import { compareRange, IndexedDocument, within } from "../src/syntax/positions.ts";
 import { scratch, writeTree } from "./support/world.ts";
 
 test("a path is well formed only when relative, with no dot segment, drive or backslash", () => {

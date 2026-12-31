@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import ts from "typescript";
 import type { OutlineNode } from "./outline.ts";
-import { type IndexedDocument, nodeRange, type Range } from "./positions.ts";
+import { nodeRange, type Range } from "../ranges.ts";
+import type { IndexedDocument } from "./positions.ts";
 
 export function localTargets(
   sf: ts.SourceFile,

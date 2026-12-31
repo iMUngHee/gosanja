@@ -20,7 +20,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   });
   const help = page.getByRole("tooltip");
   await kind.hover();
-  await expect(help).toContainText("unsupported-document");
+  await expect(help).toContainText("component-transform-failed");
   await expect(help).toContainText("2 sites");
   await expect(help).toContainText("unobserved-source");
   await expect(help).toContainText("Check the file’s diagnostic code");
@@ -29,7 +29,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   await page.keyboard.press("Tab");
   await kind.focus();
   await expect(help).toBeVisible();
-  await expect(kind).toHaveAccessibleDescription(/unsupported-document/);
+  await expect(kind).toHaveAccessibleDescription(/component-transform-failed/);
   await kind.press("Escape");
   await expect(help).toBeHidden();
 
@@ -44,10 +44,10 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
   await page.locator(".map-gap-current-file button").click();
   await page
     .locator(".map-gap-files")
-    .getByRole("button", { name: /Badge\.svelte/ })
+    .getByRole("button", { name: /Broken\.svelte/ })
     .click();
   const locations = page.locator(".map-gap-locations");
-  await expect(locations).toContainText("unsupported-document");
+  await expect(locations).toContainText("component-transform-failed");
   await expect(locations).toContainText("No line was recorded.");
   await expect(locations.getByRole("button")).toHaveCount(0);
 
@@ -60,7 +60,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
     name: "Unindexed places by kind",
   });
   await summary.getByText("A file was left out in whole or in part").hover();
-  await expect(help).toContainText("unsupported-document");
+  await expect(help).toContainText("component-transform-failed");
   await expect(help).toContainText("Check the file’s diagnostic code");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
@@ -75,7 +75,7 @@ test("a recorded gap explains its count and code with pointer and keyboard", asy
     .getByRole("dialog", { name: "Unindexed places by kind" })
     .getByText("A file was left out in whole or in part")
     .hover();
-  await expect(help).toContainText("unsupported-document");
+  await expect(help).toContainText("component-transform-failed");
 });
 
 test("location excerpts follow verified source attachment", async ({

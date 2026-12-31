@@ -7,8 +7,8 @@ project:
 - the syntax layer, read from the source with the TypeScript parser;
 - the build layer, the configured projects and which of them includes each file.
 
-It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files, and the
-`.json` files a project includes. It has no calls layer. A snapshot made without `--layers`,
+It covers `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files, `.svelte`
+[components](#components), and the `.json` files a project includes. It has no calls layer. A snapshot made without `--layers`,
 or with `calls` among them, records the calls layer `absent` with one `missing-layer` gap; one
 made with `--layers base,syntax,build` records it `not-requested`, with no gap. A call of the
 syntax layer becomes a `declared` call when the base layer holds a reference on its callee's
@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.22`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.23`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -225,12 +225,14 @@ inside the root): it exits 2 and writes nothing.
 ## What the base layer says
 
 The adapter rewrites scip-typescript's index only to drop a document; the records it keeps are
-written back byte for byte, in their order. Each dropped document is a
+written back byte for byte, in their order. Each document that is dropped or not whole is a
 `skipped-file` gap of the base layer, and the other documents are unaffected:
 
 | Code | Document |
 | --- | --- |
-| `unsupported-document` | a document of another language than TypeScript, JavaScript and JSON, which is dropped: a `.svelte` component, which scip-typescript indexes through svelte2tsx and maps back to the component's positions, a mapping not checked yet |
+| `unsupported-document` | a document of another language than TypeScript, JavaScript, JSON and Svelte, which is dropped |
+| `component-transform-failed` | a component that its transformer rejects. It has no document |
+| `component-mapping-ambiguous` | a component in which some generated code maps to two written places. Only what stands there is missing from its document |
 | `path-unsupported` | a file whose path holds a control character, such as a tab. It is dropped |
 | `source-unsupported` | a file that starts with a byte order mark or holds a carriage return not followed by a line feed, U+2028 or U+2029. TypeScript ends a line or counts a column there differently from the engine, so the index's positions would name the wrong text. It is dropped |
 | `source-not-utf8` | a file that is not UTF-8. It is dropped |
@@ -247,7 +249,7 @@ The adapter examines names in the package of each selected or referenced
 configuration. The nearest `package.json` up to the root marks the package,
 with the root as fallback. A nested package needs its own selected configuration.
 The inventory covers TypeScript extensions, JavaScript where the package's
-projects load it, and Svelte where a project selects Svelte. It skips links,
+projects load it, and components of a format that a project selects. It skips links,
 nonportable paths, `.git`, `node_modules`, `vendor`, `target`, `dist`, `coverage`,
 `generated` and `__generated__`. It skips configured output and declaration
 directories unless they contain selected inputs or lead to a selected
@@ -387,6 +389,50 @@ Other readings of the index:
   matches the exact indexed name token, the snapshot marks its key `positional` and uses the
   parser's name for identifiers and string literals. The base index still
   supplies the raw symbol and key. The member acquires no body or reference ownership.
+
+## Components
+
+A `.svelte` file is a file of the map when a configuration's `include` or `files` selects it.
+Every token is at its place in the component, in the script and in the markup. The indexer
+reads the component through the TypeScript that the pinned `svelte2tsx` 0.7.63 generates, and
+keeps a name only where the source map ties the generated text to written text of its own.
+Helper names, generated types and virtual file names are left out. When one generated token
+maps to two written places, neither is chosen, and the component is a `skipped-file` gap with
+the code `component-mapping-ambiguous`. A component that does not transform is a gap with
+the code `component-transform-failed`. An import of it still refers to its file, and nothing
+is known of what it holds. If the indexer's report of these cannot be read, the base layer
+keeps its index and has the diagnostic `component-report-unavailable`.
+
+What a component defines and refers to:
+
+- The file is the component. An import of it and a tag such as `<Card>` refer to the file.
+- Functions, types and variables at the top level of either script are definitions of the
+  file, although a component does not export those of its instance script. As in a module, a
+  destructured name is one when it is a `const`. When both scripts declare one name, the one
+  of the instance script is named below `instance:`.
+- Props are members of a type of the file, usually `Props`. The attribute in
+  `<Card title="…">`, its shorthand and `bind:title` refer to them. A prop is defined in the
+  written type, or at its name in `let { title } = $props()` when there is none. `export let
+  title` is the prop itself: a read of `title` in the component and the attribute in another
+  one refer to one definition.
+- Attributes, directives and snippets passed to a component or an element define nothing. An
+  element's attributes and events refer to Svelte's element types when Svelte is installed.
+- `$store` refers to the variable `store`. `$$props`, `$$restProps` and `$$slots` refer to
+  nothing, since no source declares them.
+
+The types of Svelte come from the project's own installation, whatever its version. Without
+one, the generated code is typed with the Svelte beside `svelte2tsx`, nothing refers to that
+copy, and an import of `svelte` is an `unresolved-module` gap as for any missing package.
+
+The syntax layer reads the scripts as it reads other files, with the component's positions.
+It does not read the markup: each stretch of markup that holds code is an `opaque` node in the
+module's outline, which the engine reports as an `opaque-region` gap. Calls in the markup are
+therefore references of the base layer without a `declared` call. A component's tag carries
+a `renders` row when it refers to one value. A component that Svelte's own parser rejects is
+a `parse-failed` gap of the syntax layer.
+
+`docs/research/typescript-adapter-measurements.md` lists the projects on which this was
+measured.
 
 ## What the build layer reports
 
@@ -581,8 +627,9 @@ including both quote characters of an empty specifier. This
 also works when only the base layer is requested or JavaScript is indexed with `checkJs`
 off. The adapter uses the resolution cache and the checker's ambient modules, so missing
 type declarations for a resolved package do not make it an unresolved module. Specifiers
-in generated Svelte code and implicit imports have no gap. If the observation cannot be
-read, the base layer reports `module-resolution-unavailable` and keeps the index.
+that a component's transformer generates and implicit imports have no gap. If the
+observation cannot be read, the base layer reports `module-resolution-unavailable` and keeps
+the index.
 
 Limits that leave no gap:
 
@@ -616,4 +663,4 @@ Limits that leave no gap:
   reach one external. A `package.json` with a `name` beside each keeps them apart. When the
   directories are scopes of one snapshot, such a reference stays an external and does not
   reach the other scope.
-- **Svelte, Vue and Astro components** are not indexed.
+- **Vue and Astro components** are not indexed.

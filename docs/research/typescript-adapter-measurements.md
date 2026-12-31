@@ -38,8 +38,8 @@ The packages of `adapters/typescript/package-lock.json` and their licences, from
 | `typescript` | 6.0.3 | Apache-2.0 | run |
 | `@scip-code/scip` | 0.10.0 | Apache-2.0 | run |
 | `@bufbuild/protobuf` | 2.17.0 | Apache-2.0 AND BSD-3-Clause | run |
-| `svelte` | 5.59.2 | MIT | run, scip-typescript's |
-| `svelte2tsx` | 0.7.63 | MIT | run, scip-typescript's |
+| `svelte` | 5.59.2 | MIT | run, scip-typescript's and the adapter's |
+| `svelte2tsx` | 0.7.63 | MIT | run, scip-typescript's and the adapter's |
 | `aria-query` 5.3.1, `axobject-query` 4.1.0 | | Apache-2.0 | run, svelte's |
 | `@jridgewell/gen-mapping` 0.3.13, `remapping` 2.3.5, `resolve-uri` 3.1.3, `sourcemap-codec` 1.6.0, `trace-mapping` 0.3.31, `@sveltejs/acorn-typescript` 1.0.13, `@types/estree` 1.0.11, `acorn` 8.19.0, `clsx` 2.1.1, `commander` 15.1.0, `dedent-js` 1.0.1, `devalue` 6.0.4, `esm-env` 1.2.2, `esrap` 2.4.2, `is-reference` 3.0.3, `locate-character` 3.0.0, `magic-string` 0.30.21, `progress` 2.0.3, `scule` 1.3.0, `zimmerframe` 1.1.5 | | MIT | run, scip-typescript's and svelte's |
 | `ajv` 8.20.0, `fast-deep-equal` 3.1.3, `json-schema-traverse` 1.0.0, `require-from-string` 2.0.2, `prettier` 3.10.1, `@types/node` 22.20.7, `undici-types` 6.21.0 | | MIT | dev |
@@ -292,3 +292,49 @@ With Node 26.14.0, `npm install --offline --ignore-scripts --save-exact ignore@7
 added one package. Its installed `package.json` and `LICENSE-MIT` give the MIT
 licence. The adapter uses the matcher on relative paths. It does not query
 the Git index or read a user's global excludes.
+
+## Svelte components, 2027-01-01
+
+Node 26.14.0, Linux x86_64, the patched scip-typescript `0.6.2+gosanja.23` with svelte2tsx
+0.7.63 and Svelte 5.59.2. Five public trees were cloned without installing anything. Their own
+configurations were replaced by one `tsconfig.json` per tree, which includes every `.ts`, `.js`
+and `.svelte` file and maps `$lib` to `src/lib`, as SvelteKit's generated configuration does.
+
+| Tree | Commit |
+| --- | --- |
+| `web` of https://github.com/immich-app/immich | `9fb8ce76f51f` |
+| https://github.com/themesberg/flowbite-svelte | `85f20a048ec5` |
+| `docs` of https://github.com/huntabyte/shadcn-svelte | `664e76ca6241` |
+| `apps/svelte.dev` of https://github.com/sveltejs/svelte.dev | `ca9a1e38128d` |
+| `packages` of https://github.com/sveltejs/svelte.dev | `ca9a1e38128d` |
+
+One run each of the base, syntax and build layers, with adapter 0.5.1, which dropped the
+components after the indexer had read them, and with the components published. Definitions and
+references are the ones at a component's own tokens, locals included. "From elsewhere" counts
+the references to a component's file from other files.
+
+| Tree | Components | Definitions | References | From elsewhere | Seconds | Peak RSS, MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| immich | 413 | 10,446 | 44,661 | 3,392 | 5.8 to 7.1 | 683 to 789 |
+| flowbite-svelte | 1,296 | 13,891 | 45,816 | 5,022 | 5.0 to 6.5 | 685 to 831 |
+| shadcn-svelte | 2,125 | 22,002 | 121,314 | 45,958 | 8.1 to 9.9 | 935 to 1,126 |
+| svelte.dev, app | 514 | 2,972 | 7,966 | 415 | 2.3 to 2.9 | 408 to 448 |
+| svelte.dev, packages | 43 | 833 | 3,172 | 192 | 1.6 to 1.8 | 343 to 367 |
+
+- All 4,391 components transformed and parsed, and no generated token mapped to two written
+  places.
+- Every occurrence covers a whole token of the component's text on one line.
+- No reference names a member of a component that the component does not define. Before the
+  last patch 777 did: `$store` where the store was destructured, props of a `$props()` without
+  a written type, and `$$restProps`.
+- Attributes, directives and snippets passed as props are properties of generated objects.
+  Without the patches the indexer defined 48,635 of them as members of the component.
+- In the other files 1,238 references were lost and none was added. All 1,238 went to the Svelte
+  beside svelte2tsx, which these trees do not use; their imports of `svelte` are unresolved.
+
+The projects' own Svelte was tried on small samples: with 5.1.0 and 4.2.19 installed, references
+to Svelte carry the installed version, and without one they are unresolved imports.
+
+Known gaps: the dependencies of the five trees were not installed, `svelte-kit sync` was not
+run, and no component of these trees fails to transform, so both component gap codes are
+covered by the adapter's tests alone.

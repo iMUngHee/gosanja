@@ -8,7 +8,7 @@ import {
 } from "@sourcegraph/scip-typescript/dist/src/FileIndexer.js";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
 import ts from "typescript";
-import { scipRange, type Range } from "./positions.ts";
+import { scipRange, type Range } from "../ranges.ts";
 import type { RenderSite } from "./renders.ts";
 
 const output = process.env.GOSANJA_RENDER_VALUES;

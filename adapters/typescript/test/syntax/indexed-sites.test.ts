@@ -16,7 +16,8 @@ import {
 import { INDEXER_VERSION } from "../../src/indexer.ts";
 import { identityFacts } from "../../src/syntax/identities.ts";
 import { syntaxLayer } from "../../src/syntax/layer.ts";
-import { IndexedDocument, type Range } from "../../src/syntax/positions.ts";
+import type { Range } from "../../src/ranges.ts";
+import { IndexedDocument } from "../../src/syntax/positions.ts";
 import type { RenderSite } from "../../src/syntax/renders.ts";
 import { index, scratch, stubIndexer } from "../support/world.ts";
 import { project, rowAt } from "./support.ts";

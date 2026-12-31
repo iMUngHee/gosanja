@@ -16,6 +16,7 @@ import {
   type Skipped,
   type Tool,
 } from "./contract.ts";
+import { componentFormat } from "./components.ts";
 import { childEnvironment } from "./env.ts";
 import { INDEXER_VERSION } from "./indexer.ts";
 import { configuredFiles, type Project, readGraph } from "./project.ts";
@@ -82,6 +83,16 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     if (input.collectRenderValues) {
       nodeArgs.push("--import", new URL("./syntax/render-observer.ts", import.meta.url).href);
       env.GOSANJA_RENDER_VALUES = renderOutput;
+    }
+    const formats = new Set(
+      graph.projects.flatMap(({ fileNames }) =>
+        fileNames.flatMap((file) => componentFormat(file) ?? []),
+      ),
+    );
+    const componentOutput = path.join(work, "components.json");
+    if (formats.size > 0) {
+      nodeArgs.push("--import", new URL("./components/observer.ts", import.meta.url).href);
+      env.GOSANJA_COMPONENTS = componentOutput;
     }
     let indexerArgs: string[];
     if (graph.projects.some((project) => project.references)) {
@@ -152,6 +163,7 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     tools.push(
       { name: INDEXER_NAME, version: info.version },
       { name: "typescript", version: ts.version },
+      ...[...formats].map((format) => format.transformer()),
     );
     const documents = stream.fields.filter((field) => field.document !== undefined);
     if (documents.length === 0) return failure("index-empty", tools);
@@ -166,8 +178,21 @@ export function runBase(input: BaseInput, log: (line: string) => void): BaseOutc
     const emitted = new Set(
       stream.fields.flatMap((field) => (field.document ? [field.document.relativePath] : [])),
     );
-    const skipped = [...admission.skipped, ...omissions(root, graph.projects, emitted)];
     const diagnostics = [...graph.diagnostics];
+    const components =
+      formats.size > 0
+        ? readObservation(componentOutput, "components", (skips: Skipped[]) => skips, log)
+        : [];
+    if (components === undefined) diagnostics.push("component-report-unavailable");
+    const skipped = [
+      ...admission.skipped,
+      ...(components ?? []),
+      ...omissions(
+        root,
+        graph.projects,
+        new Set([...emitted, ...(components ?? []).map(({ file }) => file)]),
+      ),
+    ];
     const inventory = unobservedSources(
       root,
       graph.projects,

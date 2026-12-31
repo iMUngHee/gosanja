@@ -6,10 +6,10 @@ The project has two tsconfig projects. The root `tsconfig.json` includes `src` w
 `packages/lib/package.json` names `ts-flow-lib` 0.2.0, so the definitions of both projects
 and the references between them use one identity per package. `src` holds TypeScript
 (`shapes.ts`, `flow.ts`), TSX (`view.tsx`), JavaScript (`legacy.js`), JSX (`widget.jsx`)
-and a Svelte component (`Badge.svelte`). The import cases also use an ECMAScript test
-module (`imports.test.ts`), a CommonJS TypeScript test module (`require.spec.cts`), and a
-CommonJS JavaScript test and its dependency (`__tests__/imports.cjs`, `commonjs.cjs`).
-`extra/only-imported.ts` lies outside both
+and Svelte components (`Badge.svelte`, and `Broken.svelte`, which does not compile). The
+import cases also use an ECMAScript test module (`imports.test.ts`), a CommonJS TypeScript
+test module (`require.spec.cts`), and a CommonJS JavaScript test and its dependency
+(`__tests__/imports.cjs`, `commonjs.cjs`). `extra/only-imported.ts` lies outside both
 `include` lists and is reached only through an import from `flow.ts`.
 
 Every position below was counted from the source text, not read from an index. Lines are
@@ -26,12 +26,13 @@ multibyte character, for example on `flow.ts` line 11.
 | `src/imports.test.ts`, `src/require.spec.cts`, `src/__tests__/imports.cjs` | Configured by the root project only. Their files and definitions have `test: "file"`. |
 | `src/commonjs.cjs` | Configured by the root project only. Its file and definitions have no test mark, although the fixture's test imports it. |
 | `packages/lib/src/index.ts` | Configured by `packages/lib/tsconfig.json` only. It is a document. |
-| `src/Badge.svelte` | Configured by the root project through its `.svelte` extension. It is not a TypeScript or JavaScript source, so it is absent from `files.jsonl`. |
+| `src/Badge.svelte` | Configured by the root project through its `.svelte` extension. It is a document of the language `svelte`. `export let text` on line 1 defines the prop `Props#text` at `[1,13,17]`, and `{text}` in the markup refers to it at `[4,7,11]`. The markup `[4,0,19]` holds code that the syntax layer does not read, so it is an `opaque` node of the file and an `opaque-region` gap. |
+| `src/Broken.svelte` | Configured by the root project. Its `{#if}` block is never closed, so svelte2tsx rejects it. It has no document, is absent from `files.jsonl` and has a `component-transform-failed` base skip. |
 | `extra/only-imported.ts` | Configured by neither project. Its path has an `unobserved-source` base skip. It has no document and is absent from `files.jsonl`. The symbol of `onlyImported` has no definition, and the reference at `flow.ts [47,13,25]` reaches it as an external. |
 
 Build targets are the two configs, keyed `tsconfig:tsconfig.json` and
 `tsconfig:packages/lib/tsconfig.json`, each of kind `project` and named by its path. The
-nine `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
+ten `src` documents list `tsconfig:tsconfig.json` alone, and `packages/lib/src/index.ts`
 lists `tsconfig:packages/lib/tsconfig.json` alone.
 
 `src/imports.test.ts` imports the absent `./unavailable.js` on line 13. The base layer

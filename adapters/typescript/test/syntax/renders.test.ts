@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { type Range } from "../../src/syntax/positions.ts";
+import type { Range } from "../../src/ranges.ts";
 import type { RenderSite } from "../../src/syntax/renders.ts";
 import { index, PINNED_INDEXER, schemaErrors, scratch } from "../support/world.ts";
 import { project, rows } from "./support.ts";

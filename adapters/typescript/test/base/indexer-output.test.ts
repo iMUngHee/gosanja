@@ -70,6 +70,8 @@ test("the indexer runs in the root with an environment of the adapter's own unde
 test("unreadable observations preserve base and report the lost evidence", (t) => {
   const root = path.join(scratch(t), "ts-basic");
   copyFixture("ts-basic", root);
+  fs.writeFileSync(path.join(root, "src", "Page.svelte"), "<p>text</p>\n");
+  fs.writeFileSync(path.join(root, "tsconfig.json"), JSON.stringify({ include: ["src"] }));
   const indexer = path.join(scratch(t), "broken-observer.mjs");
   const given = path.join(FIXTURES, "ts-basic", "index.scip");
   fs.writeFileSync(
@@ -80,12 +82,20 @@ test("unreadable observations preserve base and report the lost evidence", (t) =
     process.on("exit", () => {
       fs.writeFileSync(process.env.GOSANJA_RENDER_VALUES, "broken");
       fs.writeFileSync(process.env.GOSANJA_UNRESOLVED_MODULES, "broken");
+      fs.writeFileSync(process.env.GOSANJA_COMPONENTS, "broken");
     });
   `,
   );
   const indexed = index(t, root, "base,syntax", indexer);
   assert.equal(base(indexed).status, "ok", indexed.stderr);
-  assert.deepEqual(base(indexed).diagnostics, [{ code: "module-resolution-unavailable" }]);
+  assert.deepEqual(base(indexed).diagnostics, [
+    { code: "component-report-unavailable" },
+    { code: "module-resolution-unavailable" },
+  ]);
+  // The component is still known to have no document.
+  assert.deepEqual(base(indexed).skipped, [
+    { file: "src/Page.svelte", code: "configured-source-omitted" },
+  ]);
   assert.throws(() => fs.readFileSync(path.join(indexed.out, "syntax.jsonl")), { code: "ENOENT" });
   assert.deepEqual(indexed.result.layers.syntax, {
     status: "failed",

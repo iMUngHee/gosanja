@@ -4,14 +4,22 @@
 
 import * as path from "node:path";
 import ts from "typescript";
+import { componentFormat } from "../components.ts";
 import { compareBytes, type Entry, failed, ok, type Skipped } from "../contract.ts";
 import type { Admitted } from "../scip.ts";
+import {
+  type ComponentSource,
+  componentRenders,
+  componentSource,
+  withMarkup,
+} from "./component.ts";
 import { type Candidate, candidates, factsOf } from "./declarations.ts";
-import { type IdentityFact, identityFacts } from "./identities.ts";
+import { componentIdentityFacts, type IdentityFact, identityFacts } from "./identities.ts";
 import { importSites } from "./imports.ts";
 import { localTargets } from "./local-targets.ts";
 import { outlineOf, type OutlineNode } from "./outline.ts";
-import { compareRange, IndexedDocument, nodeRange, type Range, within } from "./positions.ts";
+import { nodeRange, type Range, rangeOf } from "../ranges.ts";
+import { compareRange, IndexedDocument, within } from "./positions.ts";
 import { renderSites, type RenderSite, type RenderValues } from "./renders.ts";
 
 /** The deepest outline level written, the Go adapter's limit, well below the 128 levels of
@@ -73,15 +81,20 @@ export function syntaxLayer(
   }));
   const defined = new Set(indexed.flatMap(({ index }) => index.definedSymbols()));
   for (const { admitted, index } of indexed) {
-    const kind = KINDS[path.extname(admitted.rel)];
-    if (kind === undefined) continue;
-    const sf = ts.createSourceFile(admitted.abs, admitted.text, ts.ScriptTarget.Latest, true, kind);
+    const format = componentFormat(admitted.rel);
+    const written = format && componentSource(admitted.abs, admitted.text, format);
+    if (format !== undefined && written === undefined) {
+      skipped.push({ file: admitted.rel, code: "parse-failed" });
+      continue;
+    }
+    const sf = written?.sf ?? sourceFile(admitted);
+    if (sf === undefined) continue;
     const program = syntaxProgram(sf);
     if (program.getSyntacticDiagnostics(sf).length > 0) {
       skipped.push({ file: admitted.rel, code: "parse-failed" });
       continue;
     }
-    const facts = fileRows(admitted.rel, sf, { index, defined }, skipped);
+    const facts = fileRows(admitted.rel, sf, { index, defined, written }, skipped);
     localTargets(
       sf,
       index,
@@ -89,10 +102,19 @@ export function syntaxLayer(
     );
     // A generated file can hold more rows than a call takes arguments.
     for (const row of facts) rows.push(row);
-    for (const fact of identityFacts(admitted.rel, sf, index)) identities.push(fact);
+    const positional =
+      written === undefined
+        ? identityFacts(admitted.rel, sf, index)
+        : componentIdentityFacts(admitted.rel, admitted.text, index);
+    for (const fact of positional) identities.push(fact);
     const sites = importSites(sf, index, program);
     if (sites.length > 0) imports.push({ row: "imports", file: admitted.rel, sites });
-    const rendered = renderSites(renderValues.get(admitted.rel) ?? [], index);
+    const rendered = renderSites(
+      written === undefined
+        ? (renderValues.get(admitted.rel) ?? [])
+        : componentRenders(written, index),
+      index,
+    );
     if (rendered.length > 0) renders.push({ row: "renders", file: admitted.rel, sites: rendered });
   }
   const byAnchor = (a: Row | IdentityFact, b: Row | IdentityFact) =>
@@ -112,6 +134,13 @@ export function syntaxLayer(
   imports.sort(byFile);
   renders.sort(byFile);
   return { entry: ok(skipped), rows: [...rows, ...identities, ...imports, ...renders] };
+}
+
+function sourceFile({ rel, abs, text }: Admitted): ts.SourceFile | undefined {
+  const kind = KINDS[path.extname(rel)];
+  return kind === undefined
+    ? undefined
+    : ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, true, kind);
 }
 
 // The one-file program resolves nothing and loads no library. It supplies syntactic diagnostics
@@ -134,7 +163,15 @@ function syntaxProgram(sf: ts.SourceFile): ts.Program {
 function fileRows(
   file: string,
   sf: ts.SourceFile,
-  { index, defined }: { index: IndexedDocument; defined: ReadonlySet<string> },
+  {
+    index,
+    defined,
+    written,
+  }: {
+    index: IndexedDocument;
+    defined: ReadonlySet<string>;
+    written?: ComponentSource | undefined;
+  },
   skipped: Skipped[],
 ): Row[] {
   const anchored: { candidate: Candidate; body: Range; enclosing?: Range }[] = [];
@@ -144,7 +181,11 @@ function fileRows(
     if (definition === undefined) continue;
     const entry: { candidate: Candidate; body: Range; enclosing?: Range } = {
       candidate,
-      body: nodeRange(sf, candidate.extent),
+      // A component is its whole file, not from the first token of its script on.
+      body:
+        written !== undefined && candidate.extent === sf
+          ? rangeOf(sf, 0, sf.end)
+          : nodeRange(sf, candidate.extent),
     };
     if (definition.enclosing !== undefined) entry.enclosing = definition.enclosing;
     anchored.push(entry);
@@ -167,8 +208,11 @@ function fileRows(
       // row's node, as the function of `const f = function g() {}` is g's.
       const inner = new Set(owners);
       inner.delete(candidate.executable);
+      const executable = outlineOf(candidate.executable, { sf, index, owners: inner, defined });
       const outline = cut(
-        outlineOf(candidate.executable, { sf, index, owners: inner, defined }),
+        written !== undefined && candidate.executable === sf
+          ? withMarkup(executable, written)
+          : executable,
         1,
       );
       const extent = enclosing ?? body;

@@ -88,7 +88,7 @@ test("a referenced jsconfig.json takes the indexer's JavaScript defaults only wi
   }
 });
 
-test("a referenced project of Svelte components alone is not refused", (t) => {
+test("a referenced project of Svelte components alone is indexed", (t) => {
   const root = project(t, {
     "tsconfig.json": '{"files":["a.ts"],"references":[{"path":"./s"}]}',
     "a.ts": "export const a = 1;\n",
@@ -97,10 +97,8 @@ test("a referenced project of Svelte components alone is not refused", (t) => {
     "s/B.svelte": '<script lang="ts">export let x: number;</script>\n',
   });
   const indexed = index(t, root, "base");
-  assert.deepEqual(base(indexed), {
-    status: "ok",
-    skipped: [{ file: "s/B.svelte", code: "unsupported-document" }],
-  });
+  assert.deepEqual(base(indexed), { status: "ok" });
+  assert.deepEqual(documentsOf(indexed), ["a.ts", "s/B.svelte"]);
 });
 
 function documentsOf(indexed: ReturnType<typeof index>): string[] {
@@ -178,7 +176,7 @@ test("ts-flow without the lib's package.json keeps the lib's document and names 
     status: "ok",
     skipped: [
       { file: "extra/only-imported.ts", code: "unobserved-source" },
-      { file: "src/Badge.svelte", code: "unsupported-document" },
+      { file: "src/Broken.svelte", code: "component-transform-failed" },
     ],
   });
   const lib = readStream(fs.readFileSync(path.join(indexed.out, "index.scip"))).fields.find(

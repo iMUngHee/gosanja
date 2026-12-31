@@ -34,11 +34,17 @@ paths = ["src/project/config.ts", "src/project/refusal.ts"]
 description = "Interprets compiler configurations with the pinned indexer's rules."
 
 [[module]]
+name = "components"
+paths = ["src/components.ts", "src/components/svelte.ts"]
+description = "Reads component files, whose scripts and markup share one text."
+
+[[module]]
 name = "indexer"
 paths = [
   "src/indexer.ts",
   "src/index-projects.ts",
   "src/env.ts",
+  "src/components/observer.ts",
   "src/module-observer.ts",
   "src/source-names.ts",
   "src/vendor.d.ts",
@@ -47,8 +53,8 @@ description = "Manages the pinned indexer, process environment, observation hook
 
 [[module]]
 name = "scip-source"
-paths = ["src/scip.ts", "src/source.ts"]
-description = "Reads SCIP streams and source text."
+paths = ["src/scip.ts", "src/source.ts", "src/ranges.ts"]
+description = "Reads SCIP streams, source text and ranges in it."
 
 [[module]]
 name = "syntax"
@@ -84,11 +90,13 @@ allowed = [
   { from = "runner", to = "syntax" },
   { from = "runner", to = "indexer" },
   { from = "base", to = "base-admission" },
+  { from = "base", to = "components" },
   { from = "base", to = "contract-paths" },
   { from = "base", to = "indexer" },
   { from = "base", to = "project" },
   { from = "base", to = "scip-source" },
   { from = "base", to = "syntax" },
+  { from = "base-admission", to = "components" },
   { from = "base-admission", to = "contract-paths" },
   { from = "base-admission", to = "indexer" },
   { from = "base-admission", to = "scip-source" },
@@ -97,10 +105,15 @@ allowed = [
   { from = "build", to = "scip-source" },
   { from = "project", to = "contract-paths" },
   { from = "project", to = "project-config" },
+  { from = "project-config", to = "components" },
+  { from = "components", to = "contract-paths" },
+  { from = "indexer", to = "components" },
   { from = "indexer", to = "project" },
   { from = "indexer", to = "project-config" },
   { from = "indexer", to = "contract-paths" },
+  { from = "indexer", to = "scip-source" },
   { from = "scip-source", to = "contract-paths" },
+  { from = "syntax", to = "components" },
   { from = "syntax", to = "contract-paths" },
   { from = "syntax", to = "scip-source" },
   { from = "syntax", to = "indexer" },

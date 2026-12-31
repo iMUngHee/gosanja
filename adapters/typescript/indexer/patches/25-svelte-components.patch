@@ -1,0 +1,610 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -12,7 +12,7 @@ import * as ts_inline from './TypeScriptInternal.js';
+ // Each project has its own symbol cache. An importing project can encounter a
+ // member before its siblings, so number literals in the declaring file's order.
+ const literalOrdinals = new WeakMap();
+-function literalOrdinal(declaration) {
++function literalOrdinal(declaration, sourceInfo) {
+     const file = declaration.getSourceFile();
+     let ordinals = literalOrdinals.get(file);
+     if (!ordinals) {
+@@ -23,7 +23,8 @@ function literalOrdinal(declaration) {
+             if (ts.isTypeLiteralNode(node)) {
+                 ordinals.set(node, types++);
+             }
+-            else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
++            else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
++                !sourceInfo?.isGeneratedMember?.(node)) {
+                 const name = node.name.getText(file);
+                 const index = properties.get(name) ?? 0;
+                 properties.set(name, index + 1);
+@@ -85,6 +86,9 @@ export class FileIndexer {
+             return;
+         }
+         this.emitSourceFileOccurrence();
++        for (const name of this.sourceInfo.documentedNames ?? []) {
++            this.visit(name);
++        }
+         this.visit(this.sourceFile);
+     }
+     emitSourceFileOccurrence() {
+@@ -622,7 +626,7 @@ export class FileIndexer {
+                 enclosingRange = this.sourceInfo.range(declaration);
+             }
+             let roles = role;
+-            if (ts.isClassDeclaration(declaration) && !isDefinitionNode) {
++            if (ts.isClassDeclaration(declaration) && !isDefinitionNode && !scipSymbol.isEmpty()) {
+                 const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
+                     ? node.parent : node;
+                 const call = target.parent;
+@@ -786,11 +790,13 @@ export class FileIndexer {
+         }
+     }
+     pushOccurrence(occurrence) {
+-        const key = `${occurrence.range.join(':')} ${occurrence.symbolRoles} ${occurrence.symbol}`;
+-        if (this.occurrenceKeys.has(key)) {
++        const key = role => `${occurrence.range.join(':')} ${role} ${occurrence.symbol}`;
++        // The token that defines a symbol does not refer to it as well.
++        if (this.occurrenceKeys.has(key(occurrence.symbolRoles)) ||
++            (occurrence.symbolRoles === 0 && this.occurrenceKeys.has(key(SymbolRole.Definition)))) {
+             return;
+         }
+-        this.occurrenceKeys.add(key);
++        this.occurrenceKeys.add(key(occurrence.symbolRoles));
+         this.document.occurrences.push(occurrence);
+     }
+     relationships(declaration, declarationSymbol) {
+@@ -1031,7 +1037,7 @@ export class FileIndexer {
+                 !ts.isShorthandPropertyAssignment(targets[0])) {
+                 return this.scipSymbol(targets[0]);
+             }
+-            const name = node.name.getText() + literalOrdinal(node);
++            const name = node.name.getText() + literalOrdinal(node, sourceInfo);
+             return this.cached(node, ScipSymbol.global(this.scipSymbol(node.getSourceFile()), metaDescriptor(name)));
+         }
+         if (ts.isJsxAttribute(node)) {
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -8,7 +8,7 @@ import { Input } from './Input.js';
+ import { Packages } from './Packages.js';
+ import { typescriptSourceInfo } from './SourceInfo.js';
+ import { componentFormats, ComponentSupport, sanitizeSvelteDocumentation, } from './Svelte.js';
+-function createCompilerHost(cache, compilerOptions, projectOptions, hasComponents, sourceInfos) {
++function createCompilerHost(cache, { options: compilerOptions, fileNames }, projectOptions, hasComponents, sourceInfos) {
+     const host = ts.createCompilerHost(compilerOptions);
+     // The adapter supplies the selected spellings for linked TypeScript projects.
+     if (projectOptions.configureHost) {
+@@ -19,7 +19,7 @@ function createCompilerHost(cache, compilerOptions, projectOptions, hasComponent
+     }
+     const hostCopy = { ...host };
+     const components = hasComponents
+-        ? new ComponentSupport(hostCopy, compilerOptions, sourceInfos)
++        ? new ComponentSupport(hostCopy, compilerOptions, sourceInfos, fileNames)
+         : undefined;
+     if (components) {
+         host.fileExists = fileName => components.fileExists(fileName);
+@@ -90,7 +90,7 @@ export class ProjectIndexer {
+         const sourceInfos = options.globalCaches
+             ? cache.sourceInfos
+             : new Map();
+-        const host = createCompilerHost(cache, config.options, options, this.hasComponents, sourceInfos);
++        const host = createCompilerHost(cache, config, options, this.hasComponents, sourceInfos);
+         // Ambient declarations for the helpers that a transformer emits. They let
+         // TypeScript infer component props and generics, but are not in
+         // config.fileNames and therefore are not indexed.
+--- a/dist/src/Svelte.js
++++ b/dist/src/Svelte.js
+@@ -1,23 +1,24 @@
+-import { originalPositionFor, TraceMap, } from '@jridgewell/trace-mapping';
++import { LEAST_UPPER_BOUND, originalPositionFor, traceSegment, TraceMap, } from '@jridgewell/trace-mapping';
+ import { createRequire } from 'module';
++import * as path from 'path';
+ import { svelte2tsx } from 'svelte2tsx';
+ import * as ts from 'typescript';
+-import { termDescriptor, typeDescriptor } from './Descriptor.js';
++import { metaDescriptor, methodDescriptor, termDescriptor, typeDescriptor } from './Descriptor.js';
+ import { ScipSymbol } from './ScipSymbol.js';
+-// The component formats read through generated TypeScript. Each supplies the
+-// generated code of a file and a source info that maps its tokens back to the
+-// written ones. A module loaded before the indexer can add a format.
++import { typescriptSourceInfo } from './SourceInfo.js';
++// The component formats read through generated TypeScript. Each transforms a file
++// into `code` and gives the source info that maps its tokens back to the written
++// ones. A module loaded before the indexer can add a format.
+ export const componentFormats = [{
+         extension: '.svelte',
+-        ambientFiles: () => [svelteShimPath()],
++        framework: 'svelte',
++        ambientFiles: svelteAmbientFiles,
+         scriptKind: text => hasTypeScriptScript(text) ? ts.ScriptKind.TS : ts.ScriptKind.JS,
+-        transform(fileName, text) {
+-            const { code, map } = svelte2tsx(text, {
+-                filename: fileName,
+-                isTsFile: hasTypeScriptScript(text),
+-            });
+-            return { code, sourceInfo: sourceFile => new SvelteSourceInfo(sourceFile, text, map) };
+-        },
++        transform: (fileName, text) => svelte2tsx(text, {
++            filename: fileName,
++            isTsFile: hasTypeScriptScript(text),
++        }),
++        sourceInfo: (sourceFile, text, { map }) => new SvelteSourceInfo(sourceFile, text, map),
+     }];
+ export function componentFormat(fileName) {
+     return componentFormats.find(({ extension }) => fileName.endsWith(extension));
+@@ -27,11 +28,12 @@ export function componentFileExtensions() {
+         extension, isMixedContent: true, scriptKind: ts.ScriptKind.Deferred,
+     }));
+ }
+-// This is the shim documented and used by svelte2tsx for Svelte 4 and 5,
+-// not a requirement to use Svelte 4. Resolve it from the same installed package
+-// as the transformer so their helper declarations stay in sync.
+-export function svelteShimPath() {
+-    return createRequire(import.meta.url).resolve('svelte2tsx/svelte-shims-v4.d.ts');
++// These are the helpers and element types documented and used by svelte2tsx for
++// Svelte 4 and 5, not a requirement to use Svelte 4. Resolve them from the same
++// installed package as the transformer so the declarations stay in sync.
++function svelteAmbientFiles() {
++    const { resolve } = createRequire(import.meta.url);
++    return [resolve('svelte2tsx/svelte-shims-v4.d.ts'), resolve('svelte2tsx/svelte-jsx-v4.d.ts')];
+ }
+ // Generated names are a transformer compatibility contract, not Svelte's
+ // public API. When upgrading svelte2tsx, verify the generated-declaration
+@@ -46,11 +48,15 @@ export class ComponentSupport {
+     host;
+     compilerOptions;
+     sourceInfos;
++    fileNames;
++    ambientFormats = new Map(componentFormats.flatMap(format => format.ambientFiles().map(file => [file, format])));
++    ownFrameworks = componentFormats.map(({ framework }) => ownFrameworkDirectory(framework) + path.sep);
+     moduleResolutionCache;
+-    constructor(host, compilerOptions, sourceInfos) {
++    constructor(host, compilerOptions, sourceInfos, fileNames) {
+         this.host = host;
+         this.compilerOptions = compilerOptions;
+         this.sourceInfos = sourceInfos;
++        this.fileNames = fileNames;
+         this.moduleResolutionCache = ts.createModuleResolutionCache(host.getCurrentDirectory(), fileName => host.getCanonicalFileName(fileName), compilerOptions);
+     }
+     fileExists(fileName) {
+@@ -66,7 +72,11 @@ export class ComponentSupport {
+     getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile) {
+         const format = componentFormat(fileName);
+         if (!format) {
+-            return this.host.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
++            const sourceFile = this.host.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
++            if (sourceFile && this.ownFrameworks.some(directory => fileName.startsWith(directory))) {
++                this.sourceInfos.set(sourceFile, ownFrameworkInfo(sourceFile));
++            }
++            return sourceFile;
+         }
+         const text = this.host.readFile(fileName);
+         if (text === undefined) {
+@@ -78,27 +88,32 @@ export class ComponentSupport {
+             transformed = format.transform(fileName, text);
+         }
+         catch (error) {
+-            // An empty file keeps the rest of the program usable. It gets no document,
+-            // since one without occurrences would read as a complete component.
++            // A placeholder keeps the rest of the program usable, and an import of the
++            // component refers to its file. It gets no document, since one without
++            // occurrences would read as a complete component.
+             console.error(`failed to transform ${fileName}: ${error instanceof Error ? error.message : String(error)}`);
+-            const sourceFile = ts.createSourceFile(fileName, '', languageVersion, true, scriptKind);
++            const sourceFile = ts.createSourceFile(fileName, 'export default {};', languageVersion, true, scriptKind);
+             this.sourceInfos.set(sourceFile, {
+                 fileName,
+                 originalText: text,
+                 transformFailed: true,
+                 isComponent: true,
+                 range: () => undefined,
+-                declarationSymbol: () => undefined,
++                declarationSymbol: (node, symbolForNode) => ts.isExportAssignment(node) ? symbolForNode(sourceFile) : undefined,
+                 releaseCaches: () => { },
+             });
+             return sourceFile;
+         }
+         const sourceFile = ts.createSourceFile(fileName, transformed.code, languageVersion, true, scriptKind);
+         sourceFile.impliedNodeFormat = ts.getImpliedNodeFormatForFile(fileName, this.moduleResolutionCache, this.host, this.compilerOptions);
+-        this.sourceInfos.set(sourceFile, transformed.sourceInfo(sourceFile));
++        this.sourceInfos.set(sourceFile, format.sourceInfo(sourceFile, text, transformed));
+         return sourceFile;
+     }
+     resolveModuleNameLiterals(moduleLiterals, containingFile, redirectedReference, options, containingSourceFile) {
++        const ambientFormat = this.ambientFormats.get(containingFile);
++        if (ambientFormat) {
++            containingFile = this.frameworkImporter(ambientFormat, options) ?? containingFile;
++        }
+         return moduleLiterals.map(moduleLiteral => {
+             const result = ts.resolveModuleName(moduleLiteral.text, containingFile, options, {
+                 fileExists: fileName => this.fileExists(fileName),
+@@ -131,6 +146,13 @@ export class ComponentSupport {
+             };
+         });
+     }
++    // The helper declarations import the framework. Take the project's, since the one
++    // installed beside the transformer can be another version. That one serves a
++    // project without its dependencies.
++    frameworkImporter({ framework }, options) {
++        const component = this.fileNames.find(componentFormat);
++        return ts.resolveModuleName(framework, component, options, this.host, this.moduleResolutionCache).resolvedModule && component;
++    }
+     realFileName(fileName) {
+         // A real `*.svelte.ts` file is a Svelte 5 rune module, not a virtual probe
+         // for a sibling component with the same basename.
+@@ -145,6 +167,14 @@ export class ComponentSupport {
+         return this.host.fileExists(componentFileName) ? componentFileName : fileName;
+     }
+ }
++function ownFrameworkDirectory(framework) {
++    return path.dirname(createRequire(import.meta.url).resolve(`${framework}/package.json`));
++}
++// Types of the framework installed beside the transformer. They complete the types
++// of components, but the project does not use this copy, so nothing refers to it.
++function ownFrameworkInfo(sourceFile) {
++    return { ...typescriptSourceInfo(sourceFile), isOwnFramework: true, declarationSymbol: () => ScipSymbol.empty() };
++}
+ class SvelteSourceInfo {
+     sourceFile;
+     originalText;
+@@ -154,7 +184,11 @@ class SvelteSourceInfo {
+     isComponent = true;
+     lines;
+     storeDeclarations = new Map();
+-    legacyPropRanges = new Map();
++    // The written tokens that define props whose generated type has no written name.
++    propRanges = new Map();
++    legacyProps = new Map();
++    // Names that only a generated JSDoc type holds.
++    documentedNames = [];
+     // svelte2tsx emits high-resolution source maps, with a segment for most
+     // generated characters, and each decoded segment is a small array. Keep the
+     // encoded mappings and decode them only while this file is in use.
+@@ -165,7 +199,8 @@ class SvelteSourceInfo {
+         this.sourceMap = sourceMap;
+         this.fileName = sourceFile.fileName;
+         this.lines = originalText.split('\n');
+-        this.collectLegacyPropRanges();
++        this.collectLegacyProps();
++        this.collectUntypedProps();
+         this.collectStoreDeclarations();
+         this.releaseCaches();
+     }
+@@ -180,9 +215,9 @@ class SvelteSourceInfo {
+             const endLine = this.lines.length - 1;
+             return toScipRange(0, 0, endLine, this.lines[endLine].length);
+         }
+-        const legacyPropRange = this.legacyPropRanges.get(node);
+-        if (legacyPropRange) {
+-            return legacyPropRange;
++        const propRange = this.propRanges.get(node);
++        if (propRange) {
++            return propRange;
+         }
+         const start = this.originalPosition(node.getStart());
+         if (!start) {
+@@ -239,8 +274,44 @@ class SvelteSourceInfo {
+             // properties rather than a type. Give them the same stable Props members.
+             return ScipSymbol.global(symbolForNode(node.parent), termDescriptor(node.name.getText()));
+         }
++        if (this.isGeneratedMember(node)) {
++            // `class="a"` becomes a property of a generated object. The token declares
++            // nothing in the component, and a component's prop has a type to refer to.
++            return ScipSymbol.empty();
++        }
++        if (this.isGeneratedDeclaration(node)) {
++            return ScipSymbol.empty();
++        }
++        const isBinding = isInstanceBinding(node);
++        if (isBinding || this.hidesModuleName(node)) {
++            // The instance script may declare a name of the module script again.
++            const module = symbolForNode(this.sourceFile);
++            const owner = this.moduleNames().has(node.name.text)
++                ? ScipSymbol.global(module, metaDescriptor('instance')) : module;
++            const descriptor = isBinding || ts.isVariableDeclaration(node) ? termDescriptor
++                : ts.isFunctionDeclaration(node) ? methodDescriptor : typeDescriptor;
++            return ScipSymbol.global(owner, descriptor(node.name.text));
++        }
+         return undefined;
+     }
++    // Whether svelte2tsx declared a name that the component does not hold, such as $$props.
++    isGeneratedDeclaration(node) {
++        return node.getSourceFile() === this.sourceFile && !!node.name && ts.isIdentifier(node.name) &&
++            !this.range(node.name);
++    }
++    hidesModuleName(node) {
++        const statement = ts.isVariableDeclaration(node) ? node.parent.parent : node;
++        return (ts.isVariableStatement(statement) || ts.isDeclarationStatement(statement)) &&
++            isRenderBlock(statement.parent) && !!node.name && ts.isIdentifier(node.name) &&
++            this.moduleNames().has(node.name.text);
++    }
++    moduleNames() {
++        return this.declaredModuleNames ??= new Set(this.sourceFile.statements.flatMap(statement => (ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement])
++            .flatMap(({ name }) => name && ts.isIdentifier(name) && this.range(name) ? [name.text] : [])));
++    }
++    isGeneratedMember(node) {
++        return ts.isObjectLiteralElement(node) && isGeneratedObject(node.parent);
++    }
+     isComponentDeclaration(node) {
+         if (node.getSourceFile() !== this.sourceFile) {
+             return false;
+@@ -252,8 +323,8 @@ class SvelteSourceInfo {
+         if (node.getSourceFile() !== this.sourceFile) {
+             return false;
+         }
+-        if (ts.isTypeAliasDeclaration(node)) {
+-            return node.name.text === '$$ComponentProps';
++        if (ts.isTypeAliasDeclaration(node) || ts.isJSDocTypedefTag(node)) {
++            return node.name?.getText() === '$$ComponentProps';
+         }
+         if (ts.isObjectLiteralExpression(node)) {
+             const property = node.parent;
+@@ -280,7 +351,8 @@ class SvelteSourceInfo {
+             isRenderPropsProperty(property));
+     }
+     canonicalDeclaration(node) {
+-        if (ts.isFunctionDeclaration(node) && node.name?.text === '$$render') {
++        if (isRenderFunction(node) || isRenderBlock(node)) {
++            // The instance script's declarations are written at the top of the component.
+             return this.sourceFile;
+         }
+         if (ts.isTypeLiteralNode(node) && ts.isTypeAliasDeclaration(node.parent)) {
+@@ -288,7 +360,15 @@ class SvelteSourceInfo {
+             // typeLiteral counter would make prop symbols vary between projects.
+             return node.parent;
+         }
+-        return this.storeDeclarations.get(node) ?? node;
++        if (ts.isTypeLiteralNode(node)) {
++            const typedef = documentedType(node);
++            if (typedef && this.isComponentPropsDeclaration(typedef)) {
++                return typedef;
++            }
++        }
++        // `export let label` is the prop. Uses inside the component and attributes
++        // outside it refer to one declaration.
++        return this.legacyProps.get(node) ?? this.storeDeclarations.get(node) ?? node;
+     }
+     originalPosition(generatedOffset) {
+         if (!this.sourceMap) {
+@@ -296,20 +376,20 @@ class SvelteSourceInfo {
+         }
+         this.traceMap ??= new TraceMap(this.sourceMap);
+         const generated = this.sourceFile.getLineAndCharacterOfPosition(generatedOffset);
+-        const original = originalPositionFor(this.traceMap, {
+-            line: generated.line + 1,
+-            column: generated.character,
+-        });
+-        if (original.source === null ||
+-            original.line === null ||
+-            original.column === null) {
++        const { line, character } = generated;
++        const segment = traceSegment(this.traceMap, line, character);
++        // Written text has a segment for each character. Between two segments lies
++        // generated text, which has no position of its own.
++        if (!segment || segment.length === 1 || segment[0] !== character) {
+             return undefined;
+         }
+-        return {
+-            source: original.source,
+-            line: original.line - 1,
+-            column: original.column,
+-        };
++        // A search from above ends at the last of several segments for one position.
++        const last = originalPositionFor(this.traceMap, { line: line + 1, column: character, bias: LEAST_UPPER_BOUND });
++        if (last.line !== segment[2] + 1 || last.column !== segment[3]) {
++            this.ambiguousMapping = true;
++            return undefined;
++        }
++        return { source: segment[1], line: segment[2], column: segment[3] };
+     }
+     rangeForName(node, line, column) {
+         const lineText = this.lines[line];
+@@ -330,7 +410,7 @@ class SvelteSourceInfo {
+         const declarations = new Map();
+         const generatedStores = [];
+         const visit = (node) => {
+-            if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
++            if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
+                 if (node.name.text.startsWith('$') && !this.range(node.name)) {
+                     generatedStores.push(node);
+                 }
+@@ -357,7 +437,7 @@ class SvelteSourceInfo {
+             }
+         }
+     }
+-    collectLegacyPropRanges() {
++    collectLegacyProps() {
+         // svelte2tsx does not source-map names in its generated legacy props type.
+         // Reuse the corresponding top-level $$render variable range so the Props
+         // member gets a definition on the original `export let` declaration.
+@@ -367,21 +447,20 @@ class SvelteSourceInfo {
+                 ts.isIdentifier(node.name) &&
+                 ts.isVariableDeclarationList(node.parent) &&
+                 ts.isVariableStatement(node.parent.parent) &&
+-                ts.isBlock(node.parent.parent.parent) &&
+-                ts.isFunctionDeclaration(node.parent.parent.parent.parent) &&
+-                node.parent.parent.parent.parent.name?.text === '$$render') {
++                isRenderBlock(node.parent.parent.parent)) {
+                 const range = this.range(node.name);
+                 if (range) {
+-                    declarations.set(node.name.text, range);
++                    declarations.set(node.name.text, { declaration: node, range });
+                 }
+             }
+             else if (ts.isTypeLiteralNode(node) &&
+                 this.isComponentPropsDeclaration(node)) {
+                 for (const member of node.members) {
+                     if (ts.isPropertySignature(member) && member.name) {
+-                        const range = declarations.get(member.name.getText());
+-                        if (range) {
+-                            this.legacyPropRanges.set(member.name, range);
++                        const prop = declarations.get(member.name.getText());
++                        if (prop) {
++                            this.propRanges.set(member.name, prop.range);
++                            this.legacyProps.set(prop.declaration, member);
+                         }
+                     }
+                 }
+@@ -390,9 +469,10 @@ class SvelteSourceInfo {
+                 this.isComponentPropsDeclaration(node)) {
+                 for (const property of node.properties) {
+                     if (ts.isPropertyAssignment(property)) {
+-                        const range = declarations.get(property.name.getText());
+-                        if (range) {
+-                            this.legacyPropRanges.set(property.name, range);
++                        const prop = declarations.get(property.name.getText());
++                        if (prop) {
++                            this.propRanges.set(property.name, prop.range);
++                            this.legacyProps.set(prop.declaration, property);
+                         }
+                     }
+                 }
+@@ -401,20 +481,136 @@ class SvelteSourceInfo {
+         };
+         visit(this.sourceFile);
+     }
++    // For `let { label } = $props()` svelte2tsx writes a type, whose names have no position.
++    // The prop is defined where the component takes it.
++    collectUntypedProps() {
++        const taken = new Map();
++        const members = [];
++        const visit = (node) => {
++            if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && takesProps(node)) {
++                for (const { propertyName, name, dotDotDotToken } of node.name.elements) {
++                    const key = propertyName ?? name;
++                    if (!dotDotDotToken && (ts.isIdentifier(key) || ts.isStringLiteral(key))) {
++                        taken.set(key.text, key);
++                    }
++                }
++            }
++            if (ts.isTypeAliasDeclaration(node) && this.isComponentPropsDeclaration(node)) {
++                members.push(...writtenMembers(node.type));
++            }
++            for (const tag of node.jsDoc?.flatMap(({ tags }) => tags ?? []) ?? []) {
++                if (this.isComponentPropsDeclaration(tag) && tag.typeExpression && ts.isJSDocTypeExpression(tag.typeExpression)) {
++                    const documented = writtenMembers(tag.typeExpression.type);
++                    members.push(...documented);
++                    this.documentedNames.push(...documented.map(({ name }) => name));
++                }
++            }
++            ts.forEachChild(node, visit);
++        };
++        visit(this.sourceFile);
++        for (const { name } of members) {
++            const key = taken.get(name.text);
++            const range = key && !this.range(name) && this.range(key);
++            if (range) {
++                this.propRanges.set(name, range);
++            }
++        }
++    }
+ }
+-function isRenderPropsProperty(property) {
+-    if (property.name.getText() !== 'props') {
++// Whether a name is destructured into a constant at the top of the instance script. As in a
++// module, it belongs to the file. What $props() gives is defined as a prop instead.
++function isInstanceBinding(node) {
++    if (!ts.isBindingElement(node) || !ts.isIdentifier(node.name)) {
+         return false;
+     }
+-    const object = property.parent;
+-    const returnStatement = object?.parent;
+-    const block = returnStatement?.parent;
+-    const render = block?.parent;
+-    return (ts.isObjectLiteralExpression(object) &&
+-        ts.isReturnStatement(returnStatement) &&
+-        ts.isBlock(block) &&
+-        ts.isFunctionDeclaration(render) &&
+-        render.name?.text === '$$render');
++    let owner = node.parent;
++    while (!ts.isVariableDeclaration(owner)) {
++        if (!ts.isBindingElement(owner) && !ts.isBindingName(owner)) {
++            return false;
++        }
++        owner = owner.parent;
++    }
++    return ts.isVariableDeclarationList(owner.parent) &&
++        (owner.parent.flags & ts.NodeFlags.Const) !== 0 &&
++        ts.isVariableStatement(owner.parent.parent) &&
++        isRenderBlock(owner.parent.parent.parent) && !takesProps(owner);
++}
++function takesProps({ initializer }) {
++    return !!initializer && ts.isCallExpression(initializer) && initializer.expression.getText() === '$props';
++}
++// The JSDoc declaration whose type a type literal is, or is a part of.
++function documentedType(node) {
++    let owner = node.parent;
++    while (ts.isIntersectionTypeNode(owner) || ts.isParenthesizedTypeNode(owner) || ts.isJSDocTypeExpression(owner)) {
++        owner = owner.parent;
++    }
++    return ts.isJSDocTypedefTag(owner) ? owner : undefined;
++}
++// The members that a type spells out.
++function writtenMembers(type) {
++    if (ts.isIntersectionTypeNode(type)) {
++        return type.types.flatMap(writtenMembers);
++    }
++    return ts.isParenthesizedTypeNode(type) ? writtenMembers(type.type)
++        : ts.isTypeLiteralNode(type) ? type.members.filter(ts.isPropertySignature) : [];
++}
++// The helpers that svelte2tsx passes attributes to. Others can take an object that the
++// component wrote, such as `{#each { length: 3 } as _}`.
++const attributeHelpers = new Set([
++    '__sveltets_createSlot',
++    '__sveltets_2_cssProp',
++    '__sveltets_2_empty',
++    '__sveltets_2_createComponentAny',
++]);
++// Whether svelte2tsx wrote the object literal: the attributes of an element, a slot
++// or a component, or a part of the description that $$render returns.
++function isGeneratedObject(node) {
++    if (!ts.isObjectLiteralExpression(node)) {
++        return false;
++    }
++    if (isRenderResult(node)) {
++        return true;
++    }
++    const parent = node.parent;
++    if (ts.isCallExpression(parent)) {
++        const callee = parent.expression;
++        return ts.isIdentifier(callee)
++            ? attributeHelpers.has(callee.text)
++            : ts.isPropertyAccessExpression(callee) &&
++                callee.getText() === 'svelteHTML.createElement';
++    }
++    if (ts.isNewExpression(parent)) {
++        // const $$_xC = __sveltets_2_ensureComponent(X); new $$_xC({ props: {...} })
++        return isComponentConstructor(parent.expression);
++    }
++    if (!ts.isPropertyAssignment(parent)) {
++        return false;
++    }
++    const outer = parent.parent;
++    return ts.isNewExpression(outer.parent)
++        ? isGeneratedObject(outer)
++        : isPartOfRenderResult(outer);
++}
++function isComponentConstructor(node) {
++    return ts.isIdentifier(node) && node.text.startsWith('$$_');
++}
++function isPartOfRenderResult(object) {
++    return isRenderResult(object) ||
++        ts.isPropertyAssignment(object.parent) && isPartOfRenderResult(object.parent.parent);
++}
++function isRenderPropsProperty(property) {
++    return property.name.getText() === 'props' && isRenderResult(property.parent);
++}
++function isRenderResult(object) {
++    return ts.isObjectLiteralExpression(object) &&
++        ts.isReturnStatement(object.parent) &&
++        isRenderBlock(object.parent.parent);
++}
++function isRenderFunction(node) {
++    return ts.isFunctionDeclaration(node) && node.name?.text === '$$render';
++}
++function isRenderBlock(node) {
++    return ts.isBlock(node) && isRenderFunction(node.parent);
+ }
+ function hasTypeScriptScript(text) {
+     return /<script\b[^>]*\blang\s*=\s*(?:["'](?:ts|typescript)["']|(?:ts|typescript)\b)/i.test(text);

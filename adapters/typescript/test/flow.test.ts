@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, test } from "node:test";
+import { compareBytes } from "../src/contract.ts";
 import { copyFixture, engine, FIXTURES, LAUNCHER, readJson, readJsonl } from "./support/world.ts";
 
 type Row = Record<string, unknown>;
@@ -87,9 +88,11 @@ const L = "packages/lib/src/index.ts";
 const IMPORTS = "src/imports.test.ts";
 const REQUIRE_EQUALS = "src/require.spec.cts";
 const REQUIRE_JS = "src/__tests__/imports.cjs";
+const BADGE = "src/Badge.svelte";
 const COMMONJS = "src/commonjs.cjs";
 const FILES = [
   L,
+  BADGE,
   REQUIRE_JS,
   COMMONJS,
   F,
@@ -168,17 +171,9 @@ test("targets are the two configs, and each document is in its own project's", (
   );
 });
 
-test("documents: the configured source files, no Svelte and no import-only file", () => {
+test("documents: the configured source files and no import-only file", () => {
   const files = readJsonl(path.join(snapshot, "files.jsonl")).map((row) => row.path);
   assert.deepEqual(files, FILES);
-  assert.ok(
-    gaps.some(
-      (g) =>
-        g.gap === "skipped-file" &&
-        g.file === "src/Badge.svelte" &&
-        g.code === "unsupported-document",
-    ),
-  );
   assert.ok(!entities.some((row) => row.name === "onlyImported"));
   const externals = readJsonl(path.join(snapshot, "externals.jsonl"));
   assert.ok(
@@ -534,16 +529,19 @@ function rowOf(key: string): Row {
 }
 
 test("each file's module has a row whose outline is its top-level code", () => {
-  const modules = FILES.map((file) => at(file, path.basename(file), 0));
+  const modules = FILES.map((file) => at(file, path.basename(file), 0)).sort(compareBytes);
   assert.deepEqual(
     syntax.map((row) => row.key as string).filter((key) => key.endsWith("`/")),
     modules,
   );
   const legacy = at("src/legacy.js", "legacy.js", 0);
   const requireJs = at(REQUIRE_JS, "imports.cjs", 0);
-  for (const key of modules.filter((key) => key !== legacy && key !== requireJs)) {
+  const badge = at(BADGE, "Badge.svelte", 0);
+  const withCode = [legacy, requireJs, badge];
+  for (const key of modules.filter((key) => !withCode.includes(key))) {
     assert.deepEqual(rowOf(key).outline, [], key);
   }
+  assert.deepEqual(rowOf(badge).outline, [{ k: "opaque", range: [4, 0, 4, 19] }]);
   assert.deepEqual(rowOf(requireJs).outline, [
     { k: "call", range: [0, 35, 0, 61], callee: [0, 35, 0, 42] },
   ]);
@@ -587,5 +585,12 @@ test("an import alone does not give the file a project input or a document", () 
   assert.deepEqual(
     gaps.filter((gap) => gap.code === "unobserved-source").map((gap) => gap.file),
     ["extra/only-imported.ts"],
+  );
+});
+
+test("a component that does not compile is a gap, and the other one is a document", () => {
+  assert.deepEqual(
+    gaps.filter((gap) => gap.code === "component-transform-failed").map((gap) => gap.file),
+    ["src/Broken.svelte"],
   );
 });

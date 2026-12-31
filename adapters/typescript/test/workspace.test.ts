@@ -322,10 +322,7 @@ test("jsconfig can index a Svelte project alongside an empty reference", (t) => 
     "Badge.svelte": "<script>export let label;</script>\n<span>{label}</span>\n",
   });
   const indexed = index(t, root, "base");
-  assert.deepEqual(indexed.result.layers.base, {
-    status: "ok",
-    skipped: [{ file: "Badge.svelte", code: "unsupported-document" }],
-  });
+  assert.deepEqual(indexed.result.layers.base, { status: "ok" });
 });
 
 test("jsconfig reports a child indexer failure when every file exceeds the size limit", (t) => {

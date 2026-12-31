@@ -2,7 +2,8 @@
 
 import ts from "typescript";
 import { directivesOf } from "./directives.ts";
-import { nodeRange, type IndexedDocument, type Range } from "./positions.ts";
+import { nodeRange, type Range } from "../ranges.ts";
+import type { IndexedDocument } from "./positions.ts";
 
 export interface OutlineNode {
   k: "branch" | "arm" | "loop" | "exit" | "await" | "closure" | "call" | "jsx" | "opaque";

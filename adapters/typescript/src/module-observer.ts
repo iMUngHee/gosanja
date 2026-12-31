@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { ProjectIndexer } from "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js";
 import ts from "typescript";
 import type { Site } from "./contract.ts";
+import { nodeRange, scipRange } from "./ranges.ts";
 
 const output = process.env.GOSANJA_UNRESOLVED_MODULES;
 if (output === undefined) throw new Error("the module observation output path is required");
@@ -47,9 +48,10 @@ ProjectIndexer.prototype.index = function () {
 
   try {
     for (const file of files) {
-      if (!this.indexedFiles.has(file) || file.endsWith(".svelte")) continue;
+      if (!this.indexedFiles.has(file)) continue;
       const source = this.program.getSourceFile(file);
       if (source === undefined) continue;
+      const info = this.sourceInfos.get(source);
       const rel = path.relative(this.options.cwd, file);
       const starts = new Set<number>();
       for (const specifier of [...source.imports, ...emptyModuleSpecifiers(source)]) {
@@ -66,19 +68,29 @@ ProjectIndexer.prototype.index = function () {
           continue;
         // The cache has physical resolutions and their exact import/require modes. The
         // checker also knows ambient modules, including wildcard declarations.
+        const ambient = this.checker.getSymbolAtLocation(specifier);
         if (
           specifier.text !== "" &&
           (this.program.getResolvedModuleFromModuleSpecifier(specifier, source)?.resolvedModule !==
             undefined ||
-            this.checker.getSymbolAtLocation(specifier) !== undefined)
+            (ambient !== undefined &&
+              // A project without its dependencies has none of the framework's modules. The
+              // copy beside the transformer declares them for component types alone.
+              !ambient.declarations?.every(
+                (declaration) =>
+                  this.sourceInfos.get(declaration.getSourceFile())?.isOwnFramework === true,
+              )))
         )
           continue;
         const start = specifier.getStart(source);
         if (starts.has(start)) continue;
         starts.add(start);
-        const from = source.getLineAndCharacterOfPosition(start);
-        const to = source.getLineAndCharacterOfPosition(specifier.end);
-        sites.push([rel, from.line, from.character, to.line, to.character]);
+        // An import that a transformer generated has no written range.
+        const range =
+          info === undefined
+            ? nodeRange(source, specifier)
+            : scipRange(info.range(specifier) ?? []);
+        if (range !== undefined) sites.push([rel, ...range]);
       }
     }
   } catch (error) {

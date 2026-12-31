@@ -44,7 +44,7 @@ fn by_file(settings: &str, allowed: &[(&str, &str, &str)]) -> String {
         .map(|(from, to, scope)| format!("{{ from = {from:?}, to = {to:?}{scope} }}"))
         .collect();
     format!(
-        "format-version = 1\n[scope]\ninclude = [\".\"]\nexclude = [\"src/Badge.svelte\"]\n\
+        "format-version = 1\n[scope]\ninclude = [\".\"]\nexclude = [\"src/Broken.svelte\"]\n\
          selected-builds-only = true\n\
          [[rule]]\nname = \"files\"\nkind = \"allowed-dependencies\"\ngroup-by = \"file\"\n\
          target-placement = \"direct-definition\"\n{settings}\nallowed = [{}]\n",

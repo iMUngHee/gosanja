@@ -4,6 +4,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
   import type { Index } from "@scip-code/scip";
   import type {
     Declaration,
+    Node,
     ParsedCommandLine,
     SourceFile,
     ScriptTarget,
@@ -14,6 +15,17 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
     CreateSourceFileOptions,
     CompilerHost,
   } from "typescript";
+
+  interface SourceInfo {
+    readonly fileName: string;
+    /** The transformer rejected the component, which has no document. */
+    readonly transformFailed?: boolean;
+    /** Some generated text maps to more than one written position and was left out. */
+    readonly ambiguousMapping?: boolean;
+    /** A declaration file that the project does not use itself. */
+    readonly isOwnFramework?: boolean;
+    range(node: Node): number[] | undefined;
+  }
 
   export class ProjectIndexer {
     constructor(
@@ -32,7 +44,7 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
         sources: Map<string, [SourceFile | undefined, ScriptTarget | CreateSourceFileOptions]>;
         parsedCommandLines: Map<string, ParsedCommandLine>;
         indexedFiles: Set<string>;
-        sourceInfos: Map<SourceFile, unknown>;
+        sourceInfos: Map<SourceFile, SourceInfo>;
       },
     );
     readonly packages: { selectedSource?: (file: string) => string };
@@ -42,6 +54,8 @@ declare module "@sourcegraph/scip-typescript/dist/src/ProjectIndexer.js" {
     readonly config: ParsedCommandLine;
     readonly options: { readonly cwd: string };
     readonly indexedFiles: ReadonlySet<string>;
+    /** Component files, and the framework's declarations beside their transformer. */
+    readonly sourceInfos: ReadonlyMap<SourceFile, SourceInfo>;
     readonly program: {
       getSourceFile(
         fileName: string,

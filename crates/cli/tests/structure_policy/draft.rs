@@ -56,6 +56,10 @@ fn a_drafted_policy_allows_what_the_snapshot_shows() {
 include = ["."]
 
 [[module]]
+name = "Badge"
+paths = ["src/Badge.svelte"]
+
+[[module]]
 name = "commonjs"
 paths = ["src/commonjs.cjs"]
 

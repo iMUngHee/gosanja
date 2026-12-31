@@ -6,6 +6,25 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Adapters
+
+- The TypeScript adapter maps `.svelte` components: definitions and references of the script
+  and of the markup, each at its place in the component. An import and a tag refer to the
+  component, and an attribute to the prop it sets, so `gosanja impact` on a function finds the
+  components that use it. Before, each component was a `skipped-file` gap with the code
+  `unsupported-document`. Markup that holds code is an `opaque-region` gap of the syntax
+  layer, since calls in it are not read. A component that does not transform is a gap with
+  the code `component-transform-failed`, and one with a place that cannot be told apart from
+  another has the code `component-mapping-ambiguous`. See
+  [components](docs/adapters/typescript.md#components). Index a project with Svelte again
+  before comparing snapshots, since its components are new files of the map.
+- An import that a component cannot resolve is an `unresolved-module` gap, as in other files.
+- References to Svelte in a project with components go to the Svelte that the project has
+  installed. Without one, `import … from "svelte"` is an `unresolved-module` gap. Before, it
+  went to the copy that the adapter brings.
+- The adapter reports scip-typescript `0.6.2+gosanja.23`, and names `svelte2tsx` among the tools
+  of a project with components.
+
 ## 0.15.0
 
 `gosanja index` now says how many parts of a mixed project its adapter
