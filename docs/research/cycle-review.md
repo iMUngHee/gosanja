@@ -190,8 +190,12 @@ refer to, and the predicted sizes of the remaining groups. The output ends
 with the identity of the snapshot. If no individual removal splits a group,
 it says so. The four-file group after this edit was such a case.
 
-**Proposed for the cycle inspector of the viewer.** Offer the same list for
-the selected group.
+**Implemented in the viewer.** Open a cycle from Summary to see which
+directions would split it and how many pairs of files would lose mutual
+reachability. Select a direction to inspect the sites used for the estimate.
+The viewer refers readers to the command when the number of files times
+the number of directions exceeds 1,048,576. The command also gives the
+sizes of the groups that would remain.
 
 **Limits.** The simulation assumes no replacement edges. A real edit may
 introduce some. Thirty previously unobserved paths remained in review.
