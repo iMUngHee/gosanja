@@ -37,7 +37,9 @@ change may break compatibility, and an entry here says so when it does.
   names on a path such as `crate::order::Id` when they alone make a direction
   between two parts of one crate. They made 20 to 37 % of the directions in
   the drafts of four of Gosanja's own crates. A dependency between crates that
-  only such names show goes with them, and the draft names each one.
+  only such names show goes with them, and the draft names each one. A check
+  under such a draft does not see `use order::*` or the use of a module that
+  only re-exports an item.
 - An existing policy keeps its meaning. To get the same in one, add
   `exclude-target-kinds = ["rust:module"]` to its rule.
 

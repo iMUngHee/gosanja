@@ -20,10 +20,11 @@ gosanja structure draft ../map > gosanja.draft.toml
 gosanja structure check ../map --config gosanja.draft.toml
 ```
 
-`draft` prints a policy that allows every direction the snapshot shows. The check of the same snapshot
-finds no violation, and later a new direction between two modules is one. Read the draft, change it
-and keep it as `gosanja.toml`. Each line says how many references stand behind a direction. Modules that
-depend on each other in a circle are named above the rule.
+`draft` prints a policy that allows the directions the snapshot shows. The check of the same snapshot
+finds no violation, and later a new direction between two modules is one, apart from the exceptions
+listed below. Read the draft, change it and keep it as `gosanja.toml`. Each line says how many
+references stand behind a direction. Modules that depend on each other in a circle are named above the
+rule.
 
 ```text
 # These 2 modules depend on each other in a circle: helper, jsx.
@@ -59,7 +60,7 @@ Some things a check under the draft does not say:
   modules. When nothing else makes a direction between two parts of one crate, the draft leaves these
   references out with `exclude-target-kinds`, because `Id` has one of its own. This holds for the whole
   rule. The use of a module or a crate that only re-exports `Id` is lost with them, and so is
-  `pub use order::*`. The draft names the directions between crates that go this way. When it cuts no
+  `use order::*`. The draft names the directions between crates that go this way. When it cuts no
   crate into parts, it leaves nothing out.
 
 When the snapshot cannot judge a direction, such as one whose code may be a test, the draft leaves it

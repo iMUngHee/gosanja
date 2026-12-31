@@ -188,10 +188,12 @@ fn a_name_on_the_path_to_a_rust_item_makes_no_direction_inside_a_crate() {
         text.ends_with(
             "\n[[rule]]\nname = \"directions\"\nkind = \"allowed-dependencies\"\n\
              group-by = \"module\"\nexclude-tests = true\n\
-             # The names on the path to an item make no direction. The item itself does.\n\
+             # The names on the path to an item make no direction. The item itself does. \
+             The check does not see\n\
+             # `use order::*` or the use of a module that only re-exports the item.\n\
              exclude-target-kinds = [\"rust:module\"]\n\
-             # The check therefore does not see these directions between crates. \
-             Only such names show them:\n# user -> lib.\n\
+             # Nor does it see these directions between crates, which only such names show:\n\
+             # user -> lib.\n\
              allowed = [\n  { from = \"lib\", to = \"item\" }, # 1 reference\n]\n"
         ),
         "{text}"

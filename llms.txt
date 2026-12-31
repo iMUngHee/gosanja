@@ -39,8 +39,10 @@ pair and recomputes the diff. `unpack` restores `old/`, `new/` and
 `structure draft SNAPSHOT [DIRECTORY]...` prints a first policy: modules after the directories and
 the directions between them that the snapshot shows, with their reference counts. Write it to a new
 file and pass that with `--config`. The first lines name the largest directory that can be cut
-further and the command that cuts it, since a check does not look inside a module. Removing a
-direction is a decision for the maintainers. It exits 0 when the policy is written.
+further and the command that cuts it, since a check does not look inside a module. When the modules
+are parts of one Rust crate, the draft can leave out references to `rust:module` and says in a comment
+what the check then does not see. Removing a direction is a decision for the maintainers. It exits 0
+when the policy is written.
 `structure diagram SNAPSHOT` prints the modules of a policy and the directions between them as a
 Mermaid flowchart for a Markdown file. It leaves out allowed directions that other arrows already
 lead along and lists them in comments. It exits 0 whatever the verdict. Ask `structure check` for that.

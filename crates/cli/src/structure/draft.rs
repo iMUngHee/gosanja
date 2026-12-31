@@ -569,7 +569,8 @@ impl Display for Draft<'_> {
         if !self.excluded_kinds.is_empty() {
             writeln!(
                 f,
-                "# The names on the path to an item make no direction. The item itself does.\n\
+                "# The names on the path to an item make no direction. The item itself does. The check does not see\n\
+                 # `use order::*` or the use of a module that only re-exports the item.\n\
                  exclude-target-kinds = [{}]",
                 listed(self.excluded_kinds, |kind| quoted(kind), ", ")
             )?;
@@ -578,7 +579,7 @@ impl Display for Draft<'_> {
             let arrow = |(from, to): &(&str, &str)| format!("{} -> {}", plain(from), plain(to));
             writeln!(
                 f,
-                "# The check therefore does not see these directions between crates. Only such names show them:\n\
+                "# Nor does it see these directions between crates, which only such names show:\n\
                  # {}.",
                 listed(&self.hidden, arrow, ", ")
             )?;
