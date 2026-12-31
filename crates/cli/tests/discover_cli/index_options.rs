@@ -167,7 +167,8 @@ fn layer_lists_are_strict_and_do_not_participate_in_discovery() {
     );
     let run = index(&["--layers".as_ref(), "base,calls".as_ref()]);
     run.expect(2)
-        .says("several installed adapters have a marker file");
+        .says("several installed adapters have a marker file")
+        .says("these options:\n  --scope other=. --scope rust=.\n");
     for name in ["rust", "other"] {
         assert_eq!(run.record(name), strings(&["describe"]));
     }

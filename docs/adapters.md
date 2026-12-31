@@ -104,10 +104,19 @@ markers is a regular file directly in `<project>`.
 | Candidates | What happens |
 | --- | --- |
 | exactly one | it is run |
-| none | exit code 2, with the installed adapters and their markers |
-| several | exit code 2, naming them; choose one with `--adapter` |
+| none | exit code 2, with the installed adapters, their markers and how many folders below `<project>` have one |
+| several | exit code 2, naming them; choose one with `--adapter`, or give a `--scope` for each |
 
 When the engine refuses, nothing is written: a snapshot already at `--out` stays as it was.
+
+The other installed adapters may have projects in folders below. The engine maps none of them by
+itself. It says how many there are and gives the path of one, in
+[what the run prints](#what-a-run-prints) or in the refusal, with an example of the `--scope`
+options that map several together. A folder inside another project of the same adapter is not
+counted. Hidden folders, folders that a `.gitignore` in the tree names, caches marked with a
+`CACHEDIR.TAG`, `node_modules` and `vendor` are not searched, and links are not followed. A folder
+is passed over when it cannot be read, when its name is not Unicode text, or when its `.gitignore`
+is a link, no ordinary file or larger than 1 MiB. With `--adapter` the engine does not look.
 
 To choose yourself:
 
@@ -141,6 +150,17 @@ that one adapter could not account for is not mentioned when another scope has i
 does not. When there is nothing of this kind, the run prints `No file, build or layer is reported
 missing.` That repeats what the adapter and the engine recorded. It does not show that the adapter
 found every file.
+
+When the engine chose the adapter, the list also counts the projects below the root that other
+installed adapters would read, and an example of the options that map them together follows:
+
+```text
+  2 projects that the typescript adapter reads, such as viewer/web
+Map them together with these options:
+  --scope rust=. --scope typescript=viewer/web
+```
+
+These projects are not rows of `gaps.jsonl`.
 
 Lines after that list the layers that `--layers` left out, what an adapter noted about a layer that
 it completed, and how many other gaps there are, with their most frequent kinds. These concern

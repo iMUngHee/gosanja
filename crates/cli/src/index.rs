@@ -8,7 +8,8 @@ use gosanja_schema::contract::{BuildSelection, LayerRequest};
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, tell, usage, write_stdout};
 use crate::discover;
-use crate::discover::command::{automatic, named};
+use crate::discover::command::{Chosen, automatic, named};
+use crate::discover::nested::nested;
 use crate::structure::AttachmentPolicy;
 
 mod account;
@@ -99,7 +100,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         decided = Some(failure);
         io::Error::other("decided")
     };
-    let mut account = String::new();
+    let mut written = None;
     let published = output.publish(|stage| {
         let cache =
             adapter_cache(root, out).map_err(|e| decide(fail(INPUT_FAILED, e.to_string())))?;
@@ -108,8 +109,11 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         }
         let policy =
             AttachmentPolicy::from_root(root, output.omit_structure).map_err(&mut decide)?;
-        let described = match adapter_argument {
-            Some(which) => named(which.as_os_str()),
+        let Chosen { described, others } = match adapter_argument {
+            Some(which) => named(which.as_os_str()).map(|described| Chosen {
+                described,
+                others: Vec::new(),
+            }),
             None => automatic(root),
         }
         .map_err(&mut decide)?;
@@ -148,8 +152,9 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             };
             decide(fail(code, error.to_string()))
         })?;
-        account = Account::of(out, &snapshot).to_string();
-        output.save(stage, &snapshot, &sources, policy)
+        output.save(stage, &snapshot, &sources, policy)?;
+        written = Some((snapshot, others));
+        Ok(())
     });
     published.map_err(|e| {
         if let Some(failure) = decided {
@@ -157,7 +162,10 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         }
         fail(e.exit_code(), e.to_string())
     })?;
-    tell_account(&account);
+    if let Some((snapshot, others)) = written {
+        let beside = nested(root, &others);
+        tell_account(&Account::of(out, &snapshot).beside(&beside).to_string());
+    }
     Ok(())
 }
 

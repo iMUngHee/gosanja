@@ -487,6 +487,7 @@ dependencies = [
  "gosanja-core",
  "gosanja-schema",
  "gosanja-structure-graph",
+ "ignore",
  "regex",
  "serde",
  "serde_json",

@@ -98,7 +98,8 @@ the map and the source files it was made from, so whoever gets it can read them;
   [what it does to your project](docs/adapters/rust.md#what-it-does-to-your-project).
 - Install a TypeScript project's own dependencies first. Without them the map can miss links.
 - For a project with several languages, name one adapter with `--adapter`, or map them together
-  with [a `--scope` for each](docs/adapters.md#several-adapter-scopes).
+  with [a `--scope` for each](docs/adapters.md#several-adapter-scopes). A run that chose its own
+  adapter says how many projects of the others lie below the root, and where one is.
 
 When it is done, the command says how much the map holds and what is not in it, such as files for
 another platform. What could not be established is recorded as a gap, which the viewer counts and

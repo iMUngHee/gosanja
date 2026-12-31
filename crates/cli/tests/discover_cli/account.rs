@@ -177,6 +177,80 @@ fn a_file_that_another_scope_has_is_not_told_as_unaccounted_for() {
     assert!(!text.contains("sub/src/lib.rs"), "{text}");
 }
 
+/// Gives each folder an empty file of the name.
+fn place(root: &Path, file: &str, folders: &[&str]) {
+    for folder in folders {
+        fs::create_dir_all(root.join(folder)).expect("mkdir");
+        fs::write(root.join(folder).join(file), "").expect("write");
+    }
+}
+
+#[test]
+fn projects_that_other_adapters_read_are_named_with_the_scopes_that_map_them() {
+    let world = World::new();
+    let root = world.project("project");
+    let rust = world.install("rust", &Fake::markers(RUST));
+    world.install("go", &Fake::markers(GO));
+    world.install("ts", &Fake::markers(r#"["tsconfig.json"]"#));
+    place(&root, "tsconfig.json", &["web"]);
+    place(
+        &root,
+        "go.mod",
+        &[
+            "tools/lint",
+            "services/api",
+            // A part of the project above it, or not the project's own.
+            "services/api/plugin",
+            ".cache/x",
+            "node_modules/x",
+            "vendor/x",
+            "generated/x",
+            "build/x",
+        ],
+    );
+    fs::write(root.join(".gitignore"), "generated/\n").expect("write");
+    fs::write(root.join("build/CACHEDIR.TAG"), "").expect("write");
+    let run = world.index(&root, &world.base().join("out"));
+    run.expect(0);
+    let text = run.stdout();
+    for line in [
+        "Not in it:",
+        "  2 projects that the go adapter reads, such as services/api",
+        "  1 project that the ts adapter reads, web",
+        "Map them together with these options:",
+        "  --scope rust=. --scope go=services/api --scope ts=web",
+    ] {
+        has_line(&text, line);
+    }
+    assert_eq!(run.record("go"), ["describe"]);
+
+    // Naming an adapter asks no other one.
+    let named = world.index_with(rust.as_os_str(), &root, &world.base().join("named"));
+    named.expect(0);
+    has_line(
+        &named.stdout(),
+        "No file, build or layer is reported missing.",
+    );
+}
+
+#[test]
+fn a_folder_that_a_shell_would_read_as_more_than_a_name_is_in_no_command() {
+    let world = World::new();
+    let root = world.project("project");
+    world.install("rust", &Fake::markers(RUST));
+    world.install("go", &Fake::markers(GO));
+    place(&root, "go.mod", &["$(id)"]);
+    let run = world.index(&root, &world.base().join("out"));
+    run.expect(0);
+    let text = run.stdout();
+    has_line(&text, "  1 project that the go adapter reads, $(id)");
+    assert_eq!(text.matches("$(id)").count(), 1, "{text}");
+    has_line(
+        &text,
+        "Map them together with --scope <adapter>=<folder> for each.",
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_map_that_nobody_can_read_about_is_written_all_the_same() {

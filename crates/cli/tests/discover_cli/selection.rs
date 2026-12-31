@@ -85,6 +85,30 @@ fn no_marker_present_names_every_usable_adapter_and_the_alternatives() {
 }
 
 #[test]
+fn a_root_without_a_marker_names_the_projects_below_it() {
+    let (world, root, out) = two_adapters();
+    let project = |folder: &str, file: &str| {
+        fs::create_dir(root.join(folder)).expect("mkdir");
+        fs::write(root.join(folder).join(file), "").expect("write");
+    };
+    project("server", "go.mod");
+    refused_unchanged(&world, &root, &out, 2)
+        .says("go: markers go.mod, found in server")
+        .says(&format!("index it with --root {}/server", root.display()));
+    project("agent", "go.mod");
+    refused_unchanged(&world, &root, &out, 2)
+        .says("go: markers go.mod, found in 2 folders such as agent")
+        .says(
+            "index one with --root <folder>, or several together with options such as:\n  \
+             --scope go=agent --scope go=server\n",
+        );
+    project("core", "Cargo.toml");
+    refused_unchanged(&world, &root, &out, 2)
+        .says("rust: markers Cargo.toml, found in core")
+        .says("\n  --scope go=agent --scope rust=core\n");
+}
+
+#[test]
 fn nothing_usable_installed_is_said_so() {
     let world = World::new();
     let root = world.dir("project");
@@ -123,7 +147,9 @@ fn several_candidates_are_named_in_name_order() {
     fs::write(root.join("Cargo.toml"), "").expect("write");
     fs::write(root.join("go.mod"), "").expect("write");
     let run = refused_unchanged(&world, &root, &out, 2);
-    run.says("go, rust").says("--adapter");
+    run.says("go, rust")
+        .says("--scope go=. --scope rust=.")
+        .says("--adapter");
     assert_eq!(run.record("rust"), strings(&["describe"]));
     assert_eq!(run.record("go"), strings(&["describe"]));
 

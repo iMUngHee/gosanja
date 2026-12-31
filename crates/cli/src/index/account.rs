@@ -12,6 +12,7 @@ use gosanja_core::write::enum_name;
 use gosanja_schema::snapshot::{EntityRow, FileRow, GapKind, GapRow, Layer, LayerState, Scope};
 
 use crate::command::Count;
+use crate::discover::nested::{Nested, scopes};
 use crate::discover::{one_line, path_line};
 
 #[cfg(test)]
@@ -28,9 +29,16 @@ pub(super) struct Account<'a> {
     relations: usize,
     scopes: &'a [Scope],
     gaps: &'a [GapRow],
+    /// Projects under the root that no adapter of this run read.
+    beside: &'a [Nested],
 }
 
 impl<'a> Account<'a> {
+    pub(super) fn beside(mut self, projects: &'a [Nested]) -> Self {
+        self.beside = projects;
+        self
+    }
+
     pub(super) fn of(out: &'a Path, snapshot: &'a Snapshot) -> Self {
         Self {
             out,
@@ -40,6 +48,7 @@ impl<'a> Account<'a> {
             relations: snapshot.relations.len(),
             scopes: std::slice::from_ref(&snapshot.scope),
             gaps: &snapshot.gaps,
+            beside: &[],
         }
     }
 
@@ -52,6 +61,7 @@ impl<'a> Account<'a> {
             relations: snapshot.relations().len(),
             scopes: snapshot.scopes(),
             gaps: snapshot.gaps(),
+            beside: &[],
         }
     }
 }
@@ -316,6 +326,19 @@ impl Account<'_> {
             let scope = gaps.first().and_then(|gap| self.scope_of(gap));
             lack.told(scope, &gaps)
         }));
+        lines.extend(self.beside.iter().map(|one| {
+            let projects = Count(one.folders.len(), "project");
+            let such = if one.folders.len() > 1 {
+                " such as"
+            } else {
+                ""
+            };
+            let first = &one.folders[0];
+            format!(
+                "{projects} that the {} adapter reads,{such} {first}",
+                one.adapter
+            )
+        }));
         lines
     }
 
@@ -405,6 +428,19 @@ impl Display for Account<'_> {
             writeln!(f, "Not in it:")?;
             for lack in lacks {
                 writeln!(f, "  {}", one_line(&lack))?;
+            }
+        }
+        if !self.beside.is_empty() {
+            let chosen = self.scopes.iter().find_map(adapter);
+            match scopes(chosen, self.beside) {
+                // On a line of its own, so that it can be copied whole.
+                Some(scopes) => {
+                    writeln!(f, "Map them together with these options:\n  {scopes}")?;
+                }
+                None => writeln!(
+                    f,
+                    "Map them together with --scope <adapter>=<folder> for each."
+                )?,
             }
         }
         let left_out = self.not_requested();

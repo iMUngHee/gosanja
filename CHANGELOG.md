@@ -10,6 +10,14 @@ change may break compatibility, and an entry here says so when it does.
   property of a default held in a constant. A nested pattern reads both. A later read of
   the assignment result no longer points to the default. Reindex with the adapter's
   scip-typescript `0.6.2+gosanja.22` to see the corrected references.
+- `gosanja index --root <project>` says how many projects below the root other
+  installed adapters would read, where one of them is, and which `--scope`
+  options map several together. Before, a repository with a `Cargo.toml` at its
+  root and a web application in a folder gave a map of the Rust part and did not
+  mention the other. The refusal for a root without a marker file says the same
+  about the folders that have one, and the refusal for a root that several
+  adapters recognise shows the `--scope` options for it. The snapshot is
+  unchanged.
 - `held.pairs` in the report of a `no-cycles` rule leaves out the directions that are already
   observed. They hid the ones that could close a cycle.
 - The report of a `no-cycles` rule for workspace packages names references to another package that

@@ -61,6 +61,7 @@ fn told_with(files: &[FileRow], scopes: &[Scope], gaps: &[GapRow]) -> String {
         relations,
         scopes,
         gaps,
+        beside: &[],
     }
     .to_string()
 }

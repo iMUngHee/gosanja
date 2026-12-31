@@ -15,6 +15,7 @@ use gosanja_core::adapter::{self, AdapterError, Described, Invocation};
 use gosanja_schema::contract::AdapterManifest;
 
 pub(super) mod command;
+pub(super) mod nested;
 
 /// The file-name prefix of an adapter executable.
 pub const PREFIX: &str = "gosanja-adapter-";
