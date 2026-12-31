@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -26,6 +27,18 @@ pub(super) fn checked_with_policy(path: &Path) -> Result<(Checked, (Instant, Str
         .attached_policy(&files)
         .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
     Ok((snapshot, (start, policy)))
+}
+
+/// The stored text of each file, by path.
+pub(super) type Sources = BTreeMap<String, Vec<u8>>;
+
+/// Reads a snapshot and the sources stored with it, if there are any.
+pub(super) fn checked_with_sources(path: &Path) -> Result<(Checked, Option<Sources>), Failure> {
+    let (checked, mut input, _) = read(path)?;
+    let sources = input
+        .read_sources(&checked.snapshot.files)
+        .map_err(|error| fail(INPUT_FAILED, format!("{}: {error}", path.display())))?;
+    Ok((checked, sources))
 }
 
 fn read(path: &Path) -> Result<(Checked, Input, SnapshotFiles), Failure> {

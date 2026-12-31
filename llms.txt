@@ -24,6 +24,11 @@ attachment or evaluates a bare policy in the input directory, or one
 selected with `--config` when there are no structure members. Use
 `--without-structure-report` to skip the policy and report on either
 export. See [snapshot bundles](spec/snapshot-bundle.md).
+`impact SNAPSHOT TARGET...` prints what can depend on a definition or a file: the lines that use
+it, the definitions that reach those and the files whose tests do, nearest first. A target is
+`path:line`, a path or a name such as `Repository.Save`. Ask it before you change something and to
+choose tests after. Read its last section, which names the places where a use can be missing. The
+line numbers are those of the snapshot, so index again after edits. The text is no fixed format.
 `diff OLD NEW` prints which files gained or lost a dependency on another file,
 with a first line for each, and writes nothing. The text is for people. Add
 `--out <dir>` for the complete rows.
@@ -103,6 +108,7 @@ allowed = []
 gosanja index --scip project/index.scip --root project --out baseline  # exit 0
 gosanja index --scip project/index.scip --root project --out candidate  # exit 0
 gosanja validate candidate --root project  # exit 0
+gosanja impact candidate src/lib.rs  # exit 0
 gosanja diff baseline candidate --out delta  # exit 0
 gosanja structure check candidate --config policy.toml --format json  # exit 0
 gosanja structure explain candidate src/lib.rs --config policy.toml --format json  # exit 0
@@ -128,6 +134,7 @@ gosanja structure explain --config-only src/lib.rs --config policy.toml --format
 
 - [Quick start](README.md)
 - [Adapter discovery, options, and prerequisites](docs/adapters.md)
+- [What a change can affect](docs/impact.md)
 - [Comparing snapshots](docs/diff.md)
 - [Structure policy and command usage](docs/structure-policy.md)
 

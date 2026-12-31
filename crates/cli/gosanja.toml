@@ -30,6 +30,10 @@ name = "input"
 paths = ["crates/cli/src/input.rs"]
 
 [[module]]
+name = "impact"
+paths = ["crates/cli/src/impact.rs", "crates/cli/src/impact/"]
+
+[[module]]
 name = "structure"
 paths = [
   "crates/cli/src/structure.rs",
@@ -79,6 +83,7 @@ exclude-tests = true
 allowed = [
   { from = "entry", to = "command" },
   { from = "entry", to = "discovery" },
+  { from = "entry", to = "impact" },
   { from = "entry", to = "index" },
   { from = "entry", to = "snapshot-commands" },
   { from = "entry", to = "structure" },
@@ -89,6 +94,8 @@ allowed = [
   { from = "snapshot-commands", to = "command" },
   { from = "snapshot-commands", to = "structure" },
   { from = "input", to = "command" },
+  { from = "impact", to = "command" },
+  { from = "impact", to = "input" },
   { from = "structure", to = "command" },
   { from = "structure", to = "input" },
   { from = "structure", to = "policy" },

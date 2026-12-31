@@ -140,10 +140,13 @@ and evidence coverage judgments.
 
 The CLI entry point dispatches commands and sets process exits. Adapter
 discovery, indexing and snapshot commands own their calls into core. The
-structure command admits snapshots and evaluates rules. Release review uses the
-ordinary check and its coverage, recovering sites from the same projection when a
-new cycle needs an example. Its text renderer
-reads the resulting report and shared evidence. The [CLI module
+[impact command](impact.md) follows the relations of one snapshot from a
+definition to what depends on it. It reads the stored sources only to name
+places where the definition's word stands without a recorded use, and claims
+no use from them. The structure command admits snapshots and evaluates rules.
+Release review uses the ordinary check and its coverage, recovering sites from
+the same projection when a new cycle needs an example. Its text renderer reads
+the resulting report and shared evidence. The [CLI module
 policy](../crates/cli/gosanja.toml) checks these directions on the root
 Rust snapshot, alongside the root package policy.
 

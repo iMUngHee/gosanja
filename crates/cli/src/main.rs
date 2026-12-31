@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 mod command;
 mod discover;
+mod impact;
 mod index;
 mod input;
 mod snapshot;
@@ -53,7 +54,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         (Some("--help" | "-h" | "help"), []) => true,
         (
             Some(
-                "index" | "pack" | "unpack" | "validate" | "diff" | "llms" | "adapter"
+                "index" | "pack" | "unpack" | "validate" | "diff" | "impact" | "llms" | "adapter"
                 | "structure",
             ),
             [flag],
@@ -106,6 +107,11 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
             rest,
             &["--out"],
             &["--bundle"],
+        )?),
+        Some("impact") => impact::impact(&Options::parse_with_switches(
+            rest,
+            &["--depth"],
+            &["--all"],
         )?),
         Some("structure") => structure::run(rest),
         Some("llms") if rest.is_empty() => write_stdout(include_str!("../../../llms.txt")),

@@ -17,8 +17,13 @@ change may break compatibility, and an entry here says so when it does.
 - Cargo check errors include compiler locations and failure causes without the
   verbose compiler commands and progress lines. Later checks report new errors.
 
-### Reading stored sources
+### Asking what a change can affect
 
+- `gosanja impact <snapshot> <name | file | file:line>...` lists the lines that use a definition or
+  a file, counts the definitions that reach those and names the files whose tests do, the nearest
+  first. A call through an interface or trait counts for every implementation, and a definition in a
+  function counts with the function. A last section says where a use can be that the snapshot
+  lacks, such as text inside a macro. See [docs/impact.md](docs/impact.md).
 - Rust callers read the sources stored with a snapshot through `bundle::Input::read_sources`.
 
 ### TypeScript constructors and automatic JSX runtime

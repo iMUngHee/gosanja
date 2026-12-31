@@ -114,6 +114,16 @@ cd <gosanja checkout>/viewer/web
 npx --no-install vite preview
 ```
 
+## Ask what a change can affect
+
+```sh
+gosanja impact ../project.gj src/store/save.go:120
+```
+
+This lists the lines that use the definition around that line, counts what depends on those, and
+names the files whose tests reach it. It takes a name or a file as well. It also says where a use
+can be that the map lacks. [docs/impact.md](docs/impact.md) says how to read the answer.
+
 ## See what a change did
 
 Map the project before and after the change, then compare the two files:
@@ -139,6 +149,7 @@ To hold a project to a structure you declare, start at the
 | --- | --- |
 | [spec/](spec/README.md) | The snapshot, the adapter contract and the diff, with JSON Schemas |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the engine is cut and why |
+| [docs/impact.md](docs/impact.md) | Asking what can depend on a definition or a file |
 | [docs/diff.md](docs/diff.md) | Comparing two snapshots: the command, what a row claims, candidates |
 | [docs/structure-policy.md](docs/structure-policy.md) | Declaring a structure and checking a snapshot against it |
 | [viewer/README.md](viewer/README.md) | The web viewer: building it, hosting it and reading the map |
