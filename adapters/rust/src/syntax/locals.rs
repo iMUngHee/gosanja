@@ -7,8 +7,7 @@ use gosanja_schema::snapshot::{OutlineKind, OutlineNode};
 use scip::types::SymbolRole;
 use syn::visit::{self, Visit};
 
-use super::convert;
-use super::position::{Lines, range};
+use super::position::{Lines, convert, range};
 use super::std_macros::StdMacros;
 
 /// The local bindings the index gives the tokens of one file.

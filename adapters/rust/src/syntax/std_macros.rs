@@ -9,8 +9,7 @@ use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 use syn::{Expr, Ident, Pat, Token};
 
-use super::convert;
-use super::position::{Lines, range};
+use super::position::{Lines, convert, range};
 
 /// How a macro reads its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

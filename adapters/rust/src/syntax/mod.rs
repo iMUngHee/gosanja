@@ -20,13 +20,13 @@ use gosanja_schema::contract::{
 };
 use gosanja_schema::position::Range;
 use gosanja_schema::snapshot::OutlineNode;
-use scip::types::occurrence::{Typed_enclosing_range, Typed_range};
-use scip::types::{Occurrence, SymbolRole};
+use scip::types::SymbolRole;
 use sha2::{Digest, Sha256};
 
 use crate::path::canonical;
 use locals::Locals;
 use position::Lines;
+pub(crate) use position::convert;
 use std_macros::StdMacros;
 
 /// The syntax layer of one run.
@@ -408,57 +408,6 @@ impl Extents {
 /// not of a parameter, whose descriptor ends in `)`.
 pub(crate) fn is_entity(symbol: &str) -> bool {
     !symbol.starts_with("local ") && !symbol.ends_with(')')
-}
-
-/// An occurrence's name and enclosing ranges in characters, typed fields first as the engine
-/// reads them; `None` when one cannot be converted against the file.
-pub(crate) fn convert(
-    o: &Occurrence,
-    range: impl Fn(Range) -> Option<Range>,
-) -> Option<(Range, Option<Range>)> {
-    let name = match &o.typed_range {
-        Some(Typed_range::SingleLineRange(r)) => {
-            [r.line, r.start_character, r.line, r.end_character]
-        }
-        Some(Typed_range::MultiLineRange(r)) => {
-            [r.start_line, r.start_character, r.end_line, r.end_character]
-        }
-        _ => legacy(&o.range)?,
-    };
-    let enclosing = if o.symbol_roles & SymbolRole::Definition as i32 == 0 {
-        None
-    } else {
-        match &o.typed_enclosing_range {
-            Some(Typed_enclosing_range::SingleLineEnclosingRange(r)) => {
-                Some([r.line, r.start_character, r.line, r.end_character])
-            }
-            Some(Typed_enclosing_range::MultiLineEnclosingRange(r)) => {
-                Some([r.start_line, r.start_character, r.end_line, r.end_character])
-            }
-            _ if o.enclosing_range.is_empty() => None,
-            _ => Some(legacy(&o.enclosing_range)?),
-        }
-    };
-    let name = range(unsigned(name)?)?;
-    let enclosing = match enclosing {
-        Some(raw) => Some(range(unsigned(raw)?)?),
-        None => None,
-    };
-    Some((name, enclosing))
-}
-
-fn legacy(raw: &[i32]) -> Option<[i32; 4]> {
-    match *raw {
-        [line, start, end] => Some([line, start, line, end]),
-        [sl, sc, el, ec] => Some([sl, sc, el, ec]),
-        _ => None,
-    }
-}
-
-fn unsigned(raw: [i32; 4]) -> Option<Range> {
-    let [sl, sc, el, ec] = raw.map(|v| u32::try_from(v).ok());
-    let range = Range::new(sl?, sc?, el?, ec?);
-    (range.start() <= range.end()).then_some(range)
 }
 
 #[cfg(test)]
