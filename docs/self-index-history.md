@@ -1242,3 +1242,105 @@ gap counts and unreferenced candidates stayed the same.
 The 0.10.0 source has more entities here than in the previous release
 measurement. The new indexer records members of inline types that the
 previous one missed. Both columns here use that same new indexer.
+
+## diff (0.11.0 -> 0.11.1, tool-version: 0.11.1)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.11.0`,
+`b7e8aea3db0720f5db43b43cb212db8fdfa57a41`. The new source is the
+0.11.1 release source commit `97257103a61c66d1713bff7494ec7e0851d51683`.
+Gosanja 0.11.1 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.11.0 to 0.11.1)
+
+Both sides used Rust adapter 0.11.1 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.4` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.11.0 | 0.11.1 |
+| --- | ---: | ---: |
+| Indexed files | 250 | 251 |
+| Entities | 6,516 | 6,530 |
+| Externals | 2,219 | 2,219 |
+| Relations | 98,364 | 98,861 |
+| Source module pairs | 336 | 336 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 77 | 77 |
+| Gaps | 6,849 | 6,905 |
+| Open calls | 108 | 108 |
+
+The diff added 15 entities, removed 1 and changed 18. It added 552
+relation rows, removed 55 and found no rename candidates. One external
+row was added and one removed. The new file,
+`crates/cli/src/structure/report/steps.rs`, writes what resolves a
+held structure check. Of the other new definitions, one is split out
+of the text report. The rest shorten the Rust adapter's compile errors
+or test the two changes. The sets of source module pairs and
+unreferenced candidates stayed the same after ignoring line movement.
+
+All 56 additional gaps are opaque regions, 38 of them in integration
+tests. The new file accounts for 9 and the adapter's compile
+diagnostics for 9.
+Both snapshots have 16 unanchored rows, 15 skipped files or regions
+and 4 overlapping bodies. The package check covers the selected Linux
+build.
+
+### Go adapter (0.11.0 to 0.11.1)
+
+Both sources used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.11.0 | 0.11.1 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+The Go sources did not change. The diff found no changes or rename
+candidates. Both snapshots have 12 overlapping bodies and one skipped
+file in addition to the 22 open calls.
+
+### TypeScript adapter (0.11.0 to 0.11.1)
+
+Both sources used TypeScript adapter 0.4.2 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.21`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.11.0 | 0.11.1 |
+| --- | ---: | ---: |
+| Indexed files | 66 | 66 |
+| Entities | 2,104 | 2,106 |
+| Externals | 713 | 713 |
+| Relations | 6,950 | 6,966 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 42 | 42 |
+| Gaps and open calls | 10 | 15 |
+
+The diff added 3 entities, removed 1 and changed 1. It added 40
+relation rows, removed 24 and found no external changes or rename
+candidates. All of them are in `test/type-members.test.ts`, whose cases
+now share one helper. The 5 additional open calls are the calls of the
+function that this helper returns.
+
+The 0.11.0 source has 25 fewer entities and 22 fewer unreferenced
+candidates here than in the previous release measurement. The new
+indexer gives a member of an object literal the definition of the
+union member it stands for, where the previous one recorded a
+definition of its own. Both columns here use that same new indexer.
