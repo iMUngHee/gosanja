@@ -6,6 +6,24 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.16.0
+
+`gosanja index` maps Svelte and Astro components with the TypeScript
+adapter, and the calls that the Go compiler made direct with the Go
+adapter. `gosanja impact` follows a function through the components that
+use it, and the viewer colors their source.
+
+Components are new files of the map. Index a project that has some again
+before comparing its snapshots, and see whether its structure policy
+covers them. Other projects have nothing to change. A Go module takes
+longer to index, because the new layer compiles it;
+`--layers base,syntax,build` leaves the layer out.
+
+Gosanja and the Rust adapter are 0.16.0, the Go adapter 0.5.0 and the
+TypeScript adapter 0.6.0. The adapter contract remains 0.9. The
+snapshot, source set, bundle, diff and structure report formats are
+unchanged.
+
 ### What a change can affect
 
 - `gosanja impact` follows code outside every definition where other code takes its file as a

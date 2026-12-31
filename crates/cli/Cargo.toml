@@ -9,9 +9,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gosanja-core = { version = "0.15.0", path = "../core" }
-gosanja-schema = { version = "0.15.0", path = "../schema" }
-gosanja-structure-graph = { version = "0.15.0", path = "../structure-graph" }
+gosanja-core = { version = "0.16.0", path = "../core" }
+gosanja-schema = { version = "0.16.0", path = "../schema" }
+gosanja-structure-graph = { version = "0.16.0", path = "../structure-graph" }
 ignore = "0.4.35"
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
