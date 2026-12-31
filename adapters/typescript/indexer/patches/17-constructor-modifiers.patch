@@ -1,0 +1,52 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -118,9 +118,8 @@
+     //
+     // This code is directly based off src/services/goToDefinition.ts.
+     getTSSymbolAtLocation(node) {
+-        const rangeNode = ts.isConstructorDeclaration(node)
+-            ? (node.getFirstToken() ?? node)
+-            : node;
++        const rangeNode = this.occurrenceToken(node);
++        if (!rangeNode) return undefined;
+         let symbol = this.checker.getSymbolAtLocation(rangeNode);
+         // For C.prototype['member'] assignments the checker exposes the member on
+         // C's instance type, but not at the string literal itself.
+@@ -228,10 +227,22 @@
+             this.constructorReference(call.expression, declaration);
+         }
+     }
++    occurrenceToken(node) {
++        if (!ts.isConstructorDeclaration(node)) return node;
++        // A modifier may precede the constructor keyword.
++        return node.getChildren(this.sourceFile).find(child => child.kind === ts.SyntaxKind.ConstructorKeyword);
++    }
+     constructorReference(token, declaration) {
+         const range = token && this.sourceInfo.range(token);
+         if (!range) return;
+-        const symbol = this.scipSymbol(declaration);
++        let symbol = this.scipSymbol(declaration);
++        if ((symbol.isEmpty() || symbol.isLocal()) && ts.isConstructorDeclaration(declaration)) {
++            const owner = declaration.parent;
++            if (ts.isClassExpression(owner) && ts.isVariableDeclaration(owner.parent) &&
++                owner.parent.initializer === owner && ts.isIdentifier(owner.parent.name)) {
++                symbol = this.scipSymbol(owner.parent);
++            }
++        }
+         if (!symbol.isEmpty() && !symbol.isLocal()) {
+             this.pushOccurrence(create(OccurrenceSchema, { range, symbol: symbol.value }));
+         }
+@@ -273,11 +284,8 @@
+         return declarations?.includes(objectElement) ? undefined : declarations;
+     }
+     visitSymbolOccurrence(node, sym) {
+-        const isConstructor = ts.isConstructorDeclaration(node);
+-        // For constructors, this method is passed the declaration node and not the identifier node.
+-        // In either case, this method needs to get the range of the "name" of the declaration, for constructors we
+-        // get the firstToken which contains the text "constructor".
+-        const range = this.sourceInfo.range(isConstructor ? (node.getFirstToken() ?? node) : node);
++        const token = this.occurrenceToken(node);
++        const range = token && this.sourceInfo.range(token);
+         if (!range) {
+             return;
+         }

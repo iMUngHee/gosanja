@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript constructors with access modifiers
+
+- The current pin, scip-typescript `0.6.2+gosanja.16`, indexes constructors after
+  `public`, `protected` and `private` at the constructor keyword. Re-index to see
+  their definitions, calls and the references that belong to their bodies.
+  An inherited constructor of an anonymous class expression can also resolve
+  to the variable that holds the class.
+
 ### TypeScript automatic JSX runtime
 
 - With scip-typescript `0.6.2+gosanja.15`, JSX elements and fragments reference

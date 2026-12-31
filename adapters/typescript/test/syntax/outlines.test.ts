@@ -147,7 +147,7 @@ test("new names a declared constructor, an inherited one or the class itself", (
   // The index refers to the class itself at `Empty`, which declares no constructor.
   assert.deepEqual(rowAt(indexed.out, 5, 13)!.outline, [
     { k: "call", range: [5, 21, 5, 32], callee: [5, 25, 5, 30] },
-    { k: "call", range: [5, 34, 5, 48] },
+    { k: "call", range: [5, 34, 5, 48], callee: [5, 38, 5, 46] },
     { k: "call", range: [5, 50, 5, 65], callee: [5, 50, 5, 53] },
     { k: "call", range: [5, 67, 5, 78], callee: [5, 71, 5, 76] },
   ]);
@@ -160,13 +160,9 @@ test("new names a declared constructor, an inherited one or the class itself", (
       children: [{ k: "call", range: [6, 44, 6, 51] }],
     },
   ]);
-  // The modified constructor has no row; its body is the class's.
-  assert.deepEqual(rowAt(indexed.out, 2, 6)!.outline, [
-    {
-      k: "closure",
-      range: [2, 17, 2, 46],
-      children: [{ k: "call", range: [2, 40, 2, 43], callee: [2, 40, 2, 41] }],
-    },
+  assert.deepEqual(rowAt(indexed.out, 2, 6)!.outline, []);
+  assert.deepEqual(rowAt(indexed.out, 2, 24)!.outline, [
+    { k: "call", range: [2, 40, 2, 43], callee: [2, 40, 2, 41] },
   ]);
 });
 

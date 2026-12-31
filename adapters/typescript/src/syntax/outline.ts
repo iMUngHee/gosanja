@@ -247,10 +247,8 @@ function calleeOf(
     if (ts.isNewExpression(node) && symbol.endsWith("#") && !input.index.readsValue(range))
       return undefined;
     if (!symbol.endsWith(CONSTRUCTOR_SUFFIX)) return range;
-    // A constructor written after a modifier (`public constructor`) gets no definition from
-    // scip-typescript, which looks its symbol up at its first token, the modifier, and finds none
-    // (FileIndexer.js, 97 and 169). Where the index defines the class but not that constructor,
-    // the call would name a key no entity has.
+    // A class can have a definition even if its constructor is missing from the index.
+    // Do not publish a call to a constructor key that has no corresponding entity.
     const classSymbol = `${symbol.slice(0, -CONSTRUCTOR_SUFFIX.length)}#`;
     if (!input.defined.has(symbol) && input.defined.has(classSymbol)) return undefined;
   }

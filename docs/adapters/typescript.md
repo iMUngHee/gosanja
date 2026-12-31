@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.15`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.16`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -333,9 +333,8 @@ with a name. A constructor is anchored at its `constructor` keyword, where the i
 it. Ordinary rows exclude parameters, type parameters, members of object or type literals,
 and declarations without a name such as `export default function ()`. Numbered object
 properties can have a separate identity row as described above.
-scip-typescript gives no definition, and so no row, to a constructor written after a modifier
-(`public constructor()`), whose symbol it looks up at the modifier and does not find, or to a
-class member named by a number or a computed name (`42() {}`, `[Symbol.iterator]() {}`).
+A modifier such as `protected` starts the constructor body range. The name range
+covers only the `constructor` keyword. The indexer gives no definition to a class member named by a number or a computed name (`42() {}`, `[Symbol.iterator]() {}`).
 
 A row's `body` runs from the declaration's first token, its decorators included, to its last;
 a variable's runs over its statement when the statement declares it alone. The engine uses it
@@ -438,9 +437,9 @@ without a row, and a namespace's its statements.
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
 | `new X()` where `X` inherits a constructor declaration | `call` at `new` to the constructor selected by TypeScript. The reference at `X` still names the derived class |
 | `new X()` where `X` is a class with no constructor declaration in its chain | `call` to the class at `X`, a value read |
-| `super(…)` | `call` at `super` to the selected constructor, or to the named base class or constructor value (such as `Error`) when there is no constructor declaration |
+| `super(…)` | `call` at `super` to the selected constructor, or to the named base class or constructor value (such as `Error`) when there is no constructor declaration. An anonymous class expression assigned directly to a variable can be reached through that variable when the constructor has no global symbol |
 | `new X()` where `X` is a variable, property or function, such as `new Map()` | `call`, its callee `X`, which the index binds to that value |
-| `new X()` or `super(…)` for a constructor the index does not define (`public constructor`), and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
+| `new X()` or `super(…)` for a constructor the index does not define, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
 | a call whose callee name the index binds to two declarations, such as a method of two members of a union, one of which can be an inline type, a variable that two libraries declare (`URL` in the DOM library and `@types/node`), or a function written at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
 | a call or tagged template whose bare name binds to an unmodified local function in this outline | `call`, its `target` the binding name's range |
 | another call of a local or parameter, including a method of an object literal and a local bound by destructuring (`const [get, set] = pair()`) | `call` with an `open-call` gap at the callee when it has no indexed reference: the index keeps no locals, and the adapter does not follow which function the pattern took out of the value |
