@@ -6,6 +6,21 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.13.0
+
+Use `gosanja structure cycles` to find which dependencies could split
+a cycle. The viewer links each candidate to its source locations.
+Use `gosanja structure diagram` to draw the modules in a policy.
+
+Re-index Rust sources on both sides of a comparison to include
+`extern crate` references. Review changes in the recorded directions
+before updating a structure baseline.
+
+Gosanja and the Rust adapter are 0.13.0. The TypeScript adapter remains
+at 0.5.0, the Go adapter at 0.4.0 and the adapter contract at 0.9.
+The snapshot, source set, bundle, diff and structure report formats
+are unchanged.
+
 ### Reviewing a file cycle in the viewer
 
 - Summary and Compare exclude references to `rust:module` from cycle
