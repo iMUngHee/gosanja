@@ -125,11 +125,11 @@ impl<'a> Graph<'a> {
         counts
     }
 
-    fn uncertain_file(&mut self, groups: &[usize], outgoing_only: bool) {
+    /// Doubts every direction of the groups. What a file defines can be missing as well as what
+    /// it refers to.
+    fn uncertain_file(&mut self, groups: &[usize]) {
         if groups.is_empty() {
             self.impact.scope_unavailable = true;
-        } else if outgoing_only {
-            self.impact.outgoing.extend(groups);
         } else {
             self.impact.incident.extend(groups);
         }

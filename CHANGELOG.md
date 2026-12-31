@@ -18,6 +18,9 @@ change may break compatibility, and an entry here says so when it does.
 - The snapshot specification says that a `document-outside-root` gap with a `count` stands for
   documents whose path is not valid, such as `./src/lib.rs`, and the viewer's help on this gap says
   so too. What the engine records is the same.
+- A structure check holds the directions from and to a file with a `position-out-of-range` gap of the
+  base index. It held only those from the file, although the lost position can be that of a
+  definition which other files use. A check that passed with such a gap can now be indeterminate.
 
 ## 0.13.0
 

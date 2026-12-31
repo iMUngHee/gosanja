@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::support::{
     CYCLES, DIRECTIONS, FILES, assert_status, check, check_report, explain, gosanja, key,
-    path_text, read_rows, reference, snapshot, update_manifest, write_rows,
+    path_text, read_rows, refer_to_unplaced, reference, snapshot, update_manifest, write_rows,
 };
 
 #[test]
@@ -420,11 +420,10 @@ fn base_failure_and_position_loss_have_different_scope() {
         ],
     );
     let report = check(root, &current, None, 4);
-    assert_eq!(report["rules"][0]["coverage"]["held"]["count"], 2);
-    assert_eq!(
-        report["rules"][0]["coverage"]["held"]["outgoing"],
-        json!(["beta"])
-    );
+    let held = &report["rules"][0]["coverage"]["held"];
+    // Of the 4 directions at beta the policy allows the one from alpha.
+    assert_eq!(held["count"], 3, "{held}");
+    assert_eq!(held["incident"], json!(["beta"]));
     update_manifest(&current, |m| {
         m["scopes"][0]["layers"]["base"] = json!("failed");
     });
@@ -435,6 +434,36 @@ fn base_failure_and_position_loss_have_different_scope() {
     let term = String::from_utf8(term.stdout).expect("text");
     assert!(term.contains("base failed"));
     assert!(term.contains("(position-out-of-range) base"));
+
+    // An occurrence that is lost can be a definition, and then nothing refers to it.
+    let current = snapshot(
+        root,
+        "occurrence",
+        &[FILES[0], FILES[1], FILES[3]],
+        vec![],
+        &[
+            json!({"gap":"position-out-of-range", "file":"beta/lib.rs", "count":2, "src":"scip:fixture"}),
+        ],
+    );
+    let report = check(root, &current, None, 4);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 3, "{held}");
+    assert_eq!(held["incident"], json!(["beta"]));
+}
+
+#[test]
+fn a_target_without_a_place_holds_the_directions_from_its_users() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    let files = [FILES[0], FILES[1], FILES[3]];
+    let current = snapshot(root, "current", &files, vec![], &[]);
+    refer_to_unplaced(&current, &[("gamma", "gamma/lib.rs")]);
+    let report = check(root, &current, None, 4);
+    let held = &report["rules"][0]["coverage"]["held"];
+    assert_eq!(held["count"], 2, "{held}");
+    assert_eq!(held["outgoing"], json!(["gamma"]));
+    assert!(held.get("incident").is_none(), "{held}");
 }
 
 fn collision_snapshot(root: &Path) -> PathBuf {

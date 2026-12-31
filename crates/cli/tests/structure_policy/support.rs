@@ -171,6 +171,32 @@ pub(super) fn read_rows(dir: &Path, table: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Lets the files refer to a container that the snapshot gives no place.
+pub(super) fn refer_to_unplaced(dir: &Path, from: &[(&str, &str)]) {
+    let mut entities = read_rows(dir, "entities");
+    // Nothing in the snapshot is defined inside this container.
+    entities.push(
+        json!({"key":key("zz"), "role":"container", "name":"zz", "virtual":true,
+                         "src":"core:containment"}),
+    );
+    write_rows(dir, "entities", &entities);
+    let mut relations = read_rows(dir, "relations");
+    relations.extend(
+        from.iter()
+            .map(|&(name, file)| reference(name, "zz", file, &[9])),
+    );
+    relations.sort_by_key(|row| {
+        let end = |field: &str| row[field].as_str().map(str::to_owned);
+        (end("from"), end("to"))
+    });
+    write_rows(dir, "relations", &relations);
+    update_manifest(dir, |manifest| {
+        manifest["counts"]["entities"] = json!(entities.len());
+        manifest["counts"]["relations"] = json!(relations.len());
+    });
+    assert_status(&gosanja(dir, &["validate", "."]), 0);
+}
+
 /// Gives the snapshot an adapter with complete syntax and build layers, the given files a mark,
 /// and the gaps.
 pub(super) fn mark(dir: &Path, files: &[&str], gaps: &[Value]) {

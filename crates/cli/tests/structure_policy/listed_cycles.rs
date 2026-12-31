@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::support::{
-    WORKSPACE, assert_status, gosanja, key, mark, path_text, read_rows, reference, snapshot,
-    update_manifest, write_rows,
+    WORKSPACE, assert_status, gosanja, key, mark, path_text, read_rows, refer_to_unplaced,
+    reference, snapshot, update_manifest, write_rows,
 };
 
 /// Two triangles that hold each other over 2 and 1 directions, a pair, a file that uses both, and
@@ -460,9 +460,8 @@ fn what_the_snapshot_does_not_settle_is_named() {
     assert!(text.contains(&open), "{text}");
     assert!(!text.contains(MORE), "{text}");
     // Only what the file refers to is in doubt.
-    let moved = json!({"gap":"position-out-of-range", "file":"a/3.rs", "layer":"base", "count":2,
-                       "src":"adapter:fixture/base"});
-    world(root, "from", &[moved]);
+    let map = world(root, "from", &[]);
+    refer_to_unplaced(&map, &[("a3", "a/3.rs")]);
     let text = cycles(root, &["from"]);
     assert_eq!(text.matches(MORE).count(), 1, "{text}");
     assert!(

@@ -6,8 +6,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::support::{
-    CYCLES, WORKSPACE, assert_status, gosanja, mark, path_text, reference, snapshot,
-    update_manifest, write_rows,
+    CYCLES, WORKSPACE, assert_status, gosanja, mark, path_text, refer_to_unplaced, reference,
+    snapshot, update_manifest, write_rows,
 };
 
 const MODULES: &[&str] = &["alpha", "beta", "class", "delta-x", "gamma"];
@@ -393,8 +393,8 @@ fn a_module_with_missing_evidence_is_dashed_when_a_check_holds_its_directions() 
     let root = tmp.path();
     let modules = ["alpha", "beta", "gamma"];
     let lost = |name: &str| json!({"gap":"source-unavailable", "file":format!("{name}/lost.rs"), "src":"scip:fixture"});
-    let shifted = json!({"gap":"position-out-of-range", "file":"gamma/lib.rs",
-                         "count":1, "src":"scip:fixture"});
+    let moved = json!({"gap":"position-out-of-range", "file":"gamma/lib.rs",
+                       "count":1, "src":"scip:fixture"});
     let outside = json!({"gap":"document-outside-root", "layer":"base", "count":1,
                          "src":"scip:fixture"});
     let files = modules.map(|name| format!("{name}/lib.rs"));
@@ -420,9 +420,9 @@ fn a_module_with_missing_evidence_is_dashed_when_a_check_holds_its_directions() 
         (vec![lost("gamma")], one, Some("gamma")),
         // Every direction of gamma is allowed, so what is missing there decides nothing.
         (vec![lost("alpha"), lost("gamma")], &of_gamma, Some("alpha")),
-        // A lost position hides references from its file and none to it.
-        (vec![shifted.clone()], &from_gamma, None),
-        (vec![shifted], one, Some("gamma")),
+        // A lost position can be one of a definition and hide what refers to it.
+        (vec![moved.clone()], every.as_slice(), None),
+        (vec![moved], &from_gamma, Some("gamma")),
         // Nothing says which module this one belongs to.
         (vec![outside.clone()], &every, None),
         (vec![outside.clone()], one, Some("alpha,beta,gamma")),
@@ -437,6 +437,14 @@ fn a_module_with_missing_evidence_is_dashed_when_a_check_holds_its_directions() 
         let status = if open.is_some() { 4 } else { 0 };
         assert_status(&gosanja(root, &["structure", "check", &name]), status);
         assert_open(&diagram(root, &[&name]), "directions", open);
+    }
+    // Gamma can use anything, and what uses gamma is known.
+    let used = reference("alpha", "beta", "alpha/lib.rs", &[1]);
+    let map = snapshot(root, "unplaced", &files, vec![used], &[]);
+    refer_to_unplaced(&map, &[("gamma", "gamma/lib.rs")]);
+    for (allowed, open) in [(from_gamma.as_slice(), None), (one, Some("gamma"))] {
+        fs::write(root.join("gosanja.toml"), policy(&modules, allowed)).expect("policy");
+        assert_open(&diagram(root, &["unplaced"]), "directions", open);
     }
     fs::write(root.join("gosanja.toml"), policy(&modules, &[]) + CIRCLES).expect("policy");
     for (name, gaps, open) in [

@@ -167,7 +167,7 @@ pub(super) fn add_coverage<'a>(
         } else {
             groups
         };
-        graph.uncertain_file(&groups, false);
+        graph.uncertain_file(&groups);
         if syntax_required && scope.layers.syntax != LayerState::Present {
             graph.test_classification.incident.extend(&groups);
             graph.test_classification.scope_unavailable |= groups.is_empty();
@@ -241,8 +241,6 @@ fn add_gap_coverage<'a>(
                         })
             });
         let syntax_loss = syntax_required && gap.may_lose_written_attributes();
-        let position_loss =
-            gap.gap == GapKind::PositionOutOfRange && matches!(gap.layer, None | Some(Layer::Base));
         let skipped = gap.gap == GapKind::UnknownValue
             && (matches!(gap.layer, None | Some(Layer::Base | Layer::Unknown))
                 || syntax_required && gap.layer == Some(Layer::Syntax));
@@ -265,7 +263,7 @@ fn add_gap_coverage<'a>(
             || file.is_some() && groups.is_empty();
         let prevents_judgment = !outside && (gap.loses_base_facts() || syntax_loss || skipped);
         if prevents_judgment {
-            graph.uncertain_file(&groups, position_loss);
+            graph.uncertain_file(&groups);
             if syntax_loss || skipped && syntax_required {
                 graph.test_classification.incident.extend(&groups);
                 graph.test_classification.scope_unavailable |= groups.is_empty();
