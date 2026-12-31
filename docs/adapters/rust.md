@@ -106,7 +106,12 @@ by having Cargo ask its compiler for a version. The analyser was checked on the 
   analyser expects, or the macro's library was not built: the layer fails with
   `proc-macro-server-unavailable` and no index is published. Not such a failure are a macro
   crate that Cargo only checked, which has no library to load; one that nothing depends on,
-  or that exports no macro; and one macro call that fails to expand.
+  or that exports no macro; one that Cargo lists but does not build for the project, such as
+  one below an optional dependency that a feature names with `?`, which a line on stderr
+  names; and one macro call that fails to expand. When the build that supplies the build
+  scripts and the macros reports an error, the adapter cannot tell a macro crate that Cargo
+  left out from one it could not build, and the layer fails for both. An error in code that
+  this build does not compile makes no difference here.
 
 A failure wins over a diagnostic, and every diagnostic that holds is given, these and
 `targets-not-compiled` (see "A target that does not compile"). A line on

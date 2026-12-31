@@ -274,6 +274,11 @@ fn index(request: &Request) -> Result<(), Failure> {
     if let Some(error) = scripts.error() {
         eprintln!("build scripts: {error}");
     }
+    let built = if scripts.error().is_none() {
+        Built::Whole
+    } else {
+        Built::Partly
+    };
     workspace.set_build_scripts(scripts);
     let load = LoadCargoConfig {
         load_out_dirs_from_check: true,
@@ -284,12 +289,18 @@ fn index(request: &Request) -> Result<(), Failure> {
     };
     let (db, vfs, _macros) = load_workspace(workspace, &config.extra_env, &load)
         .map_err(|error| format!("{error:#}"))?;
-    let unloaded = unloaded_macros(&db);
-    if !unloaded.is_empty() {
+    let unloaded = unloaded_macros(&db, built);
+    if !unloaded.missing.is_empty() {
         return Err(Failure::Macros(format!(
             "procedural macros could not be loaded: {}",
-            unloaded.join("; ")
+            unloaded.missing.join("; ")
         )));
+    }
+    if !unloaded.left_out.is_empty() {
+        eprintln!(
+            "procedural macros that Cargo lists and does not build for this project: {}",
+            unloaded.left_out.join(", ")
+        );
     }
     let mut host = AnalysisHost::with_database(db);
     let metadata = Metadata {
@@ -373,47 +384,77 @@ fn units(
     (parts, unread)
 }
 
-/// Whether a macro crate's load result means macros are missing from the index. A crate that
-/// the build gave no library, because Cargo only checked it, has none to load, and the units
-/// that expand its macros use the unit that linked one; a library that exports no macro has
-/// nothing to miss.
-fn unusable(error: &ProcMacroLoadingError) -> bool {
-    !matches!(
-        error,
-        ProcMacroLoadingError::MissingDylibPath | ProcMacroLoadingError::NoProcMacros
-    )
+/// How much of what Cargo planned the build before the analysis made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Built {
+    Whole,
+    /// Something failed, and what depends on it was not built either.
+    Partly,
+}
+
+/// What a macro crate without loaded macros means for the index.
+#[derive(Debug, PartialEq, Eq)]
+enum Absence {
+    Harmless,
+    /// Cargo's metadata lists the crate and this build does not take it, as with an optional
+    /// dependency that a feature names with `?`.
+    LeftOut,
+    Missing,
+}
+
+/// A crate that the build gave no library, because Cargo only checked it, has none to load, and
+/// the units that expand its macros use the unit that linked one; a library that exports no
+/// macro has nothing to miss.
+fn absence(error: &ProcMacroLoadingError, built: Built) -> Absence {
+    match error {
+        ProcMacroLoadingError::MissingDylibPath | ProcMacroLoadingError::NoProcMacros => {
+            Absence::Harmless
+        }
+        ProcMacroLoadingError::NotYetBuilt if built == Built::Whole => Absence::LeftOut,
+        _ => Absence::Missing,
+    }
 }
 
 /// The project's procedural-macro crates that another crate depends on and whose macros
-/// could not be loaded, each with the reason. A macro crate nothing depends on is not built
-/// before the analysis, and one of the toolchain's own is not the project's to load.
-fn unloaded_macros(db: &RootDatabase) -> Vec<String> {
-    let mut unloaded: Vec<String> = ra_ap_hir::ProcMacros::get(db)
-        .by_crate(db)
-        .iter()
-        .filter_map(|(krate, macros)| {
-            let error = macros.get_error().filter(|error| unusable(error))?;
-            let data = krate.data(db);
-            let toolchains = matches!(
-                data.origin,
-                CrateOrigin::Lang(_) | CrateOrigin::Rustc { .. }
-            );
-            let used = !krate
-                .transitive_rev_deps(db)
-                .iter()
-                .all(|other| other == krate);
-            if toolchains || !used {
-                return None;
-            }
-            let name = krate
-                .extra_data(db)
-                .display_name
-                .as_ref()
-                .map_or_else(String::new, ToString::to_string);
-            Some(format!("{name}: {error}"))
-        })
-        .collect();
-    unloaded.sort();
+/// were not loaded. A macro crate nothing depends on is not built before the analysis, and one
+/// of the toolchain's own is not the project's to load.
+#[derive(Default)]
+struct Unloaded {
+    left_out: Vec<String>,
+    /// Each with the reason.
+    missing: Vec<String>,
+}
+
+fn unloaded_macros(db: &RootDatabase, built: Built) -> Unloaded {
+    let mut unloaded = Unloaded::default();
+    for (krate, macros) in ra_ap_hir::ProcMacros::get(db).by_crate(db) {
+        let Some(error) = macros.get_error() else {
+            continue;
+        };
+        let toolchains = matches!(
+            krate.data(db).origin,
+            CrateOrigin::Lang(_) | CrateOrigin::Rustc { .. }
+        );
+        let used = !krate
+            .transitive_rev_deps(db)
+            .iter()
+            .all(|other| other == krate);
+        if toolchains || !used {
+            continue;
+        }
+        let name = krate
+            .extra_data(db)
+            .display_name
+            .as_ref()
+            .map_or_else(String::new, ToString::to_string);
+        match absence(error, built) {
+            Absence::Harmless => {}
+            Absence::LeftOut => unloaded.left_out.push(name),
+            Absence::Missing => unloaded.missing.push(format!("{name}: {error}")),
+        }
+    }
+    unloaded.left_out.sort();
+    unloaded.missing.sort();
     unloaded
 }
 
@@ -478,17 +519,25 @@ mod tests {
 
     #[test]
     fn a_crate_without_a_library_or_without_macros_may_stay_unloaded() {
-        assert!(!unusable(&ProcMacroLoadingError::MissingDylibPath));
-        assert!(!unusable(&ProcMacroLoadingError::NoProcMacros));
-        for error in [
-            ProcMacroLoadingError::Disabled,
-            ProcMacroLoadingError::FailedToBuild,
-            ProcMacroLoadingError::ExpectedProcMacroArtifact,
-            ProcMacroLoadingError::NotYetBuilt,
-            ProcMacroLoadingError::ProcMacroSrvError("the server said no".into()),
-        ] {
-            assert!(unusable(&error), "{error}");
+        for built in [Built::Whole, Built::Partly] {
+            for error in [
+                ProcMacroLoadingError::MissingDylibPath,
+                ProcMacroLoadingError::NoProcMacros,
+            ] {
+                assert_eq!(absence(&error, built), Absence::Harmless, "{error}");
+            }
+            for error in [
+                ProcMacroLoadingError::Disabled,
+                ProcMacroLoadingError::FailedToBuild,
+                ProcMacroLoadingError::ExpectedProcMacroArtifact,
+                ProcMacroLoadingError::ProcMacroSrvError("the server said no".into()),
+            ] {
+                assert_eq!(absence(&error, built), Absence::Missing, "{error}");
+            }
         }
+        let unbuilt = ProcMacroLoadingError::NotYetBuilt;
+        assert_eq!(absence(&unbuilt, Built::Whole), Absence::LeftOut);
+        assert_eq!(absence(&unbuilt, Built::Partly), Absence::Missing);
     }
 
     #[test]

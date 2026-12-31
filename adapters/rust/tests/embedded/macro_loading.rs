@@ -74,3 +74,79 @@ fn a_macro_crate_nothing_uses_or_that_exports_nothing_does_not_fail_the_layer() 
                 .any(|occurrence| occurrence.symbol.contains(" leaf 0.1.0 "))
     }));
 }
+
+/// A dependency with a feature for another one that it does not take: Cargo lists `absent` and
+/// the macro crate below it among the packages and builds neither.
+const PLANNED_OUT: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[workspace]\nexclude = [\"outside\"]\n[package]\nname = \"user\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nkit = { path = \"outside/kit\" }\n",
+    ),
+    ("src/lib.rs", "pub fn made() -> u8 {\n    kit::one()\n}\n"),
+    (
+        "outside/kit/Cargo.toml",
+        "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\ndefault = [\"std\"]\nstd = [\"absent?/std\"]\n[dependencies]\nabsent = { path = \"../absent\", optional = true }\n",
+    ),
+    ("outside/kit/src/lib.rs", "pub fn one() -> u8 {\n    1\n}\n"),
+    (
+        "outside/absent/Cargo.toml",
+        "[package]\nname = \"absent\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\nstd = []\n[dependencies]\nderive = { path = \"../derive\" }\n",
+    ),
+    ("outside/absent/src/lib.rs", "derive::nothing!();\n"),
+    (
+        "outside/derive/Cargo.toml",
+        "[package]\nname = \"derive\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nproc-macro = true\n",
+    ),
+    (
+        "outside/derive/src/lib.rs",
+        "use proc_macro::TokenStream;\n\n#[proc_macro]\npub fn nothing(_: TokenStream) -> TokenStream {\n    TokenStream::new()\n}\n",
+    ),
+];
+
+#[test]
+fn a_macro_crate_that_cargo_did_not_plan_to_build_does_not_fail_the_layer() {
+    let case = project(PLANNED_OUT);
+    let output = index(&case);
+    let log = String::from_utf8_lossy(&output.stderr);
+    let layer = base(&case);
+    assert_eq!(layer["status"], "ok", "{log}");
+    assert_eq!(codes(&layer), Vec::<&str>::new());
+    assert!(
+        log.contains("that Cargo lists and does not build for this project: derive\n"),
+        "{log}"
+    );
+    let one = published(&case)
+        .documents
+        .iter()
+        .flat_map(|document| &document.occurrences)
+        .any(|occurrence| occurrence.symbol == "rust-analyzer cargo kit 0.1.0 lib/one().");
+    assert!(one, "{log}");
+}
+
+/// A project that calls a macro whose crate does not compile.
+const BROKEN_MACRO: &[(&str, &str)] = &[
+    (
+        "Cargo.toml",
+        "[workspace]\nexclude = [\"outside\"]\n[package]\nname = \"user\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nderive = { path = \"outside/derive\" }\n",
+    ),
+    ("src/lib.rs", "derive::nothing!();\n"),
+    (
+        "outside/derive/Cargo.toml",
+        "[package]\nname = \"derive\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nproc-macro = true\n",
+    ),
+    (
+        "outside/derive/src/lib.rs",
+        "use proc_macro::TokenStream;\n\n#[proc_macro]\npub fn nothing(_: TokenStream) -> TokenStream {\n    does_not_exist()\n}\n",
+    ),
+];
+
+#[test]
+fn a_macro_crate_that_does_not_compile_fails_the_layer() {
+    let case = project(BROKEN_MACRO);
+    let output = index(&case);
+    let log = String::from_utf8_lossy(&output.stderr);
+    let layer = base(&case);
+    assert_eq!(layer["status"], "failed", "{log}");
+    assert_eq!(codes(&layer), ["proc-macro-server-unavailable"], "{log}");
+    assert!(log.contains("derive: proc-macro not yet built"), "{log}");
+}

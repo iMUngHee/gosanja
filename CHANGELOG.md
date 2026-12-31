@@ -28,6 +28,10 @@ change may break compatibility, and an entry here says so when it does.
   runs out of memory when it is a link to an endless device. When it looks for source files that the
   index does not cover, it passes over a directory whose `.gitignore` is a link, no ordinary file or
   larger than 1 MiB, and leaves a `source-inventory-incomplete` diagnostic.
+- The Rust adapter maps a project that has a macro crate among its packages which Cargo does not
+  build, and names the crate on stderr. A dependency whose feature names an optional dependency as
+  `name?/feature`, with a macro crate below it, was enough for the base layer to fail with
+  `proc-macro-server-unavailable`.
 - The Rust adapter now checks procedural macro expansion through Rust 1.101.
   It reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
   `scip-go 0.2.10+gosanja.3` with `golang.org/x/tools` 0.54.0. Existing
