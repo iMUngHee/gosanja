@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.21`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.22`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -314,7 +314,13 @@ Other readings of the index:
   both to the property being read and to the binding being assigned.
   In `({ size: n } = box)` the reference to the property is at `size`.
   For a nested pattern with a default, the indexer looks up the key on
-  both the source and the default. It also follows elements of a `for...of`
+  both the source and the default. In `const out = ({ p: { data: n } = base } =
+  { p: { data: 10 } })`, the pattern reads both `data` properties. A later
+  `out.p.data` refers to the supplied property alone, even when `base` is a
+  constant holding an object literal. A declared type such as an interface
+  can still supply the member for both values.
+
+  The indexer also follows elements of a `for...of`
   loop and array rest patterns. Both declarations and assignments can
   read quoted keys and computed keys with a known string or number.
   Pattern keys do not declare properties. As elsewhere, a local symbol

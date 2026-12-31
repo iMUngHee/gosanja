@@ -1,0 +1,127 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -126,6 +126,10 @@
+              ts.isForOfStatement(node.parent) && node.parent.initializer === node)) {
+             this.assignmentPattern(node, [this.checker.getTypeOfAssignmentPattern(node)]);
+         }
++        if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
++            const sources = this.bindingSources(node.parent);
++            if (sources.length) this.readKey(node.propertyName ?? node.name, sources);
++        }
+         // A literal key in a binding can lack its own symbol. A computed key may
+         // resolve to a constant whose use and the property read share a range.
+         if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) &&
+@@ -321,6 +325,30 @@
+         this.globalConstructorTable.set(classDeclaration, false);
+         return false;
+     }
++    // Below a default the checker can see only the initializer. Follow the
++    // supplied type through the rest of the binding as well as each default.
++    bindingSources(pattern) {
++        const owner = pattern.parent;
++        if (!ts.isBindingElement(owner) || owner.dotDotDotToken) return [];
++        const parents = this.bindingSources(owner.parent);
++        if (!parents.length) {
++            if (!owner.initializer) return [];
++            parents.push(this.checker.getTypeAtLocation(owner.parent));
++        }
++        const array = ts.isArrayBindingPattern(owner.parent);
++        const name = array ? String(owner.parent.elements.indexOf(owner))
++            : this.propertyName(owner.propertyName ?? owner.name);
++        const sources = new Set();
++        if (name !== undefined) {
++            for (const parent of parents) {
++                const source = this.checker.getTypeOfPropertyOfType(parent, name) ??
++                    (array ? parent.getNumberIndexType() : parent.getStringIndexType());
++                if (source) sources.add(source.getNonNullableType());
++            }
++        }
++        if (owner.initializer) sources.add(this.checker.getTypeAtLocation(owner.initializer));
++        return [...sources];
++    }
+     readKey(key, sources) {
+         const name = this.propertyName(key);
+         if (name === undefined) return;
+@@ -391,6 +419,61 @@
+             });
+         });
+     }
++    // A named default can provide the contextual type of a source literal just
++    // as an inline one can. Follow the path from the pattern to that slot only.
++    // A cast, a call, or an explicit annotation supplies its own context.
++    hasPatternDefault(value) {
++        const path = [];
++        for (let node = value; node.parent; node = node.parent) {
++            const parent = node.parent;
++            if (ts.isParenthesizedExpression(parent) ||
++                ts.isConditionalExpression(parent) && parent.condition !== node) continue;
++            if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
++                path.push(parent);
++            }
++            else if (ts.isArrayLiteralExpression(parent)) {
++                path.push(node);
++            }
++            else if (ts.isBinaryExpression(parent) && parent.right === node &&
++                parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isAssignmentPattern(parent.left)) {
++                return this.defaultOnPath(parent.left, path);
++            }
++            else if ((ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
++                parent.initializer === node && !parent.type && ts.isBindingPattern(parent.name)) {
++                return this.defaultOnPath(parent.name, path);
++            }
++            else if (!ts.isPropertyAssignment(node) || !ts.isObjectLiteralExpression(parent)) return false;
++        }
++        return false;
++    }
++    defaultOnPath(pattern, path) {
++        for (const step of path.reverse()) {
++            if (ts.isArrayLiteralExpression(step.parent)) {
++                if (!ts.isArrayLiteralExpression(pattern) && !ts.isArrayBindingPattern(pattern)) return false;
++                pattern = pattern.elements[step.parent.elements.indexOf(step)];
++            }
++            else {
++                const name = this.propertyName(step.name);
++                if (name === undefined) return false;
++                if (ts.isObjectLiteralExpression(pattern)) {
++                    pattern = pattern.properties.find(p => ts.isPropertyAssignment(p) &&
++                        this.propertyName(p.name) === name)?.initializer;
++                }
++                else if (ts.isObjectBindingPattern(pattern)) {
++                    pattern = pattern.elements.find(e => this.propertyName(e.propertyName ?? e.name) === name);
++                }
++                else return false;
++            }
++            if (!pattern) return false;
++            if (ts.isBinaryExpression(pattern) && pattern.operatorToken.kind === ts.SyntaxKind.EqualsToken)
++                return ts.isAssignmentPattern(pattern.left);
++            if (ts.isBindingElement(pattern)) {
++                if (pattern.initializer) return ts.isBindingPattern(pattern.name);
++                pattern = pattern.name;
++            }
++        }
++        return false;
++    }
+     getDeclarationsForPropertyAssignment(objectElement) {
+         if (!objectElement) {
+             return;
+@@ -411,10 +494,16 @@
+         // A pattern can provide the contextual type for the literal that it takes apart.
+         // Its keys and the defaults written in it do not declare that literal's members,
+         // but the type that a default was written for does.
+-        const declarations = symbols.flatMap(symbol => symbol.getDeclarations() ?? []).flatMap(d =>
+-            !ts.isObjectLiteralExpression(d.parent) || !inPatternOf(objectElement, d) ? [d]
+-                : (this.getDeclarationsForPropertyAssignment(d) ?? [])
+-                    .filter(target => !ts.isObjectLiteralExpression(target.parent)));
++        const declarations = symbols.flatMap(symbol => symbol.getDeclarations() ?? []).flatMap(d => {
++            if (d === objectElement || !ts.isObjectLiteralExpression(d.parent)) return [d];
++            // In a binding the checker can also type the default from the source.
++            const owner = objectElement.parent.parent;
++            if (ts.isBindingElement(owner) && ts.isBindingPattern(owner.name) &&
++                inPatternOf(d, objectElement)) return [];
++            if (!inPatternOf(objectElement, d) && !this.hasPatternDefault(objectElement.parent)) return [d];
++            return (this.getDeclarationsForPropertyAssignment(d) ?? [])
++                .filter(target => !ts.isObjectLiteralExpression(target.parent));
++        });
+         // Inferred object types can contextually resolve a property back to its
+         // own declaration. Treat that circular result as a definition instead of
+         // emitting a reference to a symbol that never gets SymbolInformation.

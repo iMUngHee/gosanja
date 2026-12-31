@@ -6,6 +6,11 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- The TypeScript adapter keeps the property of a supplied object separate from the same
+  property of a default held in a constant. A nested pattern reads both. A later read of
+  the assignment result no longer points to the default. Reindex with the adapter's
+  scip-typescript `0.6.2+gosanja.22` to see the corrected references.
+
 ## 0.14.0
 
 Add a `kind = "no-cycles"` rule to refuse every cycle in a structure

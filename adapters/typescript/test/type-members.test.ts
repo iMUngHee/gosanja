@@ -172,10 +172,11 @@ new Mixed().bind();
     ["q", 23, [22, 24]],
     ["q", 25, [25]],
     ["q", 26, [25, 27]],
-    ["z", 29, [28, 28]],
+    ["z", 28, [28]],
+    ["z", 29, [28]],
     ["v", 30, [30, 31]],
     ["j", 33, [32, 33]],
-    ["y", 34, []],
+    ["y", 34, [34]],
     ["y", 35, [34]],
     ["c", 3, [37, 38]],
   ] as const) {
@@ -186,4 +187,79 @@ new Mixed().bind();
     refs.filter((r) => String(r.to).includes("bind")),
     [],
   );
+});
+
+test("a nested default supplies a second read but does not own the source property", (t) => {
+  const { readers } = readersOf(
+    t,
+    "lib.ts",
+    `let n: number;
+const base = { data: 9 };
+const out = ({ p: { data: n } = base } =
+  { p: { data: 10 } });
+out.p.data;
+const inline = ({ p: { data: n } = { data: 9 } } =
+  { p: { data: 10 } });
+inline.p.data;
+const fallback = base;
+const tuple = ([{ data: n } = fallback] =
+  [{ data: 11 }]);
+tuple[0].data;
+interface Box { data: number }
+const typed: Box = { data: 12 };
+const known = ({ p: { data: n } = typed } =
+  { p: { data: 13 } });
+known.p.data;
+const explicit = ({ p: { data: n } = base } =
+  { p: { data: 14 } satisfies typeof base });
+explicit.p.data;
+`,
+  );
+  assert.deepEqual(readers("data", 6), [6]);
+  assert.deepEqual(readers("data", 7), [6, 8]);
+  assert.deepEqual(readers("data", 13), [14, 15, 16, 17]);
+  assert.deepEqual(readers("data", 2), [3, 10, 18, 19, 20]);
+  assert.deepEqual(readers("data", 4), [3, 5]);
+  assert.deepEqual(readers("data", 11), [10, 12]);
+});
+
+test("a binding with a named default also reads the member of the supplied object", (t) => {
+  const { readers } = readersOf(
+    t,
+    "lib.ts",
+    `const base = { data: 9 };
+const { p: { data: z } = base } =
+  { p: { data: 15 } };
+const [{ data } = base] =
+  [{ data: 16 }];
+function load({ p: { data: value } = base } =
+  { p: { data: 17 } }) { return value; }
+const { p: { data: local } = { data: 9 } } =
+  { p: { data: 18 } };
+`,
+  );
+  assert.deepEqual(readers("data", 1), [2, 4, 6]);
+  assert.deepEqual(readers("data", 3), [2]);
+  assert.deepEqual(readers("data", 5), [4]);
+  assert.deepEqual(readers("data", 7), [6]);
+  assert.deepEqual(readers("data", 8), [8]);
+  assert.deepEqual(readers("data", 9), [8]);
+});
+
+test("nested bindings keep each default and the supplied property", (t) => {
+  const { readers } = readersOf(
+    t,
+    "lib.ts",
+    `const outer = { child: { data: 9 } };
+const inner = { data: 10 };
+const { p: { child: { data: x } } = outer } =
+  { p: { child: { data: 11 } } };
+const { p: { child: { data: y } = inner } = outer } =
+  { p: { child: { data: 12 } } };
+`,
+  );
+  assert.deepEqual(readers("data", 4), [3]);
+  assert.deepEqual(readers("data", 6), [5]);
+  assert.deepEqual(readers("data", 1), [3, 5]);
+  assert.deepEqual(readers("data", 2), [5]);
 });
