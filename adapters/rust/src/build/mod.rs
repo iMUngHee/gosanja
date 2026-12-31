@@ -6,7 +6,7 @@ mod diagnostics;
 mod scripts;
 mod units;
 pub use dep::{dep_info, dep_info_unbuilt};
-pub(crate) use diagnostics::Failures;
+pub(crate) use diagnostics::{Failures, without_instructions};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};

@@ -26,6 +26,14 @@ was written for, its methods included.
   without an earlier snapshot, they name `--previous`. JSON reports and
   exit codes are as before.
 
+### Rust projects that do not compile
+
+- When the compiler rejects many crates, such as every dependency on a
+  `--target` whose standard library is not installed, `gosanja index`
+  prints each compiler error once and counts the crates. It used to
+  print three lines for every crate. The `cargo:rerun-if-changed=…`
+  lines of a build script that failed are left out as well.
+
 ## 0.11.0
 
 Start a structure policy with `gosanja structure draft` and use test

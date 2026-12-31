@@ -172,7 +172,8 @@ gosanja structure check ../linux --also ../windows
 ```
 
 Use a built-in triple from the project's `rustc --print target-list`. Install its
-standard library for Cargo checks. The calls layer can need a cross linker as well.
+standard library for Cargo checks with `rustup target add <triple>`. The calls layer
+can need a cross linker as well.
 The adapter supplies the target to Cargo and to the analyser. Without an option it
 uses the single target Cargo probes, falling back to the compiler host. A shell's
 `CARGO_BUILD_TARGET` is ignored. The snapshot scope records the triple in `context.target`.

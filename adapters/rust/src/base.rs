@@ -313,7 +313,9 @@ fn embedded(
     });
     let said = String::from_utf8_lossy(&output.stderr);
     if output.status.success() {
-        eprint!("{said}");
+        for line in crate::build::without_instructions(&said) {
+            eprintln!("{line}");
+        }
         let excluded: crate::index::scip::Excluded =
             serde_json::from_slice(&fs::read(staged.with_extension("inactive")).map_err(failed)?)
                 .map_err(|e| failed(e.into()))?;

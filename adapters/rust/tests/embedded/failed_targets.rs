@@ -293,7 +293,7 @@ fn a_build_script_that_fails_when_run_is_said_in_cargos_words() {
             ),
             (
                 "made/build.rs",
-                "fn main() {\n    std::process::exit(7);\n}\n",
+                "fn main() {\n    println!(\"cargo:rerun-if-changed=input\");\n    println!(\"cargo:warning=old\");\n    std::process::exit(7);\n}\n",
             ),
             ("made/src/lib.rs", "pub fn out() {}\n"),
         ],
@@ -304,6 +304,8 @@ fn a_build_script_that_fails_when_run_is_said_in_cargos_words() {
     assert_eq!(layer["status"], "ok", "{log}");
     assert_eq!(codes(&layer), ["targets-not-compiled"], "{log}");
     assert!(log.contains("failed to run custom build command"), "{log}");
+    assert!(log.contains("  cargo:warning=old\n"), "{log}");
+    assert!(!log.contains("cargo:rerun-if-changed"), "{log}");
     assert!(
         log.contains("no compiler invocation was matched to: made lib \"made\""),
         "{log}"
