@@ -263,3 +263,29 @@ const { p: { child: { data: y } = inner } = outer } =
   assert.deepEqual(readers("data", 1), [3, 5]);
   assert.deepEqual(readers("data", 2), [5]);
 });
+
+test("a constant assertion or an expression around a supplied value keeps its declaration", (t) => {
+  const values = [
+    "({ p: { data: 2 } } as const)",
+    "{ p: <const>{ data: 3 } }",
+    "{ p: ({ data: 4 })! }",
+    "{ p: (run(), { data: 5 }) }",
+    "{ p: missing ?? { data: 6 } }",
+    "{ p: missing || { data: 7 } }",
+    "{ p: yes && { data: 8 } }",
+  ];
+  const { readers } = readersOf(
+    t,
+    "lib.ts",
+    `const base = { data: 1 };
+declare const missing: undefined, yes: true;
+declare function run(): void;
+let n: number;
+${values.map((v) => `({ p: { data: n } = base } = ${v});`).join("\n")}
+${values.map((v, i) => `const { p: { data: n${i} } = base } = ${v};`).join("\n")}
+`,
+  );
+  const patterns = values.concat(values).map((_, i) => i + 5);
+  assert.deepEqual(readers("data", 1), patterns);
+  for (const line of patterns) assert.deepEqual(readers("data", line), [line]);
+});

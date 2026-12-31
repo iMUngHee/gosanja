@@ -42,28 +42,33 @@
      readKey(key, sources) {
          const name = this.propertyName(key);
          if (name === undefined) return;
-@@ -391,6 +419,61 @@
+@@ -391,6 +419,66 @@
              });
          });
      }
 +    // A named default can provide the contextual type of a source literal just
 +    // as an inline one can. Follow the path from the pattern to that slot only.
-+    // A cast, a call, or an explicit annotation supplies its own context.
++    // A call or an explicit type supplies its own context.
 +    hasPatternDefault(value) {
 +        const path = [];
 +        for (let node = value; node.parent; node = node.parent) {
 +            const parent = node.parent;
-+            if (ts.isParenthesizedExpression(parent) ||
++            if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) ||
++                ts.isConstAssertion(parent) ||
 +                ts.isConditionalExpression(parent) && parent.condition !== node) continue;
++            if (ts.isBinaryExpression(parent)) {
++                const op = parent.operatorToken.kind;
++                if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken ||
++                    parent.right === node && (op === ts.SyntaxKind.CommaToken ||
++                        op === ts.SyntaxKind.AmpersandAmpersandToken)) continue;
++                return parent.right === node && op === ts.SyntaxKind.EqualsToken &&
++                    ts.isAssignmentPattern(parent.left) && this.defaultOnPath(parent.left, path);
++            }
 +            if (ts.isPropertyAssignment(parent) && parent.initializer === node) {
 +                path.push(parent);
 +            }
 +            else if (ts.isArrayLiteralExpression(parent)) {
 +                path.push(node);
-+            }
-+            else if (ts.isBinaryExpression(parent) && parent.right === node &&
-+                parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isAssignmentPattern(parent.left)) {
-+                return this.defaultOnPath(parent.left, path);
 +            }
 +            else if ((ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) &&
 +                parent.initializer === node && !parent.type && ts.isBindingPattern(parent.name)) {
@@ -104,7 +109,7 @@
      getDeclarationsForPropertyAssignment(objectElement) {
          if (!objectElement) {
              return;
-@@ -411,10 +494,16 @@
+@@ -411,10 +499,16 @@
          // A pattern can provide the contextual type for the literal that it takes apart.
          // Its keys and the defaults written in it do not declare that literal's members,
          // but the type that a default was written for does.

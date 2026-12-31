@@ -320,6 +320,12 @@ Other readings of the index:
   constant holding an object literal. A declared type such as an interface
   can still supply the member for both values.
 
+  An object rest binding names no key. For a later read of the rest object,
+  the indexer follows the checker. In `const base = { data: 1 }; const
+  { p: { ...r } = base } = { p: { data: 2 } };`, the checker resolves
+  `r.data` to `base.data`. With `{ data: 1 }` written in place of `base` in
+  the pattern, it resolves the same read to the supplied `data: 2`.
+
   The indexer also follows elements of a `for...of`
   loop and array rest patterns. Both declarations and assignments can
   read quoted keys and computed keys with a known string or number.

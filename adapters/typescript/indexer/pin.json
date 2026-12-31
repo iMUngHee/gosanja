@@ -4,7 +4,7 @@
   "version": "0.6.2+gosanja.22",
   "files": {
     "dist/package.json": "91e9e5a973b5ec78538da78377ecfccdea502e9951c880e46d619a20afb63468",
-    "dist/src/FileIndexer.js": "4643382e651603bedc74ba651f9efbd049ab8be18906a144caf1bb68391961e7",
+    "dist/src/FileIndexer.js": "7ead91606bceeaa4ba1c2d282bc6005fdb99f50424127bd6950a562408b50e3c",
     "dist/src/TypeScriptInternal.js": "ce9ca78c816caf490c75d22d0adbf9b7f95dc298c2d427b94706f940b263ef23",
     "dist/src/ProjectIndexer.js": "b847d1fc39774f8bbab3afb80db02105cb9d3ca5095e64260f124f483b060da6",
     "dist/src/Packages.js": "5c90593b88a12c618b0a6502bcbe7bdd5e5c24e55660c7549fb754c0309d683b"
