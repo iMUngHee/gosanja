@@ -140,7 +140,7 @@ func TestBuildContextRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf '%s\\n' '' \"$RELEASE_TAGS\"\n"), 0o700); err != nil {
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf '%s\\n' 'linux amd64' '' '' \"$RELEASE_TAGS\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {

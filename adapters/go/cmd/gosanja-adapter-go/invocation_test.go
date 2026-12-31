@@ -33,6 +33,7 @@ func TestDescribe(t *testing.T) {
 		"languages": []any{"go"}, "position_encoding": "utf-8", "layers": []any{"base", "syntax", "build"},
 		"requires": []any{map[string]any{"tool": "go"}},
 		"markers":  []any{"go.mod"},
+		"selects":  []any{"target", "features"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("manifest\n got %v\nwant %v", got, want)
@@ -86,6 +87,12 @@ func TestInvocation(t *testing.T) {
 	}
 	for _, list := range []string{"syntax", "base,base", "base,graph", "base,", "base, syntax", ""} {
 		cases["layers "+list] = []string{"index", "--root", root, "--out", empty(), "--layers", list}
+	}
+	for _, target := range []string{"", "linux/amd64", "-linux"} {
+		cases["target "+target] = []string{"index", "--root", root, "--out", empty(), "--target", target}
+	}
+	for _, list := range []string{"", "debug,", "b,a", "a,a", "a b", "!a"} {
+		cases["features "+list] = []string{"index", "--root", root, "--out", empty(), "--features", list}
 	}
 	before := listing(t, w.dir)
 	for name, args := range cases {

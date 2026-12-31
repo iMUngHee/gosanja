@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	scipgo "github.com/scip-code/scip-go"
 
@@ -24,7 +25,8 @@ import (
 	"gosanja/adapters/go/internal/syntax"
 )
 
-const usage = "usage: gosanja-adapter-go describe | index --root <dir> --out <dir> [--layers <names>]"
+const usage = "usage: gosanja-adapter-go describe | index --root <dir> --out <dir> [--layers <names>] " +
+	"[--target <GOOS>-<GOARCH>] [--features <tags>]"
 
 func main() {
 	launch(scipgo.Write)
@@ -50,6 +52,7 @@ func Manifest() contract.Manifest {
 		Layers:           []string{contract.Base, contract.Syntax, contract.Build},
 		Requires:         []contract.Requirement{{Tool: "go"}},
 		Markers:          []string{"go.mod"},
+		Selects:          []string{"target", "features"},
 	}
 }
 
@@ -88,14 +91,18 @@ func run(args []string, caller env.Caller, goos string, stdout, stderr io.Writer
 type options struct {
 	root, out string
 	request   contract.Request
+	target    string
+	features  []string
 }
+
+var optionNames = []string{"--root", "--out", "--layers", "--target", "--features"}
 
 func parse(args []string) (options, error) {
 	var o options
 	values := map[string]string{}
 	for i := 0; i < len(args); i += 2 {
 		name := args[i]
-		if name != "--root" && name != "--out" && name != "--layers" {
+		if !slices.Contains(optionNames, name) {
 			return o, invalid{fmt.Sprintf("unknown option %q", name)}
 		}
 		if _, twice := values[name]; twice {
@@ -118,6 +125,17 @@ func parse(args []string) (options, error) {
 		}
 		o.request = request
 	}
+	var err error
+	if name, ok := values["--target"]; ok {
+		if o.target, err = contract.ParseTarget(name); err != nil {
+			return o, invalid{err.Error()}
+		}
+	}
+	if list, ok := values["--features"]; ok {
+		if o.features, err = contract.ParseFeatures(list); err != nil {
+			return o, invalid{err.Error()}
+		}
+	}
 	return o, nil
 }
 
@@ -130,13 +148,16 @@ func index(args []string, caller env.Caller, goos string, stderr io.Writer, writ
 	if err != nil {
 		return err
 	}
-	outcome, err := base.Run(context.Background(), base.Config{Root: root, Out: out, GOOS: goos, Caller: caller, Stderr: stderr}, writeIndex)
+	outcome, err := base.Run(context.Background(), base.Config{
+		Root: root, Out: out, GOOS: goos, Target: o.target, Tags: o.features, Caller: caller, Stderr: stderr,
+	}, writeIndex)
 	if err != nil {
 		return err
 	}
 	result := contract.Result{
 		Contract: contract.Version,
 		Layers:   map[string]contract.Entry{contract.Base: outcome.Entry},
+		Context:  outcome.Context,
 		Tools:    outcome.Tools,
 	}
 	if o.request.Syntax {

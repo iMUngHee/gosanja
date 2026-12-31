@@ -5,6 +5,7 @@ package contract
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -29,6 +30,7 @@ type Manifest struct {
 	Layers           []string      `json:"layers"`
 	Requires         []Requirement `json:"requires,omitempty"`
 	Markers          []string      `json:"markers,omitempty"`
+	Selects          []string      `json:"selects,omitempty"`
 }
 
 // Requirement is an external tool the adapter needs at run time.
@@ -41,7 +43,41 @@ type Requirement struct {
 type Result struct {
 	Contract string           `json:"contract"`
 	Layers   map[string]Entry `json:"layers"`
+	Context  *Context         `json:"context,omitempty"`
 	Tools    []Tool           `json:"tools,omitempty"`
+}
+
+// Context is the build whose files the layers show.
+type Context struct {
+	Target   string   `json:"target"`
+	Features []string `json:"features,omitempty"` // sorted, each once
+}
+
+var (
+	targetName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	featureName = regexp.MustCompile(`^_?[A-Za-z0-9][A-Za-z0-9_.+/-]*$`)
+)
+
+// ParseTarget reads the value of `--target`.
+func ParseTarget(name string) (string, error) {
+	if !targetName.MatchString(name) {
+		return "", fmt.Errorf("invalid --target %q", name)
+	}
+	return name, nil
+}
+
+// ParseFeatures reads a `--features` list: names separated by commas, sorted, each once.
+func ParseFeatures(list string) ([]string, error) {
+	names := strings.Split(list, ",")
+	for i, name := range names {
+		if !featureName.MatchString(name) {
+			return nil, fmt.Errorf("invalid feature %q in --features %q", name, list)
+		}
+		if i > 0 && names[i-1] >= name {
+			return nil, fmt.Errorf("--features %q is not sorted with each name once", list)
+		}
+	}
+	return names, nil
 }
 
 // Entry is the result of one layer.

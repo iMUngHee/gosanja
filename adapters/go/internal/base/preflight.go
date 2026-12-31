@@ -40,10 +40,11 @@ func run(ctx context.Context, cfg Config, out *Outcome, writeIndex Indexer) erro
 		return err
 	}
 	marker, err := os.Stat(filepath.Join(cfg.Root, "vendor", "modules.txt"))
-	out.Env = env.Child(cfg.Caller, values, work, err == nil && marker.Mode().IsRegular())
+	vendor := err == nil && marker.Mode().IsRegular()
+	native := env.Child(cfg.Caller, values, work, vendor, env.Build{})
 	goTool := env.Go(cfg.Caller)
 
-	stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "version")
+	stdout, stderr, err := runIn(ctx, cfg.Root, native, goTool, "version")
 	if err != nil {
 		return fail("toolchain-missing", "go version: %v: %s", err, strings.TrimSpace(string(stderr)))
 	}
@@ -58,6 +59,12 @@ func run(ctx context.Context, cfg Config, out *Outcome, writeIndex Indexer) erro
 		return fail("toolchain-too-new", "%s on PATH is newer than %s, which the Go adapter was built with; build the adapter again with it",
 			goVersion, own)
 	}
+	selected, err := selectBuild(ctx, cfg, goTool, native)
+	if err != nil {
+		return err
+	}
+	out.Context = &contract.Context{Target: selected.GOOS + "-" + selected.GOARCH, Features: selected.Tags}
+	out.Env = env.Child(cfg.Caller, values, work, vendor, selected)
 
 	var module struct{ Path, GoVersion string }
 	if stdout, stderr, err := runIn(ctx, cfg.Root, out.Env, goTool, "list", "-m", "-json"); err != nil ||
@@ -92,6 +99,9 @@ func run(ctx context.Context, cfg Config, out *Outcome, writeIndex Indexer) erro
 	inv, err := decodeInventory(stdout)
 	if err != nil {
 		return fail("dependencies-unreadable", "go list output: %v", err)
+	}
+	if detail, ok := inv.linkError(); ok {
+		return fail("target-unsupported", "%s", detail)
 	}
 	if detail, ok := inv.dependencyError(); ok {
 		return fail("dependencies-missing", "%s", detail)

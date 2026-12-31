@@ -26,8 +26,8 @@
 # adapter pins and patches after `npm ci` with `node indexer/pin.ts apply`.
 # GOSANJA_TS_PACKAGE can name the absolute directory of a prepared copy of that
 # adapter. The Go indexes are the base layer of the Go adapter, which includes
-# scip-go. They use the native build context with cgo disabled and a warm Go
-# module cache. Record the versions in fixtures/README.md.
+# scip-go. They show the build for linux-amd64 on any host, with cgo disabled and a
+# warm Go module cache. Record the versions in fixtures/README.md.
 #
 # The snapshots are those of rust-flow, rust-calls, rust-targets and both sides of diff-basic, written
 # by this workspace's engine with its Rust adapter, which runs the indexer itself, and that
@@ -237,7 +237,8 @@ go_env() {
 
 # go_snapshot <copy directory> <staged snapshot>: the Go adapter's snapshot.
 go_snapshot() {
-    go_env "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-go" --root "$1" --out "$2" >&2
+    go_env "$bin/gosanja" index --without-sources --adapter "$bin/gosanja-adapter-go" --target linux-amd64 \
+        --root "$1" --out "$2" >&2
     layers=$(grep -o '"layers":{[^}]*}' "$2/manifest.json")
     case $layers in
     *'"base":"present"'*'"syntax":"present"'*) ;;
@@ -329,7 +330,8 @@ go_fixture() {
     copy "$1"
     rm -rf "$work/go-base"
     mkdir -p "$work/go-base" "$stage/$1"
-    go_env "$bin/gosanja-adapter-go" index --root "$root/$1" --out "$work/go-base" --layers base >&2
+    go_env "$bin/gosanja-adapter-go" index --root "$root/$1" --out "$work/go-base" --layers base \
+        --target linux-amd64 >&2
     status=$(grep -o '"base":{"status":"[a-z]*"' "$work/go-base/result.json" || true)
     [ "$status" = '"base":{"status":"ok"' ] || die "$1: the base layer is $status; nothing replaced"
     version=$(grep -o '"name":"scip-go","version":"[^"]*"' "$work/go-base/result.json" |

@@ -146,7 +146,7 @@ fixtures, compare decoded facts or the snapshot built from a fresh index.
 
 To regenerate both Go fixtures, put Go 1.27.3 on PATH and have
 `golang.org/x/mod` v0.43.0 in the Go module cache for `go-flow`. Both run offline
-with the native build context and cgo disabled.
+for `linux-amd64`, whatever the host, with cgo disabled.
 `fixtures/regenerate.sh --out <dir> go-basic go-flow` stages the indexes and
 snapshots outside the checkout. The `go-basic` snapshot is made from the raw
 index. Its raw project symbols carry the adapter's fixed `v0.0.0` module

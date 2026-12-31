@@ -208,9 +208,15 @@ func FirstGOPATH(gopath string) string {
 	return ""
 }
 
+// Build is the platform and the build tags the go command selects files for.
+type Build struct {
+	GOOS, GOARCH string // empty for the go command's own
+	Tags         []string
+}
+
 // Child is the exact environment of every later child: the caller's PATH and network
-// variables, the eight settings, GOENV=off, the owned directories and fixed modes.
-func Child(c Caller, v Values, w Work, vendor bool) []string {
+// variables, the eight settings, GOENV=off, the owned directories, fixed modes and the build.
+func Child(c Caller, v Values, w Work, vendor bool, b Build) []string {
 	var vars []string
 	for _, k := range passed {
 		if value, ok := c.Vars[k]; ok {
@@ -222,11 +228,17 @@ func Child(c Caller, v Values, w Work, vendor bool) []string {
 			vars = append(vars, k+"="+v[k])
 		}
 	}
-	mod := "-mod=readonly"
+	flags := "-buildvcs=false -mod=readonly"
 	if vendor {
-		mod = "-mod=vendor"
+		flags = "-buildvcs=false -mod=vendor"
 	}
-	vars = append(vars, "GOENV=off", "CGO_ENABLED=0", "GOFLAGS=-buildvcs=false "+mod)
+	if len(b.Tags) > 0 {
+		flags += " -tags=" + strings.Join(b.Tags, ",")
+	}
+	if b.GOOS != "" {
+		vars = append(vars, "GOOS="+b.GOOS, "GOARCH="+b.GOARCH)
+	}
+	vars = append(vars, "GOENV=off", "CGO_ENABLED=0", "GOFLAGS="+flags)
 	vars = append(vars, w.owned()...)
 	sort.Strings(vars)
 	return vars

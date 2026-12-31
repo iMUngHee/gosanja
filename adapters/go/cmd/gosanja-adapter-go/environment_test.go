@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,11 +18,14 @@ var stubAdded = map[string]string{"PWD": "", "SHLVL": "", "_": ""}
 // releaseTagProbe is the one go command go/packages runs with GO111MODULE=off.
 var releaseTagProbe = []string{"list", "-e", "-f", "{{context.ReleaseTags}}", "--", "unsafe"}
 
+// buildQueries are the commands that run before the build is chosen.
+var buildQueries = []string{"version", "env GOOS GOARCH", "tool dist list"}
+
 // own reports whether a logged go invocation is one the adapter starts itself rather than one
 // go/packages starts for the syntax layer.
 func own(args []string) bool {
 	line := strings.Join(args, " ")
-	return line == "version" || line == "list -m -json" || line == "mod edit -json" ||
+	return slices.Contains(buildQueries, line) || line == "list -m -json" || line == "mod edit -json" ||
 		strings.HasPrefix(line, "list -e -test -deps -json=ImportPath,")
 }
 
@@ -114,6 +119,9 @@ func checkChild(t *testing.T, inv invocation, root, out string, vendor bool, add
 		"GOCACHE": filepath.Join(work, "cache"), "TMPDIR": filepath.Join(work, "tmp"), "GOTMPDIR": filepath.Join(work, "tmp"),
 		"GOTOOLCHAIN": "local", "GOWORK": "off", "GOPACKAGESDRIVER": "off", "CGO_ENABLED": "0",
 		"GOFLAGS": "-buildvcs=false " + mod,
+	}
+	if !slices.Contains(buildQueries, strings.Join(inv.args, " ")) {
+		want["GOOS"], want["GOARCH"] = runtime.GOOS, runtime.GOARCH
 	}
 	for k, v := range want {
 		if inv.vars[k] != v {

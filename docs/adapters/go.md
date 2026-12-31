@@ -21,9 +21,9 @@ project, and each is tested:
 - Its Go subprocesses get a fixed list of variables: `PATH`, the
   proxy and certificate variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` in
   either case, `SSL_CERT_FILE`, `SSL_CERT_DIR`), the eight Go settings below, and the
-  adapter's own values. A `GOFLAGS`, `GOCACHE`, `TMPDIR`, `GOWORK`, `GOTOOLCHAIN` or
-  `GOPACKAGESDRIVER` that you set, or that points into the project, has no effect, and a
-  `gopackagesdriver` on `PATH` is never run.
+  adapter's own values. A `GOFLAGS`, `GOOS`, `GOARCH`, `GOCACHE`, `TMPDIR`, `GOWORK`,
+  `GOTOOLCHAIN` or `GOPACKAGESDRIVER` that you set, or that points into the project, has no
+  effect, and a `gopackagesdriver` on `PATH` is never run.
 - Your Go configuration is read once. The adapter's first Go command is
   `go env -json GOMODCACHE GOPATH GOPROXY GOPRIVATE GONOPROXY GONOSUMDB GOSUMDB GOINSECURE`,
   run in the adapter's output directory with your env file (the one `go env -w` writes, or
@@ -116,9 +116,28 @@ once in either case.
 
 ## The build context
 
-The layers see the module in one build context: the host's `GOOS` and `GOARCH`, cgo
-disabled, and the tests included, internal and external. A Go file of the module that this
-context leaves out is reported under the base layer as a `skipped-file` gap with the code
+The layers see the module in one build: one platform and one set of build tags, with cgo
+disabled and the tests included, internal and external. Without options it is the platform the
+Go on `PATH` runs on, and no tags. The options choose another:
+
+```sh
+gosanja index --root <module> --out <dir> --target windows-amd64 --features debug,selfupdate
+```
+
+- `--target` is `<GOOS>-<GOARCH>`, one of the platforms that `go tool dist list` prints with a `/`.
+  Go links programs for `ios` and for most `android` platforms with cgo only, so a module with a
+  `main` package has no such build here.
+- `--features` lists build tags.
+
+The snapshot records the build in its scope's `context`, such as `{"target":"linux-amd64"}`, also
+when no option chose it. The `GOOS`, `GOARCH` and `GOFLAGS` of your shell and of your Go env file
+do not count, so two people with the same Go on the same platform get the same map.
+
+A build can import modules that others do not. They are downloaded like any dependency; offline,
+the run fails with `dependencies-missing` until they are in the module cache.
+
+A Go file of the module that this
+build leaves out is reported under the base layer as a `skipped-file` gap with the code
 `build-constraint`: a file whose `//go:build` line excludes it, a cgo file, and the files of
 a directory where every file is excluded. A cgo file is left out rather than indexed, because
 with cgo enabled scip-go indexes cgo's generated copies under the build cache, and the
@@ -140,10 +159,12 @@ The checks run in the order of the table, and the first that fails decides the c
 | --- | --- |
 | `platform-unsupported` | the adapter runs on Windows |
 | `manifest-missing` | no `go.mod` in the root (seen only when the adapter was named with `--adapter`) |
-| `toolchain-missing` | the first `go env` or `go version` could not be started, failed, or printed unusable output |
+| `toolchain-missing` | `go env`, `go version` or `go tool dist list` could not be started, failed, or printed unusable output |
 | `tool-home-inside-root` | a `GOPATH` entry, the module cache or one of the directories above is the project or lies in it, or its path holds a `.` or `..` in a part that does not exist yet and so cannot be placed |
 | `tool-home-unresolvable` | such a directory could not be resolved, for example through a regular file |
 | `toolchain-too-new` | the Go on `PATH` has a later language version than the one the adapter was built with, such as 1.28 and 1.27; build the adapter again with it |
+| `features-unsupported` | a name given to `--features` holds a `-`, `+` or `/`, which no build tag can |
+| `target-unsupported` | Go has no platform of the name given to `--target`, or needs cgo to link one of the module's programs for it |
 | `toolchain-too-old` | the module needs a newer Go than the one on `PATH` |
 | `vendor-inconsistent` | `vendor/modules.txt` does not match `go.mod` |
 | `manifest-invalid` | the go command rejects `go.mod` |

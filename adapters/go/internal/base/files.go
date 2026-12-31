@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -144,23 +143,26 @@ func buildConstraint(file *token.File, src []byte) (string, bool) {
 	}
 }
 
-// buildContext uses the tool and release tags of the same Go command and environment as
-// the inventory. The parent adapter process can have different architecture or experiment tags.
+// buildContext uses the platform and the tags of the same Go command and environment as the
+// inventory. The adapter's own process can have another platform and other experiment tags.
 func buildContext(ctx context.Context, root, goTool string, vars []string) (build.Context, error) {
-	const format = `{{with context}}{{range .ToolTags}}{{printf "%s " .}}{{end}}{{"\n"}}{{range .ReleaseTags}}{{printf "%s " .}}{{end}}{{end}}`
+	const format = `{{with context}}{{.GOOS}} {{.GOARCH}}{{"\n"}}{{range .BuildTags}}{{printf "%s " .}}{{end}}{{"\n"}}` +
+		`{{range .ToolTags}}{{printf "%s " .}}{{end}}{{"\n"}}{{range .ReleaseTags}}{{printf "%s " .}}{{end}}{{end}}`
 	stdout, stderr, err := runIn(ctx, root, vars, goTool, "list", "-f", format, "unsafe")
 	if err != nil {
 		return build.Context{}, fail("dependencies-unreadable", "go list build context: %v: %s", err, strings.TrimSpace(string(stderr)))
 	}
-	tags := strings.Split(strings.TrimSuffix(string(stdout), "\n"), "\n")
-	if len(tags) != 2 || len(strings.Fields(tags[1])) == 0 {
+	var lines [][]string
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(stdout), "\n"), "\n") {
+		lines = append(lines, strings.Fields(line))
+	}
+	if len(lines) != 4 || len(lines[0]) != 2 || len(lines[3]) == 0 {
 		return build.Context{}, fail("dependencies-unreadable", "go list returned an invalid build context")
 	}
 	ctxt := build.Default
-	ctxt.GOOS, ctxt.GOARCH = runtime.GOOS, runtime.GOARCH
+	ctxt.GOOS, ctxt.GOARCH = lines[0][0], lines[0][1]
 	ctxt.CgoEnabled = false
-	ctxt.ToolTags = strings.Fields(tags[0])
-	ctxt.ReleaseTags = strings.Fields(tags[1])
+	ctxt.BuildTags, ctxt.ToolTags, ctxt.ReleaseTags = lines[1], lines[2], lines[3]
 	return ctxt, nil
 }
 

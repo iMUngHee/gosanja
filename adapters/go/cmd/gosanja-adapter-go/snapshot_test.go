@@ -64,7 +64,7 @@ func sameTree(t *testing.T, got, want string) []string {
 
 func TestEndToEnd(t *testing.T) {
 	w := newWorld(t)
-	_, out := flowSnapshot(t, w)
+	_, out := flowSnapshot(t, w, "--target", "linux-amd64")
 	if differ := sameTree(t, out, filepath.Join(repo(t), "fixtures", "go-flow", "expected")); len(differ) != 0 {
 		t.Errorf("the snapshot differs from fixtures/go-flow/expected in %v", differ)
 	}

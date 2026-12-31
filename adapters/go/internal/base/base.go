@@ -18,7 +18,9 @@ import (
 type Config struct {
 	Root   string // resolved
 	Out    string // resolved
-	GOOS   string
+	GOOS   string // the adapter's own platform
+	Target string // the platform to show, as <GOOS>-<GOARCH>; empty for the go command's own
+	Tags   []string
 	Caller env.Caller
 	Stderr io.Writer
 }
@@ -27,6 +29,7 @@ type Config struct {
 type Outcome struct {
 	Entry     contract.Entry
 	Tools     []contract.Tool
+	Context   *contract.Context // the build the layers show, once it is known
 	Env       []string
 	Inventory *Inventory
 	Reads     map[string]Read // module files of project packages, by relative path

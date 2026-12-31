@@ -75,6 +75,17 @@ func decodeInventory(out []byte) (*Inventory, error) {
 	return &inv, nil
 }
 
+// linkError is Go's answer to a program for a platform whose programs only link with cgo, such as
+// android/amd64. The listing then lacks the module and the imports of the program's package.
+func (inv *Inventory) linkError() (string, bool) {
+	for _, p := range inv.Packages {
+		if p.Error != nil && strings.Contains(p.Error.Err, "requires external (cgo) linking") {
+			return p.ImportPath + ": " + p.Error.Err, true
+		}
+	}
+	return "", false
+}
+
 // dependencyError is the first error that originates outside the main module. Each package
 // that -deps lists carries its own errors; DepsErrors are copies held by importers, and are
 // not read.

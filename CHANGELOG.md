@@ -8,20 +8,24 @@ change may break compatibility, and an entry here says so when it does.
 
 ### Maps of another platform and of build tags
 
-A project can hold files for platforms and features other than those of the machine it is indexed
-on. `gosanja index` now takes the build to show, without that machine, when the adapter offers it:
+A Go module can hold files for platforms and build tags other than those of the machine it is
+indexed on. `gosanja index` now takes the build to show, without that machine:
 
 ```sh
 gosanja index --root <project> --out <dir> --target windows-amd64 --features debug
 ```
 
 - The snapshot's manifest records the build in a scope's new `context`, also when no option chose
-  it. `gosanja diff` says so when both of its
+  it. Of this repository's adapters, the Go one reports it. `gosanja diff` says so when both of its
   sides record their build and the two differ, since what only one build has is then among the
   differences.
+- One snapshot shows one build. restic (https://github.com/restic/restic), for example, needs
+  snapshots of six platforms to have all of its files but one, which only `go run` uses.
 - An adapter says in its manifest what can be chosen, and `gosanja adapter describe <name>` lists
-  it under `selects`. A choice that an adapter does not offer is
+  it under `selects`. The Go adapter offers both options. A choice that an adapter does not offer is
   refused with exit code 2.
+- `GOOS`, `GOARCH` and `GOFLAGS` of your shell do not choose the build.
+- The Go adapter's failure codes gain `target-unsupported` and `features-unsupported`.
 
 ### Upgrading
 
