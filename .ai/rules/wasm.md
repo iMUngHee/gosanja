@@ -23,7 +23,7 @@ paths:
 - Release or replace the worker's session handle when its owning request or session changes. [unchecked: follow cancellation and handle ownership]
 - Document handle ownership or resource lifetime at the exported operation when it is implicit in the type. [unchecked: inspect the exported contract and its caller]
 - Put private Rust unit tests near their owners and native or generated boundary contract tests under the owning crate's `tests/`. [unchecked: distinguish native rules from generated API behavior]
-- Keep the map enums’ generated float comparison exception scoped to their enum-only module. [check: rust-authored-attributes]
+- Apply the workspace lint rules to binding enums and other authored Rust. [check: rust-authored-attributes]
 - Apply the workspace unsafe prohibition to WebAssembly exporters. [check: viewer-clippy-wasm]
 - Generate bindings with pinned wasm-bindgen and test both browser modules with the generated smoke cases. [check: viewer-bindings]
 - Review a new Rust/WASM dependency against the viewer lock, target features, generated bindings and `viewer/deny.toml`. [unchecked: inspect the change against the native and WASM targets]

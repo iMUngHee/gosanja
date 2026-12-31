@@ -1,6 +1,5 @@
 //! Checks lint override attributes in authored workspace files.
 
-use quote::ToTokens as _;
 use std::{
     collections::BTreeSet,
     error::Error,
@@ -10,7 +9,7 @@ use std::{
     process::{Command, ExitCode},
 };
 use syn::{
-    AttrStyle, Attribute, Expr, Item, ItemMod, Lit, Meta, Token,
+    Attribute, Expr, Lit, Meta, Token,
     punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
@@ -62,60 +61,7 @@ impl Check<'_> {
     }
 }
 
-// Keep the wasm-bindgen-generated float comparison exception inside its enum-only module.
-fn map_enums(module: &ItemMod) -> Option<&[Item]> {
-    let (_, items) = module.content.as_ref()?;
-    let [Item::Use(prelude), Item::Enum(selection), Item::Enum(theme)] = items.as_slice() else {
-        return None;
-    };
-    if prelude.tree.to_token_stream().to_string() != "wasm_bindgen :: prelude :: *" {
-        return None;
-    }
-    for (item, name) in [(selection, "MapSelection"), (theme, "MapTheme")] {
-        if item.ident != name
-            || !item
-                .attrs
-                .iter()
-                .any(|attr| attr.path().is_ident("wasm_bindgen"))
-            || !item.variants.iter().all(|variant| {
-                matches!(variant.fields, syn::Fields::Unit) && variant.discriminant.is_none()
-            })
-        {
-            return None;
-        }
-    }
-    Some(items)
-}
-
-fn map_allow(attr: &Attribute) -> bool {
-    matches!(attr.style, AttrStyle::Inner(_))
-        && matches!(&attr.meta, Meta::List(list) if list.path.is_ident("allow")
-            && list.tokens.to_string()
-                == r#"clippy :: float_cmp , reason = "wasm-bindgen checks numeric enum discriminants in the JavaScript ABI""#)
-}
-
 impl<'ast> Visit<'ast> for Check<'_> {
-    fn visit_item_mod(&mut self, i: &'ast ItemMod) {
-        if self.path == "viewer/map-wasm/src/lib.rs"
-            && i.ident == "values"
-            && let Some(items) = map_enums(i)
-        {
-            let mut exception_seen = false;
-            for attr in &i.attrs {
-                if !exception_seen && map_allow(attr) {
-                    exception_seen = true;
-                } else {
-                    self.visit_attribute(attr);
-                }
-            }
-            for item in items {
-                self.visit_item(item);
-            }
-        } else {
-            visit::visit_item_mod(self, i);
-        }
-    }
-
     fn visit_attribute(&mut self, i: &'ast Attribute) {
         self.check(&i.meta);
         visit::visit_attribute(self, i);
@@ -190,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn map_exception_cannot_cover_handwritten_code() {
+    fn map_enums_follow_the_same_lint_rules_as_handwritten_code() {
         let input = r#"
             mod values {
                 #![allow(clippy::float_cmp, reason = "wasm-bindgen checks numeric enum discriminants in the JavaScript ABI")]
@@ -202,14 +148,16 @@ mod tests {
             }
         "#;
         let map_path = "viewer/map-wasm/src/lib.rs";
-        assert!(passes_at(input, map_path));
+        let plain = input.replace("#![allow", "#![expect");
+        assert!(passes_at(&plain, map_path));
+        assert!(!passes_at(input, map_path));
         assert!(!passes(input));
         let handwritten = input.replace(
             "use wasm_bindgen::prelude::*;",
             "use wasm_bindgen::prelude::*; fn equal(a: f64, b: f64) -> bool { a == b }",
         );
         assert!(!passes_at(&handwritten, map_path));
-        let extra = input.replace("#[wasm_bindgen]", "#[wasm_bindgen] #[allow(dead_code)]");
+        let extra = plain.replace("#[wasm_bindgen]", "#[wasm_bindgen] #[allow(dead_code)]");
         assert!(!passes_at(&extra, map_path));
     }
 

@@ -12,23 +12,12 @@ use serde::Deserialize;
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
-pub use values::MapSelection;
-
-mod values {
-    #![expect(
-        clippy::float_cmp,
-        reason = "wasm-bindgen checks numeric enum discriminants in the JavaScript ABI"
-    )]
-
-    use wasm_bindgen::prelude::*;
-
-    #[derive(Debug, Clone, Copy)]
-    #[wasm_bindgen]
-    pub enum MapSelection {
-        None,
-        Card,
-        Edge,
-    }
+#[derive(Debug, Clone, Copy)]
+#[wasm_bindgen]
+pub enum MapSelection {
+    None,
+    Card,
+    Edge,
 }
 
 #[derive(Debug, Default, Deserialize, Tsify)]
