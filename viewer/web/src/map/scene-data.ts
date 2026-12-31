@@ -12,34 +12,42 @@ export function mapItemTitle(key: MapKey): string {
     : key.path.split("/").at(-1) || key.path;
 }
 
-export function definitionFileLabels(scene?: Scene) {
+/** The shortest end of each file's path that no other file in the same frame has. */
+export function fileLabels(scene?: Scene) {
   const labels = new Map<string, string>();
-  if (!scene?.definition_file) return labels;
-  const paths = new Map<string, string[]>();
-  const suffixCounts = new Map<string, number>();
-  for (const { key, definition } of scene.cards) {
+  if (!scene) return labels;
+  const open = scene.definition_file?.path;
+  const frames = new Map<string, Set<string>>();
+  for (const { key, parent, definition } of scene.cards) {
     const path = key.kind === "file" ? key.path : definition?.location.file;
-    if (!path || path === scene.definition_file.path || paths.has(path))
-      continue;
-    const parts = path.split("/");
-    const suffixes = parts
-      .map((_, index) => parts.slice(index).join("/"))
-      .reverse();
-    paths.set(path, suffixes);
-    for (const suffix of suffixes)
-      suffixCounts.set(suffix, (suffixCounts.get(suffix) ?? 0) + 1);
+    if (!path || path === open) continue;
+    // A definition map has the files around the open one side by side.
+    const frame = open === undefined && parent ? JSON.stringify(parent) : "";
+    const paths = frames.get(frame) ?? new Set();
+    frames.set(frame, paths.add(path));
   }
-  for (const [path, suffixes] of paths)
-    labels.set(
-      path,
-      suffixes.find((suffix) => suffixCounts.get(suffix) === 1) ?? path,
-    );
+  for (const paths of frames.values()) {
+    const ends = new Map<string, number>();
+    for (const path of paths)
+      for (const end of pathEnds(path)) ends.set(end, (ends.get(end) ?? 0) + 1);
+    for (const path of paths)
+      labels.set(
+        path,
+        pathEnds(path).find((end) => ends.get(end) === 1) ?? path,
+      );
+  }
   return labels;
+}
+
+/** The ends of a path at its separators, shortest first. */
+function pathEnds(path: string): string[] {
+  const parts = path.split("/");
+  return parts.map((_, index) => parts.slice(index).join("/")).reverse();
 }
 
 export function compoundGraph(
   scene?: Scene,
-  fileLabels?: ReadonlyMap<string, string>,
+  labels?: ReadonlyMap<string, string>,
 ) {
   const items: InputCard[] = [];
   const directions: InputDirection[] = [];
@@ -55,7 +63,7 @@ export function compoundGraph(
       container: card.expanded,
       label:
         card.definition?.name ??
-        (key.kind === "file" ? fileLabels?.get(key.path) : undefined) ??
+        (key.kind === "file" ? labels?.get(key.path) : undefined) ??
         mapItemTitle(key),
       kind:
         key.kind === "file"

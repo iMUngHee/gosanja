@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -170,32 +170,14 @@ test("Summary opens a second snapshot without a diff and restores its pair after
   await expect(summary.locator(".summary-pair kbd")).toHaveCount(2);
 });
 
-test("each Summary cycle link names its side, members and change", async ({
-  page,
-}) => {
+/** Serves one snapshot for each side, in which the files of each group refer to each other in turn. */
+async function serveCycles(page: Page, sides: Record<string, string[][]>) {
   const base = JSON.parse(
     await readFile(
       resolve(fixtures, "rust-basic/expected/manifest.json"),
       "utf8",
     ),
   );
-  const sides = {
-    previous: [
-      ["stable/a.rs", "stable/b.rs"],
-      ["replace/a.rs", "replace/b.rs"],
-      ["grow/a.rs", "grow/b.rs"],
-      ["gone/a.rs", "gone/b.rs"],
-      ["split/a.rs", "split/b.rs", "split/c.rs", "split/d.rs"],
-    ],
-    current: [
-      ["stable/a.rs", "stable/b.rs"],
-      ["replace/a.rs", "replace/c.rs"],
-      ["grow/a.rs", "grow/b.rs", "grow/c.rs"],
-      ["added/a.rs", "added/b.rs"],
-      ["split/a.rs", "split/b.rs"],
-      ["split/c.rs", "split/d.rs"],
-    ],
-  };
   const sha256 = createHash("sha256").update("x\n").digest("hex");
   const name = (path: string) => path.replace(/[./]/g, "_");
   const symbol = (path: string) => `cargo:cycles:${name(path)}().`;
@@ -249,6 +231,28 @@ test("each Summary cycle link names its side, members and change", async ({
       return route.fulfill({ body: tables[file] ?? "" });
     });
   }
+}
+
+test("each Summary cycle link names its side, members and change", async ({
+  page,
+}) => {
+  await serveCycles(page, {
+    previous: [
+      ["stable/a.rs", "stable/b.rs"],
+      ["replace/a.rs", "replace/b.rs"],
+      ["grow/a.rs", "grow/b.rs"],
+      ["gone/a.rs", "gone/b.rs"],
+      ["split/a.rs", "split/b.rs", "split/c.rs", "split/d.rs"],
+    ],
+    current: [
+      ["stable/a.rs", "stable/b.rs"],
+      ["replace/a.rs", "replace/c.rs"],
+      ["grow/a.rs", "grow/b.rs", "grow/c.rs"],
+      ["added/a.rs", "added/b.rs"],
+      ["split/a.rs", "split/b.rs"],
+      ["split/c.rs", "split/d.rs"],
+    ],
+  });
   const openCycleSummary = async () => {
     await page.goto("/viewer/?lang=en");
     await openSnapshotUrl(page, "/cycle-fixture-current/");
@@ -316,6 +320,64 @@ test("each Summary cycle link names its side, members and change", async ({
     ).toHaveAttribute("aria-current", "page");
     await expect(cycle).toBeVisible();
   }
+});
+
+test("files of one name in a cycle are told apart by their folders", async ({
+  page,
+}) => {
+  const group = ["src/a/mod.rs", "src/a/use.rs", "src/b/mod.rs", "src/mod.rs"];
+  await serveCycles(page, {
+    previous: [group, ["two/a/mod.rs", "two/b/mod.rs"]],
+    current: [group, ["two/a/mod.rs", "two/b/mod.rs"]],
+  });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/cycle-fixture-current/");
+  await showSummary(page);
+  const cycles = page.locator(".summary-widget").filter({
+    has: page.getByRole("heading", { name: "Cycles", exact: true }),
+  });
+  await expect(
+    cycles.getByRole("link", { name: "Files 2 · two · a/mod.rs, b/mod.rs" }),
+  ).toBeVisible();
+  const summary = page.url();
+  await cycles
+    .getByRole("link", { name: "Files 4 · src · mod.rs, use.rs and 2 more" })
+    .click();
+  const items = page.locator(".map-accessible-items");
+  for (const name of [
+    "a/mod.rs → use.rs",
+    "use.rs → b/mod.rs",
+    "b/mod.rs → src/mod.rs",
+    "src/mod.rs → a/mod.rs",
+  ])
+    await expect(
+      items.getByRole("button", { name: new RegExp("^" + name) }),
+    ).toHaveCount(1);
+  await page.goto(summary);
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Choose a snapshot to compare",
+  });
+  await dialog
+    .getByRole("textbox", { name: "Snapshot address" })
+    .fill("/cycle-fixture-previous/");
+  await dialog.getByRole("button", { name: "Open address" }).click();
+  await cycles.getByRole("link", { name: /^Current cycle · Files 4/ }).click();
+  const members = page
+    .getByRole("region", { name: "Files in cycles", exact: true })
+    .getByRole("button");
+  await expect(members).toHaveText([
+    "a/mod.rs",
+    "use.rs",
+    "b/mod.rs",
+    "src/mod.rs",
+  ]);
+  await members.first().click();
+  await expect(
+    page.locator(".paired-selection").getByRole("heading", { level: 2 }),
+  ).toHaveText("a/mod.rs");
 });
 
 test("cancelling a replacement leaves the accepted Summary pair open", async ({

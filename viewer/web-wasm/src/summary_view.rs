@@ -66,11 +66,20 @@ pub struct SummaryCycle {
 
 impl From<CycleSide<'_>> for SummaryCycle {
     fn from(side: CycleSide<'_>) -> Self {
-        let first_files: Vec<_> = side
-            .first_files
+        let ends = |parts| {
+            side.first_files
+                .map(|path| path.map(|path| last(path, parts)))
+        };
+        let whole = side.first_files.iter().flatten();
+        let whole = whole.map(|path| path.split('/').count()).max().unwrap_or(1);
+        let parts = (1..whole).find(|&parts| {
+            let [first, second] = ends(parts);
+            first != second
+        });
+        let first_files: Vec<_> = ends(parts.unwrap_or(whole))
             .into_iter()
             .flatten()
-            .map(|path| path.rsplit('/').next().unwrap_or(path).to_owned())
+            .map(str::to_owned)
             .collect();
         Self {
             id: side.id,
@@ -80,6 +89,13 @@ impl From<CycleSide<'_>> for SummaryCycle {
             first_files,
         }
     }
+}
+
+/// The last `parts` names of a path, or all of it.
+fn last(path: &str, parts: usize) -> &str {
+    path.rmatch_indices('/')
+        .nth(parts - 1)
+        .map_or(path, |(at, _)| &path[at + 1..])
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -982,4 +998,28 @@ pub(super) fn project(
         previous,
         comparison,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_files_named_for_a_cycle_have_names_of_their_own() {
+        for (first, second, names) in [
+            ("src/a.ts", "src/b.ts", ["a.ts", "b.ts"]),
+            ("src/a/x.ts", "src/b/y/x.ts", ["a/x.ts", "y/x.ts"]),
+            ("a/y/x.ts", "b/y/x.ts", ["a/y/x.ts", "b/y/x.ts"]),
+            ("a/x.ts", "x.ts", ["a/x.ts", "x.ts"]),
+        ] {
+            let cycle = SummaryCycle::from(CycleSide {
+                id: String::new(),
+                directory: ".",
+                files: 3,
+                first_files: [Some(first), Some(second)],
+            });
+            assert_eq!(cycle.first_files, names);
+            assert_eq!(cycle.other_files, 1);
+        }
+    }
 }

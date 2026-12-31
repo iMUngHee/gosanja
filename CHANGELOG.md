@@ -6,6 +6,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Files of one name in a cycle
+
+- The viewer adds the folders that tell files of one name apart, as in
+  `client/index.ts` and `helper/index.ts`. It does so on a cycle's map and in
+  its lists, in the list of a cycle's files when you compare two snapshots, and
+  for the two files that the Summary names for a cycle.
+
 ## 0.12.0
 
 Re-index Rust and TypeScript projects to see source files outside the

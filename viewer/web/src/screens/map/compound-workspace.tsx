@@ -1,6 +1,6 @@
 import {
   compoundGraph,
-  definitionFileLabels,
+  fileLabels,
   mapItemTitle,
 } from "../../map/scene-data.js";
 import {
@@ -503,12 +503,12 @@ export function CompoundWorkspace({
       ),
     [scene],
   );
-  const fileLabels = useMemo(() => definitionFileLabels(scene), [scene]);
+  const labels = useMemo(() => fileLabels(scene), [scene]);
   const title = (key: MapKey) =>
     key.kind === "definition"
       ? (titles.get(key.token) ?? mapItemTitle(key))
       : key.kind === "file"
-        ? (fileLabels.get(key.path) ?? mapItemTitle(key))
+        ? (labels.get(key.path) ?? mapItemTitle(key))
         : mapItemTitle(key);
   const policySelection =
     selection?.kind === "policy-direction" ? selection : undefined;
@@ -1047,10 +1047,7 @@ export function CompoundWorkspace({
     policyRule,
   ]);
 
-  const graph = useMemo(
-    () => compoundGraph(scene, fileLabels),
-    [scene, fileLabels],
-  );
+  const graph = useMemo(() => compoundGraph(scene, labels), [scene, labels]);
 
   const pins = useMemo(
     () =>
@@ -1734,14 +1731,14 @@ export function CompoundWorkspace({
                   {
                     ...definition,
                     outside: definition.location.file !== fileMap?.path,
-                    fileLabel: fileLabels.get(definition.location.file),
+                    fileLabel: labels.get(definition.location.file),
                   },
                 ] as const,
               ]
             : [],
         ),
       ),
-    [scene, fileMap?.path, fileLabels],
+    [scene, fileMap?.path, labels],
   );
   const definitionFocus = useMemo(() => {
     if (!fileScope || !activeDefinition || !scene) return undefined;

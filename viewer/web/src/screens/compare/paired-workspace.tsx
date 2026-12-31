@@ -39,7 +39,7 @@ import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
 import { CompoundMap } from "../../map/compound-map.tsx";
 import type { MapItem } from "../../map/compound-painter.ts";
-import { mapItemTitle } from "../../map/scene-data.ts";
+import { fileLabels, mapItemTitle } from "../../map/scene-data.ts";
 import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapFilters } from "../../panels/map-filters.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
@@ -353,6 +353,9 @@ export function PairedWorkspace({
     Partial<Record<Side, Extract<MapReply, { kind: "cycles" }>>>
   >({});
   const [cycleMap, setCycleMap] = useState<Scene>();
+  const cycleLabels = useMemo(() => fileLabels(cycleMap), [cycleMap]);
+  const cardTitle = (key: MapKey) =>
+    (key.kind === "file" && cycleLabels.get(key.path)) || mapItemTitle(key);
   const toolbar = useRef<HTMLDivElement>(null);
   const sourceRequest = useRef(0);
   const oldSend = useMemo(() => snapshotSend(send, "old"), [send]);
@@ -1251,7 +1254,7 @@ export function PairedWorkspace({
           <header className="map-panel-title">
             <h2>
               {selection?.kind === "card"
-                ? mapItemTitle(selection.card)
+                ? cardTitle(selection.card)
                 : selection?.kind === "edge"
                   ? summaryDirection?.from.kind === "directory" &&
                     summaryDirection.to.kind === "directory"
@@ -1482,7 +1485,7 @@ export function PairedWorkspace({
                                 type="button"
                                 onClick={() => chooseCard(item.key)}
                               >
-                                {mapItemTitle(item.key)}
+                                {cardTitle(item.key)}
                               </button>
                             </li>
                           ))}
