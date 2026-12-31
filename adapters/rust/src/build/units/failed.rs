@@ -6,22 +6,24 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-/// Match each invocation without an artifact to a compiler error for that target.
-/// An error from Cargo itself (for instance a build script) can hide an entire subtree.
-pub(super) fn units<'a>(
-    check: &Check<'_>,
-    known: &Known,
-    unmatched: impl Iterator<Item = &'a Path>,
-) -> Option<(Recovery, Vec<Unit>)> {
-    let log = std::str::from_utf8(&check.output.stderr).ok()?;
-    let mut failures = 0;
-    for line in log.lines().filter(|line| line.starts_with("error")) {
-        line.strip_prefix("error: could not compile `")?;
-        failures += 1;
-    }
-    if failures == 0 || check.reusing || check.output.status.code().is_none() {
+// A script that fails to run already has its compiler artifact. It can block
+// dependent units without leaving a compiler error or an unmatched invocation.
+fn failures(check: &Check<'_>) -> Option<(Recovery, usize, Vec<Value>)> {
+    if check.reusing || check.output.status.code().is_none() {
         return None;
     }
+    let log = std::str::from_utf8(&check.output.stderr).ok()?;
+    let mut failures = 0;
+    let mut script_failed = false;
+    for line in log.lines().filter(|line| line.starts_with("error")) {
+        if line.starts_with("error: failed to run custom build command for `") {
+            script_failed = true;
+        } else {
+            line.strip_prefix("error: could not compile `")?;
+            failures += 1;
+        }
+    }
+    let mut script_built = false;
     let mut errors = Vec::new();
     let mut finished = false;
     for line in check
@@ -32,6 +34,9 @@ pub(super) fn units<'a>(
     {
         let message: Value = serde_json::from_slice(line).ok()?;
         match message["reason"].as_str()? {
+            "compiler-artifact" if message["target"]["kind"][0] == "custom-build" => {
+                script_built = true;
+            }
             "build-finished" => finished = message["success"] == false,
             "compiler-message" if message["message"]["level"] == "error" => errors.push(message),
             _ => (),
@@ -40,8 +45,22 @@ pub(super) fn units<'a>(
     if !finished {
         return None;
     }
+    let recovery = match (script_failed, failures) {
+        (true, 0) if script_built && errors.is_empty() => Recovery::Blocked,
+        (false, 1..) => Recovery::Leaves,
+        _ => return None,
+    };
+    Some((recovery, failures, errors))
+}
+
+/// Match each invocation without an artifact to a compiler error for that target.
+pub(super) fn units<'a>(
+    check: &Check<'_>,
+    known: &Known,
+    unmatched: impl Iterator<Item = &'a Path>,
+) -> Option<(Recovery, Vec<Unit>)> {
+    let (mut recovery, failures, errors) = failures(check)?;
     let mut units = Vec::new();
-    let mut recovery = Recovery::Leaves;
     for depfile in unmatched {
         let call = known.get(depfile)?;
         if call.opaque
@@ -84,7 +103,7 @@ pub(super) fn units<'a>(
             }
             match kind {
                 "bin" | "example" => (),
-                "lib" => recovery = Recovery::Library,
+                "lib" => recovery = Recovery::Blocked,
                 _ => return None,
             }
         }

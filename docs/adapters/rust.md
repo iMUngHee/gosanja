@@ -623,14 +623,16 @@ verify the compiler's dependency file.
   Any file it read, even as text, loses its claim to be test-only.
 - For these failures the build layer reports `targets-not-compiled`. It can still mark tests
   if all targets were observed and the production reads are accounted for.
-- A failed library can prevent other targets from compiling. It still fails either required
-  check (`check-failed`). If it fails only with `--all-features`, the adapter reports
-  `all-features-check-failed`. It can keep marks from the default checks, subject to the
-  same conditions. The failed check can disprove a mark but cannot supply one.
+- A library that fails to compile or a build script that fails to run can block other
+  targets. Either failure stops a required check (`check-failed`). If it happens only
+  with `--all-features`, the adapter reports `all-features-check-failed`. It can keep
+  marks from the default checks under the same conditions. The failed check can
+  disprove a mark but cannot supply one. A script failure also requires a compiled
+  build script and no concurrent compiler errors.
 
 A missing target, an unexplained failure in a supplemental check or unverified production
-reads withhold test marks (`test-rows-incomplete`). Missing test dependency files and a
-library failure with all features leave membership incomplete (`targets-incomplete`).
+reads withhold test marks (`test-rows-incomplete`). Missing test dependency files and
+blocked targets with all features leave membership incomplete (`targets-incomplete`).
 A file without any proven membership gets `target-unknown`. Failed checks leave no reusable
 cache record.
 

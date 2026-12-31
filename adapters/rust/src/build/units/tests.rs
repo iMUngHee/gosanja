@@ -415,7 +415,7 @@ fn a_missing_artifact_requires_a_matching_failed_harness_and_a_finished_check() 
         failed("--cfg test", "", &finished, false),
         failed(
             "--test",
-            "error: failed to run custom build command",
+            "error: failed to run custom build command for `demo`",
             &finished,
             false,
         ),

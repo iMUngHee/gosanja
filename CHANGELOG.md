@@ -10,8 +10,8 @@ change may break compatibility, and an entry here says so when it does.
 
 - Re-index to keep Cargo targets and test marks when a test, benchmark, example
   or binary fails to compile and the adapter can account for production reads.
-  The build layer records `targets-not-compiled`. A library failure limited to
-  `--all-features` can leave the default checks usable, with the diagnostic
+  The build layer records `targets-not-compiled`. A library or build script failure
+  limited to `--all-features` can leave the default checks usable, with the diagnostic
   `all-features-check-failed`. A missing target or unverified production input
   can still prevent test marks. The build cache starts empty after this update.
 - Cargo check errors include compiler locations and failure causes without the

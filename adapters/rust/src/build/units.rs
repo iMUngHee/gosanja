@@ -37,10 +37,10 @@ pub(super) struct Listing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Recovery {
-    /// No failed unit has a library's dependants.
+    /// No failed unit can block another target.
     Leaves,
-    /// The check can account for the units that ran, but a library can block other units.
-    Library,
+    /// A library or build script failure can block other units.
+    Blocked,
 }
 
 #[derive(Debug)]

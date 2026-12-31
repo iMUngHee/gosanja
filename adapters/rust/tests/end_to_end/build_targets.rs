@@ -1146,9 +1146,7 @@ fn a_failed_example_or_binary_still_accounts_for_production_reads() {
     }
 }
 
-#[test]
-fn a_failed_all_features_library_can_disprove_but_not_supply_a_mark() {
-    use std::io::Write as _;
+fn targets_without_required_features() -> Case {
     let case = targets();
     // All targets can also be observed with default features.
     let manifest = case.root.join("Cargo.toml");
@@ -1159,6 +1157,44 @@ fn a_failed_all_features_library_can_disprove_but_not_supply_a_mark() {
             .replace("required-features = [\"x\"]", ""),
     )
     .unwrap();
+    case
+}
+
+#[test]
+fn a_failed_all_features_build_script_reports_its_cause_and_keeps_default_marks() {
+    let case = targets_without_required_features();
+    fs::write(
+        case.root.join("build.rs"),
+        r#"fn main() {
+    if std::env::var_os("CARGO_FEATURE_X").is_some() {
+        panic!("missing native dependency");
+    }
+}"#,
+    )
+    .unwrap();
+    let out = case.temp.path().join("snapshot");
+    let output = index_command(&case, &case.root, &out)
+        .args(["--layers", "base,syntax,build"])
+        .output()
+        .unwrap();
+    ok(&output);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("missing native dependency"), "{log}");
+    let files = table(&out, "files.jsonl");
+    let row = |name| files.iter().find(|f| f["path"] == name).unwrap();
+    assert_eq!(row("tests/same_name.rs")["test"], "target");
+    assert!(row("src/bin/feat.rs").get("test").is_none());
+    assert!(
+        table(&out, "gaps.jsonl")
+            .iter()
+            .any(|g| g["layer"] == "build" && g["code"] == "all-features-check-failed")
+    );
+}
+
+#[test]
+fn a_failed_all_features_library_can_disprove_but_not_supply_a_mark() {
+    use std::io::Write as _;
+    let case = targets_without_required_features();
     let mut source = fs::OpenOptions::new()
         .append(true)
         .open(case.root.join("src/lib.rs"))

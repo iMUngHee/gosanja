@@ -526,19 +526,17 @@ impl<'a> Checks<'a> {
                 }
             };
             if !result.status.success() {
-                // Only the supplemental feature check may lose dependants of a library.
+                // Only the supplemental feature check may lose dependent units.
                 let accepted = match run.recovery {
                     Some(units::Recovery::Leaves) => true,
-                    Some(units::Recovery::Library) => i == 2,
+                    Some(units::Recovery::Blocked) => i == 2,
                     None => false,
                 };
                 if !accepted && i < 2 {
                     return Sequence::Failed(i, Some(result));
                 }
                 run.complete &= accepted;
-                if accepted {
-                    failures.report(&result);
-                }
+                failures.report(&result);
             }
             for path in run
                 .units
@@ -755,7 +753,7 @@ fn summarise(
         }
     }
     let complete = runs.iter().all(|run| run.complete) && seen.len() == targets.len();
-    let blocked = runs[2].recovery == Some(units::Recovery::Library);
+    let blocked = runs[2].recovery == Some(units::Recovery::Blocked);
     membership_incomplete |= !complete || blocked;
     let mut layer = Build {
         rows: targets
