@@ -6,6 +6,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript automatic JSX runtime
+
+- With scip-typescript `0.6.2+gosanja.15`, JSX elements and fragments reference
+  the runtime export selected by the compiler at the opening `<`. Re-index to
+  include these dependencies in structure checks. The component's render
+  reference stays at its tag name.
+
 ### TypeScript constructor calls
 
 - With scip-typescript `0.6.2+gosanja.14`, `super(…)` and `new` on a class

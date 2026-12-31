@@ -1,0 +1,87 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -81,6 +81,9 @@
+         }));
+     }
+     visit(node) {
++        if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
++            this.jsxRuntimeReference(node);
++        }
+         if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
+             this.visitSuperCall(node);
+         }
+@@ -146,6 +149,64 @@
+         }
+         return symbol;
+     }
++    // The compiler adds a synthetic module specifier for the automatic runtime.
++    // Use its resolution, including per-file pragmas and project references.
++    jsxRuntimeExports() {
++        const runtimeExports = new Map();
++        if (this.sourceInfo.isSvelte || this.jsxMode === ts.JsxEmit.Preserve ||
++            this.jsxMode === ts.JsxEmit.ReactNative || !this.jsxMode) return runtimeExports;
++        const runtime = this.sourceFile.imports?.find(specifier =>
++            specifier.pos < 0 && /\/jsx(?:-dev)?-runtime$/.test(specifier.text));
++        const module = runtime && this.checker.getSymbolAtLocation(runtime);
++        if (!module) return runtimeExports;
++        for (const member of this.checker.getExportsOfModule(module)) {
++            if (!['jsx', 'jsxs', 'jsxDEV', 'Fragment'].includes(member.name) ||
++                this.checker.getTypeOnlyAliasDeclaration(member)) continue;
++            const value = member.flags & ts.SymbolFlags.Alias
++                ? this.checker.getAliasedSymbol(member) : member;
++            if (value.valueDeclaration) runtimeExports.set(member.name, value.valueDeclaration);
++        }
++        return runtimeExports;
++    }
++    jsxRuntimeReference(node) {
++        const runtimeExports = this.runtimeExports ??= this.jsxRuntimeExports();
++        if (!runtimeExports.size) return;
++        const opening = ts.isJsxElement(node) ? node.openingElement
++            : ts.isJsxFragment(node) ? node.openingFragment : node;
++        // A key after a dynamic spread selects createElement instead.
++        if (!ts.isJsxOpeningFragment(opening)) {
++            let spread = false;
++            for (const prop of opening.attributes.properties) {
++                if (ts.isJsxSpreadAttribute(prop)) {
++                    if (!ts.isObjectLiteralExpression(prop.expression) ||
++                        prop.expression.properties.some(ts.isSpreadAssignment)) spread = true;
++                }
++                else if (spread && ts.isIdentifier(prop.name) && prop.name.text === 'key') return;
++            }
++        }
++        const children = ts.isJsxSelfClosingElement(node) ? [] : ts.getSemanticJsxChildren(node.children);
++        const name = this.jsxMode === ts.JsxEmit.ReactJSXDev ? 'jsxDEV'
++            : children.length > 1 || children[0]?.dotDotDotToken ? 'jsxs' : 'jsx';
++        const start = opening.getFirstToken(this.sourceFile);
++        if (start?.kind !== ts.SyntaxKind.LessThanToken) return;
++        this.jsxRead(start, runtimeExports.get(name));
++        if (ts.isJsxOpeningFragment(opening)) {
++            const end = opening.getLastToken(this.sourceFile);
++            if (end?.kind === ts.SyntaxKind.GreaterThanToken) {
++                this.jsxRead(end, runtimeExports.get('Fragment'));
++            }
++        }
++    }
++    jsxRead(token, declaration) {
++        if (!declaration) return;
++        const symbol = this.scipSymbol(declaration);
++        const range = this.sourceInfo.range(token);
++        if (range && !symbol.isLocal() && !symbol.isEmpty()) {
++            this.pushOccurrence(create(OccurrenceSchema, {
++                range, symbol: symbol.value, symbolRoles: SymbolRole.ReadAccess,
++            }));
++        }
++    }
+     visitSuperCall(call) {
+         const owner = ts.findAncestor(call, ts.isClassLike);
+         const base = owner?.heritageClauses?.find(clause =>
+--- a/dist/src/ProjectIndexer.js
++++ b/dist/src/ProjectIndexer.js
+@@ -176,6 +176,7 @@
+             // signatures too. Apply cleanup to every file in Svelte projects.
+             this.hasSvelte ? sanitizeSvelteDocumentation : value => value);
+             try {
++                visitor.jsxMode = this.config.options.jsx;
+                 visitor.index();
+             }
+             catch (error) {

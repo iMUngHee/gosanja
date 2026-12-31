@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.14`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.15`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -380,6 +380,15 @@ retain their ordinary evidence. `<Group.Card>` supplies the token for `Card`, an
 delimiters, namespaced tags and intrinsic names such as `div` and `foo-bar` to ordinary
 base evidence. This also applies to JSX in indexed JavaScript files. Written calls such as
 `React.createElement(Card)` and `jsx(Card)` keep their normal call and reference evidence.
+
+With the automatic JSX runtime, a second reference at the opening `<` reads the factory
+that TypeScript selects. An element or fragment with several children, or a spread child,
+uses `jsxs`. The others use `jsx`. Development mode uses `jsxDEV` for both. The `>` of an
+opening `<>` reads the runtime’s `Fragment` value. The indexer follows
+the compiler's implicit import, including per-file directives and re-exports. A resolved
+dependency outside the project gives an external reference. A missing module or value export,
+classic JSX, preserved JSX and a `key` after a dynamic spread give no factory reference.
+The outline has no call node for the factory because its name is absent from the source.
 
 The patched indexer supplies value symbols for these JSX targets when the compiler resolves
 the binding:
