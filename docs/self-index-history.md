@@ -1733,3 +1733,108 @@ all in `test/type-members.test.ts`. It added 47 relations and removed
 test called a function that a helper had returned in an object. It now
 calls a declared function there, so 5 open calls are gone. All
 remaining gaps are open calls.
+
+## diff (0.15.0 -> 0.16.0, tool-version: 0.16.0)
+
+Measured on 2027-01-01 on Linux x86-64. The old source is `v0.15.0`,
+`b9ed31d17251d6fba6a067f0a09f029700ca46f4`. The new source is the
+0.16.0 release source commit `ec0e4612d0a01055ce3494710f5536ef469acd56`.
+Gosanja 0.16.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.15.0 to 0.16.0)
+
+Both sides used Rust adapter 0.16.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.374+gosanja.1` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.15.0 | 0.16.0 |
+| --- | ---: | ---: |
+| Indexed files | 278 | 278 |
+| Entities | 7,082 | 7,092 |
+| Externals | 2,347 | 2,348 |
+| Relations | 108,285 | 108,390 |
+| Source module pairs | 372 | 372 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 81 | 81 |
+| Gaps | 7,661 | 7,673 |
+| Open calls | 108 | 108 |
+
+The diff added 10 entities, removed none and changed 15. It added 2
+externals and removed one, added 142 relations and removed 37, and
+found no rename candidates. The change is in `gosanja impact`, which
+follows a file that other code takes as a value. The list of
+unreferenced candidates did not change. The package check covers the
+selected Linux build.
+
+Opaque regions grew from 7,517 to 7,529, all of them macro calls: 9 in
+files under `tests/` and 3 in the other files. Each side has 108 open
+calls, 17 unanchored rows, 15 skipped files or regions and 4
+overlapping bodies.
+
+### Go adapter (0.15.0 to 0.16.0)
+
+Both sources used Go adapter 0.5.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.3`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.15.0 | 0.16.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 60 |
+| Entities | 627 | 801 |
+| Externals | 660 | 695 |
+| Relations | 7,938 | 9,238 |
+| Source module pairs | 21 | 25 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 37 |
+| Open calls | 22 | 23 |
+
+The new package `internal/calls` compiles the module and reads which
+calls the compiler made direct. It has 8 of the 9 new files and makes
+the 4 new source module pairs: the command uses it, and it uses
+`internal/base`, `internal/contract` and `internal/scipindex`. The diff
+added 174 entities, removed none and changed 11. It added 35 externals
+and 1,321 relations, removed 21 relations and found no rename
+candidates. The new snapshot has 13 overlapping bodies, one more than
+the old one, and one skipped file on each side.
+
+### TypeScript adapter (0.15.0 to 0.16.0)
+
+Both sources used TypeScript adapter 0.6.0 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.23`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.15.0 | 0.16.0 |
+| --- | ---: | ---: |
+| Indexed files | 68 | 81 |
+| Entities | 2,218 | 2,586 |
+| Externals | 725 | 798 |
+| Relations | 7,139 | 8,434 |
+| Source module pairs | 36 | 44 |
+| Unreferenced definition candidates | 42 | 61 |
+| Gaps and open calls | 10 | 15 |
+
+The 13 new files are the reader of Svelte and Astro components with its
+part of the syntax layer, the ranges that the module observer and the
+syntax layer share, and tests. The diff added 386 entities, removed 18
+and changed 32. It added 79 externals and removed 6, added 1,451
+relations and removed 156, and found 16 rename candidates. `svelte` and
+`@astrojs/astro2tsx` are new packages. Of the 8 new source module pairs,
+4 lead to `src/components`, 2 start there and 2 lead to `src/ranges`.
+
+The 19 new unreferenced candidates are properties that the TypeScript
+compiler, the indexer, a sort or a destructuring reads, a class whose
+`new` counts for its constructor, two methods that the indexer calls
+through an interface, and names in the declarations of foreign modules.
+All gaps are open calls.
