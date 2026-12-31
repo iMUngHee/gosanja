@@ -138,6 +138,25 @@ how many definitions the filter hides. Choose **Include tests** to see them
 with their reference counts. The **Incoming** and **Outgoing** tabs also
 show the filter notice while the file is hidden.
 
+**Summary** and **Compare** leave references to `rust:module` out of
+cycle counts. The fraction in **Summary** counts files on either end of an
+eligible reference. The default `gosanja structure cycles` command includes
+files with no such reference in its total. A path such as `crate::api::run` can refer to both the module
+and the function. The reference to the function still counts. A dependency
+visible only through a module re-export can disappear from the cycle.
+An `extern crate` reference also targets the crate's root module.
+**Map** and the reference lists keep both kinds of evidence. A saved cycle
+whose members changed opens its parent scope with a notice.
+
+Open a cycle from **Summary** and show the reader. **Directions that split
+this cycle** lists the effect of removing all counted references from one
+file to another, assuming no replacement. The first row loses the most
+mutually reachable file pairs. Ties favour fewer reference sites. Select
+a row to inspect the actual references before deciding what to change.
+**Largest dependencies** ranks by number of sites instead. Clear the role
+filter and set the minimum to 1 to see split estimates. Large cycles can
+exceed the viewer's [interactive limit](docs/summary-queries.md).
+
 Open **Unindexed places** from the Summary to see kinds by count. Expand a kind
 to see its files in count order. Choose a file to open its recorded locations
 and verify the original when available.

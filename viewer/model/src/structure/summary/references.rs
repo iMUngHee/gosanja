@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use gosanja_structure_graph::{LayoutEdge, order};
+use gosanja_structure_graph::{DEFAULT_EXCLUDED_KINDS, LayoutEdge, order, splits};
 
 use crate::{PageRequest, query::page_window};
 
@@ -18,6 +18,7 @@ pub(super) struct ReferencePair {
     pub to: NodeId,
     edge: usize,
     sites: Vec<usize>,
+    cycle_sites: usize,
 }
 
 pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> {
@@ -32,22 +33,28 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
                 return None;
             }
             let target = graph.data.tree.info(edge.to)?.path;
-            let sites: Vec<_> = edge
-                .sites
-                .iter()
-                .enumerate()
-                .filter(|(_, site)| {
-                    site.reference(graph.snapshot)
-                        .site
-                        .target
-                        .is_some_and(|def| def.file == target)
-                })
-                .map(|(index, _)| index)
-                .collect();
+            let snapshot = graph.snapshot;
+            let mut cycle_sites = 0;
+            let mut sites = Vec::new();
+            for (at, site) in edge.sites.iter().enumerate() {
+                let entity = &snapshot.tables.entities[snapshot.relations[site.row].to as usize];
+                if entity.def.as_ref().is_none_or(|def| def.file != target) {
+                    continue;
+                }
+                sites.push(at);
+                if !entity
+                    .kind
+                    .as_deref()
+                    .is_some_and(|kind| DEFAULT_EXCLUDED_KINDS.contains(&kind))
+                {
+                    cycle_sites += 1;
+                }
+            }
             (!sites.is_empty()).then_some(ReferencePair {
                 from: edge.from,
                 to: edge.to,
                 edge: index,
+                cycle_sites,
                 sites,
             })
         })
@@ -64,6 +71,16 @@ impl ReferencePair {
             .iter()
             .map(|&index| sites[index].reference(summary.graph.snapshot))
     }
+}
+
+/// The effect of removing every eligible site in a single file direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CycleSplit<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub references: usize,
+    /// Unordered file pairs that would cease to be mutually reachable.
+    pub lost_pairs: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,8 +223,62 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
             .find(|cycle| cycle.id() == id)
     }
 
+    fn cycle_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
+        self.internal_pairs().filter(|pair| pair.cycle_sites != 0)
+    }
+
+    /// The default exclusions when they affect at least one site in this view.
+    #[must_use]
+    pub fn cycle_excluded_kinds(&self) -> &'static [&'static str] {
+        if self
+            .internal_pairs()
+            .any(|pair| pair.cycle_sites != pair.sites.len())
+        {
+            DEFAULT_EXCLUDED_KINDS
+        } else {
+            &[]
+        }
+    }
+
+    /// For a selected cycle, list directions by decreasing impact, then by
+    /// increasing site count. Returns `None` outside a cycle or above the
+    /// interactive limit of 1,048,576 files times directions.
+    #[must_use]
+    pub fn cycle_splits(&self) -> Option<Vec<CycleSplit<'a>>> {
+        if self.selection != Selection::Cycle {
+            return None;
+        }
+        // The split search can traverse every edge for each of two trees'
+        // candidate edges per vertex. A cycle has at least two members and
+        // at least one outgoing direction per member.
+        let limit = 1_048_576 / self.members.len();
+        if self.members.len() > limit {
+            return None;
+        }
+        let sites: BTreeMap<_, _> = self
+            .cycle_pairs()
+            .take(limit + 1)
+            .map(|pair| ((pair.from.0, pair.to.0), pair.cycle_sites))
+            .collect();
+        if sites.len() > limit {
+            return None;
+        }
+        let total = self.members.len() * (self.members.len() - 1) / 2;
+        let mut rows: Vec<_> = splits(sites.keys().copied())
+            .into_iter()
+            .map(|split| CycleSplit {
+                from: self.summary.path(NodeId(split.edge.0)),
+                to: self.summary.path(NodeId(split.edge.1)),
+                references: sites[&split.edge],
+                lost_pairs: total - split.pairs(),
+            })
+            .collect();
+        rows.sort_by_key(|row| (std::cmp::Reverse(row.lost_pairs), row.references));
+        Some(rows)
+    }
+
     pub(super) fn components(&self) -> (usize, Vec<BTreeSet<NodeId>>) {
-        let pairs: Vec<_> = self.internal_pairs().collect();
+        let pairs: Vec<_> = self.cycle_pairs().collect();
         let endpoints: BTreeSet<_> = pairs.iter().flat_map(|pair| [pair.from, pair.to]).collect();
         let positions: BTreeMap<_, _> = endpoints
             .iter()

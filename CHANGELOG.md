@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Reviewing a file cycle in the viewer
+
+- Summary and Compare exclude references to `rust:module` from cycle
+  membership and counts. Map arrows, fan-in and reference lists retain
+  those sites. A saved cycle may have different members. Reopen it from
+  Summary if its old link no longer resolves.
+- Open a cycle to see which single directions could split it and how
+  many file pairs would lose mutual reachability. Select a direction
+  to inspect the recorded sites.
+
 ### `extern crate` in Rust
 
 - Re-index Rust projects. A `structure check` that passed can fail on a

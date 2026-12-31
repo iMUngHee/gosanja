@@ -1108,14 +1108,28 @@ test("an actual cycle from Summary opens its exact files and restores the same i
 }) => {
   const fixture = resolve(fixtures, "rust-basic/expected");
   await page.route(
-    /\/snap\/rust-basic\/(manifest\.json|relations\.jsonl)$/,
+    /\/snap\/rust-basic\/(manifest\.json|relations\.jsonl|entities\.jsonl)$/,
     async (route) => {
       const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
       const data = await readFile(resolve(fixture, name), "utf8");
       if (name === "manifest.json") {
         const manifest = JSON.parse(data);
         manifest.counts.relations++;
+        manifest.counts.entities++;
         await route.fulfill({ json: manifest });
+      } else if (name === "entities.jsonl") {
+        await route.fulfill({
+          body:
+            data +
+            JSON.stringify({
+              key: "cargo:demo:lib/entry().",
+              name: "entry",
+              kind: "rust:function",
+              def: { file: "src/lib.rs", name: [0, 0, 0, 1] },
+              src: "fixture",
+            }) +
+            "\n",
+        });
       } else {
         await route.fulfill({
           body:
@@ -1123,7 +1137,7 @@ test("an actual cycle from Summary opens its exact files and restores the same i
             JSON.stringify({
               rel: "ref",
               from: "cargo:demo:lib/views/",
-              to: "cargo:demo:lib/",
+              to: "cargo:demo:lib/entry().",
               roles: ["import"],
               sites: [["src/views.rs", 0, 0, 0, 3]],
               src: "fixture",

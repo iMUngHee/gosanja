@@ -54,6 +54,7 @@ import {
   type Navigation,
 } from "../../data/navigation.ts";
 import { useDisplay } from "../../i18n/display-text.ts";
+import { CycleSplits } from "./cycle-splits.tsx";
 import { useMapCopy } from "../../i18n/map-copy.ts";
 import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
@@ -2818,6 +2819,24 @@ export function CompoundWorkspace({
               {fileHidden && hiddenNotice}
               {scopeSummary && (
                 <div className="map-scope-summary">
+                  {scope.kind === "cycle" &&
+                    !scene.expired_cycle &&
+                    !scene.cycle_analysis && (
+                      <p className="cycle-split-note">
+                        {roles.length || minimum > 1
+                          ? copy.splitFilters
+                          : copy.splitLimit}
+                      </p>
+                    )}
+                  {scene.cycle_analysis && (
+                    <CycleSplits
+                      key={scopeId}
+                      analysis={scene.cycle_analysis}
+                      directions={scene.directions}
+                      title={title}
+                      choose={(id) => choose({ kind: "edge", id })}
+                    />
+                  )}
                   {scene.directions.length > 0 && (
                     <section aria-label={copy.largestDependencies}>
                       <h3>{copy.largestDependencies}</h3>

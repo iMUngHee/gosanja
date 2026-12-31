@@ -328,6 +328,20 @@ pub enum MapPolicyFrame {
 }
 
 #[derive(Debug, Serialize, Tsify)]
+pub struct MapCycleAnalysis {
+    excluded_kinds: Vec<&'static str>,
+    splits: Vec<MapCycleSplit>,
+}
+
+#[derive(Debug, Serialize, Tsify)]
+pub struct MapCycleSplit {
+    /// Index in the directions of this scene.
+    direction: usize,
+    references: usize,
+    lost_pairs: usize,
+}
+
+#[derive(Debug, Serialize, Tsify)]
 pub struct MapDirectionRow {
     pub key: MapDirectionKey,
     pub references: usize,
@@ -503,6 +517,8 @@ pub enum MapReply {
         active_rule: Option<String>,
         policy_count_basis: Option<ReportCountBasis>,
         expired_cycle: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cycle_analysis: Option<Box<MapCycleAnalysis>>,
         definition_file: Option<Box<definitions::MapDefinitionFile>>,
     },
     Cycles {
@@ -882,6 +898,34 @@ fn gap_evidence(
     })
 }
 
+fn cycle_analysis(
+    view: &SummaryView<'_, '_>,
+    filter: MapFilter<'_>,
+    dependencies: &[FilteredDependency<'_>],
+) -> Option<Box<MapCycleAnalysis>> {
+    // A role or minimum can hide part of the direction a split would remove.
+    if !filter.roles.is_empty() || filter.minimum_references > 1 {
+        return None;
+    }
+    let splits = view.cycle_splits()?;
+    let ids: BTreeMap<_, _> = dependencies
+        .iter()
+        .enumerate()
+        .map(|(id, edge)| ((edge.from, edge.to), id))
+        .collect();
+    Some(Box::new(MapCycleAnalysis {
+        excluded_kinds: view.cycle_excluded_kinds().to_vec(),
+        splits: splits
+            .into_iter()
+            .map(|split| MapCycleSplit {
+                direction: ids[&(MapItemId::File(split.from), MapItemId::File(split.to))],
+                references: split.references,
+                lost_pairs: split.lost_pairs,
+            })
+            .collect(),
+    }))
+}
+
 fn scene(
     summary: &Summary<'_>,
     view: &SummaryView<'_, '_>,
@@ -956,6 +1000,7 @@ fn scene(
             .and_then(|(report, name)| report.policy_count_basis(name))
             .map(ReportCountBasis::from),
         expired_cycle,
+        cycle_analysis: cycle_analysis(view, query.filter, &filtered.dependencies),
         definition_file: None,
     };
     if let Some((report, rule)) = report.filter(|_| query.grouping == MapGrouping::PolicyModules) {

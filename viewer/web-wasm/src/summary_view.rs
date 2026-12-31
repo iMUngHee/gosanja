@@ -334,6 +334,7 @@ pub struct SummarySnapshot {
     definitions: usize,
     cycle_files: usize,
     cycle_endpoints: usize,
+    cycle_excluded_kinds: Vec<&'static str>,
     cycle_groups: usize,
     largest_cycle: usize,
     /// The largest cycle, whatever page `cycles` shows.
@@ -774,6 +775,7 @@ fn snapshot(
         definitions: counts.definitions,
         cycle_files: cycles.files_in_cycles,
         cycle_endpoints: cycles.participating_files,
+        cycle_excluded_kinds: view.cycle_excluded_kinds().to_vec(),
         cycle_groups: cycles.groups,
         largest_cycle: cycles.largest,
         first_cycle: view.cycles(FIRST)?.items.first().map(cycle),

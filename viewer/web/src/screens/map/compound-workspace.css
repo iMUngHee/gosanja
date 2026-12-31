@@ -253,6 +253,7 @@
   font: 11px var(--mono);
 }
 .map-scope-summary {
+  container-type: inline-size;
   overflow: auto;
   padding: 4px 12px 12px;
 }
@@ -260,6 +261,32 @@
   margin: 12px 0 4px;
   font-size: 12px;
   font-weight: 600;
+}
+.map-scope-summary .cycle-split-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0;
+}
+.map-scope-summary .cycle-split-path {
+  overflow-wrap: anywhere;
+}
+@container (width < 340px) {
+  .map-scope-summary .map-evidence-rows li button {
+    grid-template-columns: minmax(0, 1fr) 14px;
+    row-gap: 2px;
+    padding-block: 6px;
+    overflow-wrap: anywhere;
+  }
+  .map-scope-summary .map-evidence-rows li button > :first-child {
+    display: none;
+  }
+  .map-scope-summary .map-evidence-rows small {
+    grid-column: 1;
+  }
+  .map-scope-summary .map-evidence-rows li button > :last-child {
+    grid-area: 1 / 2 / 3;
+  }
 }
 .map-more-dependencies {
   padding: 3px 8px;
@@ -1165,7 +1192,8 @@
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
-    inline-size: var(--map-reader-width);
+    /* The grid track already applies the reader percentage. */
+    inline-size: 100%;
   }
 }
 @media (width < 960px) {

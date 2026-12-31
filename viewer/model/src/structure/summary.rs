@@ -52,7 +52,7 @@ pub use policy::{
     PolicySite, PolicyStatus, PolicyTargetPlacement, PolicyView, PolicyViolation,
     UndeclaredDirections, ViolationDirection, ViolationKind,
 };
-pub use references::{Cycle, CycleCounts, FanIn, FileDependency};
+pub use references::{Cycle, CycleCounts, CycleSplit, FanIn, FileDependency};
 pub use report::{
     PolicyAttachment, PolicyAvailability, PolicyReportError, ReportedSnapshot,
     ReportedSnapshotBuilder,

@@ -175,6 +175,9 @@ export function Dashboard({ openMap }: DashboardProps) {
   }
   const active = access;
   const { current, previous, comparison } = result;
+  const excludedKinds = current.cycle_excluded_kinds.length
+    ? current.cycle_excluded_kinds
+    : previous?.cycle_excluded_kinds;
   const scopeGaps = current.scope_gaps;
   const scopeGapNotice = scopeGaps
     ? scopeCopy.unavailable(number(scopeGaps.count)) +
@@ -877,6 +880,11 @@ export function Dashboard({ openMap }: DashboardProps) {
               : undefined
           }
         >
+          {!!excludedKinds?.length && (
+            <p className="summary-note">
+              {copy.cycleExclusions(excludedKinds.join(", "))}
+            </p>
+          )}
           {comparison?.cycle_rows ? (
             <>
               {comparison.cycle_rows.items.map((entry) => {

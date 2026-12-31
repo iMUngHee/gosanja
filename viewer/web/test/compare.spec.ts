@@ -1335,9 +1335,10 @@ test("a comparison bundle shows model counts for the selected scope", async ({
   await expect(status).toContainText("Tools match");
   await expect(status).toContainText("Layers match");
   await expect(page.locator(".paired-figures")).toContainText("No change");
-  await expect(page.locator(".paired-cycle-basis")).toHaveText(
+  await expect(page.locator(".paired-cycle-basis")).toHaveText([
     "All files counted · test list unavailable",
-  );
+    "Cycle counts exclude references to rust:module. The map still shows them.",
+  ]);
   await expect(
     page.locator(".paired-panel-summary .paired-verified"),
   ).toBeVisible();

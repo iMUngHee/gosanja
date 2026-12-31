@@ -171,7 +171,11 @@ test("Summary opens a second snapshot without a diff and restores its pair after
 });
 
 /** Serves one snapshot for each side, in which the files of each group refer to each other in turn. */
-async function serveCycles(page: Page, sides: Record<string, string[][]>) {
+async function serveCycles(
+  page: Page,
+  sides: Record<string, string[][]>,
+  modulePath?: string,
+) {
   const base = JSON.parse(
     await readFile(
       resolve(fixtures, "rust-basic/expected/manifest.json"),
@@ -207,7 +211,7 @@ async function serveCycles(page: Page, sides: Record<string, string[][]>) {
       "entities.jsonl": encode(
         paths.map((path) => ({
           key: symbol(path),
-          kind: "rust:function",
+          kind: path === modulePath ? "rust:module" : "rust:function",
           name: name(path),
           def: { file: path, name: [0, 0, 0, 1] },
           src: "fixture",
@@ -320,6 +324,84 @@ test("each Summary cycle link names its side, members and change", async ({
     ).toHaveAttribute("aria-current", "page");
     await expect(cycle).toBeVisible();
   }
+});
+
+test("cycle membership skips Rust module targets and a split opens the original direction", async ({
+  page,
+}) => {
+  await serveCycles(
+    page,
+    {
+      current: [
+        ["real/a.rs", "real/b.rs", "real/c.rs"],
+        ["path/lib.rs", "path/child.rs"],
+      ],
+    },
+    "path/lib.rs",
+  );
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/cycle-fixture-current/");
+  await showSummary(page);
+  const cycles = page.locator(".summary-widget").filter({
+    has: page.getByRole("heading", { name: "Cycles", exact: true }),
+  });
+  await expect(cycles.getByText(/rust:module/)).toBeVisible();
+  await expect(cycles.getByRole("link")).toHaveCount(1);
+  await cycles.getByRole("link", { name: /Files 3 · real/ }).click();
+  const splits = page.getByRole("region", {
+    name: "Directions that split this cycle",
+  });
+  await expect(splits.getByRole("button")).toHaveCount(3);
+  const edge = splits.getByRole("button", { name: /a.rs → b.rs/ });
+  await expect(edge).toContainText("3 fewer pairs");
+  const filters = page.getByRole("button", { name: "Filter", exact: true });
+  const read = page.getByRole("checkbox", { name: "Read", exact: true });
+  await filters.click();
+  await read.click();
+  await page.keyboard.press("Escape");
+  await expect(splits).toHaveCount(0);
+  await expect(page.getByText(/Clear the role filter/)).toBeVisible();
+  await filters.click();
+  await read.click();
+  await page.keyboard.press("Escape");
+  await expect(edge).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (!(await splits.isVisible())) {
+    await page.getByRole("button", { name: "Toggle reader" }).click();
+  }
+  await expect(edge).toBeVisible();
+  expect(
+    await edge.evaluate((button) => button.getBoundingClientRect().height),
+  ).toBeLessThan(96);
+  await edge.click();
+  await expect(page.locator(".map-scope-summary")).toHaveCount(0);
+  await expect
+    .poll(
+      () =>
+        JSON.parse(new URL(page.url()).searchParams.get("view") ?? "{}").map
+          ?.selection,
+    )
+    .toEqual({
+      kind: "direction",
+      direction: {
+        from: { kind: "file", path: "real/a.rs" },
+        to: { kind: "file", path: "real/b.rs" },
+      },
+    });
+});
+
+test("a large cycle opens with a way to check splits outside the viewer", async ({
+  page,
+}) => {
+  await serveCycles(page, {
+    current: [Array.from({ length: 1025 }, (_, i) => "ring/" + i + ".rs")],
+  });
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/cycle-fixture-current/");
+  await showSummary(page);
+  await page.getByRole("link", { name: /Files 1,025 · ring/ }).click();
+  await expect(page.getByText(/gosanja structure cycles/)).toBeVisible();
+  await expect(page.getByText("Largest dependencies")).toBeVisible();
 });
 
 test("files of one name in a cycle are told apart by their folders", async ({

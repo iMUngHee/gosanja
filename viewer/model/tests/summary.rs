@@ -46,7 +46,7 @@ fn fixture_with_gaps(
     syntax: &str,
     gaps: Vec<Value>,
 ) -> SnapshotModel {
-    fixture_with_files_and_gaps(join_cycle, tool, syntax, &[], Vec::new(), gaps)
+    fixture_with_files_and_gaps(join_cycle, tool, syntax, &[], &[], Vec::new(), gaps)
 }
 
 fn fixture_with_files_and_gaps(
@@ -54,6 +54,7 @@ fn fixture_with_files_and_gaps(
     tool: &str,
     syntax: &str,
     extra_files: &[&str],
+    kinds: &[(&str, &str)],
     targets: Vec<Value>,
     gaps: Vec<Value>,
 ) -> SnapshotModel {
@@ -86,6 +87,13 @@ fn fixture_with_files_and_gaps(
             "def":{"file":file,"name":[line,0,line,1]},"src":"scip:fixture"})
     })
     .collect();
+    for &(key, kind) in kinds {
+        let entity = entities
+            .iter_mut()
+            .find(|entity| entity["key"] == key)
+            .unwrap();
+        entity["kind"] = json!(kind);
+    }
     entities.push(
         json!({"key":"ghost","symbol":"ghost","name":"ghost","role":"callable",
         "decls":[{"file":UNUSED,"name":[0,0,0,1]},{"file":UNUSED,"name":[1,0,1,1]}],"src":"scip:fixture"}),
@@ -519,6 +527,84 @@ fn selection_counts_and_dependency_groups_keep_the_site_and_target_identity() {
         rows.items
             .iter()
             .any(|row| row.item == DependencyItem::UnplacedTarget("ghost"))
+    );
+}
+
+#[test]
+fn cycles_ignore_module_targets_per_site_but_keep_file_evidence() {
+    let before = fixture_with_files_and_gaps(
+        true,
+        "fixture",
+        "present",
+        &[],
+        &[("b", "go:package")],
+        vec![],
+        vec![],
+    );
+    let after = fixture_with_files_and_gaps(
+        true,
+        "fixture",
+        "present",
+        &[],
+        &[("b", "rust:module"), ("c", "rust:module")],
+        vec![],
+        vec![],
+    );
+    let previous = summary(&before, Some(&TEST_PATHS));
+    let current = summary(&after, Some(&TEST_PATHS));
+    let old = previous
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let now = current
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let page = PageRequest::default();
+    let prior = old.cycles(page).unwrap().items.remove(0);
+    assert_eq!(prior.files(), [A, B, C]);
+    assert!(now.cycle_by_id(&prior.id()).is_none());
+    let cycle = now.cycles(page).unwrap().items.remove(0);
+    assert_eq!(cycle.files(), [A, C]);
+    assert_eq!(now.file_dependency_sites(A, B, page).unwrap().total, 2);
+    assert_eq!(
+        cycle
+            .view()
+            .file_dependency_sites(A, C, page)
+            .unwrap()
+            .total,
+        3
+    );
+    assert_eq!(old.cycle_excluded_kinds(), &[] as &[&str]);
+    assert_eq!(now.cycle_excluded_kinds(), ["rust:module"]);
+    assert!(now.cycle_splits().is_none());
+    let splits = cycle.view().cycle_splits().unwrap();
+    assert_eq!(
+        splits
+            .iter()
+            .map(|s| (s.from, s.to, s.references, s.lost_pairs))
+            .collect::<Vec<_>>(),
+        [(A, C, 1, 1), (C, A, 1, 1)]
+    );
+    let change = old.compare(&now);
+    assert_eq!(change.cycles.previous.files_in_cycles, 3);
+    assert_eq!(change.cycles.current.files_in_cycles, 2);
+    assert_eq!(change.cycle_files.unwrap().removed, [B]);
+}
+
+#[test]
+fn splits_with_the_same_pair_loss_show_fewer_sites_first() {
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let cycle = view.cycles(PageRequest::default()).unwrap().items.remove(0);
+    let splits = cycle.view().cycle_splits().unwrap();
+    assert_eq!(
+        splits
+            .iter()
+            .map(|row| (row.from, row.to, row.references, row.lost_pairs))
+            .collect::<Vec<_>>(),
+        [(C, A, 1, 2), (A, B, 2, 2)]
     );
 }
 
@@ -1263,6 +1349,7 @@ fn map_card_details_count_recorded_rows_by_projected_ownership() {
         "fixture",
         "present",
         &[],
+        &[],
         vec![
             json!({"key":"target","scope":".","kind":"binary","name":"target","src":"adapter:fixture/build"}),
         ],
@@ -1396,6 +1483,7 @@ fn representative_file_fixture() -> SnapshotModel {
         "fixture",
         "present",
         &extra_files,
+        &[],
         vec![
             json!({"key":"script-build","scope":".","kind":"binary","name":"script","src":"adapter:fixture/build"}),
         ],

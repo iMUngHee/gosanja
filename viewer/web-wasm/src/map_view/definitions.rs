@@ -333,6 +333,7 @@ impl<'a> FileGraph<'a> {
             active_rule: rule.map(str::to_owned),
             policy_count_basis: None,
             expired_cycle: false,
+            cycle_analysis: None,
             definition_file: Some(Box::new(MapDefinitionFile {
                 path: map.file.into(),
                 outline: map

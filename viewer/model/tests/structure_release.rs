@@ -335,14 +335,14 @@ fn historical_summary_matches_both_release_captures() {
     for (snapshot, excluded, included, gaps) in [
         (
             &previous,
-            [108, 70, 45, 8, 14, 33],
-            [108, 104, 61, 12, 15, 44],
+            [108, 68, 22, 5, 13, 33],
+            [108, 102, 23, 5, 14, 44],
             4682,
         ),
         (
             &current,
-            [194, 98, 71, 10, 18, 43],
-            [194, 189, 112, 17, 19, 60],
+            [194, 96, 31, 6, 16, 43],
+            [194, 184, 32, 6, 17, 60],
             5444,
         ),
     ] {
@@ -362,7 +362,7 @@ fn historical_summary_matches_both_release_captures() {
     let cycle_files = comparison.cycle_files.as_ref().unwrap();
     assert_eq!(
         (cycle_files.added.len(), cycle_files.removed.len()),
-        (28, 2)
+        (12, 3)
     );
     let directory = comparison.directory_directions.changes.as_ref().unwrap();
     assert_eq!(
@@ -383,7 +383,7 @@ fn historical_summary_matches_both_release_captures() {
     );
     assert_eq!((modules.added.len(), modules.removed.len()), (0, 0));
     println!(
-        "comparison in {:?}: cycles +28/-2; directory pairs +32/-3; module pairs 6 to 6",
+        "comparison in {:?}: cycles +12/-3; directory pairs +32/-3; module pairs 6 to 6",
         began.elapsed()
     );
 }
@@ -409,9 +409,9 @@ fn historical_detailed_summary_uses_observed_changes() {
         .page(PageRequest::default())
         .unwrap();
     for (directory, before, after) in [
-        ("crates/core/src", 14, 18),
-        ("crates/cli/src", 6, 14),
-        ("adapters/rust/src/build", 5, 8),
+        ("crates/core/src", 13, 16),
+        ("crates/schema/src", 2, 2),
+        ("adapters/rust/src/build", 2, 4),
     ] {
         assert!(cycle_groups.items.iter().any(|row| matches!(
             row, CycleGroupChange::Matched { previous, current }
@@ -419,9 +419,26 @@ fn historical_detailed_summary_uses_observed_changes() {
                     && previous.files == before && current.files == after
         )));
     }
+    let split: Vec<_> = cycle_groups
+        .items
+        .iter()
+        .filter_map(|row| match row {
+            CycleGroupChange::AmbiguousCurrent(group)
+                if group.directory == "crates/cli/src/structure" =>
+            {
+                Some(group.files)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(split, [5, 2]);
+    assert!(cycle_groups.items.iter().any(|row| matches!(
+        row, CycleGroupChange::AmbiguousPrevious(group)
+            if group.directory == "crates/cli/src/structure" && group.files == 3
+    )));
     assert!(cycle_groups.items.iter().any(|row| matches!(
         row, CycleGroupChange::Added(group)
-            if group.directory == "adapters/rust/src/index" && group.files == 7
+            if group.directory == "adapters/rust/src/base" && group.files == 2
     )));
     let growth = comparison
         .file_fan_in_growth
@@ -447,7 +464,7 @@ fn historical_detailed_summary_uses_observed_changes() {
     assert_eq!((inventory.files_added, inventory.files_removed), (88, 2));
     assert_eq!(
         (inventory.definitions_added, inventory.definitions_removed),
-        (1275, 852)
+        (1239, 816)
     );
     assert_eq!(
         inventory.definitions_added + comparison.definitions.previous,

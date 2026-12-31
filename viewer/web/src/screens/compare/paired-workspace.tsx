@@ -1388,6 +1388,13 @@ export function PairedWorkspace({
                             </span>
                           ))}
                     </small>
+                    {pair.cycle_excluded_kinds.length > 0 && (
+                      <small className="paired-cycle-basis">
+                        {copy.cycleExclusions(
+                          pair.cycle_excluded_kinds.join(", "),
+                        )}
+                      </small>
+                    )}
                     {comparisonIssue(pair.cycle_issues)}
                   </div>
                 </dl>

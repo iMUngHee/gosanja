@@ -70,6 +70,7 @@ pub struct PairedMapReply {
     item_counts: PairedCounts,
     direction_counts: PairedCounts,
     cycle_files: [Option<usize>; 2],
+    cycle_excluded_kinds: Vec<&'static str>,
     item_issues: Vec<PairedIssue>,
     direction_issues: Vec<PairedIssue>,
     cycle_issues: Vec<PairedIssue>,
@@ -605,6 +606,12 @@ pub(crate) fn project(
             item_counts,
             direction_counts,
             cycle_files,
+            cycle_excluded_kinds: figure_views
+                .iter()
+                .map(|view| view.cycle_excluded_kinds())
+                .find(|kinds| !kinds.is_empty())
+                .unwrap_or_default()
+                .to_vec(),
             item_issues,
             direction_issues,
             cycle_issues,
