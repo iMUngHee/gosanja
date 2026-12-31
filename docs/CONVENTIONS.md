@@ -177,7 +177,9 @@ Full runs the format check, clippy with `-D warnings`, the tests, the doctests a
 It then runs `viewer/check.sh` in the separate viewer workspace, including the native
 and WASM dependency checks and a WASM fixture run in Node. The language and source layout
 rules live in the [area rules above](#sources-and-area-rules). Install the pinned toolchain's
-WASM standard library once with `rustup target add wasm32-unknown-unknown`.
+WASM standard library once with `rustup target add wasm32-unknown-unknown`, and fetch the
+crates of both workspaces with `cargo fetch --locked` and
+`cargo fetch --locked --manifest-path viewer/Cargo.toml`.
 The browser binding requires `wasm-bindgen-cli` 0.2.132 on PATH, installed with
 `cargo install --locked wasm-bindgen-cli --version 0.2.132`, a Node version
 accepted by the gate, and npm. Prime the web lock with
@@ -207,10 +209,11 @@ architecture that has no architecture-level build tag.
 
 ### Hosted run
 
-`.github/workflows/check.yml` runs the full gate on Linux for each push to `main`. It installs the
-prerequisites above from nothing, so it also shows when they are incomplete. It runs after the
-push and holds nothing back: a change has to pass the gate before it is merged. The live checks
-and `scripts/self-check.sh` are not part of it.
+`.github/workflows/check.yml` runs the full gate on Linux for each push to `main`, on a new
+machine. It lists the prerequisites itself, so change it together with the instructions above
+and in `CONTRIBUTING.md`. It keeps the caches of npm and Go and the installed tools between runs.
+It runs after the push and holds nothing back: a change has to pass the gate before it is merged.
+The live checks and `scripts/self-check.sh` are not part of it.
 
 ### Local pre-push hook
 

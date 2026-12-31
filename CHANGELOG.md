@@ -8,9 +8,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## 0.15.0
 
-`gosanja index` now names the parts of a mixed project that its adapter
-did not read. A check of cycles between packages names the reference
-that it could not resolve.
+`gosanja index` now says how many parts of a mixed project its adapter
+did not read, and how to map them together. A check of cycles between
+packages names the reference that it could not resolve.
 
 A Rust project whose index failed with `proc-macro-server-unavailable`
 because of a macro crate that Cargo does not build can now be mapped.
@@ -61,8 +61,9 @@ unchanged.
   When it looks for source files that the index does not cover, it passes over a
   directory whose `.gitignore` is a link, no ordinary file or larger than 1 MiB,
   and leaves a `source-inventory-incomplete` diagnostic.
-- The Rust adapter now checks procedural macro expansion through Rust 1.101 and
-  reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
+- Rust 1.101 is now among the releases on which the Rust adapter's analyser was
+  checked, so an index made with it has no `toolchain-untested` diagnostic. The
+  adapter reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
   `scip-go 0.2.10+gosanja.3` with `golang.org/x/tools` 0.54.0.
 
 ### Working on Gosanja
@@ -71,9 +72,9 @@ unchanged.
   dependencies. The browser tests use the Chromium build that Playwright 1.66.1
   installs. The viewer uses TypeScript 7.1.2. The TypeScript adapter still uses
   6.0.3 for the compiler API.
-- The gate names two steps that fill the Go module cache and were missing from
-  the instructions for contributors. It also runs on GitHub for each push to
-  `main`.
+- The instructions for contributors name the steps that fill the caches of
+  crates and Go modules. Four of them were missing. The gate also runs on
+  GitHub for each push to `main`.
 
 ## 0.14.0
 

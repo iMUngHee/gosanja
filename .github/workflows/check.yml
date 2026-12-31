@@ -45,7 +45,7 @@ jobs:
           cargo install --locked --root ~/tools cargo-deny@0.20.2 wasm-bindgen-cli@${{ steps.pin.outputs.bindgen }}
           echo "$HOME/tools/bin" >> "$GITHUB_PATH"
 
-      # The gate downloads nothing.
+      # The gate downloads no Go module or npm package, and its first Cargo steps run offline.
       - name: Fill the caches that the gate reads
         run: |
           cargo fetch --locked
