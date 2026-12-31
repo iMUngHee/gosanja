@@ -24,7 +24,7 @@ test("describe prints the manifest, valid against its schema", () => {
   assert.deepEqual(manifest, {
     contract: "0.9",
     name: "typescript",
-    version: "0.4.2",
+    version: "0.5.0",
     languages: ["typescript", "javascript"],
     position_encoding: "utf-16",
     layers: ["base", "syntax", "build"],

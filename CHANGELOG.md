@@ -6,6 +6,18 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.12.0
+
+Re-index Rust and TypeScript projects to see source files outside the
+index. Rust files brought into a module by `include!` can now reveal
+dependencies that a structure check missed. Review the new findings
+before updating any baseline.
+
+Gosanja and the Rust adapter are 0.12.0. The TypeScript adapter is
+0.5.0. The Go adapter stays at 0.4.0. The adapter contract stays at 0.9.
+The snapshot, source set, bundle, diff and structure report formats
+are unchanged.
+
 ### Reviewing cycles
 
 - With a previous snapshot, `gosanja structure review` now also counts
