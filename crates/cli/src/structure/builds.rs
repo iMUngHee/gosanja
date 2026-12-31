@@ -76,7 +76,14 @@ pub(super) fn compare(
             .manifest()
             .scopes
             .iter()
-            .find(|old| old.path == scope.path)
+            .find(|old| match (&old.id, &scope.id) {
+                (Some(left), Some(right)) => left == right,
+                _ => {
+                    old.path == scope.path
+                        && old.adapter.as_ref().map(|a| &a.name)
+                            == scope.adapter.as_ref().map(|a| &a.name)
+                }
+            })
         else {
             continue;
         };
@@ -85,14 +92,14 @@ pub(super) fn compare(
                 return Err(fail(
                     INPUT_FAILED,
                     format!(
-                        "different builds at {:?}: --previous {} {:?}, current {} {:?}. Index both with the same target and features.",
-                        scope.path, before.target, before.features, after.target, after.features
+                        "different builds at {}: --previous {before}, current {after}. Index both with the same target and features.",
+                        scope.identity()
                     ),
                 ));
             }
             // Timings are one JSON object on stderr and include both manifests' scopes.
             (None, Some(_)) | (Some(_), None) if !timed => {
-                writeln!(io::stderr().lock(), "gosanja: build context missing on one side at {:?}. Check that both snapshots used the same target and features.", scope.path)
+                writeln!(io::stderr().lock(), "gosanja: build context missing on one side at {}. Check that both snapshots used the same target and features.", scope.identity())
                     .map_err(|error|fail(INPUT_FAILED, error.to_string()))?;
             }
             _ => (),
@@ -139,7 +146,7 @@ fn by_selection(builds: &[Checked]) -> Result<BTreeMap<&Context, &Checked>, Fail
         if index.insert(key, build).is_some() {
             return Err(fail(
                 INPUT_FAILED,
-                format!("duplicate build selection {key:?}"),
+                format!("duplicate build selection {key}"),
             ));
         }
     }

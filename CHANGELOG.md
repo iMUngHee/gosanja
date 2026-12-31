@@ -47,6 +47,8 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
   one revision with one policy. Text output identifies the build behind
   each violation. Matching previous builds can be supplied in any order.
   JSON report formats are unchanged.
+- Text reports now count multiple reference sites on the same line alongside
+  the location instead of repeating the line.
 - A structure comparison now refuses different recorded build contexts
   with exit 3. Re-index the baseline with the same target and features.
 

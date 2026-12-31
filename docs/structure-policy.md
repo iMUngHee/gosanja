@@ -76,9 +76,10 @@ gosanja structure check ../linux --also ../windows --previous ../old-windows --p
 
 Repeat `--also` for each additional snapshot. Use a single policy for all
 builds. With `--snapshot-config`, the first snapshot supplies it. Output is
-text only. It names the target and features for each verdict, lists sites
-of violations and shows unused permissions only when every build has
-complete evidence for that direction. Exit 1 takes precedence over 4. Exit 0
+text only. Identical violations and holds appear once per rule, with the
+builds that share them. Site lists or counts that differ appear separately.
+The summary names each target and its features. A permission appears as
+unused only when every build has complete evidence for that direction. Exit 1 takes precedence over 4. Exit 0
 covers only the builds you supplied.
 
 Each snapshot must record one adapter scope and a distinct build context.

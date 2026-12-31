@@ -220,7 +220,7 @@ fn check_keeps_production_and_test_violation_sites_separate() {
     assert_status(&text, 1);
     let text = String::from_utf8_lossy(&text.stdout);
     assert!(text.contains("gamma -> alpha (production)"));
-    assert!(text.contains("1 more sites"));
+    assert!(text.contains("1 more site\n"));
     assert!(!text.contains("0 more sites"));
 }
 

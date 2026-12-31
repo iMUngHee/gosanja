@@ -63,7 +63,7 @@ fn only_build_constraints_are_covered_and_permissions_are_checked_in_each_build(
     select(&two, "one", &["debug"]);
     run(root, &["one"], 4);
     let report = run(root, &["one", "--also", "two"], 0);
-    assert!(report.contains("features debug"));
+    assert!(report.contains("one with debug"));
     assert!(report.contains("beta -> alpha (test)"));
     assert!(!report.contains("alpha -> beta"));
     assert_eq!(report, run(root, &["two", "--also", "one"], 0));
@@ -74,7 +74,7 @@ fn only_build_constraints_are_covered_and_permissions_are_checked_in_each_build(
     let policy = DIRECTIONS.replace("{ from = \"alpha\", to = \"beta\" }, ", "");
     fs::write(root.join("gosanja.toml"), policy).expect("stricter policy");
     let violation = run(root, &["broken", "--also", "two"], 1);
-    let (_, build) = violation.split_once("features debug").expect("build label");
+    let (_, build) = violation.split_once("one with debug").expect("build label");
     assert!(build.contains("alpha -> beta"));
     assert!(build.contains("alpha/extra.rs:3"));
 }
@@ -244,4 +244,43 @@ fn check_review_and_explain_refuse_different_recorded_builds() {
     assert_status(&timed, 0);
     serde_json::from_slice::<Value>(&timed.stderr).expect("one timing report");
     run(root, &["one", "--also", "two"], 3);
+}
+
+#[test]
+fn a_composite_scope_matches_its_own_adapter_at_a_shared_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/multi-language");
+    let result = gosanja(
+        &root,
+        &["structure", "check", "expected", "--previous", "expected"],
+    );
+    assert_status(&result, 0);
+    assert_eq!(result.stderr, b"");
+}
+
+#[test]
+fn identical_findings_share_their_build_list_but_distinct_sites_stay_separate() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    fs::write(root.join("gosanja.toml"), DIRECTIONS).expect("policy");
+    for (target, line) in [("one", 1), ("two", 1), ("three", 2)] {
+        let mut edge = reference("beta", "alpha", "beta/lib.rs", &[line, line]);
+        edge["sites"][1] = json!(["beta/lib.rs", line, 2, line, 3]);
+        build(root, target, Some("build-constraint"), vec![edge]);
+    }
+    let report = run(root, &["two", "--also", "one", "--also", "three"], 1);
+    assert_eq!(report.matches("alpha/extra.rs").count(), 1, "{report}");
+    assert!(report.contains("in all 3 builds"), "{report}");
+    assert!(report.contains("in one, two"), "{report}");
+    assert_eq!(report.matches("beta/lib.rs:2").count(), 1);
+    assert!(report.contains("beta/lib.rs:2 · 2 sites"));
+    assert_eq!(report.matches("beta/lib.rs:3").count(), 1);
+    assert_eq!(
+        report,
+        run(root, &["three", "--also", "two", "--also", "one"], 1)
+    );
+    let duplicate = run(root, &["one", "--also", "one"], 3);
+    assert!(
+        duplicate.contains("duplicate build selection one"),
+        "{duplicate}"
+    );
 }

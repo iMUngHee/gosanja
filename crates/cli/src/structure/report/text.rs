@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
 use serde::Serialize;
@@ -53,11 +54,17 @@ impl ConfigReport<'_> {
 
 impl SiteEvidence<'_> {
     fn write_text(&self, out: &mut impl Write) -> io::Result<()> {
-        for site in &self.sites {
-            writeln!(out, "      {}:{}", site.file, site.line)?;
+        for line in self.sites.chunk_by(|a, b| a == b) {
+            write!(out, "      {}:{}", line[0].file, line[0].line)?;
+            if line.len() > 1 {
+                write!(out, " · {} sites", line.len())?;
+            }
+            writeln!(out)?;
         }
-        if self.remaining_sites > 0 {
-            writeln!(out, "      {} more sites", self.remaining_sites)?;
+        let remaining = self.remaining_sites;
+        if remaining > 0 {
+            let plural = if remaining == 1 { "" } else { "s" };
+            writeln!(out, "      {remaining} more site{plural}")?;
         }
         Ok(())
     }
@@ -482,18 +489,7 @@ pub(in crate::structure) fn write_review(
                     if *count == 1 { "" } else { "s" }
                 )?;
                 if let Some(locations) = sites {
-                    for line in locations.sites.chunk_by(|a, b| a == b) {
-                        write!(out, "      {}:{}", line[0].file, line[0].line)?;
-                        if line.len() > 1 {
-                            write!(out, " · {} sites", line.len())?;
-                        }
-                        writeln!(out)?;
-                    }
-                    let remaining = locations.remaining_sites;
-                    if remaining > 0 {
-                        let plural = if remaining == 1 { "" } else { "s" };
-                        writeln!(out, "      {remaining} more site{plural}")?;
-                    }
+                    locations.write_text(&mut out)?;
                 }
             }
             Finding::Unused { direction: d } => writeln!(
@@ -506,6 +502,60 @@ pub(in crate::structure) fn write_review(
     write!(out, "\nordinary check: ")
 }
 
+// Group the displayed evidence, including site counts, by rule and by
+// the builds that share it. Snapshot-specific row numbers are not shown.
+fn write_findings(builds: &[super::BuildReport<'_>], out: &mut impl Write) -> io::Result<()> {
+    let mut findings = BTreeMap::new();
+    for build in builds {
+        for rule in &build.report.rules {
+            let mut record = |lines: Vec<u8>| {
+                findings
+                    .entry((rule.name, lines))
+                    .or_insert_with(BTreeSet::new)
+                    .insert(build.context);
+            };
+            for violation in &rule.violations {
+                let mut lines = Vec::new();
+                write_violation(&mut lines, violation)?;
+                record(lines);
+            }
+            let c = &rule.coverage;
+            for (side, notes) in [("current", &c.notes), ("previous", &c.previous)] {
+                for notice in notes.iter().filter(|notice| notice.held) {
+                    let mut lines = Vec::new();
+                    write_notices(&mut lines, side, std::slice::from_ref(notice))?;
+                    record(lines);
+                }
+            }
+        }
+    }
+    let mut groups = BTreeMap::new();
+    for ((rule, lines), contexts) in findings {
+        groups
+            .entry((rule, contexts))
+            .or_insert_with(Vec::new)
+            .push(lines);
+    }
+    for ((rule, contexts), entries) in groups {
+        write!(out, "\nrule {rule} · in ")?;
+        if contexts.len() == builds.len() {
+            writeln!(out, "all {} builds", builds.len())?;
+        } else {
+            for (i, context) in contexts.iter().enumerate() {
+                if i > 0 {
+                    write!(out, ", ")?;
+                }
+                write!(out, "{context}")?;
+            }
+            writeln!(out)?;
+        }
+        for lines in entries {
+            out.write_all(&lines)?;
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::structure) fn write_builds(
     builds: &[super::BuildReport<'_>],
     status: Status,
@@ -513,33 +563,23 @@ pub(in crate::structure) fn write_builds(
     mut out: impl Write,
 ) -> io::Result<()> {
     writeln!(out, "{} · {} builds", status.label(), builds.len())?;
+    write_findings(builds, &mut out)?;
+    writeln!(out)?;
     for build in builds {
-        write!(out, "\nbuild {}", build.context.target)?;
-        if !build.context.features.is_empty() {
-            write!(out, " · features {}", build.context.features.join(","))?;
-        }
-        writeln!(out, " · {}", build.report.status.label())?;
         for rule in &build.report.rules {
             let c = &rule.coverage;
             writeln!(
                 out,
-                "  rule {} · {} · {} files, {} observed pairs, {} held pairs",
+                "{} · {} · {} · {} files, {} observed pairs, {} held pairs",
+                build.context,
                 rule.name,
                 rule.status.label(),
                 c.files,
                 c.observed_pairs,
                 c.held.count
             )?;
-            for violation in &rule.violations {
-                write_violation(&mut out, violation)?;
-            }
             if let Some(comparison) = &rule.comparison {
                 write_comparison(&mut out, comparison)?;
-            }
-            for (side, notes) in [("current", &c.notes), ("previous", &c.previous)] {
-                for notice in notes.iter().filter(|notice| notice.held) {
-                    write_notices(&mut out, side, std::slice::from_ref(notice))?;
-                }
             }
         }
     }
