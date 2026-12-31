@@ -440,14 +440,19 @@ fn platform_exclusions_follow_modules_and_distinguish_macro_arms() {
         .expect("adapter");
     let report = result(&case);
     assert!(output.status.success(), "{report}");
-    let skipped = report["layers"]["base"]["skipped"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|skip| skip["file"].as_str().unwrap())
-        .collect::<Vec<_>>();
+    let skipped = |code: &str| {
+        report["layers"]["base"]["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|skip| skip["code"] == code)
+            .map(|skip| skip["file"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    // The feature, not the platform alone, decides about this one.
+    assert_eq!(skipped("unobserved-source"), ["src/win/optional.rs"]);
     assert_eq!(
-        skipped,
+        skipped("build-constraint"),
         [
             "src/extra.rs",
             "src/inner.rs",

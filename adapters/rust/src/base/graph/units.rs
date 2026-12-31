@@ -355,8 +355,9 @@ pub(super) fn cargo_units<'a>(
 }
 
 /// The targets of workspace members, those that need features asked for apart, that none of
-/// `units` compiled. Which of them Cargo meant to compile it does not say.
-pub(super) fn unmatched(units: &[Unit<'_>], metadata: &Value) -> Vec<String> {
+/// `units` compiled, each with its root file. Which of them Cargo meant to compile it does
+/// not say.
+pub(super) fn unmatched(units: &[Unit<'_>], metadata: &Value) -> Vec<(String, PathBuf)> {
     let compiled: BTreeSet<_> = units
         .iter()
         .map(|unit| {
@@ -368,7 +369,7 @@ pub(super) fn unmatched(units: &[Unit<'_>], metadata: &Value) -> Vec<String> {
         })
         .collect();
     let members = metadata["workspace_members"].as_array();
-    let mut found: Vec<String> = metadata["packages"]
+    let mut found: Vec<_> = metadata["packages"]
         .as_array()
         .into_iter()
         .flatten()
@@ -390,7 +391,10 @@ pub(super) fn unmatched(units: &[Unit<'_>], metadata: &Value) -> Vec<String> {
                     target["name"].as_str(),
                 ))
         })
-        .map(|(package, target)| described(package, target, false))
+        .map(|(package, target)| {
+            let root = target["src_path"].as_str().unwrap_or_default();
+            (described(package, target, false), PathBuf::from(root))
+        })
         .collect();
     found.sort();
     found

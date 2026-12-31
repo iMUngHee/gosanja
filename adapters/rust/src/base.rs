@@ -1,5 +1,6 @@
 mod capture;
 mod graph;
+mod inventory;
 mod remap;
 mod toolchain;
 
@@ -489,7 +490,46 @@ fn prepare(
         }
         None => program(project, graph.as_ref(), build_messages, staged)?,
     }
-    publishable(project, graph.as_ref(), &meta, staged, record)
+    let index = publishable(project, graph.as_ref(), &meta, staged, record)?;
+    if toolchain.is_some() {
+        let failures = graph.as_ref().and_then(|graph| graph.failures.as_ref());
+        account(
+            &index,
+            &Ownership::new(project.root, &meta),
+            failures.map(|failures| &failures.roots),
+            record,
+        );
+    }
+    Ok(index)
+}
+
+/// Lists the source files of the project's packages that neither the index nor `record` says
+/// anything about, but for `reported`, the root files of targets that `report` names.
+fn account(
+    index: &Index,
+    ownership: &Ownership,
+    reported: Option<&BTreeSet<PathBuf>>,
+    record: &mut Record,
+) {
+    let accounted = index
+        .documents
+        .iter()
+        .map(|document| document.relative_path.as_str())
+        .chain(record.skipped.iter().map(|skip| skip.file.as_str()))
+        .map(|file| ownership.root().join(file))
+        .chain(reported.into_iter().flatten().cloned())
+        // A document can be named by a link, which the inventory does not follow.
+        .filter_map(|path| canonical(path).ok())
+        .collect();
+    let found = inventory::take(ownership, &accounted);
+    record.skip(found.unobserved, "unobserved-source");
+    if found.incomplete {
+        record.note(
+            "source-inventory-incomplete",
+            "a directory cannot be read or an ignore pattern is not valid; the list of source \
+             files that the index says nothing about may be wrong",
+        );
+    }
 }
 
 /// Reads the index the indexer staged, turns it into the project's and checks that it holds

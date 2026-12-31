@@ -159,12 +159,31 @@ fn a_test_that_does_not_compile_is_analysed_and_the_rest_is_unchanged() {
 #[test]
 fn a_test_the_compiler_could_not_read_is_dropped_alone() {
     let control = control();
-    let case = workspace(UNPARSED, &[]);
+    let gated = format!(
+        "{MANIFEST}[features]\nextra = []\n[[bin]]\nname = \"gated\"\npath = \"src/gated.rs\"\nrequired-features = [\"extra\"]\n"
+    );
+    let case = workspace(
+        &format!("mod support;\n{UNPARSED}"),
+        &[
+            ("Cargo.toml", &gated),
+            ("src/gated.rs", "fn main() {}\n"),
+            ("tests/support/mod.rs", ""),
+        ],
+    );
     let output = index(&case);
     let log = String::from_utf8_lossy(&output.stderr);
     let layer = base(&case);
     assert_eq!(layer["status"], "ok", "{log}");
     assert_eq!(codes(&layer), ["targets-not-compiled"], "{log}");
+    // The log names the broken test and says nothing of the other two.
+    assert_eq!(
+        layer["skipped"],
+        serde_json::json!([
+            {"file": "src/gated.rs", "code": "unobserved-source"},
+            {"file": "tests/support/mod.rs", "code": "unobserved-source"},
+        ]),
+        "{log}"
+    );
     let index = published(&case);
     assert!(!documents(&index).contains("tests/broken.rs"));
     for (file, _) in HEALTHY {
@@ -200,8 +219,9 @@ const BLOCKED: &[(&str, &str)] = &[
     ),
     (
         "top/src/lib.rs",
-        "pub fn upper() -> u8 {\n    mid::middle()\n}\n",
+        "mod leaf;\npub fn upper() -> u8 {\n    mid::middle()\n}\n",
     ),
+    ("top/src/leaf.rs", ""),
 ];
 
 #[test]
@@ -223,6 +243,10 @@ fn a_library_that_does_not_compile_is_analysed_and_what_waited_for_it_is_named()
     assert!(defines(&index, "src/lib.rs", MADE));
     // Nothing compiled `top`, whose library is a required root: the layer is ok without it.
     assert!(!documents(&index).contains("top/src/lib.rs"));
+    assert_eq!(
+        layer["skipped"],
+        serde_json::json!([{"file": "top/src/leaf.rs", "code": "unobserved-source"}])
+    );
     assert!(
         log.contains("no compiler invocation was matched to: top lib \"top\""),
         "{log}"

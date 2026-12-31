@@ -15,11 +15,13 @@ change may break compatibility, and an entry here says so when it does.
 
 ### Source files outside the index
 
-- Re-index TypeScript projects to find source paths the selected projects
-  did not account for. `gosanja structure review` lists each such file in
-  policy scope unless another scope accounts for it. With both `--brief`
-  and `--previous`, only newly listed paths appear by name. An import can
-  still use the file. Use `--require-file` to require indexing of a path.
+- Re-index TypeScript and Rust projects to find source paths that the
+  selected projects or the workspace's packages did not account for.
+  `gosanja structure review` lists each such file in policy scope unless
+  another scope accounts for it. With both `--brief` and `--previous`, only
+  newly listed paths appear by name. An import can still use the file, and a
+  Rust module can be behind a feature that this build leaves off. Use
+  `--require-file` to require indexing of a path.
 - The new base `skipped-file` code `unobserved-source` is advisory. Earlier
   readers may hold a check on that code as they do for an unknown base skip.
   The adapter contract and snapshot and structure report schemas are unchanged.
@@ -47,7 +49,8 @@ the index and nothing said so.
   references from every path reach it. They used to end in an external symbol
   for all paths but one. Keys of such definitions can change from one path to
   another. A diff against an earlier snapshot shows them as removed and added.
-- `rust-analyzer 0.0.373+gosanja.5` is the analyser's new patch set.
+- `rust-analyzer 0.0.373+gosanja.5` is the analyser's new patch set. The
+  adapter now builds with the `ignore` crate, which reads `.gitignore` files.
 
 ## 0.11.1
 

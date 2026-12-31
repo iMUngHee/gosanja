@@ -1,3 +1,8 @@
 {"gap":"opaque-region","file":"src/lib.rs","range":[16,4,16,20],"keys":["cargo:rust-targets:lib/holder()."],"src":"adapter:rust/syntax"}
 {"gap":"opaque-region","file":"tests/it.rs","range":[4,4,4,57],"keys":["cargo:rust-targets:test/it/it()."],"src":"adapter:rust/syntax"}
+{"gap":"skipped-file","file":"data/text_only.rs","layer":"base","code":"unobserved-source","src":"adapter:rust/base"}
+{"gap":"skipped-file","file":"src/fbody.rs","layer":"base","code":"unobserved-source","src":"adapter:rust/base"}
+{"gap":"skipped-file","file":"src/from_derive.rs","layer":"base","code":"unobserved-source","src":"adapter:rust/base"}
 {"gap":"skipped-file","file":"src/main.rs","layer":"calls","code":"uncorroborated","src":"adapter:rust/calls"}
+{"gap":"skipped-file","file":"src/opt_x.rs","layer":"base","code":"unobserved-source","src":"adapter:rust/base"}
+{"gap":"skipped-file","file":"src/prod_only.rs","layer":"base","code":"unobserved-source","src":"adapter:rust/base"}

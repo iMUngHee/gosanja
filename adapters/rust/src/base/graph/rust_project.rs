@@ -36,8 +36,10 @@ fn recovered<'a>(
     root: &Path,
     metadata: &Value,
 ) -> (Vec<Unit<'a>>, Failures) {
+    let (unmatched, roots) = unmatched(&units, metadata).into_iter().unzip();
     let mut failures = Failures {
-        unmatched: unmatched(&units, metadata),
+        unmatched,
+        roots,
         dropped: unnamed,
         ..Failures::default()
     };
@@ -52,6 +54,7 @@ fn recovered<'a>(
             } else if sources(unit, root).is_ok() {
                 (&mut failures.analysed, true)
             } else {
+                failures.roots.insert(unit.source.clone());
                 (&mut failures.dropped, false)
             };
             list.push(unit.described());

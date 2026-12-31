@@ -50,6 +50,8 @@ pub(super) struct Failures {
     pub outside: Vec<String>,
     /// Targets of workspace members that no compiler invocation was matched to.
     pub unmatched: Vec<String>,
+    /// The root files of the targets that `dropped` and `unmatched` name.
+    pub roots: BTreeSet<PathBuf>,
 }
 
 /// The entry of a unit's crate environment that carries the unit's label. A unit's name does
@@ -442,6 +444,7 @@ mod tests {
             Failures {
                 dropped: vec!["rustc unit q-1".to_owned()],
                 unmatched: vec!["p lib \"p\"".to_owned()],
+                roots: [root.join("src/lib.rs")].into(),
                 ..Failures::default()
             }
         );
@@ -474,6 +477,7 @@ mod tests {
             failures,
             Failures {
                 dropped: harness(),
+                roots: [root.join("src/lib.rs")].into(),
                 ..Failures::default()
             }
         );
@@ -579,6 +583,7 @@ mod tests {
             Failures {
                 analysed: vec!["p lib \"p\"".to_owned()],
                 unmatched: vec!["p test \"waits\"".to_owned()],
+                roots: [root.join("tests/waits.rs")].into(),
                 ..Failures::default()
             }
         );

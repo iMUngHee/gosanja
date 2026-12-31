@@ -229,12 +229,31 @@ Not analysed are:
 The adapter finds these calls in what the compiler's macros expand to, so a call among the
 arguments of `println!` counts too. Each such file under the root that holds a name gets a file
 gap with the code `included-source`, because what it refers to there is not in the index. A file
-of literals alone gets none. A file also gets the gap when another call takes it in as a module's
-items and it has a document for that. When a file that is not loaded takes in others,
-it alone gets the gap.
+of literals alone gets no `included-source` gap. A file also gets that gap when another call
+takes it in as a module's items and it has a document for that. When a file that is not loaded
+takes in others, only the file that is not loaded gets the gap.
 
 Files that a build script writes to its `OUT_DIR` lie outside the root and have neither a
 document nor a gap. `include_str!` and `include_bytes!` take in data, which is not indexed.
+
+### Source files that the index does not cover
+
+A base skip with the code `unobserved-source` lists a `.rs` file in one of the project's packages
+that has neither a document, under its own path or a link's, nor another base skip. It can be a
+module behind a feature or a custom cfg that this build leaves off, a module declared inside a
+function body, a file that only `include_str!` reads, a table of literals that `include!` takes
+in, a module of a target that could not be analysed, or a file that nothing uses. In
+`fixtures/rust-targets`, `src/opt_x.rs` needs the feature `x`. `gosanja structure review` shows
+these files without holding the check. After a failed check, the root file of a target that
+stderr says was not analysed or not compiled is not listed (see "A target that does not
+compile").
+
+The adapter looks at names only. It enters the packages that [are the project's](#which-files-are-the-projects)
+and skips a directory with a `Cargo.toml` of another package, a directory that holds a
+`CACHEDIR.TAG` or a `.rustc_info.json`, as Cargo's target directory does, hidden files, links
+and what the tree's `.gitignore` files name. It reads those from the root down, without Git's
+index or global settings. A directory that it cannot read or an ignore pattern that is not
+valid leaves a `source-inventory-incomplete` diagnostic.
 
 ### Choosing build facts
 
@@ -638,7 +657,8 @@ analyses it like any other unit. The base layer is then `ok` with the diagnostic
 The last list is an observation. Cargo does not say which units it meant to compile, so a
 target can be on it because it waited for one that failed, because a build script failed
 when it was run, or because Cargo leaves it out by design. A file that only such targets
-compile has no rows from the base layer. `as a test harness` after a name is the target
+compile has no document. If it is not the root file of one, the base layer lists it as
+`unobserved-source`. `as a test harness` after a name is the target
 compiled with `--test`.
 
 The layer still fails, with `index-incomplete`, when the root file of a library, procedural

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 pub struct Ownership {
     root: PathBuf,
     packages: Vec<(PathBuf, bool)>,
+    own: Vec<PathBuf>,
 }
 
 impl Ownership {
@@ -48,19 +49,26 @@ impl Ownership {
                 pending.extend(packages.iter().filter(|(dir, _)| *dir == declared));
             }
         }
+        let own: Vec<PathBuf> = own.into_iter().cloned().collect();
         let packages = packages
             .iter()
             .map(|(dir, package)| {
                 (
                     dir.clone(),
-                    package["source"].is_null() && !own.contains(&dir),
+                    package["source"].is_null() && !own.contains(dir),
                 )
             })
             .collect();
         Self {
             root: root.to_owned(),
             packages,
+            own,
         }
+    }
+
+    /// The directories of the project's own packages, which can lie outside the root.
+    pub fn own_packages(&self) -> impl Iterator<Item = &Path> {
+        self.own.iter().map(PathBuf::as_path)
     }
 
     /// The analysed root.

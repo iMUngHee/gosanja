@@ -188,7 +188,8 @@ gosanja structure review candidate --previous baseline \
   explained why it was skipped. With `--brief --previous BASELINE`, review
   names newly listed paths and counts those already listed. Omit `--brief`
   to see every path. Check the project configuration or try another build.
-  The file may still be imported. A
+  The TypeScript and Rust adapters report such files. The file may still be
+  imported, or be a Rust module behind a feature that is off. A
   listing alone has no effect on the verdict. To require that a file be
   indexed and placed, use [`--require-file`](#check-the-files-you-edited).
 - **Module assignment.** Each indexed file in scope must match exactly one
