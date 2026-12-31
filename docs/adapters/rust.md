@@ -81,8 +81,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.373 with eight patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.5`, the last number counting the patch sets. It reads the
+0.0.373 with nine patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.373+gosanja.6`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -196,7 +196,8 @@ inner conditions, including roots of integration tests and examples.
 
 This does not enumerate files introduced by macro expansion or by an `include!`
 in disabled code, nonstandard macro syntax, or code gated only by features or
-custom cfgs. When the
+custom cfgs. An `extern crate` line behind a feature that is off leaves neither a
+reference nor a gap. When the
 file inventories still disagree, see the [comparison checks](../structure-policy.md#checking-several-builds-of-one-revision).
 A target can have different build
 dependencies. Check any build diagnostics before relying on the index.
@@ -459,12 +460,12 @@ written closure keep the `open-call` gap. Like the rest of the outline, the link
 as written: an attribute macro can replace what the binding holds, and the target does not show it.
 
 The adapter also reports the written tokens of `use` trees, including re-exports and
-block-local uses. For a positive impl with named members, it reports the direct member
-names, the final path segment of a path-shaped self type and, where present, the final
-segment of the trait path, and none from the input of a macro. The engine uses exact indexed
-references and member declarations to corroborate those ranges. Indexing with
-`--layers base,syntax` is enough to derive import roles and impl header links even when
-the Cargo probe for test evidence is unavailable.
+block-local uses, and the crate that an `extern crate` line names. For a positive impl with
+named members, it reports the direct member names, the final path segment of a path-shaped
+self type and, where present, the final segment of the trait path, and none from the input of
+a macro. The engine uses exact indexed references and member declarations to corroborate those
+ranges. Indexing with `--layers base,syntax` is enough to derive import roles and impl header
+links even when the Cargo probe for test evidence is unavailable.
 
 ## Which files are the project's
 

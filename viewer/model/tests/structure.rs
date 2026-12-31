@@ -440,7 +440,7 @@ fn recorded_relationships_partition_reference_sites_and_count_calls_separately()
             "rust-flow",
             "app",
             "kit",
-            13,
+            14,
             2,
             3,
             CallFactsStatus::Partial,

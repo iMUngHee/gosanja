@@ -118,7 +118,7 @@ fn snapshot_identity_matches_the_rust_basic_golden_digest() {
     assert!(report.get("modules").is_none());
     assert_eq!(
         report["inputs"]["current"]["snapshot-id"],
-        "sha256:a6a4fb6ad4714f1b362edfd2b7c6441c028a2af9b9946f55d11a1b3626bf6066"
+        "sha256:87b14df4a877729692f024497c2f8903707d43484a781996e5020c03065b0f5e"
     );
 }
 

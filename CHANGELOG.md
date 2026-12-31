@@ -6,6 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### `extern crate` in Rust
+
+- Re-index Rust projects. A `structure check` that passed can fail on a
+  direction that was missing before.
+- The Rust adapter records what an `extern crate` line refers to when the
+  build compiles it. Before, `pub extern crate grep_regex as regex;` left
+  neither a reference nor a gap, so a library that only re-exports others
+  this way seemed to depend on none of them.
+  `rust-analyzer 0.0.373+gosanja.6` is the analyser's new patch set.
+
 ### Drafts of Rust projects
 
 - `gosanja structure draft` no longer counts `mod name;`, `pub(crate)` and the

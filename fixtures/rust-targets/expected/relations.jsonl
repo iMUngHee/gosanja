@@ -6,6 +6,7 @@
 {"from":"cargo:pm:proc-macro/Gen:","to":"cargo:core:lib/result/impl#[`Result<T, E>`]unwrap().","rel":"ref","roles":[],"sites":[["pm/src/lib.rs",4,64,4,70]],"src":"core:reference-in-body"}
 {"from":"cargo:pm:proc-macro/Gen:","to":"cargo:core:lib/str/impl#[str]parse().","rel":"ref","roles":[],"sites":[["pm/src/lib.rs",4,56,4,61]],"src":"core:reference-in-body"}
 {"from":"cargo:pm:proc-macro/Gen:","to":"cargo:proc_macro:lib/TokenStream#","rel":"ref","roles":[],"sites":[["pm/src/lib.rs",3,19,3,30],["pm/src/lib.rs",3,35,3,46]],"src":"core:reference-in-body"}
+{"from":"cargo:pm:proc-macro/proc_macro/","to":"cargo:proc_macro:lib/","rel":"ref","roles":["import"],"sites":[["pm/src/lib.rs",0,13,0,23]],"syntax_import_sites":[["pm/src/lib.rs",0,13,0,23]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:bin/rust-targets/","to":"cargo:rust-targets:shared/shared/","rel":"ref","roles":[],"sites":[["src/main.rs",1,4,1,10]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:bin/rust-targets/main().","to":"cargo:rust-targets:shared/shared/shared().","rel":"call","mechanism":"unknown","resolution":"declared","evidence":[{"file":"src/main.rs","line":4,"col":12,"end":[4,18]}],"src":"adapter:rust/syntax"}
 {"from":"cargo:rust-targets:bin/rust-targets/main().","to":"cargo:rust-targets:shared/shared/","rel":"ref","roles":[],"sites":[["src/main.rs",4,4,4,10]],"src":"core:reference-in-body"}

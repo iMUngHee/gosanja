@@ -208,6 +208,10 @@ impl<'a> Visit<'a> for Items<'_> {
         }
     }
 
+    fn visit_item_extern_crate(&mut self, i: &'a syn::ItemExternCrate) {
+        self.import_sites.push(range(i.ident.span()));
+    }
+
     fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) {
         if let Some(block) = impl_fact(self.file, i) {
             self.impls.push(block);

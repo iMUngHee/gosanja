@@ -456,6 +456,11 @@ impl<'a> StaticIndex<'a> {
         let mut result = StaticIndexedFile { file_id, folds, tokens: vec![] };
 
         let mut add_token = |def: Definition<'a>, range: TextRange, scope_node: &SyntaxNode| {
+            // `extern crate` names a crate, which has no moniker. A path names its root module.
+            let def = match def {
+                Definition::Crate(krate) => Definition::Module(krate.root_module(self.db)),
+                def => def,
+            };
             let id = if let Some(it) = self.def_map.get(&def) {
                 *it
             } else {

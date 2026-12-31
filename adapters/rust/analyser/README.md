@@ -36,6 +36,7 @@ exception.
 | `ra_ap_ide-4-tuple-fields.patch` | the definition of a tuple's field, which no token names, at the field's type | not sent |
 | `ra_ap_ide-5-included-items.patch` | an item of an included file that holds other items is defined in that file, not at the `include!` | not sent |
 | `ra_ap_ide-6-file-in-include.patch` | the index of a file for a chosen `include!` call | not sent |
+| `ra_ap_ide-7-extern-crate.patch` | the crate that an `extern crate` line names is its root module, as on a path | not sent |
 
 The symbols are not rust-analyzer's own. The adapter takes a definition's package and path from
 its moniker and spells the symbol in `../src/index/scip/names.rs` and `../src/target.rs`, with the rule in

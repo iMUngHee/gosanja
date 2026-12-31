@@ -108,7 +108,11 @@ The four arrows that lead from `grep` are gone as well, and that is wrong.
 The library of `grep` only re-exports other crates with lines such as
 `pub extern crate grep_regex as regex;`. The snapshot has no reference for
 these lines and no gap either, so it knows these directions from the
-examples alone.
+examples alone. The Rust adapter was corrected after the trial. With
+`rust-analyzer 0.0.373+gosanja.6` each of these lines that the build compiles
+has a reference, and the same policy shows five directions from `grep`. The
+line for `grep_pcre2` needs a feature that was off, and it still has neither
+a reference nor a gap.
 
 ## How often a commit changes the picture
 

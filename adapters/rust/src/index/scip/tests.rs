@@ -1117,6 +1117,70 @@ fn a_written_field_of_a_tuple_is_defined_where_it_is_declared() {
     assert_eq!(described.len(), 9, "{described:?}");
 }
 
+const EXTERN_CRATES: &str = "\
+pub extern crate dep as other;
+extern crate dep;
+extern crate self as me;
+use dep as used;
+pub fn calls() { other::outside(); dep::outside(); me::common::calls(); }
+#[cfg(feature = \"off\")]
+extern crate dep as off;
+";
+
+#[test]
+fn an_extern_crate_line_refers_to_the_root_of_the_crate() {
+    let mut project = project_source(EXTERN_CRATES, &CargoConfig::default());
+    let (index, _) = project.index(PART, WORKERS);
+    let common = document(&index, "src/common.rs");
+    let at = |line: i32| -> Vec<_> {
+        let on_line = common.occurrences.iter().filter(|o| o.range[0] == line);
+        on_line
+            .map(|o| (o.range[1], o.symbol.as_str(), o.symbol_roles))
+            .collect()
+    };
+    let definition = SymbolRole::Definition as i32;
+    let dep = "rust-analyzer cargo dep 0.3.0 lib/";
+    let module = (0, "rust-analyzer cargo probe 0.1.0 lib/common/", definition);
+    assert_eq!(
+        at(0),
+        [
+            module,
+            (17, dep, 0),
+            (
+                24,
+                "rust-analyzer cargo probe 0.1.0 lib/common/other/",
+                definition
+            )
+        ]
+    );
+    assert_eq!(
+        at(1),
+        [
+            (
+                13,
+                "rust-analyzer cargo probe 0.1.0 lib/common/dep/",
+                definition
+            ),
+            (13, dep, 0)
+        ]
+    );
+    assert_eq!(
+        at(2),
+        [
+            (13, "rust-analyzer cargo probe 0.1.0 lib/", 0),
+            (
+                21,
+                "rust-analyzer cargo probe 0.1.0 lib/common/me/",
+                definition
+            )
+        ]
+    );
+    // The same symbol as in a `use`.
+    assert_eq!(at(3)[0], (4, dep, 0));
+    // The build does not compile this one.
+    assert_eq!(at(6), []);
+}
+
 #[test]
 fn only_written_body_items_and_the_builtin_test_owner_qualify() {
     let cargo = CargoConfig {
