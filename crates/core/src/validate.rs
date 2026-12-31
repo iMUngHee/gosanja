@@ -15,7 +15,8 @@ use gosanja_schema::snapshot::{
     accept_version, check_composite,
 };
 
-use crate::write::{self, SnapshotFiles, SourceReader};
+use crate::source::SourceReader;
+use crate::write::{self, SnapshotFiles};
 
 mod admission;
 mod build;
@@ -266,7 +267,7 @@ pub(crate) fn checked(
                 ),
             );
         } else if let Some(nodes) = &row.outline
-            && !crate::sidecar::valid_outline_names(nodes, entity.def.as_ref().and_then(|d| d.body))
+            && !crate::outline::valid_names(nodes, entity.def.as_ref().and_then(|d| d.body))
         {
             v.diag(
                 "syntax.jsonl",
@@ -275,7 +276,7 @@ pub(crate) fn checked(
                 format!("a closure name of {} has an invalid range", row.key),
             );
         } else if let Some(nodes) = &row.outline
-            && let Some(kind) = crate::sidecar::invalid_outline_target(nodes)
+            && let Some(kind) = crate::outline::invalid_target(nodes)
         {
             let key = &row.key;
             let (code, message) = if kind == OutlineKind::Jsx {

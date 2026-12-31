@@ -3,8 +3,9 @@ use crate::{
     adapter::{AdapterError, Described, RunOptions},
     anchor::{Anchors, Column},
     graph::{self, LineIndex, Snapshot},
+    outline,
+    source::{FsSource, Location, SourceReader},
     token_sites::Tokens,
-    write::{FsSource, Location, SourceReader},
 };
 use gosanja_schema::{
     contract::{
@@ -91,69 +92,6 @@ fn position_gaps(
     })
 }
 
-pub(crate) fn valid_ranges(fact: &SyntaxFact) -> bool {
-    fn nodes_valid(nodes: &[OutlineNode], parent: Option<Range>) -> bool {
-        nodes.iter().all(|n| {
-            n.range.start() <= n.range.end()
-                && parent.is_none_or(|p| p.contains(n.range))
-                && n.callee
-                    .is_none_or(|c| c.start() <= c.end() && n.range.contains(c))
-                && n.children
-                    .as_deref()
-                    .is_none_or(|children| nodes_valid(children, Some(n.range)))
-        })
-    }
-    fact.body.is_none_or(|r| r.start() <= r.end())
-        && fact.outline.as_deref().is_none_or(|nodes| {
-            nodes_valid(nodes, None)
-                && valid_outline_names(nodes, None)
-                && invalid_outline_target(nodes).is_none()
-        })
-}
-
-pub(crate) fn valid_outline_names(nodes: &[OutlineNode], extent: Option<Range>) -> bool {
-    nodes.iter().all(|node| {
-        node.name.is_none_or(|name| {
-            node.k == OutlineKind::Closure
-                && name.start() < name.end()
-                && extent.is_none_or(|body| body.contains(name))
-        }) && node
-            .children
-            .as_deref()
-            .is_none_or(|children| valid_outline_names(children, extent))
-    })
-}
-
-pub(crate) fn invalid_outline_target(nodes: &[OutlineNode]) -> Option<OutlineKind> {
-    let mut names = BTreeMap::new();
-    let mut targets = Vec::new();
-    let mut stack: Vec<_> = nodes.iter().collect();
-    while let Some(node) = stack.pop() {
-        if let Some(name) = node.name {
-            *names.entry(name).or_insert(0_usize) += 1;
-        }
-        if node.k == OutlineKind::Jsx || node.target.is_some() {
-            let token = match node.k {
-                OutlineKind::Call => node.callee,
-                OutlineKind::Jsx => node.tag,
-                _ => None,
-            };
-            match (node.target, token) {
-                (Some(target), Some(token))
-                    if crate::token_sites::is_token(token) && node.range.contains(token) =>
-                {
-                    targets.push((target, node.k));
-                }
-                _ => return Some(node.k),
-            }
-        }
-        stack.extend(node.children.iter().flatten());
-    }
-    targets
-        .into_iter()
-        .find_map(|(target, kind)| (names.get(&target) != Some(&1)).then_some(kind))
-}
-
 fn convert(range: Range, file: &str, col: &Column<'_>) -> Option<Range> {
     let [sl, sc, el, ec] = range.0;
     let r = Range::new(sl, col(file, sl, sc)?, el, col(file, el, ec)?);
@@ -233,7 +171,7 @@ fn apply_syntax_facts<'a>(
         gaps.push(gap);
         AppliedSyntax::default()
     };
-    if !facts.iter().all(valid_ranges) {
+    if !facts.iter().all(outline::valid_ranges) {
         return discard(gaps);
     }
     let (Some(resolved), Some(tested), Some(identified)) = (
@@ -268,7 +206,7 @@ fn apply_syntax_facts<'a>(
         // Child ranges lie within their parents, but a closure's name may precede its range.
         if let (Some(extent), Some(nodes)) = (base_body.or(body), &outline)
             && (nodes.iter().any(|node| !extent.contains(node.range))
-                || !valid_outline_names(nodes, Some(extent)))
+                || !outline::valid_names(nodes, Some(extent)))
         {
             return discard(gaps);
         }
@@ -648,7 +586,7 @@ fn compiler_calls(
 )]
 pub fn build(
     output: crate::adapter::AdapterOutput,
-    sources: &dyn crate::write::SourceReader,
+    sources: &dyn SourceReader,
     project_name: &str,
 ) -> Result<Snapshot, crate::graph::BuildError> {
     let crate::adapter::AdapterOutput {
@@ -828,12 +766,12 @@ fn syntax_discarded(snapshot: &Snapshot) -> bool {
 
 // Use exactly the bytes the graph indexed. Only retain files named by adapter positions.
 struct IndexedSources<'a> {
-    sources: &'a dyn crate::write::SourceReader,
+    sources: &'a dyn SourceReader,
     needed: BTreeSet<&'a str>,
     bytes: std::cell::RefCell<BTreeMap<String, Vec<u8>>>,
 }
-impl crate::write::SourceReader for IndexedSources<'_> {
-    fn locate(&self, path: &str) -> crate::write::Location {
+impl SourceReader for IndexedSources<'_> {
+    fn locate(&self, path: &str) -> Location {
         self.sources.locate(path)
     }
     fn read(&self, path: &str) -> std::io::Result<Vec<u8>> {

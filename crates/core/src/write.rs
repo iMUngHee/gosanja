@@ -1,15 +1,14 @@
 //! Serialises a snapshot deterministically, and is the core's boundary to the file system for
-//! snapshots and sources.
+//! snapshots.
 //!
 //! [`serialise`] is pure: it sorts every table as `spec/snapshot.md` states and writes fields
 //! in schema order, so equal snapshots give equal bytes; [`serialise_diff`] does the same for a
 //! diff as `spec/diff.md` states. [`write_snapshot`], [`write_diff`] and
-//! [`SnapshotFiles::read`] move those bytes to and from a directory, and [`FsSource`] is the
-//! one reader through which source text reaches the core.
+//! [`SnapshotFiles::read`] move those bytes to and from a directory.
 
 use std::fs;
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
 use gosanja_schema::bundle::{GRAPH_NAMES, feed_graph_member};
 use gosanja_schema::position::Range;
@@ -22,116 +21,12 @@ use sha2::{Digest, Sha256};
 
 use crate::comparison::Comparison;
 use crate::graph::{CompositeSnapshot, Snapshot, hex};
+pub use crate::names::enum_name;
+pub use crate::source::{FsSource, Location, SourceReader};
 use gosanja_schema::diff::{
     EntityRow as DiffEntityRow, ExternalRow as DiffExternalRow, RelationKind,
     RelationRow as DiffRelationRow,
 };
-
-/// Where a source path leads once links are resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Location {
-    /// Inside the root; the file may still be missing.
-    Inside,
-    /// Outside the root; the file must not be opened.
-    Outside,
-}
-
-/// The one way source text reaches the core.
-pub trait SourceReader {
-    /// Decides where `path`, relative to the root, leads, without reading the file.
-    fn locate(&self, path: &str) -> Location;
-
-    /// Reads the bytes of `path`, relative to the root. Called only after [`Self::locate`]
-    /// returned [`Location::Inside`].
-    ///
-    /// # Errors
-    ///
-    /// Returns the I/O error when the file is missing or unreadable.
-    fn read(&self, path: &str) -> io::Result<Vec<u8>>;
-}
-
-/// Reads sources from a directory on disk.
-#[derive(Debug, Clone)]
-pub struct FsSource {
-    root: PathBuf,
-}
-
-impl FsSource {
-    /// Reads sources below `root`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the I/O error when `root` cannot be resolved.
-    pub fn new(root: &Path) -> io::Result<Self> {
-        Ok(Self {
-            root: root.canonicalize()?,
-        })
-    }
-
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
-    fn resolve(&self, path: &str) -> io::Result<PathBuf> {
-        let resolved = self.root.join(path).canonicalize()?;
-        if !resolved.starts_with(&self.root) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the path resolves outside the root",
-            ));
-        }
-        Ok(resolved)
-    }
-
-    pub(crate) fn read_for_capture(&self, path: &str, expected: u64) -> io::Result<Vec<u8>> {
-        let resolved = self.resolve(path)?;
-        if !fs::metadata(&resolved)?.is_file() {
-            return Err(io::Error::other("the source is not a regular file"));
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(resolved)?
-            .take(expected + 1)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-}
-
-impl SourceReader for FsSource {
-    /// Resolves the longest existing prefix of the path, links included, and checks that it
-    /// stays below the root. A missing file below the root is inside; reading it then fails.
-    fn locate(&self, path: &str) -> Location {
-        let mut candidate = self.root.join(path);
-        loop {
-            if let Ok(resolved) = candidate.canonicalize() {
-                return if resolved.starts_with(&self.root) {
-                    Location::Inside
-                } else {
-                    Location::Outside
-                };
-            }
-            // Some prefix resolves before the loop runs out: the root itself, which `new`
-            // resolved, or for a path that leaves it, the file-system root.
-            if !candidate.pop() {
-                return Location::Outside;
-            }
-        }
-    }
-
-    /// Opens the resolved path, and only after checking that it is below the root, so the file
-    /// read is the one that was checked. The tree is assumed not to change during a run.
-    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        fs::read(self.resolve(path)?)
-    }
-}
-
-/// The name a closed enumeration value is written with.
-#[must_use]
-pub fn enum_name<T: Serialize>(value: &T) -> String {
-    match serde_json::to_value(value) {
-        Ok(serde_json::Value::String(name)) => name,
-        _ => String::new(),
-    }
-}
 
 /// The eight files of a snapshot as bytes; `None` for a file that is not there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

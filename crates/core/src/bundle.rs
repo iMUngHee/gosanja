@@ -15,8 +15,9 @@ use sha2::{Digest, Sha256};
 
 use crate::graph::{hex, is_valid_path};
 use crate::publish::{self, PublishError};
+use crate::source::FsSource;
 use crate::validate::{self, ReadSnapshot, SymbolIndex};
-use crate::write::{FsSource, SnapshotFiles};
+use crate::write::SnapshotFiles;
 
 mod comparison;
 mod structure;

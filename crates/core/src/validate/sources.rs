@@ -5,7 +5,7 @@ use gosanja_schema::snapshot::FileRow;
 use sha2::{Digest, Sha256};
 
 use super::{Checks, ReadSnapshot};
-use crate::write::{Location, SourceReader};
+use crate::source::{Location, SourceReader};
 
 /// Per file: number of lines, and the text when the source tree was given.
 pub(super) type FileLines = BTreeMap<String, (u64, Option<SourceText>)>;

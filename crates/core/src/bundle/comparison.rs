@@ -14,7 +14,8 @@ use super::{
     Opened, SourceSet, StructureAttachment, check_source, checked_graph, invalid, read_entry,
     read_structure,
 };
-use crate::diff::{self, CompareError, Comparison};
+use crate::changes::{CompareError, compare_rows};
+use crate::comparison::Comparison;
 use crate::graph::hex;
 use crate::publish::{self, PublishError};
 use crate::schemas::{Schema, validator};
@@ -351,7 +352,7 @@ fn diff_id(diff: &DiffFiles) -> String {
 }
 
 fn derive(old: &CheckedSide, new: &CheckedSide) -> Result<Comparison, PublishError> {
-    diff::compare_rows(&old.snapshot, &new.snapshot, &old.symbols, &new.symbols).map_err(|error| {
+    compare_rows(&old.snapshot, &new.snapshot, &old.symbols, &new.symbols).map_err(|error| {
         match error {
             CompareError::Invalid(_) => invalid(error).into(),
             _ => PublishError::Refused(error.to_string()),

@@ -638,6 +638,9 @@ index roots on every run. Select the listed config when running `structure check
 | Index root | Declaration | Groups |
 | --- | --- | --- |
 | Repository root | [gosanja.toml](../gosanja.toml) | Cargo packages in the engine and Rust adapter workspace |
+| Repository root | [crates/core/gosanja.toml](../crates/core/gosanja.toml) | Modules of the core |
+| Repository root | [crates/cli/gosanja.toml](../crates/cli/gosanja.toml) | Command-line modules |
+| Repository root | [adapters/rust/gosanja.toml](../adapters/rust/gosanja.toml) | Rust adapter modules |
 | `viewer/` | [viewer/gosanja.toml](../viewer/gosanja.toml) | Rust viewer crates |
 | `viewer/web/` | [viewer/web/gosanja.toml](../viewer/web/gosanja.toml) | Browser source, worker, shared code, Vite configuration and the two generated WASM APIs |
 | `adapters/go/` | [adapters/go/gosanja.toml](../adapters/go/gosanja.toml) | Go adapter packages |

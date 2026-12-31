@@ -127,7 +127,7 @@ policy() {
         map(. as $path | select(startswith($prefix)) |
             select(if $area == "rust-adapter" then
                 endswith(".rs") and (($rust_adapter_tests | split("\n") | index($path)) == null)
-            elif $area == "rust" or $area == "viewer-rust" or $area == "cli" then
+            elif $area == "rust" or $area == "viewer-rust" or $area == "core" or $area == "cli" then
                 endswith(".rs") and
                 any($packages[]; . as $package | $path |
                     startswith($package) and (ltrimstr($package) | startswith("tests/") | not)) and
@@ -252,6 +252,7 @@ done
 report rust "$work/rust.old" "$work/rust.new" "$here"
 
 policy rust "" "$work/rust.new" "$here/gosanja.toml" "$work/cargo-engine.json" workspace-package
+policy core crates/core/src/ "$work/rust.new" "$here/crates/core/gosanja.toml" "$work/cargo-engine.json" module ""
 policy cli crates/cli/src/ "$work/rust.new" "$here/crates/cli/gosanja.toml" "$work/cargo-engine.json" module ""
 policy rust-adapter adapters/rust/src/ "$work/rust.new" "$here/adapters/rust/gosanja.toml" \
     "$work/cargo-engine.json" module ""

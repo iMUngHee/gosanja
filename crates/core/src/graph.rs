@@ -19,9 +19,10 @@ use scip::types::{Document, Occurrence, PositionEncoding as ScipEncoding, Symbol
 use sha2::{Digest, Sha256};
 
 use crate::identity::{self, Parsed, Suffix, Symbol};
+use crate::names::enum_name;
 use crate::scip_stream::{self, DecodeError, Item};
+use crate::source::{Location, SourceReader};
 use crate::token_sites::Tokens;
-use crate::write::{Location, SourceReader};
 
 mod positions;
 
@@ -553,7 +554,7 @@ fn ref_roles(bits: i32) -> Vec<RefRole> {
         .filter(|(bit, _)| bits & *bit as i32 != 0)
         .map(|&(_, role)| role)
         .collect();
-    roles.sort_by_cached_key(crate::write::enum_name);
+    roles.sort_by_cached_key(enum_name);
     roles
 }
 
@@ -939,7 +940,7 @@ impl<'a> Graph<'a> {
                 .is_some_and(|symbols| symbols.contains(&occ.symbol))
             {
                 roles.push(RefRole::Render);
-                roles.sort_by_cached_key(crate::write::enum_name);
+                roles.sort_by_cached_key(enum_name);
             }
             let bucket = refs
                 .entry((from.to_owned(), target.clone(), roles))

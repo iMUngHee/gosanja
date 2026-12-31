@@ -8,8 +8,9 @@ use gosanja_schema::snapshot::{
 };
 
 use crate::graph::{CompositeSnapshot, Snapshot, is_valid_path};
+use crate::source::SourceReader;
 use crate::validate;
-use crate::write::{self, SourceReader};
+use crate::write;
 
 /// A run whose graph and recorded source bytes passed the single-root snapshot checks.
 #[derive(Debug)]
@@ -304,7 +305,7 @@ fn resolve_external_refs(merged: &mut CompositeSnapshot) {
 mod tests {
     use super::*;
     use crate::graph;
-    use crate::write::FsSource;
+    use crate::source::FsSource;
     use gosanja_schema::snapshot::{AdapterInfo, Manifest};
     use std::path::Path;
 

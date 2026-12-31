@@ -250,7 +250,7 @@ pub fn read_syntax(
     acceptance: Acceptance,
 ) -> io::Result<(Vec<SyntaxLine>, u64)> {
     let (lines, skipped) = read_rows(reader, Schema::SyntaxFact, acceptance, |line| match line {
-        SyntaxLine::Fact(fact) => crate::sidecar::valid_ranges(fact),
+        SyntaxLine::Fact(fact) => crate::outline::valid_ranges(fact),
         SyntaxLine::Test(_) | SyntaxLine::Identity(_) => true,
         SyntaxLine::Imports(fact) => crate::token_sites::ordered_tokens(&fact.sites),
         SyntaxLine::Renders(fact) => crate::token_sites::valid_render(&fact.sites),

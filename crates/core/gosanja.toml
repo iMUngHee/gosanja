@@ -1,0 +1,155 @@
+format-version = 1
+
+[scope]
+# The repository gate checks the platform it runs on.
+selected-builds-only = true
+include = ["crates/core/src/"]
+
+[[module]]
+name = "adapter"
+paths = ["crates/core/src/adapter.rs"]
+
+[[module]]
+name = "anchor"
+paths = ["crates/core/src/anchor.rs"]
+
+[[module]]
+name = "build"
+paths = ["crates/core/src/build.rs"]
+
+[[module]]
+name = "bundle"
+paths = ["crates/core/src/bundle.rs", "crates/core/src/bundle/"]
+
+[[module]]
+name = "changes"
+paths = ["crates/core/src/changes.rs", "crates/core/src/changes/"]
+
+[[module]]
+name = "comparison"
+paths = ["crates/core/src/comparison.rs"]
+
+[[module]]
+name = "compose"
+paths = ["crates/core/src/compose.rs"]
+
+[[module]]
+name = "diff"
+paths = ["crates/core/src/diff.rs", "crates/core/src/diff/"]
+
+[[module]]
+name = "graph"
+paths = ["crates/core/src/graph.rs", "crates/core/src/graph/"]
+
+[[module]]
+name = "identity"
+paths = ["crates/core/src/identity.rs"]
+
+[[module]]
+name = "lib"
+paths = ["crates/core/src/lib.rs"]
+
+[[module]]
+name = "names"
+paths = ["crates/core/src/names.rs"]
+
+[[module]]
+name = "outline"
+paths = ["crates/core/src/outline.rs"]
+
+[[module]]
+name = "publish"
+paths = ["crates/core/src/publish.rs"]
+
+[[module]]
+name = "schemas"
+paths = ["crates/core/src/schemas.rs"]
+
+[[module]]
+name = "scip_stream"
+paths = ["crates/core/src/scip_stream.rs"]
+
+[[module]]
+name = "sidecar"
+paths = ["crates/core/src/sidecar.rs"]
+
+[[module]]
+name = "source"
+paths = ["crates/core/src/source.rs"]
+
+[[module]]
+name = "token_sites"
+paths = ["crates/core/src/token_sites.rs"]
+
+[[module]]
+name = "validate"
+paths = ["crates/core/src/validate.rs", "crates/core/src/validate/"]
+
+[[module]]
+name = "write"
+paths = ["crates/core/src/write.rs"]
+
+[[rule]]
+name = "core-module-layering"
+kind = "allowed-dependencies"
+group-by = "module"
+exclude-tests = true
+# The attribute of `mod tests;` belongs to no definition in its file.
+test-site-pattern = '/tests\.rs$'
+test-attribute-pattern = '^#\[(test|cfg\(test\))\]$'
+test-entity-and-ancestors = true
+reference-site = "all"
+# The names on the path to an item make no direction. The item itself does.
+exclude-target-kinds = ["rust:module"]
+# No modules depend on each other in a circle. A new line must keep it so.
+allowed = [
+  { from = "adapter", to = "graph" },
+  { from = "adapter", to = "outline" },
+  { from = "adapter", to = "schemas" },
+  { from = "adapter", to = "token_sites" },
+  { from = "build", to = "anchor" },
+  { from = "build", to = "graph" },
+  { from = "bundle", to = "changes" },
+  { from = "bundle", to = "comparison" },
+  { from = "bundle", to = "graph" },
+  { from = "bundle", to = "publish" },
+  { from = "bundle", to = "schemas" },
+  { from = "bundle", to = "source" },
+  { from = "bundle", to = "validate" },
+  { from = "bundle", to = "write" },
+  { from = "changes", to = "comparison" },
+  { from = "changes", to = "validate" },
+  { from = "compose", to = "graph" },
+  { from = "compose", to = "source" },
+  { from = "compose", to = "validate" },
+  { from = "compose", to = "write" },
+  { from = "diff", to = "bundle" },
+  { from = "diff", to = "changes" },
+  { from = "diff", to = "comparison" },
+  { from = "diff", to = "validate" },
+  { from = "diff", to = "write" },
+  { from = "graph", to = "names" },
+  { from = "graph", to = "scip_stream" },
+  { from = "graph", to = "source" },
+  { from = "graph", to = "token_sites" },
+  { from = "outline", to = "token_sites" },
+  { from = "sidecar", to = "adapter" },
+  { from = "sidecar", to = "anchor" },
+  { from = "sidecar", to = "build" },
+  { from = "sidecar", to = "graph" },
+  { from = "sidecar", to = "outline" },
+  { from = "sidecar", to = "source" },
+  { from = "sidecar", to = "token_sites" },
+  { from = "validate", to = "build" },
+  { from = "validate", to = "graph" },
+  { from = "validate", to = "names" },
+  { from = "validate", to = "outline" },
+  { from = "validate", to = "schemas" },
+  { from = "validate", to = "source" },
+  { from = "validate", to = "token_sites" },
+  { from = "validate", to = "write" },
+  { from = "write", to = "comparison" },
+  { from = "write", to = "graph" },
+  { from = "write", to = "names" },
+  { from = "write", to = "source" },
+]

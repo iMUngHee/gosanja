@@ -250,7 +250,7 @@ pub(super) fn rank_in_scopes<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::tests::{empty, entity};
+    use crate::changes::tests::{empty, entity};
     use gosanja_schema::position::Range;
 
     fn group(snapshot: &mut ReadSnapshot, key: &str, members: &[(&str, &str, u32, u32)]) {

@@ -120,16 +120,20 @@ Core modules:
 | `graph` | Entities, containment, ownership of references, relations. |
 | `anchor` | Matches adapter anchors against definitions. |
 | `sidecar` | Reads the syntax and calls layers and joins them to the graph. |
+| `outline` | Checks the shape of syntax facts and their outlines. |
+| `names` | The names closed enumeration values are written with. The public function remains in `write`. |
 | `token_sites` | Checks exact token ranges and joins impl headers and direct members. |
 | `build` | Validates and joins the build layer and applies item and file test evidence. |
 | `adapter` | Runs one given adapter program and classifies what it produced. The program that was described is the one that is run. |
-| `write` | Serialises a snapshot or a diff deterministically, and reads sources and snapshots from disk. |
+| `write` | Serialises a snapshot or a diff deterministically, and reads snapshots from disk. |
+| `source` | The one reader through which the text of the indexed tree reaches the core. The public types remain in `write`. |
 | `publish` | Moves a finished snapshot or diff into place, and protects what was there and the inputs it was made from. |
 | `validate` | Checks a snapshot on disk against the specification. |
 | `schemas` | The normative JSON Schemas of `spec/schema`, compiled in once for the validator and the adapter runner. |
 | `comparison` | Holds the in-memory result shared by the comparison engine and the writer. The public type remains `diff::Comparison`. |
-| `diff` | Validates two snapshots, pairs their rows, and finds the entity, external and relation changes and the candidates. |
-| `diff::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
+| `changes` | Pairs the rows of two validated snapshots, and finds the entity, external and relation changes and the candidates. |
+| `diff` | Reads and validates two snapshots and hands them to `changes`. |
+| `changes::similarity` | The two pure measures of the candidates, in millionths: the edit-distance similarity of two sequences, and the ratio of the intersection of two multisets to their union. |
 
 The command line depends on core and schema. Core's workspace dependency is schema.
 The command line shares the schema-backed structure graph with the viewer. The structure
@@ -213,7 +217,8 @@ test together. Use [the area conventions](CONVENTIONS.md#sources-and-area-rules)
 to find test and fixture placement.
 
 The current policies live next to their owners in
-[the engine](../gosanja.toml), [CLI](../crates/cli/gosanja.toml),
+[the engine](../gosanja.toml), [the core](../crates/core/gosanja.toml),
+[CLI](../crates/cli/gosanja.toml),
 [the Rust adapter](../adapters/rust/gosanja.toml),
 [the viewer model](../viewer/gosanja.toml),
 [viewer web](../viewer/web/gosanja.toml), [Go](../adapters/go/gosanja.toml)

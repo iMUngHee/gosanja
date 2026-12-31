@@ -64,6 +64,13 @@ and [wasm-bindgen exported types](https://wasm-bindgen.github.io/wasm-bindgen/re
   build code or configuration writes there is outside the rule, as the adapter contract
   states, and an adapter documents it.
 
+### Core ownership
+
+Give each production Rust file under `crates/core/src/` to exactly one module
+of the [core policy](../crates/core/gosanja.toml). Its modules do not depend on
+each other in a circle. When a change needs a direction that closes one, move
+what both sides use into a module of its own.
+
 ### CLI ownership
 
 Keep each production Rust file under `crates/cli/src/` in exactly one group in
