@@ -298,6 +298,30 @@ impl Input {
         Ok(bytes)
     }
 
+    /// Reads the stored text of each file in `rows`, by path, or nothing if this snapshot was
+    /// written without sources.
+    ///
+    /// # Errors
+    ///
+    /// Returns I/O errors, incomplete source sets and invalid source sizes or digests.
+    pub fn read_sources(
+        &mut self,
+        rows: &[(usize, FileRow)],
+    ) -> io::Result<Option<BTreeMap<String, Vec<u8>>>> {
+        let names = self.names(false)?;
+        if self.sources(&names, rows)?.is_none() {
+            return Ok(None);
+        }
+        rows.iter()
+            .map(|(_, row)| {
+                let name = bundle::source_name(&row.sha256).map_err(invalid)?;
+                let bytes = self.read_source(&name, row.bytes)?;
+                Ok((row.path.clone(), bytes))
+            })
+            .collect::<io::Result<_>>()
+            .map(Some)
+    }
+
     /// Checks source membership and exact payload bytes independently of a project root.
     ///
     /// # Errors
@@ -705,5 +729,40 @@ mod tests {
         assert!(error.to_string().contains("b:"));
         assert!(error.to_string().contains("SHA-256 mismatch"));
         assert!(!stage.path().join(SOURCES_NAME).exists());
+    }
+
+    #[test]
+    fn stored_sources_are_read_by_path_from_a_directory_and_a_bundle() {
+        let scratch = tempfile::tempdir().unwrap();
+        let bundle = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/snapshot-structure-report/example.gj");
+        let directory = scratch.path().join("snapshot");
+        unpack(&bundle, &directory).unwrap();
+        let rows = |files: &SnapshotFiles| {
+            let checked = crate::validate::read_checked(files, None).unwrap();
+            checked.files
+        };
+        for path in [&bundle, &directory] {
+            let mut input = Input::open(path).unwrap();
+            let mut files = input.read_manifest();
+            input.read_tables(&mut files);
+            let rows = rows(&files);
+            let sources = input.read_sources(&rows).unwrap().expect("sources");
+            assert_eq!(sources.len(), rows.len());
+            for (_, row) in &rows {
+                assert_eq!(sources[&row.path].len() as u64, row.bytes);
+            }
+        }
+
+        for entry in fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.starts_with("source") {
+                fs::remove_file(&path).unwrap();
+            }
+        }
+        let mut input = Input::open(&directory).unwrap();
+        let rows = rows(&SnapshotFiles::read(&directory));
+        assert_eq!(input.read_sources(&rows).unwrap(), None);
     }
 }

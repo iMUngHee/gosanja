@@ -10,6 +10,7 @@ use std::process::ExitCode;
 mod command;
 mod discover;
 mod index;
+mod input;
 mod snapshot;
 mod structure;
 

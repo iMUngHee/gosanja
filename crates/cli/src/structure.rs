@@ -9,19 +9,18 @@ use gosanja_core::{bundle, graph::is_valid_path};
 use serde::Serialize;
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage, written};
+use crate::input::{Checked, checked, checked_with_policy};
 
 mod attachment;
 mod builds;
 mod evaluate;
 mod evidence;
-mod input;
 mod policy;
 mod projection;
 mod report;
 
 pub(super) use attachment::AttachmentPolicy;
 use evaluate::evaluate;
-use input::{Checked, checked};
 use policy::Policy;
 use report::{ConfigReport, Input, Inputs};
 
@@ -99,7 +98,7 @@ impl Candidate {
                     "--snapshot-config and --config are mutually exclusive",
                 ));
             }
-            let (current, (start, bytes)) = input::checked_with_policy(path)?;
+            let (current, (start, bytes)) = checked_with_policy(path)?;
             let policy = parse_policy(path, bytes)?;
             (current, policy, start.elapsed().as_micros())
         } else {
@@ -167,7 +166,7 @@ fn review(args: &[OsString]) -> Result<(), Failure> {
     } = Candidate::read(path, &options)?;
     let (previous, prior) = match previous {
         Some(path) if use_attached => {
-            let (previous, (_, bytes)) = input::checked_with_policy(path)?;
+            let (previous, (_, bytes)) = checked_with_policy(path)?;
             (Some(previous), Some(parse_policy(path, bytes)?))
         }
         _ => {

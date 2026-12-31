@@ -17,6 +17,10 @@ change may break compatibility, and an entry here says so when it does.
 - Cargo check errors include compiler locations and failure causes without the
   verbose compiler commands and progress lines. Later checks report new errors.
 
+### Reading stored sources
+
+- Rust callers read the sources stored with a snapshot through `bundle::Input::read_sources`.
+
 ### TypeScript constructors and automatic JSX runtime
 
 Re-index with the adapter's pinned scip-typescript `0.6.2+gosanja.16` to pick up

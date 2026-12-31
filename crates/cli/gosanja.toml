@@ -26,12 +26,15 @@ name = "snapshot-commands"
 paths = ["crates/cli/src/snapshot.rs", "crates/cli/src/snapshot/"]
 
 [[module]]
+name = "input"
+paths = ["crates/cli/src/input.rs"]
+
+[[module]]
 name = "structure"
 paths = [
   "crates/cli/src/structure.rs",
   "crates/cli/src/structure/attachment.rs",
   "crates/cli/src/structure/builds.rs",
-  "crates/cli/src/structure/input.rs",
   "crates/cli/src/structure/evaluate.rs",
 ]
 
@@ -85,7 +88,9 @@ allowed = [
   { from = "index", to = "structure" },
   { from = "snapshot-commands", to = "command" },
   { from = "snapshot-commands", to = "structure" },
+  { from = "input", to = "command" },
   { from = "structure", to = "command" },
+  { from = "structure", to = "input" },
   { from = "structure", to = "policy" },
   { from = "structure", to = "projection" },
   { from = "structure", to = "report" },
