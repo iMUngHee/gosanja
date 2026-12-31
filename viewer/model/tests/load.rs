@@ -310,6 +310,10 @@ fn entity_rows_enforce_joins_and_disjoint_shapes() {
             serde_json::json!({"decls":[{"file":"meter/meter.go","name":[0,8,0,13]},{"file":"meter/meter.go","name":[0,8,0,13]}],"def":null}),
             "declarations must be distinct and ordered",
         ),
+        (
+            serde_json::json!({"decls":[{"file":"flow.go","name":[0,8,0,12]},{"file":"meter/meter.go","name":[0,8,0,13],"body":[29,1,0,0],"body_src":"scip:t"}],"def":null}),
+            "reversed definition body",
+        ),
     ] {
         let error = malformed_row("go-flow", Table::Entities, |row| {
             row.as_object_mut()
@@ -544,7 +548,7 @@ fn load(files: &SnapshotFiles, limits: Limits) -> Result<SnapshotModel, LoadErro
 fn all_snapshot_tables_are_loaded() {
     for (name, expected) in [
         ("rust-basic", (2, 13, 27, 0)),
-        ("go-flow", (6, 44, 103, 3)),
+        ("go-flow", (6, 44, 115, 3)),
         ("ts-flow", (10, 81, 145, 2)),
     ] {
         let model = load(&fixture(name), Limits::default()).unwrap();

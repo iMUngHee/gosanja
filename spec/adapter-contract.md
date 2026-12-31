@@ -198,17 +198,16 @@ one entity with `decls` (`snapshot.md`, entities), on the definitions it keeps a
 admission, the per-document range checks and the merging of repeated observations, and after
 the syntax layer is read:
 
-- two or more kept sites, none with a body (the index's enclosing range or a syntax row's
-  `body`) and no published syntax row at any of them: one entity with `decls`;
+- two or more kept sites and no published syntax row at any of them: one entity with `decls`, each
+  site with the body that the index's enclosing range gives it;
 - one kept site: a plain definition with `def`, as without the list;
 - no kept site: nothing changes; the symbol is an external, a virtual container or absent;
-- a site with a body, or a syntax row that the syntax layer publishes at a site: the list has
-  no effect for that symbol, which stays a collision group with its gap. A row the syntax layer
-  drops, and a layer it discards, do not count.
+- a syntax row that the syntax layer publishes at a site: the list has no effect for that symbol,
+  which stays a collision group with its gap. A row the syntax layer drops, and a layer it
+  discards, do not count.
 
-An adapter lists a symbol only when its sites are declarations without bodies; it does not list
-a symbol whose definitions are distinct things, such as two `init` functions of one Go package
-or the crate roots of one Rust package.
+An adapter does not list a symbol whose definitions are distinct things, such as two `init`
+functions of one Go package or the crate roots of one Rust package.
 
 A build context:
 

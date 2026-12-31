@@ -1,0 +1,82 @@
+diff --git a/internal/index/scip.go b/internal/index/scip.go
+index 7b92147..5f92521 100644
+--- a/internal/index/scip.go
++++ b/internal/index/scip.go
+@@ -1,14 +1,18 @@
+ package index
+ 
+ import (
++	"bytes"
+ 	_ "embed"
+ 	"go/ast"
++	"go/token"
+ 	"log/slog"
+ 	"maps"
+ 	"net/url"
++	"os"
+ 	"slices"
+ 	"sort"
+ 	"strings"
++	"unicode/utf8"
+ 
+ 	"github.com/scip-code/scip-go/internal/config"
+ 	"github.com/scip-code/scip-go/internal/document"
+@@ -19,6 +23,7 @@ import (
+ 	"github.com/scip-code/scip-go/internal/symbols"
+ 	"github.com/scip-code/scip-go/internal/visitors"
+ 	"github.com/scip-code/scip/bindings/go/scip"
++	"golang.org/x/tools/go/packages"
+ 	"google.golang.org/protobuf/proto"
+ )
+ 
+@@ -205,13 +210,47 @@ func indexVisitPackages(
+ 			doc := pathToDocuments[pkg.Fset.File(f.Package).Name()]
+ 			position := pkg.Fset.PositionFor(f.Name.NamePos, false)
+ 
++			// The package extends over all declarations of the file, so that a reference outside
++			// each of them, such as an import, belongs to the package.
++			end := declarationsEnd(pkg, f)
++			extent := scip.Range{End: scip.Position{Line: int32(end.Line - 1), Character: int32(end.Column - 1)}}
++
+ 			doc.PackageOccurrence = &scip.Occurrence{
+-				TypedRange:  symbols.RangeFromName(position, f.Name.Name, false).AsTypedRange(),
+-				Symbol:      pkgSymbol,
+-				SymbolRoles: int32(scip.SymbolRole_Definition),
++				TypedRange:          symbols.RangeFromName(position, f.Name.Name, false).AsTypedRange(),
++				TypedEnclosingRange: extent.AsTypedEnclosingRange(),
++				Symbol:              pkgSymbol,
++				SymbolRoles:         int32(scip.SymbolRole_Definition),
+ 			}
+ 		}
+ 	}
+ 
+ 	return pathToDocuments, globalSymbols
+ }
++
++// declarationsEnd returns where the last declaration of a file ends. An unfinished one has an
++// end that the text does not hold: past the file, or after its last line end, where a token.File
++// counts no line. The text up to there then tells where its last line ends.
++func declarationsEnd(pkg *packages.Package, f *ast.File) token.Position {
++	last := f.Name.End()
++	if n := len(f.Decls); n > 0 {
++		last = f.Decls[n-1].End()
++	}
++	file := pkg.Fset.File(f.Package)
++	broken := slices.ContainsFunc(pkg.Errors, func(err packages.Error) bool {
++		return err.Kind == packages.ParseError
++	})
++	if broken {
++		text, err := os.ReadFile(file.Name())
++		if err != nil || len(text) != file.Size() {
++			return file.PositionFor(f.Name.End(), false)
++		}
++		// The parser ends a declaration without its closing bracket one byte into the next
++		// token, which can be inside a character.
++		end := min(file.Offset(last), len(text))
++		for end < len(text) && !utf8.RuneStart(text[end]) {
++			end++
++		}
++		last = file.Pos(len(bytes.TrimRight(text[:end], " \t\r\n")))
++	}
++	return file.PositionFor(last, false)
++}

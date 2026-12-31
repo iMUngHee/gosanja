@@ -119,13 +119,8 @@ fn definitions<'a>(
     let mut files = BTreeMap::new();
     let members = members.get(target.key.as_str()).into_iter().flatten();
     for entity in std::iter::once(target).chain(members.copied()) {
-        let sites = entity
-            .def
-            .iter()
-            .map(|def| def.file.as_str())
-            .chain(entity.decls.iter().flatten().map(|decl| decl.file.as_str()));
-        for file in sites {
-            *files.entry(file).or_insert(true) &= entity.test.is_some();
+        for site in entity.sites() {
+            *files.entry(site.file.as_str()).or_insert(true) &= entity.test.is_some();
         }
     }
     files
@@ -258,7 +253,7 @@ impl<'a> FileGraph<'a> {
             Some("has a reference to a name of several scopes here")
         } else if self.losses.unowned(path) > other.losses.unowned(path) {
             // An equal number is no proof of the opposite, but holding it back would hold back
-            // everything where imports never have an owner, as in Go.
+            // everything where imports have no owner, as in the Go maps of older releases.
             Some("has more references without an owner here")
         } else {
             None

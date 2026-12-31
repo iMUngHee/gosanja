@@ -14,30 +14,8 @@
     "virtual": {"const": true},
     "group": {"const": true},
     "member_of": {"$ref": "entity.schema.json#/$defs/graph-key"},
-    "def": {
-      "type": "object",
-      "properties": {
-        "file": {"$ref": "file.schema.json#/$defs/path"},
-        "name": {"$ref": "file.schema.json#/$defs/range"},
-        "body": {"$ref": "file.schema.json#/$defs/range"},
-        "body_src": {"$ref": "entity.schema.json#/$defs/provenance"}
-      },
-      "required": ["file", "name"],
-      "dependentRequired": {"body": ["body_src"], "body_src": ["body"]}
-    },
-    "decls": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "file": {"$ref": "file.schema.json#/$defs/path"},
-          "name": {"$ref": "file.schema.json#/$defs/range"},
-          "body": false,
-          "body_src": false
-        },
-        "required": ["file", "name"]
-      }
-    },
+    "def": {"$ref": "entity.schema.json#/$defs/site"},
+    "decls": {"type": "array", "items": {"$ref": "entity.schema.json#/$defs/site"}},
     "test": {"enum": ["attribute", "cfg", "target", "file"]},
     "src": {"$ref": "entity.schema.json#/$defs/provenance"}
   },
@@ -71,6 +49,17 @@
     {"if": {"required": ["member_of"]}, "then": {"required": ["def"]}}
   ],
   "$defs": {
+    "site": {
+      "type": "object",
+      "properties": {
+        "file": {"$ref": "file.schema.json#/$defs/path"},
+        "name": {"$ref": "file.schema.json#/$defs/range"},
+        "body": {"$ref": "file.schema.json#/$defs/range"},
+        "body_src": {"$ref": "entity.schema.json#/$defs/provenance"}
+      },
+      "required": ["file", "name"],
+      "dependentRequired": {"body": ["body_src"], "body_src": ["body"]}
+    },
     "key": {
       "type": "string",
       "pattern": "^(?:[^%:@~]|%(?:25|3A|40|7E))+:(?:[^%:@~]|%(?:25|3A|40|7E))+:(?:[^%@~]|%(?:25|40|7E))+(?:@(?:[^%:@~]|%(?:25|3A|40|7E))+){0,2}(?:~[1-9][0-9]*)?$"

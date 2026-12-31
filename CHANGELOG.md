@@ -40,6 +40,8 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
 - Rust callers set the new optional `context` on `Scope`, a diff's `Side`, `AdapterResult` and
   `AdapterOutput` and `selects` on `AdapterManifest`, and handle `AdapterError::NotSelectable`.
   `RunOptions` gains `build`, and `bundle::write_comparison` returns the manifest of its diff.
+  `EntityRow::decls` holds `Def` values and the type `Decl` is gone, `EntityRow::sites` gives the
+  places of either field, and `EntityBody::of` returns an iterator.
 
 ### Structure checks across builds
 
@@ -58,6 +60,22 @@ A rule with `test-entity-and-ancestors = true` took a Go package for a test as s
 files matched `test-site-pattern`, and with `exclude-tests` left out everything the package
 defines. The check could pass without looking at that code. An entity declared in several files is
 now a test only when all of them match. Policies for Rust and TypeScript give the same results.
+
+### Go adapter: imports belong to their package
+
+References outside every declaration of a Go file, such as its imports and the value of
+`var _ = f()`, had no owner. They were counted in `unattributed-references` gaps and gave no
+relation, so a structure rule did not see `import _ "example.com/driver"`. They are now references
+from the package, each at its own line. For restic that is 3,643 references in 480 files.
+
+- An index gives a package an extent in each of its files. An entry of an entity's `decls` in the
+  snapshot can have a `body` and `body_src`, as `def` has, and a package in a single file has them
+  in its `def`.
+- A rule that forbids a dependency can report an import that it passed over before. A diff with a
+  snapshot of an older release shows these references as added, and one of two new snapshots shows
+  a package in a single file as changed when the length of that file's declarations changed.
+- Adapter authors: a symbol in `merged` is one entity also when the index gives its sites an
+  enclosing range. Before, it stayed a collision group.
 
 ### Large files and faster validation
 

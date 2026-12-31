@@ -120,15 +120,10 @@ pub(crate) fn related(
         group.offset = Some(sequence.len());
         group.provenance = peer.provenance.into_iter().collect();
         let count = peer.sites.values().filter(|(_, visible)| *visible).count();
-        let (from_path, to_path) = if incoming {
-            (&path, &selected_path)
+        let (source, target, from_path, to_path) = if incoming {
+            (&name, &selected, &path, &selected_path)
         } else {
-            (&selected_path, &path)
-        };
-        let (source, target) = if incoming {
-            (&name, &selected)
-        } else {
-            (&selected, &name)
+            (&selected, &name, &selected_path, &path)
         };
         group.relationship = Some(RelationshipLabel {
             source: source.clone(),
@@ -141,9 +136,11 @@ pub(crate) fn related(
             group.route = Some(route.clone());
         }
         groups.push(group);
+        let holder = holder(model, if incoming { other } else { key });
         for (_, (mut site, visible)) in peer.sites {
             if visible {
                 site.detail = Some(DisplayText::recorded(&caption));
+                site.container = Some(holder.clone());
                 sequence.push(site);
             }
         }
@@ -213,6 +210,22 @@ fn extend_sites(
         };
         offset = next;
     }
+}
+
+/// The name of the nearest definition that holds what `key` holds. The recorded name of an `impl`
+/// block repeats its trait or type, so the definition around the block names a site in its header.
+pub(crate) fn holder(model: &SnapshotModel, key: &str) -> String {
+    let mut at = key;
+    while let Some(detail) = model.entity(at).detail {
+        if detail.row.sites().next().is_some() {
+            return detail.row.name.clone();
+        }
+        let Some(parent) = &detail.row.parent else {
+            break;
+        };
+        at = parent;
+    }
+    display(model, key).0
 }
 
 pub(crate) fn display(model: &SnapshotModel, key: &str) -> (String, DisplayText) {

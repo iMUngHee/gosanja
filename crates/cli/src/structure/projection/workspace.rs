@@ -6,7 +6,7 @@ use gosanja_schema::snapshot::GapKind;
 use serde::Serialize;
 
 use super::edges::selected_sites;
-use super::entities::{EntityIndex, definition_sites, package_key};
+use super::entities::{EntityIndex, package_key};
 use super::{Graph, Pair};
 use crate::structure::evidence::{Direction, Location};
 use crate::structure::policy::{Policy, Rule, TargetPlacement};
@@ -136,9 +136,10 @@ impl<'a> Observations<'a> {
             else {
                 continue;
             };
-            let location = definition_sites(entity)
-                .filter(|(file, _)| policy.scope.contains(file))
-                .map(|(file, name)| Location::source(file, name.start().0))
+            let location = entity
+                .sites()
+                .filter(|site| policy.scope.contains(&site.file))
+                .map(|site| Location::source(&site.file, site.name.start().0))
                 .min();
             if let Some(location) = location {
                 let first = packages

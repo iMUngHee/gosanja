@@ -276,19 +276,12 @@ impl SnapshotModel {
         let mut sites = Vec::new();
         let ids = &self.entities[id].members;
         for entity in std::iter::once(row).chain(ids.iter().map(|&id| &self.tables.entities[id])) {
-            sites.extend(entity.def.iter().map(|def| SourceCandidate {
-                file: &def.file,
-                name: def.name,
-                body: def.body,
+            sites.extend(entity.sites().map(|site| SourceCandidate {
+                file: &site.file,
+                name: site.name,
+                body: site.body,
                 provenance: &entity.src,
-                body_provenance: def.body_src.as_deref(),
-            }));
-            sites.extend(entity.decls.iter().flatten().map(|decl| SourceCandidate {
-                file: &decl.file,
-                name: decl.name,
-                body: None,
-                provenance: &entity.src,
-                body_provenance: None,
+                body_provenance: site.body_src.as_deref(),
             }));
         }
         sites.sort_by(|left, right| (left.file, left.name).cmp(&(right.file, right.name)));
@@ -415,27 +408,20 @@ impl<'a> SourceView<'a> {
         };
         for &id in &links.entities {
             let entity = &model.tables.entities[id];
-            if let Some(def) = &entity.def {
-                add(
-                    SourceLayer::DefinitionName { entity },
-                    def.name,
-                    &entity.src,
-                );
-                if let Some(body) = def.body {
+            for site in entity.sites().filter(|site| site.file == path) {
+                let name = if entity.decls.is_some() {
+                    SourceLayer::Declaration { entity }
+                } else {
+                    SourceLayer::DefinitionName { entity }
+                };
+                add(name, site.name, &entity.src);
+                if let Some(body) = site.body {
                     add(
                         SourceLayer::DefinitionBody { entity },
                         body,
-                        def.body_src.as_deref().unwrap_or(&entity.src),
+                        site.body_src.as_deref().unwrap_or(&entity.src),
                     );
                 }
-            }
-            for decl in entity
-                .decls
-                .iter()
-                .flatten()
-                .filter(|decl| decl.file == path)
-            {
-                add(SourceLayer::Declaration { entity }, decl.name, &entity.src);
             }
             if let Some(syntax) = model.entities[id]
                 .syntax
@@ -554,22 +540,12 @@ impl<'a> SourceView<'a> {
         let mut candidates = Vec::new();
         for &id in &self.model.files[self.file].entities {
             let entity = &self.model.tables.entities[id];
-            if let Some(def) = &entity.def {
-                if let Some(range) = matches(def.name) {
+            for site in entity.sites().filter(|site| site.file == self.path()) {
+                if let Some(range) = matches(site.name) {
                     candidates.push((id, range, false));
                 }
-                if let Some(range) = def.body.and_then(matches) {
+                if let Some(range) = site.body.and_then(matches) {
                     candidates.push((id, range, true));
-                }
-            }
-            for decl in entity
-                .decls
-                .iter()
-                .flatten()
-                .filter(|decl| decl.file == self.path())
-            {
-                if let Some(range) = matches(decl.name) {
-                    candidates.push((id, range, false));
                 }
             }
         }

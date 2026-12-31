@@ -188,7 +188,7 @@ fn anchors(snapshot: &SnapshotModel, id: usize) -> Vec<Anchor> {
         append(&def.file, def.name, def.body, key, true);
     } else if let Some(decls) = &entity.decls {
         for decl in decls {
-            append(&decl.file, decl.name, None, key, false);
+            append(&decl.file, decl.name, decl.body, key, false);
         }
     } else {
         for &index in &snapshot.entities[id].members {

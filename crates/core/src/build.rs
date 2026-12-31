@@ -258,9 +258,10 @@ pub(crate) fn resolve(
             .collect(),
         Some(anchor) => of_symbol
             .flat_map(|e| {
-                sites(e)
-                    .filter(move |&(file, line, col)| {
-                        file == anchor.file
+                e.sites()
+                    .filter(move |site| {
+                        let (line, col) = site.name.start();
+                        site.file == anchor.file
                             && line == anchor.line
                             && anchor.col.map_or_else(
                                 || anchor.name.as_deref() == Some(e.name.as_str()),
@@ -275,25 +276,6 @@ pub(crate) fn resolve(
         [key] => Some((*key).to_owned()),
         _ => None,
     }
-}
-
-/// Each kept declaration site of an entity: its `def`, or every site of `decls`.
-fn sites(entity: &EntityRow) -> impl Iterator<Item = (&str, u32, u32)> {
-    entity
-        .def
-        .iter()
-        .map(|def| (def.file.as_str(), def.name))
-        .chain(
-            entity
-                .decls
-                .iter()
-                .flatten()
-                .map(|d| (d.file.as_str(), d.name)),
-        )
-        .map(|(file, name)| {
-            let (line, col) = name.start();
-            (file, line, col)
-        })
 }
 
 /// Phase 4: file facts and skips of admitted documents; the rest becomes `unknown-file`.

@@ -266,11 +266,6 @@ fn check_rows(rows: &CompositeRows<'_>, view: &Ownership<'_>, issues: &mut Issue
     for (line, row) in rows.entities.iter() {
         let id = owner(&row.key);
         let related = row.parent.iter().chain(&row.member_of);
-        let sites = row
-            .def
-            .iter()
-            .map(|def| &def.file)
-            .chain(row.decls.iter().flatten().map(|decl| &decl.file));
         if view.base(id).is_none_or(|scope| {
             !source_adapter(&row.src, scope)
                 || row
@@ -278,14 +273,13 @@ fn check_rows(rows: &CompositeRows<'_>, view: &Ownership<'_>, issues: &mut Issue
                     .as_deref()
                     .is_some_and(|src| !source_adapter(src, scope))
                 || row
-                    .def
-                    .as_ref()
-                    .and_then(|def| def.body_src.as_deref())
-                    .is_some_and(|src| !source_adapter(src, scope))
+                    .sites()
+                    .filter_map(|site| site.body_src.as_deref())
+                    .any(|src| !source_adapter(src, scope))
         }) || related
             .into_iter()
             .any(|key| owner(key) != id || !view.entities.contains_key(key.as_str()))
-            || sites.into_iter().any(|file| !view.owns_file(id, file))
+            || row.sites().any(|site| !view.owns_file(id, &site.file))
         {
             issue(
                 issues,
@@ -519,7 +513,7 @@ fn check_relations(
     for (file, body) in rows
         .entities
         .iter()
-        .filter_map(|(_, row)| EntityBody::of(row))
+        .flat_map(|(_, row)| EntityBody::of(row))
     {
         bodies.entry(file).or_default().push(body);
     }

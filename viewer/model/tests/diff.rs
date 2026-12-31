@@ -1205,6 +1205,48 @@ fn treemap_parent_type_keeps_evidence_without_double_counting_weight() {
 }
 
 #[test]
+fn an_entity_that_came_to_span_files_has_the_body_lines_of_all_of_them() {
+    let (old, mut new, packet) = example();
+    let root = new.tables[1]
+        .iter_mut()
+        .find(|row| row["name"] == "root")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    let def = root.remove("def").unwrap();
+    let mut second = def.clone();
+    second["file"] = json!("core/middle");
+    second["body"] = json!([0, 0, 2, 1]);
+    root.insert("decls".into(), json!([def, second]));
+    let recorded = |new: &_| {
+        let model = load(&packet, [&snapshot(&old), &snapshot(new)], &options());
+        let page = PageRequest::default();
+        let modules = model.modules(TestView::Include, page).unwrap();
+        let app = modules
+            .items
+            .iter()
+            .find(|row| row.path == "app/main")
+            .unwrap();
+        let tree = model
+            .treemap_entities(app.id, TestView::Include, page)
+            .unwrap();
+        let root = tree.items.iter().find(|row| row.name == "root").unwrap();
+        root.recorded_body_lines
+    };
+    let [before, after] = recorded(&new);
+    assert_eq!(after, before.map(|lines| lines + 3));
+
+    for row in &mut new.tables[1] {
+        if let Some(site) = row["decls"].get_mut(1) {
+            let site = site.as_object_mut().unwrap();
+            site.remove("body");
+            site.remove("body_src");
+        }
+    }
+    assert_eq!(recorded(&new), [before, None]);
+}
+
+#[test]
 fn module_root_rule_is_least_specific_and_invalid_profiles_are_rejected() {
     let (mut old, mut new, mut packet) = example();
     for (side, snapshot) in [("old", &mut old), ("new", &mut new)] {

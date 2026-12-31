@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn test_visibility_agrees_across_search_gaps_and_directory_counts() {
-        let model = fixture("go-flow");
+        let model = fixture("ts-flow");
         let production = model.test_visibility(TestView::HideTests);
         let recorded = model.test_visibility(TestView::Include);
         let request = PageRequest {
@@ -368,10 +368,10 @@ mod tests {
             limit: 1,
         };
         let (test_matches, hidden_matches) = model
-            .visible_search("TestFlow", &production, request)
+            .visible_search("loadShapes", &production, request)
             .unwrap();
         assert_eq!((test_matches.total, hidden_matches), (0, 1));
-        assert!(!production.includes_position("flow_test.go", None));
+        assert!(!production.includes_position("src/imports.test.ts", None));
         let (gaps, excluded) = model
             .visible_gaps(GapSelection::default(), &production, request)
             .unwrap();
@@ -432,7 +432,7 @@ mod tests {
                 gaps: 1
             }
         );
-        assert_eq!(model.file_structure("flow.go").gaps, 5);
+        assert_eq!(model.file_structure("flow.go").gaps, 4);
         assert_eq!(
             model.file_structure("ignored/ignored.go"),
             StructureCounts {

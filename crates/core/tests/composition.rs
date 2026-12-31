@@ -86,6 +86,36 @@ fn snapshots_and_bundles_of_the_previous_versions_are_read() {
 }
 
 #[test]
+fn a_body_at_a_declaration_site_comes_from_the_scope_of_its_entity() {
+    let root = fixture().join("expected");
+    let scratch = tempfile::tempdir().unwrap();
+    for entry in fs::read_dir(&root).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), scratch.path().join(entry.file_name())).unwrap();
+    }
+    let table = scratch.path().join("entities.jsonl");
+    let text = fs::read_to_string(&table).unwrap();
+    let diagnostics = |producer: &str| {
+        let rows = text.lines().map(|line| {
+            let mut row: serde_json::Value = serde_json::from_str(line).unwrap();
+            if row["kind"] == "go:package" {
+                let mut def = row.as_object_mut().unwrap().remove("def").unwrap();
+                def["body_src"] = producer.into();
+                row["decls"] = serde_json::json!([def]);
+            }
+            row.to_string() + "\n"
+        });
+        fs::write(&table, rows.collect::<String>()).unwrap();
+        validate::read_checked(&SnapshotFiles::read(scratch.path()), None)
+            .unwrap()
+            .diagnostics
+            .len()
+    };
+    let own = diagnostics("adapter:go/syntax");
+    assert_eq!(diagnostics("adapter:rust/syntax"), own + 1);
+}
+
+#[test]
 fn a_failed_co_root_producer_does_not_manufacture_removals() {
     let root = fixture();
     let old = root.join("expected");

@@ -1408,7 +1408,7 @@ test("Korean gap explanations and exact technical diagnostics are available", as
       panel.getByRole("tab", { name: "색인하지 못한 곳" }),
     ).toHaveAttribute("aria-selected", "true");
     await expect(panel.getByRole("tabpanel")).toContainText(
-      /참조를 감싸는 정의를 찾지 못함/,
+      /대상을 찾지 못한 호출/,
     );
     await expectLanguage(page, "ko");
 

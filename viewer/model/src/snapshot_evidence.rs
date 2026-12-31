@@ -190,21 +190,31 @@ impl<'a> SnapshotEvidence<'a> {
         ]
     }
 
+    /// The lines of an entity's body, all of them and without the tests in them. An entity
+    /// declared in several files, such as a Go package, has the lines of all its files, and
+    /// none when a declaration records no body.
     pub fn body_lines(&self, id: usize) -> [Option<u64>; 2] {
-        let Some(def) = &self.snapshot.tables.entities[id].def else {
+        let mut sites = self.snapshot.tables.entities[id].sites().peekable();
+        if sites.peek().is_none() {
+            return [None; 2];
+        }
+        let measured = sites
+            .map(|site| {
+                let (start, end) = line_interval(site.body?);
+                let hidden: u64 = self.snapshot.file_index(&site.file).map_or(0, |file| {
+                    self.spans[file]
+                        .iter()
+                        .map(|&(left, right)| end.min(right).saturating_sub(start.max(left)))
+                        .sum()
+                });
+                Some((end - start, hidden))
+            })
+            .try_fold((0, 0), |(total, hidden), site| {
+                site.map(|(lines, tests)| (total + lines, hidden + tests))
+            });
+        let Some((total, hidden)) = measured else {
             return [None; 2];
         };
-        let Some(body) = def.body else {
-            return [None; 2];
-        };
-        let (start, end) = line_interval(body);
-        let total = end - start;
-        let hidden = self.snapshot.file_index(&def.file).map_or(0, |file| {
-            self.spans[file]
-                .iter()
-                .map(|&(left, right)| end.min(right).saturating_sub(start.max(left)))
-                .sum()
-        });
         [
             Some(total),
             self.entities[id]

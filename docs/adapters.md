@@ -366,10 +366,11 @@ your ecosystem's marker files under `markers` if the engine should choose it by 
 when `calls` is among them. An adapter may keep work between runs in the directory
 `GOSANJA_CACHE_DIR` names when it is set, and writes nothing outside `--out` when it is not.
 
-When your language declares one thing at several sites without a body there, such as a Go
-package in each of its files, list the symbol in the base entry's `merged` (global SCIP
+When your language declares one thing at several sites, such as a Go package in each of its
+files, list the symbol in the base entry's `merged` (global SCIP
 symbols, sorted by bytes, each once): the engine then writes one entity with `decls` instead
 of a collision group. Do not list a symbol whose definitions are distinct things, such as two
 functions of one name; and do not send a syntax row at any of its sites, because a published
-syntax row, or a body at a site, keeps the symbol a collision group. A malformed list fails the
-run whatever the base layer's status.
+syntax row keeps the symbol a collision group. When the index gives a site an enclosing range,
+that is the entity's body there, and references that no inner body contains belong to it. A
+malformed list fails the run whatever the base layer's status.

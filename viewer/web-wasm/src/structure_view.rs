@@ -1301,7 +1301,7 @@ mod tests {
         assert!(!view.scope_unavailable);
         assert_eq!(
             (view.counts.incoming.shown, view.counts.incoming.hidden),
-            (21, 3)
+            (26, 4)
         );
         let [edge] = view.edges.as_slice() else {
             panic!("expected only the production boundary edge");

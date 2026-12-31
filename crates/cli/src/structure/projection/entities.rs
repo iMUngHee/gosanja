@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::identity::{Parsed, escape_component, parse};
 use gosanja_core::validate::ReadSnapshot;
-use gosanja_schema::position::{Range, Site};
+use gosanja_schema::position::Site;
 use gosanja_schema::snapshot::{EntityRow, Manifest, split_scoped_key};
 
 use super::Graph;
@@ -10,21 +10,7 @@ use super::edges::selected_sites;
 use crate::structure::policy::{GroupBy, Policy, Rule, TargetPlacement};
 
 pub(in crate::structure) fn definition_paths(entity: &EntityRow) -> impl Iterator<Item = &str> {
-    definition_sites(entity).map(|(path, _)| path)
-}
-
-pub(super) fn definition_sites(entity: &EntityRow) -> impl Iterator<Item = (&str, Range)> {
-    entity
-        .def
-        .iter()
-        .map(|def| (def.file.as_str(), def.name))
-        .chain(
-            entity
-                .decls
-                .iter()
-                .flatten()
-                .map(|decl| (decl.file.as_str(), decl.name)),
-        )
+    entity.sites().map(|site| site.file.as_str())
 }
 
 pub(super) fn package_key(manager: &str, name: &str) -> String {

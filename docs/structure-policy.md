@@ -218,11 +218,14 @@ definitions and their ancestors. An entity declared in several files, such as a
 Go package, is a test only when `test-site-pattern` matches all of them. An
 attribute written elsewhere, such as the gate of Rust's `#[cfg(test)] mod checks;`,
 belongs to no definition in `checks.rs`: add that file to `test-site-pattern`.
-`exclude-tests` removes classified test sites and endpoints. `exclude-target-kinds`
-takes literal snapshot kinds. Use `target-placement = "direct-definition"` to count
-only targets with `def.file`. The default `unique-group` also accepts multiple
-declarations that resolve to one group. For a virtual container, it checks the
-child definitions for agreement.
+`exclude-tests` removes classified test sites and endpoints. Combine it with
+`reference-site = "all"`: with `first`, a relation whose first site is a test is
+removed with its production sites, such as an import that a Go package has both in
+`aaa_test.go` and in `main.go`. `exclude-target-kinds` takes literal snapshot
+kinds. Use `target-placement = "direct-definition"` to count only targets with
+`def.file`. The default `unique-group` also accepts multiple declarations that
+resolve to one group. For a virtual container, it checks the child definitions for
+agreement.
 Both rules examine internal edges between different groups.
 
 ## Rules and verdicts

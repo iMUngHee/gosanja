@@ -198,7 +198,8 @@ them. Three of them read differently from what a Go programmer may expect:
 - **The names of one declaration share an enclosing range.** scip-go gives `var A, B = f(), g()`
   one extent for both names, so the engine reports one `overlapping-bodies` gap that names
   them and leaves their extents out of reference ownership: a reference inside the initializers
-  belongs to neither name, and is counted with the file's `unattributed-references`.
+  belongs to neither name, but to the declaration around them, which for package variables is
+  the package.
 - **A package is one entity, declared in each of its files.** scip-go defines the package's
   symbol at the `package` clause of every file. The adapter lists, in `result.json`'s `merged`,
   a namespace symbol that the index it publishes defines in two or more files only when it has
@@ -209,11 +210,13 @@ them. Three of them read differently from what a Go programmer may expect:
   positions are not UTF-8 byte offsets, one in a file whose clause it could not read) or a
   clause naming another package keeps the symbol out of the list, and it stays a collision
   group. In `fixtures/go-flow`, `example.com/goflow` has `decls` for flow.go, flow_test.go,
-  tagged.go and zz_generated.go; the one-file `meter` package keeps its `def`. Two `init` functions of one package are distinct functions, are not
-  listed, and stay a `symbol-collision` group.
+  tagged.go and zz_generated.go; the one-file `meter` package keeps its `def`. Two `init` functions
+  of one package are distinct functions, are not listed, and stay a `symbol-collision` group.
+- **A package owns what stands outside every other declaration.** Its extent in each file goes up
+  to the end of the file's last declaration. So an import, `import _ "example.com/driver"`
+  included, and the value of `var _ = f()` are references from the package at their own line.
 
-References that lie in no definition's extent, such as imports, are counted in
-`unattributed-references` gaps. The engine drops local symbols. For a call to a local
+The engine drops local symbols. For a call to a local
 closure, the adapter records the binding's name range as the call's `target` when
 `go/types` links the callee to that binding in the same outline. This adds no
 relation and leaves no `open-call` gap. Reassignment or taking the variable's

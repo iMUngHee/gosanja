@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -137,8 +139,8 @@ func TestSnapshotFacts(t *testing.T) {
 			t.Errorf("%s: single-file meter package missing def: %v", dir, meter)
 		}
 	}
-	if len(s.gaps) != 11 {
-		t.Errorf("got %d gaps, want 11", len(s.gaps))
+	if len(s.gaps) != 8 {
+		t.Errorf("got %d gaps, want 8", len(s.gaps))
 	}
 
 	// Each item, at the name position read off the source (zero-based line, byte column), has
@@ -306,4 +308,114 @@ func callSites(t *testing.T, dir string) map[string]bool {
 		}
 	}
 	return sites
+}
+
+// What stands outside every declaration of a file belongs to the package: its imports, a
+// declaration without a name, and the values of two names declared together.
+func TestFileScopeReferencesBelongToThePackage(t *testing.T) {
+	const module = "example.com/scope"
+	w := newEmbeddedWorld(t)
+	root := w.simple("scope", map[string]string{
+		"a.go": "package m\n\nimport (\n\t_ \"" + module + "/blank\"\n\t\"" + module + "/plain\"\n)\n\n" +
+			"var _ = plain.F\n\nvar x, y = plain.Pair()\n\nfunc Use() { plain.F() }\n",
+		"b.go":           "package m\n\nvar Both = x + y\n",
+		"blank/blank.go": "package blank\n",
+		"plain/plain.go": "package plain\n\nfunc F() {}\n\nfunc Pair() (int, int) { return 1, 2 }\n",
+		// One file, a byte order mark, and no line end after the last line.
+		"solo/solo.go": "\ufeffpackage solo\n\nimport _ \"" + module + "/blank\"",
+	})
+	out := filepath.Join(w.dir, "snapshot")
+	if code, stderr := w.engine("index", "--root", root, "--out", out); code != 0 {
+		t.Fatalf("gosanja index exit %d: %s", code, stderr)
+	}
+	if code, stderr := w.engine("validate", out, "--root", root); code != 0 {
+		t.Fatalf("gosanja validate exit %d: %s", code, stderr)
+	}
+	for _, row := range jsonl(t, filepath.Join(out, "gaps.jsonl")) {
+		if row["gap"] == "unattributed-references" {
+			t.Errorf("a reference has no owner: %v", row)
+		}
+	}
+	got := map[string]bool{}
+	for _, row := range jsonl(t, filepath.Join(out, "relations.jsonl")) {
+		sites, _ := row["sites"].([]any)
+		for _, site := range sites {
+			at := site.([]any)
+			got[fmt.Sprintf("%v -> %v at %v:%v", row["from"], row["to"], at[0], at[1].(float64)+1)] = true
+		}
+	}
+	key := func(path, name string) string { return "gomod:" + module + ":`" + module + path + "`/" + name }
+	for _, want := range []string{
+		key("", "") + " -> " + key("/blank", "") + " at a.go:4",
+		key("", "") + " -> " + key("/plain", "") + " at a.go:5",
+		key("", "") + " -> " + key("/plain", "F().") + " at a.go:8",
+		key("", "") + " -> " + key("/plain", "Pair().") + " at a.go:10",
+		key("", "Use().") + " -> " + key("/plain", "F().") + " at a.go:12",
+		key("", "Both.") + " -> " + key("", "x.") + " at b.go:3",
+		key("/solo", "") + " -> " + key("/blank", "") + " at solo/solo.go:3",
+	} {
+		if !got[want] {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(slices.Sorted(maps.Keys(got)))
+	}
+}
+
+// A file that ends in the middle of a declaration has no position for the end of it. The
+// package still has a definition there, whose body ends with the text.
+func TestAnUnfinishedFileKeepsItsPackage(t *testing.T) {
+	const module = "example.com/broken"
+	type body = []any
+	cases := map[string]struct {
+		text string
+		body body
+	}{
+		"type":     {"type T struct {\n\tA int\n", body{0.0, 0.0, 5.0, 6.0}},
+		"value":    {"var (\n\tA = lib.F()\n", body{0.0, 0.0, 5.0, 12.0}},
+		"import":   {"import (\n\t\"" + module + "/lib\"\n", body{0.0, 0.0, 5.0, 25.0}},
+		"function": {"func G() {\n\tlib.F()\n\n\n", body{0.0, 0.0, 5.0, 8.0}},
+		"raw":      {"var S = `open\nend\n", body{0.0, 0.0, 5.0, 3.0}},
+		"rest":     {"func G() {}\n}} rest\r\n", body{0.0, 0.0, 5.0, 7.0}},
+		"assign":   {"var a = 1\nvar b =\n\n", body{0.0, 0.0, 5.0, 7.0}},
+		"bracket":  {"var A = (lib.F()）\n", body{0.0, 0.0, 4.0, 19.0}},
+		"brace":    {"type T struct {\n\tA int\n｝\n", body{0.0, 0.0, 6.0, 3.0}},
+	}
+	files := map[string]string{
+		"lib/lib.go": "package lib\n\nfunc F() int { return 1 }\n",
+		"two/a.go":   "package two\n\nfunc A() {}\n",
+		"two/x.go":   "package two\n\ntype T struct {\n\tA int\n",
+	}
+	for name, c := range cases {
+		files["p"+name+"/x.go"] = "package p" + name + "\n\nimport \"" + module + "/lib\"\n\n" + c.text
+	}
+	w := newEmbeddedWorld(t)
+	root := w.simple("broken", files)
+	out := filepath.Join(w.dir, "snapshot")
+	if code, stderr := w.engine("index", "--root", root, "--out", out); code != 0 {
+		t.Fatalf("gosanja index exit %d: %s", code, stderr)
+	}
+	if code, stderr := w.engine("validate", out, "--root", root); code != 0 {
+		t.Fatalf("gosanja validate exit %d: %s", code, stderr)
+	}
+	entities := map[any]map[string]any{}
+	for _, row := range jsonl(t, filepath.Join(out, "entities.jsonl")) {
+		entities[row["name"]] = row
+	}
+	for name, c := range cases {
+		def, _ := entities[module+"/p"+name]["def"].(map[string]any)
+		if !reflect.DeepEqual(def["body"], any(c.body)) {
+			t.Errorf("%s: body %v, want %v", name, def["body"], c.body)
+		}
+	}
+	decls, _ := entities[module+"/two"]["decls"].([]any)
+	if len(decls) != 2 || !reflect.DeepEqual(decls[1].(map[string]any)["body"], any(body{0.0, 0.0, 3.0, 6.0})) {
+		t.Errorf("two: %v", entities[module+"/two"])
+	}
+	for _, row := range jsonl(t, filepath.Join(out, "gaps.jsonl")) {
+		if row["gap"] == "unresolved-root" || row["gap"] == "unattributed-references" {
+			t.Errorf("unexpected gap %v", row)
+		}
+	}
 }

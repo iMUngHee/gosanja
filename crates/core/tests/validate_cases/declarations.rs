@@ -88,13 +88,17 @@ fn decls_beside_def_group_member_of_or_virtual_fail_the_schema() {
     }
 }
 
-/// A declaration site has no extent: `body` and `body_src` on a `decls` item fail the schema.
+/// The body of a site is checked as a definition's is: with its provenance, inside the file.
 #[test]
-fn decls_with_a_body_on_a_site_fail_the_schema() {
-    for extra in [
-        r#","body":[0,0,0,20]"#,
-        r#","body_src":"scip:t""#,
-        r#","body":[0,0,0,20],"body_src":"scip:t""#,
+fn decls_with_a_body_on_a_site_need_its_provenance_and_a_range_of_the_file() {
+    for (extra, expected) in [
+        (r#","body":[0,0,2,4],"body_src":"scip:t""#, None),
+        (r#","body":[0,0,2,4]"#, Some("schema")),
+        (r#","body_src":"scip:t""#, Some("schema")),
+        (
+            r#","body":[0,0,2,5],"body_src":"scip:t""#,
+            Some("position-outside-file"),
+        ),
     ] {
         let found = decls_case(|t| {
             t.replace(
@@ -102,9 +106,10 @@ fn decls_with_a_body_on_a_site_fail_the_schema() {
                 &format!(r#"{{"file":"a.go","name":[0,8,0,11]{extra}}}"#),
             )
         });
-        assert!(
-            found.contains(&("entities.jsonl", "schema")),
-            "{extra}: {found:?}"
+        assert_eq!(
+            found.first(),
+            expected.map(|code| ("entities.jsonl", code)).as_ref(),
+            "{extra}"
         );
     }
 }

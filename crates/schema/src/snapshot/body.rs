@@ -18,17 +18,17 @@ pub struct EntityBody<'a> {
 }
 
 impl<'a> EntityBody<'a> {
-    /// The file and the body of an entity that has one.
-    #[must_use]
-    pub fn of(entity: &'a EntityRow) -> Option<(&'a str, Self)> {
-        let def = entity.def.as_ref()?;
-        let body = Self {
-            range: def.body?,
-            key: &entity.key,
-            parent: entity.parent.as_deref(),
-            container: entity.role == Some(Role::Container),
-        };
-        Some((&def.file, body))
+    /// The bodies of an entity, one for each of its sites that has one, with their files.
+    pub fn of(entity: &'a EntityRow) -> impl Iterator<Item = (&'a str, Self)> {
+        entity.sites().filter_map(|site| {
+            let body = Self {
+                range: site.body?,
+                key: &entity.key,
+                parent: entity.parent.as_deref(),
+                container: entity.role == Some(Role::Container),
+            };
+            Some((site.file.as_str(), body))
+        })
     }
 
     fn is_container_of(&self, other: &Self) -> bool {

@@ -80,11 +80,14 @@ Other current profiles were classified this way:
 - **Adapter contract 0.9.** The manifest gains the optional `selects`, `index` the options
   `--target` and `--features`, which the engine passes only to an adapter that lists them, and
   `result.json` the optional `context` (minor). The code `build-constraint` of a skipped file has
-  a meaning that readers act on. The engine requires a 0.9 adapter, which has nothing else to
-  change.
+  a meaning that readers act on. A symbol in `merged` is one entity also when the index gives its
+  sites an extent, where an engine of 0.8 kept a collision group. The engine requires a 0.9
+  adapter, which has nothing else to change.
 - **Snapshot schemas 0.11 and 0.12.** A scope gains the optional `context`, the build that its
-  layers show (minor). Every other field and rule is that of 0.9 and 0.10, so a reader of 0.11
-  and 0.12 reads those too.
+  layers show (minor). A site in `decls` can have the `body` and `body_src` that a `def` can have,
+  and owns references as a definition's body does. A reader of 0.9 would refuse these fields, so
+  under major 0 this is breaking. A reader of 0.11 and 0.12 reads 0.9 and 0.10 too, which have
+  neither.
 - **Diff schemas 0.12 and 0.13.** A side gains the optional `context` and its `schema` can be any
   of 0.9 to 0.12 (minor under major 0). They replace 0.10 and 0.11, and neither side reads the
   other's.

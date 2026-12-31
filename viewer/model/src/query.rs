@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use gosanja_schema::position::Site;
 use gosanja_schema::snapshot::{
-    Decl, EntityRow, Evidence, FileRow, GapKind, GapRow, Layer, Manifest, Mechanism, OutlineNode,
+    Def, EntityRow, Evidence, FileRow, GapKind, GapRow, Layer, Manifest, Mechanism, OutlineNode,
     Package, RefRole, Rel, Resolution, SyntaxRow, TargetRow,
 };
 
@@ -398,7 +398,7 @@ impl SnapshotModel {
         &self,
         key: &str,
         request: PageRequest,
-    ) -> Result<Page<'_, &Decl>, QueryError> {
+    ) -> Result<Page<'_, &Def>, QueryError> {
         let entity = self.entity_index(key).ok_or(QueryError::UnknownEntity)?;
         let items: Vec<_> = self.tables.entities[entity]
             .decls
@@ -602,6 +602,18 @@ impl SnapshotModel {
         )
     }
 
+    /// The key of the entity that a relationship leaves, which holds each of its sites.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unknown relationship handles.
+    pub fn relationship_source(&self, id: RelationId) -> Result<&str, QueryError> {
+        self.relations
+            .get(id.0)
+            .map(|relation| self.node_key(relation.from))
+            .ok_or(QueryError::UnknownRelation)
+    }
+
     fn relationship_sites_matching(
         &self,
         id: RelationId,
@@ -803,12 +815,7 @@ impl SnapshotModel {
                     })
             };
             if (!selection.hide_tests || row.test.is_none())
-                && (row.def.as_ref().is_some_and(|def| eligible_file(&def.file))
-                    || row
-                        .decls
-                        .iter()
-                        .flatten()
-                        .any(|decl| eligible_file(&decl.file))
+                && (row.sites().any(|site| eligible_file(&site.file))
                     || (row.def.is_none()
                         && row.decls.is_none()
                         && selection.scope.is_none()

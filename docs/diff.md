@@ -83,9 +83,9 @@ they are made with.
   The first line counts files in the same way.
 - **What is not listed.** The summary gives two numbers for each side: references to a name of
   this project that has no definition file or several, such as a Go package, and references
-  without an owner, such as a Go import, together with imports without a module. Added and
-  removed speak of the recorded references. Where the number of references without an owner
-  did not grow, a dependency may still be among them, such as a blank import in Go. Weigh the
+  without an owner, such as a Go import in a snapshot made by release 0.9 or older, together with
+  imports without a module. Added and removed speak of the recorded references. Where the number
+  of references without an owner did not grow, a dependency may still be among them. Weigh the
   gap counts as well: an `opaque-region` or a `layer-diagnostic` gap does not hold a dependency.
 - **Moves.** A file that moved is a removed and an added file, with its dependencies.
 

@@ -357,29 +357,24 @@ impl SnapshotModel {
                 self.entities[index].group = Some(group);
                 self.entities[group].members.push(index);
             }
-            if let Some(def) = &row.def {
-                let file = self.checked_site(Table::Entities, index, &def.file, def.name)?;
-                if def.body.is_some_and(|range| !ordered(range)) {
-                    return Err(error(LoadErrorKind::Malformed, "reversed definition body"));
-                }
-                self.files[file].entities.push(index);
-            }
-            if let Some(decls) = &row.decls {
-                if decls.len() < 2
+            if let Some(decls) = &row.decls
+                && (decls.len() < 2
                     || decls
                         .windows(2)
-                        .any(|pair| (&pair[0].file, pair[0].name) >= (&pair[1].file, pair[1].name))
-                {
-                    return Err(error(
-                        LoadErrorKind::Malformed,
-                        "declarations must be distinct and ordered",
-                    ));
+                        .any(|pair| (&pair[0].file, pair[0].name) >= (&pair[1].file, pair[1].name)))
+            {
+                return Err(error(
+                    LoadErrorKind::Malformed,
+                    "declarations must be distinct and ordered",
+                ));
+            }
+            for site in row.sites() {
+                let file = self.checked_site(Table::Entities, index, &site.file, site.name)?;
+                if site.body.is_some_and(|range| !ordered(range)) {
+                    return Err(error(LoadErrorKind::Malformed, "reversed definition body"));
                 }
-                for decl in decls {
-                    let file = self.checked_site(Table::Entities, index, &decl.file, decl.name)?;
-                    if self.files[file].entities.last() != Some(&index) {
-                        self.files[file].entities.push(index);
-                    }
+                if self.files[file].entities.last() != Some(&index) {
+                    self.files[file].entities.push(index);
                 }
             }
         }
@@ -658,17 +653,7 @@ impl SnapshotModel {
         let mut pending = vec![entity];
         while let Some(index) = pending.pop() {
             let row = &self.tables.entities[index];
-            let direct = row
-                .def
-                .iter()
-                .map(|definition| definition.file.as_str())
-                .chain(
-                    row.decls
-                        .iter()
-                        .flatten()
-                        .map(|declaration| declaration.file.as_str()),
-                );
-            scopes.extend(direct.filter_map(|path| self.file_scope(path)));
+            scopes.extend(row.sites().filter_map(|site| self.file_scope(&site.file)));
             if row.def.is_none() && row.decls.is_none() {
                 pending.extend(self.entities[index].children.iter().copied());
             }

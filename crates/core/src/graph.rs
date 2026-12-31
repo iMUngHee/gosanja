@@ -9,8 +9,8 @@ use std::io::Read;
 
 use gosanja_schema::position::{PositionEncoding, Range, Site};
 use gosanja_schema::snapshot::{
-    Decl, Def, EntityBody, EntityRow, ExternalRow, FileRow, GapKind, GapRow, LayerState, Layers,
-    Package, Project, RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, Tool, owning_bodies,
+    Def, EntityBody, EntityRow, ExternalRow, FileRow, GapKind, GapRow, LayerState, Layers, Package,
+    Project, RefRole, Rel, RelationRow, Scope, SyntaxRow, TargetRow, Tool, owning_bodies,
 };
 use protobuf::EnumFull;
 use scip::types::occurrence::{Typed_enclosing_range, Typed_range};
@@ -130,8 +130,8 @@ pub fn build(
 /// `before_references` sees the snapshot with its files, entities, externals and the gaps found
 /// so far, and no relations. A body it sets on an entity's `def` takes part in ownership, which
 /// is how a syntax layer supplies bodies the index lacks. After it, each symbol of `merged`
-/// that is a collision group of sites without bodies and without syntax rows becomes one
-/// entity with `decls` (`spec/snapshot.md`).
+/// that is a collision group of sites without syntax rows becomes one entity with `decls`
+/// (`spec/snapshot.md`).
 ///
 /// # Errors
 ///
@@ -699,28 +699,24 @@ impl<'a> Graph<'a> {
             let definition =
                 |key: String,
                  member_of: Option<String>,
-                 (file, name): &(String, Range),
-                 (body, src): &(Option<Range>, String)| EntityRow {
-                    key,
-                    member_of,
-                    def: Some(Def {
-                        file: file.clone(),
-                        name: *name,
-                        body: *body,
-                        body_src: body.map(|_| src.clone()),
-                    }),
-                    src: src.clone(),
-                    ..row.clone()
+                 observation: (&(String, Range), &(Option<Range>, String))| {
+                    EntityRow {
+                        key,
+                        member_of,
+                        def: Some(site(observation)),
+                        src: observation.1.1.clone(),
+                        ..row.clone()
+                    }
                 };
-            if let [(site, body)] = observations.iter().collect::<Vec<_>>()[..] {
-                out.entities.push(definition(key.clone(), None, site, body));
+            if let [only] = observations.iter().collect::<Vec<_>>()[..] {
+                out.entities.push(definition(key.clone(), None, only));
                 continue;
             }
             let mut gap_keys = vec![key.clone()];
-            for (n, (site, body)) in observations.iter().enumerate() {
+            for (n, observation) in observations.iter().enumerate() {
                 let member = format!("{key}~{}", n + 1);
                 out.entities
-                    .push(definition(member.clone(), Some(key.clone()), site, body));
+                    .push(definition(member.clone(), Some(key.clone()), observation));
                 gap_keys.push(member);
             }
             out.entities.push(EntityRow {
@@ -748,8 +744,7 @@ impl<'a> Graph<'a> {
     }
 
     /// Folds each listed symbol that is a collision group into one entity with `decls`, when
-    /// no site has a body (from the index or a syntax row) and no syntax row is keyed to a
-    /// member. Returns the folded symbols.
+    /// no syntax row is keyed to a member. Returns the folded symbols.
     fn fold<'s>(
         &self,
         input: &Input,
@@ -771,13 +766,7 @@ impl<'a> Graph<'a> {
                 .filter(|e| e.member_of.as_ref() == Some(key))
                 .map(|e| e.key.clone())
                 .collect();
-            let has_body = out
-                .entities
-                .iter()
-                .filter(|e| members.contains(&e.key))
-                .any(|e| e.def.as_ref().is_some_and(|d| d.body.is_some()));
-            let has_row = out.syntax.iter().any(|r| members.contains(&r.key));
-            if has_body || has_row {
+            if out.syntax.iter().any(|r| members.contains(&r.key)) {
                 continue;
             }
             let Some(group) = out.entities.iter().position(|e| &e.key == key && e.group) else {
@@ -795,15 +784,7 @@ impl<'a> Graph<'a> {
                     .get(raw.as_str())
                     .and_then(|k| k.first().cloned()),
                 group: false,
-                decls: Some(
-                    observations
-                        .keys()
-                        .map(|(file, name)| Decl {
-                            file: file.clone(),
-                            name: *name,
-                        })
-                        .collect(),
-                ),
+                decls: Some(observations.iter().map(site).collect()),
                 src,
                 ..out.entities[group].clone()
             };
@@ -915,7 +896,7 @@ impl<'a> Graph<'a> {
         out: &mut Snapshot,
     ) {
         let mut bodies: BTreeMap<&str, Vec<EntityBody<'_>>> = BTreeMap::new();
-        for (file, body) in out.entities.iter().filter_map(EntityBody::of) {
+        for (file, body) in out.entities.iter().flat_map(EntityBody::of) {
             bodies.entry(file).or_default().push(body);
         }
         let owners: BTreeMap<_, _> = bodies
@@ -1012,6 +993,15 @@ impl<'a> Graph<'a> {
                 .is_some_and(|s| s.last().suffix.is_parameter()),
             Err(_) => false,
         }
+    }
+}
+
+fn site(((file, name), (body, src)): (&(String, Range), &(Option<Range>, String))) -> Def {
+    Def {
+        file: file.clone(),
+        name: *name,
+        body: *body,
+        body_src: body.map(|_| src.clone()),
     }
 }
 

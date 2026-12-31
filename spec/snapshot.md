@@ -23,7 +23,8 @@ Schema 0.11 is the ordinary single-adapter or direct SCIP profile. Schema 0.12
 composes several declared adapter scopes in one project. Except where the
 [composition profile](#composition-profile) specifies a change, both use the
 same row types, positions and relation identities. The versions before, 0.9 and 0.10,
-are the same profiles without a scope's `context`, and a reader of these two reads them.
+are the same profiles without a scope's `context` and without a `body` in `decls`, and a
+reader of these two reads them.
 
 ## Composition profile
 
@@ -173,20 +174,22 @@ not be used to match rows between snapshots.
 ### Entities declared at several sites
 
 When the adapter lists a symbol in `merged` (`adapter-contract.md`, result.json) and the
-symbol's kept definitions are two or more sites without bodies and without syntax rows, the
-symbol is one entity with `decls` instead of a collision group:
+symbol's kept definitions are two or more sites without syntax rows, the symbol is one entity
+with `decls` instead of a collision group:
 
 - its key is the symbol's key, with no `~n`; it has `symbol`, `role` and, when a document gives
   one, `kind`, by the same rule as any definition;
-- `decls` lists every site `{file, name}`, sorted by (file, name range), each once; there is no
-  `def`, `group`, `member_of` or `virtual`;
+- `decls` lists every site, sorted by (file, name range), each once, with its body where the index
+  gives the site one; there is no `def`, `group`, `member_of` or `virtual`;
 - `src` is the smallest provenance in byte order among its sites;
 - anything that names the symbol points at the entity: a relation's `to`, and the `parent` of an
   entity in any file;
 - an `implements` row from it has its key as `from` and, as `sites`, the name ranges of its
   declarations in the document that states the relationship; a document with no declaration of
   it states none;
-- it has no body, so it owns no references and takes part in no `overlapping-bodies` gap;
+- each of its bodies takes part in the ownership of references in its file as a definition's does.
+  A Go package whose sites have the extent of their files so owns what stands outside every
+  declaration, such as the imports;
 - no `symbol-collision` gap is recorded for it.
 
 An adapter anchor resolves against declaration sites: a definition's, or each site of such an
@@ -348,7 +351,7 @@ Sorted by `key`.
 | `group` | `true`, optional | a collision group |
 | `member_of` | key, optional | the group this definition belongs to |
 | `def` | object, optional | where it is defined; absent on virtual and group rows and on an entity declared at several sites |
-| `decls` | array of `{file, name}`, optional | the sites of an entity declared at several sites, written where `def` stands; see Entities declared at several sites |
+| `decls` | array of objects like `def`, optional | the sites of an entity declared at several sites, written where `def` stands; see Entities declared at several sites |
 | `test` | `attribute`, `cfg`, `target` or `file`, optional | the entity is test code; see Test code |
 | `src` | provenance | |
 
@@ -365,8 +368,8 @@ An absent `key_stability` means the adapter supplied no stability evidence.
 | `body` | range, optional | the whole definition, used to decide which entity a reference belongs to |
 | `body_src` | provenance, optional | where `body` came from; present whenever `body` is |
 
-`decls`: `file` a `files.jsonl` path and `name` the range the index gives for that site, as in
-`def`; two or more, sorted by (`file`, `name`), distinct.
+`decls`: objects with the fields of `def`, `body` being what the declaration at that site covers;
+two or more, sorted by (`file`, `name`), distinct in both.
 
 A row is exactly one of five variants:
 
@@ -425,8 +428,9 @@ Only forward relations are stored. Sorted by (`from`, `rel`, `to`, `mechanism`, 
 ### ref
 
 A `ref` row says that the body of `from` contains a reference to `to`. Which body a reference
-belongs to is decided by containment: the innermost `def.body` that contains the reference,
-that is, the containing body that every other containing body strictly contains. Two bodies of
+belongs to is decided by containment: the innermost `body`, of a `def` or of a site in `decls`,
+that contains the reference, that is, the containing body that every other containing body
+strictly contains. Two bodies of
 different entities that overlap without one strictly containing the other, identical extents
 included, are both left out of this decision and reported as `overlapping-bodies`; a
 reference inside them then belongs to the innermost remaining body. A reference that no

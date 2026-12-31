@@ -72,35 +72,6 @@ pub(crate) fn view(model: &SnapshotModel, request: &Request) -> Result<View, Pro
     };
     let mut result = result.map_err(Problem::from)?;
     result.previous = (request.offset > 0).then_some(request.offset.saturating_sub(PAGE_SIZE));
-    if matches!(
-        request.route,
-        Route::Sites { .. } | Route::RelatedSites { .. }
-    ) {
-        for row in &mut result.rows {
-            if let Some(location) = &row.location {
-                let point = Range::new(
-                    location.line,
-                    location.column.unwrap_or(0),
-                    location.line,
-                    location.column.unwrap_or(0),
-                );
-                row.container = model
-                    .definitions_in_file(&location.file)
-                    .filter_map(|entity| {
-                        let body = entity.def.as_ref()?.body?;
-                        body.contains(point).then_some((body, &entity.name))
-                    })
-                    .max_by_key(|(body, _)| {
-                        (
-                            body.0[0],
-                            body.0[1],
-                            std::cmp::Reverse((body.0[2], body.0[3])),
-                        )
-                    })
-                    .map(|(_, name)| name.clone());
-            }
-        }
-    }
     Ok(result)
 }
 
@@ -313,7 +284,14 @@ fn listings(
             let (result, excluded) =
                 model.visible_relationship_sites(RelationId(*id), visibility, page)?;
             let baseline = visibility.hides_tests().then_some(result.total + excluded);
-            project(M::RelationshipSites, result, site_row, baseline)
+            let from = model.relationship_source(RelationId(*id))?;
+            let holder = crate::relation_view::holder(model, from);
+            let row = |site| {
+                let mut row = site_row(site);
+                row.container = Some(holder.clone());
+                row
+            };
+            project(M::RelationshipSites, result, row, baseline)
         }
         Route::Outline { key, path } => outline(model, key, path, page)?,
         Route::Declarations { key } => project(
@@ -927,7 +905,7 @@ mod tests {
 
     #[test]
     fn visible_directory_counts_agree_with_files_and_gaps_queries() {
-        let model = fixture("go-flow", &[]);
+        let model = fixture("ts-flow", &[]);
         let query = |route, hide_tests| {
             view(
                 &model,
@@ -958,7 +936,7 @@ mod tests {
             true,
         );
         let files = query(Route::FlatFiles, true);
-        assert_eq!(count(&all, &M::RecordedGaps), 11);
+        assert_eq!(count(&all, &M::RecordedGaps), 16);
         assert_eq!(gaps.total, Some(count(&visible, &M::RecordedGaps)));
         assert_eq!(gaps.excluded, Some(count(&visible, &M::HiddenGaps)));
         assert!(count(&visible, &M::HiddenGaps) > 0);
@@ -971,6 +949,78 @@ mod tests {
         assert_eq!(
             count(&visible, &M::RecordedDefinitions) + count(&visible, &M::HiddenDefinitions),
             count(&all, &M::RecordedDefinitions)
+        );
+    }
+
+    #[test]
+    fn a_reference_site_names_the_definition_that_the_snapshot_gives_it_to() {
+        let model = fixture("go-flow", &[]);
+        let query = |route| {
+            view(
+                &model,
+                &Request {
+                    route,
+                    offset: 0,
+                    target: None,
+                    hide_tests: false,
+                },
+            )
+            .unwrap()
+        };
+        let package = "gomod:example.com/goflow:`example.com/goflow`/";
+        let sites = query(Route::RelatedSites {
+            key: package.into(),
+            incoming: false,
+        });
+        // An import, and the values of two variables declared together.
+        for line in [3, 12] {
+            let row = sites
+                .rows
+                .iter()
+                .find(|row| {
+                    row.location
+                        .as_ref()
+                        .is_some_and(|location| location.file == "flow.go" && location.line == line)
+                })
+                .unwrap_or_else(|| panic!("no site at flow.go:{line}"));
+            assert_eq!(row.container.as_deref(), Some("example.com/goflow"));
+        }
+        let mut relations = 0;
+        while let Ok(from) = model.relationship_source(RelationId(relations)) {
+            let name = crate::relation_view::holder(&model, from);
+            for row in query(Route::Sites { id: relations }).rows {
+                assert_eq!(row.container.as_deref(), Some(name.as_str()));
+            }
+            relations += 1;
+        }
+        assert!(relations > 100);
+    }
+
+    #[test]
+    fn the_header_of_an_impl_block_is_named_by_the_module_around_it() {
+        let model = fixture("rust-calls", &[]);
+        let sites = view(
+            &model,
+            &Request {
+                route: Route::RelatedSites {
+                    key: "cargo:core:lib/ops/drop/Drop#".into(),
+                    incoming: true,
+                },
+                offset: 0,
+                target: None,
+                hide_tests: false,
+            },
+        )
+        .unwrap();
+        let mut holders: Vec<_> = sites
+            .rows
+            .iter()
+            .map(|row| row.container.as_deref())
+            .collect();
+        holders.dedup();
+        assert_eq!(
+            holders,
+            [Some("drops"), Some("drop_shadowed"), Some("drops")]
         );
     }
 

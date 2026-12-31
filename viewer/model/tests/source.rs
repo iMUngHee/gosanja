@@ -377,6 +377,26 @@ fn verified_golden_source_exposes_exact_spans_and_innermost_entity() {
     let candidate = snapshot.source_candidates(key).unwrap()[0];
     assert_eq!(candidate.name, Range::new(20, 16, 20, 19));
     assert_eq!(candidate.body, Some(Range::new(20, 0, 20, 41)));
+
+    // A package declared in several files covers each of them outside its definitions.
+    let source = snapshot
+        .source(
+            "flow.go",
+            include_bytes!("../../../fixtures/go-flow/flow.go"),
+        )
+        .unwrap();
+    let [import] = source
+        .entity_at(3, Column::Utf8(5))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(import.entity.name, "example.com/goflow");
+    assert!(import.entity.decls.is_some());
+    assert!(source.spans().iter().any(|span| {
+        matches!(span.layer, SourceLayer::DefinitionBody { entity } if entity.decls.is_some())
+            && span.recorded == Range::new(0, 0, 126, 15)
+            && span.anchor.is_ok()
+    }));
 }
 
 #[test]

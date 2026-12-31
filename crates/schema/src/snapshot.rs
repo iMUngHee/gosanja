@@ -441,10 +441,10 @@ pub struct EntityRow {
     /// declared at several sites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub def: Option<Def>,
-    /// The declaration sites of an entity that an adapter declared at several sites, sorted
-    /// by file and name range; present instead of `def`.
+    /// The sites of an entity that an adapter declared at several sites, sorted by file and
+    /// name range; present instead of `def`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decls: Option<Vec<Decl>>,
+    pub decls: Option<Vec<Def>>,
     /// The entity is test code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<EntityTest>,
@@ -460,28 +460,26 @@ const fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Where an entity is defined.
+impl EntityRow {
+    /// Every site that defines or declares the entity: its `def`, or each of its `decls`.
+    pub fn sites(&self) -> impl Iterator<Item = &Def> {
+        self.def.iter().chain(self.decls.iter().flatten())
+    }
+}
+
+/// Where an entity is defined, or one of the sites it is declared at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Def {
     /// A `files.jsonl` path.
     pub file: String,
     /// The name token.
     pub name: Range,
-    /// The whole definition.
+    /// The whole definition, or what the declaration at this site covers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Range>,
     /// Where `body` came from; present whenever `body` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_src: Option<String>,
-}
-
-/// One declaration site of an entity declared at several sites.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Decl {
-    /// A `files.jsonl` path.
-    pub file: String,
-    /// The name token.
-    pub name: Range,
 }
 
 /// A row of `externals.jsonl`.

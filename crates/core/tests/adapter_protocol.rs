@@ -686,11 +686,51 @@ mod merged {
         assert!(vir.r#virtual && vir.decls.is_none());
     }
 
+    /// References outside every inner definition belong to the entity whose site covers them, in
+    /// each file by itself: b.go gives its site no extent.
     #[test]
-    fn merged_a_site_with_an_index_body_stays_a_group() {
-        let a = doc("a.go", vec![occ(PACKAGE, DEF, &[0, 8, 11], &[0, 0, 9, 0])]);
-        let snapshot = Run::new(vec![a, clause("b.go", 0)]).snapshot();
-        assert!(is_group(&snapshot));
+    fn merged_sites_keep_their_bodies_and_own_what_no_inner_body_does() {
+        let a = doc(
+            "a.go",
+            vec![
+                occ(PACKAGE, DEF, &[0, 8, 11], &[0, 0, 9, 0]),
+                occ("s m p 1 ext/", REF, &[1, 8, 11], &[]),
+                occ("s m p 1 pkg/F().", DEF, &[3, 5, 6], &[3, 0, 5, 1]),
+                occ("s m p 1 ext/G().", REF, &[4, 1, 2], &[]),
+            ],
+        );
+        let mut b = clause("b.go", 0);
+        b.occurrences
+            .push(occ("s m p 1 ext/", REF, &[1, 8, 11], &[]));
+        let snapshot = Run::new(vec![a, b]).snapshot();
+        assert!(folded(&snapshot));
+        let bodies: Vec<_> = entity(&snapshot, "m:p:pkg/")
+            .sites()
+            .map(|site| (site.file.as_str(), site.body, site.body_src.as_deref()))
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                ("a.go", Some(Range::new(0, 0, 9, 0)), Some("scip:t")),
+                ("b.go", None, None)
+            ]
+        );
+        let references: Vec<_> = snapshot
+            .relations
+            .iter()
+            .map(|r| (r.from.as_str(), r.to.as_str()))
+            .collect();
+        assert_eq!(
+            references,
+            [("m:p:pkg/", "m:p:ext/"), ("m:p:pkg/F().", "m:p:ext/G()."),]
+        );
+        let unowned: Vec<_> = snapshot
+            .gaps
+            .iter()
+            .filter(|g| g.gap == GapKind::UnattributedReferences)
+            .map(|g| (g.file.as_deref(), g.count))
+            .collect();
+        assert_eq!(unowned, [(Some("b.go"), Some(1))]);
     }
 
     #[test]

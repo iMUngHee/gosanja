@@ -10,9 +10,9 @@ use std::fmt;
 use gosanja_schema::compat::{Refusal, Version};
 use gosanja_schema::position::{Range, Site};
 use gosanja_schema::snapshot::{
-    COMPOSITE_SCHEMA_VERSION, CompositeRows, Decl, EntityRow, ExternalRow, FileRow, GapKind,
-    GapRow, Layer, LayerState, Manifest, OutlineKind, RelationRow, SnapshotTable, SyntaxRow,
-    TargetRow, accept_version, check_composite,
+    COMPOSITE_SCHEMA_VERSION, CompositeRows, Def, EntityRow, ExternalRow, FileRow, GapKind, GapRow,
+    Layer, LayerState, Manifest, OutlineKind, RelationRow, SnapshotTable, SyntaxRow, TargetRow,
+    accept_version, check_composite,
 };
 
 use crate::write::{self, SnapshotFiles, SourceReader};
@@ -346,22 +346,22 @@ impl Checks {
                     format!("`member_of` {group} names no group"),
                 );
             }
-            if let Some(def) = &e.def {
-                self.position("entities.jsonl", line, lines, &def.file, def.name);
-                if let Some(body) = def.body {
-                    self.position("entities.jsonl", line, lines, &def.file, body);
+            for site in e.sites() {
+                self.position("entities.jsonl", line, lines, &site.file, site.name);
+                if let Some(body) = site.body {
+                    self.position("entities.jsonl", line, lines, &site.file, body);
                 }
             }
             if let Some(decls) = &e.decls {
-                self.decls(line, &e.key, decls, lines);
+                self.decls(line, &e.key, decls);
             }
         }
     }
 
     /// An entity declared at several sites: two or more sites, sorted by file and name range,
-    /// each once, under the symbol's own key, each a range of its file. The schema already
-    /// refuses `decls` beside `def`, `group`, `member_of` and `virtual`.
-    fn decls(&mut self, line: usize, key: &str, decls: &[Decl], lines: &FileLines) {
+    /// each once, under the symbol's own key. The schema already refuses `decls` beside `def`,
+    /// `group`, `member_of` and `virtual`.
+    fn decls(&mut self, line: usize, key: &str, decls: &[Def]) {
         if decls.len() < 2 {
             self.diag(
                 "entities.jsonl",
@@ -371,17 +371,15 @@ impl Checks {
             );
         }
         for pair in decls.windows(2) {
-            if pair[0] == pair[1] {
+            let [first, second] = [&pair[0], &pair[1]].map(|site| (&site.file, site.name));
+            if first == second {
                 self.diag(
                     "entities.jsonl",
                     line,
                     "decls-repeated",
-                    format!(
-                        "`decls` of {key} lists {} {:?} twice",
-                        pair[0].file, pair[0].name.0
-                    ),
+                    format!("`decls` of {key} lists {} {:?} twice", first.0, first.1.0),
                 );
-            } else if pair[0] > pair[1] {
+            } else if first > second {
                 self.diag(
                     "entities.jsonl",
                     line,
@@ -397,9 +395,6 @@ impl Checks {
                 "decls-suffixed-key",
                 format!("{key} has `decls` and a `~n` suffix"),
             );
-        }
-        for decl in decls {
-            self.position("entities.jsonl", line, lines, &decl.file, decl.name);
         }
     }
 

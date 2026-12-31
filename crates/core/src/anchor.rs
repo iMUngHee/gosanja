@@ -21,16 +21,11 @@ impl Anchors {
         // One candidate per declaration site: a definition's, or each site of an entity
         // declared at several sites, so that uniqueness is counted by site, not by entity.
         for (index, entity) in entities.iter().enumerate() {
-            let sites = entity
-                .def
-                .iter()
-                .map(|def| (&def.file, def.name))
-                .chain(entity.decls.iter().flatten().map(|d| (&d.file, d.name)));
-            for (file, name) in sites {
-                let (line, column) = name.start();
+            for site in entity.sites() {
+                let (line, column) = site.name.start();
                 result
                     .lines
-                    .entry(file.clone())
+                    .entry(site.file.clone())
                     .or_default()
                     .entry(line)
                     .or_default()

@@ -346,11 +346,7 @@ impl<'a> CoverageProjection<'a> {
 
 /// File paths of all recorded declarations of an entity.
 pub fn declaration_files(entity: &EntityRow) -> impl Iterator<Item = &str> {
-    entity
-        .def
-        .iter()
-        .map(|def| def.file.as_str())
-        .chain(entity.decls.iter().flatten().map(|decl| decl.file.as_str()))
+    entity.sites().map(|site| site.file.as_str())
 }
 
 fn layer_agreement<'a>(old: Option<&Scope>, new: Option<&Scope>) -> ScopeCoverage<'a> {
