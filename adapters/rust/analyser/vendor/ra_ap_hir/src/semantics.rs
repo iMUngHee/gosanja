@@ -473,6 +473,13 @@ impl<'db> SemanticsImpl<'db> {
         self.s2d_cache.borrow_mut().preferred_crate = Some(krate.id);
     }
 
+    /// Analyse `file` as what the `include!` call `include` expands to, and without one as the
+    /// file of a module. Call before any query.
+    pub fn set_include(&self, file: FileId, include: Option<MacroCallId>) {
+        let file = self.attach_first_edition(file);
+        self.s2d_cache.borrow_mut().chosen_include = Some((file, include));
+    }
+
     pub fn parse(&self, file_id: EditionedFileId) -> ast::SourceFile {
         let hir_file_id = file_id.into();
         let tree = file_id.parse(self.db).tree();
@@ -997,14 +1004,9 @@ impl<'db> SemanticsImpl<'db> {
         };
         let span =
             HirFileId::from(tok.file_id).span_map(self.db).span_for_range(tok.value.text_range());
-        let Some(InMacroFile { file_id, value: mut mapped_tokens }) = self.with_ctx(|ctx| {
-            Some(
-                ctx.cache
-                    .get_or_insert_expansion(ctx.db, include)
-                    .map_range_down(span)?
-                    .map(SmallVec::<[_; 2]>::from_iter),
-            )
-        }) else {
+        let Some(InMacroFile { file_id, value: mut mapped_tokens }) =
+            self.with_ctx(|ctx| ctx.cache.tokens_in_include(ctx.db, include, span))
+        else {
             return tok.into();
         };
         // We should only get one result at most
@@ -1276,7 +1278,12 @@ impl<'db> SemanticsImpl<'db> {
         match include {
             Some(include) => {
                 // include! inputs are always from real files, so they only need to be handled once upfront
-                self.with_ctx(|ctx| process_expansion_for_token(ctx, &mut stack, include))?;
+                let InMacroFile { file_id, value: mapped_tokens } =
+                    self.with_ctx(|ctx| ctx.cache.tokens_in_include(ctx.db, include, span))?;
+                if mapped_tokens.is_empty() {
+                    return None;
+                }
+                stack.push((HirFileId::from(file_id), mapped_tokens));
             }
             None => {
                 stack.push((file_id, smallvec![(token, span.ctx)]));

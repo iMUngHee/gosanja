@@ -29,6 +29,20 @@ impl Target {
         }
     }
 
+    /// Orders the targets that have a file, the one it is most likely written for first.
+    pub(crate) fn rank(&self) -> impl Ord + '_ {
+        let kinds = [
+            "lib",
+            "proc-macro",
+            "bin",
+            "test",
+            "bench",
+            "example",
+            "build",
+        ];
+        (kinds.iter().position(|kind| *kind == self.kind), &self.name)
+    }
+
     /// Whether a package can have several targets of the kind, told apart by their names.
     pub(crate) fn is_named(&self) -> bool {
         self.name.is_some()
@@ -87,5 +101,26 @@ pub fn normalize_kind(kinds: &[&str]) -> Option<&'static str> {
             Some("lib")
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_comes_first_and_a_build_script_last() {
+        let ordered = [
+            ("lib", "z"),
+            ("proc-macro", "z"),
+            ("bin", "a"),
+            ("bin", "b"),
+            ("test", "a"),
+            ("bench", "a"),
+            ("example", "a"),
+            ("build", "a"),
+        ]
+        .map(|(kind, name)| Target::new(kind, name));
+        assert!(ordered.is_sorted_by(|one, next| one.rank() < next.rank()));
     }
 }

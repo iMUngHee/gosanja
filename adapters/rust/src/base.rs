@@ -23,6 +23,9 @@ use std::{
 };
 use toolchain::Standing;
 
+/// The code of a file that `include!` takes in and that is not indexed for each call.
+const INCLUDED_SOURCE: &str = "included-source";
+
 fn command(
     project: &Project<'_>,
     name: &str,
@@ -320,17 +323,8 @@ fn embedded(
             serde_json::from_slice(&fs::read(staged.with_extension("inactive")).map_err(failed)?)
                 .map_err(|e| failed(e.into()))?;
         record.inactive.extend(excluded.regions);
-        record
-            .skipped
-            .extend(
-                excluded
-                    .files
-                    .into_iter()
-                    .map(|file| gosanja_schema::contract::SkippedFile {
-                        file,
-                        code: "build-constraint".into(),
-                    }),
-            );
+        record.skip(excluded.files, "build-constraint");
+        record.skip(excluded.unread, INCLUDED_SOURCE);
         Ok(())
     } else if output.status.code() == Some(i32::from(load::MACROS_UNAVAILABLE)) {
         // An index made without the project's procedural macros would look whole.
@@ -533,9 +527,10 @@ fn publishable(
     record
         .inactive
         .retain(|site| documents.contains(site.file()));
+    // A document can hold one place that takes the file in and lack another.
     record
         .skipped
-        .retain(|skip| !documents.contains(skip.file.as_str()));
+        .retain(|skip| skip.code == INCLUDED_SOURCE || !documents.contains(skip.file.as_str()));
     let failures = graph.and_then(|graph| graph.failures.as_ref());
     let recovered = match (graph, &restored, failures) {
         (Some(graph), Some(members), Some(_)) => Some(Recovered {

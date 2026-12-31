@@ -1,5 +1,6 @@
 //! The base layer's index, made with rust-analyzer's libraries.
 
+mod files;
 pub mod load;
 pub mod scip;
 

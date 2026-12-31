@@ -106,13 +106,13 @@ use hir_expand::{
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use span::FileId;
+use span::{FileId, NO_DOWNMAP_ERASED_FILE_AST_ID_MARKER, Span, SpanAnchor, SyntaxContext};
 use stdx::impl_from;
 use syntax::{
-    AstNode, AstPtr, SyntaxNode,
+    AstNode, AstPtr, SyntaxNode, SyntaxToken,
     ast::{self, HasAttrs, HasName},
 };
-use tt::TextRange;
+use tt::{TextRange, TextSize};
 
 use crate::{
     InFile, InlineAsmOperand, SemanticsImpl, db::HirDatabase,
@@ -130,6 +130,10 @@ pub(super) struct SourceToDefCache<'db> {
     pub(super) root_to_file_cache: FxHashMap<SyntaxNode, HirFileId>,
     /// When a file belongs to several crates, the crate whose module comes first.
     pub(super) preferred_crate: Option<base_db::Crate>,
+    /// The `include!` call whose expansion a file stands for, or that it is a module's file.
+    pub(super) chosen_include: Option<(EditionedFileId, Option<MacroCallId>)>,
+    /// What the expansion of an `include!` call has for each item of the included file.
+    include_spans: FxHashMap<MacroCallId, FxHashMap<SpanAnchor, Vec<(TextRange, Span)>>>,
 }
 
 impl<'db> SourceToDefCache<'db> {
@@ -148,6 +152,11 @@ impl<'db> SourceToDefCache<'db> {
         db: &dyn HirDatabase,
         file: EditionedFileId,
     ) -> Option<MacroCallId> {
+        if let Some((chosen, include)) = self.chosen_include
+            && chosen == file
+        {
+            return include;
+        }
         if let Some(&m) = self.included_file_cache.get(&file) {
             return m;
         }
@@ -160,6 +169,38 @@ impl<'db> SourceToDefCache<'db> {
             }
         }
         self.included_file_cache.get(&file).copied().flatten()
+    }
+
+    /// The tokens that a span of an included file has in the expansion of `include`. They are
+    /// those of [`ExpansionInfo::map_range_down`], which reads the whole expansion each time.
+    pub(super) fn tokens_in_include(
+        &mut self,
+        db: &'db dyn HirDatabase,
+        include: MacroCallId,
+        span: Span,
+    ) -> Option<InMacroFile<SmallVec<[(SyntaxToken, SyntaxContext); 2]>>> {
+        if span.anchor.ast_id == NO_DOWNMAP_ERASED_FILE_AST_ID_MARKER {
+            return None;
+        }
+        let expanded = self.get_or_insert_expansion(db, include).expanded();
+        let spans = self.include_spans.entry(include).or_insert_with(|| {
+            let mut spans = FxHashMap::<_, Vec<_>>::default();
+            let mut start = TextSize::new(0);
+            for (end, span) in include.expansion_span_map(db).iter() {
+                spans.entry(span.anchor).or_default().push((TextRange::new(start, end), span));
+                start = end;
+            }
+            spans
+        });
+        Some(expanded.map(|root| {
+            spans
+                .get(&span.anchor)
+                .into_iter()
+                .flatten()
+                .filter(|(_, it)| it.range.contains_range(span.range))
+                .flat_map(|&(range, it)| root.covering_element(range).into_token().zip(Some(it.ctx)))
+                .collect()
+        }))
     }
 
     pub(super) fn get_or_insert_expansion(

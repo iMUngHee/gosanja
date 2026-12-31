@@ -18,27 +18,28 @@
 //! in a segmentation fault.
 
 mod inactive;
+mod included;
 mod merge;
 mod names;
 mod part;
 mod scope;
 mod scoped;
-mod source;
+pub(super) mod source;
 mod symbols;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ra_ap_hir::Crate;
 use ra_ap_ide::{Analysis, AnalysisHost, FileId, RootDatabase};
 use ra_ap_vfs::{AbsPath, Vfs};
 use scip::types::Index;
 
+use super::files::{Calls, Compiled};
 pub use inactive::Excluded;
 use merge::Merge;
 use names::Names;
-pub use part::Part;
 use part::{Output, index_part};
+pub use part::{Part, View};
 pub use scope::{Options, Published, SplitScope};
 
 /// The most files one part holds, and so the most a worker has in flight.
@@ -69,16 +70,32 @@ pub struct Batch {
 /// The analyser lists files in the order of a hash that differs between runs, and the merge
 /// keeps the information of the first definition that carries a symbol.
 #[must_use]
-pub fn parts(unit: Option<&(Crate, String)>, vfs: &Vfs, files: &[FileId]) -> Vec<Part> {
+pub fn parts(view: &View, vfs: &Vfs, files: &[FileId]) -> Vec<Part> {
     let mut files = files.to_vec();
     files.sort_by(|one, other| vfs.file_path(*one).cmp(vfs.file_path(*other)));
     files
         .chunks(PART)
         .map(|files| Part {
-            unit: unit.cloned(),
+            view: view.clone(),
+            again: false,
             files: files.to_vec(),
+            calls: Calls::default(),
         })
         .collect()
+}
+
+/// The parts of a crate's files, some of them included.
+pub(super) fn crate_parts(view: &View, vfs: &Vfs, compiled: &Compiled) -> Vec<Part> {
+    let mut parts = parts(view, vfs, &compiled.files);
+    for part in &mut parts {
+        part.again = compiled.again;
+        part.calls = part
+            .files
+            .iter()
+            .filter_map(|file| Some((*file, *compiled.calls.get(file)?)))
+            .collect();
+    }
+    parts
 }
 
 /// The index of `parts`, whose files lie under `root`. `observe` is told about each batch
@@ -212,4 +229,4 @@ fn run(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

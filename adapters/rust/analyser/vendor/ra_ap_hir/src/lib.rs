@@ -248,6 +248,29 @@ impl Crate {
         self.id
     }
 
+    /// The `include!` calls anywhere but in a module's item position: in bodies and
+    /// signatures, among associated items and in the modules of block expressions. A call that
+    /// a macro writes counts too.
+    pub fn include_calls_in_items(self, db: &dyn HirDatabase) -> FxHashSet<MacroCallId> {
+        let mut includes = FxHashSet::default();
+        let mut maps = vec![(hir_def::nameres::crate_def_map(db, self.id), false)];
+        while let Some((def_map, block)) = maps.pop() {
+            for (_, module) in def_map.modules() {
+                let mut calls: Vec<MacroCallId> = Vec::new();
+                if block {
+                    calls.extend(module.scope.iter_macro_invoc().map(|(_, &call)| call));
+                }
+                for owner in expression_owners(db, &module.scope, &mut calls) {
+                    let (store, source_map) = ExpressionStore::with_source_map(db, owner);
+                    calls.extend(source_map.expansions().map(|(_, &call)| call));
+                    maps.extend(store.blocks(db).map(|(_, def_map)| (def_map, true)));
+                }
+                includes.extend(calls.into_iter().filter(|call| call.is_include_macro(db)));
+            }
+        }
+        includes
+    }
+
     pub fn origin(self, db: &dyn HirDatabase) -> CrateOrigin {
         self.id.data(db).origin.clone()
     }
@@ -613,6 +636,13 @@ impl Module {
             .into_iter()
             .flatten()
             .map(|&(_, file_id)| file_id)
+    }
+
+    /// The `include!` calls in this module's item position, also those without a loaded file.
+    pub fn include_calls(self, db: &dyn HirDatabase) -> impl Iterator<Item = MacroCallId> + '_ {
+        let scope = &self.id.def_map(db)[self.id].scope;
+        let calls = scope.iter_macro_invoc().map(|(_, &call)| call);
+        calls.filter(|call| call.is_include_macro(db))
     }
 
     /// Finds a parent module.
@@ -6306,6 +6336,88 @@ impl HasCrate for Impl {
     fn krate(&self, db: &dyn HirDatabase) -> Crate {
         self.module(db).krate(db)
     }
+}
+
+/// The path that an `include!` call names, and the file that it starts from.
+pub fn included_path(db: &dyn HirDatabase, call: MacroCallId) -> Option<(EditionedFileId, String)> {
+    let kind = &call.loc(db).kind;
+    let argument = &call.macro_arg_considering_derives(db, kind).0;
+    let argument = format!("const _: () = {argument};");
+    let path = ast::SourceFile::parse(&argument, Edition::CURRENT)
+        .syntax_node()
+        .descendants_with_tokens()
+        .find_map(|it| <ast::String as syntax::AstToken>::cast(it.into_token()?))?;
+    let path = path.value().ok()?.into_owned();
+    Some((kind.file_id().original_file_respecting_includes(db), path))
+}
+
+/// What holds the expressions, types and patterns of a scope's items. The macro calls among
+/// associated items go to `calls`.
+fn expression_owners(
+    db: &dyn HirDatabase,
+    scope: &hir_def::item_scope::ItemScope,
+    calls: &mut Vec<MacroCallId>,
+) -> Vec<ExpressionStoreOwnerId> {
+    fn signature(owners: &mut Vec<ExpressionStoreOwnerId>, def: impl Into<GenericDefId>) {
+        owners.push(ExpressionStoreOwnerId::Signature(def.into()));
+    }
+    fn body<T: Copy + Into<GenericDefId> + Into<DefWithBodyId>>(
+        owners: &mut Vec<ExpressionStoreOwnerId>,
+        def: T,
+    ) {
+        signature(owners, def);
+        owners.push(ExpressionStoreOwnerId::Body(def.into()));
+    }
+    fn associated(owners: &mut Vec<ExpressionStoreOwnerId>, items: &[(Name, AssocItemId)]) {
+        for &(_, item) in items {
+            match item {
+                AssocItemId::FunctionId(id) => body(owners, id),
+                AssocItemId::ConstId(id) => body(owners, id),
+                AssocItemId::TypeAliasId(id) => signature(owners, id),
+            }
+        }
+    }
+    let mut owners = Vec::new();
+    for def in scope.declarations() {
+        match def {
+            ModuleDefId::FunctionId(id) => body(&mut owners, id),
+            ModuleDefId::ConstId(id) => body(&mut owners, id),
+            ModuleDefId::StaticId(id) => body(&mut owners, id),
+            ModuleDefId::TypeAliasId(id) => signature(&mut owners, id),
+            ModuleDefId::AdtId(id) => {
+                signature(&mut owners, id);
+                if let AdtId::EnumId(id) = id {
+                    for &(variant, _) in id.enum_variants(db).variants.values() {
+                        owners.push(ExpressionStoreOwnerId::Body(variant.into()));
+                        owners.push(ExpressionStoreOwnerId::VariantFields(variant.into()));
+                    }
+                }
+                owners.extend(
+                    VariantId::from_non_enum(id).map(ExpressionStoreOwnerId::VariantFields),
+                );
+            }
+            ModuleDefId::TraitId(id) => {
+                signature(&mut owners, id);
+                let items = id.trait_items(db);
+                calls.extend(items.macro_calls.iter().map(|&(_, call)| call));
+                associated(&mut owners, &items.items);
+            }
+            ModuleDefId::ModuleId(_)
+            | ModuleDefId::EnumVariantId(_)
+            | ModuleDefId::BuiltinType(_)
+            | ModuleDefId::MacroId(_) => (),
+        }
+    }
+    for id in scope.impls() {
+        signature(&mut owners, id);
+        let items = id.impl_items(db);
+        calls.extend(items.macro_calls.iter().map(|&(_, call)| call));
+        associated(&mut owners, &items.items);
+    }
+    for id in scope.unnamed_consts() {
+        body(&mut owners, id);
+    }
+    owners
 }
 
 impl HasCrate for Module {

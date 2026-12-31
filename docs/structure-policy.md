@@ -517,10 +517,9 @@ for Go and TypeScript. A missing file fails even if excluding it from the declar
 would give the policy a passing verdict.
 
 The coverage inventory excludes vendored indexers, the separate
-`viewer/map-scene/proof` prototype and generated browser bindings. The Rust snapshots
-can omit test support loaded through `include!` under `crates/*/tests/`. The Go
-snapshot uses the default build tags. The browser's separate tests run with the viewer
-gate. Tests present in a snapshot are checked with the exceptions in its declaration.
+`viewer/map-scene/proof` prototype and generated browser bindings. The Go snapshot uses
+the default build tags. The browser's separate tests run with the viewer gate. Tests
+present in a snapshot are checked with the exceptions in its declaration.
 
 Cargo metadata checks dependencies crossing the two Rust workspaces, including the
 native-only development dependency from the viewer model to the engine core. A

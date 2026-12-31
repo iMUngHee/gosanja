@@ -1,22 +1,38 @@
 use ra_ap_hir::Crate;
 use ra_ap_ide::{
-    Analysis, FileId, FileRange, LineCol, LineIndex, RootDatabase, StaticIndex, StaticIndexedFile,
-    TextRange, TokenId,
+    Analysis, FileId, FileRange, RootDatabase, StaticIndex, StaticIndexedFile, TextRange, TokenId,
 };
 use ra_ap_ide_db::line_index;
 use ra_ap_vfs::{AbsPath, Vfs};
 use rustc_hash::FxHashSet;
 use scip::types::{Document, Occurrence, PositionEncoding, SymbolInformation, SymbolRole};
 
+use super::included::{Included, Name};
 use super::names::Names;
-use super::source::{location, relative_path};
+use super::source::{location, relative_path, scip_range};
 use super::symbols::{ScopeProposal, SymbolGenerator, TokenSymbols, information};
+use crate::index::files::Calls;
 
-/// Some files to index together: as one crate sees them when `unit` names it, with the label
-/// its documents and local symbols carry.
+/// Whose view of its files an index part takes.
+#[derive(Debug, Clone)]
+pub enum View {
+    /// For each file that of a crate with a module written in it.
+    Any,
+    /// The crate's.
+    Of(Crate),
+    /// The crate's, with the label that its documents and local symbols carry.
+    Unit(Crate, String),
+}
+
+/// Some files to index together.
 #[derive(Debug, Clone)]
 pub struct Part {
-    pub unit: Option<(Crate, String)>,
+    pub view: View,
+    /// Whether an earlier part has each of `files`, as what another `include!` expands to or as
+    /// a module's file.
+    pub again: bool,
+    /// The calls that the included ones among `files` are indexed for.
+    pub calls: Calls,
     pub files: Vec<FileId>,
 }
 
@@ -38,7 +54,12 @@ pub(super) struct ItemOccurrence {
 
 pub(super) struct IndexedDocument {
     pub(super) file: FileId,
+    /// The unit's label, which the document's path starts with.
+    pub(super) label: Option<String>,
+    /// Whether an earlier document is of the same file.
+    pub(super) again: bool,
     pub(super) document: Document,
+    pub(super) included: Option<Included>,
     pub(super) pending: Vec<Pending>,
     pub(super) items: Vec<ItemOccurrence>,
 }
@@ -60,42 +81,86 @@ pub(super) fn index_part(
     part: &Part,
     names: &Names<'_>,
 ) -> Output {
-    let mut si = match &part.unit {
-        Some((krate, _)) => StaticIndex::compute_files_in_crate(analysis, *krate, &part.files),
+    let (krate, label) = match &part.view {
+        View::Any => (None, None),
+        View::Of(krate) => (Some(*krate), None),
+        View::Unit(krate, label) => (Some(*krate), Some(label)),
+    };
+    let mut si = match krate {
+        Some(krate) => {
+            let include = |file| part.calls.get(file).map(|call| call.id);
+            let files = part.files.iter().map(|file| (*file, include(file)));
+            StaticIndex::compute_files_in_crate(analysis, krate, files)
+        }
         None => StaticIndex::compute_files(analysis, &part.files, false),
     };
-    let unit = part.unit.as_ref().map(|(krate, _)| *krate);
 
-    let mut output = Output {
-        excluded: super::Excluded::filter(analysis, db, vfs, root, unit, &mut si.files),
-        unit: part.unit.is_some(),
-        documents: Vec::new(),
-        externals: Vec::new(),
+    let excluded = super::Excluded::filter(analysis, db, vfs, root, krate, &mut si.files);
+    let files = std::mem::take(&mut si.files);
+    let mut reader = Reader {
+        db,
+        vfs,
+        root,
+        part,
+        label,
+        si: &si,
+        symbols: SymbolGenerator::new(names),
+        referenced: FxHashSet::default(),
+        emitted: FxHashSet::default(),
     };
-    // Tokens that an occurrence refers to, and tokens whose information is with a document.
-    let mut referenced: FxHashSet<TokenId> = FxHashSet::default();
-    let mut emitted: FxHashSet<TokenId> = FxHashSet::default();
-    let mut symbols = SymbolGenerator::new(names);
+    let documents = files
+        .into_iter()
+        .filter_map(|file| reader.document(file))
+        .collect();
+    Output {
+        excluded,
+        unit: label.is_some(),
+        documents,
+        externals: reader.undefined(),
+    }
+}
 
-    for StaticIndexedFile {
-        file_id, tokens, ..
-    } in std::mem::take(&mut si.files)
-    {
-        symbols.local_count = 0;
-        let Some(path) = relative_path(vfs, root, file_id) else {
-            continue;
-        };
-        let lines = line_index(db, file_id);
-        let path = match &part.unit {
-            Some((_, unit)) => format!("{unit}/{path}"),
+/// Turns the analyser's tokens of a part's files into documents.
+struct Reader<'a, 'n> {
+    db: &'a RootDatabase,
+    vfs: &'a Vfs,
+    root: &'a AbsPath,
+    part: &'a Part,
+    label: Option<&'a String>,
+    si: &'a StaticIndex<'a>,
+    symbols: SymbolGenerator<'n>,
+    /// Tokens that an occurrence refers to.
+    referenced: FxHashSet<TokenId>,
+    /// Tokens whose information is with a document.
+    emitted: FxHashSet<TokenId>,
+}
+
+impl Reader<'_, '_> {
+    fn document(&mut self, file: StaticIndexedFile) -> Option<IndexedDocument> {
+        let StaticIndexedFile {
+            file_id, tokens, ..
+        } = file;
+        self.symbols.local_count = 0;
+        let path = relative_path(self.vfs, self.root, file_id)?;
+        let lines = line_index(self.db, file_id);
+        let path = match self.label {
+            Some(label) => format!("{label}/{path}"),
             None => path,
         };
         let mut occurrences = Vec::new();
         let mut pending = Vec::new();
         let mut items = Vec::new();
+        let mut names = Vec::new();
 
+        let whole = TextRange::up_to(lines.len());
         for (range, id) in tokens {
-            let token = si.tokens.get(id).expect("a token of this index");
+            let token = self.si.tokens.get(id).expect("a token of this index");
+            let definition = token.definition == Some(FileRange { file_id, range });
+            // The analyser names the module of a file over the whole of its text. The module of
+            // an included file is written in another one.
+            if range == whole && !definition {
+                continue;
+            }
             // A token without a moniker has no symbol to give an occurrence.
             let Some(TokenSymbols {
                 symbol,
@@ -103,13 +168,13 @@ pub(super) fn index_part(
                 inherent_impl,
                 proposal,
                 enclosing_definition,
-            }) = symbols.of(id, token)
+            }) = self.symbols.of(id, token)
             else {
                 continue;
             };
             let defined_here = token.definition.is_some_and(|def| def.file_id == file_id);
             if defined_here {
-                if emitted.insert(id) {
+                if self.emitted.insert(id) {
                     pending.push(Pending {
                         information: information(symbol.clone(), enclosing_symbol, token),
                         inherent_impl,
@@ -119,22 +184,27 @@ pub(super) fn index_part(
                     });
                 }
             } else {
-                referenced.insert(id);
+                self.referenced.insert(id);
             }
-            let definition = token.definition == Some(FileRange { file_id, range });
-            if let Some(site) = token.definition
-                && !symbol.starts_with("local ")
-            {
-                items.push(ItemOccurrence {
+            let body = token
+                .definition_body
+                .filter(|body| body.file_id == file_id)
+                .map(|body| body.range);
+            if !symbol.starts_with("local ") {
+                if let Some(site) = token.definition {
+                    items.push(ItemOccurrence {
+                        occurrence: occurrences.len(),
+                        definition: site,
+                        proposal,
+                    });
+                }
+                names.push(Name {
                     occurrence: occurrences.len(),
-                    definition: site,
-                    proposal,
+                    range,
+                    definition,
+                    body,
                 });
             }
-            let enclosing_range = match token.definition_body {
-                Some(body) if body.file_id == file_id => scip_range(lines, body.range),
-                _ => Vec::new(),
-            };
             occurrences.push(Occurrence {
                 range: scip_range(lines, range),
                 symbol,
@@ -143,15 +213,19 @@ pub(super) fn index_part(
                 } else {
                     0
                 },
-                enclosing_range,
+                enclosing_range: body.map_or_else(Vec::new, |body| scip_range(lines, body)),
                 ..Occurrence::default()
             });
         }
         if occurrences.is_empty() {
-            continue;
+            return None;
         }
-        output.documents.push(IndexedDocument {
+        let call = self.part.calls.get(&file_id);
+        Some(IndexedDocument {
             file: file_id,
+            label: self.label.cloned(),
+            again: self.part.again,
+            included: call.map(|call| Included::new(*call, &names)),
             document: Document {
                 relative_path: path,
                 language: "rust".to_owned(),
@@ -161,53 +235,34 @@ pub(super) fn index_part(
             },
             pending,
             items,
-        });
+        })
     }
 
-    output.externals = undefined(&si, &mut symbols, &referenced, &emitted);
-    output
-}
-
-/// The symbols that a part's files refer to and do not define, with where each is defined.
-fn undefined(
-    si: &StaticIndex<'_>,
-    symbols: &mut SymbolGenerator<'_>,
-    referenced: &FxHashSet<TokenId>,
-    emitted: &FxHashSet<TokenId>,
-) -> Vec<(FileId, SymbolInformation, TextRange)> {
-    let mut externals = Vec::new();
-    for id in referenced.difference(emitted) {
-        let token = si.tokens.get(*id).expect("a token of this index");
-        let Some(definition) = token.definition else {
-            continue;
-        };
-        let TokenSymbols {
-            symbol,
-            enclosing_symbol,
-            ..
-        } = symbols
-            .of(*id, token)
-            .expect("a referenced token has a symbol");
-        if symbol.starts_with("local ") {
-            continue;
+    /// The symbols that the files refer to and do not define, with where each is defined.
+    fn undefined(mut self) -> Vec<(FileId, SymbolInformation, TextRange)> {
+        let mut externals = Vec::new();
+        for id in self.referenced.difference(&self.emitted) {
+            let token = self.si.tokens.get(*id).expect("a token of this index");
+            let Some(definition) = token.definition else {
+                continue;
+            };
+            let TokenSymbols {
+                symbol,
+                enclosing_symbol,
+                ..
+            } = self
+                .symbols
+                .of(*id, token)
+                .expect("a referenced token has a symbol");
+            if symbol.starts_with("local ") {
+                continue;
+            }
+            externals.push((
+                definition.file_id,
+                information(symbol, enclosing_symbol, token),
+                definition.range,
+            ));
         }
-        externals.push((
-            definition.file_id,
-            information(symbol, enclosing_symbol, token),
-            definition.range,
-        ));
-    }
-    externals
-}
-
-/// A range as SCIP writes it: three numbers when it stays on one line, four otherwise.
-fn scip_range(lines: &LineIndex, range: TextRange) -> Vec<i32> {
-    let LineCol { line, col } = lines.line_col(range.start());
-    let end = lines.line_col(range.end());
-    let number = |value: u32| i32::try_from(value).expect("a position that fits SCIP's range");
-    if line == end.line {
-        vec![number(line), number(col), number(end.col)]
-    } else {
-        vec![number(line), number(col), number(end.line), number(end.col)]
+        externals
     }
 }

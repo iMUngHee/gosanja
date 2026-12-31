@@ -15,8 +15,7 @@
 {"from":"cargo:rust-targets:build/main().","to":"cargo:rust-targets:build/build_m/","rel":"ref","roles":[],"sites":[["build.rs",2,12,2,19]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:build/main().","to":"cargo:rust-targets:build/build_m/f().","rel":"ref","roles":[],"sites":[["build.rs",2,21,2,22]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:example/e/","to":"cargo:rust-targets:example/e/e_t/","rel":"ref","roles":[],"sites":[["examples/e.rs",2,4,2,7]],"src":"core:reference-in-body"}
-{"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:lib/a/","rel":"ref","roles":[],"sites":[["src/lib.rs",0,4,0,5]],"src":"core:reference-in-body"}
-{"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:lib/alias/","rel":"ref","roles":[],"sites":[["src/lib.rs",2,4,2,9]],"src":"core:reference-in-body"}
+{"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:lib/a/","rel":"ref","roles":[],"sites":[["src/lib.rs",0,4,0,5],["src/lib.rs",2,4,2,9]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:lib/opt/","rel":"ref","roles":[],"sites":[["src/lib.rs",4,4,4,7]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:lib/tests/","rel":"ref","roles":[],"sites":[["src/lib.rs",6,4,6,9]],"src":"core:reference-in-body"}
 {"from":"cargo:rust-targets:lib/","to":"cargo:rust-targets:shared/shared/","rel":"ref","roles":[],"sites":[["src/lib.rs",37,4,37,10]],"src":"core:reference-in-body"}

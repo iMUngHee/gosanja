@@ -1,10 +1,11 @@
 //! The adapter's own child: it loads the project a request names with rust-analyzer's
 //! libraries, as rust-analyzer's `scip` command would, and writes the index.
 
-use super::scip::{self, Part, WORKERS};
+use super::files::{self, Files};
+use super::scip::{self, Part, View, WORKERS};
 use ::scip::types::{Metadata, TextEncoding, ToolInfo};
 use ra_ap_cfg::{CfgAtom, CfgDiff};
-use ra_ap_ide::{AnalysisHost, RootDatabase, StaticIndex, VendoredLibrariesConfig};
+use ra_ap_ide::{AnalysisHost, RootDatabase};
 use ra_ap_ide_db::base_db::{CrateOrigin, ProcMacroLoadingError};
 use ra_ap_intern::Symbol;
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace};
@@ -14,7 +15,7 @@ use ra_ap_project_model::{
 use ra_ap_vfs::{AbsPathBuf, Vfs};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The analyser's name in an index and in the adapter's result.
@@ -22,7 +23,7 @@ pub const TOOL: &str = "rust-analyzer";
 
 /// The libraries' version and the number of the patch set applied to it
 /// (`adapters/rust/analyser/pin.toml`).
-pub const VERSION: &str = "0.0.373+gosanja.4";
+pub const VERSION: &str = "0.0.373+gosanja.5";
 
 /// The variable that limits glibc's allocator to so many arenas.
 ///
@@ -300,17 +301,8 @@ fn index(request: &Request) -> Result<(), Failure> {
         text_document_encoding: TextEncoding::UTF8.into(),
         ..Metadata::default()
     };
-    let parts = match &request.unit {
-        None => {
-            let analysis = host.analysis();
-            let files = StaticIndex::files_to_index(
-                &analysis,
-                VendoredLibrariesConfig::Included {
-                    workspace_root: &root.clone().into(),
-                },
-            );
-            scip::parts(None, &vfs, &files)
-        }
+    let (parts, unread) = match &request.unit {
+        None => whole(&host, &vfs, &root),
         Some(entry) => units(&host, &vfs, &root, entry),
     };
     eprintln!(
@@ -318,7 +310,7 @@ fn index(request: &Request) -> Result<(), Failure> {
         parts.iter().map(|part| part.files.len()).sum::<usize>(),
         std::env::var(ARENAS).unwrap_or_default()
     );
-    let (index, excluded) = scip::index(
+    let (index, mut excluded) = scip::index(
         &mut host,
         &vfs,
         &root,
@@ -330,6 +322,7 @@ fn index(request: &Request) -> Result<(), Failure> {
         },
         &mut |_| (),
     );
+    excluded.unread = unread;
     std::fs::write(
         request.output.with_extension("inactive"),
         serde_json::to_vec(&excluded).map_err(|e| e.to_string())?,
@@ -340,28 +333,42 @@ fn index(request: &Request) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The parts of the whole project's files, and the included files that they leave out.
+fn whole(host: &AnalysisHost, vfs: &Vfs, root: &AbsPathBuf) -> (Vec<Part>, BTreeSet<String>) {
+    let files = Files::of(host, vfs, root);
+    let mut parts = scip::parts(&View::Any, vfs, &files.modules);
+    for compiled in &files.others {
+        parts.extend(scip::crate_parts(&View::Of(compiled.krate), vfs, compiled));
+    }
+    (parts, files.unread)
+}
+
 /// The parts of the crates whose environment has `entry`, each crate under the label the
-/// entry holds: the crate's files among those the `scip` command would index.
-fn units(host: &AnalysisHost, vfs: &Vfs, root: &AbsPathBuf, entry: &str) -> Vec<Part> {
-    let analysis = host.analysis();
+/// entry holds, and the included files that they leave out.
+fn units(
+    host: &AnalysisHost,
+    vfs: &Vfs,
+    root: &AbsPathBuf,
+    entry: &str,
+) -> (Vec<Part>, BTreeSet<String>) {
     let db = host.raw_database();
-    let crates = StaticIndex::crate_files(
-        &analysis,
-        VendoredLibrariesConfig::Included {
-            workspace_root: &root.clone().into(),
-        },
-    );
-    crates
+    let (crates, unread) = files::by_crate(host, vfs, root);
+    let parts = crates
         .into_iter()
-        .filter_map(|(krate, files)| {
+        .filter_map(|compiled| {
             let label = ra_ap_hir::attach_db(db, || {
-                let base: ra_ap_ide_db::base_db::Crate = krate.into();
+                let base: ra_ap_ide_db::base_db::Crate = compiled.krate.into();
                 base.env(db).get(entry)
             })?;
-            Some(scip::parts(Some(&(krate, label)), vfs, &files))
+            Some(scip::crate_parts(
+                &View::Unit(compiled.krate, label),
+                vfs,
+                &compiled,
+            ))
         })
         .flatten()
-        .collect()
+        .collect();
+    (parts, unread)
 }
 
 /// Whether a macro crate's load result means macros are missing from the index. A crate that

@@ -18,7 +18,7 @@ use ide_db::{
 };
 use stdx::never;
 use syntax::{
-    AstNode, AstPtr, SyntaxNode, TextRange,
+    AstNode, AstPtr, SyntaxNode, SyntaxToken, TextRange,
     ast::{self, HasName},
 };
 
@@ -922,7 +922,9 @@ pub(crate) fn orig_range_with_focus_r(
     let def_range = || hir_file.macro_file().unwrap().loc(db).def.definition_range(db);
 
     // FIXME: Also make use of the syntax context to determine which site we are at?
-    let value_range = InFile::new(hir_file, value).original_node_file_range_opt(db);
+    let value_range = InFile::new(hir_file, value)
+        .original_node_file_range_opt(db)
+        .or_else(|| included_node(db, hir_file, value));
     let ((call_site_range, call_site_focus), def_site) =
         match InFile::new(hir_file, name).original_node_file_range_opt(db) {
             // call site name
@@ -1025,6 +1027,28 @@ pub(crate) fn orig_range_with_focus_r(
             )
         }),
     }
+}
+
+/// The range in an included file of a node that holds other items. A span counts from the item
+/// it is in, so the node's first and last tokens are mapped on their own.
+fn included_node(
+    db: &RootDatabase,
+    hir_file: HirFileId,
+    value: TextRange,
+) -> Option<(hir::FileRange, span::SyntaxContext)> {
+    if !hir_file.macro_file()?.is_include_macro(db) {
+        return None;
+    }
+    let node = hir_file.parse_or_expand(db).covering_element(value).into_node()?;
+    let token = |token: Option<SyntaxToken>| {
+        InFile::new(hir_file, token?.text_range()).original_node_file_range_opt(db)
+    };
+    let (first, ctxt) = token(node.first_token())?;
+    let (last, _) = token(node.last_token())?;
+    (first.file_id == last.file_id).then(|| {
+        let range = first.range.cover(last.range);
+        (hir::FileRange { file_id: first.file_id, range }, ctxt)
+    })
 }
 
 fn orig_range(

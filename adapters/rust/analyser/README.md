@@ -30,9 +30,12 @@ exception.
 | --- | --- | --- |
 | `ra_ap_ide-1-static-index-files.patch` | a static index for a chosen list of files, and for the files of one crate | not sent |
 | `ra_ap_hir-1-file-in-crate.patch` | a file that several crates compile is resolved in the crate asked for | not sent |
+| `ra_ap_hir-2-file-in-include.patch` | every `include!` call of a crate with the path it names, and a file resolved as what one of them expands to, without a search through the whole expansion for each token | not sent |
 | `ra_ap_ide-2-format-string-references.patch` | a name written inside a format string refers to its definition | https://github.com/rust-lang/rust-analyzer/pull/23717, closed without merging |
 | `ra_ap_ide-3-function-item-scope.patch` | the compiler-proven owner of an item declared directly in a named function body, for the item and all it owns | not sent |
 | `ra_ap_ide-4-tuple-fields.patch` | the definition of a tuple's field, which no token names, at the field's type | not sent |
+| `ra_ap_ide-5-included-items.patch` | an item of an included file that holds other items is defined in that file, not at the `include!` | not sent |
+| `ra_ap_ide-6-file-in-include.patch` | the index of a file for a chosen `include!` call | not sent |
 
 The symbols are not rust-analyzer's own. The adapter takes a definition's package and path from
 its moniker and spells the symbol in `../src/index/scip/names.rs` and `../src/target.rs`, with the rule in

@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 pub struct Excluded {
     pub files: BTreeSet<String>,
     pub regions: BTreeSet<Site>,
+    /// Files of this build that `include!` takes in and that are not indexed for each call.
+    #[serde(default)]
+    pub unread: BTreeSet<String>,
 }
 
 // Hold all non-platform atoms fixed. For example, changing the target cannot enable
@@ -108,6 +111,7 @@ impl Excluded {
     pub(super) fn extend(&mut self, other: Self) {
         self.files.extend(other.files);
         self.regions.extend(other.regions);
+        self.unread.extend(other.unread);
     }
 
     pub(super) fn filter(

@@ -8,6 +8,7 @@ exclude = [
   "adapters/rust/src/build/cache/tests.rs",
   "adapters/rust/src/build/scripts/tests.rs",
   "adapters/rust/src/build/units/tests.rs",
+  "adapters/rust/src/index/files/tests.rs",
   "adapters/rust/src/index/scip/tests.rs",
   "adapters/rust/src/ownership/tests.rs",
 ]
@@ -57,12 +58,16 @@ name = "index-load"
 paths = ["adapters/rust/src/index.rs", "adapters/rust/src/index/load.rs"]
 
 [[module]]
+name = "index-files"
+paths = ["adapters/rust/src/index/files.rs"]
+
+[[module]]
 name = "scip"
 paths = ["adapters/rust/src/index/scip.rs"]
 
 [[module]]
 name = "scip-part"
-paths = ["adapters/rust/src/index/scip/part.rs", "adapters/rust/src/index/scip/symbols.rs"]
+paths = ["adapters/rust/src/index/scip/included.rs", "adapters/rust/src/index/scip/part.rs", "adapters/rust/src/index/scip/symbols.rs"]
 
 [[module]]
 name = "scip-shared"
@@ -126,13 +131,18 @@ allowed = [
   { from = "calls", to = "path" },
   { from = "calls", to = "syntax" },
   { from = "syntax", to = "path" },
+  { from = "index-load", to = "index-files" },
   { from = "index-load", to = "scip" },
   { from = "index-load", to = "scip-part" },
   { from = "index-load", to = "scip-shared" },
+  { from = "index-files", to = "path" },
+  { from = "index-files", to = "scip-shared" },
+  { from = "scip", to = "index-files" },
   { from = "scip", to = "scip-merge" },
   { from = "scip", to = "scip-names" },
   { from = "scip", to = "scip-part" },
   { from = "scip", to = "scip-shared" },
+  { from = "scip-part", to = "index-files" },
   { from = "scip-part", to = "scip-names" },
   { from = "scip-part", to = "scip-shared" },
   { from = "scip-merge", to = "scip-part" },

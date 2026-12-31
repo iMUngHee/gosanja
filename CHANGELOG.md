@@ -24,6 +24,31 @@ change may break compatibility, and an entry here says so when it does.
   readers may hold a check on that code as they do for an unknown base skip.
   The adapter contract and snapshot and structure report schemas are unchanged.
 
+### Rust files taken in with `include!`
+
+Re-index Rust projects. A forbidden reference in a file that `include!`
+takes in used to pass `gosanja structure check`, because the file was not in
+the index and nothing said so.
+
+- A `.rs` file whose items `include!` writes into a module is indexed. Its
+  definitions and references stand in that file, so a structure policy judges
+  them by the file's own path. A reference outside its definitions, such as a
+  `use` at its top, stands at the call. A file that several places take in is
+  analysed for each.
+- A file that `include!` takes in inside an item, such as an expression in a
+  function, or through a macro, gets a base `skipped-file` gap with the new
+  code `included-source` when it names anything. So does an included file with
+  another extension, such as `items.in`, or from outside the package. A check
+  that depends on it is held.
+- Code in a file that several targets compile, such as `tests/support/mod.rs`,
+  refers to what it names in each of them. Only the first target's
+  `crate::` items were recorded before.
+- A file at several module paths has one name for each definition, and
+  references from every path reach it. They used to end in an external symbol
+  for all paths but one. Keys of such definitions can change from one path to
+  another. A diff against an earlier snapshot shows them as removed and added.
+- `rust-analyzer 0.0.373+gosanja.5` is the analyser's new patch set.
+
 ## 0.11.1
 
 Re-index TypeScript projects. `gosanja impact` now follows objects and

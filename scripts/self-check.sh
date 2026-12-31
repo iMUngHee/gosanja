@@ -89,12 +89,12 @@ cargo metadata --no-deps --locked --offline --format-version 1 \
 # The workspace snapshot also includes tests, except those disabled on this host.
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 : >"$work/inactive-tests"
-for owner in build/cache build/scripts build/units index/scip ownership; do
+for owner in build/cache build/scripts build/units index/files index/scip ownership; do
     source=adapters/rust/src/$owner.rs
     test_file=adapters/rust/src/$owner/tests.rs
     if [ ! -f "$test_file" ] || ! awk -v host="$rust_host" -v file="$test_file" '
         { sub(/\r$/, "") }
-        /^mod tests;$/ {
+        /^(pub\(super\) )?mod tests;$/ {
             declarations++
             if (previous == "#[cfg(test)]" || previous == "#[cfg(all(test, unix))]") guarded++
             if (previous == "#[cfg(all(test, unix))]" && host ~ /-windows-/) print file

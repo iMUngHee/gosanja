@@ -24,8 +24,10 @@ bound to that declaration, and nothing is claimed about what runs.
 ## Source ownership
 
 `src/index/load.rs` loads the analyser database and supplies files to the
-SCIP scheduler in `src/index/scip.rs`. Part emission and symbol construction
-live in `src/index/scip/part.rs` and `src/index/scip/symbols.rs`. The names of definitions
+SCIP scheduler in `src/index/scip.rs`. Which files those are, and which `include!`
+calls take them in, is decided in `src/index/files.rs`. Part emission and symbol construction
+live in `src/index/scip/part.rs` and `src/index/scip/symbols.rs`, and what an included file
+refers to outside its definitions is placed in `src/index/scip/included.rs`. The names of definitions
 are decided in `src/index/scip/names.rs`, with the targets' part in `src/target.rs`. Ordered
 publication and decisions about ownership across views live in
 `src/index/scip/merge.rs` and `src/index/scip/scoped.rs`. The build module
@@ -79,8 +81,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.373 with five patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.4`, the last number counting the patch sets. It reads the
+0.0.373 with eight patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.373+gosanja.5`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -192,11 +194,47 @@ first-match semantics for braced arms. It records disabled arms separately,
 follows written module declarations in them and checks Cargo crate roots for
 inner conditions, including roots of integration tests and examples.
 
-This does not enumerate files introduced by macro expansion or `include!`,
-nonstandard macro syntax, or code gated only by features or custom cfgs. When the
+This does not enumerate files introduced by macro expansion or by an `include!`
+in disabled code, nonstandard macro syntax, or code gated only by features or
+custom cfgs. When the
 file inventories still disagree, see the [comparison checks](../structure-policy.md#checking-several-builds-of-one-revision).
 A target can have different build
 dependencies. Check any build diagnostics before relying on the index.
+
+### Files taken in with `include!`
+
+A `.rs` file of a package whose items `include!` writes into a module has a document of its
+own. Its definitions belong to that module and have their position in the included file.
+`gosanja structure` therefore places what the file refers to under the file's own path, as
+it does for a module's file.
+
+A reference outside all definitions of the included file, such as a `use` at its top, stands
+at the argument of the `include!` call. The module that holds the call is what refers
+there. When that call is itself in an included file and outside its definitions, the
+reference moves on to the call that takes that file in.
+
+Several calls can take in one file, and a target can include a file that is another one's
+module, as a build script does with `include!("src/cli.rs")`. The file is analysed for each
+call. It has one document, which holds what each of its names refers to in any of these
+places. Its definitions are named after one place (see "How definitions are named").
+
+Not analysed are:
+
+- a file taken in inside an item, such as an expression in `let table = include!("table.rs");`
+  or the length in `[u8; include!("length.rs")]`
+- a file taken in by a call that a macro writes, or in a module that an attribute macro rewrites
+- a file that the analyser does not load: one with another extension, such as `items.in`, one
+  outside the packages, one in another package, and what only such a file takes in
+
+The adapter finds these calls in what the compiler's macros expand to, so a call among the
+arguments of `println!` counts too. Each such file under the root that holds a name gets a file
+gap with the code `included-source`, because what it refers to there is not in the index. A file
+of literals alone gets none. A file also gets the gap when another call takes it in as a module's
+items and it has a document for that. When a file that is not loaded takes in others,
+it alone gets the gap.
+
+Files that a build script writes to its `OUT_DIR` lie outside the root and have neither a
+document nor a gap. `include_str!` and `include_bytes!` take in data, which is not indexed.
 
 ### Choosing build facts
 
@@ -447,16 +485,19 @@ and so is `shared/`. Definitions of dependencies and of the standard library are
 way, `cargo:core:lib/mem/`.
 
 `shared/` stands for the case that two or more targets of one package mount one file at the same
-module path, for example `mod support;` in several integration tests, and a file that several
-targets take in with `include!`. The definition is then one entity that every target's references
+module path, for example `mod support;` in several integration tests, or take one file in with
+`include!` at the same module path. The definition is then one entity that every target's references
 name. Its key does not list the targets. The rules at the edges:
 
 - Sharing is a property of the file and its module path, read from the module trees of all
   targets and not from who refers to what. An item of a shared file that `#[cfg]` leaves in
   one target only is still under `shared/`.
-- One file at two module paths is not shared. Its definitions are recorded once, under one of
-  the targets, and a reference from the other target names a symbol that the snapshot lists as
-  external.
+- One file can be at several module paths, by `#[path]` or by `include!`. Its definitions are
+  recorded once, under one of the paths, and references from every place name them so. A
+  module comes before an `include!`, then the library, a procedural macro crate, the binaries,
+  the integration tests, the benchmarks, the examples and the build script, then the targets'
+  names and the paths in alphabetical order. The definitions are under `shared/` when several
+  targets have the file at the path that is chosen.
 - rust-analyzer gives an item of an `extern` block without its modules. It is named by the file:
   `bin/server/outside().` when one target compiles the file, `shared/outside().` when several do.
 - Code in a shared file can name something that differs between the targets, such as `crate`,

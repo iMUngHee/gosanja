@@ -415,13 +415,14 @@ pub enum VendoredLibrariesConfig<'a> {
 }
 
 impl<'a> StaticIndex<'a> {
-    fn add_file(&mut self, file_id: FileId) {
+    fn add_file(&mut self, file_id: FileId, include: Option<hir::MacroCallId>) {
         let folds = self.analysis.folding_ranges(file_id, true).unwrap();
         // hovers
         let sema = hir::Semantics::new(self.db);
         if let Some(krate) = self.krate {
             sema.set_preferred_crate(krate);
         }
+        sema.set_include(file_id, include);
         let current_crate: Option<Crate> =
             self.krate.or_else(|| crates_for(self.db, file_id).pop().map(Into::into));
         let root = sema.parse_guess_edition(file_id).syntax().clone();
@@ -612,7 +613,7 @@ impl<'a> StaticIndex<'a> {
                 krate: None,
             };
             for file_id in files {
-                this.add_file(*file_id);
+                this.add_file(*file_id, None);
             }
             this
         })
@@ -648,11 +649,12 @@ impl<'a> StaticIndex<'a> {
         })
     }
 
-    /// Index `files` as `krate` sees them.
+    /// Index `files` as `krate` sees them, each as what an `include!` call expands to or as the
+    /// file of a module.
     pub fn compute_files_in_crate(
         analysis: &'a Analysis,
         krate: Crate,
-        files: &[FileId],
+        files: impl IntoIterator<Item = (FileId, Option<hir::MacroCallId>)>,
     ) -> StaticIndex<'a> {
         let db = &analysis.db;
         hir::attach_db(db, || {
@@ -665,8 +667,8 @@ impl<'a> StaticIndex<'a> {
                 def_map: Default::default(),
                 krate: Some(krate),
             };
-            for file_id in files {
-                this.add_file(*file_id);
+            for (file_id, include) in files {
+                this.add_file(file_id, include);
             }
             this
         })

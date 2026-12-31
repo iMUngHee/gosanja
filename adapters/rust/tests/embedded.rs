@@ -31,6 +31,9 @@ mod local_closures;
 #[path = "embedded/macro_arguments.rs"]
 mod macro_arguments;
 
+#[path = "embedded/source_files.rs"]
+mod source_files;
+
 #[path = "embedded/test_marks.rs"]
 mod test_marks;
 
@@ -44,7 +47,7 @@ use std::path::Path;
 use std::process::Output;
 use support::{Case, shipped_binary};
 
-const TOOL: &str = "0.0.373+gosanja.4";
+const TOOL: &str = "0.0.373+gosanja.5";
 
 /// One run of the analyser at a time, across the test programs of a run: each takes about half
 /// a gibibyte, and a test runner starts as many tests as the host has threads.

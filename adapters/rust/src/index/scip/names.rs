@@ -16,23 +16,29 @@ use crate::target::{Target, namespace, normalize_kind, shared};
 /// A package's name and version.
 type PackageId = (String, Option<String>);
 
-/// One crate's use of a file: as the module at a path from the crate's root, or, without a
-/// path, written into some module with `include!`.
+/// One crate's use of a file.
 struct Place {
     package: PackageId,
     target: Target,
-    module: Option<Vec<String>>,
+    /// The path from the crate's root of the module that the file is or is written into.
+    module: Vec<String>,
+    /// Whether the file is written into the module with `include!`.
+    included: bool,
 }
 
 impl Place {
+    /// Orders the uses of a file, whose definitions are named after the first.
+    fn rank(&self) -> impl Ord + '_ {
+        (self.included, self.target.rank(), &self.module)
+    }
+
     fn holds(&self, path: &[Descriptor]) -> bool {
-        self.module.as_ref().is_none_or(|module| {
-            module.len() <= path.len()
-                && module
-                    .iter()
-                    .zip(path)
-                    .all(|(name, descriptor)| *descriptor == namespace(name))
-        })
+        self.module.len() <= path.len()
+            && self
+                .module
+                .iter()
+                .zip(path)
+                .all(|(name, descriptor)| *descriptor == namespace(name))
     }
 }
 
@@ -91,22 +97,18 @@ impl<'a> Names<'a> {
             named.push(target.clone());
         }
         for module in krate.modules(db) {
-            let place = |module| Place {
-                package: package.clone(),
-                target: target.clone(),
-                module,
-            };
-            if let Some(file) = module.as_source_file_id(db) {
+            let own = module.as_source_file_id(db).map(|file| (file, false));
+            let included = module.included_files(db).map(|file| (file, true));
+            for (file, included) in own.into_iter().chain(included) {
                 self.places
                     .entry(file.file_id(db))
                     .or_default()
-                    .push(place(Some(path(db, module))));
-            }
-            for file in module.included_files(db) {
-                self.places
-                    .entry(file.file_id(db))
-                    .or_default()
-                    .push(place(None));
+                    .push(Place {
+                        package: package.clone(),
+                        target: target.clone(),
+                        module: path(db, module),
+                        included,
+                    });
             }
         }
     }
@@ -133,6 +135,8 @@ impl<'a> Names<'a> {
             .flatten()
             .filter(|place| place.package == published)
             .collect();
+        let mut module: &[String] = &[];
+        let mut path = path;
         let target = if let Some(compiled) = compiled {
             let target = unit
                 .or_else(|| {
@@ -146,13 +150,18 @@ impl<'a> Names<'a> {
             let own = places
                 .iter()
                 .filter(|place| place.target == target && place.holds(path))
-                .max_by_key(|place| place.module.as_ref().map(Vec::len));
-            let shared = own.is_some_and(|own| {
+                .max_by_key(|place| place.module.len());
+            let name = own.and_then(|own| {
+                path = &path[own.module.len()..];
+                places.iter().min_by_key(|place| place.rank())
+            });
+            name.map_or(Some(target), |name| {
+                module = &name.module;
                 places
                     .iter()
-                    .any(|place| place.target != target && place.module == own.module)
-            });
-            (!shared).then_some(target)
+                    .all(|place| place.target == name.target || place.module != name.module)
+                    .then(|| name.target.clone())
+            })
         } else {
             // rust-analyzer names an item of an `extern` block by its own name alone, without
             // the target and the modules it is in, so only the file can tell.
@@ -165,9 +174,10 @@ impl<'a> Names<'a> {
             }
         };
         let mut descriptors = target.map_or_else(
-            || shared(path.is_empty()),
+            || shared(module.is_empty() && path.is_empty()),
             |target| target.descriptors().collect(),
         );
+        descriptors.extend(module.iter().map(|name| namespace(name)));
         descriptors.extend_from_slice(path);
         Symbol {
             scheme: "rust-analyzer".into(),

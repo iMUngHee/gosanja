@@ -5,6 +5,7 @@ use ra_ap_ide_db::line_index;
 use ra_ap_vfs::{AbsPath, Vfs};
 use scip::types::{Index, SymbolInformation};
 
+use super::included::{self, Placed};
 use super::part::{IndexedDocument, Output, Pending};
 use super::scope::Options;
 use super::scoped::{rewrite, scoped_symbols};
@@ -30,8 +31,8 @@ impl Merge {
         self.units |= output.unit;
         for document in output.documents {
             assert!(
-                self.files.insert(document.file) || self.units,
-                "a file is indexed once unless several crates compile it"
+                self.files.insert(document.file) || self.units || document.again,
+                "a file is indexed once unless several crates or calls take it in"
             );
             self.documents.push(document);
         }
@@ -58,10 +59,13 @@ impl Merge {
         let mut documents = Vec::with_capacity(self.documents.len());
         for (part, published) in self.documents.into_iter().zip(published) {
             let IndexedDocument {
+                file,
+                label,
+                again,
                 mut document,
+                included,
                 pending,
                 items,
-                ..
             } = part;
             if published {
                 for item in items {
@@ -94,6 +98,9 @@ impl Merge {
                         rewrite(&scoped, options.split, &mut information.symbol, definition);
                     }
                 }
+                if again && (local || self.written.contains(&information.symbol)) {
+                    continue;
+                }
                 if !local && !self.written.insert(information.symbol.clone()) {
                     // Inherent impls of one type share a symbol; only the first one's
                     // information is written. Any other repeat is kept and reported.
@@ -104,8 +111,14 @@ impl Merge {
                 }
                 document.symbols.push(information);
             }
-            documents.push(document);
+            documents.push(Placed {
+                document,
+                file,
+                label,
+                included,
+            });
         }
+        included::place(db, &mut documents);
         self.externals
             .sort_by(|one, other| one.1.symbol.cmp(&other.1.symbol));
         let mut external_symbols = Vec::new();
@@ -132,7 +145,7 @@ impl Merge {
         }
         Index {
             metadata: Some(options.metadata).into(),
-            documents,
+            documents: included::unite(documents),
             external_symbols,
             ..Index::default()
         }

@@ -2,9 +2,10 @@ use super::part::{IndexedDocument, ItemOccurrence};
 use super::scoped::{rewrite, scoped_symbols};
 use super::symbols::ScopeProposal;
 use super::*;
+use crate::index::files::{self, Files};
 use crate::target::Target;
 use protobuf::Message as _;
-use ra_ap_ide::{FileRange, StaticIndex, TextRange};
+use ra_ap_ide::{FileRange, TextRange};
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
 use ra_ap_project_model::{CargoConfig, RustLibSource};
 use ra_ap_vfs::AbsPathBuf;
@@ -61,10 +62,11 @@ pub fn other() {
 }
 ";
 
-struct Project {
-    host: AnalysisHost,
-    vfs: Vfs,
-    root: AbsPathBuf,
+/// A package on disk with the database it is loaded in.
+pub(in crate::index) struct Project {
+    pub(in crate::index) host: AnalysisHost,
+    pub(in crate::index) vfs: Vfs,
+    pub(in crate::index) root: AbsPathBuf,
     _dir: tempfile::TempDir,
     /// Released last, once the database above is gone.
     _alone: std::sync::MutexGuard<'static, ()>,
@@ -137,25 +139,26 @@ fn opened(
 
 impl Project {
     fn files(&self) -> Vec<FileId> {
-        let analysis = self.host.analysis();
-        StaticIndex::files_to_index(
-            &analysis,
-            ra_ap_ide::VendoredLibrariesConfig::Included {
-                workspace_root: &self.root.clone().into(),
-            },
-        )
+        Files::of(&self.host, &self.vfs, &self.root).modules
     }
 
     /// The index with parts of `size` files and `workers` threads, and what each batch showed.
     fn index(&mut self, size: usize, workers: usize) -> (Index, Vec<Batch>) {
-        let parts: Vec<Part> = self
-            .files()
+        let files = Files::of(&self.host, &self.vfs, &self.root);
+        let mut parts: Vec<Part> = files
+            .modules
             .chunks(size)
             .map(|files| Part {
-                unit: None,
+                view: View::Any,
                 files: files.to_vec(),
+                again: false,
+                calls: Calls::default(),
             })
             .collect();
+        for part in files.others {
+            let view = View::Of(part.krate);
+            parts.extend(crate_parts(&view, &self.vfs, &part));
+        }
         let mut batches = Vec::new();
         let (index, _) = index(
             &mut self.host,
@@ -285,7 +288,7 @@ fn the_index_holds_definitions_references_and_local_symbols() {
 }
 
 /// A package `probe` of these files, loaded as [`project`] is.
-fn package(files: &[(&str, &str)]) -> Project {
+pub(in crate::index) fn package(files: &[(&str, &str)]) -> Project {
     let alone = ALONE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -437,7 +440,7 @@ fn a_shared_definition_keeps_its_name_as_further_targets_come_to_share_it() {
 }
 
 #[test]
-fn a_file_that_targets_mount_as_different_modules_is_not_shared() {
+fn a_file_that_targets_mount_as_different_modules_has_the_names_of_one() {
     let mount = |name: &str| {
         format!("#[path = \"support/mod.rs\"]\nmod {name};\nfn run() {{ {name}::go() }}\n")
     };
@@ -449,16 +452,46 @@ fn a_file_that_targets_mount_as_different_modules_is_not_shared() {
         ("tests/support/mod.rs", SUPPORT),
     ])
     .index(PART, 1);
-    for (file, symbol) in [
-        ("tests/first.rs", "test/first/one/go()."),
-        ("tests/second.rs", "test/second/two/go()."),
-    ] {
-        assert_eq!(named(&index, file, [2, 16]), (symbol.into(), false));
+    for file in ["tests/first.rs", "tests/second.rs"] {
+        assert_eq!(
+            named(&index, file, [2, 16]),
+            ("test/first/one/go().".into(), false)
+        );
     }
-    // The file has one document, with the names one of the targets gives it.
     assert_eq!(
         named(&index, "tests/support/mod.rs", [0, 7]),
         ("test/first/one/go().".into(), true)
+    );
+}
+
+#[test]
+fn a_file_of_several_targets_says_what_it_means_in_each() {
+    let root =
+        |module: &str| format!("{module}\npub fn here() {{}}\nfn run() {{ support::go() }}\n");
+    let elsewhere = "#[path = \"../tests/support/mod.rs\"]\npub mod support;";
+    let (index, _) = package(&[
+        ("src/lib.rs", ""),
+        ("benches/early.rs", &root(elsewhere)),
+        ("tests/first.rs", &root("mod support;")),
+        ("tests/second.rs", &root("mod support;")),
+        (
+            "tests/support/mod.rs",
+            "pub fn go() { crate::here(); own() }\nfn own() {}\n",
+        ),
+    ])
+    .index(PART, 1);
+    let file = "tests/support/mod.rs";
+    assert_eq!(at(&index, file, &[0, 7, 9]), ["= shared/support/go()."]);
+    assert_eq!(at(&index, file, &[0, 29, 32]), ["shared/support/own()."]);
+    let mut here = at(&index, file, &[0, 21, 25]);
+    here.sort();
+    assert_eq!(
+        here,
+        [
+            "bench/early/here().",
+            "test/first/here().",
+            "test/second/here()."
+        ]
     );
 }
 
@@ -499,6 +532,208 @@ macro_rules! include { ($file:expr) => {}; }
             "{file}"
         );
     }
+}
+
+pub(in crate::index) const PROBE: &str =
+    "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+
+/// The compiler's `include!`, which these projects have no standard library for.
+pub(in crate::index) const INCLUDE: &str = "#[rustc_builtin_macro]
+macro_rules! include { ($file:expr) => {}; }
+";
+
+/// The descriptors of the symbols that `file` names at `range`, those it defines there marked.
+fn at(index: &Index, file: &str, range: &[i32]) -> Vec<String> {
+    let document = index
+        .documents
+        .iter()
+        .find(|document| document.relative_path == file)
+        .unwrap_or_else(|| panic!("no document {file}"));
+    document
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.range == range)
+        .map(|occurrence| {
+            let role = if occurrence.symbol_roles == 0 {
+                ""
+            } else {
+                "= "
+            };
+            let name = occurrence
+                .symbol
+                .splitn(5, ' ')
+                .last()
+                .expect("descriptors");
+            format!("{role}{name}")
+        })
+        .collect()
+}
+
+#[test]
+fn an_included_file_is_indexed_as_the_module_that_takes_it_in_sees_it() {
+    // The included file comes first in the order of paths.
+    let (index, _) = package(&[
+        ("Cargo.toml", PROBE),
+        (
+            "src/lib.rs",
+            &format!("{INCLUDE}pub mod part;\npub mod whole;\n"),
+        ),
+        ("src/part.rs", "pub fn used() {}\n"),
+        ("src/a.rs", "pub fn taken() { super::part::used() }\n"),
+        (
+            "src/whole.rs",
+            "include !(\"a.rs\");\nfn user() { taken() }\n",
+        ),
+    ])
+    .index(PART, 1);
+    assert_eq!(index.documents.len(), 4);
+    assert_eq!(
+        at(&index, "src/a.rs", &[0, 7, 12]),
+        ["= lib/whole/taken()."]
+    );
+    assert_eq!(at(&index, "src/a.rs", &[0, 30, 34]), ["lib/part/used()."]);
+    assert_eq!(
+        at(&index, "src/whole.rs", &[1, 12, 17]),
+        ["lib/whole/taken()."]
+    );
+    // What it does not define is still named as before, and the file is no second module.
+    assert_eq!(at(&index, "src/lib.rs", &[2, 8, 12]), ["lib/part/"]);
+    assert_eq!(at(&index, "src/a.rs", &[0, 0, 1, 0]), [""; 0]);
+}
+
+#[test]
+fn a_reference_outside_an_included_files_definitions_stands_at_the_call() {
+    let (index, _) = package(&[
+        ("Cargo.toml", PROBE),
+        (
+            "src/lib.rs",
+            &format!("{INCLUDE}pub mod part;\ninclude!(\"outer.rs\");\n"),
+        ),
+        ("src/part.rs", "pub fn one() {}\npub fn two() {}\n"),
+        (
+            "src/outer.rs",
+            "include!(\"inner.rs\");\nmod inline { include!(\"nested.rs\"); }\n",
+        ),
+        (
+            "src/inner.rs",
+            "use crate::part::one;\nfn calls() { one() }\n",
+        ),
+        ("src/nested.rs", "use crate::part::two;\n"),
+    ])
+    .index(PART, 1);
+    // `inner.rs` is written into `outer.rs` and that into the crate's root.
+    assert_eq!(
+        at(&index, "src/lib.rs", &[3, 9, 19]),
+        ["lib/", "lib/part/", "lib/part/one().", "lib/include!"]
+    );
+    assert_eq!(at(&index, "src/outer.rs", &[0, 9, 19]), [""; 0]);
+    assert_eq!(at(&index, "src/inner.rs", &[0, 17, 20]), [""; 0]);
+    assert_eq!(
+        at(&index, "src/inner.rs", &[1, 13, 16]),
+        ["lib/part/one()."]
+    );
+    // `nested.rs` is written into a module that a definition covers.
+    assert_eq!(
+        at(&index, "src/outer.rs", &[1, 22, 33]),
+        ["lib/", "lib/part/", "lib/part/two()."]
+    );
+}
+
+#[test]
+fn a_file_included_in_several_places_says_what_it_means_in_each() {
+    let module = "pub fn local() {}\ninclude!(\"outer.rs\");\nfn caller() { shared() }\n";
+    let (index, _) = package(&[
+        ("Cargo.toml", PROBE),
+        ("src/lib.rs", &format!("{INCLUDE}pub mod a;\npub mod b;\n")),
+        ("src/a.rs", module),
+        ("src/b.rs", module),
+        ("src/outer.rs", "include!(\"inner.rs\");\n"),
+        (
+            "src/inner.rs",
+            "use self::local as other;\npub fn shared() { let here = local(); here }\n",
+        ),
+    ])
+    .index(PART, 1);
+    assert_eq!(index.documents.len(), 5);
+    assert_eq!(
+        at(&index, "src/inner.rs", &[1, 7, 13]),
+        ["= lib/a/shared()."]
+    );
+    assert_eq!(
+        at(&index, "src/inner.rs", &[1, 29, 34]),
+        ["lib/a/local().", "lib/b/local()."]
+    );
+    // A variable is the same one in every place.
+    assert_eq!(at(&index, "src/inner.rs", &[1, 38, 42]).len(), 1);
+    for (file, local) in [
+        ("src/a.rs", "lib/a/local()."),
+        ("src/b.rs", "lib/b/local()."),
+    ] {
+        assert_eq!(at(&index, file, &[2, 14, 20]), ["lib/a/shared()."]);
+        assert!(at(&index, file, &[1, 9, 19]).contains(&local.to_owned()));
+    }
+    let information = |document: &Document| document.symbols.len();
+    let inner = document(&index, "src/inner.rs");
+    let named: std::collections::BTreeSet<_> =
+        inner.symbols.iter().map(|symbol| &symbol.symbol).collect();
+    assert_eq!(information(inner), named.len());
+}
+
+#[test]
+fn a_module_that_another_target_includes_keeps_its_names() {
+    let targets = "[[test]]\nname = \"first\"\n[[test]]\nname = \"second\"\n";
+    let (index, _) = package(&[
+        ("Cargo.toml", &format!("{PROBE}{targets}")),
+        ("src/lib.rs", "mod table;\nmod words;\n"),
+        ("src/table.rs", "pub fn go() { crate::words::one() }\n"),
+        ("src/words.rs", "pub fn one() {}\n"),
+        (
+            "tests/first.rs",
+            &format!("{INCLUDE}include!(\"../src/table.rs\");\nmod words {{ pub fn one() {{}} }}\nfn run() {{ go() }}\n"),
+        ),
+        (
+            "tests/second.rs",
+            &format!("{INCLUDE}mod deep {{ include!(\"../src/table.rs\"); }}\nmod words {{ pub fn one() {{}} }}\nfn run() {{ deep::go() }}\n"),
+        ),
+    ])
+    .index(PART, 1);
+    let table = "src/table.rs";
+    assert_eq!(at(&index, table, &[0, 7, 9]), ["= lib/table/go()."]);
+    assert_eq!(
+        at(&index, "tests/first.rs", &[4, 11, 13]),
+        ["lib/table/go()."]
+    );
+    assert_eq!(
+        at(&index, "tests/second.rs", &[4, 17, 19]),
+        ["lib/table/go()."]
+    );
+    assert_eq!(
+        at(&index, table, &[0, 28, 31]),
+        [
+            "lib/words/one().",
+            "test/first/words/one().",
+            "test/second/words/one()."
+        ]
+    );
+}
+
+#[test]
+fn an_include_of_a_composed_path_is_where_its_argument_is() {
+    let concat = "#[rustc_builtin_macro]\nmacro_rules! concat { ($($e:expr),*) => {}; }\n";
+    let (index, _) = package(&[
+        ("Cargo.toml", PROBE),
+        (
+            "src/lib.rs",
+            &format!("{INCLUDE}{concat}mod part;\ninclude!( concat!(\"a\", \".rs\") );\n"),
+        ),
+        ("src/part.rs", "pub fn one() {}\n"),
+        ("src/a.rs", "use crate::part::one;\n"),
+    ])
+    .index(PART, 1);
+    assert_eq!(
+        at(&index, "src/lib.rs", &[5, 10, 29]),
+        ["lib/", "lib/part/", "lib/part/one()."]
+    );
 }
 
 #[test]
@@ -1137,7 +1372,10 @@ fn scoped_item_document(package: &str, proves_owner: bool) -> IndexedDocument {
     let legacy = format!("rust-analyzer cargo {package} 1 VALUE.");
     let qualified = format!("rust-analyzer cargo {package} 1 owner().VALUE.");
     IndexedDocument {
+        again: false,
         file,
+        label: None,
+        included: None,
         document: Document {
             occurrences: vec![
                 Occurrence {
@@ -1354,17 +1592,13 @@ fn a_shared_source_keeps_legacy_symbols_only_in_the_ambiguous_package() {
     let root = AbsPathBuf::assert_utf8(path);
     let mut host = AnalysisHost::with_database(db);
     let mut cut = Vec::new();
-    for (krate, files) in StaticIndex::crate_files(
-        &host.analysis(),
-        ra_ap_ide::VendoredLibrariesConfig::Included {
-            workspace_root: &root.clone().into(),
-        },
-    ) {
+    for compiled in files::by_crate(&host, &vfs, &root).0 {
+        let krate = compiled.krate;
         let db = host.raw_database();
         let label = ra_ap_hir::attach_db(db, || {
             krate.display_name(db).expect("the unit name").to_string()
         });
-        cut.extend(parts(Some(&(krate, label)), &vfs, &files));
+        cut.extend(crate_parts(&View::Unit(krate, label), &vfs, &compiled));
     }
     let split = SplitScope {
         units: units
@@ -1420,8 +1654,10 @@ fn what_the_parts_refer_to_and_do_not_define_is_an_external_symbol_once() {
         let parts: Vec<Part> = files
             .chunks(size)
             .map(|files| Part {
-                unit: None,
+                view: View::Any,
                 files: files.to_vec(),
+                again: false,
+                calls: Calls::default(),
             })
             .collect();
         let (index, _) = index(
@@ -1547,11 +1783,11 @@ fn batches_stay_within_their_bounds_and_leave_nothing_behind() {
 fn files_are_cut_into_parts_of_twenty_five_in_path_order() {
     let project = project();
     let mut files = project.files();
-    let cut = parts(None, &project.vfs, &files);
+    let cut = parts(&View::Any, &project.vfs, &files);
     assert_eq!(cut.len(), files.len().div_ceil(PART));
     assert!(
         cut.iter()
-            .all(|part| part.unit.is_none() && part.files.len() <= PART)
+            .all(|part| matches!(part.view, View::Any) && part.files.len() <= PART)
     );
     let joined: Vec<FileId> = cut.into_iter().flat_map(|part| part.files).collect();
     files.sort_by_key(|file| project.vfs.file_path(*file));
@@ -1565,7 +1801,7 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
     let krate = {
         let db = project.host.raw_database();
         ra_ap_hir::attach_db(db, || {
-            Crate::all(db)
+            ra_ap_hir::Crate::all(db)
                 .into_iter()
                 .find(|krate| {
                     krate
@@ -1576,9 +1812,13 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
         })
     };
     // The same files twice, as two units of one crate would give them.
-    let mut cut = parts(Some(&(krate, "unit-3".to_owned())), &project.vfs, &files);
+    let mut cut = parts(
+        &View::Unit(krate, "unit-3".to_owned()),
+        &project.vfs,
+        &files,
+    );
     cut.extend(parts(
-        Some(&(krate, "unit-10".to_owned())),
+        &View::Unit(krate, "unit-10".to_owned()),
         &project.vfs,
         &files,
     ));
@@ -1613,8 +1853,8 @@ fn a_crates_view_of_its_files_carries_the_units_label() {
 fn a_file_given_twice_outside_a_crates_view_is_refused() {
     let mut project = project();
     let files = project.files();
-    let mut cut = parts(None, &project.vfs, &files);
-    cut.extend(parts(None, &project.vfs, &files));
+    let mut cut = parts(&View::Any, &project.vfs, &files);
+    cut.extend(parts(&View::Any, &project.vfs, &files));
     index(
         &mut project.host,
         &project.vfs,

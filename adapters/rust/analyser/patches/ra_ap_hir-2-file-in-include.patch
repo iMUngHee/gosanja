@@ -1,0 +1,267 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -248,6 +248,29 @@
+         self.id
+     }
+ 
++    /// The `include!` calls anywhere but in a module's item position: in bodies and
++    /// signatures, among associated items and in the modules of block expressions. A call that
++    /// a macro writes counts too.
++    pub fn include_calls_in_items(self, db: &dyn HirDatabase) -> FxHashSet<MacroCallId> {
++        let mut includes = FxHashSet::default();
++        let mut maps = vec![(hir_def::nameres::crate_def_map(db, self.id), false)];
++        while let Some((def_map, block)) = maps.pop() {
++            for (_, module) in def_map.modules() {
++                let mut calls: Vec<MacroCallId> = Vec::new();
++                if block {
++                    calls.extend(module.scope.iter_macro_invoc().map(|(_, &call)| call));
++                }
++                for owner in expression_owners(db, &module.scope, &mut calls) {
++                    let (store, source_map) = ExpressionStore::with_source_map(db, owner);
++                    calls.extend(source_map.expansions().map(|(_, &call)| call));
++                    maps.extend(store.blocks(db).map(|(_, def_map)| (def_map, true)));
++                }
++                includes.extend(calls.into_iter().filter(|call| call.is_include_macro(db)));
++            }
++        }
++        includes
++    }
++
+     pub fn origin(self, db: &dyn HirDatabase) -> CrateOrigin {
+         self.id.data(db).origin.clone()
+     }
+@@ -615,6 +638,13 @@
+             .map(|&(_, file_id)| file_id)
+     }
+ 
++    /// The `include!` calls in this module's item position, also those without a loaded file.
++    pub fn include_calls(self, db: &dyn HirDatabase) -> impl Iterator<Item = MacroCallId> + '_ {
++        let scope = &self.id.def_map(db)[self.id].scope;
++        let calls = scope.iter_macro_invoc().map(|(_, &call)| call);
++        calls.filter(|call| call.is_include_macro(db))
++    }
++
+     /// Finds a parent module.
+     pub fn parent(self, db: &dyn HirDatabase) -> Option<Module> {
+         let def_map = self.id.def_map(db);
+@@ -6308,6 +6338,88 @@
+     }
+ }
+ 
++/// The path that an `include!` call names, and the file that it starts from.
++pub fn included_path(db: &dyn HirDatabase, call: MacroCallId) -> Option<(EditionedFileId, String)> {
++    let kind = &call.loc(db).kind;
++    let argument = &call.macro_arg_considering_derives(db, kind).0;
++    let argument = format!("const _: () = {argument};");
++    let path = ast::SourceFile::parse(&argument, Edition::CURRENT)
++        .syntax_node()
++        .descendants_with_tokens()
++        .find_map(|it| <ast::String as syntax::AstToken>::cast(it.into_token()?))?;
++    let path = path.value().ok()?.into_owned();
++    Some((kind.file_id().original_file_respecting_includes(db), path))
++}
++
++/// What holds the expressions, types and patterns of a scope's items. The macro calls among
++/// associated items go to `calls`.
++fn expression_owners(
++    db: &dyn HirDatabase,
++    scope: &hir_def::item_scope::ItemScope,
++    calls: &mut Vec<MacroCallId>,
++) -> Vec<ExpressionStoreOwnerId> {
++    fn signature(owners: &mut Vec<ExpressionStoreOwnerId>, def: impl Into<GenericDefId>) {
++        owners.push(ExpressionStoreOwnerId::Signature(def.into()));
++    }
++    fn body<T: Copy + Into<GenericDefId> + Into<DefWithBodyId>>(
++        owners: &mut Vec<ExpressionStoreOwnerId>,
++        def: T,
++    ) {
++        signature(owners, def);
++        owners.push(ExpressionStoreOwnerId::Body(def.into()));
++    }
++    fn associated(owners: &mut Vec<ExpressionStoreOwnerId>, items: &[(Name, AssocItemId)]) {
++        for &(_, item) in items {
++            match item {
++                AssocItemId::FunctionId(id) => body(owners, id),
++                AssocItemId::ConstId(id) => body(owners, id),
++                AssocItemId::TypeAliasId(id) => signature(owners, id),
++            }
++        }
++    }
++    let mut owners = Vec::new();
++    for def in scope.declarations() {
++        match def {
++            ModuleDefId::FunctionId(id) => body(&mut owners, id),
++            ModuleDefId::ConstId(id) => body(&mut owners, id),
++            ModuleDefId::StaticId(id) => body(&mut owners, id),
++            ModuleDefId::TypeAliasId(id) => signature(&mut owners, id),
++            ModuleDefId::AdtId(id) => {
++                signature(&mut owners, id);
++                if let AdtId::EnumId(id) = id {
++                    for &(variant, _) in id.enum_variants(db).variants.values() {
++                        owners.push(ExpressionStoreOwnerId::Body(variant.into()));
++                        owners.push(ExpressionStoreOwnerId::VariantFields(variant.into()));
++                    }
++                }
++                owners.extend(
++                    VariantId::from_non_enum(id).map(ExpressionStoreOwnerId::VariantFields),
++                );
++            }
++            ModuleDefId::TraitId(id) => {
++                signature(&mut owners, id);
++                let items = id.trait_items(db);
++                calls.extend(items.macro_calls.iter().map(|&(_, call)| call));
++                associated(&mut owners, &items.items);
++            }
++            ModuleDefId::ModuleId(_)
++            | ModuleDefId::EnumVariantId(_)
++            | ModuleDefId::BuiltinType(_)
++            | ModuleDefId::MacroId(_) => (),
++        }
++    }
++    for id in scope.impls() {
++        signature(&mut owners, id);
++        let items = id.impl_items(db);
++        calls.extend(items.macro_calls.iter().map(|&(_, call)| call));
++        associated(&mut owners, &items.items);
++    }
++    for id in scope.unnamed_consts() {
++        body(&mut owners, id);
++    }
++    owners
++}
++
+ impl HasCrate for Module {
+     fn krate(&self, db: &dyn HirDatabase) -> Crate {
+         Module::krate(*self, db)
+diff -ruN a/src/semantics/source_to_def.rs b/src/semantics/source_to_def.rs
+--- a/src/semantics/source_to_def.rs
++++ b/src/semantics/source_to_def.rs
+@@ -106,13 +106,13 @@
+ };
+ use rustc_hash::FxHashMap;
+ use smallvec::SmallVec;
+-use span::FileId;
++use span::{FileId, NO_DOWNMAP_ERASED_FILE_AST_ID_MARKER, Span, SpanAnchor, SyntaxContext};
+ use stdx::impl_from;
+ use syntax::{
+-    AstNode, AstPtr, SyntaxNode,
++    AstNode, AstPtr, SyntaxNode, SyntaxToken,
+     ast::{self, HasAttrs, HasName},
+ };
+-use tt::TextRange;
++use tt::{TextRange, TextSize};
+ 
+ use crate::{
+     InFile, InlineAsmOperand, SemanticsImpl, db::HirDatabase,
+@@ -130,6 +130,10 @@
+     pub(super) root_to_file_cache: FxHashMap<SyntaxNode, HirFileId>,
+     /// When a file belongs to several crates, the crate whose module comes first.
+     pub(super) preferred_crate: Option<base_db::Crate>,
++    /// The `include!` call whose expansion a file stands for, or that it is a module's file.
++    pub(super) chosen_include: Option<(EditionedFileId, Option<MacroCallId>)>,
++    /// What the expansion of an `include!` call has for each item of the included file.
++    include_spans: FxHashMap<MacroCallId, FxHashMap<SpanAnchor, Vec<(TextRange, Span)>>>,
+ }
+ 
+ impl<'db> SourceToDefCache<'db> {
+@@ -148,6 +152,11 @@
+         db: &dyn HirDatabase,
+         file: EditionedFileId,
+     ) -> Option<MacroCallId> {
++        if let Some((chosen, include)) = self.chosen_include
++            && chosen == file
++        {
++            return include;
++        }
+         if let Some(&m) = self.included_file_cache.get(&file) {
+             return m;
+         }
+@@ -162,6 +171,38 @@
+         self.included_file_cache.get(&file).copied().flatten()
+     }
+ 
++    /// The tokens that a span of an included file has in the expansion of `include`. They are
++    /// those of [`ExpansionInfo::map_range_down`], which reads the whole expansion each time.
++    pub(super) fn tokens_in_include(
++        &mut self,
++        db: &'db dyn HirDatabase,
++        include: MacroCallId,
++        span: Span,
++    ) -> Option<InMacroFile<SmallVec<[(SyntaxToken, SyntaxContext); 2]>>> {
++        if span.anchor.ast_id == NO_DOWNMAP_ERASED_FILE_AST_ID_MARKER {
++            return None;
++        }
++        let expanded = self.get_or_insert_expansion(db, include).expanded();
++        let spans = self.include_spans.entry(include).or_insert_with(|| {
++            let mut spans = FxHashMap::<_, Vec<_>>::default();
++            let mut start = TextSize::new(0);
++            for (end, span) in include.expansion_span_map(db).iter() {
++                spans.entry(span.anchor).or_default().push((TextRange::new(start, end), span));
++                start = end;
++            }
++            spans
++        });
++        Some(expanded.map(|root| {
++            spans
++                .get(&span.anchor)
++                .into_iter()
++                .flatten()
++                .filter(|(_, it)| it.range.contains_range(span.range))
++                .flat_map(|&(range, it)| root.covering_element(range).into_token().zip(Some(it.ctx)))
++                .collect()
++        }))
++    }
++
+     pub(super) fn get_or_insert_expansion(
+         &mut self,
+         db: &'db dyn HirDatabase,
+diff -ruN a/src/semantics.rs b/src/semantics.rs
+--- a/src/semantics.rs
++++ b/src/semantics.rs
+@@ -473,6 +473,13 @@
+         self.s2d_cache.borrow_mut().preferred_crate = Some(krate.id);
+     }
+ 
++    /// Analyse `file` as what the `include!` call `include` expands to, and without one as the
++    /// file of a module. Call before any query.
++    pub fn set_include(&self, file: FileId, include: Option<MacroCallId>) {
++        let file = self.attach_first_edition(file);
++        self.s2d_cache.borrow_mut().chosen_include = Some((file, include));
++    }
++
+     pub fn parse(&self, file_id: EditionedFileId) -> ast::SourceFile {
+         let hir_file_id = file_id.into();
+         let tree = file_id.parse(self.db).tree();
+@@ -997,14 +1004,9 @@
+         };
+         let span =
+             HirFileId::from(tok.file_id).span_map(self.db).span_for_range(tok.value.text_range());
+-        let Some(InMacroFile { file_id, value: mut mapped_tokens }) = self.with_ctx(|ctx| {
+-            Some(
+-                ctx.cache
+-                    .get_or_insert_expansion(ctx.db, include)
+-                    .map_range_down(span)?
+-                    .map(SmallVec::<[_; 2]>::from_iter),
+-            )
+-        }) else {
++        let Some(InMacroFile { file_id, value: mut mapped_tokens }) =
++            self.with_ctx(|ctx| ctx.cache.tokens_in_include(ctx.db, include, span))
++        else {
+             return tok.into();
+         };
+         // We should only get one result at most
+@@ -1276,7 +1278,12 @@
+         match include {
+             Some(include) => {
+                 // include! inputs are always from real files, so they only need to be handled once upfront
+-                self.with_ctx(|ctx| process_expansion_for_token(ctx, &mut stack, include))?;
++                let InMacroFile { file_id, value: mapped_tokens } =
++                    self.with_ctx(|ctx| ctx.cache.tokens_in_include(ctx.db, include, span))?;
++                if mapped_tokens.is_empty() {
++                    return None;
++                }
++                stack.push((HirFileId::from(file_id), mapped_tokens));
+             }
+             None => {
+                 stack.push((file_id, smallvec![(token, span.ctx)]));

@@ -2,7 +2,7 @@ use crate::calls::Outcome;
 use crate::index::Indexer;
 use gosanja_schema::contract::{
     AdapterManifest, AdapterResult, CONTRACT_VERSION, Diagnostic, LayerRequest, LayerResult,
-    LayerStatus, RESULT_FILE, Requirement,
+    LayerStatus, RESULT_FILE, Requirement, SkippedFile,
 };
 use gosanja_schema::position::PositionEncoding;
 use gosanja_schema::snapshot::Tool;
@@ -64,7 +64,7 @@ pub fn failed(code: &str) -> LayerResult {
 pub struct Record {
     pub context: Option<gosanja_schema::snapshot::Context>,
     pub inactive: Vec<gosanja_schema::position::Site>,
-    pub skipped: Vec<gosanja_schema::contract::SkippedFile>,
+    pub skipped: Vec<SkippedFile>,
     /// The tools that were run.
     pub tools: Vec<Tool>,
     /// What is to be said about the base layer when it is `ok`.
@@ -72,6 +72,15 @@ pub struct Record {
 }
 
 impl Record {
+    /// Adds a row for each of `files`, of which the base layer lacks some or all, with `code`.
+    pub fn skip(&mut self, files: impl IntoIterator<Item = String>, code: &str) {
+        self.skipped
+            .extend(files.into_iter().map(|file| SkippedFile {
+                file,
+                code: code.into(),
+            }));
+    }
+
     /// Adds a note by its code, and says it on stderr with `message`. The result holds the
     /// code alone, as it does for a layer that failed.
     pub fn note(&mut self, code: &str, message: &str) {
