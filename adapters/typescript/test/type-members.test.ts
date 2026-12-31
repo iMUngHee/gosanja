@@ -3,8 +3,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { installed, readJsonl, runEngine, scratch, writeTree } from "./support/world.ts";
 
-/** Index one file. `readers` gives the lines that refer to a member, by its name and line. */
-function readersOf(t: TestContext, file: string, source: string) {
+function indexFile(t: TestContext, file: string, source: string) {
   const dir = scratch(t);
   const root = path.join(dir, "project");
   writeTree(root, {
@@ -20,21 +19,23 @@ function readersOf(t: TestContext, file: string, source: string) {
   assert.equal(validated.status, 0, validated.stderr);
   const entities = readJsonl(path.join(snapshot, "entities.jsonl"));
   const refs = readJsonl(path.join(snapshot, "relations.jsonl")).filter((r) => r.rel === "ref");
-  const readers = (name: string, line: number) => {
-    const member = entities.find(
-      (e) => e.name === name && (e.def as { name: number[] }).name[0] === line - 1,
-    );
-    if (member === undefined) return undefined;
-    return refs
-      .filter((r) => r.to === member.key)
-      .flatMap((r) => (r.sites as [string, number][]).map(([, at]) => at + 1))
-      .sort((a, b) => a - b);
-  };
-  return { readers, refs };
+  return { entities, refs };
+}
+
+/** The lines that refer to a member, identified by its name and declaration line. */
+function readers({ entities, refs }: ReturnType<typeof indexFile>, name: string, line: number) {
+  const member = entities.find(
+    (e) => e.name === name && (e.def as { name: number[] }).name[0] === line - 1,
+  );
+  if (member === undefined) return undefined;
+  return refs
+    .filter((r) => r.to === member.key)
+    .flatMap((r) => (r.sites as [string, number][]).map(([, at]) => at + 1))
+    .sort((a, b) => a - b);
 }
 
 test("a type literal keeps its members through a union, array, optional field and parameter", (t) => {
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `export type Event =
@@ -70,12 +71,12 @@ export function status(r: Result) { return r[200] + r[label]; }
     ["200", 16, 17],
     ["[label]", 16, 17],
   ] as const) {
-    assert.deepEqual(readers(name, line), [read], name + " at " + line);
+    assert.deepEqual(readers(index, name, line), [read], name + " at " + line);
   }
 });
 
 test("an object written for a union refers to the members of the types that it can have", (t) => {
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.tsx",
     `export type Action =
@@ -105,14 +106,14 @@ export const view = <View open={true} title="x" />;
     ["open", 5, [10, 11]],
     ["reason", 5, [10, 11]],
   ] as const) {
-    assert.deepEqual(readers(name, line), reads, name + " at " + line);
+    assert.deepEqual(readers(index, name, line), reads, name + " at " + line);
   }
-  assert.equal(readers("tag", 8), undefined);
-  assert.equal(readers("reason", 10), undefined);
+  assert.equal(readers(index, "tag", 8), undefined);
+  assert.equal(readers(index, "reason", 10), undefined);
 });
 
 test("a read of a checked literal reaches the members that the literal was written for", (t) => {
-  const { readers, refs } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `interface A { a: number; size: number; run(): void }
@@ -180,17 +181,17 @@ new Mixed().bind();
     ["y", 35, [34]],
     ["c", 3, [37, 38]],
   ] as const) {
-    assert.deepEqual(readers(name, line), reads, name + " at " + line);
+    assert.deepEqual(readers(index, name, line), reads, name + " at " + line);
   }
   // The class is written where a constructor is expected, but its method is no literal's property.
   assert.deepEqual(
-    refs.filter((r) => String(r.to).includes("bind")),
+    index.refs.filter((r) => String(r.to).includes("bind")),
     [],
   );
 });
 
 test("a nested default supplies a second read but does not own the source property", (t) => {
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `let n: number;
@@ -215,16 +216,16 @@ const explicit = ({ p: { data: n } = base } =
 explicit.p.data;
 `,
   );
-  assert.deepEqual(readers("data", 6), [6]);
-  assert.deepEqual(readers("data", 7), [6, 8]);
-  assert.deepEqual(readers("data", 13), [14, 15, 16, 17]);
-  assert.deepEqual(readers("data", 2), [3, 10, 18, 19, 20]);
-  assert.deepEqual(readers("data", 4), [3, 5]);
-  assert.deepEqual(readers("data", 11), [10, 12]);
+  assert.deepEqual(readers(index, "data", 6), [6]);
+  assert.deepEqual(readers(index, "data", 7), [6, 8]);
+  assert.deepEqual(readers(index, "data", 13), [14, 15, 16, 17]);
+  assert.deepEqual(readers(index, "data", 2), [3, 10, 18, 19, 20]);
+  assert.deepEqual(readers(index, "data", 4), [3, 5]);
+  assert.deepEqual(readers(index, "data", 11), [10, 12]);
 });
 
 test("a binding with a named default also reads the member of the supplied object", (t) => {
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `const base = { data: 9 };
@@ -238,16 +239,16 @@ const { p: { data: local } = { data: 9 } } =
   { p: { data: 18 } };
 `,
   );
-  assert.deepEqual(readers("data", 1), [2, 4, 6]);
-  assert.deepEqual(readers("data", 3), [2]);
-  assert.deepEqual(readers("data", 5), [4]);
-  assert.deepEqual(readers("data", 7), [6]);
-  assert.deepEqual(readers("data", 8), [8]);
-  assert.deepEqual(readers("data", 9), [8]);
+  assert.deepEqual(readers(index, "data", 1), [2, 4, 6]);
+  assert.deepEqual(readers(index, "data", 3), [2]);
+  assert.deepEqual(readers(index, "data", 5), [4]);
+  assert.deepEqual(readers(index, "data", 7), [6]);
+  assert.deepEqual(readers(index, "data", 8), [8]);
+  assert.deepEqual(readers(index, "data", 9), [8]);
 });
 
 test("nested bindings keep each default and the supplied property", (t) => {
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `const outer = { child: { data: 9 } };
@@ -258,10 +259,10 @@ const { p: { child: { data: y } = inner } = outer } =
   { p: { child: { data: 12 } } };
 `,
   );
-  assert.deepEqual(readers("data", 4), [3]);
-  assert.deepEqual(readers("data", 6), [5]);
-  assert.deepEqual(readers("data", 1), [3, 5]);
-  assert.deepEqual(readers("data", 2), [5]);
+  assert.deepEqual(readers(index, "data", 4), [3]);
+  assert.deepEqual(readers(index, "data", 6), [5]);
+  assert.deepEqual(readers(index, "data", 1), [3, 5]);
+  assert.deepEqual(readers(index, "data", 2), [5]);
 });
 
 test("a constant assertion or an expression around a supplied value keeps its declaration", (t) => {
@@ -274,7 +275,7 @@ test("a constant assertion or an expression around a supplied value keeps its de
     "{ p: missing || { data: 7 } }",
     "{ p: yes && { data: 8 } }",
   ];
-  const { readers } = readersOf(
+  const index = indexFile(
     t,
     "lib.ts",
     `const base = { data: 1 };
@@ -286,6 +287,6 @@ ${values.map((v, i) => `const { p: { data: n${i} } = base } = ${v};`).join("\n")
 `,
   );
   const patterns = values.concat(values).map((_, i) => i + 5);
-  assert.deepEqual(readers("data", 1), patterns);
-  for (const line of patterns) assert.deepEqual(readers("data", line), [line]);
+  assert.deepEqual(readers(index, "data", 1), patterns);
+  for (const line of patterns) assert.deepEqual(readers(index, "data", line), [line]);
 });
