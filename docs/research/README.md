@@ -20,6 +20,7 @@ records, not decisions. Decisions belong in the architecture document once it ex
 
 | File | Date | What it answers |
 | --- | --- | --- |
+| [module-diagrams.md](module-diagrams.md) | 2026-12-31 | What recent tools and studies say about pictures of a codebase, how many of the directions between modules a picture needs on seven projects, and how often 40 commits to this repository changed one |
 | [cycle-review.md](cycle-review.md) | 2026-12-31 | Which file references split a cycle in Hono, how a real import change compares with the prediction, and what to show in an agent review |
 | [change-impact-measurements.md](change-impact-measurements.md) | 2026-12-31 | How many of the tests that really execute a function `gosanja impact` lists on restic, ripgrep and hono, beside a search for its name, how long the answers are, and what is missed |
 | [structure-check-comparison.md](structure-check-comparison.md) | 2026-12-31 | Which of 45 edits to hono, restic and ripgrep `gosanja structure check`, dependency-cruiser, eslint-plugin-boundaries, go-arch-lint, depguard and cargo-pup notice, how long a check takes and how long each rule set is |
