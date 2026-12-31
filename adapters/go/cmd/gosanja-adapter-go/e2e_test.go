@@ -176,7 +176,7 @@ func TestInstalledAdapterEmbedsScipGo(t *testing.T) {
 			if entry := result.Layers["base"]; entry.Status != "ok" {
 				t.Fatalf("base = %+v: %s", entry, diagnostics.String())
 			}
-			if tools := result.Tools; len(tools) != 2 || tools[1].Name != "scip-go" || tools[1].Version != "0.2.10+gosanja.2" {
+			if tools := result.Tools; len(tools) != 2 || tools[1].Name != "scip-go" || tools[1].Version != "0.2.10+gosanja.3" {
 				t.Fatalf("tools = %+v", tools)
 			}
 			record := readRecord(t, w.gorec)

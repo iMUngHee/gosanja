@@ -12,21 +12,21 @@
     "test:browser": "playwright test --config test/playwright.config.ts"
   },
   "dependencies": {
-    "@lezer/go": "1.0.1",
+    "@lezer/go": "1.0.3",
     "@lezer/highlight": "1.2.5",
-    "@lezer/javascript": "1.5.7",
+    "@lezer/javascript": "1.5.8",
     "@lezer/rust": "1.0.3",
     "react": "19.3.1",
     "react-aria-components": "1.23.0",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/react": "19.3.3",
+    "@playwright/test": "1.66.1",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "oxlint": "1.96.0",
-    "prettier": "3.10.2",
-    "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "oxlint": "1.100.0",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }

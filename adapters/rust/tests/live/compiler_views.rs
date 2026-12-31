@@ -592,12 +592,12 @@ const EXPANDED: &[(&str, &str)] = &[
 /// The oldest and the newest release the analyser is said to be checked on, which must both
 /// be installed toolchains: their macro servers expand a macro for it.
 #[test]
-#[ignore = "needs the toolchains 1.90.0 and 1.100.0; run by scripts/check-live.sh"]
+#[ignore = "needs the toolchains 1.90.0 and 1.101.0; run by scripts/check-live.sh"]
 fn a_macro_is_expanded_at_both_ends_of_the_checked_releases() {
     use protobuf::Message as _;
     use scip::types::Index;
 
-    for toolchain in ["1.90.0", "1.100.0"] {
+    for toolchain in ["1.90.0", "1.101.0"] {
         let root = scratch();
         write(root.path(), EXPANDED);
         lock(root.path());

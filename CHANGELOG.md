@@ -28,6 +28,14 @@ change may break compatibility, and an entry here says so when it does.
   runs out of memory when it is a link to an endless device. When it looks for source files that the
   index does not cover, it passes over a directory whose `.gitignore` is a link, no ordinary file or
   larger than 1 MiB, and leaves a `source-inventory-incomplete` diagnostic.
+- The Rust adapter now checks procedural macro expansion through Rust 1.101.
+  It reports `rust-analyzer 0.0.374+gosanja.1`. The Go adapter reports
+  `scip-go 0.2.10+gosanja.3` with `golang.org/x/tools` 0.54.0. Existing
+  snapshots remain readable.
+- To build the viewer, install `wasm-bindgen-cli` 0.2.132 and refresh its
+  npm dependencies. The browser tests use the Chromium build that Playwright
+  1.66.1 installs. The viewer uses TypeScript 7.1.2. The TypeScript adapter
+  still uses 6.0.3 for the compiler API.
 
 ## 0.14.0
 

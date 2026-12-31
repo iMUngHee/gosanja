@@ -81,8 +81,8 @@ them:
 
 `cargo` on `PATH`; `gosanja adapter list` shows whether it is found. No `rust-analyzer` of the
 host is needed or run: the analyser is part of the adapter (rust-analyzer's libraries
-0.0.373 with nine patches, under `adapters/rust/analyser`), and an index and `result.json`
-name it as `rust-analyzer 0.0.373+gosanja.6`, the last number counting the patch sets. It reads the
+0.0.374 with nine patches, under `adapters/rust/analyser`), and an index and `result.json`
+name it as `rust-analyzer 0.0.374+gosanja.1`, the last number counting the patch sets. It reads the
 standard library's sources and runs the procedural-macro server from the sysroot of the
 compiler Cargo runs for the project, so that toolchain needs its `rust-src` component;
 nothing is installed for you.
@@ -90,12 +90,12 @@ nothing is installed for you.
 The compiler that counts is the one Cargo runs for the project, by its configuration, the
 environment and the toolchain files, not the first `rustc` on `PATH`; the adapter learns it
 by having Cargo ask its compiler for a version. The analyser was checked on the releases
-1.90 to 1.100, and what the base layer does depends on where that compiler stands:
+1.90 to 1.101, and what the base layer does depends on where that compiler stands:
 
 - older than 1.90: the layer fails with `toolchain-unsupported`. That release's macro server
   does not answer the analyser, and an index made without expanding the project's
   procedural macros would look whole.
-- newer than 1.100, or a nightly, a beta or a version that cannot be read: the layer is
+- newer than 1.101, or a nightly, a beta or a version that cannot be read: the layer is
   `ok` and `result.json` carries the diagnostic `toolchain-untested`.
 - the sysroot has no standard library sources: the layer is `ok` with the diagnostic
   `sysroot-sources-missing`, and what refers to the standard library is not resolved. A

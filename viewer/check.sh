@@ -26,7 +26,7 @@ if ! command -v npm >/dev/null 2>&1; then
     echo "viewer/check.sh: npm is required for the web viewer" >&2
     exit 1
 fi
-bindgen_version=0.2.130
+bindgen_version=0.2.132
 bindgen_actual=$(wasm-bindgen --version 2>/dev/null) || bindgen_actual=missing
 if [ "$bindgen_actual" != "wasm-bindgen $bindgen_version" ]; then
     echo "viewer/check.sh: expected wasm-bindgen $bindgen_version, found $bindgen_actual" >&2

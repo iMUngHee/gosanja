@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.98"
 name = "ra_ap_hir"
-version = "0.0.373"
+version = "0.0.374"
 authors = ["rust-analyzer team"]
 build = false
 autolib = false
@@ -39,11 +39,11 @@ doctest = false
 version = "0.7.6"
 
 [dependencies.base-db]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_base_db"
 
 [dependencies.cfg]
-version = "=0.0.373"
+version = "=0.0.374"
 features = [
     "tt",
     "syntax",
@@ -54,19 +54,19 @@ package = "ra_ap_cfg"
 version = "1.15.0"
 
 [dependencies.hir-def]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_hir_def"
 
 [dependencies.hir-expand]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_hir_expand"
 
 [dependencies.hir-ide]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_hir-ide"
 
 [dependencies.intern]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_intern"
 
 [dependencies.itertools]
@@ -105,15 +105,15 @@ features = [
 ]
 
 [dependencies.span]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_span"
 
 [dependencies.stdx]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_stdx"
 
 [dependencies.syntax]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_syntax"
 
 [dependencies.tracing]
@@ -130,7 +130,7 @@ features = ["std"]
 default-features = false
 
 [dependencies.tt]
-version = "=0.0.373"
+version = "=0.0.374"
 package = "ra_ap_tt"
 
 [lints.cargo]

@@ -14,10 +14,10 @@ gosanja-schema = { version = "0.14.0", path = "../schema" }
 gosanja-structure-graph = { version = "0.14.0", path = "../structure-graph" }
 ignore = "0.4.35"
 regex = "1.13.2"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11.1"
-toml = { version = "1.1.2", default-features = false, features = ["parse", "serde"] }
+sha2 = "0.11.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

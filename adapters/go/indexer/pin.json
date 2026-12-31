@@ -3,7 +3,7 @@
   "version": "v0.2.10",
   "commit": "aedacd940b9c42a4885b5ff4c068598dddbb9c1d",
   "sum": "h1:8C9teuWnKs1+0hHkO/cssGLYnotcHD8AYuep4H0pH1Y=",
-  "patch_set": 2,
+  "patch_set": 3,
   "pristine_sha256": "d46ca00aad8f39bba0d0b55a42b507c0bcbe529d3a59d4b78fd492888c76d127",
   "fingerprint_licence_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
   "patches": {
@@ -11,6 +11,7 @@
     "0002-caller-package-loader.patch": "b5ac0d572ef3137c94bc04b8c8c3e4ef47843f5488e7e5cfe4c6d7e4e3dc7ca5",
     "0003-field-owner.patch": "0c871bba5426a0271606e5df540a4d1fc89482e847873c9e5005c6dca3c3b0af",
     "0004-package-extent.patch": "9dfb19dd4cd082bc8a8b766d9caeac527c6594df9c042d040ba4b209a02ccc4c",
-    "0005-implementations.patch": "7606c6fc8f72bc3b84591e18c940355d7e26f007f1eadddaa8121945331f320c"
+    "0005-implementations.patch": "7606c6fc8f72bc3b84591e18c940355d7e26f007f1eadddaa8121945331f320c",
+    "0006-build-list.patch": "e26e6da110b3a374f7711a08d8cf2ff034eb761f91c8a2e9a5b95c97932faf68"
   }
 }

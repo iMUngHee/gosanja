@@ -76,7 +76,7 @@ These stay in force, outside the measures, and you should know them:
 ## What it needs
 
 The adapter needs `go` on `PATH`. `gosanja adapter list` reports where it is found.
-The binary includes scip-go `0.2.10+gosanja.2`. Go must be at least the version
+The binary includes scip-go `0.2.10+gosanja.3`. Go must be at least the version
 the module's `go` line names, since the adapter never fetches another toolchain. It must not
 have a later language version than the Go that built the adapter, which could not read its
 standard library, so build the adapter again after such an update. A later patch release is fine.

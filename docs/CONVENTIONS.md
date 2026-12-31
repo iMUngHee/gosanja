@@ -178,8 +178,8 @@ It then runs `viewer/check.sh` in the separate viewer workspace, including the n
 and WASM dependency checks and a WASM fixture run in Node. The language and source layout
 rules live in the [area rules above](#sources-and-area-rules). Install the pinned toolchain's
 WASM standard library once with `rustup target add wasm32-unknown-unknown`.
-The browser binding requires `wasm-bindgen-cli` 0.2.130 on PATH, installed with
-`cargo install --locked wasm-bindgen-cli --version 0.2.130`, a Node version
+The browser binding requires `wasm-bindgen-cli` 0.2.132 on PATH, installed with
+`cargo install --locked wasm-bindgen-cli --version 0.2.132`, a Node version
 accepted by the gate, and npm. Prime the web lock with
 `npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund`
 on the target OS and CPU, with the target C library on Linux and optional
@@ -234,7 +234,7 @@ The sections run in order. Every skipped section is printed with its reason.
 - `rust-fixtures` compares the regenerated Rust indexes and snapshots with the checked-in
   files. It uses the first `rust-targets` regeneration when `rust-repeat` also runs.
 - `rust-live` runs the Rust adapter's ignored tests. It needs `inotifywait` and the Rust
-  1.90.0 and 1.100.0 toolchains in addition to the pinned workspace toolchain.
+  1.90.0 and 1.101.0 toolchains in addition to the pinned workspace toolchain.
 - `go-fixtures` regenerates `go-basic` and `go-flow` and compares their snapshots with
   the checked-in files. It also compares base snapshots decoded from the two `go-flow` indexes.
 - `go-live` runs the Go adapter's live tests and needs `inotifywait`.

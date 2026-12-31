@@ -1,0 +1,2 @@
+# SCIP indexes are protobuf messages, including when they contain no NUL byte.
+*.scip binary

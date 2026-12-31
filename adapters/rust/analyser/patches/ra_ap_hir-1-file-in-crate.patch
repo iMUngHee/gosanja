@@ -51,7 +51,7 @@ diff -ruN a/src/semantics.rs b/src/semantics.rs
      pub fn parse(&self, file_id: EditionedFileId) -> ast::SourceFile {
          let hir_file_id = file_id.into();
          let tree = file_id.parse(self.db).tree();
-@@ -2611,7 +2616,15 @@
+@@ -2613,7 +2618,15 @@
  ) -> Option<MacroId> {
      let db = ctx.db;
      let loc = macro_call_id.loc(db);

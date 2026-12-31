@@ -9447,6 +9447,44 @@ fn main() {
 }
 
 #[test]
+fn literal_inside_macro() {
+    check(
+        r#"
+macro_rules! id { ($($tt:tt)*) => { $($tt)* } }
+fn main() {
+    id!($01234);
+}
+"#,
+        expect![[r#"
+            *1234*
+            ```rust
+            i32
+            ```
+            ---
+
+            value of literal: ` 1234 (0x4D2|0b10011010010) `
+        "#]],
+    );
+    check(
+        r#"
+macro_rules! id { ($($tt:tt)*) => { $($tt)* } }
+fn main() {
+    id!("$0foo");
+}
+"#,
+        expect![[r#"
+            *"foo"*
+            ```rust
+            &'static str
+            ```
+            ---
+
+            value of literal: ` foo `
+        "#]],
+    );
+}
+
+#[test]
 fn notable_local() {
     check(
         r#"
@@ -11403,6 +11441,40 @@ pub struct ManuallyDrop$0<T: ?Sized> {
             ---
 
             no Drop
+        "#]],
+    );
+}
+
+#[test]
+fn drop_glue_normalization_overflow() {
+    check(
+        r#"
+trait Iterator {
+    type Item;
+}
+impl Iterator for () {
+    type Item = ();
+}
+
+struct Box<T>(T);
+
+impl<I: Iterator> Iterator for Box<I> {
+    type Item = I::Item;
+}
+
+type Box5<T> = Box<Box<Box<Box<Box<T>>>>>;
+type Answer$0 = <Box5<Box5<Box5<Box5<Box5<()>>>>> as Iterator>::Item;
+    "#,
+        expect![[r#"
+            *Answer*
+
+            ```rust
+            ra_test_fixture
+            ```
+
+            ```rust
+            type Answer = <Box5<Box5<Box5<Box5<Box5<()>>>>> as Iterator>::Item
+            ```
         "#]],
     );
 }

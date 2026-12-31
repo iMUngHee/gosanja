@@ -241,7 +241,7 @@ then build the binding and app with the default Cargo target directory.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo install --locked wasm-bindgen-cli --version 0.2.132
 cargo fetch --locked --manifest-path viewer/Cargo.toml
 cargo build --manifest-path viewer/Cargo.toml --locked --release \
   --target wasm32-unknown-unknown -p gosanja-viewer-web -p gosanja-viewer-map-wasm
@@ -485,7 +485,7 @@ root policy also covers the core validator used by viewer tests.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install --locked wasm-bindgen-cli --version 0.2.130
+cargo install --locked wasm-bindgen-cli --version 0.2.132
 npm --prefix viewer/web ci --ignore-scripts --no-audit --no-fund
 viewer/check.sh
 ```

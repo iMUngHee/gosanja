@@ -23,7 +23,7 @@ pub const TOOL: &str = "rust-analyzer";
 
 /// The libraries' version and the number of the patch set applied to it
 /// (`adapters/rust/analyser/pin.toml`).
-pub const VERSION: &str = "0.0.373+gosanja.6";
+pub const VERSION: &str = "0.0.374+gosanja.1";
 
 /// The variable that limits glibc's allocator to so many arenas.
 ///
@@ -153,7 +153,9 @@ pub fn run(path: &Path) -> Result<(), Failure> {
 }
 
 fn absolute(path: &Path) -> Result<AbsPathBuf, String> {
-    AbsPathBuf::try_from(path.to_str().unwrap_or_default())
+    path.to_str()
+        .unwrap_or_default()
+        .parse()
         .map_err(|path| format!("{path} is not an absolute UTF-8 path"))
 }
 
@@ -418,6 +420,14 @@ fn unloaded_macros(db: &RootDatabase) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_analyser_rejects_relative_paths_without_resolving_them() {
+        assert_eq!(
+            absolute(Path::new("Cargo.toml")).unwrap_err(),
+            "Cargo.toml is not an absolute UTF-8 path"
+        );
+    }
 
     #[test]
     fn the_analysers_cfg_is_recognised_as_the_compiler_reads_a_cfg_argument() {

@@ -127,7 +127,7 @@ if selected rust-repeat rust-fixtures rust-live; then
 fi
 if selected rust-live; then
     # The oldest and newest compiler releases checked by the Rust adapter's live tests.
-    for toolchain in 1.90.0 1.100.0; do
+    for toolchain in 1.90.0 1.101.0; do
         rustup run "$toolchain" rustc --version >/dev/null 2>&1 ||
             die "the toolchain $toolchain is not installed; this check needs it and installs nothing"
     done

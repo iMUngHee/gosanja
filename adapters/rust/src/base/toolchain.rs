@@ -11,7 +11,7 @@ use std::path::PathBuf;
 /// The lowest and the highest compiler release, as major and minor, on which the analyser was
 /// seen to expand a procedural macro (`adapters/rust/analyser/pin.toml`).
 pub(super) const LOWEST: (u32, u32) = (1, 90);
-pub(super) const HIGHEST: (u32, u32) = (1, 100);
+pub(super) const HIGHEST: (u32, u32) = (1, 101);
 
 /// How a compiler stands to the releases the analyser was checked on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,7 +144,9 @@ mod tests {
             ("1.99.1", Standing::Checked),
             ("1.100.0", Standing::Checked),
             ("1.100.7", Standing::Checked),
-            ("1.101.0", Standing::Untested),
+            ("1.101.0", Standing::Checked),
+            ("1.101.7", Standing::Checked),
+            ("1.102.0", Standing::Untested),
             ("2.0.0", Standing::Untested),
         ] {
             assert_eq!(standing(&answering(release)), expected, "{release}");

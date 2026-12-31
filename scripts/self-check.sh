@@ -20,8 +20,8 @@ for tool in cargo git jq tar go node npm wasm-bindgen; do
 done
 scripts/check-node.sh
 bindgen=$(wasm-bindgen --version)
-if [ "$bindgen" != 'wasm-bindgen 0.2.130' ]; then
-    echo "self-check: expected wasm-bindgen 0.2.130, found $bindgen" >&2
+if [ "$bindgen" != 'wasm-bindgen 0.2.132' ]; then
+    echo "self-check: expected wasm-bindgen 0.2.132, found $bindgen" >&2
     exit 1
 fi
 base=${1:-$(git merge-base HEAD main)}

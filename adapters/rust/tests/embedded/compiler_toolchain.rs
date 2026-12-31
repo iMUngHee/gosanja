@@ -112,7 +112,7 @@ fn a_compiler_older_than_the_analyser_speaks_to_fails_the_layer() {
 
 #[test]
 fn a_compiler_the_analyser_was_not_checked_on_is_noted_and_used() {
-    for release in ["1.101.0", "1.99.1-nightly"] {
+    for release in ["1.102.0", "1.99.1-nightly"] {
         let case = project(NATIVE);
         compiler_saying(&case, &case.bin.join("rustc"), Some(release), None);
         let output = index(&case);
@@ -140,7 +140,7 @@ fn the_compiler_judged_is_the_one_cargo_is_configured_with_on_every_path() {
         let case = project(files);
         // `PATH` keeps the real compiler; the project's configuration names another.
         let configured = case.temp.path().join("configured-rustc");
-        compiler_saying(&case, &configured, Some("1.101.0"), None);
+        compiler_saying(&case, &configured, Some("1.102.0"), None);
         fs::create_dir(case.root.join(".cargo")).expect("mkdir");
         fs::write(
             case.root.join(".cargo/config.toml"),
@@ -223,7 +223,7 @@ fn macros_that_cannot_be_loaded_fail_the_layer_whatever_else_holds() {
     for (server, release) in [
         (Server::Absent, None),
         (Server::Deaf, None),
-        (Server::Absent, Some("1.101.0")),
+        (Server::Absent, Some("1.102.0")),
     ] {
         let case = project(MACRO);
         let made = sysroot(&case, true, server);
