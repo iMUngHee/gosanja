@@ -6,6 +6,17 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+## 0.11.1
+
+Re-index TypeScript projects. `gosanja impact` now follows objects and
+JSX attributes written for a union type to the members that they set.
+A structure check that is held says how to resolve it.
+
+Gosanja and its Rust adapter are 0.11.1. The TypeScript adapter is
+0.4.2. The Go adapter stays at 0.4.0. The adapter contract stays at
+0.9 and the snapshot, diff, bundle and structure report versions are
+unchanged.
+
 ### TypeScript objects and unions
 
 Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.21`.
