@@ -12,7 +12,7 @@ use super::super::{Launch, probe};
 use super::fingerprint::hex;
 
 /// The version of `state.json`'s layout.
-pub(super) const FORMAT: u32 = 1;
+pub(super) const FORMAT: u32 = 2;
 
 /// Everything outside the recorded evidence that decides what the checks build. Only digests
 /// are kept, since the environment can hold credentials of proxies.

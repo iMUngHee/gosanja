@@ -321,21 +321,30 @@ fn the_engine_publishes_the_project_with_the_target_that_does_not_compile() {
     let manifest: Value =
         serde_json::from_slice(&fs::read(snapshot.join("manifest.json")).expect("a manifest"))
             .expect("JSON");
-    // The calls layer builds libraries and binaries, which compile; the build layer's own
-    // check of every target fails as the capture's did.
     assert_eq!(
         manifest["scopes"][0]["layers"],
-        serde_json::json!({"base": "present", "syntax": "present", "calls": "present", "build": "failed"})
+        serde_json::json!({"base": "present", "syntax": "present", "calls": "present", "build": "present"})
     );
     let gaps = table(&snapshot, "gaps.jsonl");
+    for layer in ["base", "build"] {
+        assert!(
+            gaps.iter().any(|gap| gap["gap"] == "layer-diagnostic"
+                && gap["layer"] == layer
+                && gap["code"] == "targets-not-compiled"),
+            "{gaps:?}"
+        );
+    }
     assert!(
-        gaps.contains(&serde_json::json!({"gap": "layer-diagnostic", "layer": "base", "scope": ".", "code": "targets-not-compiled", "src": "adapter:rust/base"})),
+        !gaps.iter().any(|gap| gap["code"] == "test-rows-incomplete"),
         "{gaps:?}"
     );
-    for code in ["check-failed", "test-rows-incomplete"] {
+    let files = table(&snapshot, "files.jsonl");
+    for path in ["tests/broken.rs", "tests/fine.rs"] {
         assert!(
-            gaps.iter().any(|gap| gap["code"] == code),
-            "missing {code}: {gaps:?}"
+            files
+                .iter()
+                .any(|file| file["path"] == path && file["test"] == "target"),
+            "{files:?}"
         );
     }
     let entities = table(&snapshot, "entities.jsonl");

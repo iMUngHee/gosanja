@@ -1080,3 +1080,34 @@ fn cargo_check_errors_keep_the_reason_without_verbose_commands() {
     assert!(!log.contains("--crate-name"), "verbose compiler command");
     assert!(!log.contains("Running `"), "cargo progress");
 }
+
+#[test]
+fn a_broken_test_harness_does_not_hide_other_tests() {
+    for gate in ["", "#[cfg(feature = \"x\")]\n"] {
+        let case = targets();
+        fs::write(
+            case.root.join("tests/same_name.rs"),
+            format!("{gate}compile_error!(\"broken harness\");\n"),
+        )
+        .unwrap();
+        let out = snapshot(&case, Some("base,syntax,build"));
+        let files = table(&out, "files.jsonl");
+        let file = |name| files.iter().find(|f| f["path"] == name).unwrap();
+        assert_eq!(file("tests/it.rs")["test"], "target");
+        assert_eq!(file("src/bin/feat.rs")["test"], Value::Null);
+        assert_eq!(
+            file("tests/same_name.rs")["targets"],
+            json!(["cargo:rust-targets:test:lib"])
+        );
+        assert!(
+            table(&out, "entities.jsonl")
+                .iter()
+                .any(|e| e["name"] == "gated" && e["test"] == "cfg")
+        );
+        assert!(
+            table(&out, "gaps.jsonl")
+                .iter()
+                .any(|g| g["layer"] == "build" && g["code"] == "targets-not-compiled")
+        );
+    }
+}

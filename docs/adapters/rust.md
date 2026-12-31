@@ -110,9 +110,10 @@ A failure wins over a diagnostic, and every diagnostic that holds is given, thes
 `targets-not-compiled` (see "A target that does not compile"). A line on
 stderr says each of them, and the engine records each code of the `ok` layer in the snapshot
 as a `layer-diagnostic` gap of layer `base`, so a snapshot made without the standard
-library's sources says so itself. The build layer has one such code of its own,
-`target-kind-unknown`: Cargo reported a target of a kind the adapter does not know, and that
-target has no row. On 1.85, 1.90 and 1.95 the standard library's own `cargo
+library's sources says so itself. The build layer reports `targets-not-compiled` for a failed test
+harness when it can still account for the production build. It also reports
+`target-kind-unknown` when Cargo reports a target of a kind the adapter does not know.
+That target has no row. On 1.85, 1.90 and 1.95 the standard library's own `cargo
 metadata`, which the analyser runs to read its sources, was seen to download crates when
 they were not in Cargo's cache; on 1.99.1 it was not.
 The calls layer also needs the compiler that `cargo` runs and a linker on `PATH`, since it
@@ -200,16 +201,17 @@ dependencies. Check any build diagnostics before relying on the index.
 
 Use `--layers base,build` to publish Cargo targets and file membership without the syntax and
 calls layers. The build layer reads Cargo metadata and dependency info from four
-`cargo check` runs. They share one pair of build directories, so a later check compiles only
-what the earlier ones did not, and the adapter pairs each unit Cargo finds fresh with the
+`cargo check --keep-going` runs. They share one pair of build directories, so a later check
+compiles only what the earlier ones did not. The adapter pairs each unit Cargo finds fresh with the
 command line an earlier check printed for it. When the earlier checks cannot explain a later
 one (a fresh artifact with no such command line or several, a dep-info file no command line
 wrote, a build script whose second run prints other directives or leaves other files in its
 `OUT_DIR`, or whose `OUT_DIR` holds a symbolic link or cannot be read, or a check after the
 first that fails), that check and every later one run again in directories of their own, and
 the adapter says why on stderr. The first check starts from empty directories and is not
-repeated. These checks select the active toolchain's
-`rustc` and clear Cargo's configured compiler wrappers. They record proven membership and report gaps where the
+repeated. If it fails, later checks use separate directories. These checks select the active
+toolchain's `rustc` and clear Cargo's configured compiler wrappers. They record proven
+membership and report gaps where the
 compiler output leaves membership uncertain. Test marks depend on the observed default
 feature build. Other feature contexts can withhold a mark. On Windows the
 adapter withholds Rust test marks and the targets that compile each file, and reports
@@ -334,8 +336,9 @@ build, so what the base and syntax layers read can differ from a run with it.
 ## When it cannot index
 
 Once the adapter runs, a problem with the project is reported as a failed base layer with a
-code, and the engine exits 3 with `base layer failed: <code>`. What a failing tool printed on
-its standard error is passed on. (When you name no adapter and the root has no `Cargo.toml`,
+code, and the engine exits 3 with `base layer failed: <code>`. The adapter forwards tool errors.
+For Cargo checks it prints compiler errors and Cargo's failure messages, omitting progress
+and verbose compiler commands. (When you name no adapter and the root has no `Cargo.toml`,
 the adapter is never chosen: the engine exits 2 and says that no installed adapter has a
 marker file there.)
 
@@ -605,9 +608,22 @@ A check that fails without showing split configurations, because the failure hid
 takes the path of a project that has none: the analyser loads the workspace as Cargo
 describes it.
 
-The other layers judge the build themselves. With a test that does not compile, the build
-layer's own check of every target fails (`check-failed`, and files keep `test-rows-incomplete`),
-and the calls layer, which builds libraries and binaries, is unaffected.
+The other layers judge the build themselves. The calls layer builds libraries and binaries.
+A broken test or benchmark need not affect it.
+
+The build layer keeps the results of a failed check when Cargo finished, the only failures
+were compiler errors in test harnesses, and the adapter can match each missing artifact to
+a `rustc --test` invocation and the diagnostic for its target. A harness has no dependants,
+so it cannot prevent Cargo from checking a production target. A `--cfg test` flag alone
+does not prove that an invocation built a harness. The layer reports `targets-not-compiled`.
+A failed harness contributes file membership only if its own dependency file can be verified.
+Without that file, other memberships can be incomplete (`targets-incomplete`), and a file
+without any proven membership gets `target-unknown`.
+
+A failure that can hide production units, such as a broken library or build script, still
+fails either required check (`check-failed`). In the two supplemental checks, including
+`--all-features`, an unexplained failure withholds test marks (`test-rows-incomplete`).
+A check with failed harnesses does not leave a reusable cache record.
 
 rust-analyzer runs a procedural macro from its compiled library, so a macro crate from
 outside the project reaches it without its own dependencies when the crate's root file

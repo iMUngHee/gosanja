@@ -380,3 +380,51 @@ fn build_units_each_stale_kind_names_its_own_reason() {
         .collect();
     assert_eq!(reasons.len(), 3);
 }
+
+#[test]
+fn a_missing_artifact_requires_a_matching_failed_harness_and_a_finished_check() {
+    let replay = Replay::new();
+    let target = replay.artifact("test", "demo", true);
+    let error = json!({"reason":"compiler-message","target":target["target"],"package_id":"test","message":{"level":"error"}});
+    let finished = json!({"reason":"build-finished","success":false});
+    let failed = |flags: &str, extra: &str, finished: &Value, reusing| {
+        let log = replay.log("src.rs", flags);
+        let output = Output {
+            status: ExitStatus::from_raw(101 << 8),
+            stdout: format!("{error}\n{finished}\n").into_bytes(),
+            stderr: format!("{log}error: could not compile `demo` (test)\n{extra}").into_bytes(),
+        };
+        read(
+            &Check {
+                output: &output,
+                compiler: &replay.compiler,
+                host: "test-host",
+                root: &replay.root,
+                target: &replay.root.join("target"),
+                build: &replay.out,
+                reusing,
+            },
+            &mut Known::new(),
+        )
+    };
+
+    let run = failed("--test", "", &finished, false);
+    assert!(run.complete && run.failed_tests);
+    assert!(run.units[0].opaque && run.units[0].files.is_empty());
+    for run in [
+        failed("--cfg test", "", &finished, false),
+        failed(
+            "--test",
+            "error: failed to run custom build command",
+            &finished,
+            false,
+        ),
+        failed("--test", "", &json!({"reason":"compiler-message"}), false),
+        failed("--test", "", &finished, true),
+        failed("--test --crate-name other", "", &finished, false),
+        failed("--test --target other", "", &finished, false),
+        failed("--test --opaque unknown", "", &finished, false),
+    ] {
+        assert!(!run.complete && !run.failed_tests, "{run:?}");
+    }
+}

@@ -3,10 +3,10 @@
 mod cache;
 mod dep;
 mod diagnostics;
-pub(crate) use diagnostics::report_failure;
 mod scripts;
 mod units;
 pub use dep::{dep_info, dep_info_unbuilt};
+pub(crate) use diagnostics::report_failure;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -216,7 +216,7 @@ fn hash(path: &Path) -> Option<[u8; 32]> {
 pub struct Build {
     rows: Vec<BuildRow>,
     skipped: Vec<SkippedFile>,
-    diagnostic: Option<&'static str>,
+    diagnostics: Vec<&'static str>,
     failure: Option<&'static str>,
     /// Exact document names for which syntax may use a test gate.
     pub eligible: BTreeSet<String>,
@@ -252,11 +252,15 @@ impl Build {
             } else {
                 LayerStatus::Ok
             },
-            diagnostics: self.failure.or(self.diagnostic).map(|code| {
-                vec![Diagnostic {
-                    code: code.into(),
-                    message: None,
-                }]
+            diagnostics: (self.failure.is_some() || !self.diagnostics.is_empty()).then(|| {
+                self.failure
+                    .into_iter()
+                    .chain(self.diagnostics)
+                    .map(|code| Diagnostic {
+                        code: code.into(),
+                        message: None,
+                    })
+                    .collect()
             }),
             skipped: (!self.skipped.is_empty()).then_some(self.skipped),
             merged: None,
@@ -372,6 +376,7 @@ impl<'a> Checks<'a> {
         let args: Vec<_> = [
             "check",
             "--workspace",
+            "--keep-going",
             "--locked",
             "--message-format=json",
             "-v",
@@ -475,6 +480,7 @@ impl<'a> Checks<'a> {
                 // The first check found the directories empty: it is a check on its own.
                 Err(_) if i == 0 => {
                     self.clean = false;
+                    self.shared = false;
                     return attempt.map(|output| {
                         let run = self.read(&dir, &output, &mut units::Known::new());
                         self.accepted(i, &run);
@@ -507,6 +513,7 @@ impl<'a> Checks<'a> {
         unstable: &mut BTreeSet<PathBuf>,
     ) -> Sequence {
         let mut runs = Vec::new();
+        let mut reported = false;
         for (i, extra) in CHECKS.into_iter().enumerate() {
             let (result, run) = match self.run(i, extra, launch) {
                 Ok(Step::Done(result, run)) => (result, run),
@@ -518,8 +525,12 @@ impl<'a> Checks<'a> {
                     continue;
                 }
             };
-            if !result.status.success() && i < 2 {
+            if !result.status.success() && !run.failed_tests && i < 2 {
                 return Sequence::Failed(i, Some(result));
+            }
+            if run.failed_tests && !reported {
+                report_failure(&result);
+                reported = true;
             }
             for path in run
                 .units
@@ -742,7 +753,14 @@ fn summarise(
             .into_values()
             .map(|target| BuildRow::Target(target.row))
             .collect(),
-        diagnostic,
+        diagnostics: diagnostic
+            .into_iter()
+            .chain(
+                runs.iter()
+                    .any(|run| run.failed_tests)
+                    .then_some("targets-not-compiled"),
+            )
+            .collect(),
         ..Build::default()
     };
     for (file, path) in documents {

@@ -6,6 +6,15 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Rust test and benchmark failures
+
+- Re-index to keep Cargo targets and test marks when only test harnesses fail to
+  compile. The build layer records `targets-not-compiled` when it can verify the
+  rest of the check. A failed library or build script can still hide other units
+  and prevent test marks. The adapter starts a new build cache on the first run.
+- Cargo check errors include compiler locations and failure causes without the
+  verbose compiler commands and progress lines.
+
 ### TypeScript constructors and automatic JSX runtime
 
 Re-index with the adapter's pinned scip-typescript `0.6.2+gosanja.16` to pick up

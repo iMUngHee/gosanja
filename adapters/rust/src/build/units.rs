@@ -1,3 +1,5 @@
+mod failed;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -36,6 +38,8 @@ pub(super) struct Listing {
 #[derive(Debug)]
 pub(super) struct Run {
     pub complete: bool,
+    /// All failures in this check were accounted for by test harnesses.
+    pub failed_tests: bool,
     pub units: Vec<Unit>,
     /// Why the invocations of earlier checks could not explain this one, when they could not.
     pub stale: Option<Stale>,
@@ -48,6 +52,7 @@ impl Run {
     pub(super) const fn incomplete() -> Self {
         Self {
             complete: false,
+            failed_tests: false,
             units: Vec::new(),
             stale: None,
             live: BTreeSet::new(),
@@ -92,6 +97,15 @@ pub(super) struct Check<'a> {
 /// accumulate them, because Cargo prints no invocation for a unit it finds fresh.
 pub(super) type Known = BTreeMap<PathBuf, Invocation>;
 
+/// Only --test identifies a harness. --cfg test can also occur in a production build.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum TestMode {
+    #[default]
+    Off,
+    Cfg,
+    Harness,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct Invocation {
     name: String,
@@ -101,7 +115,7 @@ pub(super) struct Invocation {
     target: Option<String>,
     dep_info: bool,
     opaque: bool,
-    enables_test: bool,
+    test: TestMode,
 }
 
 /// Cargo renders arguments using single quotes and apostrophe escapes. This parses its
@@ -203,7 +217,9 @@ fn option(unit: &mut Invocation, name: &str, arg: &str) -> bool {
                 .all(|name| matches!(name, "dep-info" | "metadata" | "link"))
         }
         "--cfg" => {
-            unit.enables_test |= arg == "test";
+            if arg == "test" && unit.test == TestMode::Off {
+                unit.test = TestMode::Cfg;
+            }
             cfg(arg)
         }
         "--target" => {
@@ -228,7 +244,9 @@ fn invocation(text: &str, compiler: &Path) -> Option<Invocation> {
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
-            "--test" => unit.enables_test = true,
+            "--test" => {
+                unit.test = TestMode::Harness;
+            }
             arg if arg.starts_with("--") => {
                 let (name, value) = arg
                     .split_once('=')
@@ -388,6 +406,21 @@ fn candidates<'a>(
         .collect()
 }
 
+fn listings(paths: impl Iterator<Item = PathBuf>, complete: &mut bool) -> Vec<Listing> {
+    paths
+        .filter_map(|path| {
+            let canonical = canonical(&path).ok().filter(|canonical| {
+                !volatile(canonical) && !volatile(&path) && !volatile(&lexical(&path))
+            });
+            *complete &= canonical.is_some();
+            canonical.map(|canonical| Listing {
+                aliased: lexical(&path) != canonical,
+                canonical,
+            })
+        })
+        .collect()
+}
+
 /// Pair the check's artifacts with compiler invocations. `known` holds the invocations of the
 /// earlier checks in the same directories and gains this check's; pass an empty one for a
 /// check in directories of its own.
@@ -405,7 +438,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
         build,
         reusing,
     } = *check;
-    let mut complete = output.status.success() && !cfg!(windows);
+    let mut complete = !cfg!(windows);
     let artifacts: Vec<Value> = output
         .stdout
         .split(|b| *b == b'\n')
@@ -438,10 +471,21 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
             }
         }
     }
-    complete &= live
-        .iter()
-        .all(|(depfile, count)| *count == 1 && matched.get(depfile.as_path()) == Some(&1));
-    let mut units = Vec::new();
+    let unmatched = live
+        .keys()
+        .map(PathBuf::as_path)
+        .filter(|depfile| !matched.contains_key(depfile));
+    let recovered = if output.status.success() {
+        complete &= unmatched.count() == 0;
+        None
+    } else {
+        let recovered = failed::harnesses(check, known, unmatched);
+        complete &= recovered.is_some();
+        recovered
+    };
+    complete &= live.values().all(|count| *count == 1);
+    let failed_tests = recovered.is_some();
+    let mut units = recovered.unwrap_or_default();
     for (artifact, (depfile, call, files)) in pairs {
         if matched[depfile.as_path()] != 1 || live.get(depfile).is_some_and(|count| *count != 1) {
             complete = false;
@@ -458,20 +502,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
         let fresh = artifact["fresh"] == true;
         let listed = listed_paths(call, artifact, root, depfile, files);
         complete &= listed.is_some();
-        let files = listed
-            .into_iter()
-            .flatten()
-            .filter_map(|path| {
-                let canonical = canonical(&path).ok().filter(|canonical| {
-                    !volatile(canonical) && !volatile(&path) && !volatile(&lexical(&path))
-                });
-                complete &= canonical.is_some();
-                canonical.map(|canonical| Listing {
-                    aliased: lexical(&path) != canonical,
-                    canonical,
-                })
-            })
-            .collect();
+        let files = listings(listed.into_iter().flatten(), &mut complete);
         complete &= (!call.opaque || test)
             && (call.opaque || call.target.as_ref().is_none_or(|value| value == host));
         units.push(Unit {
@@ -479,7 +510,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
             target: artifact["target"].clone(),
             test,
             opaque: call.opaque,
-            enables_test: call.enables_test,
+            enables_test: call.test != TestMode::Off,
             files,
             depfile: depfile.clone(),
             fresh,
@@ -494,6 +525,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
     }
     Run {
         complete,
+        failed_tests,
         units,
         stale,
         live: live.into_keys().collect(),
