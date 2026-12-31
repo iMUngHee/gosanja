@@ -332,13 +332,7 @@ pub(super) fn collect(project: &Project<'_>, work: &Path, metadata: &Value) -> i
                 "Cargo check did not complete after reporting multiple build contexts",
             ));
         }
-        // Cargo's own account of what failed, which no compiler invocation need show.
-        for message in &messages {
-            if let Some(rendered) = message["message"]["rendered"].as_str() {
-                eprint!("{rendered}");
-            }
-        }
-        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        crate::build::report_failure(&output);
     }
     Ok(Build::Split(Capture {
         messages,

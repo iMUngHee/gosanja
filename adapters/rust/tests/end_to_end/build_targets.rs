@@ -1060,3 +1060,23 @@ rust-targets = { path = "../project", features = ["extra"] }
             .any(|file| { file["path"] == "tests/it.rs" && file["test"] == "target" })
     );
 }
+
+#[test]
+fn cargo_check_errors_keep_the_reason_without_verbose_commands() {
+    let case = targets();
+    fs::write(
+        case.root.join("src/lib.rs"),
+        "compile_error!(\"cannot build this library\");\n",
+    )
+    .unwrap();
+    let output = index_command(&case, &case.root, &case.temp.path().join("snapshot"))
+        .args(["--layers", "base,build"])
+        .output()
+        .unwrap();
+    ok(&output);
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("cannot build this library"), "{log}");
+    assert!(log.contains("src/lib.rs"), "{log}");
+    assert!(!log.contains("--crate-name"), "verbose compiler command");
+    assert!(!log.contains("Running `"), "cargo progress");
+}

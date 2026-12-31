@@ -2,6 +2,8 @@
 
 mod cache;
 mod dep;
+mod diagnostics;
+pub(crate) use diagnostics::report_failure;
 mod scripts;
 mod units;
 pub use dep::{dep_info, dep_info_unbuilt};
@@ -654,16 +656,7 @@ pub(crate) fn collect(
             }
             Sequence::Failed(_, result) => {
                 if let Some(result) = result {
-                    for message in result
-                        .stdout
-                        .split(|byte| *byte == b'\n')
-                        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-                    {
-                        if let Some(rendered) = message["message"]["rendered"].as_str() {
-                            eprint!("{rendered}");
-                        }
-                    }
-                    eprintln!("{}", String::from_utf8_lossy(&result.stderr));
+                    report_failure(&result);
                 }
                 return Build::failed(&documents, "check-failed");
             }
