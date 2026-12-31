@@ -1,0 +1,101 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -8,6 +8,34 @@
+ import { formatByteSizeAsHumanReadable } from './parseHumanByteSizeIntoNumber.js';
+ import { ScipSymbol } from './ScipSymbol.js';
+ import * as ts_inline from './TypeScriptInternal.js';
++// Each project has its own symbol cache. An importing project can encounter a
++// member before its siblings, so number literals in the declaring file's order.
++const literalOrdinals = new WeakMap();
++function literalOrdinal(declaration) {
++    const file = declaration.getSourceFile();
++    let ordinals = literalOrdinals.get(file);
++    if (!ordinals) {
++        ordinals = new WeakMap();
++        const properties = new Map();
++        let types = 0;
++        const visit = node => {
++            if (ts.isTypeLiteralNode(node)) {
++                ordinals.set(node, types++);
++            }
++            else if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
++                const name = node.name.getText(file);
++                const index = properties.get(name) ?? 0;
++                properties.set(name, index + 1);
++                ordinals.set(node, index);
++            }
++            for (const doc of node.jsDoc ?? []) visit(doc);
++            ts.forEachChild(node, visit);
++        };
++        visit(file);
++        literalOrdinals.set(file, ordinals);
++    }
++    return ordinals.get(declaration);
++}
+ export class FileIndexer {
+     checker;
+     options;
+@@ -21,8 +49,6 @@
+     sourceInfos;
+     transformDocumentation;
+     localCounter = new Counter();
+-    typeLiteralCounter = new Counter();
+-    propertyCounters = new Map();
+     localSymbolTable = new Map();
+     symbolInformation = new Map();
+     occurrenceKeys = new Set();
+@@ -398,8 +424,12 @@
+         if (expando !== undefined && !isExpandoDefinition) {
+             role |= SymbolRole.WriteAccess;
+         }
++        // In ["key"] the occurrence covers the string, but its declaration owns
++        // the computed name including the brackets. A variable in [key] is a use.
++        const computed = ts.isStringLiteralLike(node) && ts.isComputedPropertyName(node.parent) &&
++            isDefinition(node.parent) && intersectionOfMember(node.parent.parent) === undefined;
+         const isDefinitionNode = declarations.length === 0 &&
+-            (isDefinition(node) || isPrototypeMemberDefinition || isExpandoDefinition);
++            (computed || isDefinition(node) || isPrototypeMemberDefinition || isExpandoDefinition);
+         if (isDefinitionNode) {
+             role |= SymbolRole.Definition;
+         }
+@@ -414,7 +444,7 @@
+                         // export interface Conflict {}
+                         //                  ^^^^^^^^ "Go to definition" shows two results: const and interface.
+                         // See https://github.com/sourcegraph/scip-typescript/pull/206 for more details.
+-                        [node.parent]
++                        [computed ? node.parent.parent : node.parent]
+                     : sym?.declarations || [];
+         }
+         const localValue = isDefinitionNode ? undefined : mergedLocalValue(this.checker, node);
+@@ -860,13 +890,15 @@
+         }
+         if (ts.isPropertyAssignment(node) ||
+             ts.isShorthandPropertyAssignment(node)) {
+-            const name = node.name.getText();
+-            let counter = this.propertyCounters.get(name);
+-            if (!counter) {
+-                counter = new Counter();
+-                this.propertyCounters.set(name, counter);
+-            }
+-            return this.cached(node, ScipSymbol.global(this.scipSymbol(node.getSourceFile()), metaDescriptor(`${node.name.getText()}${counter.next()}`)));
++            // A contextual initializer such as { x: 1 } satisfies T already refers
++            // to T.x. It never defines a separate member for a later read to use.
++            const targets = this.getDeclarationsForPropertyAssignment(node);
++            if (targets?.length === 1 && !ts.isPropertyAssignment(targets[0]) &&
++                !ts.isShorthandPropertyAssignment(targets[0])) {
++                return this.scipSymbol(targets[0]);
++            }
++            const name = node.name.getText() + literalOrdinal(node);
++            return this.cached(node, ScipSymbol.global(this.scipSymbol(node.getSourceFile()), metaDescriptor(name)));
+         }
+         if (ts.isJsxAttribute(node)) {
+             // NOTE(olafurpg): the logic below is a bit convoluted but I spent several
+@@ -991,7 +1023,7 @@
+             return metaDescriptor(node.typeName.getText());
+         }
+         if (ts.isTypeLiteralNode(node)) {
+-            return metaDescriptor('typeLiteral' + this.typeLiteralCounter.next().toString());
++            return metaDescriptor('typeLiteral' + literalOrdinal(node));
+         }
+         return undefined;
+     }

@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.18`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.19`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -258,6 +258,15 @@ A file outside the root with no named `package.json` above it is an external of 
 where the file lies, which can differ between machines.
 
 Other readings of the index:
+
+- **Literal members.** The indexer numbers type literals within the
+  declaring file in source order. For object literal properties it counts
+  occurrences of each written key separately. That lets an importing
+  project resolve a member even when it sees only the second of two
+  properties with the same name. Inserting an earlier literal can change
+  these numbers. If a property initializer refers to a single declared
+  member, as in `const opts = { limit: 1 } satisfies Options`, a read
+  of `opts.limit` can refer to `Options.limit` too.
 
 - **Object destructuring assignments.** In `({ size } = box)`, `size` refers
   both to the property being read and to the binding being assigned.

@@ -6,9 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-### TypeScript accessors and destructuring assignments
+### TypeScript property references
 
-Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.18`.
+Re-index with the adapter's pinned `scip-typescript 0.6.2+gosanja.19`.
 For a paired getter and setter, `gosanja impact` now shows reads for the
 getter, writes for the setter and updates such as `+=` for both.
 In an object binding, renaming a property no longer adds a reference to
@@ -17,6 +17,13 @@ Object assignments such as `({ size: n } = box)` now refer to the property
 they read. The assignment key no longer creates a property definition.
 Quoted keys and constant computed keys in object bindings also record
 the property read.
+
+Projects that share a file now agree on the symbols for properties in
+object and type literals. A read of a property initialized with
+`satisfies` can now reach the declared member. A computed string key
+such as `["max-age"]` can define a member. These fixes keep references
+to the project's own properties out of the external symbol list.
+Re-index both sides of a comparison because literal numbers can change.
 
 ## 0.10.0
 
