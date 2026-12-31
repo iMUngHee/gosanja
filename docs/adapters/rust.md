@@ -218,6 +218,12 @@ adapter withholds Rust test marks and the targets that compile each file, and re
 `test-rows-incomplete` and `target-unknown`. A `cfg` mark on an item
 can come from syntax evidence about its own gate or build evidence about its file.
 
+The syntax evidence covers an item when no build without tests can have it, whatever else its
+conditions ask for: `#[cfg(all(test, unix))]` and `#[cfg(test)] #[cfg(feature = "x")]` do, and
+`#[cfg(any(test, unix))]` does not. Everything written in such an item is marked with it,
+including what a macro called there defines. A condition that an attribute macro around the item
+could remove is no evidence, and neither is `#[test]` alone.
+
 These facts assume that compiler output describes the project honestly. In particular,
 build scripts and wrappers can cause the reported build to diverge from the files the
 adapter reads. The adapter withholds facts where it detects a divergence, such as an opaque

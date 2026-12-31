@@ -85,7 +85,7 @@ pub fn rows(file: &str, text: &str) -> Result<Vec<SyntaxFact>, Skip> {
 struct Parsed {
     items: Vec<items::Item>,
     tokens: Vec<SyntaxLine>,
-    gates: Vec<(u32, u32)>,
+    gates: Vec<Range>,
     replaceable: BTreeSet<Range>,
 }
 
@@ -100,7 +100,7 @@ fn parsed(file: &str, text: &str, macros: &StdMacros) -> Result<Parsed, Skip> {
             Parsed {
                 items,
                 tokens,
-                gates: test_gate::positions(&f),
+                gates: test_gate::ranges(&f),
                 replaceable: locals::replaceable(&f, macros),
             }
         })
@@ -168,7 +168,7 @@ pub fn layer(root: &Path, index: &scip::types::Index) -> Layer {
         };
         let extents = Extents::of(index, file, &lines);
         let locals = Locals::of(index, file, &lines);
-        layer.tests.extend(test_rows(file, index, &lines, gates));
+        layer.tests.extend(test_rows(file, index, &lines, &gates));
         layer.tokens.extend(tokens);
         for mut item in items {
             if let Some(outline) = &mut item.outline
@@ -215,21 +215,21 @@ pub fn extract(root: &Path, out: &Path, index: &scip::types::Index) -> io::Resul
     publish(layer, out)
 }
 
-/// Source positions whose complete gate excludes production and admits tests.
+/// The parts of a file that no build without tests has, in order and apart from each other.
 #[must_use]
-pub fn cfg_test_positions(text: &str) -> Vec<(u32, u32)> {
-    let positions = syn::parse_file(text)
-        .map(|file| test_gate::positions(&file))
+pub fn cfg_test_ranges(text: &str) -> Vec<Range> {
+    let ranges = syn::parse_file(text)
+        .map(|file| test_gate::ranges(&file))
         .unwrap_or_default();
     proc_macro2::extra::invalidate_current_thread_spans();
-    positions
+    ranges
 }
 
 fn test_rows(
     file: &str,
     index: &scip::types::Index,
     lines: &Lines<'_>,
-    gates: Vec<(u32, u32)>,
+    gates: &[Range],
 ) -> Vec<TestRow> {
     let mut definitions = BTreeMap::new();
     if gates.is_empty() {
@@ -253,10 +253,16 @@ fn test_rows(
             }
         }
     }
-    gates
+    // An attribute or a keyword comes before every name in its part. What is defined at the very
+    // start of one is the module of a file that begins with it.
+    let is_gated = |place: &(u32, u32)| {
+        let before = gates.partition_point(|gate| gate.start() < *place);
+        before > 0 && *place < gates[before - 1].end()
+    };
+    definitions
         .into_iter()
-        .filter(|site| definitions.get(site) == Some(&1))
-        .map(|(line, col)| TestRow {
+        .filter(|(place, count)| *count == 1 && is_gated(place))
+        .map(|((line, col), _)| TestRow {
             row: "test".into(),
             anchor: Anchor {
                 file: file.into(),

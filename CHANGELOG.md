@@ -26,6 +26,19 @@ change may break compatibility, and an entry here says so when it does.
   lacks, such as text inside a macro. See [docs/impact.md](docs/impact.md).
 - Rust callers read the sources stored with a snapshot through `bundle::Input::read_sources`.
 
+### Rust test marks
+
+Re-index to mark more of a Rust project's test code. No definition loses a mark.
+
+- An item under `#[cfg(all(test, unix))]`, or with another condition such as a feature beside
+  `#[cfg(test)]`, is test code.
+- What a macro defines in a `#[cfg(test)]` module is test code, such as tests that a table of
+  cases writes.
+- In the Rust library `gosanja_adapter_rust`, `syntax::cfg_test_ranges` replaces
+  `syntax::cfg_test_positions`. It returns the `Range` of each part that only a build with tests
+  has, in place of the positions of names. A name at `place` is test code when
+  `range.start() < place && place < range.end()` holds for one of them.
+
 ### TypeScript constructors and automatic JSX runtime
 
 Re-index with the adapter's pinned scip-typescript `0.6.2+gosanja.16` to pick up

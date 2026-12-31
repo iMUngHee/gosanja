@@ -1,8 +1,9 @@
-use proc_macro2::Span;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Meta, Token};
+
+use gosanja_schema::position::Range;
 
 use super::position;
 
@@ -16,31 +17,84 @@ fn name(meta: &Meta) -> Option<&syn::Ident> {
     meta.path().get_ident()
 }
 
-fn value(meta: &Meta) -> Option<[bool; 2]> {
-    match meta {
-        Meta::Path(path) if path.is_ident("test") => Some([false, true]),
-        Meta::List(list) if list.path.is_ident("not") => {
-            let operands = args(list)?;
-            if operands.len() != 1 {
-                return None;
-            }
-            let [prod, test] = value(operands.first()?)?;
-            Some([!prod, !test])
+/// Whether a condition holds, or nothing where that takes more than knowing about tests.
+type Truth = Option<bool>;
+
+/// What a condition is in every build without tests, and in every one with them.
+#[derive(Clone, Copy)]
+struct Gate {
+    prod: Truth,
+    test: Truth,
+}
+
+impl Gate {
+    const OPEN: Self = Self::always(Some(true));
+    const UNKNOWN: Self = Self::always(None);
+
+    const fn always(truth: Truth) -> Self {
+        Self {
+            prod: truth,
+            test: truth,
         }
-        Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
-            let all = list.path.is_ident("all");
-            args(list)?
-                .iter()
-                .try_fold([all; 2], |[prod, test], operand| {
-                    let [left, right] = value(operand)?;
-                    Some(if all {
-                        [prod && left, test && right]
-                    } else {
-                        [prod || left, test || right]
-                    })
-                })
+    }
+
+    fn join(self, other: Self, join: fn(Truth, Truth) -> Truth) -> Self {
+        Self {
+            prod: join(self.prod, other.prod),
+            test: join(self.test, other.test),
         }
+    }
+
+    /// No build without tests has the item. One with them can still lack it, for a reason that is
+    /// not known here, and then the index has no definition to mark.
+    fn is_test_only(self) -> bool {
+        self.prod == Some(false) && self.test != Some(false)
+    }
+}
+
+fn both(left: Truth, right: Truth) -> Truth {
+    match (left, right) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
         _ => None,
+    }
+}
+
+fn either(left: Truth, right: Truth) -> Truth {
+    both(left.map(|truth| !truth), right.map(|truth| !truth)).map(|truth| !truth)
+}
+
+fn value(meta: &Meta) -> Gate {
+    let Meta::List(list) = meta else {
+        return if meta.path().is_ident("test") && matches!(meta, Meta::Path(_)) {
+            Gate {
+                prod: Some(false),
+                test: Some(true),
+            }
+        } else {
+            Gate::UNKNOWN
+        };
+    };
+    let Some(operands) = args(list) else {
+        return Gate::UNKNOWN;
+    };
+    let mut values = operands.iter().map(value);
+    if list.path.is_ident("not") {
+        let (Some(value), None) = (values.next(), values.next()) else {
+            return Gate::UNKNOWN;
+        };
+        Gate {
+            prod: value.prod.map(|truth| !truth),
+            test: value.test.map(|truth| !truth),
+        }
+    } else if list.path.is_ident("all") {
+        values.fold(Gate::OPEN, |all, value| all.join(value, both))
+    } else if list.path.is_ident("any") {
+        values.fold(Gate::always(Some(false)), |any, value| {
+            any.join(value, either)
+        })
+    } else {
+        Gate::UNKNOWN
     }
 }
 
@@ -102,7 +156,7 @@ fn rewrites(meta: &Meta) -> bool {
 
 #[derive(Clone, Copy)]
 struct Context {
-    gate: Option<[bool; 2]>,
+    gate: Gate,
     rewritable: bool,
 }
 
@@ -115,15 +169,11 @@ impl Context {
                 if let Meta::List(list) = meta
                     && list.path.is_ident("cfg")
                 {
-                    gate = gate
-                        .zip(
-                            (!self.rewritable)
-                                .then(|| list.parse_args::<Meta>().ok().and_then(|m| value(&m)))
-                                .flatten(),
-                        )
-                        .map(|([a, b], [c, d])| [a && c, b && d]);
+                    let own = list.parse_args::<Meta>().ok().filter(|_| !self.rewritable);
+                    let own = own.map_or(Gate::UNKNOWN, |meta| value(&meta));
+                    gate = gate.join(own, both);
                 } else if cfg_attr(meta, yields_cfg) {
-                    gate = None;
+                    gate = gate.join(Gate::UNKNOWN, both);
                 }
             }
         }
@@ -136,7 +186,7 @@ impl Context {
 
 struct Items {
     context: Context,
-    positions: Vec<(u32, u32)>,
+    ranges: Vec<Range>,
 }
 
 impl Items {
@@ -144,69 +194,61 @@ impl Items {
         &mut self,
         attrs: &[Attribute],
         item: bool,
-        ident: Option<Span>,
+        node: &impl Spanned,
         nested: impl FnOnce(&mut Self),
     ) {
         let parent = self.context;
         self.context = parent.enter(attrs, item);
-        if self.context.gate == Some([false, true])
-            && let Some(ident) = ident
-        {
-            let range = position::range(ident);
-            self.positions.push((range.0[0], range.0[1]));
+        if self.context.gate.is_test_only() {
+            self.ranges.push(position::range(node.span()));
+        } else {
+            nested(self);
         }
-        nested(self);
         self.context = parent;
     }
-}
-
-macro_rules! named {
-    ($($visit:ident : $type:ident => $($ident:ident).+),* $(,)?) => {$(
-        fn $visit(&mut self, node: &'ast syn::$type) {
-            self.node(&node.attrs, true, Some(node.$($ident).+.span()), |this| visit::$visit(this, node));
-        }
-    )*};
 }
 
 macro_rules! nested {
     ($item:expr; $($visit:ident : $type:ident),* $(,)?) => {$(
         fn $visit(&mut self, node: &'ast syn::$type) {
-            self.node(&node.attrs, $item, None, |this| visit::$visit(this, node));
+            self.node(&node.attrs, $item, node, |this| visit::$visit(this, node));
         }
     )*};
 }
 
 impl<'ast> Visit<'ast> for Items {
-    named! {
-        visit_item_fn: ItemFn => sig.ident,
-        visit_impl_item_fn: ImplItemFn => sig.ident,
-        visit_trait_item_fn: TraitItemFn => sig.ident,
-        visit_item_struct: ItemStruct => ident,
-        visit_item_enum: ItemEnum => ident,
-        visit_item_union: ItemUnion => ident,
-        visit_item_type: ItemType => ident,
-        visit_item_const: ItemConst => ident,
-        visit_item_static: ItemStatic => ident,
-        visit_item_trait: ItemTrait => ident,
-        visit_item_trait_alias: ItemTraitAlias => ident,
-        visit_item_mod: ItemMod => ident,
-        visit_impl_item_const: ImplItemConst => ident,
-        visit_impl_item_type: ImplItemType => ident,
-        visit_trait_item_const: TraitItemConst => ident,
-        visit_trait_item_type: TraitItemType => ident,
-        visit_foreign_item_fn: ForeignItemFn => sig.ident,
-        visit_foreign_item_static: ForeignItemStatic => ident,
-        visit_foreign_item_type: ForeignItemType => ident,
-        visit_variant: Variant => ident,
-    }
-
     nested! {
         true;
+        visit_item_fn: ItemFn,
+        visit_impl_item_fn: ImplItemFn,
+        visit_trait_item_fn: TraitItemFn,
+        visit_item_struct: ItemStruct,
+        visit_item_enum: ItemEnum,
+        visit_item_union: ItemUnion,
+        visit_item_type: ItemType,
+        visit_item_const: ItemConst,
+        visit_item_static: ItemStatic,
+        visit_item_trait: ItemTrait,
+        visit_item_trait_alias: ItemTraitAlias,
+        visit_item_mod: ItemMod,
+        visit_impl_item_const: ImplItemConst,
+        visit_impl_item_type: ImplItemType,
+        visit_trait_item_const: TraitItemConst,
+        visit_trait_item_type: TraitItemType,
+        visit_foreign_item_fn: ForeignItemFn,
+        visit_foreign_item_static: ForeignItemStatic,
+        visit_foreign_item_type: ForeignItemType,
+        visit_variant: Variant,
         visit_file: File,
         visit_item_impl: ItemImpl,
         visit_item_foreign_mod: ItemForeignMod,
         visit_item_use: ItemUse,
         visit_item_extern_crate: ItemExternCrate,
+        visit_field: Field,
+        visit_item_macro: ItemMacro,
+        visit_impl_item_macro: ImplItemMacro,
+        visit_trait_item_macro: TraitItemMacro,
+        visit_foreign_item_macro: ForeignItemMacro,
     }
 
     nested! {
@@ -271,40 +313,19 @@ impl<'ast> Visit<'ast> for Items {
         visit_expr_while: ExprWhile,
         visit_expr_yield: ExprYield,
     }
-
-    fn visit_field(&mut self, i: &'ast syn::Field) {
-        // The index defines a tuple's field, which has no name, at its type.
-        let place = i
-            .ident
-            .as_ref()
-            .map_or_else(|| i.ty.span(), syn::Ident::span);
-        self.node(&i.attrs, true, Some(place), |this| {
-            visit::visit_field(this, i);
-        });
-    }
-
-    fn visit_item_macro(&mut self, i: &'ast syn::ItemMacro) {
-        self.node(
-            &i.attrs,
-            true,
-            i.ident.as_ref().map(syn::Ident::span),
-            |this| {
-                visit::visit_item_macro(this, i);
-            },
-        );
-    }
 }
 
-pub(super) fn positions(file: &syn::File) -> Vec<(u32, u32)> {
+/// The parts of a file that no build without tests has, in order and apart from each other. What a
+/// macro in one writes from its arguments stands there as well.
+pub(super) fn ranges(file: &syn::File) -> Vec<Range> {
     let mut items = Items {
         context: Context {
-            gate: Some([true, true]),
+            gate: Gate::OPEN,
             rewritable: false,
         },
-        positions: Vec::new(),
+        ranges: Vec::new(),
     };
     items.visit_file(file);
-    items.positions.sort_unstable();
-    items.positions.dedup();
-    items.positions
+    items.ranges.sort_unstable();
+    items.ranges
 }

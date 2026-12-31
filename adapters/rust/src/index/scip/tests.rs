@@ -12,7 +12,6 @@ use scip::types::{
     Document, Metadata, Occurrence, PositionEncoding, SymbolInformation, SymbolRole,
     symbol_information::Kind,
 };
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 
@@ -854,19 +853,26 @@ fn a_written_field_of_a_tuple_is_defined_where_it_is_declared() {
         ],
         "a field that a macro writes is defined nowhere"
     );
-    // The syntax layer marks each item of a test gate at its definition's position.
-    let defined: BTreeSet<_> = common
+    // The syntax layer marks each definition in a test gate at its position.
+    let ranges = crate::syntax::cfg_test_ranges(TUPLES);
+    let is_gated = |place: (u32, u32)| {
+        let mut around = ranges.iter();
+        around.any(|range| (range.start()..range.end()).contains(&place))
+    };
+    let gated: Vec<_> = common
         .occurrences
         .iter()
-        .filter(|o| o.symbol_roles == SymbolRole::Definition as i32)
-        .map(|o| (o.range[0], o.range[1]))
+        .filter(|occurrence| occurrence.symbol_roles == SymbolRole::Definition as i32)
+        .map(|occurrence| [0, 1].map(|at| occurrence.range[at].cast_unsigned()))
+        .filter(|place| is_gated((place[0], place[1])))
+        .map(|[line, col]| {
+            let line = TUPLES.lines().nth(line as usize).unwrap();
+            let name = line[col as usize..].split(|c: char| !c.is_alphanumeric());
+            name.map(str::to_owned).next().unwrap()
+        })
         .collect();
-    let gated: BTreeSet<_> = crate::syntax::cfg_test_positions(TUPLES)
-        .into_iter()
-        .map(|(line, col)| (line.cast_signed(), col.cast_signed()))
-        .collect();
-    assert_eq!(gated.len(), 4, "the module, the struct and two fields");
-    assert_eq!(gated.difference(&defined).count(), 0, "{gated:?}");
+    // An unnamed field is defined at its type.
+    assert_eq!(gated, ["gated", "Bare", "u8", "Vec"]);
     let described: Vec<_> = common
         .symbols
         .iter()
