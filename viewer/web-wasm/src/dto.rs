@@ -889,10 +889,10 @@ mod tests {
         ))
         .unwrap();
         let mut current = previous.clone();
-        assert!(build_changes(&previous, &current).is_empty());
+        assert_eq!(build_changes(&previous, &current), Vec::<String>::new());
         current.scopes[0].context = None;
-        assert!(builds(&current).is_empty());
-        assert!(build_changes(&previous, &current).is_empty());
+        assert_eq!(builds(&current), Vec::<String>::new());
+        assert_eq!(build_changes(&previous, &current), Vec::<String>::new());
         previous.schema = gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION.to_string();
         previous.scopes[0].id = Some("api".into());
         let mut extra = previous.scopes[0].clone();
@@ -901,7 +901,7 @@ mod tests {
         previous.scopes.push(extra);
         current = previous.clone();
         current.scopes.reverse();
-        assert!(build_changes(&previous, &current).is_empty());
+        assert_eq!(build_changes(&previous, &current), Vec::<String>::new());
         current.scopes[0]
             .context
             .as_mut()
