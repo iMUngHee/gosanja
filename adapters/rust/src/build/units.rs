@@ -35,11 +35,18 @@ pub(super) struct Listing {
     pub aliased: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recovery {
+    /// No failed unit has a library's dependants.
+    Leaves,
+    /// The check can account for the units that ran, but a library can block other units.
+    Library,
+}
+
 #[derive(Debug)]
 pub(super) struct Run {
     pub complete: bool,
-    /// All failures in this check were accounted for by test harnesses.
-    pub failed_tests: bool,
+    pub recovery: Option<Recovery>,
     pub units: Vec<Unit>,
     /// Why the invocations of earlier checks could not explain this one, when they could not.
     pub stale: Option<Stale>,
@@ -52,7 +59,7 @@ impl Run {
     pub(super) const fn incomplete() -> Self {
         Self {
             complete: false,
-            failed_tests: false,
+            recovery: None,
             units: Vec::new(),
             stale: None,
             live: BTreeSet::new(),
@@ -479,13 +486,13 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
         complete &= unmatched.count() == 0;
         None
     } else {
-        let recovered = failed::harnesses(check, known, unmatched);
+        let recovered = failed::units(check, known, unmatched);
         complete &= recovered.is_some();
         recovered
     };
     complete &= live.values().all(|count| *count == 1);
-    let failed_tests = recovered.is_some();
-    let mut units = recovered.unwrap_or_default();
+    let (recovery, units) = recovered.unzip();
+    let mut units = units.unwrap_or_default();
     for (artifact, (depfile, call, files)) in pairs {
         if matched[depfile.as_path()] != 1 || live.get(depfile).is_some_and(|count| *count != 1) {
             complete = false;
@@ -525,7 +532,7 @@ pub(super) fn read(check: &Check<'_>, known: &mut Known) -> Run {
     }
     Run {
         complete,
-        failed_tests,
+        recovery,
         units,
         stale,
         live: live.into_keys().collect(),

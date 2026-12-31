@@ -110,8 +110,8 @@ A failure wins over a diagnostic, and every diagnostic that holds is given, thes
 `targets-not-compiled` (see "A target that does not compile"). A line on
 stderr says each of them, and the engine records each code of the `ok` layer in the snapshot
 as a `layer-diagnostic` gap of layer `base`, so a snapshot made without the standard
-library's sources says so itself. The build layer reports `targets-not-compiled` for a failed test
-harness when it can still account for the production build. It also reports
+library's sources says so itself. The build layer can report `targets-not-compiled` or
+`all-features-check-failed` (see "A target that does not compile"). It also reports
 `target-kind-unknown` when Cargo reports a target of a kind the adapter does not know.
 That target has no row. On 1.85, 1.90 and 1.95 the standard library's own `cargo
 metadata`, which the analyser runs to read its sources, was seen to download crates when
@@ -611,19 +611,28 @@ describes it.
 The other layers judge the build themselves. The calls layer builds libraries and binaries.
 A broken test or benchmark need not affect it.
 
-The build layer keeps the results of a failed check when Cargo finished, the only failures
-were compiler errors in test harnesses, and the adapter can match each missing artifact to
-a `rustc --test` invocation and the diagnostic for its target. A harness has no dependants,
-so it cannot prevent Cargo from checking a production target. A `--cfg test` flag alone
-does not prove that an invocation built a harness. The layer reports `targets-not-compiled`.
-A failed harness contributes file membership only if its own dependency file can be verified.
-Without that file, other memberships can be incomplete (`targets-incomplete`), and a file
-without any proven membership gets `target-unknown`.
+The build layer can use a failed check that Cargo ran to completion with `--keep-going`.
+The adapter must match each missing artifact to a compiler invocation and a compiler error
+for its target. A failed compilation contributes file membership only if the adapter can
+verify the compiler's dependency file.
 
-A failure that can hide production units, such as a broken library or build script, still
-fails either required check (`check-failed`). In the two supplemental checks, including
-`--all-features`, an unexplained failure withholds test marks (`test-rows-incomplete`).
-A check with failed harnesses does not leave a reusable cache record.
+- A failed test harness (`rustc --test`) cannot block a production unit. A test or benchmark
+  target compiled with `--cfg test` and no harness also counts as a test compilation.
+  The flag alone does not make another kind of target a test.
+- A failed example or binary compiled as production must have a verified dependency file.
+  Any file it read, even as text, loses its claim to be test-only.
+- For these failures the build layer reports `targets-not-compiled`. It can still mark tests
+  if all targets were observed and the production reads are accounted for.
+- A failed library can prevent other targets from compiling. It still fails either required
+  check (`check-failed`). If it fails only with `--all-features`, the adapter reports
+  `all-features-check-failed`. It can keep marks from the default checks, subject to the
+  same conditions. The failed check can disprove a mark but cannot supply one.
+
+A missing target, an unexplained failure in a supplemental check or unverified production
+reads withhold test marks (`test-rows-incomplete`). Missing test dependency files and a
+library failure with all features leave membership incomplete (`targets-incomplete`).
+A file without any proven membership gets `target-unknown`. Failed checks leave no reusable
+cache record.
 
 rust-analyzer runs a procedural macro from its compiled library, so a macro crate from
 outside the project reaches it without its own dependencies when the crate's root file

@@ -384,7 +384,7 @@ fn build_units_each_stale_kind_names_its_own_reason() {
 #[test]
 fn a_missing_artifact_requires_a_matching_failed_harness_and_a_finished_check() {
     let replay = Replay::new();
-    let target = replay.artifact("test", "demo", true);
+    let target = replay.artifact("lib", "demo", true);
     let error = json!({"reason":"compiler-message","target":target["target"],"package_id":"test","message":{"level":"error"}});
     let finished = json!({"reason":"build-finished","success":false});
     let failed = |flags: &str, extra: &str, finished: &Value, reusing| {
@@ -409,7 +409,7 @@ fn a_missing_artifact_requires_a_matching_failed_harness_and_a_finished_check() 
     };
 
     let run = failed("--test", "", &finished, false);
-    assert!(run.complete && run.failed_tests);
+    assert!(run.complete && run.recovery == Some(Recovery::Leaves));
     assert!(run.units[0].opaque && run.units[0].files.is_empty());
     for run in [
         failed("--cfg test", "", &finished, false),
@@ -425,6 +425,6 @@ fn a_missing_artifact_requires_a_matching_failed_harness_and_a_finished_check() 
         failed("--test --target other", "", &finished, false),
         failed("--test --opaque unknown", "", &finished, false),
     ] {
-        assert!(!run.complete && !run.failed_tests, "{run:?}");
+        assert!(!run.complete && run.recovery.is_none(), "{run:?}");
     }
 }

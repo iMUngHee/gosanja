@@ -1,22 +1,36 @@
 //! Cargo's JSON carries compiler diagnostics, but only stderr carries build script failures.
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::process::Output;
 
-/// Keep the failure and its causes without forwarding Cargo's verbose compiler invocations.
-pub(crate) fn report_failure(output: &Output) {
-    for message in output
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-    {
-        if message["message"]["level"] == "error"
-            && let Some(rendered) = message["message"]["rendered"].as_str()
+/// Several checks can fail on the same target. A later one can add an error of its own.
+#[derive(Default)]
+pub(crate) struct Failures {
+    printed: BTreeSet<String>,
+}
+
+impl Failures {
+    pub(crate) fn report(&mut self, output: &Output) {
+        for message in output
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
         {
-            eprintln!("{}", rendered.trim_end());
+            if message["message"]["level"] == "error"
+                && let Some(rendered) = message["message"]["rendered"].as_str()
+            {
+                self.print(rendered.trim_end());
+            }
+        }
+        self.print(cargo_errors(&String::from_utf8_lossy(&output.stderr)).trim_end());
+    }
+
+    fn print(&mut self, text: &str) {
+        if !text.is_empty() && self.printed.insert(text.to_owned()) {
+            eprintln!("{text}");
         }
     }
-    eprint!("{}", cargo_errors(&String::from_utf8_lossy(&output.stderr)));
 }
 
 // Cargo right-aligns progress labels in twelve columns. A build script's own

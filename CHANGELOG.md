@@ -6,14 +6,16 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-### Rust test and benchmark failures
+### Rust build checks
 
-- Re-index to keep Cargo targets and test marks when only test harnesses fail to
-  compile. The build layer records `targets-not-compiled` when it can verify the
-  rest of the check. A failed library or build script can still hide other units
-  and prevent test marks. The adapter starts a new build cache on the first run.
+- Re-index to keep Cargo targets and test marks when a test, benchmark, example
+  or binary fails to compile and the adapter can account for production reads.
+  The build layer records `targets-not-compiled`. A library failure limited to
+  `--all-features` can leave the default checks usable, with the diagnostic
+  `all-features-check-failed`. A missing target or unverified production input
+  can still prevent test marks. The build cache starts empty after this update.
 - Cargo check errors include compiler locations and failure causes without the
-  verbose compiler commands and progress lines.
+  verbose compiler commands and progress lines. Later checks report new errors.
 
 ### TypeScript constructors and automatic JSX runtime
 

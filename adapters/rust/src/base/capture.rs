@@ -332,7 +332,7 @@ pub(super) fn collect(project: &Project<'_>, work: &Path, metadata: &Value) -> i
                 "Cargo check did not complete after reporting multiple build contexts",
             ));
         }
-        crate::build::report_failure(&output);
+        crate::build::Failures::default().report(&output);
     }
     Ok(Build::Split(Capture {
         messages,

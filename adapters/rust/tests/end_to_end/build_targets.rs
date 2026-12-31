@@ -1111,3 +1111,88 @@ fn a_broken_test_harness_does_not_hide_other_tests() {
         );
     }
 }
+
+#[test]
+fn a_failed_bench_without_a_harness_keeps_its_test_membership() {
+    let case = targets();
+    fs::write(case.root.join("benches/b.rs"), "fn main() { missing(); }\n").unwrap();
+    let out = snapshot(&case, Some("base,syntax,build"));
+    let files = table(&out, "files.jsonl");
+    for path in ["tests/it.rs", "benches/b.rs"] {
+        assert!(
+            files
+                .iter()
+                .any(|f| f["path"] == path && f["test"] == "target"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_example_or_binary_still_accounts_for_production_reads() {
+    for file in ["examples/plain.rs", "src/main.rs"] {
+        let case = targets();
+        fs::write(
+            case.root.join(file),
+            "const _: &str = include_str!(\"../tests/it.rs\");\nfn main() { missing(); }\n",
+        )
+        .unwrap();
+        let out = snapshot(&case, Some("base,syntax,build"));
+        let files = table(&out, "files.jsonl");
+        let row = |name| files.iter().find(|f| f["path"] == name).unwrap();
+        assert_eq!(row("tests/same_name.rs")["test"], "target", "{file}");
+        assert!(row("tests/it.rs").get("test").is_none());
+        assert_eq!(row("tests/it.rs")["targets"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn a_failed_all_features_library_can_disprove_but_not_supply_a_mark() {
+    use std::io::Write as _;
+    let case = targets();
+    // All targets can also be observed with default features.
+    let manifest = case.root.join("Cargo.toml");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("required-features = [\"x\"]", ""),
+    )
+    .unwrap();
+    let mut source = fs::OpenOptions::new()
+        .append(true)
+        .open(case.root.join("src/lib.rs"))
+        .unwrap();
+    writeln!(source, "\n#[cfg(feature = \"x\")] const _: &str = include_str!(\"../tests/it.rs\");\n#[cfg(feature = \"x\")] compile_error!(\"not all together\");").unwrap();
+    let out = snapshot(&case, Some("base,syntax,build"));
+    let files = table(&out, "files.jsonl");
+    let row = |name| files.iter().find(|f| f["path"] == name).unwrap();
+    assert_eq!(row("tests/same_name.rs")["test"], "target");
+    assert!(row("tests/it.rs").get("test").is_none());
+    assert!(
+        row("tests/it.rs")["targets"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cargo:rust-targets:lib:rust_targets"))
+    );
+    assert!(
+        table(&out, "gaps.jsonl")
+            .iter()
+            .any(|g| g["layer"] == "build" && g["code"] == "all-features-check-failed")
+    );
+}
+
+#[test]
+fn a_later_check_reports_only_new_compiler_errors() {
+    let case = targets();
+    fs::write(case.root.join("tests/same_name.rs"),"compile_error!(\"first failure\");\n#[cfg(feature = \"x\")] compile_error!(\"only with x\");\n").unwrap();
+    let output = index_command(&case, &case.root, &case.temp.path().join("snapshot"))
+        .args(["--layers", "base,build"])
+        .output()
+        .unwrap();
+    ok(&output);
+    let log = String::from_utf8_lossy(&output.stderr);
+    for text in ["error: first failure", "error: only with x"] {
+        assert_eq!(log.matches(text).count(), 1, "{log}");
+    }
+}

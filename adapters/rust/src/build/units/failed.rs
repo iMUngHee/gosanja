@@ -1,6 +1,6 @@
-//! A test harness has no dependants. If only harnesses failed, the other units of a
-//! completed --keep-going check still account for every production compilation.
-use super::{Check, Invocation, Known, Unit, lexical, listings};
+//! Evidence from a completed --keep-going check. A failure can leave a compiler
+//! diagnostic and dependency file even when there is no artifact.
+use super::{Check, Invocation, Known, Recovery, TestMode, Unit, lexical, listings};
 use crate::build::dep_info_unbuilt;
 use serde_json::Value;
 use std::fs;
@@ -8,11 +8,11 @@ use std::path::Path;
 
 /// Match each invocation without an artifact to a compiler error for that target.
 /// An error from Cargo itself (for instance a build script) can hide an entire subtree.
-pub(super) fn harnesses<'a>(
+pub(super) fn units<'a>(
     check: &Check<'_>,
     known: &Known,
     unmatched: impl Iterator<Item = &'a Path>,
-) -> Option<Vec<Unit>> {
+) -> Option<(Recovery, Vec<Unit>)> {
     let log = std::str::from_utf8(&check.output.stderr).ok()?;
     let mut failures = 0;
     for line in log.lines().filter(|line| line.starts_with("error")) {
@@ -41,10 +41,10 @@ pub(super) fn harnesses<'a>(
         return None;
     }
     let mut units = Vec::new();
+    let mut recovery = Recovery::Leaves;
     for depfile in unmatched {
         let call = known.get(depfile)?;
-        if call.test != super::TestMode::Harness
-            || call.opaque
+        if call.opaque
             || call
                 .target
                 .as_ref()
@@ -68,21 +68,38 @@ pub(super) fn harnesses<'a>(
         {
             return None;
         }
-        // A syntax error can stop rustc before it writes dep-info. In that case the harness
-        // is accounted for but proves no file membership.
+        let kind = error["target"]["kind"]
+            .as_array()?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()?;
+        let kind = crate::target::normalize_kind(&kind)?;
+        let test = call.test == TestMode::Harness
+            || (call.test == TestMode::Cfg && matches!(kind, "bench" | "test"));
+        // Only a test compilation can lose its dep-info without hiding production reads.
         let files = files(call, check.root, depfile);
+        if !test {
+            if !files.as_ref()?.iter().any(|file| file.canonical == root) {
+                return None;
+            }
+            match kind {
+                "bin" | "example" => (),
+                "lib" => recovery = Recovery::Library,
+                _ => return None,
+            }
+        }
         units.push(Unit {
             package: error["package_id"].as_str()?.to_owned(),
             target: error["target"].clone(),
-            test: true,
+            test,
             opaque: files.is_none(),
-            enables_test: true,
+            enables_test: call.test != TestMode::Off,
             files: files.unwrap_or_default(),
             depfile: depfile.to_owned(),
             fresh: false,
         });
     }
-    (units.len() == failures).then_some(units)
+    (units.len() == failures).then_some((recovery, units))
 }
 
 fn files(call: &Invocation, root: &Path, depfile: &Path) -> Option<Vec<super::Listing>> {

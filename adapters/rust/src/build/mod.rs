@@ -6,7 +6,7 @@ mod diagnostics;
 mod scripts;
 mod units;
 pub use dep::{dep_info, dep_info_unbuilt};
-pub(crate) use diagnostics::report_failure;
+pub(crate) use diagnostics::Failures;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -513,9 +513,9 @@ impl<'a> Checks<'a> {
         unstable: &mut BTreeSet<PathBuf>,
     ) -> Sequence {
         let mut runs = Vec::new();
-        let mut reported = false;
+        let mut failures = Failures::default();
         for (i, extra) in CHECKS.into_iter().enumerate() {
-            let (result, run) = match self.run(i, extra, launch) {
+            let (result, mut run) = match self.run(i, extra, launch) {
                 Ok(Step::Done(result, run)) => (result, run),
                 Ok(Step::Refused(reason)) => return Sequence::Refused(i, reason),
                 Err(_) if i < 2 => return Sequence::Failed(i, None),
@@ -525,12 +525,20 @@ impl<'a> Checks<'a> {
                     continue;
                 }
             };
-            if !result.status.success() && !run.failed_tests && i < 2 {
-                return Sequence::Failed(i, Some(result));
-            }
-            if run.failed_tests && !reported {
-                report_failure(&result);
-                reported = true;
+            if !result.status.success() {
+                // Only the supplemental feature check may lose dependants of a library.
+                let accepted = match run.recovery {
+                    Some(units::Recovery::Leaves) => true,
+                    Some(units::Recovery::Library) => i == 2,
+                    None => false,
+                };
+                if !accepted && i < 2 {
+                    return Sequence::Failed(i, Some(result));
+                }
+                run.complete &= accepted;
+                if accepted {
+                    failures.report(&result);
+                }
             }
             for path in run
                 .units
@@ -667,7 +675,7 @@ pub(crate) fn collect(
             }
             Sequence::Failed(_, result) => {
                 if let Some(result) = result {
-                    report_failure(&result);
+                    Failures::default().report(&result);
                 }
                 return Build::failed(&documents, "check-failed");
             }
@@ -747,7 +755,8 @@ fn summarise(
         }
     }
     let complete = runs.iter().all(|run| run.complete) && seen.len() == targets.len();
-    membership_incomplete |= !complete;
+    let blocked = runs[2].recovery == Some(units::Recovery::Library);
+    membership_incomplete |= !complete || blocked;
     let mut layer = Build {
         rows: targets
             .into_values()
@@ -757,9 +766,10 @@ fn summarise(
             .into_iter()
             .chain(
                 runs.iter()
-                    .any(|run| run.failed_tests)
+                    .any(|run| run.recovery == Some(units::Recovery::Leaves))
                     .then_some("targets-not-compiled"),
             )
+            .chain(blocked.then_some("all-features-check-failed"))
             .collect(),
         ..Build::default()
     };
