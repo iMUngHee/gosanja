@@ -4,14 +4,20 @@ use crate::ownership::Ownership;
 use crate::path::document;
 use ignore::{DirEntry, WalkBuilder};
 use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The most bytes of a `.gitignore` that is read. The ones that people write are far smaller.
+const IGNORE_FILE: u64 = 1 << 20;
 
 /// What was found beside the files that are accounted for.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Inventory {
     /// The files' paths from the root, in order.
     pub(super) unobserved: Vec<String>,
-    /// Whether some directory could not be read or an ignore pattern is not valid.
+    /// Whether some directory or ignore file could not be read or an ignore pattern is not valid.
     pub(super) incomplete: bool,
 }
 
@@ -29,6 +35,12 @@ pub(super) fn take(ownership: &Ownership, accounted: &HashSet<PathBuf>) -> Inven
         .collect();
     let own = packages.clone();
     let mut inventory = Inventory::default();
+    if !ignores_can_be_read(root) {
+        inventory.incomplete = true;
+        return inventory;
+    }
+    let unread = Arc::new(AtomicBool::new(false));
+    let sink = Arc::clone(&unread);
     let walk = WalkBuilder::new(root)
         .standard_filters(false)
         .hidden(true)
@@ -36,13 +48,18 @@ pub(super) fn take(ownership: &Ownership, accounted: &HashSet<PathBuf>) -> Inven
         .require_git(false)
         .sort_by_file_name(Ord::cmp)
         .filter_entry(move |entry| {
-            !is_directory(entry)
-                || own.contains(entry.path())
+            if !is_directory(entry) {
+                return true;
+            }
+            let enters = own.contains(entry.path())
                 || around.contains(entry.path())
                 // Cargo adds no tag to a target directory that it did not make.
                 || !["Cargo.toml", "CACHEDIR.TAG", ".rustc_info.json"]
                     .iter()
-                    .any(|name| entry.path().join(name).is_file())
+                    .any(|name| entry.path().join(name).is_file());
+            let readable = ignores_can_be_read(entry.path());
+            sink.fetch_or(enters && !readable, Ordering::Relaxed);
+            enters && readable
         })
         .build();
     for entry in walk {
@@ -63,7 +80,16 @@ pub(super) fn take(ownership: &Ownership, accounted: &HashSet<PathBuf>) -> Inven
         let relative = path.strip_prefix(root).expect("a file under the root");
         inventory.unobserved.extend(document(relative));
     }
+    inventory.incomplete |= unread.load(Ordering::Relaxed);
     inventory
+}
+
+/// Whether the walk can open the directory's `.gitignore`. It opens whatever has the name, and a
+/// tree can hold a pipe that nobody writes to or a link to a file without an end, which the system
+/// can show as an empty ordinary one. Git does not follow such a link either.
+fn ignores_can_be_read(directory: &Path) -> bool {
+    fs::symlink_metadata(directory.join(".gitignore"))
+        .map_or(true, |file| file.is_file() && file.len() <= IGNORE_FILE)
 }
 
 fn is_directory(entry: &DirEntry) -> bool {
@@ -84,7 +110,6 @@ mod tests {
     use super::*;
     use crate::path::canonical;
     use serde_json::json;
-    use std::fs;
 
     #[test]
     fn only_unaccounted_sources_of_the_projects_packages_are_listed() {
@@ -181,6 +206,47 @@ mod tests {
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_eq!(inventory.unobserved, ["lost.rs"]);
         assert_eq!(inventory.incomplete, !readable);
+    }
+
+    /// A walk that opens a pipe with this name waits for a writer. A directory shows the same
+    /// without the wait.
+    #[test]
+    fn a_directory_whose_ignore_file_is_not_read_leaves_the_inventory_incomplete() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = canonical(dir.path()).expect("resolvable");
+        let ownership = lone(&root);
+        let odd = root.join("odd/.gitignore");
+        fs::create_dir_all(&odd).expect("mkdir");
+        fs::write(root.join("odd/below.rs"), "").expect("write");
+        let passed_over = || {
+            let inventory = take(&ownership, &HashSet::new());
+            inventory.unobserved == ["lost.rs"] && inventory.incomplete
+        };
+        assert!(passed_over());
+        fs::remove_dir(&odd).expect("remove");
+        let long = fs::File::create(&odd).expect("create");
+        long.set_len(IGNORE_FILE + 1).expect("length");
+        assert!(passed_over());
+        fs::create_dir(root.join(".gitignore")).expect("mkdir");
+        let nothing = Inventory {
+            unobserved: Vec::new(),
+            incomplete: true,
+        };
+        assert_eq!(take(&ownership, &HashSet::new()), nothing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ignore_file_that_is_a_link_is_not_followed() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = canonical(dir.path()).expect("resolvable");
+        let ownership = lone(&root);
+        fs::create_dir(root.join("odd")).expect("mkdir");
+        fs::write(root.join("odd/below.rs"), "").expect("write");
+        std::os::unix::fs::symlink("below.rs", root.join("odd/.gitignore")).expect("a link");
+        let inventory = take(&ownership, &HashSet::new());
+        assert_eq!(inventory.unobserved, ["lost.rs"]);
+        assert!(inventory.incomplete);
     }
 
     #[test]

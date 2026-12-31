@@ -253,8 +253,10 @@ The adapter looks at names only. It enters the packages that [are the project's]
 and skips a directory with a `Cargo.toml` of another package, a directory that holds a
 `CACHEDIR.TAG` or a `.rustc_info.json`, as Cargo's target directory does, hidden files, links
 and what the tree's `.gitignore` files name. It reads those from the root down, without Git's
-index or global settings. A directory that it cannot read or an ignore pattern that is not
-valid leaves a `source-inventory-incomplete` diagnostic.
+index or global settings, and passes over a directory whose `.gitignore` is a link, no ordinary
+file or larger than 1 MiB.
+Such a directory, one that it cannot read or an ignore pattern that is not valid leaves a
+`source-inventory-incomplete` diagnostic.
 
 ### Choosing build facts
 

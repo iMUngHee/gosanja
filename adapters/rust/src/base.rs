@@ -526,8 +526,8 @@ fn account(
     if found.incomplete {
         record.note(
             "source-inventory-incomplete",
-            "a directory cannot be read or an ignore pattern is not valid; the list of source \
-             files that the index says nothing about may be wrong",
+            "a directory or its .gitignore cannot be read or an ignore pattern is not valid; the \
+             list of source files that the index says nothing about may be wrong",
         );
     }
 }

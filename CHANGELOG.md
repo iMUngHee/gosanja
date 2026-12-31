@@ -24,6 +24,10 @@ change may break compatibility, and an entry here says so when it does.
   could not be resolved, with the reason `unresolved-external-reference`, the first place in the
   source and their number. It does so for each direction that is not observed, also when the check
   passes. Before, a report could say that such a direction is held and not why.
+- The Rust adapter no longer waits forever when a `.gitignore` in the project is a named pipe, or
+  runs out of memory when it is a link to an endless device. When it looks for source files that the
+  index does not cover, it passes over a directory whose `.gitignore` is a link, no ordinary file or
+  larger than 1 MiB, and leaves a `source-inventory-incomplete` diagnostic.
 
 ## 0.14.0
 
