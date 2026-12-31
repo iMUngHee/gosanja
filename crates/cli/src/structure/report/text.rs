@@ -6,7 +6,7 @@ use serde::Serialize;
 use super::check::RuleCheck;
 use super::{Comparison, ConfigReport, Evidence, Held, Input, Report, SiteEvidence, Status};
 use crate::structure::evidence::{Direction, Notice};
-use crate::structure::policy::Kind;
+use crate::structure::policy::{GroupBy, Kind};
 
 impl Status {
     fn label(self) -> &'static str {
@@ -523,8 +523,15 @@ fn write_findings(builds: &[super::BuildReport<'_>], out: &mut impl Write) -> io
                 record(lines);
             }
             let c = &rule.coverage;
+            let modules = rule
+                .check
+                .as_ref()
+                .is_some_and(|check| check.group_by == GroupBy::Module);
             for (side, notes) in [("current", &c.notes), ("previous", &c.previous)] {
-                for notice in notes.iter().filter(|notice| notice.held) {
+                for notice in notes
+                    .iter()
+                    .filter(|notice| notice.held || modules && notice.reason == "unassigned-file")
+                {
                     let mut lines = Vec::new();
                     write_notices(&mut lines, side, std::slice::from_ref(notice))?;
                     record(lines);

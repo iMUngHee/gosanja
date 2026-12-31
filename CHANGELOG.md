@@ -59,6 +59,9 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
 
 ### Structure checks across builds
 
+- `structure check --also` lists files in scope that match no module, grouped
+  by rule and by the builds that indexed them. This leaves exit codes unchanged.
+
 - Repeat `--also SNAPSHOT` on `structure check` to check several builds of
   one revision with one policy. Text output identifies the build behind
   each violation. Matching previous builds can be supplied in any order.

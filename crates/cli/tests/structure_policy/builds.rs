@@ -319,3 +319,32 @@ fn a_guarded_region_needs_a_build_that_observed_the_whole_region() {
     build(root, "broken", Some("parse-failed"), vec![]);
     run(root, &["broken"], 4);
 }
+
+#[test]
+fn a_file_in_no_module_is_named_once_for_the_builds_that_index_it() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = DIRECTIONS.replace("alpha/", "alpha/lib.rs");
+    fs::write(root.join("gosanja.toml"), &policy).expect("policy");
+    build(root, "one", Some("build-constraint"), vec![]);
+    build(root, "two", None, vec![]);
+    build(root, "three", None, vec![]);
+    let text = run(root, &["one", "--also", "two", "--also", "three"], 0);
+    assert_eq!(
+        text.matches("unassigned-file alpha/extra.rs").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("rule directions · in three, two"), "{text}");
+    assert_eq!(
+        text,
+        run(root, &["three", "--also", "two", "--also", "one"], 0)
+    );
+    let exclude = policy.replace(
+        "test-site-pattern = '(^|/)tests/'",
+        "exclude-tests = true\ntest-site-pattern = 'extra[.]rs$'",
+    );
+    fs::write(root.join("gosanja.toml"), exclude).expect("policy");
+    let text = run(root, &["one", "--also", "two"], 0);
+    assert!(!text.contains("unassigned-file"), "{text}");
+}

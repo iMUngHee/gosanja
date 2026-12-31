@@ -11,7 +11,7 @@ use super::super::projection::{Graph, Pair};
 #[serde(rename_all = "kebab-case")]
 pub(in crate::structure) struct RuleCheck<'a> {
     pub kind: Kind,
-    group_by: GroupBy,
+    pub(super) group_by: GroupBy,
     relations: &'a [Rel],
     reference_site: Sites,
     target_placement: TargetPlacement,
