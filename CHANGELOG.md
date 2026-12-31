@@ -6,28 +6,21 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-### TypeScript constructors with access modifiers
+### TypeScript constructors and automatic JSX runtime
 
-- The current pin, scip-typescript `0.6.2+gosanja.16`, indexes constructors after
-  `public`, `protected` and `private` at the constructor keyword. Re-index to see
-  their definitions, calls and the references that belong to their bodies.
+Re-index with the adapter's pinned scip-typescript `0.6.2+gosanja.16` to pick up
+these dependencies in structure checks and comparisons.
+
+- `super(…)` and `new` on a class with no constructor of its own can reach the
+  base constructor. Without a constructor declaration they name the class or
+  constructor value. A class passed as an argument of `new` keeps its own reference.
+- Constructors after `public`, `protected` and `private` have definitions at the
+  constructor keyword. References in their bodies belong to those definitions.
   An inherited constructor of an anonymous class expression can also resolve
   to the variable that holds the class.
-
-### TypeScript automatic JSX runtime
-
-- With scip-typescript `0.6.2+gosanja.15`, JSX elements and fragments reference
-  the runtime export selected by the compiler at the opening `<`. Re-index to
-  include these dependencies in structure checks. The component's render
-  reference stays at its tag name.
-
-### TypeScript constructor calls
-
-- With scip-typescript `0.6.2+gosanja.14`, `super(…)` and `new` on a class
-  with no constructor of its own can reach the base constructor. Without a
-  constructor declaration they name the class or constructor value. A class
-  passed as an argument of `new` keeps its own reference. Re-index to see
-  these calls and the read references to default-constructed classes.
+- JSX elements and fragments reference the compiler-selected runtime factory
+  at the opening `<`. The `>` of `<>` references the runtime's `Fragment` value.
+  The component's render reference stays at its tag name.
 
 ### Rust platform coverage
 
@@ -165,8 +158,8 @@ it, and `go version` the one on `PATH`.
 - A property name written with half of a surrogate pair, such as `"\ud800"`, removed the syntax
   layer of the whole project. The name is now the one the index gives it.
 - An object literal with thousands of members no longer takes time in proportion to the square of
-  their number. A table of 4,000 records is indexed in 0.5 seconds instead of 19. The adapter's
-  indexer is `scip-typescript 0.6.2+gosanja.13`; its output is unchanged.
+  their number. With `scip-typescript 0.6.2+gosanja.13`, a table of 4,000 records took
+  0.5 seconds instead of 19 and gave the same index.
 
 ### TypeScript adapter: JSON files a project includes
 
