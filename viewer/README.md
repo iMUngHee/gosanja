@@ -132,7 +132,9 @@ has no verdict, so zero violations alone does not cover it. On a narrow screen,
 **Check first** leads to the item to inspect first.
 
 The Summary uses the available rule or index test-file list for its reference figures and
-preview. Use the switch in **Map** to change which test files it shows.
+preview. When the index supplies that list, cycles and their maps also
+exclude test code marked inside other files. Use the switch in **Map**
+to change whether tests are shown.
 You can still find a hidden test file by name. Its **Definitions** tab shows
 how many definitions the filter hides. Choose **Include tests** to see them
 with their reference counts. The **Incoming** and **Outgoing** tabs also

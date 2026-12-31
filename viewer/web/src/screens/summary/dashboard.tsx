@@ -673,8 +673,8 @@ export function Dashboard({ openMap }: DashboardProps) {
         )
       : current.reference_basis === "snapshot-tests"
         ? t(
-            "요약의 순환, 의존, 지도 미리보기는 색인에 기록된 테스트 파일을 제외합니다.",
-            "Summary cycles, dependencies and the map preview exclude the test files recorded in the index.",
+            "요약과 지도 미리보기는 테스트 파일을 제외합니다. 순환에서는 일반 파일 안의 테스트 참조도 뺍니다.",
+            "Summary and the map preview exclude the test files recorded in the index. Cycles also exclude marked test references inside other files.",
           )
         : t(
             "이 스냅샷에는 테스트 파일 목록이 없습니다. 모든 파일을 셉니다.",

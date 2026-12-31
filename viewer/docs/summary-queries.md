@@ -41,8 +41,11 @@ All paths are included by default. To exclude tests, supply the selected
 policy rule's path pattern and the complete set of indexed paths matched by
 the CLI when available. Both endpoints must be visible. A supplied rule
 can match zero files. With no policy test pattern, the model uses recorded
-file and test-target classifications. The query result identifies which
-evidence was used.
+file and test-target classifications. On that basis, cycles and the map
+of a selected cycle also exclude references marked as test code inside
+production files. If only those site marks are available, the browser uses
+them when each indexed scope has syntax and build coverage. An explicit
+policy path pattern still supplies the entire test classification.
 
 The root gap total counts each recorded row, including rows from test files
 and rows with no known place. The place of an unresolved-root gap can come

@@ -174,7 +174,8 @@ test("Summary opens a second snapshot without a diff and restores its pair after
 async function serveCycles(
   page: Page,
   sides: Record<string, string[][]>,
-  targets: Record<string, "module" | "declared" | "group"> = {},
+  targets: Record<string, "module" | "declared" | "group" | "test"> = {},
+  build = false,
 ) {
   const base = JSON.parse(
     await readFile(
@@ -190,6 +191,10 @@ async function serveCycles(
   for (const [side, groups] of Object.entries(sides)) {
     const paths = groups.flat().sort();
     const manifest = structuredClone(base);
+    if (build) {
+      manifest.scopes[0].layers.syntax = "present";
+      manifest.scopes[0].layers.build = "present";
+    }
     for (const field of Object.keys(manifest.counts))
       manifest.counts[field] = 0;
     const entities = paths.flatMap((path): object[] => {
@@ -212,6 +217,8 @@ async function serveCycles(
           ];
         case "declared":
           return [{ ...base, decls: [first, second] }];
+        case "test":
+          return [{ ...base, def: first, test: "cfg" }];
         default:
           return [
             {
@@ -464,6 +471,27 @@ test("cycle membership skips Rust module targets and a split opens the original 
     sites.getByText("Excluded from cycle", { exact: true }),
   ).toHaveCount(1);
 });
+
+for (const build of [true, false]) {
+  test(`inline tests in cycles ${build ? "are hidden with build coverage" : "stay without build coverage"}`, async ({
+    page,
+  }) => {
+    await serveCycles(
+      page,
+      { current: [["one.rs", "two.rs"]] },
+      { "two.rs": "test" },
+      build,
+    );
+    await page.goto("/viewer/?lang=en");
+    await openSnapshotUrl(page, "/cycle-fixture-current/");
+    await showSummary(page);
+    const cycles = page.locator(".summary-widget").filter({
+      has: page.getByRole("heading", { name: "Cycles", exact: true }),
+    });
+    await expect(cycles).toBeVisible();
+    await expect(cycles.getByRole("link")).toHaveCount(build ? 0 : 1);
+  });
+}
 
 test("a large cycle opens with a way to check splits outside the viewer", async ({
   page,

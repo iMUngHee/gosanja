@@ -14,6 +14,9 @@ change may break compatibility, and an entry here says so when it does.
   Summary if its old link no longer resolves.
 - Cycles now count references to overloads and other symbols with
   multiple declarations when all declarations share a file.
+- When the snapshot identifies tests, cycle counts and the selected
+  cycle map also ignore marked test code inside production files.
+  Explicit test path patterns still take precedence.
 - Open a cycle to see which single directions could split it and how
   many file pairs would lose mutual reachability. Select a direction
   to inspect the recorded sites.

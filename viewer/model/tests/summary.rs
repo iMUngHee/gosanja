@@ -54,7 +54,7 @@ fn fixture_with_files_and_gaps(
     tool: &str,
     syntax: &str,
     extra_files: &[&str],
-    kinds: &[(&str, &str)],
+    attributes: &[(&str, &str, &str)],
     targets: Vec<Value>,
     gaps: Vec<Value>,
 ) -> SnapshotModel {
@@ -87,12 +87,12 @@ fn fixture_with_files_and_gaps(
             "def":{"file":file,"name":[line,0,line,1]},"src":"scip:fixture"})
     })
     .collect();
-    for &(key, kind) in kinds {
+    for &(key, attribute, value) in attributes {
         let entity = entities
             .iter_mut()
             .find(|entity| entity["key"] == key)
             .unwrap();
-        entity["kind"] = json!(kind);
+        entity[attribute] = json!(value);
     }
     entities.push(
         json!({"key":"ghost","symbol":"ghost","name":"ghost","role":"callable",
@@ -537,7 +537,7 @@ fn cycles_ignore_module_targets_per_site_but_keep_file_evidence() {
         "fixture",
         "present",
         &[],
-        &[("b", "go:package")],
+        &[("b", "kind", "go:package")],
         vec![],
         vec![],
     );
@@ -546,7 +546,7 @@ fn cycles_ignore_module_targets_per_site_but_keep_file_evidence() {
         "fixture",
         "present",
         &[],
-        &[("b", "rust:module"), ("c", "rust:module")],
+        &[("b", "kind", "rust:module"), ("c", "kind", "rust:module")],
         vec![],
         vec![],
     );
@@ -588,6 +588,60 @@ fn cycles_ignore_module_targets_per_site_but_keep_file_evidence() {
     assert_eq!(change.cycles.previous.files_in_cycles, 3);
     assert_eq!(change.cycles.current.files_in_cycles, 2);
     assert_eq!(change.cycle_files.unwrap().removed, [B]);
+}
+
+#[test]
+fn cycle_counts_and_the_selected_map_leave_out_tests_inside_production_files() {
+    let snapshot = fixture_with_files_and_gaps(
+        true,
+        "fixture",
+        "present",
+        &[],
+        &[("b", "test", "cfg"), ("c2", "test", "cfg")],
+        vec![],
+        vec![],
+    );
+    let inherited = summary(&snapshot, None);
+    let hidden = inherited
+        .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+        .unwrap();
+    let cycle = hidden
+        .cycles(PageRequest::default())
+        .unwrap()
+        .items
+        .remove(0);
+    assert_eq!(cycle.files(), [A, C]);
+    let selected = cycle.view();
+    let map = selected.filtered_map(MapQuery {
+        grouping: MapGrouping::Files,
+        ..MapQuery::default()
+    });
+    let count = map
+        .dependencies
+        .iter()
+        .find(|d| d.from == MapItemId::File(A))
+        .unwrap()
+        .references();
+    assert_eq!(count, 2);
+    assert_eq!(selected.cycle_splits().unwrap()[1].references, count);
+    assert_eq!(
+        inherited
+            .view(Scope::Snapshot, ReferenceFilter::All)
+            .unwrap()
+            .cycle_counts()
+            .files_in_cycles,
+        4
+    );
+    // An explicit path rule supplies its own complete classification.
+    let policy = summary(&snapshot, Some(&TEST_PATHS));
+    assert_eq!(
+        policy
+            .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+            .unwrap()
+            .cycle_counts()
+            .files_in_cycles,
+        3
+    );
 }
 
 #[test]

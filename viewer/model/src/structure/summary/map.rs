@@ -332,6 +332,7 @@ impl SummaryView<'_, '_> {
             }
         }
 
+        let hide_test_sites = self.selection == Selection::Cycle && self.excludes_test_sites();
         let mut directions = BTreeMap::<_, DirectionSites<'_>>::new();
         for pair in &self.summary.graph.data.projection.edges {
             let (Some(source), Some(target)) = (paths.get(&pair.from), paths.get(&pair.to)) else {
@@ -353,7 +354,7 @@ impl SummaryView<'_, '_> {
                     continue;
                 }
                 let direction = directions.entry((from, to)).or_default();
-                if !visible {
+                if !visible || (hide_test_sites && site.test) {
                     continue;
                 }
                 direction.after_tests += 1;

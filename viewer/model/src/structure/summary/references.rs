@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use gosanja_structure_graph::{DEFAULT_EXCLUDED_KINDS, LayoutEdge, order, splits};
+use gosanja_structure_graph::{Counts, DEFAULT_EXCLUDED_KINDS, LayoutEdge, order, splits};
 
 use crate::{PageRequest, SnapshotModel, query::page_window};
 
@@ -18,7 +18,7 @@ pub(super) struct ReferencePair {
     pub to: NodeId,
     edge: usize,
     sites: Vec<usize>,
-    cycle_sites: usize,
+    cycle_sites: Counts,
     excluded_kind: bool,
 }
 
@@ -57,7 +57,7 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
                 return None;
             }
             let snapshot = graph.snapshot;
-            let mut cycle_sites = 0;
+            let mut cycle_sites = Counts::default();
             let mut excluded_kind = false;
             let mut sites = Vec::new();
             for (at, site) in edge.sites.iter().enumerate() {
@@ -66,12 +66,15 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
                     sites.push(at);
                 }
                 match cycle_target(snapshot, id) {
-                    CycleTarget::Counted => cycle_sites += 1,
+                    CycleTarget::Counted => {
+                        cycle_sites.recorded += 1;
+                        cycle_sites.production += usize::from(!site.test);
+                    }
                     CycleTarget::ExcludedKind => excluded_kind = true,
                     CycleTarget::Inherited => {}
                 }
             }
-            (cycle_sites > 0 || excluded_kind).then_some(ReferencePair {
+            (cycle_sites.recorded > 0 || excluded_kind).then_some(ReferencePair {
                 from: edge.from,
                 to: edge.to,
                 edge: index,
@@ -84,6 +87,10 @@ pub(super) fn reference_pairs(graph: &StructureModel<'_>) -> Vec<ReferencePair> 
 }
 
 impl ReferencePair {
+    pub(super) fn has_test_sites(&self) -> bool {
+        self.cycle_sites.production != self.cycle_sites.recorded
+    }
+
     pub(super) fn evidence<'a>(
         &'a self,
         summary: &'a Summary<'_>,
@@ -250,8 +257,21 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
             .filter(|pair| self.members.contains(&pair.from) && self.members.contains(&pair.to))
     }
 
+    pub(super) fn excludes_test_sites(&self) -> bool {
+        self.filter == ReferenceFilter::ExcludeTests && self.summary.policy_tests.is_none()
+    }
+
+    fn cycle_site_count(&self, pair: &ReferencePair) -> usize {
+        if self.excludes_test_sites() {
+            pair.cycle_sites.production
+        } else {
+            pair.cycle_sites.recorded
+        }
+    }
+
     fn cycle_pairs(&self) -> impl Iterator<Item = &'a ReferencePair> + '_ {
-        self.cycle_scope().filter(|pair| pair.cycle_sites != 0)
+        self.cycle_scope()
+            .filter(|pair| self.cycle_site_count(pair) != 0)
     }
 
     /// Whether a target on a projected file direction counts in the selected
@@ -294,7 +314,7 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
         let sites: BTreeMap<_, _> = self
             .cycle_pairs()
             .take(limit + 1)
-            .map(|pair| ((pair.from.0, pair.to.0), pair.cycle_sites))
+            .map(|pair| ((pair.from.0, pair.to.0), self.cycle_site_count(pair)))
             .collect();
         if sites.len() > limit {
             return None;

@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 
 use sha2::{Digest, Sha256};
 
-use gosanja_schema::snapshot::{GapKind, GapRow};
+use gosanja_schema::snapshot::{GapKind, GapRow, LayerState};
 
 use crate::coverage::{gap_file, relative_to};
 use crate::query::page_window;
@@ -239,6 +239,7 @@ pub(crate) struct SummaryBasis {
     data: Arc<StructureData>,
     pairs: Vec<references::ReferencePair>,
     snapshot_tests: BTreeSet<NodeId>,
+    has_test_sites: bool,
 }
 
 /// Reusable projection of a loaded snapshot on the Summary reference basis.
@@ -249,6 +250,7 @@ pub struct Summary<'a> {
     modules: BTreeMap<String, ModuleFiles>,
     policy_tests: Option<TestFiles>,
     snapshot_tests: &'a BTreeSet<NodeId>,
+    has_test_sites: bool,
 }
 
 /// A query scope and selected test reference basis, tied to its originating model.
@@ -291,6 +293,13 @@ impl SnapshotModel {
                     .collect();
                 Ok(SummaryBasis {
                     data: graph.data,
+                    has_test_sites: graph.snapshot.manifest().scopes.iter().all(|scope| {
+                        scope.layers.base != LayerState::Present
+                            || (scope.layers.syntax == LayerState::Present
+                                && scope.layers.build == LayerState::Present)
+                    }) && pairs
+                        .iter()
+                        .any(references::ReferencePair::has_test_sites),
                     pairs,
                     snapshot_tests,
                 })
@@ -348,16 +357,17 @@ impl SnapshotModel {
             modules,
             policy_tests,
             snapshot_tests: &basis.snapshot_tests,
+            has_test_sites: basis.has_test_sites,
         })
     }
 }
 
 impl<'snapshot> Summary<'snapshot> {
     /// A policy list is usable even when empty. Without one, filtering requires
-    /// recorded test-file evidence in the snapshot.
+    /// marked files or test references with syntax and build coverage.
     #[must_use]
     pub fn test_files_available(&self) -> bool {
-        self.policy_tests.is_some() || !self.snapshot_tests.is_empty()
+        self.policy_tests.is_some() || !self.snapshot_tests.is_empty() || self.has_test_sites
     }
 
     /// Selects a whole snapshot, a directory or an explicitly placed policy module.
