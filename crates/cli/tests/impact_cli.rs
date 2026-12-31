@@ -317,6 +317,128 @@ fn a_module_used_as_a_value_reaches_what_it_exports() {
     assert!(!answer.contains("current"), "{answer}");
 }
 
+/// The answer for `BUILD` of `ts-flow` where `Badge.svelte` uses it outside its definitions,
+/// other code renders `Badge`, and `added` holds more references: from, to, roles and site.
+fn answer_with_components(added: &[[&str; 4]]) -> String {
+    let rendered = [
+        [
+            "Badge.svelte`/",
+            "shapes.ts`/BUILD.",
+            "",
+            r#""src/Badge.svelte",3,0,3,5"#,
+        ],
+        [
+            "view.tsx`/",
+            "Badge.svelte`/",
+            r#""import""#,
+            r#""src/view.tsx",0,0,0,5"#,
+        ],
+        // `<Badge text=... />`, with the name of a property right behind the tag.
+        [
+            "view.tsx`/",
+            "Badge.svelte`/",
+            r#""render""#,
+            r#""src/view.tsx",1,1,1,6"#,
+        ],
+        [
+            "view.tsx`/",
+            "Badge.svelte`/Props#text.",
+            "",
+            r#""src/view.tsx",1,7,1,11"#,
+        ],
+        [
+            "view.tsx`/Twin().",
+            "Badge.svelte`/",
+            r#""render""#,
+            r#""src/view.tsx",12,1,12,6"#,
+        ],
+    ];
+    let added = rendered.iter().chain(added).map(|[from, to, roles, site]| {
+        format!(
+            r#"{{"from":"npm:ts-flow:src/`{from}","to":"npm:ts-flow:src/`{to}","rel":"ref","roles":[{roles}],"sites":[[{site}]],"src":"core:reference-in-body"}}"#
+        )
+    });
+    let added: Vec<_> = added.collect();
+    let snapshot = edited(&expected("ts-flow"), "relations", |rows| {
+        let taken = r#"/loadShapes.","to":"npm:ts-flow:src/`shapes.ts`/""#;
+        let kept = rows.lines().filter(|row| !row.contains(taken));
+        let mut rows: Vec<_> = kept.chain(added.iter().map(String::as_str)).collect();
+        rows.sort_by_cached_key(|row| {
+            let row: serde_json::Value = serde_json::from_str(row).expect("JSON");
+            ["from", "rel", "to", "roles"].map(|field| row[field].to_string())
+        });
+        rows.join("\n") + "\n"
+    });
+    answer(snapshot.path(), &["BUILD", "--depth", "9"])
+}
+
+/// A file whose code outside its definitions uses the target can be used as a value itself, as a
+/// component is by its tag.
+#[test]
+fn code_outside_definitions_is_followed_where_its_file_is_a_value() {
+    let answer = answer_with_components(&[
+        [
+            "widget.jsx`/label().",
+            "view.tsx`/",
+            "",
+            r#""src/widget.jsx",1,0,1,5"#,
+        ],
+        // An import alone does not take the file as a value.
+        [
+            "legacy.js`/",
+            "Badge.svelte`/",
+            r#""import""#,
+            r#""src/legacy.js",0,0,0,5"#,
+        ],
+    ]);
+    assert_eq!(
+        section(&answer, "4 definitions"),
+        "\
+4 definitions of 2 files and code outside definitions in 1 file can depend on it through others, up to 4 steps away
+  2 steps  1 definition of 1 file, code outside definitions in 1 file
+    src/view.tsx:15  Twin
+    src/view.tsx  outside every definition
+  3 steps  2 definitions of 2 files
+    src/view.tsx:19  TwinView
+    src/widget.jsx:7  label
+  4 steps  1 definition of 1 file
+    src/widget.jsx:3  Widget",
+        "{answer}"
+    );
+    assert!(
+        answer.contains("\nNo test that reaches it is recorded.\n"),
+        "{answer}"
+    );
+    assert!(!answer.contains("legacy.js"), "{answer}");
+}
+
+/// A test can keep a component for others, and a test that takes that one as a value reaches
+/// what it renders. An import alone does not tell what the test uses of a file.
+#[test]
+fn a_test_reaches_what_the_component_of_another_test_renders() {
+    let harness = [
+        "require.spec.cts`/",
+        "Badge.svelte`/",
+        r#""render""#,
+        r#""src/require.spec.cts",0,1,0,6"#,
+    ];
+    let taken = |roles, site| ["imports.test.ts`/", "require.spec.cts`/", roles, site];
+    let import = taken(r#""import""#, r#""src/imports.test.ts",7,0,7,5"#);
+    let value = taken("", r#""src/imports.test.ts",8,0,8,5"#);
+    let tests = |added: &[_]| {
+        let answer = answer_with_components(added);
+        section(&answer, "Tests in").to_owned()
+    };
+    assert_eq!(
+        tests(&[harness, import]),
+        "Tests in 1 file can reach it\n  src/require.spec.cts  2 steps"
+    );
+    assert_eq!(
+        tests(&[harness, import, value]),
+        "Tests in 2 files can reach it\n  src/require.spec.cts  2 steps\n  src/imports.test.ts  3 steps"
+    );
+}
+
 /// Other code in place of `shapes.counter`, all in the test file that imports `shapes`.
 #[test]
 fn a_name_behind_a_module_is_a_member_only_if_the_module_has_it() {

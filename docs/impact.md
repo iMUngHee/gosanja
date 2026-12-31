@@ -57,7 +57,9 @@ Not covered above
   takes a whole module as a value, as `import * as tags` allows, it uses all that is in it. Above
   50 lines the list gives way to counts by file.
 - **Through others** counts the definitions that use the users, step by step to the end. What uses
-  a class uses its base classes too.
+  a class uses its base classes too. Code outside every definition counts by its file, and is
+  followed where other code takes the file as a value. The tag of a component does that: a
+  component that renders `<Card>` depends on what the script and the markup of `Card` use.
   `--depth 2` lists those of 2 steps, `--depth 3` those of 2 and 3.
 - **Tests** lists the files with tests that reach the definition, the nearest first. A source file
   with tests in it is one of them, and so is a test file that imports the file you ask about.
@@ -82,8 +84,8 @@ Not covered above
   exports, the snapshot does not tell this from `tags.name`, and only that export counts.
 - A use by reflection, by a framework that finds a definition by its name, or from another
   repository is not recorded. An answer without a use is no proof that a definition can go.
-- Code outside every definition, such as the top level of a module, is named, but what loads that
-  code is not followed. Neither is what starts a Go `init` function.
+- Code outside every definition, such as the top level of a module, is named, but what only
+  imports its file is not followed. Neither is what starts a Go `init` function.
 - Code that a macro writes counts by what stands in the source. A test whose body is in the macro
   is missing where only the macro names the definition. An example in a comment that the test
   runner compiles, such as a Rust doc test, is a comment here.

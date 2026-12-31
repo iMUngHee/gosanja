@@ -15,6 +15,36 @@ const FILES: usize = 20;
 const PLACES: usize = 10;
 const LISTED: usize = 5;
 
+/// What is equally many steps away from a target.
+#[derive(Default)]
+struct Dependents<'a> {
+    /// Each with its file and line, and its name.
+    definitions: Vec<((&'a str, u32), String)>,
+    /// Files with such code outside every definition.
+    files: Vec<&'a str>,
+}
+
+impl Dependents<'_> {
+    fn count(&self, separator: &str) -> String {
+        let of_definitions: BTreeSet<_> =
+            self.definitions.iter().map(|((file, _), _)| file).collect();
+        let definitions = format!(
+            "{} of {}",
+            Count(self.definitions.len(), "definition"),
+            Count(of_definitions.len(), "file")
+        );
+        let outside = format!(
+            "code outside definitions in {}",
+            Count(self.files.len(), "file")
+        );
+        match (self.definitions.is_empty(), self.files.is_empty()) {
+            (_, true) => definitions,
+            (true, false) => outside,
+            (false, false) => definitions + separator + &outside,
+        }
+    }
+}
+
 pub(super) struct Detail {
     /// Definitions up to this many steps away are listed one by one.
     pub(super) depth: u32,
@@ -205,55 +235,44 @@ impl Report<'_, '_> {
         manner
     }
 
-    /// Definitions outside tests that use a target through others.
+    /// Code outside tests that uses a target through others.
     fn further(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let mut steps: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+        let mut steps: BTreeMap<u32, Dependents<'_>> = BTreeMap::new();
         for (&key, &step) in &self.reach.steps {
             if step > 1 && !self.graph.is_test(key) {
-                steps.entry(step).or_default().push(key);
+                let place = self.graph.place(key).unwrap_or_default();
+                let definition = (place, self.graph.name(key));
+                steps.entry(step).or_default().definitions.push(definition);
             }
         }
-        let files = |keys: &[&str]| -> usize {
-            let files: BTreeSet<_> = keys
-                .iter()
-                .filter_map(|key| self.graph.place(key))
-                .collect();
-            files
-                .iter()
-                .map(|(file, _)| file)
-                .collect::<BTreeSet<_>>()
-                .len()
-        };
+        for (&file, &step) in &self.reach.loaded {
+            if step > 1 {
+                steps.entry(step).or_default().files.push(file);
+            }
+        }
         let Some(last) = steps.keys().next_back() else {
             return Ok(());
         };
-        let all: Vec<_> = steps.values().flatten().copied().collect();
+        let mut all = Dependents::default();
+        for dependents in steps.values() {
+            all.definitions.extend_from_slice(&dependents.definitions);
+            all.files.extend_from_slice(&dependents.files);
+        }
+        let mut count = all.count(" and ");
+        count[..1].make_ascii_uppercase();
         writeln!(
             f,
-            "\n{} of {} can depend on it through others, up to {last} steps away",
-            Count(all.len(), "definition"),
-            Count(files(&all), "file")
+            "\n{count} can depend on it through others, up to {last} steps away"
         )?;
-        for (step, keys) in &steps {
-            writeln!(
-                f,
-                "  {step} steps  {} of {}",
-                Count(keys.len(), "definition"),
-                Count(files(keys), "file")
-            )?;
+        for (step, dependents) in &mut steps {
+            writeln!(f, "  {step} steps  {}", dependents.count(", "))?;
             if *step <= self.detail.depth {
-                let mut places: Vec<_> = keys
-                    .iter()
-                    .map(|key| {
-                        (
-                            self.graph.place(key).unwrap_or_default(),
-                            self.graph.name(key),
-                        )
-                    })
-                    .collect();
-                places.sort();
-                for ((file, line), name) in places {
-                    writeln!(f, "    {file}:{}  {name}", number(line))?;
+                dependents.definitions.sort();
+                for ((file, line), name) in &dependents.definitions {
+                    writeln!(f, "    {file}:{}  {name}", number(*line))?;
+                }
+                for file in &dependents.files {
+                    writeln!(f, "    {file}  outside every definition")?;
                 }
             }
         }
@@ -305,8 +324,8 @@ impl Report<'_, '_> {
         }
         if !self.reach.loaded.is_empty() {
             lines.push(format!(
-                "Code outside every definition can depend on it too, in {}. Definitions and tests that load that code are not followed.",
-                self.list(&self.reach.loaded)
+                "Code outside every definition can depend on it too, in {}. What only imports such a file is not followed.",
+                self.list(&self.reach.loaded.keys().copied().collect())
             ));
         }
         if !self.reach.unused.is_empty() {

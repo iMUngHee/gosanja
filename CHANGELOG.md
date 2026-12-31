@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### What a change can affect
+
+- `gosanja impact` follows code outside every definition where other code takes its file as a
+  value, as `<Card>` does with a component. It then reaches the components that render the
+  ones that use a function, and counts them by file beside the definitions of each step. Before,
+  such a file was named and nothing was followed from it. See
+  [reading the answer](docs/impact.md#reading-the-answer).
+
 ### Adapters
 
 - The TypeScript adapter maps `.svelte` components: definitions and references of the script

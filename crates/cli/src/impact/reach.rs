@@ -23,9 +23,11 @@ pub(super) struct Reach<'a> {
     pub(super) steps: BTreeMap<&'a str, u32>,
     /// The same for the files whose tests depend on a target. It is 0 where a target is a test.
     pub(super) tests: BTreeMap<&'a str, u32>,
-    /// Files outside the tests with code that depends on a target and is in no definition.
-    /// Nothing is followed from there.
-    pub(super) loaded: BTreeSet<&'a str>,
+    /// Files outside the tests with code that depends on a target and is in no definition, with
+    /// the number of uses in between. What only imports such a file is not followed.
+    pub(super) loaded: BTreeMap<&'a str, u32>,
+    /// The same for the modules of that code.
+    modules: BTreeMap<&'a str, u32>,
     /// Functions that depend on a target and that nothing uses.
     pub(super) unused: BTreeSet<&'a str>,
     /// Definitions that implement a declaration from outside the snapshot, whose users can call
@@ -51,7 +53,8 @@ impl<'a> Reach<'a> {
             }
         }
         while let Some((steps, key)) = waiting.pop_first() {
-            if reach.steps.get(key).is_some_and(|nearest| *nearest < steps) {
+            let known = reach.steps.get(key).or_else(|| reach.modules.get(key));
+            if known.is_some_and(|nearest| *nearest < steps) {
                 continue;
             }
             for user in reach.follow(graph, targets, key, steps) {
@@ -105,22 +108,28 @@ impl<'a> Reach<'a> {
                 }
                 let from = place.from;
                 if !place.carries {
-                    // Whatever imports a file runs its code.
-                    let loads = place.kind == Kind::Import && graph.is_container(key);
+                    // Whatever imports a file that was asked about runs its code.
+                    let is_asked = steps == 0 && graph.is_container(key);
+                    let loads = place.kind == Kind::Import && is_asked;
                     if loads && graph.in_tests(from, place.file) {
                         self.tested(place.file, next);
                     }
                     continue;
                 }
                 used |= from != key;
-                if !graph.is_container(from) {
-                    if self.reached(graph, from, next) {
+                if graph.is_container(from) {
+                    if graph.in_tests(from, place.file) {
+                        self.tested(place.file, next);
+                    } else {
+                        nearer(&mut self.loaded, place.file, next);
+                    }
+                    // Code that takes the module as a value depends on what is written in it.
+                    // The tag of a component does that.
+                    if nearer(&mut self.modules, from, next) {
                         users.push((next, from));
                     }
-                } else if graph.in_tests(from, place.file) {
-                    self.tested(place.file, next);
-                } else {
-                    self.loaded.insert(place.file);
+                } else if self.reached(graph, from, next) {
+                    users.push((next, from));
                 }
             }
         }
@@ -145,11 +154,9 @@ impl<'a> Reach<'a> {
 
     /// Notes how far away a definition is, and says whether that is nearer than before.
     fn reached(&mut self, graph: &Graph<'a>, key: &'a str, steps: u32) -> bool {
-        let known = self.steps.entry(key).or_insert(u32::MAX);
-        if steps >= *known {
+        if !nearer(&mut self.steps, key, steps) {
             return false;
         }
-        *known = steps;
         if let (true, Some((file, _))) = (graph.is_test(key), graph.place(key)) {
             self.tested(file, steps);
         }
@@ -157,9 +164,16 @@ impl<'a> Reach<'a> {
     }
 
     fn tested(&mut self, file: &'a str, steps: u32) {
-        let known = self.tests.entry(file).or_insert(steps);
-        *known = steps.min(*known);
+        nearer(&mut self.tests, file, steps);
     }
+}
+
+/// Keeps the smaller number of steps, and says whether that is the new one.
+fn nearer<'a>(known: &mut BTreeMap<&'a str, u32>, key: &'a str, steps: u32) -> bool {
+    let nearest = known.entry(key).or_insert(u32::MAX);
+    let is_nearer = steps < *nearest;
+    *nearest = steps.min(*nearest);
+    is_nearer
 }
 
 fn is_target(graph: &Graph<'_>, targets: &Targets<'_>, place: &Use<'_>) -> bool {

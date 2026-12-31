@@ -166,8 +166,11 @@ impl<'a> Graph<'a> {
         // module is also named where it is declared and in the text that an import looks for,
         // so only the name that was imported is a use.
         let is_within = |inner, outer: &str| self.parents(inner).any(|around| around.key == outer);
-        let as_value = (!in_module || names.is_imported(to, file, range) && !is_within(to, from))
-            && !self.has_member(to, file, range, names)
+        // The tag of a component takes it as a value. The name behind it is that of a property.
+        let roles = relation.roles.as_deref().unwrap_or_default();
+        let as_value = (roles.contains(&RefRole::Render)
+            || (!in_module || names.is_imported(to, file, range) && !is_within(to, from))
+                && !self.has_member(to, file, range, names))
             && !is_within(from, to);
         Some(if as_value {
             Kind::Reference
