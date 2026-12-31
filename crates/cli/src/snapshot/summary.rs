@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Write as _};
 
 use gosanja_core::diff::Compared;
-use gosanja_schema::diff::{Excluded, Side as DiffSide};
+use gosanja_schema::diff::{Excluded, Manifest, Side as DiffSide};
+use gosanja_schema::snapshot::Context;
 
 mod graph;
 use graph::{FileGraph, tests_comparable};
@@ -175,6 +176,42 @@ fn write_gaps(out: &mut fmt::Formatter<'_>, old: &DiffSide, new: &DiffSide) -> f
     writeln!(out, "{}", if separator == ", " { ")" } else { "" })
 }
 
+/// The build each scope of a side shows, where the adapter told it, by path and adapter.
+fn contexts(side: &DiffSide) -> BTreeMap<(&str, &str), &Context> {
+    let scopes = side.scopes.iter().flatten();
+    scopes
+        .map(|scope| (scope.path.as_str(), &scope.adapter, &scope.context))
+        .chain([(".", &side.adapter, &side.context)])
+        .filter_map(|(path, adapter, context)| {
+            Some(((path, adapter.as_ref()?.name.as_str()), context.as_ref()?))
+        })
+        .collect()
+}
+
+/// Says so when the snapshots show different builds of a scope: what only one of the builds has
+/// is then a difference, though the project did not change.
+pub(super) fn different_builds(manifest: &Manifest) -> Option<String> {
+    let new = contexts(&manifest.new);
+    let different: Vec<_> = contexts(&manifest.old)
+        .into_iter()
+        .filter_map(|(scope, old)| {
+            let new = new.get(&scope).filter(|new| **new != old)?;
+            let of = if manifest.old.scopes.is_some() {
+                format!("{}@{} ", scope.1, scope.0)
+            } else {
+                String::new()
+            };
+            Some(format!("{of}{old} -> {new}"))
+        })
+        .collect();
+    (!different.is_empty()).then(|| {
+        format!(
+            "different builds: {}; what only one of them has is among the differences",
+            different.join(", ")
+        )
+    })
+}
+
 /// Describes a comparison for a person. The rows of the diff stay the complete account.
 pub(super) struct Summary<'a>(pub(super) &'a Compared);
 
@@ -191,6 +228,9 @@ impl Display for Summary<'_> {
         let new = FileGraph::new("new", new_snapshot, separate_tests);
         let added = Differences::new(&new, &old, " (new file)");
         let removed = Differences::new(&old, &new, " (removed file)");
+        if let Some(line) = different_builds(manifest) {
+            writeln!(f, "{line}")?;
+        }
         let (files_added, maybe_added) = only_in(&new, &old);
         let (files_removed, maybe_removed) = only_in(&old, &new);
         write!(f, "files: {files_added} added, {files_removed} removed")?;

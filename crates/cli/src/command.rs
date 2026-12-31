@@ -6,8 +6,9 @@ pub(super) const USAGE: &str = "usage:
   gosanja --help | -h | help
   gosanja --version | -V | version
   gosanja index --root <dir> --out <dir> [--layers <names>] [--cache <dir>]
+                [--target <platform>] [--features <names>]
   gosanja index --adapter <name or path> --root <dir> --out <dir> [--layers <names>]
-                [--cache <dir>]
+                [--cache <dir>] [--target <platform>] [--features <names>]
   gosanja index --scip <file> --root <dir> --out <dir>
   gosanja index --root <dir> --out <dir> --scope <adapter>=<relative-directory>
                 --scope <adapter>=<relative-directory> ... [--layers <names>] [--cache <dir>]

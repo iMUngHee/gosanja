@@ -10,12 +10,13 @@ use std::{
 use gosanja_schema::{
     compat::{self, Acceptance, RowVerdict, Version},
     contract::{
-        AdapterManifest, AdapterResult, BuildRow, CACHE_VARIABLE, CONTRACT_VERSION, CallEvidence,
-        IdentityFact, ImplFact, ImportFact, LayerName, LayerRequest, LayerResult, LayerStatus,
-        RESULT_FILE, RenderFact, SkippedFile, SyntaxFact, SyntaxLine, TestRow, plain_path,
+        AdapterManifest, AdapterResult, BuildRow, BuildSelection, CACHE_VARIABLE, CONTRACT_VERSION,
+        CallEvidence, IdentityFact, ImplFact, ImportFact, LayerName, LayerRequest, LayerResult,
+        LayerStatus, RESULT_FILE, RenderFact, SkippedFile, SyntaxFact, SyntaxLine, TestRow,
+        plain_path,
     },
     position::Site,
-    snapshot::{BuildContext, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
+    snapshot::{BuildContext, Context, FailedDetail, GapKind, GapRow, Layer, LayerState, Layers},
 };
 use jsonschema::Validator;
 
@@ -29,6 +30,8 @@ use tempfile::TempDir;
 pub struct AdapterOutput {
     pub index: File,
     pub manifest: AdapterManifest,
+    /// The build the layers show, when the adapter reports it.
+    pub context: Option<Context>,
     pub builds: Vec<BuildContext>,
     pub layers: Layers,
     pub syntax: Vec<SyntaxFact>,
@@ -56,6 +59,11 @@ pub struct AdapterOutput {
 #[derive(Debug)]
 pub enum AdapterError {
     Incompatible(compat::Refusal),
+    /// The adapter does not offer the choice the caller made.
+    NotSelectable {
+        adapter: String,
+        option: &'static str,
+    },
     Failed(io::Error),
 }
 
@@ -63,7 +71,7 @@ impl AdapterError {
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         match self {
-            Self::Incompatible(_) => 2,
+            Self::Incompatible(_) | Self::NotSelectable { .. } => 2,
             Self::Failed(_) => 3,
         }
     }
@@ -77,6 +85,9 @@ impl std::fmt::Display for AdapterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Incompatible(reason) => reason.fmt(f),
+            Self::NotSelectable { adapter, option } => {
+                write!(f, "the adapter {adapter} does not offer {option}")
+            }
             Self::Failed(error) => error.fmt(f),
         }
     }
@@ -138,6 +149,15 @@ fn read_result(directory: &Path, contract: &str, passed: &[&str]) -> io::Result<
         .any(|context| !ids.insert(&context.id))
     {
         return Err(io::Error::other("duplicate build context id"));
+    }
+    if result
+        .context
+        .iter()
+        .any(|context| !context.features.is_sorted())
+    {
+        return Err(io::Error::other(
+            "the features of the context are not sorted",
+        ));
     }
     Ok(result)
 }
@@ -483,6 +503,8 @@ pub struct RunOptions {
     /// The directory [`CACHE_VARIABLE`] names for the adapter. Without one the variable is
     /// removed from the adapter's environment. The caller has judged where it lies.
     pub cache: Option<PathBuf>,
+    /// The build to show; by default the adapter's own choice.
+    pub build: BuildSelection,
 }
 
 impl RunOptions {
@@ -491,6 +513,7 @@ impl RunOptions {
         Self {
             layers,
             cache: None,
+            build: BuildSelection::default(),
         }
     }
 }
@@ -570,7 +593,13 @@ impl Described {
         scratch_parent: &Path,
         request: LayerRequest,
     ) -> Result<AdapterOutput, AdapterError> {
-        self.index(root, scratch_parent, request, &Cache::Inherited)
+        self.index(
+            root,
+            scratch_parent,
+            request,
+            &BuildSelection::default(),
+            &Cache::Inherited,
+        )
     }
 
     /// Runs the adapter as `options` say, with [`CACHE_VARIABLE`] set or removed accordingly.
@@ -595,7 +624,7 @@ impl Described {
             .cache
             .as_deref()
             .map_or(Cache::Removed, Cache::Named);
-        self.index(root, scratch_parent, options.layers, &cache)
+        self.index(root, scratch_parent, options.layers, &options.build, &cache)
     }
 
     fn index(
@@ -603,6 +632,7 @@ impl Described {
         root: &Path,
         scratch_parent: &Path,
         request: LayerRequest,
+        build: &BuildSelection,
         cache: &Cache<'_>,
     ) -> Result<AdapterOutput, AdapterError> {
         let Self {
@@ -610,6 +640,7 @@ impl Described {
             manifest,
             acceptance,
         } = self;
+        selectable(manifest, build)?;
         let passed: Vec<_> = request
             .iter()
             .filter(|layer| manifest.layers.contains(layer))
@@ -630,6 +661,9 @@ impl Described {
             .arg(dir.path())
             .arg("--layers")
             .arg(passed.join(","));
+        for (choice, value) in build.options() {
+            command.arg(choice.option()).arg(value);
+        }
         match cache {
             Cache::Named(cache) => command.env(CACHE_VARIABLE, cache),
             Cache::Removed => command.env_remove(CACHE_VARIABLE),
@@ -657,6 +691,12 @@ impl Described {
             );
             return Err(io::Error::other(reason).into());
         };
+        if !build.matches(result.context.as_ref()) {
+            return Err(io::Error::other(
+                "the adapter reports another build than the selected one",
+            )
+            .into());
+        }
         let index = regular(&dir.path().join("index.scip"))?;
         let src = format!("adapter:{}/base", manifest.name);
         let mut gaps: Vec<_> = skipped_files(base, Layer::Base, &src)
@@ -675,6 +715,7 @@ impl Described {
         Ok(AdapterOutput {
             index,
             manifest: manifest.clone(),
+            context: result.context,
             builds,
             layers: Layers {
                 base: LayerState::Present,
@@ -697,6 +738,21 @@ impl Described {
     }
 }
 
+/// Refuses a selection the adapter does not say it honours, before anything runs.
+fn selectable(manifest: &AdapterManifest, build: &BuildSelection) -> Result<(), AdapterError> {
+    let offered = manifest.selects.as_deref().unwrap_or_default();
+    match build
+        .options()
+        .find(|(choice, _)| !offered.contains(choice))
+    {
+        Some((choice, _)) => Err(AdapterError::NotSelectable {
+            adapter: manifest.name.clone(),
+            option: choice.option(),
+        }),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -716,12 +772,12 @@ mod tests {
             (json!([["../a.ts", 1, 3, 1, 8]]), false),
         ] {
             let result = json!({
-                "contract": "0.8", "layers": {"base": {"status":"ok"}},
+                "contract": "0.9", "layers": {"base": {"status":"ok"}},
                 "unresolved_modules": sites
             });
             fs::write(&file, result.to_string()).unwrap();
             assert_eq!(
-                read_result(dir.path(), "0.8", &["base"]).is_ok(),
+                read_result(dir.path(), "0.9", &["base"]).is_ok(),
                 accepted,
                 "{result}"
             );

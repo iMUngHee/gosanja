@@ -1,4 +1,4 @@
-# Diff, schemas 0.10 and 0.11
+# Diff, schemas 0.12 and 0.13
 
 A row of a diff says that one snapshot holds a statement and the other does not. It never says
 that the code changed. A snapshot that observed less, because a file was skipped, an anchor did
@@ -24,9 +24,9 @@ Every file is always present. The conventions for paths, ranges and versions are
 
 ## Scoped comparison
 
-Two 0.9 graphs use diff 0.10. Any comparison including a 0.10 graph uses diff
-0.11. In 0.11 the sides carry their exact ordered `scopes` arrays in place of
-the single `adapter`, `layers` and `builds` fields. Actual graph counts and
+Two ordinary graphs, of schema 0.11 or 0.9, use diff 0.12. Any comparison including a
+composite graph, of schema 0.12 or 0.10, uses diff 0.13. In 0.13 the sides carry their exact
+ordered `scopes` arrays in place of the single `adapter`, `context`, `layers` and `builds` fields. Actual graph counts and
 gap counts remain comparable to the two inputs. The manifest's `coverage`
 records ordered scope pairs and their exclusion counts by layer and reason.
 
@@ -87,7 +87,7 @@ Each input is a snapshot directory or a single-snapshot ZIP. It is read under th
 [README.md](README.md) and checked with the validator without sources. A snapshot of another
 schema version, one with no scope or several, or one with any diagnostic is refused before
 anything is written. That includes the snapshots kept frozen in `fixtures/diff-public`, which
-stay at schema 0.2, the schema they were measured at. A snapshot reader of 0.9 refuses them. Only
+stay at schema 0.2, the schema they were measured at. A current snapshot reader refuses them. Only
 scratch copies whose `schema` is re-stamped are compared in the repository's tests.
 
 A diff reader of schema 0.3 refuses a diff written with schema 0.2.
@@ -145,7 +145,7 @@ An unpaired row never equals a row of the other side that has the same key text.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-diff"` | marks the directory as a diff; see Publication |
-| `schema` | version | diff schema version, `0.10`, or `0.11` for a scoped comparison |
+| `schema` | version | diff schema version, `0.12`, or `0.13` for a scoped comparison |
 | `tool` | `{name, version}` | the engine that wrote the diff |
 | `weights` | object | the weights and the threshold of candidates, below |
 | `old` | side | the old snapshot |
@@ -162,9 +162,10 @@ A side:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema` | version | the snapshot's `schema`, `0.9` |
+| `schema` | version | the snapshot's `schema`, `0.9` to `0.12` |
 | `project` | `{name}` | the snapshot's `project` |
 | `adapter` | `{name, version, contract}`, optional | the scope's `adapter`, absent when the snapshot's scope has none |
+| `context` | `{target, features?}`, optional | the scope's `context`, absent when it has none |
 | `layers` | `{base, syntax, calls, build}` | the scope's `layers` |
 | `builds` | array | the scope's `builds` |
 | `counts` | object | the snapshot's `counts` |

@@ -470,6 +470,7 @@ fn package_snapshot(name: &str, sites: usize) -> gosanja_core::graph::Snapshot {
             requested_adapter: None,
             path: ".".into(),
             adapter: None,
+            context: None,
             indexers: vec![],
             layers: Layers {
                 base: Present,
@@ -1296,7 +1297,7 @@ fn token_sites_refuse_old_snapshot_and_publish_new_diff() {
         compare(old.path(), &current),
         Err(CompareError::SchemaVersion(_))
     ));
-    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.10");
+    assert_eq!(compare(&current, &current).unwrap().manifest.schema, "0.12");
 }
 
 #[test]

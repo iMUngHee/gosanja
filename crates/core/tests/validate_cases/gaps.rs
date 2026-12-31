@@ -95,7 +95,7 @@ fn noted(scopes: &[&str], rows: &[&str]) -> SnapshotFiles {
 /// A scope entry made by adapter `name`, with the given states of base and syntax.
 fn scope_of(path: &str, name: Option<&str>, base: &str, syntax: &str) -> String {
     let adapter = name.map_or_else(String::new, |name| {
-        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.8"}},"#)
+        format!(r#""adapter":{{"name":"{name}","version":"1","contract":"0.9"}},"#)
     });
     format!(
         r#"{{"path":"{path}",{adapter}"indexers":[],"layers":{{"base":"{base}","syntax":"{syntax}","calls":"not-requested","build":"not-requested"}},"builds":[]}}"#

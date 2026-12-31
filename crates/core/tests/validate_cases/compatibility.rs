@@ -2,7 +2,7 @@ use gosanja_core::validate;
 use gosanja_core::write::SnapshotFiles;
 use gosanja_schema::compat::Version;
 
-use crate::fixture::{appended, codes};
+use crate::fixture::{appended, check, codes, golden, with};
 
 /// A schema-1.1 snapshot whose entity `m:p:a/F#` uses a role 1.0 does not define.
 fn newer(extra: &[(&str, &str)]) -> SnapshotFiles {
@@ -37,6 +37,22 @@ fn newer(extra: &[(&str, &str)]) -> SnapshotFiles {
 
 fn read(files: &SnapshotFiles, minor: u32) -> validate::ReadSnapshot {
     validate::read(files, Version::new(1, minor)).expect("same major")
+}
+
+#[test]
+fn a_snapshot_of_the_previous_version_is_read_and_an_older_one_refused() {
+    let stamped = |version: &str| {
+        with(golden(), "manifest.json", |t| {
+            t.replace(r#""schema":"0.11""#, &format!(r#""schema":"{version}""#))
+        })
+    };
+    assert_eq!(check(&stamped("0.9")), []);
+    for refused in ["0.8", "0.13"] {
+        assert!(
+            validate::check_version(&stamped(refused)).is_err(),
+            "{refused}"
+        );
+    }
 }
 
 #[test]

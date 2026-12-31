@@ -7,6 +7,7 @@ use gosanja_core::diff::{self, CompareError};
 use gosanja_core::write::{self, FsSource, SourceReader};
 use gosanja_core::{bundle, publish, validate};
 use gosanja_schema::bundle::STRUCTURE_POLICY_NAME;
+use gosanja_schema::diff::Manifest;
 
 use crate::command::{
     Failure, INPUT_FAILED, Options, REFUSED, VALIDATION_FAILED, fail, tell, usage, written,
@@ -14,7 +15,7 @@ use crate::command::{
 use crate::structure::AttachmentPolicy;
 
 mod summary;
-use summary::Summary;
+use summary::{Summary, different_builds};
 
 pub(super) fn validate(options: &Options) -> Result<(), Failure> {
     let [snapshot] = options.positional.as_slice() else {
@@ -177,16 +178,27 @@ pub(super) fn diff(options: &Options) -> Result<(), Failure> {
     }
     let out = options.require("--out")?;
     if options.has("--bundle") {
-        return publish::publish_bundle(&[old, new], out, |_, file| {
-            bundle::write_comparison(old, new, file)
+        let mut manifest = None;
+        publish::publish_bundle(&[old, new], out, |_, file| {
+            manifest = Some(bundle::write_comparison(old, new, file)?);
+            Ok(())
         })
-        .map_err(|error| fail(error.exit_code(), error.to_string()));
+        .map_err(|error| fail(error.exit_code(), error.to_string()))?;
+        tell_of_builds(manifest.as_ref());
+        return Ok(());
     }
     let comparison = diff::compare(old, new).map_err(|e| refused(&e))?;
+    tell_of_builds(Some(&comparison.manifest));
     publish::publish_guarded(&[old, new], gosanja_schema::diff::FORMAT, out, |stage| {
         write::write_diff(stage, &comparison)
     })
     .map_err(|e| fail(e.exit_code(), e.to_string()))
+}
+
+fn tell_of_builds(manifest: Option<&Manifest>) {
+    if let Some(line) = manifest.and_then(different_builds) {
+        tell(format_args!("{line}"));
+    }
 }
 
 fn refused(error: &CompareError) -> Failure {

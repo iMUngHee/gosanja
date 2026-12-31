@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gosanja_core::write::{self, FsSource};
 use gosanja_core::{adapter, bundle, graph, publish, sidecar};
-use gosanja_schema::contract::LayerRequest;
+use gosanja_schema::contract::{BuildSelection, LayerRequest};
 
 use crate::command::{Failure, INPUT_FAILED, Options, REFUSED, fail, usage};
 use crate::discover;
@@ -55,6 +55,14 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
     if scopes && (adapter_argument.is_some() || options.get("--scip").is_some()) {
         return Err(usage("--scope cannot be combined with --adapter or --scip"));
     }
+    let selects = ["--target", "--features"]
+        .into_iter()
+        .find(|name| options.get(name).is_some());
+    if let Some(name) = selects.filter(|_| scopes || options.get("--scip").is_some()) {
+        return Err(usage(&format!(
+            "{name} cannot be combined with --scope or --scip"
+        )));
+    }
     if let Some(scip) = options.get("--scip") {
         if layers.is_some() {
             return Err(usage("--scip and --layers cannot be combined"));
@@ -75,6 +83,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             .parse::<LayerRequest>()
             .map_err(|error| usage(&error))?,
     };
+    let build = build_selection(options)?;
     check_root(root)?;
     if scopes {
         return multi::index(&output, options, request, named_cache);
@@ -118,6 +127,7 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
             .map_err(&mut decide)?;
         let mut run_options = adapter::RunOptions::new(request);
         run_options.cache = adapter_dir;
+        run_options.build = build;
         let sources = FsSource::new(root)?;
         fs::create_dir_all(&cache)?;
         let snapshot = sidecar::index_scope(
@@ -142,6 +152,21 @@ pub(super) fn index(options: &Options) -> Result<(), Failure> {
         }
         fail(e.exit_code(), e.to_string())
     })
+}
+
+/// The build that `--target` and `--features` choose.
+fn build_selection(options: &Options) -> Result<BuildSelection, Failure> {
+    let text = |name| {
+        options
+            .get(name)
+            .map(|value| {
+                value
+                    .to_str()
+                    .ok_or_else(|| usage(&format!("invalid {name} {}", value.display())))
+            })
+            .transpose()
+    };
+    BuildSelection::parse(text("--target")?, text("--features")?).map_err(|error| usage(&error))
 }
 
 fn index_scip(scip: &Path, output: &Output<'_>) -> Result<(), Failure> {

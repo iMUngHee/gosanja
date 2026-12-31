@@ -767,11 +767,11 @@ mod tests {
             "project": {"name": "fixture"}, "tool": {"name": "gosanja", "version": "0.7.0"},
             "scopes": [
                 {"id": caller_scope, "path": ".", "requested_adapter": "caller",
-                 "adapter": {"name": "caller", "version": "1.0", "contract": "0.8"},
+                 "adapter": {"name": "caller", "version": "1.0", "contract": "0.9"},
                  "builds": [], "indexers": [], "layers": {"base":"present", "syntax":"not-requested",
                  "calls":"not-requested", "build":"not-requested"}},
                 {"id": target_scope, "path": "other", "requested_adapter": "target",
-                 "adapter": {"name": "target", "version": "1.0", "contract": "0.8"},
+                 "adapter": {"name": "target", "version": "1.0", "contract": "0.9"},
                  "builds": [], "indexers": [], "layers": {"base":"present", "syntax":"not-requested",
                  "calls":"not-requested", "build":"not-requested"}}
             ],

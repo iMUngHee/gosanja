@@ -2,9 +2,9 @@ use std::fmt;
 
 use gosanja_schema::compat::{self, Acceptance, Version};
 use gosanja_schema::snapshot::{
-    COMPOSITE_SCHEMA_VERSION, CompositeRows, Counts, EntityRow, ExternalRow, FORMAT, FileRow,
-    GapRow, LayerState, Manifest, RelationRow, SnapshotTable, SyntaxRow, TargetRow, accept_version,
-    check_composite,
+    COMPOSITE_SCHEMA_VERSION, CompositeRows, Context, Counts, EntityRow, ExternalRow, FORMAT,
+    FileRow, GapRow, LayerState, Manifest, RelationRow, SnapshotTable, SyntaxRow, TargetRow,
+    accept_version, check_composite,
 };
 
 use crate::index::{SnapshotModel, Tables};
@@ -208,6 +208,9 @@ impl SnapshotBuilder {
             let mut builds = std::collections::BTreeSet::new();
             if scope.builds.iter().any(|build| !builds.insert(&build.id)) {
                 return Err(error(LoadErrorKind::Duplicate, "duplicate build context"));
+            }
+            if !scope.context.iter().all(Context::is_valid) {
+                return Err(error(LoadErrorKind::Malformed, "invalid build context"));
             }
         }
         let count = Table::ALL.into_iter().try_fold(0_u64, |sum, table| {

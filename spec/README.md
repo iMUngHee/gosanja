@@ -4,10 +4,10 @@ These documents define the normative interfaces of gosanja.
 
 | Document | Interface | Version |
 | --- | --- | --- |
-| [snapshot.md](snapshot.md) | the snapshot the engine writes | schemas 0.9 and 0.10 |
+| [snapshot.md](snapshot.md) | the snapshot the engine writes | schemas 0.11 and 0.12 |
 | [snapshot-bundle.md](snapshot-bundle.md) | source and structure attachments and snapshot/comparison transport | source-set 1.0, bundle profiles 1.0 and 1.1 |
-| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.8 |
-| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.10 and 0.11 |
+| [adapter-contract.md](adapter-contract.md) | what an adapter program is given and must produce | contract 0.9 |
+| [diff.md](diff.md) | the differences between two snapshots that `gosanja diff` writes | diff schemas 0.12 and 0.13 |
 | [structure.md](structure.md) | the JSON reports and exit codes of `gosanja structure` | structure report schemas 0.1, 0.2 and 0.3 |
 
 The JSON Schemas under [schema/](schema/) define the shapes of files and command reports.
@@ -63,12 +63,12 @@ for each such change.
 
 The composite profiles were classified this way:
 
-- **Snapshot schema 0.10.** Scope identifiers and explicit file ownership
+- **Snapshot schema 0.10, now 0.12.** Scope identifiers and explicit file ownership
   are required, and keys carry a scope frame. The new profile uses a minor
-  version under major 0 and keeps the 0.9 reader profile.
-- **Diff schema 0.9, now 0.11.** Comparisons that include composite input
+  version under major 0 and keeps the other profile, 0.9 and now 0.11.
+- **Diff schema 0.9, now 0.13.** Comparisons that include composite input
   require coverage by scope and use scoped keys. Two ordinary inputs keep
-  the other profile, 0.8 and now 0.10.
+  the other profile, 0.8 and now 0.12.
 - **Bundle profile 1.1.** This minor identifies a bundle with composite
   graph payloads. The source-set format stays at 1.0.
 - **Structure report schema 0.3.** Wire revision 3 identifies composite
@@ -77,6 +77,17 @@ The composite profiles were classified this way:
 
 Other current profiles were classified this way:
 
+- **Adapter contract 0.9.** The manifest gains the optional `selects`, `index` the options
+  `--target` and `--features`, which the engine passes only to an adapter that lists them, and
+  `result.json` the optional `context` (minor). The code `build-constraint` of a skipped file has
+  a meaning that readers act on. The engine requires a 0.9 adapter, which has nothing else to
+  change.
+- **Snapshot schemas 0.11 and 0.12.** A scope gains the optional `context`, the build that its
+  layers show (minor). Every other field and rule is that of 0.9 and 0.10, so a reader of 0.11
+  and 0.12 reads those too.
+- **Diff schemas 0.12 and 0.13.** A side gains the optional `context` and its `schema` can be any
+  of 0.9 to 0.12 (minor under major 0). They replace 0.10 and 0.11, and neither side reads the
+  other's.
 - **Adapter contract 0.8 and snapshot schema 0.9.** The closed outline kind enumeration
   gains `jsx`, a JSX element with a `tag` token and a `target` naming a local closure in
   the same outline (minor). The engine requires a 0.8 adapter and a 0.9 snapshot.
@@ -210,10 +221,10 @@ reads a snapshot or a diff.
 
 The engine implements rules 2 to 5 in one function, `gosanja_schema::compat`.
 
-**Explicit backward reader profiles.** The composite snapshot 0.10 reader also implements
-snapshot 0.9. The scoped diff 0.11 reader also implements diff 0.10. Each reader selects the
-declared profile before applying its checks. The ordinary indexing and comparison routes
-still write their original profile. These are named exceptions to rule 2. They introduce
+**Explicit backward reader profiles.** The composite snapshot 0.12 reader also implements
+snapshots 0.11, 0.10 and 0.9. The scoped diff 0.13 reader also implements diff 0.12. Each reader
+selects the declared profile before applying its checks. The ordinary indexing and comparison
+routes still write their own profile. These are named exceptions to rule 2. They introduce
 no other 0.x compatibility, and no exception for adapter contracts.
 
 Source-set and bundle readers use the closed profiles in [snapshot-bundle.md](snapshot-bundle.md).

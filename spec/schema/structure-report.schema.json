@@ -14,8 +14,8 @@
       "schema": {"const": "0.3"},
       "inputs": {
         "anyOf": [
-          {"required": ["current"], "properties": {"current": {"properties": {"schema": {"const": "0.10"}}}}},
-          {"required": ["previous"], "properties": {"previous": {"properties": {"schema": {"const": "0.10"}}}}}
+          {"required": ["current"], "properties": {"current": {"properties": {"schema": {"enum": ["0.10", "0.12"]}}}}},
+          {"required": ["previous"], "properties": {"previous": {"properties": {"schema": {"enum": ["0.10", "0.12"]}}}}}
         ]
       }
     }
@@ -25,8 +25,8 @@
       "schema": {"not": {"const": "0.3"}},
       "inputs": {
         "properties": {
-          "current": {"properties": {"schema": {"not": {"const": "0.10"}}}},
-          "previous": {"properties": {"schema": {"not": {"const": "0.10"}}}}
+          "current": {"properties": {"schema": {"not": {"enum": ["0.10", "0.12"]}}}},
+          "previous": {"properties": {"schema": {"not": {"enum": ["0.10", "0.12"]}}}}
         }
       }
     }
@@ -135,7 +135,7 @@
         "scopes": {"type": "array", "items": {"$ref": "#/$defs/indexedScope"}}
       },
       "required": ["schema", "tool", "scopes"],
-      "if": {"properties": {"schema": {"const": "0.10"}}},
+      "if": {"properties": {"schema": {"enum": ["0.10", "0.12"]}}},
       "then": {
         "properties": {"scopes": {"items": {"required": ["id", "requested_adapter"]}}}
       }

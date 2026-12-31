@@ -22,7 +22,7 @@ test("describe prints the manifest, valid against its schema", () => {
   const manifest = JSON.parse(run.stdout) as Record<string, unknown>;
   assert.deepEqual(schemaErrors("adapter-manifest.schema.json", manifest), []);
   assert.deepEqual(manifest, {
-    contract: "0.8",
+    contract: "0.9",
     name: "typescript",
     version: "0.3.0",
     languages: ["typescript", "javascript"],

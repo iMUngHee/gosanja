@@ -5,12 +5,14 @@ name=fake
 version_json='"1"'
 languages='["rust"]'
 layers=''
-contract_version=0.8
+contract_version=0.9
 build_file=''
 build_entry=''
 encoding=utf-8
 markers=''
 requires=''
+selects=''
+context=''
 record=${GOSANJA_FAKE_RECORD:-}
 record_argv=''
 index_file=''
@@ -28,6 +30,8 @@ while [ "$#" -ge 2 ]; do
         --encoding) encoding=$2 ;;
         --markers) markers=',"markers":'"$2" ;;
         --requires) requires=',"requires":'"$2" ;;
+        --selects) selects=',"selects":'"$2" ;;
+        --context) context=',"context":'"$2" ;;
         --record) record=$2 ;;
         --record-argv) record_argv=$2 ;;
         --index-file) index_file=$2 ;;
@@ -72,7 +76,7 @@ describe)
             ;;
         extra) extra=',"extra":true' ;;
     esac
-    printf '{"contract":"%s","name":"%s","version":%s,"languages":%s,"position_encoding":"%s","layers":%s%s%s%s}\n' "$contract" "$name" "$version_json" "$languages" "$encoding" "$layers" "$markers" "$requires" "$extra"
+    printf '{"contract":"%s","name":"%s","version":%s,"languages":%s,"position_encoding":"%s","layers":%s%s%s%s%s}\n' "$contract" "$name" "$version_json" "$languages" "$encoding" "$layers" "$markers" "$requires" "$selects" "$extra"
     if [ "$mode" = extra-stdout ]; then echo extra; fi
     ;;
 index)
@@ -169,7 +173,7 @@ index)
         esac
     fi
     entries=${entries%,}
-    printf '{"contract":"%s","layers":{%s},"builds":%s%s}\n' "$contract" "$entries" "$builds" "$extra" > "$out/result.json"
+    printf '{"contract":"%s","layers":{%s}%s,"builds":%s%s}\n' "$contract" "$entries" "$context" "$builds" "$extra" > "$out/result.json"
     if [ "$mode" != no-index ]; then cp "${index_file:-$(dirname "$0")/../rust-basic/index.scip}" "$out/index.scip"; fi
     if [ "$mode" = broken-scip ]; then printf "\377" > "$out/index.scip"; fi
     if [ "$mode" != no-file ]; then

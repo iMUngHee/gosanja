@@ -11,12 +11,12 @@ use super::support::{Schemas, repository, to_value};
 
 /// The marker and the schema version of a diff, as `spec/diff.md` states them.
 const DIFF_FORMAT: &str = "gosanja-diff";
-const DIFF_SCHEMA: &str = "0.10";
+const DIFF_SCHEMA: &str = "0.12";
 
 #[test]
 fn the_interfaces_are_at_their_current_versions() {
-    assert_eq!(CONTRACT_VERSION.to_string(), "0.8");
-    assert_eq!(SCHEMA_VERSION.to_string(), "0.9");
+    assert_eq!(CONTRACT_VERSION.to_string(), "0.9");
+    assert_eq!(SCHEMA_VERSION.to_string(), "0.11");
     assert_eq!(
         gosanja_schema::diff::SCHEMA_VERSION.to_string(),
         DIFF_SCHEMA
@@ -102,13 +102,13 @@ fn only_optional_layers_may_be_not_requested() {
 }
 
 #[test]
-fn diff_schema_version_accepts_0_10_and_refuses_0_8_and_0_9() {
+fn diff_schema_version_accepts_its_own_and_refuses_earlier_ones() {
     use gosanja_schema::diff::SCHEMA_VERSION as DIFF_VERSION;
     let path = repository().join("spec/examples/diff-basic/manifest.json");
     let current: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(current["schema"], "0.10");
-    assert_eq!(current["old"]["schema"], "0.9");
-    assert_eq!(current["new"]["schema"], "0.9");
+    assert_eq!(current["schema"], DIFF_SCHEMA);
+    assert_eq!(current["old"]["schema"], "0.11");
+    assert_eq!(current["new"]["schema"], "0.11");
     let writer = |manifest: &Value| {
         manifest["schema"]
             .as_str()
@@ -121,7 +121,7 @@ fn diff_schema_version_accepts_0_10_and_refuses_0_8_and_0_9() {
         Ok(compat::Acceptance::Full)
     );
     let mut previous = current;
-    for version in ["0.8", "0.9"] {
+    for version in ["0.9", "0.10"] {
         previous["schema"] = json!(version);
         let writer = writer(&previous);
         assert_eq!(
@@ -278,8 +278,8 @@ fn outputs_in_the_repository_pass_the_schemas() {
                             gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION.to_string()
                         }
                         Output::Diff
-                            if manifest["old"]["schema"] == "0.10"
-                                || manifest["new"]["schema"] == "0.10" =>
+                            if manifest["old"]["schema"] == "0.12"
+                                || manifest["new"]["schema"] == "0.12" =>
                         {
                             gosanja_schema::diff::SCOPED_DIFF_VERSION.to_string()
                         }

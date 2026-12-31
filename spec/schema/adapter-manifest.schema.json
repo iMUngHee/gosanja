@@ -21,7 +21,8 @@
         "required": ["tool"]
       }
     },
-    "markers": {"type": "array", "items": {"$ref": "adapter-manifest.schema.json#/$defs/file-name"}}
+    "markers": {"type": "array", "items": {"$ref": "adapter-manifest.schema.json#/$defs/file-name"}},
+    "selects": {"type": "array", "items": {"enum": ["target", "features"]}, "uniqueItems": true}
   },
   "required": ["contract", "name", "version", "languages", "position_encoding", "layers"],
   "$defs": {

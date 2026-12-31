@@ -116,7 +116,7 @@ test("a project indexes with the pinned indexer, leaves its tree as it was and k
   assert.equal(indexed.status, 0, indexed.stderr);
   assert.deepEqual(schemaErrors("adapter-result.schema.json", indexed.result), []);
   assert.deepEqual(indexed.result, {
-    contract: "0.8",
+    contract: "0.9",
     layers: { base: { status: "ok" } },
     tools: [
       { name: "scip-typescript", version: "0.6.2+gosanja.13" },

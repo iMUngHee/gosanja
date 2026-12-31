@@ -20,6 +20,32 @@ fn counts_and_format_are_checked() {
     assert_eq!(check(&files), [("manifest.json", "count-mismatch")]);
 }
 
+#[test]
+fn the_features_of_a_build_are_listed_once_and_in_order() {
+    let context = |features: &str| {
+        with(golden(), "manifest.json", |t| {
+            t.replace(
+                r#""path":".","#,
+                &format!(
+                    r#""path":".","context":{{"target":"linux-amd64","features":{features}}},"#
+                ),
+            )
+        })
+    };
+    assert_eq!(check(&context(r#"["debug","fuse"]"#)), []);
+    assert_eq!(
+        check(&context(r#"["fuse","debug"]"#)),
+        [("manifest.json", "unsorted-features")]
+    );
+    for refused in [r#"["fuse","fuse"]"#, r#"["a b"]"#, r#"["a,b"]"#] {
+        assert_eq!(
+            check(&context(refused)),
+            [("manifest.json", "schema")],
+            "{refused}"
+        );
+    }
+}
+
 // Missing and unreadable files.
 
 #[test]

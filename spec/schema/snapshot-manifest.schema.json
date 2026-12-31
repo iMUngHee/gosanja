@@ -28,6 +28,7 @@
             },
             "required": ["name", "version", "contract"]
           },
+          "context": {"$ref": "adapter-result.schema.json#/$defs/context"},
           "indexers": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/tool"}},
           "layers": {
             "type": "object",
@@ -69,7 +70,7 @@
     }
   },
   "required": ["format", "schema", "tool", "project", "scopes", "counts"],
-  "if": {"properties": {"schema": {"const": "0.10"}}},
+  "if": {"properties": {"schema": {"enum": ["0.10", "0.12"]}}},
   "then": {
     "properties": {"scopes": {"minItems": 2, "items": {"required": ["id", "requested_adapter"]}}}
   },

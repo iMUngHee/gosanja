@@ -79,6 +79,8 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
                 "--out",
                 "--layers",
                 "--cache",
+                "--target",
+                "--features",
             ],
             &[
                 "--bundle",

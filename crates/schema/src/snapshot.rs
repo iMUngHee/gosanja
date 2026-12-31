@@ -20,12 +20,19 @@ pub use scope::{scope_contains_file, scope_id, scoped_key, split_scoped_key};
 pub const FORMAT: &str = "gosanja-snapshot";
 
 /// Snapshot schema version for an ordinary single-adapter or direct SCIP graph.
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 11);
 
 /// Snapshot schema version for a graph composed from several adapter scopes.
-pub const COMPOSITE_SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 10);
+pub const COMPOSITE_SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 12);
 
-/// The current reader admits both implemented snapshot profiles.
+/// The versions before [`SCHEMA_VERSION`] and [`COMPOSITE_SCHEMA_VERSION`]. Their scopes have no
+/// [`Scope::context`], which is optional, so that a reader of the current ones reads them too.
+pub const PREVIOUS_SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
+/// See [`PREVIOUS_SCHEMA_VERSION`].
+pub const PREVIOUS_COMPOSITE_SCHEMA_VERSION: crate::compat::Version =
+    crate::compat::Version::new(0, 10);
+
+/// The current reader admits every implemented snapshot profile.
 ///
 /// # Errors
 /// Returns the ordinary version refusal for any other unsupported profile.
@@ -35,7 +42,10 @@ pub fn accept_version(
 ) -> Result<crate::compat::Acceptance, crate::compat::Refusal> {
     use crate::compat::{self, Acceptance};
     match (reader, writer) {
-        (COMPOSITE_SCHEMA_VERSION, SCHEMA_VERSION) => Ok(Acceptance::Full),
+        (
+            COMPOSITE_SCHEMA_VERSION,
+            SCHEMA_VERSION | PREVIOUS_SCHEMA_VERSION | PREVIOUS_COMPOSITE_SCHEMA_VERSION,
+        ) => Ok(Acceptance::Full),
         _ => compat::accept(reader, writer),
     }
 }
@@ -44,7 +54,10 @@ impl Manifest {
     /// Whether the manifest uses the ownership rules of the composite profile.
     #[must_use]
     pub fn is_composite(&self) -> bool {
-        self.schema.parse() == Ok(COMPOSITE_SCHEMA_VERSION)
+        matches!(
+            self.schema.parse(),
+            Ok(COMPOSITE_SCHEMA_VERSION | PREVIOUS_COMPOSITE_SCHEMA_VERSION)
+        )
     }
 }
 
@@ -94,6 +107,9 @@ pub struct Scope {
     /// The adapter that produced the inputs; absent when an index was given directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter: Option<AdapterInfo>,
+    /// What the scope's files were selected and read for; absent when the adapter did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
     /// Tools named in the metadata of the SCIP input, sorted.
     pub indexers: Vec<Tool>,
     /// State of each layer.
@@ -147,6 +163,56 @@ pub enum LayerState {
     /// A value from a newer minor.
     #[serde(other)]
     Unknown,
+}
+
+/// The build whose files the base, syntax and build layers of a scope show.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Context {
+    /// Target platform, as the adapter names it, for example `linux-amd64`.
+    pub target: String,
+    /// Features, tags or flags selected beyond the adapter's defaults, sorted, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+}
+
+impl Context {
+    /// Whether an adapter's option can name this target.
+    #[must_use]
+    pub fn is_target(name: &str) -> bool {
+        named(name, b"._-")
+    }
+
+    /// Whether a list of features can hold this name.
+    #[must_use]
+    pub fn is_feature(name: &str) -> bool {
+        named(name.strip_prefix('_').unwrap_or(name), b"_.+/-")
+    }
+
+    /// Whether the names are ones the options can give, with the features in order, each once.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        Self::is_target(&self.target)
+            && self.features.iter().all(|name| Self::is_feature(name))
+            && self.features.windows(2).all(|pair| pair[0] < pair[1])
+    }
+}
+
+/// ASCII letters, digits and `others`, with a letter or digit first.
+fn named(name: &str, others: &[u8]) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || others.contains(&b))
+}
+
+impl std::fmt::Display for Context {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.target)?;
+        if !self.features.is_empty() {
+            write!(f, " with {}", self.features.join(","))?;
+        }
+        Ok(())
+    }
 }
 
 /// What a piece of call evidence is true for.

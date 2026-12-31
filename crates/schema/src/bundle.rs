@@ -5,7 +5,10 @@ use std::fmt;
 use serde::Deserialize;
 
 use crate::compat::Version as GraphVersion;
-use crate::snapshot::{COMPOSITE_SCHEMA_VERSION, FileRow, SCHEMA_VERSION};
+use crate::snapshot::{
+    COMPOSITE_SCHEMA_VERSION, FileRow, PREVIOUS_COMPOSITE_SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+};
 
 mod comparison;
 
@@ -109,11 +112,14 @@ impl SnapshotBundleProfile {
     /// # Errors
     /// Rejects an invalid or incompatible graph version.
     pub fn check_graph(self, schema: &str) -> Result<(), Invalid> {
-        let expected = match self {
-            Self::Legacy => SCHEMA_VERSION,
-            Self::Composite => COMPOSITE_SCHEMA_VERSION,
+        let (expected, previous) = match self {
+            Self::Legacy => (SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION),
+            Self::Composite => (COMPOSITE_SCHEMA_VERSION, PREVIOUS_COMPOSITE_SCHEMA_VERSION),
         };
-        if schema.parse::<GraphVersion>() == Ok(expected) {
+        if schema
+            .parse::<GraphVersion>()
+            .is_ok_and(|version| version == expected || version == previous)
+        {
             Ok(())
         } else {
             Err(Invalid::new(format!(

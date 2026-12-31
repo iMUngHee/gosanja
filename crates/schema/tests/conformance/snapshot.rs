@@ -73,6 +73,7 @@ fn manifest_file_and_entity_rows_pass_their_schemas() {
                 version: "0.0.1".into(),
                 contract: "0.3".into(),
             }),
+            context: None,
             indexers: vec![Tool {
                 name: "rust-analyzer".into(),
                 version: "1.99.1".into(),

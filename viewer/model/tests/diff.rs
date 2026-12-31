@@ -68,6 +68,10 @@ fn scoped_diff_rederives_a_failed_producer_hold() {
         0
     );
     let mut forged: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    forged["old"]["context"] = json!({"target": "linux-amd64"});
+    let error = load(&serde_json::to_vec(&forged).unwrap()).unwrap_err();
+    assert_eq!(error.kind, LoadErrorKind::Malformed);
+    let mut forged: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     forged["coverage"] = json!([]);
     let error = load(&serde_json::to_vec(&forged).unwrap()).unwrap_err();
     assert_eq!(error.kind, LoadErrorKind::Malformed);
@@ -231,11 +235,34 @@ fn diff_loader_accepts_nonempty_core_output() {
 }
 
 #[test]
+fn a_diff_names_the_builds_of_its_snapshots() {
+    let linux = json!({"target": "linux-amd64"});
+    let windows = json!({"target": "windows-amd64", "features": ["debug"]});
+    let (mut old, mut new, mut packet) = example();
+    old.manifest["scopes"][0]["context"] = linux.clone();
+    new.manifest["scopes"][0]["context"] = windows.clone();
+    let (old, new) = (snapshot(&old), snapshot(&new));
+    for (contexts, accepted) in [
+        ([Some(&linux), Some(&windows)], true),
+        ([Some(&linux), Some(&linux)], false),
+        ([Some(&linux), None], false),
+    ] {
+        for (side, context) in ["old", "new"].into_iter().zip(contexts) {
+            let side = packet.manifest[side].as_object_mut().unwrap();
+            side.remove("context");
+            side.extend(context.map(|context| ("context".to_owned(), context.clone())));
+        }
+        let loaded = try_load(&packet, [&old, &new], &options());
+        assert_eq!(loaded.is_ok(), accepted, "{contexts:?}");
+    }
+}
+
+#[test]
 fn diff_loader_rejects_invalid_packets() {
     let (old, new, mut packet) = example();
     let old = snapshot(&old);
     let new = snapshot(&new);
-    for refused in ["0.8", "0.9"] {
+    for refused in ["0.9", "0.10"] {
         packet.manifest["schema"] = json!(refused);
         assert_eq!(
             DiffBuilder::begin(
@@ -247,7 +274,7 @@ fn diff_loader_rejects_invalid_packets() {
             LoadErrorKind::Version
         );
     }
-    packet.manifest["schema"] = json!("0.10");
+    packet.manifest["schema"] = json!("0.12");
     let manifest = serde_json::to_vec(&packet.manifest).unwrap();
     assert_eq!(
         DiffBuilder::begin(

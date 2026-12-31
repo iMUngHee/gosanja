@@ -6,6 +6,37 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### Maps of another platform and of build tags
+
+A project can hold files for platforms and features other than those of the machine it is indexed
+on. `gosanja index` now takes the build to show, without that machine, when the adapter offers it:
+
+```sh
+gosanja index --root <project> --out <dir> --target windows-amd64 --features debug
+```
+
+- The snapshot's manifest records the build in a scope's new `context`, also when no option chose
+  it. `gosanja diff` says so when both of its
+  sides record their build and the two differ, since what only one build has is then among the
+  differences.
+- An adapter says in its manifest what can be chosen, and `gosanja adapter describe <name>` lists
+  it under `selects`. A choice that an adapter does not offer is
+  refused with exit code 2.
+
+### Upgrading
+
+- Install the adapters of this release with the engine. The adapter contract is 0.9, and an engine
+  and an adapter of different versions refuse each other. Adapter authors update their contract
+  stamp; [the guide](docs/adapters.md#upgrading-to-adapter-contract-09) has the optional fields.
+- The snapshot schemas are 0.11, and 0.12 for an index of several scopes. Snapshots with 0.9 and
+  0.10 are read as before, and have no `context`. A program that reads snapshots has to accept the
+  new versions.
+- The diff schemas are 0.12 and 0.13. Run `gosanja diff` again for diffs and comparison bundles
+  written by an older release.
+- Rust callers set the new optional `context` on `Scope`, a diff's `Side`, `AdapterResult` and
+  `AdapterOutput` and `selects` on `AdapterManifest`, and handle `AdapterError::NotSelectable`.
+  `RunOptions` gains `build`, and `bundle::write_comparison` returns the manifest of its diff.
+
 ### Large files and faster validation
 
 - `gosanja validate --root`, and an index of several scopes, split a file into lines again for
@@ -82,8 +113,7 @@ rule sees no attribute on something without a syntax row, such as the gate of
   instead of `test-unknown`. A program that looks for `test-unknown` in `gaps.jsonl` has to look
   for both.
 - [The adapter contract](spec/adapter-contract.md#test-rows) defines the code: test rows are
-  missing, and other omissions have codes of their own. Using it is optional. The contract stays
-  at 0.8 and the snapshot schemas at 0.9 and 0.10.
+  missing, and other omissions have codes of their own. Using it is optional.
 - A snapshot made before this release keeps `test-unknown` and is held as before. Index the
   project again to have it judged. `gosanja diff` takes the two codes for different gaps, so
   compare snapshots of one release.

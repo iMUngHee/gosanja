@@ -51,8 +51,12 @@ struct Edited(tempfile::TempDir);
 
 impl Edited {
     fn new() -> Self {
+        Self::of("ts-flow/expected")
+    }
+
+    fn of(snapshot: &str) -> Self {
         let directory = tempfile::tempdir().expect("scratch");
-        for entry in fs::read_dir(fixture("ts-flow/expected")).expect("readable") {
+        for entry in fs::read_dir(fixture(snapshot)).expect("readable") {
             let entry = entry.expect("entry");
             if entry.path().is_file() {
                 fs::copy(entry.path(), directory.path().join(entry.file_name())).expect("copy");
@@ -85,6 +89,15 @@ impl Edited {
             serde_json::from_slice(&fs::read(&manifest).expect("manifest")).expect("JSON");
         value["counts"][table] = rows.len().into();
         fs::write(manifest, format!("{value}\n")).expect("write");
+        self
+    }
+
+    fn build(self, context: Value) -> Self {
+        let path = self.path().join("manifest.json");
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&path).expect("manifest")).expect("JSON");
+        manifest["scopes"][0]["context"] = context;
+        fs::write(path, format!("{manifest}\n")).expect("write");
         self
     }
 
@@ -364,6 +377,77 @@ fn a_scope_that_one_snapshot_lacks_leaves_its_files_open() {
             .starts_with("file dependencies possibly removed: 8\n"),
         "{other}"
     );
+}
+
+#[test]
+fn snapshots_of_different_builds_are_said_to_be_such() {
+    let unknown = fixture("ts-flow/expected");
+    let linux = Edited::new().build(json!({ "target": "linux-amd64" }));
+    let windows =
+        Edited::new().build(json!({ "target": "windows-amd64", "features": ["debug", "fuse"] }));
+    let line = "different builds: linux-amd64 -> windows-amd64 with debug,fuse; \
+                what only one of them has is among the differences\n";
+    assert!(summary(linux.path(), windows.path()).starts_with(line));
+    for (old, new) in [
+        (linux.path(), linux.path()),
+        (unknown.as_path(), linux.path()),
+        (windows.path(), unknown.as_path()),
+    ] {
+        assert!(summary(old, new).starts_with("files: 0 added"));
+    }
+
+    let scratch = tempfile::tempdir().expect("scratch");
+    let output = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+        .arg("diff")
+        .args([linux.path(), windows.path()])
+        .arg("--out")
+        .arg(scratch.path().join("diff"))
+        .env_clear()
+        .output()
+        .expect("runs");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), line);
+    let manifest = fs::read(scratch.path().join("diff/manifest.json")).expect("manifest");
+    let manifest: Value = serde_json::from_slice(&manifest).expect("JSON");
+    assert_eq!(
+        manifest["old"]["context"],
+        json!({ "target": "linux-amd64" })
+    );
+    assert_eq!(manifest["new"]["context"]["target"], "windows-amd64");
+}
+
+#[test]
+fn different_builds_are_found_between_scopes_of_one_path_and_adapter() {
+    let one = Edited::of("rust-flow/expected").build(json!({ "target": "linux-amd64" }));
+    let several = Edited::of("multi-language/expected").build(json!({ "target": "windows-amd64" }));
+    let same = Edited::of("multi-language/expected").build(json!({ "target": "linux-amd64" }));
+    let line = |old: &str, new: &str| {
+        format!(
+            "different builds: rust@. {old} -> {new}; \
+             what only one of them has is among the differences\n"
+        )
+    };
+    let scratch = tempfile::tempdir().expect("scratch");
+    for (old, new, expected) in [
+        (&one, &several, line("linux-amd64", "windows-amd64")),
+        (&several, &one, line("windows-amd64", "linux-amd64")),
+        (&same, &several, line("linux-amd64", "windows-amd64")),
+        (&one, &same, String::new()),
+    ] {
+        assert!(summary(old.path(), new.path()).starts_with(&expected));
+        let bundle = scratch.path().join("diff.gj");
+        let output = Command::new(env!("CARGO_BIN_EXE_gosanja"))
+            .arg("diff")
+            .args([old.path(), new.path()])
+            .args(["--bundle", "--out"])
+            .arg(&bundle)
+            .env_clear()
+            .output()
+            .expect("runs");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
+        assert_eq!(output.status.code(), Some(0));
+        fs::remove_file(bundle).expect("a bundle");
+    }
 }
 
 #[test]

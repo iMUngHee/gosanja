@@ -49,6 +49,43 @@ fn compiler_facts_are_kept_with_their_file_and_producer() {
 }
 
 #[test]
+fn snapshots_and_bundles_of_the_previous_versions_are_read() {
+    let fixtures = fixture().join("..");
+    for (name, current, previous) in [
+        ("snapshot-bundle/expected", "0.11", "0.9"),
+        ("multi-language/expected", "0.12", "0.10"),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().join("snapshot");
+        fs::create_dir(&directory).unwrap();
+        for entry in fs::read_dir(fixtures.join(name)).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), directory.join(entry.file_name())).unwrap();
+        }
+        let manifest = directory.join("manifest.json");
+        let text = fs::read_to_string(&manifest).unwrap();
+        let old = text.replacen(
+            &format!(r#""schema":"{current}""#),
+            &format!(r#""schema":"{previous}""#),
+            1,
+        );
+        assert_ne!(old, text);
+        fs::write(&manifest, &old).unwrap();
+
+        let mut archive = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
+        bundle::write_archive(&directory, archive.as_file_mut(), true).unwrap();
+        let output = scratch.path().join("unpacked");
+        bundle::unpack(archive.path(), &output).unwrap();
+        assert_eq!(
+            fs::read_to_string(output.join("manifest.json")).unwrap(),
+            old
+        );
+        let read = validate::read_checked(&SnapshotFiles::read(&output), None).unwrap();
+        assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+    }
+}
+
+#[test]
 fn a_failed_co_root_producer_does_not_manufacture_removals() {
     let root = fixture();
     let old = root.join("expected");

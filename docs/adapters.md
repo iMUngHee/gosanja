@@ -44,10 +44,10 @@ gosanja adapter list
 ```
 
 ```text
-go 1.2.3 contract=0.7 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
+go 1.2.3 contract=0.9 languages=go layers=base,syntax,build markers=go.mod path=/usr/local/bin/gosanja-adapter-go
   requires go: found /usr/bin/go
-old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.6, this reader implements 0.7; 0.x versions are only compatible with themselves
-rust 1.2.3 contract=0.7 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
+old path=/usr/local/bin/gosanja-adapter-old unusable: written with version 0.8, this reader implements 0.9; 0.x versions are only compatible with themselves
+rust 1.2.3 contract=0.9 languages=rust layers=base,syntax,calls,build markers=Cargo.toml path=/usr/local/bin/gosanja-adapter-rust
   requires cargo: found /usr/bin/cargo
 ```
 
@@ -159,6 +159,23 @@ anyway is outside that. An adapter that ignores `--layers` still spends the time
 fail or crash the run, and the project code it runs, such as build scripts, can still change
 what the requested layers see.
 
+### Choosing the build
+
+```sh
+gosanja index --root <project> --out <dir> --target windows-amd64 --features debug,selfupdate
+```
+
+Some languages choose a project's files by platform or by tags, and one run shows one such
+build. Without these options the adapter decides which. `--target` names the platform in the
+adapter's own terms. `--features` names features, tags or flags, separated by commas, each at most
+once, with no spaces. The snapshot records the build in its scope's `context`, whether you chose it
+or not, when the adapter reports it. `gosanja adapter describe <name>` lists under `selects` what
+an adapter lets you choose; of the three adapters in this repository, the one for Go offers both
+(see [adapters/go.md](adapters/go.md#the-build-context)).
+
+A choice that the adapter does not offer exits with code 2, and so does either option together with
+`--scip` or `--scope`. Nothing is written then.
+
 ### Keeping work between runs
 
 ```sh
@@ -217,6 +234,15 @@ to one name. Existing syntax rows can be written as before with the updated cont
 A 0.8 engine requires `0.8` in the manifest and in `result.json`. A syntax adapter can
 write a `jsx` outline node with ranges for its opening tag name and its local closure's
 binding name in that outline. Adapters with no such evidence only need to update their contract stamp.
+
+### Upgrading to adapter contract 0.9
+
+A 0.9 engine requires `0.9` in the manifest and in `result.json`. An adapter whose files depend
+on the platform or on features can report the build it shows as `context` in `result.json`, and can
+list `target` and `features` under `selects` in the manifest to be given `--target` and
+`--features`. Use the code `build-constraint` in the base entry's `skipped` only for a file that
+this build leaves out and another may include. Other adapters only need to update their contract
+stamp.
 
 ## Limiting a run's memory and time
 

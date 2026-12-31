@@ -284,7 +284,7 @@ fn fit_legacy(schema: Schema, row: &Value) -> Fit {
         _ => false,
     };
     if has_frame || composite_fields {
-        Fit::Invalid("composite fields require snapshot schema 0.10".into())
+        Fit::Invalid("composite fields require snapshot schema 0.10 or 0.12".into())
     } else {
         schemas::fit(schema, row)
     }
@@ -316,6 +316,18 @@ impl Checks {
         };
         if manifest.format != FORMAT {
             wrong("wrong-format", format!("`format` is {:?}", manifest.format));
+        }
+        for scope in &manifest.scopes {
+            if let Some(context) = scope.context.as_ref().filter(|c| !c.features.is_sorted()) {
+                wrong(
+                    "unsorted-features",
+                    format!(
+                        "the features of the build of scope {} are {:?}",
+                        scope.identity(),
+                        context.features
+                    ),
+                );
+            }
         }
         let c = manifest.counts;
         let counted = [

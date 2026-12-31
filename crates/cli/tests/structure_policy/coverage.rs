@@ -322,7 +322,7 @@ fn missing_test_rows_hold_nothing_and_every_other_syntax_loss_does() {
         write_rows(&current, "gaps", &gaps);
         update_manifest(&current, |m| {
             m["scopes"][0]["adapter"] =
-                json!({"name":"fixture", "version":"1.0.0", "contract":"0.8"});
+                json!({"name":"fixture", "version":"1.0.0", "contract":"0.9"});
             m["scopes"][0]["layers"] = json!({"base":"present", "syntax":"present",
                 "calls":"not-requested", "build":"not-requested"});
             m["counts"]["gaps"] = json!(gaps.len());

@@ -261,6 +261,7 @@ fn check_side(
         (manifest.is_composite() || manifest.scopes.len() == 1)
             && side.scopes.as_ref() == Some(&manifest.scopes)
             && side.adapter.is_none()
+            && side.context.is_none()
             && side.layers.is_none()
             && side.builds.is_none()
     } else {
@@ -272,6 +273,7 @@ fn check_side(
         };
         side.scopes.is_none()
             && side.adapter == scope.adapter
+            && side.context == scope.context
             && side.layers == Some(scope.layers)
             && side.builds.as_ref() == Some(&scope.builds)
     };

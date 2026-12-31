@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "format": {"const": "gosanja-diff"},
-    "schema": {"description": "Diff schema version. A scoped comparison uses 0.11.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
+    "schema": {"description": "Diff schema version. A scoped comparison uses 0.13.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
     "tool": {"$ref": "adapter-result.schema.json#/$defs/tool"},
     "weights": {
       "type": "object",
@@ -98,11 +98,17 @@
     "packages_removed",
     "not_compared"
   ],
-  "if": {"properties": {"schema": {"const": "0.11"}}},
+  "if": {"properties": {"schema": {"const": "0.13"}}},
   "then": {
     "properties": {
-      "old": {"required": ["scopes"], "properties": {"adapter": false, "layers": false, "builds": false}},
-      "new": {"required": ["scopes"], "properties": {"adapter": false, "layers": false, "builds": false}},
+      "old": {
+        "required": ["scopes"],
+        "properties": {"adapter": false, "context": false, "layers": false, "builds": false}
+      },
+      "new": {
+        "required": ["scopes"],
+        "properties": {"adapter": false, "context": false, "layers": false, "builds": false}
+      },
       "packages_added": {"$ref": "#/$defs/scopedPackages"},
       "packages_removed": {"$ref": "#/$defs/scopedPackages"}
     },
@@ -137,9 +143,10 @@
     "side": {
       "type": "object",
       "properties": {
-        "schema": {"description": "Input snapshot schema version, 0.9 for this format.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
+        "schema": {"description": "Input snapshot schema version, 0.9 to 0.12.", "$ref": "adapter-manifest.schema.json#/$defs/version"},
         "project": {"$ref": "snapshot-manifest.schema.json#/properties/project"},
         "adapter": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/adapter"},
+        "context": {"$ref": "adapter-result.schema.json#/$defs/context"},
         "layers": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/layers"},
         "builds": {"$ref": "snapshot-manifest.schema.json#/properties/scopes/items/properties/builds"},
         "scopes": {"$ref": "snapshot-manifest.schema.json#/properties/scopes"},

@@ -196,7 +196,7 @@ fn a_snapshot_compared_with_itself_gives_five_files_and_no_row() {
 #[test]
 fn another_schema_version_is_refused_before_anything_is_written() {
     let input = edited("version", "manifest.json", |m| {
-        m.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
+        m.replace(r#""schema":"0.11""#, r#""schema":"0.1""#)
     });
     for (a, b) in [(&input, &new()), (&old(), &input)] {
         let out = scratch("refused");
@@ -212,7 +212,7 @@ fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
     let output = gosanja(&[&"diff", &old(), &new(), &"--out", &out]);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let input = edited("previous", "manifest.json", |m| {
-        m.replace(r#""schema":"0.9""#, r#""schema":"0.8""#)
+        m.replace(r#""schema":"0.11""#, r#""schema":"0.8""#)
     });
     for (a, b) in [(&input, &new()), (&old(), &input)] {
         let out = scratch("refused-previous");
@@ -228,7 +228,7 @@ fn a_snapshot_of_the_previous_schema_is_refused_by_name_on_either_side() {
     let output = gosanja(&[&"validate", &input]);
     assert_refused(&output, "the previous schema");
     assert!(
-        stderr(&output).contains("written with version 0.8, this reader implements 0.10"),
+        stderr(&output).contains("written with version 0.8, this reader implements 0.12"),
         "{}",
         stderr(&output)
     );
@@ -272,9 +272,9 @@ fn a_diff_counts_the_layer_diagnostics_of_each_side() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let manifest: Value =
         serde_json::from_slice(&fs::read(out.join("manifest.json")).expect("read")).expect("JSON");
-    assert_eq!(manifest["schema"], "0.10");
+    assert_eq!(manifest["schema"], "0.12");
     for (side, count) in [("old", 2), ("new", 3)] {
-        assert_eq!(manifest[side]["schema"], "0.9", "{side}");
+        assert_eq!(manifest[side]["schema"], "0.11", "{side}");
         assert_eq!(manifest[side]["gaps"]["layer-diagnostic"], count, "{side}");
     }
 }
@@ -534,7 +534,7 @@ fn another_schema_version_is_refused_whatever_its_tables_hold() {
         ),
     ] {
         let input = edited(name, "manifest.json", |m| {
-            m.replace(r#""schema":"0.9""#, r#""schema":"9.9""#)
+            m.replace(r#""schema":"0.11""#, r#""schema":"9.9""#)
         });
         damage(&input);
         for (a, b) in [(&input, &new()), (&old(), &input)] {
@@ -579,7 +579,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_refused(&result, side);
         let message = stderr(&result);
         assert!(
-            message.contains("written with version 0.2, this reader implements 0.10"),
+            message.contains("written with version 0.2, this reader implements 0.12"),
             "{side}: {message}"
         );
     }
@@ -596,7 +596,7 @@ fn a_diff_of_the_previous_schema_at_the_output_is_replaced() {
     let manifest = out.join("manifest.json");
     let text = fs::read_to_string(&manifest).expect("read");
     // A diff written before this schema: diff 0.8 over the same snapshot sides.
-    let previous = text.replace(r#""schema":"0.10""#, r#""schema":"0.8""#);
+    let previous = text.replace(r#""schema":"0.12""#, r#""schema":"0.8""#);
     assert_eq!(previous.matches(r#""schema":"0.8""#).count(), 1);
     fs::write(&manifest, previous).expect("write");
     let prior_manifest: Value =

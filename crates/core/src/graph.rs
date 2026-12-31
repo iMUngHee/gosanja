@@ -368,6 +368,7 @@ impl Input {
                 requested_adapter: None,
                 path: SCOPE.to_owned(),
                 adapter: None,
+                context: None,
                 indexers: self.tools.iter().cloned().collect(),
                 layers: Layers {
                     base: LayerState::Present,

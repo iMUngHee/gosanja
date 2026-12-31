@@ -32,6 +32,7 @@ pub fn manifest(indexer: Indexer) -> AdapterManifest {
                 .collect(),
         ),
         markers: Some(vec!["Cargo.toml".into()]),
+        selects: None,
     }
 }
 pub struct Problem {
@@ -130,6 +131,7 @@ pub fn publish(out: &Path, layers: Layers, record: Record) -> io::Result<()> {
         contract: CONTRACT_VERSION.to_string(),
         layers: entries,
         tools: (!tools.is_empty()).then_some(tools),
+        context: None,
         builds,
         unresolved_modules: None,
     };

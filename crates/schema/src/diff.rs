@@ -1,7 +1,7 @@
 //! The diff document types. Fields follow their wire order.
 use crate::snapshot::{
-    self, AdapterInfo, BuildContext, KeyStability, Layers, Mechanism, Project, RefRole, Resolution,
-    Role, Tool,
+    self, AdapterInfo, BuildContext, Context, KeyStability, Layers, Mechanism, Project, RefRole,
+    Resolution, Role, Tool,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -12,8 +12,8 @@ pub mod pairing;
 pub mod properties;
 
 pub const FORMAT: &str = "gosanja-diff";
-pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 10);
-pub const SCOPED_DIFF_VERSION: crate::compat::Version = crate::compat::Version::new(0, 11);
+pub const SCHEMA_VERSION: crate::compat::Version = crate::compat::Version::new(0, 12);
+pub const SCOPED_DIFF_VERSION: crate::compat::Version = crate::compat::Version::new(0, 13);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -70,6 +70,8 @@ pub struct Side {
     pub project: Project,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adapter: Option<AdapterInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Layers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

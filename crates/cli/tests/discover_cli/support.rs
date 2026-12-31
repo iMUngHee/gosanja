@@ -51,6 +51,10 @@ pub(super) struct Fake {
     pub(super) layers: Option<String>,
     pub(super) encoding: Option<String>,
     pub(super) requires: Option<String>,
+    /// The choices its manifest offers.
+    pub(super) selects: Option<String>,
+    /// The build its result reports.
+    pub(super) context: Option<String>,
     pub(super) mode: Option<String>,
 }
 
@@ -82,6 +86,8 @@ pub(super) fn write_fake(path: &Path, name: &str, label: &str, fake: &Fake) {
         ("--layers", fake.layers.clone()),
         ("--encoding", fake.encoding.clone()),
         ("--requires", fake.requires.clone()),
+        ("--selects", fake.selects.clone()),
+        ("--context", fake.context.clone()),
         ("--mode", fake.mode.clone()),
     ]);
     let mut script = format!(

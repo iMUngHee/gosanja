@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::position::{PositionEncoding, Range, Site};
 use crate::snapshot::{
-    BuildContext, FileTest, KeyStability, Mechanism, OutlineNode, Resolution, TargetRoot, Tool,
+    BuildContext, Context, FileTest, KeyStability, Mechanism, OutlineNode, Resolution, TargetRoot,
+    Tool,
 };
 
 /// Adapter contract version this crate reads and writes.
-pub const CONTRACT_VERSION: crate::compat::Version = crate::compat::Version::new(0, 8);
+pub const CONTRACT_VERSION: crate::compat::Version = crate::compat::Version::new(0, 9);
 
 /// File name of the result an adapter writes into its output directory.
 pub const RESULT_FILE: &str = "result.json";
@@ -139,6 +140,90 @@ impl std::str::FromStr for LayerRequest {
     }
 }
 
+/// The build a run is asked to show. What is left out, the adapter decides.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildSelection {
+    target: Option<String>,
+    features: Option<Vec<String>>,
+}
+
+impl BuildSelection {
+    /// Reads the values of the options `--target` and `--features`, the latter a comma-separated
+    /// list.
+    ///
+    /// # Errors
+    /// Reports a value that no build context can hold, and a feature given twice.
+    pub fn parse(target: Option<&str>, features: Option<&str>) -> Result<Self, String> {
+        if let Some(name) = target.filter(|name| !Context::is_target(name)) {
+            return Err(format!("invalid target {name:?}"));
+        }
+        let features = features
+            .map(|list| {
+                let mut names: Vec<_> = list.split(',').map(str::to_owned).collect();
+                if let Some(name) = names.iter().find(|name| !Context::is_feature(name)) {
+                    return Err(format!("invalid feature {name:?} in {list:?}"));
+                }
+                names.sort();
+                if let Some([name, ..]) = names.windows(2).find(|pair| pair[0] == pair[1]) {
+                    return Err(format!("duplicate feature {name:?}"));
+                }
+                Ok(names)
+            })
+            .transpose()?;
+        Ok(Self {
+            target: target.map(str::to_owned),
+            features,
+        })
+    }
+
+    /// The options in protocol order, with their values.
+    pub fn options(&self) -> impl Iterator<Item = (Selectable, String)> {
+        let target = self.target.clone().map(|name| (Selectable::Target, name));
+        let features = self.features.as_ref().map(|names| names.join(","));
+        target
+            .into_iter()
+            .chain(features.map(|list| (Selectable::Features, list)))
+    }
+
+    /// Whether a run that reports `context` showed the selected build.
+    #[must_use]
+    pub fn matches(&self, context: Option<&Context>) -> bool {
+        let Some(context) = context else {
+            return *self == Self::default();
+        };
+        self.target.as_ref().is_none_or(|t| *t == context.target)
+            && self
+                .features
+                .as_ref()
+                .is_none_or(|names| *names == context.features)
+    }
+}
+
+/// A part of the build that an adapter lets the caller choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Selectable {
+    /// The target platform, `--target`.
+    Target,
+    /// Features, tags or flags, `--features`.
+    Features,
+    /// A value from a newer minor.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Selectable {
+    /// The option of `index` that carries the choice.
+    #[must_use]
+    pub const fn option(self) -> &'static str {
+        match self {
+            Self::Target => "--target",
+            Self::Features => "--features",
+            Self::Unknown => "--unknown",
+        }
+    }
+}
+
 /// What `describe` prints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdapterManifest {
@@ -160,6 +245,9 @@ pub struct AdapterManifest {
     /// File names whose presence in a project root makes the adapter a candidate for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markers: Option<Vec<String>>,
+    /// Parts of the build that `index` lets the caller choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selects: Option<Vec<Selectable>>,
 }
 
 /// An external tool an adapter needs.
@@ -178,6 +266,9 @@ pub struct AdapterResult {
     pub contract: String,
     /// One entry per layer the adapter reports on, keyed by layer name.
     pub layers: BTreeMap<String, LayerResult>,
+    /// The build whose files the base, syntax and build layers show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
     /// Build contexts actually used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builds: Option<Vec<BuildContext>>,
@@ -494,7 +585,57 @@ pub struct CallSite {
 
 #[cfg(test)]
 mod tests {
-    use super::{LayerName, LayerRequest, plain_path};
+    use super::{BuildSelection, Context, LayerName, LayerRequest, Selectable, plain_path};
+
+    #[test]
+    fn a_build_selection_reads_only_what_a_context_can_hold() {
+        let selection = BuildSelection::parse(Some("aix-ppc64"), Some("selfupdate,_x,debug"));
+        let options: Vec<_> = selection.expect("a selection").options().collect();
+        assert_eq!(
+            options,
+            [
+                (Selectable::Target, "aix-ppc64".to_owned()),
+                (Selectable::Features, "_x,debug,selfupdate".to_owned())
+            ]
+        );
+        for target in ["", "-x", "linux/amd64", "a b", "é"] {
+            assert!(
+                BuildSelection::parse(Some(target), None).is_err(),
+                "{target:?}"
+            );
+        }
+        for features in ["", ",", "a,", "a b", "-tags", "__a", "a,b,a", "!a"] {
+            assert!(
+                BuildSelection::parse(None, Some(features)).is_err(),
+                "{features:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_selection_matches_the_context_in_what_it_names() {
+        let context = |target: &str, features: &[&str]| Context {
+            target: target.to_owned(),
+            features: features.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let linux = context("linux-amd64", &["debug"]);
+        for (target, features, reported, matches) in [
+            (None, None, None, true),
+            (None, None, Some(&linux), true),
+            (Some("linux-amd64"), None, Some(&linux), true),
+            (Some("linux-amd64"), Some("debug"), Some(&linux), true),
+            (Some("linux-arm64"), None, Some(&linux), false),
+            (None, Some("debug,fuse"), Some(&linux), false),
+            (Some("linux-amd64"), None, None, false),
+        ] {
+            let selection = BuildSelection::parse(target, features).expect("a selection");
+            assert_eq!(
+                selection.matches(reported),
+                matches,
+                "{target:?} {features:?} {reported:?}"
+            );
+        }
+    }
 
     #[test]
     fn only_a_verbatim_path_on_a_windows_drive_is_spelled_anew() {

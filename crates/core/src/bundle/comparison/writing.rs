@@ -7,6 +7,7 @@ use gosanja_schema::bundle::{
     COMPARISON_NAME, ComparisonArchive, ComparisonDescriptor, ComparisonSide, DIFF_NAMES, Entry,
     SOURCES_NAME, STRUCTURE_NAMES, crc32,
 };
+use gosanja_schema::diff::Manifest;
 
 use super::super::{
     Input, SnapshotInputRefused, StructureLayout, checked_graph, invalid, regular_bytes,
@@ -18,13 +19,21 @@ use super::{
 use crate::publish::PublishError;
 use crate::write::serialise_diff;
 
-/// Writes a comparison from two individual snapshots to a private ZIP file.
+/// Writes a comparison from two individual snapshots to a private ZIP file, and returns the
+/// manifest of its diff.
 ///
 /// # Errors
 ///
 /// Refuses invalid, incompatible or oversized inputs and returns publication I/O errors.
-pub fn write_comparison(old: &Path, new: &Path, output: &mut File) -> Result<(), PublishError> {
-    write_members(old, new, None, output)
+pub fn write_comparison(
+    old: &Path,
+    new: &Path,
+    output: &mut File,
+) -> Result<Manifest, PublishError> {
+    let (old, new) = (load(old)?, load(new)?);
+    let comparison = derive(&old.1, &new.1)?;
+    write_members(old, new, &serialise_diff(&comparison), output)?;
+    Ok(comparison.manifest)
 }
 
 /// Packs the three exact component directories restored by comparison unpack.
@@ -36,7 +45,10 @@ pub fn pack_comparison(root: &Path, output: &mut File) -> Result<(), PublishErro
     check_directory(root, &["old", "new", "diff"], true)?;
     let diff = root.join("diff");
     check_directory(&diff, &DIFF_NAMES, false)?;
-    write_members(&root.join("old"), &root.join("new"), Some(&diff), output)
+    let (old, new) = (load(&root.join("old"))?, load(&root.join("new"))?);
+    let files = read_diff(|name, limit| regular_bytes(&diff.join(name), limit))?;
+    check_derivation(&old.1, &new.1, &files)?;
+    write_members(old, new, &files, output)
 }
 
 fn check_directory(dir: &Path, allowed: &[&str], children_are_directories: bool) -> io::Result<()> {
@@ -152,24 +164,15 @@ fn layout(members: &BTreeMap<String, Body<'_>>) -> io::Result<ComparisonArchive>
 }
 
 fn write_members(
-    old: &Path,
-    new: &Path,
-    diff_dir: Option<&Path>,
+    (mut old_input, old): (Input, CheckedSide),
+    (mut new_input, new): (Input, CheckedSide),
+    diff: &DiffFiles,
     output: &mut File,
 ) -> Result<(), PublishError> {
-    let (mut old_input, old) = load(old)?;
-    let (mut new_input, new) = load(new)?;
-    let diff: DiffFiles = if let Some(diff_dir) = diff_dir {
-        let files = read_diff(|name, limit| regular_bytes(&diff_dir.join(name), limit))?;
-        check_derivation(&old, &new, &files)?;
-        files
-    } else {
-        serialise_diff(&derive(&old, &new)?)
-    };
     let descriptor = ComparisonDescriptor::new(
         old.parts.files.snapshot_id(),
         new.parts.files.snapshot_id(),
-        diff_id(&diff),
+        diff_id(diff),
     )
     .map_err(invalid)?
     .with_composite(old.snapshot.is_composite() || new.snapshot.is_composite())
@@ -179,7 +182,7 @@ fn write_members(
     members.insert(COMPARISON_NAME.to_owned(), Body::Bytes(&descriptor));
     component_members(&mut members, ComparisonSide::Old, &old.parts);
     component_members(&mut members, ComparisonSide::New, &new.parts);
-    for (name, bytes) in &diff {
+    for (name, bytes) in diff {
         members.insert(format!("diff-{name}"), Body::Bytes(bytes));
     }
     for (name, size) in originals {

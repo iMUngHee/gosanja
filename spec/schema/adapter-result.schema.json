@@ -16,6 +16,7 @@
         "build": {"$ref": "adapter-result.schema.json#/$defs/entry"}
       }
     },
+    "context": {"$ref": "adapter-result.schema.json#/$defs/context"},
     "builds": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/build"}},
     "tools": {"type": "array", "items": {"$ref": "adapter-result.schema.json#/$defs/tool"}},
     "unresolved_modules": {"$ref": "relation.schema.json#/$defs/sites"}
@@ -55,6 +56,18 @@
       "type": "object",
       "properties": {"name": {"type": "string"}, "version": {"type": "string"}},
       "required": ["name", "version"]
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+        "features": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^_?[A-Za-z0-9][A-Za-z0-9_.+/-]*$"},
+          "uniqueItems": true
+        }
+      },
+      "required": ["target"]
     },
     "code": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
     "build": {

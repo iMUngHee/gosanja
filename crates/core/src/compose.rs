@@ -316,7 +316,7 @@ mod tests {
         graph.scope.adapter = Some(AdapterInfo {
             name: adapter.to_owned(),
             version: "1.0.0".to_owned(),
-            contract: "0.8".to_owned(),
+            contract: "0.9".to_owned(),
         });
         graph.scope.layers.syntax = LayerState::NotRequested;
         graph.scope.layers.calls = LayerState::NotRequested;
@@ -350,7 +350,7 @@ mod tests {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let manifest: Manifest =
             serde_json::from_slice(bytes.manifest.as_deref().unwrap()).unwrap();
-        assert_eq!(manifest.schema, "0.10");
+        assert_eq!(manifest.schema, "0.12");
         assert_eq!(
             manifest
                 .scopes
@@ -399,6 +399,7 @@ mod tests {
                         requested_adapter: Some("missing".into()),
                         path: ".".into(),
                         adapter: None,
+                        context: None,
                         indexers: Vec::new(),
                         layers: gosanja_schema::snapshot::Layers {
                             base: LayerState::Absent,

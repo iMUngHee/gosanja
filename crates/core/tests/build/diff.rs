@@ -121,7 +121,7 @@ fn build_diff_schema_is_the_ordinary_one() {
     use build_diff::{diff, pair};
     let (old, new) = pair(vec![], vec![], false);
     let (manifest, _) = diff(&old, &new);
-    assert_eq!(manifest["schema"], "0.10");
+    assert_eq!(manifest["schema"], "0.12");
     assert_eq!(manifest["old"]["schema"], old.manifest()["schema"]);
 }
 

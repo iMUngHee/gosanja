@@ -654,6 +654,7 @@ pub fn build(
     let crate::adapter::AdapterOutput {
         mut index,
         manifest,
+        context,
         builds,
         mut layers,
         syntax,
@@ -759,6 +760,7 @@ pub fn build(
         layers.syntax = LayerState::Failed;
         gaps.retain(|g| g.layer != Some(Layer::Syntax));
     }
+    snapshot.scope.context = context;
     snapshot.scope.builds = builds;
     snapshot.gaps.extend(gaps);
     reader.with_columns(manifest.position_encoding, |column| {

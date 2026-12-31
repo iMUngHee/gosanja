@@ -24,17 +24,22 @@ gosanja diff <old> <new> --out <dir>
 ```
 
 Without `--out` the command prints a [summary](#the-summary) and writes no file. With it, the
-command writes the diff and prints nothing.
+command writes the diff and prints nothing on standard output.
+
+Two snapshots of different builds, such as `linux-amd64` and `windows-amd64`, are compared like any
+two. What only one of the builds has is then among the differences, though the project did not
+change. A line in the summary, or on standard error with `--out`, says so when both snapshots
+record their build.
 
 `<old>` and `<new>` are snapshot directories, as `gosanja index` writes them, or snapshot
-bundles (`.gj`). Both must be of a snapshot schema the engine writes (0.9 for one scope, 0.10
-for several), and each must pass `gosanja validate`; the diff checks this itself, without the
+bundles (`.gj`). Both must be of a snapshot schema the engine reads (0.11 or 0.9 for one scope,
+0.12 or 0.10 for several), and each must pass `gosanja validate`; the diff checks this itself, without the
 sources, before it writes anything.
 
 | Exit | When |
 | --- | --- |
 | 0 | the summary was printed or the diff was written, whatever they hold |
-| 2 | a usage error; an input of another schema version, a comparison bundle, or a 0.9 snapshot with no scope or several; an output path that is not allowed (below) |
+| 2 | a usage error; an input of another schema version, a comparison bundle, or an ordinary snapshot with no scope or several; an output path that is not allowed (below) |
 | 3 | an input that fails validation, with its first diagnostic; a file system failure |
 
 ## The summary
@@ -91,7 +96,7 @@ the report of `gosanja structure check --previous <old> --format json`.
 
 | File | Holds |
 | --- | --- |
-| `manifest.json` | both inputs (schema, project name, adapter, layer states, builds, row counts, gap counts per kind), the candidate weights, row counts of the diff, the packages reached on one side only, and `not_compared` |
+| `manifest.json` | both inputs (schema, project name, adapter, the build shown, layer states, builds, row counts, gap counts per kind), the candidate weights, row counts of the diff, the packages reached on one side only, and `not_compared` |
 | `entities.jsonl` | entities `added`, `removed`, `changed` (with the properties that differ) or `rekeyed` |
 | `externals.jsonl` | externals `added`, `removed` or `rekeyed` |
 | `relations.jsonl` | relations `added` or `removed` |

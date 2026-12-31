@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use gosanja_schema::contract::{
     AdapterManifest, AdapterResult, CallEvidence, CallSite, Diagnostic, LayerName, LayerResult,
-    LayerStatus, Requirement, SkippedFile, SyntaxFact,
+    LayerStatus, Requirement, Selectable, SkippedFile, SyntaxFact,
 };
 use gosanja_schema::position::{PositionEncoding, Range, Site};
-use gosanja_schema::snapshot::{Mechanism, Resolution, Tool};
+use gosanja_schema::snapshot::{Context, Mechanism, Resolution, Tool};
 use serde_json::{Value, json};
 
 use super::support::{Schemas, anchor, build, outline, to_value};
@@ -122,6 +122,7 @@ fn every_adapter_file_type_passes_its_schema() {
             version: None,
         }]),
         markers: Some(vec!["Cargo.toml".into()]),
+        selects: Some(vec![Selectable::Target, Selectable::Features]),
     };
     schemas.assert_valid("adapter-manifest", &to_value(&manifest));
 
@@ -153,6 +154,10 @@ fn every_adapter_file_type_passes_its_schema() {
                 },
             ),
         ]),
+        context: Some(Context {
+            target: "linux-amd64".into(),
+            features: vec!["debug".into()],
+        }),
         builds: Some(vec![build("debug-default")]),
         tools: Some(vec![Tool {
             name: "rust-analyzer".into(),

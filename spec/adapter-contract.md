@@ -1,4 +1,4 @@
-# Adapter contract, version 0.8
+# Adapter contract, version 0.9
 
 An adapter is a program that knows one language ecosystem. The engine knows none: it runs an
 adapter, reads the files the adapter wrote, and builds a [snapshot](snapshot.md) from them. An
@@ -49,6 +49,7 @@ work and needs no project.
 | `layers` | array | the layers it can produce; always includes `base` |
 | `requires` | array of `{tool, version?}`, optional | external tools it needs at run time |
 | `markers` | array of strings, optional | file names whose presence in a project root marks the ecosystem, for example `Cargo.toml` |
+| `selects` | array of `target` and `features`, each at most once, optional | the parts of the build that `index` lets the caller choose |
 
 A marker is one portable file name: it matches `^[A-Za-z0-9._-]+$` and is not `.` or `..`. It
 is present when `<root>/<marker>`, with links followed, is a regular file. Several markers
@@ -74,6 +75,7 @@ How the command line finds installed adapters is described in
 
 ```text
 <adapter> index --root <dir> --out <dir> [--layers <names>]
+                [--target <platform>] [--features <names>]
 ```
 
 Options may come in any order.
@@ -106,6 +108,14 @@ Options may come in any order.
   [snapshot.md](snapshot.md#manifestjson)) intersected with the layers the manifest lists, in
   the order `base`, `syntax`, `calls`, `build`. Which adapter runs is decided before, and the request
   plays no part in it (see [describe](#describe)).
+- `--target` and `--features` choose the build the run shows, for a language whose files depend
+  on the platform or on features, tags or flags. `<platform>` is a name the adapter defines, such
+  as `windows-amd64`, and `<names>` a comma-separated list, sorted by bytes, each name once. The
+  values follow the patterns of `context` below. The engine passes an option only when the user
+  gave it and the manifest's `selects` lists it, and refuses a choice that is not listed without
+  running `index`. Without an option the adapter decides, and must not let
+  a variable of the user's shell decide for it. A value that names no build is a failed base
+  layer, not another build.
 - One run handles the whole scope. The engine does not run an adapter once per file.
 - Standard output and standard error are free text for a human. The engine shows them and never
   parses them.
@@ -126,6 +136,7 @@ Options may come in any order.
 | --- | --- | --- |
 | `contract` | version | as in the manifest |
 | `layers` | object | one entry for each layer the run was asked for, and none for another |
+| `context` | `{target, features?}`, optional | the build whose files the base, syntax and build layers show; required when the run was given `--target` or `--features` and its base layer succeeds |
 | `builds` | array, optional | the build contexts actually used; reported only when the run was asked for `calls` |
 | `tools` | array of `{name, version}`, optional | tools that were run |
 | `unresolved_modules` | array of sites, optional | written module specifiers the base layer's resolver could not resolve |
@@ -138,6 +149,13 @@ index. For each admitted file it converts the positions against the source, coun
 with unconvertible positions in the file's base `position-out-of-range` gap, and writes an
 `unresolved-module` gap for each remaining site. The base layer can succeed with unresolved
 modules.
+
+`context` names the build in the form its options take: `target` matches
+`^[A-Za-z0-9][A-Za-z0-9._-]*$`, and each of `features` matches `^_?[A-Za-z0-9][A-Za-z0-9_.+/-]*$`.
+`features` holds what was selected beyond the adapter's defaults, sorted by bytes, each once, and
+is left out when that is nothing. An adapter whose files depend on the build should report it in
+every run, so that a reader knows which build a snapshot shows. The engine copies it into the
+snapshot. It fails the run when an option of the user is not what `context` says.
 
 A layer entry:
 
@@ -161,7 +179,11 @@ document what it means.
 `skipped` lets a layer succeed without hiding what it left out: a source file that does not
 parse, a file that is not valid text, or a file for which the layer reports some facts and had
 to leave others out; the `code` says which. `file` is a path relative to `--root` and `code`
-has the form of a diagnostic code. What remains of `result.json` once the engine has removed
+has the form of a diagnostic code. One code of the base layer has a fixed meaning,
+`build-constraint`: the language leaves the file out of the build that `context` names, and another
+build may include it. A reader that has a snapshot of such a build may take the file's facts from
+there, so an adapter does not use the code for a file of this build that it failed to read or
+analyse. What remains of `result.json` once the engine has removed
 what it did not ask for (see [How the engine reads
 result.json](#how-the-engine-reads-resultjson)) is checked against its schema, so a malformed
 entry of a layer the engine asked for is an adapter failure whatever the layer's status. For a
@@ -252,11 +274,13 @@ A problem with the project is data, not a crash: the adapter reports a failed la
 | Situation | Engine result |
 | --- | --- |
 | Manifest `contract` not accepted under the reader rules | refused before `index` is run; exit 2; nothing written |
+| The user chose a target or features that the manifest's `selects` does not list | refused before `index` is run; exit 2; nothing written |
 | `index` exits non-zero | adapter failure; exit 3; no snapshot published |
 | `index` exits 0 and `result.json` is absent or is not valid JSON | adapter failure; exit 3; no snapshot published |
 | `result.json`'s `contract` differs from the manifest's | adapter failure; exit 3; no snapshot published; refused before anything else in the file is read |
 | What remains of `result.json` once the entries and builds the engine did not ask for are removed fails its schema, or repeats a build id | adapter failure; exit 3; no snapshot published |
 | Base layer `failed`, without a status, or `index.scip` absent or unreadable | scope failed; exit 3; no snapshot published |
+| The base layer is `ok` and `context` is not the build the user chose, or its `features` are not sorted | adapter failure; exit 3; no snapshot published |
 | Optional layer not requested | snapshot published; layer `not-requested`; no gap; the adapter is not asked for it |
 | Optional layer requested but not named in the manifest | snapshot published; layer `absent`; `missing-layer` gap |
 | Optional layer `failed` | snapshot published; `failed-layer` gap, detail `reported-failed`, with the first diagnostic code |

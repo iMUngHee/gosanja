@@ -331,6 +331,7 @@ fn unavailable(
                 version: manifest.version.clone(),
                 contract: manifest.contract.clone(),
             }),
+            context: None,
             indexers: Vec::new(),
             builds: Vec::new(),
             layers: Layers {

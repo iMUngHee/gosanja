@@ -10,7 +10,7 @@ known.
 Index a project with an installed language adapter or supply a SCIP index.
 Validate the snapshot before using it. Pass the source root to validate the
 recorded file contents and positions against that checkout. To compare
-revisions, index both with the same engine, adapter, and layers. A diff
+revisions, index both with the same engine, adapter, layers, and build. A diff
 describes differences between recorded facts. A rename candidate is a
 suggestion to inspect.
 
@@ -53,7 +53,13 @@ Use `src` on snapshot rows to identify the origin of a fact. A `scip:`
 prefix names an indexer, `adapter:` names an adapter and layer, and `core:`
 names an engine pass. Distinguish references and calls by the relation kind.
 For a project with several installed adapters, run `gosanja index --root . --out map.gj --bundle --scope rust=. --scope go=adapters/go`, declaring one `--scope adapter=directory` for each intended run.
-Composite graphs use schema 0.10, with explicit file owners and records for unavailable scopes. An unavailable scope does not establish that a file or dependency is absent.
+Composite graphs use schema 0.12, with explicit file owners and records for unavailable scopes. An unavailable scope does not establish that a file or dependency is absent.
+
+A snapshot shows one build of a project whose files depend on the platform or
+on tags. The scope's `context` in the manifest names it. With an adapter that offers
+the choice, such as the one for Go, `index --target windows-amd64 --features debug`
+shows another build. A `skipped-file` gap with code `build-constraint` names a file
+that the shown build leaves out.
 
 Read the manifest's scopes, layer states, and indexers alongside
 `gaps.jsonl`. A missing edge can reflect missing evidence.

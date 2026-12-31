@@ -57,7 +57,7 @@ impl TokenBinaries {
             serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(
             manifest["schema"],
-            if self.baseline { "0.5" } else { "0.9" }
+            if self.baseline { "0.5" } else { "0.11" }
         );
         out
     }

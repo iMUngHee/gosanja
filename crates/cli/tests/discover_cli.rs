@@ -10,6 +10,8 @@
 
 #[path = "discover_cli/adapter_command.rs"]
 mod adapter_command;
+#[path = "discover_cli/build_selection.rs"]
+mod build_selection;
 #[path = "discover_cli/index_options.rs"]
 mod index_options;
 #[path = "discover_cli/search.rs"]

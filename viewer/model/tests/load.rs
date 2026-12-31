@@ -43,6 +43,36 @@ fn manifest_schema_and_exact_limits() {
 }
 
 #[test]
+fn a_build_context_holds_names_the_options_can_give() {
+    let files = fixture("rust-basic");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(files.manifest.as_deref().unwrap()).unwrap();
+    let mut begin = |target: &str, features: &[&str]| {
+        manifest["scopes"][0]["context"] =
+            serde_json::json!({"target": target, "features": features});
+        SnapshotBuilder::begin(&serde_json::to_vec(&manifest).unwrap(), Limits::default())
+            .map(drop)
+            .map_err(|error| error.kind)
+    };
+    for features in [&[] as &[&str], &["_race", "debug", "x/y"]] {
+        assert_eq!(begin("linux-amd64", features), Ok(()));
+    }
+    for (target, features) in [
+        ("", &[] as &[&str]),
+        ("linux amd64/", &[]),
+        ("linux-amd64", &["a", "a"]),
+        ("linux-amd64", &["b", "a"]),
+        ("linux-amd64", &["a,b"]),
+    ] {
+        assert_eq!(
+            begin(target, features),
+            Err(LoadErrorKind::Malformed),
+            "{target:?} {features:?}"
+        );
+    }
+}
+
+#[test]
 fn exact_manifest_budget_is_consumed_by_the_first_table() {
     let files = fixture("rust-basic");
     let manifest = files.manifest.as_deref().unwrap();

@@ -109,7 +109,7 @@ fn corrupted_goldens_fail_validation_with_a_named_diagnostic() {
         (
             "major",
             "manifest.json",
-            Box::new(|t| t.replace(r#""schema":"0.9""#, r#""schema":"7.0""#)),
+            Box::new(|t| t.replace(r#""schema":"0.11""#, r#""schema":"7.0""#)),
             2,
             "7.0",
         ),
@@ -147,7 +147,7 @@ fn corrupted_goldens_fail_validation_with_a_named_diagnostic() {
 #[test]
 fn another_unstable_minor_is_refused() {
     let dir = corrupted("minor", "manifest.json", |t| {
-        t.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
+        t.replace(r#""schema":"0.11""#, r#""schema":"0.1""#)
     });
     let output = gosanja(&[&"validate", &dir]);
     assert_eq!(code(&output), 2, "{}", stderr(&output));
@@ -334,7 +334,7 @@ fn a_reader_that_closes_stderr_changes_no_exit_code() {
 #[test]
 fn the_version_is_checked_before_any_table_is_read() {
     let dir = corrupted("order", "manifest.json", |t| {
-        t.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
+        t.replace(r#""schema":"0.11""#, r#""schema":"0.1""#)
     });
     fs::remove_file(dir.join("relations.jsonl")).expect("remove");
     fs::create_dir(dir.join("relations.jsonl")).expect("a directory in its place");
@@ -369,7 +369,7 @@ fn rows_are_checked_against_the_normative_schemas() {
 #[test]
 fn the_version_is_refused_before_the_root_is_resolved() {
     let dir = corrupted("root-order", "manifest.json", |t| {
-        t.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
+        t.replace(r#""schema":"0.11""#, r#""schema":"0.1""#)
     });
     let output = gosanja(&[&"validate", &dir, &"--root", &scratch("no-such-root")]);
     assert_eq!(code(&output), 2, "{}", stderr(&output));
@@ -390,7 +390,7 @@ fn fifo(path: &Path) {
 #[test]
 fn a_refused_version_is_decided_without_opening_any_table() {
     let dir = corrupted("manifest-only", "manifest.json", |t| {
-        t.replace(r#""schema":"0.9""#, r#""schema":"0.1""#)
+        t.replace(r#""schema":"0.11""#, r#""schema":"0.1""#)
     });
     for table in [
         "files",
@@ -451,7 +451,7 @@ fn validate_refuses_frozen_public_snapshots() {
         assert_eq!(code(&output), 2, "{}", stderr(&output));
         let message = stderr(&output);
         assert!(
-            message.contains("0.2") && message.contains("0.10"),
+            message.contains("0.2") && message.contains("0.12"),
             "{message}"
         );
     }

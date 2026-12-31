@@ -1,4 +1,4 @@
-# Snapshot, schemas 0.9 and 0.10
+# Snapshot, schemas 0.11 and 0.12
 
 A snapshot records facts established about one source tree at one moment. Its graph
 consists of eight files. The same input produces the same graph bytes. A snapshot
@@ -19,10 +19,11 @@ A [bundle](snapshot-bundle.md) transports the same files in one archive.
 Every file is always present. The conventions for paths, ranges and versions are in
 [README.md](README.md). The graph files hold positions and digests. The optional source set holds the original bytes.
 
-Schema 0.9 is the ordinary single-adapter or direct SCIP profile. Schema 0.10
+Schema 0.11 is the ordinary single-adapter or direct SCIP profile. Schema 0.12
 composes several declared adapter scopes in one project. Except where the
 [composition profile](#composition-profile) specifies a change, both use the
-same row types, positions and relation identities.
+same row types, positions and relation identities. The versions before, 0.9 and 0.10,
+are the same profiles without a scope's `context`, and a reader of these two reads them.
 
 ## Composition profile
 
@@ -209,7 +210,7 @@ manager, package and version as what it contains and is qualified by the same ru
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | `"gosanja-snapshot"` | marks the directory as a snapshot; see Publication |
-| `schema` | version | snapshot schema version, `0.9` |
+| `schema` | version | snapshot schema version, `0.11`, or `0.12` for a composite |
 | `tool` | `{name, version}` | the engine that wrote the snapshot |
 | `project` | `{name}` | a display name; it carries no identity |
 | `scopes` | array | one entry per indexed scope, in path order |
@@ -221,6 +222,7 @@ A scope entry:
 | --- | --- | --- |
 | `path` | path or `"."` | scope root relative to the project root |
 | `adapter` | `{name, version, contract}`, optional | the adapter that produced the inputs; absent when an index was given directly |
+| `context` | `{target, features?}`, optional | the build whose files the base, syntax and build layers show; absent when the adapter did not say |
 | `indexers` | array of `{name, version}` | tools named in the metadata of the SCIP input, sorted |
 | `layers` | `{base, syntax, calls, build}` | each `present`, `absent`, `failed` or, for `syntax`, `calls` and `build`, `not-requested`; see below |
 | `builds` | array | build contexts the adapter reported in a run that asked it for the calls layer, sorted by `id` |
@@ -244,6 +246,14 @@ engine passes the adapter the request intersected with the layers its manifest l
 the layer, and a reader must not take it for `absent`. `base` is always requested and is never
 `not-requested`. A scope made from an index given directly has no adapter and records every
 optional layer `absent`.
+
+A project can choose its files by platform or feature, and one run shows one such choice.
+`context` names it: `target` as the adapter names a platform, for example `linux-amd64`, and
+`features`, the features, tags or flags selected beyond the adapter's defaults, sorted by bytes,
+each once, and left out when there are none. A file that this build leaves out is a
+`skipped-file` gap of layer `base` with code `build-constraint`. Two snapshots of one source
+tree with different contexts differ in their files though nothing changed, and facts of the two
+are never facts of one build. `builds` answers another question, what call evidence is true for.
 
 A build context is `{id, toolchain?, target?, profile?, features?}` and nothing else. `id` is
 unique within the scope and is what call evidence refers to. The values are names, not paths:

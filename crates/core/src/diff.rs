@@ -81,6 +81,7 @@ fn describe_side(snapshot: &ReadSnapshot, legacy: Option<&Scope>) -> Side {
         schema: manifest.schema.clone(),
         project: manifest.project.clone(),
         adapter: legacy.and_then(|scope| scope.adapter.clone()),
+        context: legacy.and_then(|scope| scope.context.clone()),
         layers: legacy.map(|scope| scope.layers),
         builds: legacy.map(|scope| scope.builds.clone()),
         counts: manifest.counts,
