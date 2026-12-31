@@ -1,0 +1,92 @@
+--- a/dist/src/FileIndexer.js
++++ b/dist/src/FileIndexer.js
+@@ -81,6 +81,9 @@
+         }));
+     }
+     visit(node) {
++        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
++            this.visitSuperCall(node);
++        }
+         if (isDefaultCallExport(node)) {
+             const token = node.getChildren(this.sourceFile).find(child => child.kind === ts.SyntaxKind.DefaultKeyword);
+             const range = token && this.sourceInfo.range(token);
+@@ -143,6 +146,35 @@
+         }
+         return symbol;
+     }
++    visitSuperCall(call) {
++        const owner = ts.findAncestor(call, ts.isClassLike);
++        const base = owner?.heritageClauses?.find(clause =>
++            clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
++        if (!base || hasTypeOnlyAlias(this.checker, base)) return;
++        const selected = this.checker.getResolvedSignature(call)?.declaration;
++        if (selected && ts.isConstructorDeclaration(selected)) {
++            this.constructorReference(call.expression, selected);
++            return;
++        }
++        // The default constructor has no declaration. For built-ins such as
++        // Error the construct signature belongs to an interface, not the value.
++        const symbol = this.checker.getSymbolAtLocation(base);
++        const value = symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0
++            ? this.checker.getAliasedSymbol(symbol) : symbol;
++        const declaration = value?.valueDeclaration;
++        if (declaration && (ts.isClassDeclaration(declaration) ||
++            (selected && ts.isConstructSignatureDeclaration(selected)))) {
++            this.constructorReference(call.expression, declaration);
++        }
++    }
++    constructorReference(token, declaration) {
++        const range = token && this.sourceInfo.range(token);
++        if (!range) return;
++        const symbol = this.scipSymbol(declaration);
++        if (!symbol.isEmpty() && !symbol.isLocal()) {
++            this.pushOccurrence(create(OccurrenceSchema, { range, symbol: symbol.value }));
++        }
++    }
+     hasConstructor(classDeclaration) {
+         const cached = this.globalConstructorTable.get(classDeclaration);
+         if (cached !== undefined) {
+@@ -263,12 +295,28 @@
+                 ts.isConstructorDeclaration(declaration)) {
+                 enclosingRange = this.sourceInfo.range(declaration);
+             }
+-            if (((ts.isIdentifier(node) && ts.isNewExpression(node.parent)) ||
+-                (ts.isPropertyAccessExpression(node.parent) &&
+-                    ts.isNewExpression(node.parent.parent))) &&
+-                ts.isClassDeclaration(declaration) &&
+-                this.hasConstructor(declaration)) {
+-                scipSymbol = ScipSymbol.global(scipSymbol, methodDescriptor('<constructor>'));
++            let roles = role;
++            if (ts.isClassDeclaration(declaration) && !isDefinitionNode) {
++                const target = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
++                    ? node.parent : node;
++                const call = target.parent;
++                if (ts.isNewExpression(call) && call.expression === target &&
++                    !hasTypeOnlyAlias(this.checker, target)) {
++                    if (this.hasConstructor(declaration)) {
++                        scipSymbol = ScipSymbol.global(scipSymbol, methodDescriptor('<constructor>'));
++                    }
++                    else if (!scipSymbol.isLocal() && declarations.length === 1) {
++                        // Keep the class reference at its written name. An inherited
++                        // constructor is a separate reference at the new keyword.
++                        const selected = this.checker.getResolvedSignature(call)?.declaration;
++                        if (selected && ts.isConstructorDeclaration(selected)) {
++                            this.constructorReference(call.getFirstToken(), selected);
++                        }
++                        else {
++                            roles |= SymbolRole.ReadAccess;
++                        }
++                    }
++                }
+             }
+             if (scipSymbol.isEmpty()) {
+                 // Skip empty symbols
+@@ -278,7 +326,7 @@
+                 enclosingRange: enclosingRange,
+                 range,
+                 symbol: scipSymbol.value,
+-                symbolRoles: role,
++                symbolRoles: roles,
+                 diagnostics: FileIndexer.diagnosticsFor(sym, isDefinitionNode),
+             }));
+             if (isDefinitionNode) {

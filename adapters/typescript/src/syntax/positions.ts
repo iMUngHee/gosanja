@@ -53,6 +53,7 @@ export class IndexedDocument {
   private readonly definitions = new Map<string, Definition[]>();
   /** Global symbols referred to at an exact range, `l:c:l:c`. */
   private readonly references = new Map<string, Set<string>>();
+  private readonly reads = new Set<string>();
   /** Exact ranges that refer to a local symbol. */
   private readonly locals = new Set<string>();
 
@@ -83,6 +84,7 @@ export class IndexedDocument {
         this.definitions.set(key, sites);
       } else {
         const key = range.join(":");
+        if ((occurrence.symbolRoles & SymbolRole.ReadAccess) !== 0) this.reads.add(key);
         const symbols = this.references.get(key) ?? new Set<string>();
         symbols.add(occurrence.symbol);
         this.references.set(key, symbols);
@@ -105,6 +107,10 @@ export class IndexedDocument {
   /** The global symbols referred to exactly at `range`. */
   referencesAt(range: Range): ReadonlySet<string> {
     return this.references.get(range.join(":")) ?? new Set();
+  }
+
+  readsValue(range: Range): boolean {
+    return this.reads.has(range.join(":"));
   }
 
   /** Whether a local symbol is referred to exactly at `range`. */

@@ -130,7 +130,7 @@ test("a class, an enum and a namespace outline what runs in them outside their m
   assert.deepEqual(rowAt(indexed.out, 10, 39)!.outline, [f(10, 43)]);
 });
 
-test("new calls a constructor only where the index defines it", (t) => {
+test("new names a declared constructor, an inherited one or the class itself", (t) => {
   const root = project(t, {
     "src/k.ts": [
       "export function f(): number { return 1; }",
@@ -148,8 +148,8 @@ test("new calls a constructor only where the index defines it", (t) => {
   assert.deepEqual(rowAt(indexed.out, 5, 13)!.outline, [
     { k: "call", range: [5, 21, 5, 32], callee: [5, 25, 5, 30] },
     { k: "call", range: [5, 34, 5, 48] },
-    { k: "call", range: [5, 50, 5, 65] },
-    { k: "call", range: [5, 67, 5, 78] },
+    { k: "call", range: [5, 50, 5, 65], callee: [5, 50, 5, 53] },
+    { k: "call", range: [5, 67, 5, 78], callee: [5, 71, 5, 76] },
   ]);
   // A local class is no symbol of the base.
   assert.deepEqual(rowAt(indexed.out, 6, 16)!.outline, [

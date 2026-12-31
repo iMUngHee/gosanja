@@ -17,7 +17,7 @@ name: the call is bound to that declaration, and nothing is claimed about what r
 The adapter is a Node program in `adapters/typescript`. It runs the pinned and patched
 `@sourcegraph/scip-typescript` 0.6.2 and the pinned TypeScript 6.0.3, both from its own
 installation. The indexer and the parser use the same TypeScript release. The SCIP metadata
-and snapshot manifest identify the patched indexer as `0.6.2+gosanja.13`. The patch set and
+and snapshot manifest identify the patched indexer as `0.6.2+gosanja.14`. The patch set and
 installation checks are documented in [the indexer pin](../../adapters/typescript/indexer/README.md).
 
 ## What it does to your project
@@ -427,8 +427,11 @@ without a row, and a namespace's its statements.
 | a function, arrow, method, accessor, constructor or class static block that has no row of its own | `closure`, with a `name` range for a direct identifier binding, a function declaration with a body, or an object literal's method or function-valued property with a non-computed name |
 | a call named by an identifier or a property (`f(x)`, `x.m()`, `x?.m()`, `super.m()`), and a tagged template (`` tag`x` ``) | `call`, its callee the name |
 | `new X()` where `X` declares a constructor that the index defines | `call`, its callee `X`, which the index binds to the constructor |
+| `new X()` where `X` inherits a constructor declaration | `call` at `new` to the constructor selected by TypeScript. The reference at `X` still names the derived class |
+| `new X()` where `X` is a class with no constructor declaration in its chain | `call` to the class at `X`, a value read |
+| `super(…)` | `call` at `super` to the selected constructor, or to the named base class or constructor value (such as `Error`) when there is no constructor declaration |
 | `new X()` where `X` is a variable, property or function, such as `new Map()` | `call`, its callee `X`, which the index binds to that value |
-| `new X()` for a class without a constructor of its own, or one the index does not define (`public constructor`), `super(…)`, and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
+| `new X()` or `super(…)` for a constructor the index does not define (`public constructor`), and a call of any other expression (`make()(1)`, `fs[0]()`, `f!()`, `(f as F)()`, `(0, f)()`) | `call` without a callee, an `open-call` gap |
 | a call whose callee name the index binds to two declarations, such as a method of two members of a union, one of which can be an inline type, a variable that two libraries declare (`URL` in the DOM library and `@types/node`), or a function written at the top of several script files, files without `import` or `export`, whose top-level declarations TypeScript merges into one global (under `module: node16` or `nodenext`, a `.js` file of a CommonJS package is a module even without them, and the other file's name is not found at all) | `call` without a callee, one `open-call` gap instead of two declared calls |
 | a call or tagged template whose bare name binds to an unmodified local function in this outline | `call`, its `target` the binding name's range |
 | another call of a local or parameter, including a method of an object literal and a local bound by destructuring (`const [get, set] = pair()`) | `call` with an `open-call` gap at the callee when it has no indexed reference: the index keeps no locals, and the adapter does not follow which function the pattern took out of the value |

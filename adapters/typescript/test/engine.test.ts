@@ -412,6 +412,7 @@ test("a call or new of a merged name goes to the one declaration the checker res
     "new factory(1)": "`values.ts`/factory.",
     "merged(1)": "`values.ts`/merged.",
     "new Merged(1)": "`values.ts`/Merged#`<constructor>`().",
+    "new Bare()": "`values.ts`/Bare#",
     "new Fields().make()": "`values.ts`/Fields#make.",
     // Nothing tells which declaration these call.
     "either.go()": null,
@@ -419,7 +420,6 @@ test("a call or new of a merged name goes to the one declaration the checker res
     "both.run(1)": null,
     "self.run(1)": null,
     "twice(1)": null,
-    "new Bare()": null,
     "new One()": null,
     "pick()": null,
     "typed.String(1)": null,
@@ -491,7 +491,9 @@ ${sites.map((site) => `  ${site};\n`).join("")}}
   for (const [i, [site, expected]] of Object.entries(calls).entries()) {
     const targets = (found.get(first + i) ?? []).filter(
       // The arguments and receivers of two sites hold a \`new\` of their own.
-      (to) => !(site.startsWith("Promise.all(new") && to.endsWith("/Set.")),
+      (to) =>
+        !(site.startsWith("Promise.all(new") && to.endsWith("/Set.")) &&
+        !(site === "new Fields().make()" && to.endsWith("/Fields#")),
     );
     if (expected === null) {
       assert.deepEqual(targets, [], site);
@@ -499,7 +501,7 @@ ${sites.map((site) => `  ${site};\n`).join("")}}
     } else {
       assert.equal(targets.length, 1, `${site}: ${targets.join(" ")}`);
       assert.ok(targets[0]!.endsWith(expected), `${site}: ${targets[0]}`);
-      if (site !== "new Fields().make()") assert.ok(!open.includes(first + i), site);
+      assert.ok(!open.includes(first + i), site);
     }
   }
 });

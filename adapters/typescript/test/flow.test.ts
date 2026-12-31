@@ -309,10 +309,12 @@ test("a call to a definition the index does not hold reaches the external", () =
   );
 });
 
-test("no call to JSX tags, the class without a constructor, or the namespace", () => {
+test("default and base constructor calls are distinct from JSX tags and namespaces", () => {
   const panel = at("src/view.tsx", "Panel", 2);
   assert.ok(!relations.some((r) => r.rel === "call" && r.to === panel), "a JSX tag became a call");
-  assert.ok(!relations.some((r) => r.rel === "call" && r.to === at(S, "Plain", 83)));
+  assert.deepEqual(calls(at(F, "flow", 31), at(S, "Plain", 83)), [[72, 61]]);
+  assert.deepEqual(calls(at(S, "makePlain", 87), at(S, "Plain", 83)), [[88, 13]]);
+  assert.deepEqual(calls(at(S, "<constructor>", 57), at(S, "<constructor>", 39)), [[58, 4]]);
   assert.ok(!relations.some((r) => r.rel === "call" && r.to === at(S, "ns", 4)));
   assert.ok(!relations.some((r) => r.rel === "call" && r.from === at(S, "Plain", 83)));
   assert.ok(
@@ -365,7 +367,6 @@ test("the open-call gaps NOTE.md lists, and no other", () => {
     open,
     [
       `${REQUIRE_JS} [0,35,0,42]`,
-      `${F} [72,57,72,68]`,
       `${F} [84,40,84,43]`,
       `${F} [85,11,85,20]`,
       `${F} [85,23,85,38]`,
@@ -373,8 +374,6 @@ test("the open-call gaps NOTE.md lists, and no other", () => {
       `${F} [86,11,86,49]`,
       `${F} [87,11,87,57]`,
       `${F} [88,11,88,30]`,
-      `${S} [58,4,58,16]`,
-      `${S} [88,9,88,20]`,
     ].sort(),
   );
 });

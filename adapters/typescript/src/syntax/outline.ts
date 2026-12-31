@@ -218,25 +218,34 @@ function calleeOf(
 ): Range | undefined {
   const target = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression;
   let name: ts.Node | undefined;
-  if (ts.isIdentifier(target)) {
+  if (ts.isIdentifier(target) || target.kind === ts.SyntaxKind.SuperKeyword) {
     name = target;
   } else if (ts.isPropertyAccessExpression(target)) {
     name = target.name;
   }
   if (name === undefined) return undefined;
-  const range = nodeRange(input.sf, name);
+  let range = nodeRange(input.sf, name);
+  if (ts.isNewExpression(node)) {
+    // An inherited constructor is indexed separately from the class being instantiated.
+    const keyword = node.getFirstToken(input.sf);
+    if (keyword !== undefined) {
+      const site = nodeRange(input.sf, keyword);
+      if (input.index.referencesAt(site).size > 0) range = site;
+    }
+  }
   const symbols = input.index.referencesAt(range);
   // A member written in an inline type has a local symbol. Beside a global one it is another
   // declaration the name can be, as in `Named & { go(): void }`.
   if (symbols.size > 1 || (symbols.size === 1 && input.index.refersToLocal(range))) {
     return undefined;
   }
-  if (ts.isNewExpression(node)) {
-    // `new X()` of a class calls a constructor only where the class declares one; the index then
-    // refers to that constructor at X, and otherwise to the class. A namespace is not called
-    // either. Any other X is a value.
+  if (ts.isNewExpression(node) || target.kind === ts.SyntaxKind.SuperKeyword) {
     const [symbol] = symbols;
-    if (symbol === undefined || /[#/]$/.test(symbol)) return undefined;
+    if (symbol === undefined || symbol.endsWith("/")) return undefined;
+    // Only a class value read by new can supply its own default constructor.
+    // A type-only name can have the same SCIP suffix.
+    if (ts.isNewExpression(node) && symbol.endsWith("#") && !input.index.readsValue(range))
+      return undefined;
     if (!symbol.endsWith(CONSTRUCTOR_SUFFIX)) return range;
     // A constructor written after a modifier (`public constructor`) gets no definition from
     // scip-typescript, which looks its symbol up at its first token, the modifier, and finds none

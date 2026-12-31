@@ -209,7 +209,7 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `flow.ts [71,14,18]` | `x?.read()` | `flow` | declared call to `Gauge.read` |
 | `flow.ts [72,15,20]` | `new Meter(2)` | `flow` | declared call to the `Meter` constructor |
 | `flow.ts [72,40,45]` | `new lib.Meter(3)` | `flow` | declared call to the `Meter` constructor |
-| `flow.ts [72,57,68]`, whole call | `new Plain()`, a class without a constructor | `flow` | `open-call` gap, no call |
+| `flow.ts [72,61,66]` | `new Plain()`, a class without a constructor | `flow` | declared call to `Plain` and a read reference |
 | `flow.ts [73,11,13]` | `ns()`, the function and namespace pair | `flow` | declared call to the function `ns` |
 | `flow.ts [73,18,21]` | `` tag`x` `` | `flow` | declared call to `tag` |
 | `flow.ts [74,11,22]` | `legacyTotal([1, 2])` | `flow` | declared call to `legacyTotal` in `legacy.js` |
@@ -227,11 +227,11 @@ Ranges are callee tokens unless marked as a whole call. All are on one line.
 | `flow.ts [90,15,20]` | `mod.tally(1)` | `flow` | declared call to the overloaded `tally` |
 | `flow.ts [90,34,39]` | `later()` under `await` | `flow` | declared call to `later` |
 | `shapes.ts [50,10,13]` | `registry.tag("gauge")`, `Gauge`'s decorator | `Gauge` | no node and no gap; the reference to `registry` at `[50,1,9]` belongs to `Gauge`, and `tag` is a local symbol |
-| `shapes.ts [58,4,16]`, whole call | `super(level)` | `Gauge` constructor | `open-call` gap |
+| `shapes.ts [58,4,9]` | `super(level)` | `Gauge` constructor | declared call to the `Base` constructor |
 | `shapes.ts [63,17,25]` | `super.describe()` | `Gauge.read` | declared call to `Base.describe` |
 | `shapes.ts [75,16,20]` | `this.read()` | `Gauge.double` getter | declared call to `Gauge.read` |
 | `shapes.ts [84,9,14]` | `tally("abc")` | `Plain.size` | declared call to the overloaded `tally`; none from `Plain` |
-| `shapes.ts [88,9,20]`, whole call | `new Plain()` | `makePlain` | `open-call` gap |
+| `shapes.ts [88,13,18]` | `new Plain()` | `makePlain` | declared call to `Plain` and a read reference |
 | `index.ts [9,17,22]` | `scale(start)` | `Meter` constructor | declared call to `scale` |
 | `view.tsx [7,17,22]` | `count("view")` in a JSX child | `View` | declared call to `count` in `flow.ts` |
 | `view.tsx [7,10,15]`, `[7,33,38]` | the `Panel` tags | `View` | references to `Panel`, no call node |

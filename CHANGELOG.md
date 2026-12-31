@@ -6,6 +6,14 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+### TypeScript constructor calls
+
+- With scip-typescript `0.6.2+gosanja.14`, `super(…)` and `new` on a class
+  with no constructor of its own can reach the base constructor. Without a
+  constructor declaration they name the class or constructor value. A class
+  passed as an argument of `new` keeps its own reference. Re-index to see
+  these calls and the read references to default-constructed classes.
+
 ### Rust platform coverage
 
 - `gosanja index --target x86_64-pc-windows-gnu` selects a Rust platform. The Rust
