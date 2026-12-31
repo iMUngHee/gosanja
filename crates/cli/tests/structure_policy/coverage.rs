@@ -278,6 +278,69 @@ fn filters_sites_and_test_ancestors_with_observed_syntax() {
     );
 }
 
+/// A Go package has one declaration in each of its files, the test files among them.
+#[test]
+fn an_entity_declared_in_several_files_is_a_test_only_when_all_of_them_are() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let root = tmp.path();
+    let policy = DIRECTIONS.replace(
+        "test-site-pattern",
+        "exclude-tests = true\ntest-entity-and-ancestors = true\ntest-site-pattern",
+    );
+    fs::write(root.join("gosanja.toml"), &policy).expect("policy");
+    for (at, (first, observed)) in [("beta/lib.rs", 1), ("beta/tests/a.rs", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut child = reference("beta", "alpha", "beta/lib.rs", &[2]);
+        child["from"] = json!("cargo:beta:beta().child().");
+        let current = snapshot(
+            root,
+            &format!("current-{at}"),
+            &[
+                FILES[0],
+                FILES[1],
+                ("a", "beta/tests/a.rs"),
+                FILES[3],
+                ("site", "beta/tests/site.rs"),
+            ],
+            vec![],
+            &[],
+        );
+        let mut entities = read_rows(&current, "entities");
+        let package = entities
+            .iter()
+            .position(|row| row["key"] == json!(key("beta")))
+            .expect("package");
+        let mut nested = entities[package].clone();
+        nested["key"] = child["from"].clone();
+        nested["symbol"] = json!("fixture cargo beta 1.0.0 beta().child().");
+        nested["parent"] = json!(key("beta"));
+        nested["def"]["name"] = json!([2, 0, 2, 1]);
+        let row = entities[package].as_object_mut().expect("row");
+        row.remove("def");
+        row.insert(
+            "decls".to_owned(),
+            json!([
+                {"file": first, "name": [0, 0, 0, 1]},
+                {"file": "beta/tests/site.rs", "name": [0, 0, 0, 1]},
+            ]),
+        );
+        entities.insert(package + 1, nested);
+        write_rows(&current, "entities", &entities);
+        write_rows(&current, "relations", &[child]);
+        update_manifest(&current, |m| {
+            m["counts"]["entities"] = json!(entities.len());
+            m["counts"]["relations"] = json!(1);
+        });
+        let report = check(root, &current, None, observed);
+        assert_eq!(
+            report["rules"][0]["coverage"]["observed-pairs"], observed,
+            "{first}"
+        );
+    }
+}
+
 #[test]
 fn missing_test_rows_hold_nothing_and_every_other_syntax_loss_does() {
     let tmp = tempfile::tempdir().expect("scratch");

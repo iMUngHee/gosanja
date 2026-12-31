@@ -73,9 +73,11 @@ fn test_entities<'a>(
         .map(|(_, row)| row.key.as_str())
         .collect();
     let direct_test = |entity: &EntityRow| {
+        let mut paths = definition_paths(entity).peekable();
         attributes.contains(entity.key.as_str())
             || rule.test_entity_and_ancestors
-                && definition_paths(entity).any(|path| rule.test_site(path))
+                && paths.peek().is_some()
+                && paths.all(|path| rule.test_site(path))
     };
     entities
         .iter()

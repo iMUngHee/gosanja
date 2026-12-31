@@ -52,6 +52,13 @@ gosanja index --root <project> --out <dir> --target windows-amd64 --features deb
 - A structure comparison now refuses different recorded build contexts
   with exit 3. Re-index the baseline with the same target and features.
 
+### Structure rules on Go packages with tests
+
+A rule with `test-entity-and-ancestors = true` took a Go package for a test as soon as one of its
+files matched `test-site-pattern`, and with `exclude-tests` left out everything the package
+defines. The check could pass without looking at that code. An entity declared in several files is
+now a test only when all of them match. Policies for Rust and TypeScript give the same results.
+
 ### Large files and faster validation
 
 - `gosanja validate --root`, and an index of several scopes, split a file into lines again for
