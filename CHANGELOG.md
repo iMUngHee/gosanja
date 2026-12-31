@@ -25,6 +25,14 @@ such as `["max-age"]` can define a member. These fixes keep references
 to the project's own properties out of the external symbol list.
 Re-index both sides of a comparison because literal numbers can change.
 
+### A first structure policy
+
+- `gosanja structure draft <snapshot> [<directory>...]` prints a policy that allows the directions the
+  snapshot shows: modules after the directories, the references behind each direction and behind the
+  opposite one, and the modules that depend on each other in a circle. Remove what you do not want
+  and keep the rest as `gosanja.toml`. See
+  [Starting from the structure you have](docs/structure-policy.md#starting-from-the-structure-you-have).
+
 ### Structure rules and test code
 
 - `exclude-tests` and `scope = "test"` need no description of the project's tests any more. A rule

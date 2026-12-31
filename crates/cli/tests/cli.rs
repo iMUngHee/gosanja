@@ -245,7 +245,12 @@ fn a_usage_error_shows_the_forms_of_its_command_only() {
         (
             &["structure", "oops"],
             "",
-            &["structure check", "structure explain", "structure review"],
+            &[
+                "structure check",
+                "structure draft",
+                "structure explain",
+                "structure review",
+            ],
         ),
         (&["adapter"], "", &["adapter describe", "adapter list"]),
     ] {
@@ -468,6 +473,7 @@ fn help_and_version_are_successful_requests() {
         &["adapter", "describe", "--help"],
         &["structure", "check", "-h"],
         &["structure", "review", "-h"],
+        &["structure", "draft", "--help"],
         &["structure", "review", "--help"],
         &["structure", "explain", "--help"],
         &["llms", "--help"],

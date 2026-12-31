@@ -88,6 +88,13 @@ removed or incomparable rule, unless a violation takes precedence. It
 otherwise exits `0`. Review produces no JSON profile and does not change
 the check and explain reports.
 
+`structure draft SNAPSHOT [DIRECTORY...]` writes a policy as TOML and no
+report. It exits `0` when it has written one, `2` for a snapshot without
+syntax or build facts, without production code, without any in a named
+directory, or with a path that no module can be called after, and `3`
+for a snapshot it cannot read. A check of the
+same snapshot under the written policy has no violation.
+
 Each `--require-file PATH` on `review` asserts that the current snapshot
 shows an indexed document and at least one applicable rule places it in a
 group. A file row without a language, definition or declaration is

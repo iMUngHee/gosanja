@@ -12,6 +12,55 @@ gosanja structure explain snapshot gosanja-core
 gosanja structure explain --config-only crates/core/src/graph.rs
 ```
 
+## Starting from the structure you have
+
+```sh
+gosanja index --root . --out ../map
+gosanja structure draft ../map > gosanja.draft.toml
+gosanja structure check ../map --config gosanja.draft.toml
+```
+
+`draft` prints a policy that allows every direction the snapshot shows. The check of the same snapshot
+finds no violation, and later a new direction between two modules is one. Read the draft, change it
+and keep it as `gosanja.toml`. Each line says how many references stand behind a direction. Modules that
+depend on each other in a circle are named above the rule.
+
+```text
+# These 2 modules depend on each other in a circle: helper, jsx.
+allowed = [
+  { from = "helper", to = "jsx" }, # 9 references, 51 the other way
+  { from = "jsx", to = "helper" }, # 51 references, 9 the other way
+  { from = "jsx", to = "utils" }, # 249 references
+]
+```
+
+The draft is what the code is, not what it should be. Remove the lines that you do not want, starting
+with the direction that has fewer references, and the check lists the places to change. Rename or
+join modules as you like, and add a `description` that says what each one is for.
+
+Modules come from the directories. The command opens each directory that holds more than half of the
+production files, and takes the entries of the opened ones as modules: a directory, a file, or both
+when they share a name, as `router.ts` and `router/` do. The files of one Go package are one module.
+The check does not look inside a module, so a draft can be too coarse for what you want to hold.
+Its first lines name the largest directory that can be cut further and the command that cuts it.
+Directories that you name, as in `gosanja structure draft ../map crates/core`, are opened with those
+around them and no others.
+
+Some things a check under the draft does not say:
+
+- **New files.** One outside every module passes the check and fails
+  [`gosanja structure review`](#reviewing-a-release).
+- **Other builds.** Files and parts of files for another platform or feature are not in the snapshot.
+  The draft counts them and sets `selected-builds-only`, so the check passes without them. To cover
+  them, [check several builds](#checking-several-builds-of-one-revision) together.
+- **Tests.** They are left out by the marks of the [syntax and build layers](#test-code). Without
+  those layers the command refuses the snapshot.
+
+When the snapshot cannot judge a direction, such as one whose code may be a test, the draft leaves it
+out, the command says so on standard error, and the check exits with 4.
+
+## Reading a policy
+
 `explain` accepts a declared module or a repository-relative file. It prints the
 module's description, declared paths, resolved files, allowed directions, observed
 violations, incoming dependency evidence, and relevant evidence gaps. For a
@@ -229,6 +278,11 @@ A rule with `group-by = "module"` treats their mutual references as internal to
 `foo`. A rule with `group-by = "file"` can report a cycle between the files.
 
 Each rule chooses `relations` from `ref` and `implements` (default `ref`).
+A `ref` covers an interface or trait that the code names. In Go a type
+implements an interface without naming it, so with `implements` a package
+depends on every package whose interface its types happen to satisfy, such as
+a small one that a caller declares for itself. Leave it out there unless you
+want that.
 `reference-site = "all"` counts all recorded sites and
 `reference-site = "first"` the first one of each relation. The default is `all`, and `first` for a
 rule that describes its [tests](#test-code) with patterns. `exclude-target-kinds` takes

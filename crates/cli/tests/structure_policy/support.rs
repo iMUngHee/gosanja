@@ -171,6 +171,50 @@ pub(super) fn read_rows(dir: &Path, table: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Gives the snapshot an adapter with complete syntax and build layers, the given files a mark,
+/// and the gaps.
+pub(super) fn mark(dir: &Path, files: &[&str], gaps: &[Value]) {
+    let mut rows = read_rows(dir, "files");
+    for row in &mut rows {
+        let path = row["path"].as_str().expect("path").to_owned();
+        if gaps
+            .iter()
+            .any(|gap| gap["code"] == "target-unknown" && gap["file"] == path.as_str())
+        {
+            continue;
+        }
+        row["targets"] = json!(["fixture"]);
+        if files.contains(&path.as_str()) {
+            row["test"] = json!("file");
+        }
+    }
+    write_rows(dir, "files", &rows);
+    let mut entities = read_rows(dir, "entities");
+    for row in &mut entities {
+        if files.contains(&row["def"]["file"].as_str().expect("file")) {
+            row["test"] = json!("file");
+        }
+    }
+    write_rows(dir, "entities", &entities);
+    write_rows(
+        dir,
+        "targets",
+        &[
+            json!({"scope":".", "key":"fixture", "kind":"package", "name":"fixture",
+                 "src":"adapter:fixture/build"}),
+        ],
+    );
+    write_rows(dir, "gaps", gaps);
+    update_manifest(dir, |manifest| {
+        manifest["scopes"][0]["adapter"] =
+            json!({"name":"fixture", "version":"1.0.0", "contract":"0.9"});
+        manifest["scopes"][0]["layers"] = json!({"base":"present", "syntax":"present",
+            "calls":"not-requested", "build":"present"});
+        manifest["counts"]["gaps"] = json!(gaps.len());
+        manifest["counts"]["targets"] = json!(1);
+    });
+}
+
 pub(super) fn assert_status(output: &Output, expected: i32) {
     assert_eq!(
         output.status.code(),

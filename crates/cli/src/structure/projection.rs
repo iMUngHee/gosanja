@@ -198,7 +198,7 @@ fn group_ids(nodes: &[&str], policy: &Policy, by: GroupBy, path: &str) -> Vec<us
 // A file has one list of excluded regions for each build that indexed it.
 pub(super) type Observed<'a> = BTreeMap<&'a str, Vec<Vec<Range>>>;
 
-fn constraint(gap: &GapRow) -> bool {
+pub(super) fn constraint(gap: &GapRow) -> bool {
     gap.gap == GapKind::SkippedFile
         && gap.layer == Some(Layer::Base)
         && gap.code.as_deref() == Some("build-constraint")

@@ -61,6 +61,14 @@ fn cycles<'a>(nodes: &[&'a str], pairs: impl IntoIterator<Item = Pair>) -> Cycle
     }
 }
 
+/// The groups of nodes that reach each other.
+pub(in crate::structure) fn components<'a>(
+    nodes: &[&'a str],
+    pairs: impl IntoIterator<Item = Pair>,
+) -> BTreeSet<Vec<&'a str>> {
+    cycles(nodes, pairs).components
+}
+
 fn upper(graph: &Graph<'_>, observed: Totals) -> Totals {
     if graph.impact.scope_unavailable {
         return Totals {

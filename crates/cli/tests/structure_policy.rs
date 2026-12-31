@@ -6,6 +6,8 @@ mod coverage;
 mod cycles;
 #[path = "structure_policy/directions.rs"]
 mod directions;
+#[path = "structure_policy/draft.rs"]
+mod draft;
 #[path = "structure_policy/explain.rs"]
 mod explain;
 #[path = "structure_policy/inputs.rs"]

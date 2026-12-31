@@ -140,8 +140,15 @@ every difference instead. A row of the diff says that one snapshot holds a state
 other does not, never that the code changed, and a rename or move is only ever suggested.
 [docs/diff.md](docs/diff.md) says how to read it.
 
-To hold a project to a structure you declare, start at the
-[structure policy guide](docs/structure-policy.md).
+To hold a project to its structure, let gosanja write down the one it has:
+
+```sh
+gosanja structure draft ../after.gj > gosanja.draft.toml
+gosanja structure check ../after.gj --config gosanja.draft.toml
+```
+
+The check fails once a module depends on another one in a new direction. Remove a line of the file to
+forbid a direction that exists, and keep the file as `gosanja.toml`. The [structure policy guide](docs/structure-policy.md) has the rest.
 
 ## Documentation
 
