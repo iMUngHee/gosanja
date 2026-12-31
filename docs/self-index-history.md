@@ -1443,3 +1443,94 @@ The diff added 111 entities, 11 externals and 160 relations, changed
 files are `src/project/inventory.ts`, which finds sources outside the
 selected projects, and `test/base/unobserved.test.ts`, which tests that
 inventory. The module pairs and unreferenced candidates stayed the same.
+
+## diff (0.12.0 -> 0.13.0, tool-version: 0.13.0)
+
+Measured on 2026-12-31 on Linux x86-64. The old source is `v0.12.0`,
+`f53ee815bc52f1c203008c2351a61c62a1a016f6`. The new source is the
+0.13.0 release source commit `ff86ae588fddf51eb239c5383cf9f9183f505e6a`.
+Gosanja 0.13.0 and the explicit adapters built from the new source
+indexed both archives with base and syntax. Each run used a fresh
+cache and output directory and omitted embedded sources and structure
+reports. The snapshot schema is 0.11 and the diff schema is 0.12.
+
+All 12 snapshots validated against their source roots with both
+requested layers present. Repeating each of the 6 measurements and
+the 3 diffs produced byte-identical outputs.
+
+### Rust workspace (0.12.0 to 0.13.0)
+
+Both sides used Rust adapter 0.13.0 (contract 0.9), Cargo and rustc
+1.99.1, and `rust-analyzer 0.0.373+gosanja.6` on
+`x86_64-unknown-linux-gnu`. The separate viewer workspace and vendored
+analyser contributed zero indexed files. The diff lists `calls` and
+`test` under `not_compared`.
+
+| Measure | 0.12.0 | 0.13.0 |
+| --- | ---: | ---: |
+| Indexed files | 261 | 266 |
+| Entities | 6,712 | 6,882 |
+| Externals | 2,297 | 2,330 |
+| Relations | 101,677 | 104,870 |
+| Source module pairs | 336 | 341 |
+| Package layering violations in the selected build | 0 | 0 |
+| Unreferenced definition candidates | 80 | 80 |
+| Gaps | 7,128 | 7,427 |
+| Open calls | 108 | 108 |
+
+The diff added 176 entities, removed 6 and changed 27. It added 33
+externals and 3,352 relations, removed 159 relations and found 6 rename
+candidates. The 5 new files implement the cycle split calculation, the
+two CLI commands and their tests. Of the 5 new source module pairs,
+4 are within `gosanja-structure-graph` and one connects the CLI to its
+cycle calculation. The same 80 definitions have no recorded references
+in both snapshots. The package check covers the selected Linux build.
+
+Opaque regions grew from 6,984 to 7,283. There are 300 more macro
+calls across 10 files, including 113 in the cycle listing tests and
+75 in the diagram tests. One `write!` left the impact renderer when
+`Count` moved to the shared CLI code. Each side has 108 open calls,
+17 unanchored rows, 15 skipped files or regions and 4 overlapping bodies.
+
+### Go adapter (0.12.0 to 0.13.0)
+
+Both sources used Go adapter 0.4.0 (contract 0.9), Go 1.27.3 on
+`linux-amd64` and embedded `scip-go 0.2.10+gosanja.2`. Neither the
+embedded indexer nor the vendor tree contributed files. The diff lists
+`calls` under `not_compared`.
+
+| Measure | 0.12.0 | 0.13.0 |
+| --- | ---: | ---: |
+| Indexed files | 51 | 51 |
+| Entities | 627 | 627 |
+| Externals | 660 | 660 |
+| Relations | 7,938 | 7,938 |
+| Source module pairs | 21 | 21 |
+| Unreferenced definition candidates | 0 | 0 |
+| Gaps | 35 | 35 |
+| Open calls | 22 | 22 |
+
+The Go sources did not change. The diff found no changes or rename
+candidates. Both snapshots have 12 overlapping bodies and one skipped
+file in addition to the 22 open calls.
+
+### TypeScript adapter (0.12.0 to 0.13.0)
+
+Both sources used TypeScript adapter 0.5.0 (contract 0.9), Node 26.14.0,
+npm 11.21.3, TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.21`.
+Each input used its own lock. Both include `indexer/pin.ts` and exclude
+dependencies and indexer patches. The diff lists `calls` under
+`not_compared`.
+
+| Measure | 0.12.0 | 0.13.0 |
+| --- | ---: | ---: |
+| Indexed files | 68 | 68 |
+| Entities | 2,217 | 2,217 |
+| Externals | 724 | 724 |
+| Relations | 7,126 | 7,126 |
+| Source module pairs | 36 | 36 |
+| Unreferenced definition candidates | 42 | 42 |
+| Gaps and open calls | 15 | 15 |
+
+The TypeScript sources did not change. The diff found no changes or
+rename candidates. All 15 gaps on each side are open calls.
