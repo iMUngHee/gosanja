@@ -37,6 +37,15 @@ With `type Real struct{ Size int }` and `type Alike Real` in a dependency, the u
 is now one to `Real#Size`, the type that writes the field. In snapshots of two public servers, 484
 uses of the option fields of one metrics library had the wrong type.
 
+### Go adapter: a Go newer than the adapter's
+
+Before, with a Go of a later language version than the one that built the adapter, such as 1.28
+and 1.27, the adapter reported a complete base layer that lacked references. With Go 1.28rc1
+the snapshot of one public module had 33,481 relations instead of 59,019. The run now fails with
+the code `toolchain-too-new`. Build the adapter again with the Go on `PATH`. Index a project
+again if its snapshot was made that way: `go version -m` on the adapter names the Go that built
+it, and `go version` the one on `PATH`.
+
 ### TypeScript adapter: large sources
 
 - A file with more than about 120,000 references or calls, or 60,000 definitions, made the whole

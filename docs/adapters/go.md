@@ -77,7 +77,9 @@ These stay in force, outside the measures, and you should know them:
 
 The adapter needs `go` on `PATH`. `gosanja adapter list` reports where it is found.
 The binary includes scip-go `0.2.10+gosanja.2`. Go must be at least the version
-the module's `go` line names, since the adapter never fetches another toolchain.
+the module's `go` line names, since the adapter never fetches another toolchain. It must not
+have a later language version than the Go that built the adapter, which could not read its
+standard library, so build the adapter again after such an update. A later patch release is fine.
 The root must hold the module's `go.mod`. The adapter indexes one Go module.
 
 The adapter runs on Linux and macOS; on Windows it fails at once with
@@ -141,6 +143,7 @@ The checks run in the order of the table, and the first that fails decides the c
 | `toolchain-missing` | the first `go env` or `go version` could not be started, failed, or printed unusable output |
 | `tool-home-inside-root` | a `GOPATH` entry, the module cache or one of the directories above is the project or lies in it, or its path holds a `.` or `..` in a part that does not exist yet and so cannot be placed |
 | `tool-home-unresolvable` | such a directory could not be resolved, for example through a regular file |
+| `toolchain-too-new` | the Go on `PATH` has a later language version than the one the adapter was built with, such as 1.28 and 1.27; build the adapter again with it |
 | `toolchain-too-old` | the module needs a newer Go than the one on `PATH` |
 | `vendor-inconsistent` | `vendor/modules.txt` does not match `go.mod` |
 | `manifest-invalid` | the go command rejects `go.mod` |

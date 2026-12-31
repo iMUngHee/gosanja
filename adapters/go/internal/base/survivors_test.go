@@ -40,15 +40,17 @@ func TestEmptyGOPATHDoesNotInventCachePaths(t *testing.T) {
 	}
 }
 
-func TestGoVersionWordWithNoPlatformSuffix(t *testing.T) {
+func TestVersionWord(t *testing.T) {
 	for input, want := range map[string]string{
-		"other version go1.27.3": "other version go1.27.3",
-		"go env go1.27.3":        "go env go1.27.3",
-		"go version go1.27.3":    "go1.27.3",
-		"go version":             "go version",
+		"go version go1.27.3 linux/amd64\n":                "go1.27.3",
+		"go version go1.27.4-X:nodwarf5 linux/amd64":       "go1.27.4-X:nodwarf5",
+		"go version devel go1.28-1234abcd Thu Dec 31 2026": "go1.28-1234abcd",
+		"devel go1.28-1234abcd Thu Dec 31 00:00:00 2026":   "go1.28-1234abcd",
+		"go version devel +1234abcd linux/amd64":           "",
+		"go version":                                       "",
 	} {
-		if got := goWord(input); got != want {
-			t.Errorf("goWord(%q) = %q, want %q", input, got, want)
+		if got := versionWord(input); got != want {
+			t.Errorf("versionWord(%q) = %q, want %q", input, got, want)
 		}
 	}
 }

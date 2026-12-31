@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"go/version"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,6 +149,18 @@ func failing() []precondition {
 			root := w.simple("m", nil)
 			w.write(filepath.Join(w.dir, "plain"), "x", 0o644)
 			return root, w.caller(map[string]string{"GOMODCACHE": filepath.Join(w.dir, "plain", "cache")}), native
+		}},
+		{"a Go of a later language version than the adapter's", "toolchain-too-new", func(w *world) (string, env.Caller, string) {
+			w.fakeGo(`if [ "$1" = version ]; then echo go version go1.99rc1 linux/amd64; exit 0; fi; exec REALGO "$@"`)
+			return w.simple("m", nil), w.caller(nil), native
+		}},
+		{"a development Go of a later language version", "toolchain-too-new", func(w *world) (string, env.Caller, string) {
+			w.fakeGo(`if [ "$1" = version ]; then echo go version devel go1.99-1234abcd Thu Dec 31 00:00:00 2026 +0000 linux/amd64; exit 0; fi; exec REALGO "$@"`)
+			return w.simple("m", nil), w.caller(nil), native
+		}},
+		{"a Go that does not name its version", "toolchain-missing", func(w *world) (string, env.Caller, string) {
+			w.fakeGo(`if [ "$1" = version ]; then echo go version devel +1234abcd linux/amd64; exit 0; fi; exec REALGO "$@"`)
+			return w.simple("m", nil), w.caller(nil), native
 		}},
 		{"go 1.99", "toolchain-too-old", func(w *world) (string, env.Caller, string) {
 			return w.simple("m", map[string]string{"go.mod": "module example.com/m\n\ngo 1.99\n"}), w.caller(nil), native
@@ -298,6 +311,19 @@ func TestPreconditions(t *testing.T) {
 }
 
 func TestPreconditionsThatMustNotFail(t *testing.T) {
+	for name, reported := range map[string]string{
+		"a later patch release of the adapter's Go": version.Lang(runtime.Version()) + ".99-X:nodwarf5 linux/amd64",
+		"a development Go of the adapter's version": "devel " + version.Lang(runtime.Version()) + "-1234abcd Thu Dec 31 00:00:00 2026 +0000 linux/amd64",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fakeGo(`if [ "$1" = version ]; then echo go version ` + reported + `; exit 0; fi; exec REALGO "$@"`)
+			out, code, stderr := w.index(w.caller(nil), w.simple("m", nil))
+			if entry := baseEntry(t, out); code != 0 || entry.Status != "ok" {
+				t.Fatalf("exit %d, base %+v: %s", code, entry, stderr)
+			}
+		})
+	}
 	t.Run("a broken package imported inside the module", func(t *testing.T) {
 		w := newWorld(t)
 		root := w.module("m", map[string]string{
