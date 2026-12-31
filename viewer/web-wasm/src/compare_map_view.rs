@@ -80,6 +80,7 @@ pub struct PairedMapReply {
     omitted_paths: Option<Vec<String>>,
     cycle_test_basis: [CycleTestBasis; 2],
     test_files: [bool; 2],
+    build_changes: Vec<String>,
     tools_match: bool,
     layers_match: bool,
     hidden_test_files: usize,
@@ -617,6 +618,7 @@ pub(crate) fn project(
                 }
             }),
             test_files: pair.test_files,
+            build_changes: crate::dto::build_changes(previous, current),
             tools_match,
             layers_match,
             hidden_test_files: pair.hidden.tests.files,

@@ -7,8 +7,11 @@
 
 .paired-workspace {
   --paired-toolbar-height: 36px;
-  grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: "explorer scene reader" "source source source";
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "build build build" "explorer scene reader" "source source source";
+}
+.paired-workspace > .build-notice {
+  grid-area: build;
 }
 .paired-workspace:not(:has(.map-explorer)) {
   --map-explorer-width: 0px;

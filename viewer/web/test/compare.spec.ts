@@ -10,7 +10,7 @@ import {
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { env as hostEnvironment } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -1534,3 +1534,44 @@ for (const width of [1600, 390])
     await expect(jump).toBeVisible();
     expect(pairedAddress(page.url()).bookmark.scope.kind).toBe("snapshot");
   });
+
+test("Summary and Compare distinguish a change of recorded build", async ({
+  page,
+}, info) => {
+  const before = info.outputPath("windows");
+  await cp(resolve(fixture, "old", "expected"), before, { recursive: true });
+  const path = resolve(before, "manifest.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.scopes[0].context.target = "x86_64-pc-windows-gnu";
+  await writeFile(path, JSON.stringify(manifest) + "\n");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  await page
+    .getByLabel("Choose snapshot folder", { exact: true })
+    .setInputFiles(resolve(fixture, "new", "expected"));
+  await showSummary(page);
+  await expect(page.locator(".summary-metadata")).toContainText(
+    "Build x86_64-unknown-linux-gnu",
+  );
+  await page
+    .getByRole("button", { name: "Choose a snapshot to compare" })
+    .press("Enter");
+  await page.getByLabel("Previous snapshot folder").setInputFiles(before);
+  const change = "x86_64-pc-windows-gnu → x86_64-unknown-linux-gnu";
+  await expect(page.locator(".summary-screen .build-notice")).toContainText(
+    change,
+  );
+  await page
+    .getByRole("button", { name: "Open in Compare", exact: true })
+    .press("Enter");
+  const notice = page.locator(".paired-workspace .build-notice");
+  await expect(notice).toContainText(change);
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await chooseLanguage(page, "ko");
+  await expect(notice).toContainText("빌드가 다릅니다");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".paired-workspace .map-explorer")).toHaveCount(0);
+  await expect(notice.locator("strong")).toBeInViewport({ ratio: 1 });
+  await notice.locator("strong").click({ trial: true });
+});

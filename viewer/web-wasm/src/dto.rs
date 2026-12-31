@@ -1,5 +1,5 @@
 use gosanja_schema::position::Range;
-use gosanja_schema::snapshot::{GapKind, GapRow};
+use gosanja_schema::snapshot::{Context, GapKind, GapRow, Manifest, Scope};
 use gosanja_viewer_model::structure::summary::{
     GapKindCount, PolicyCountBasis, PolicyGrouping, PolicyReferenceSite, PolicyRelation,
     PolicyTargetPlacement,
@@ -11,6 +11,70 @@ use gosanja_viewer_model::{
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wasm_bindgen::JsValue;
+
+fn build_label(context: &Context) -> String {
+    if context.features.is_empty() {
+        context.target.clone()
+    } else {
+        format!("{} [{}]", context.target, context.features.join(", "))
+    }
+}
+
+fn scoped(scope: &Scope, label: String, multiple: bool) -> String {
+    if multiple {
+        format!("{} · {label}", scope.identity())
+    } else {
+        label
+    }
+}
+
+pub(crate) fn builds(manifest: &Manifest) -> Vec<String> {
+    manifest
+        .scopes
+        .iter()
+        .filter_map(|scope| {
+            Some(scoped(
+                scope,
+                build_label(scope.context.as_ref()?),
+                manifest.is_composite(),
+            ))
+        })
+        .collect()
+}
+
+// A composite can reorder its scopes. Missing context cannot establish a change.
+pub(crate) fn build_changes(previous: &Manifest, current: &Manifest) -> Vec<String> {
+    fn key(scope: &Scope) -> (&str, Option<&str>) {
+        let adapter = scope.adapter.as_ref().map(|a| a.name.as_str());
+        (
+            scope.identity(),
+            if scope.id.is_some() { None } else { adapter },
+        )
+    }
+    if previous.is_composite() != current.is_composite() {
+        return vec![];
+    }
+    let before: std::collections::BTreeMap<_, _> = previous
+        .scopes
+        .iter()
+        .filter_map(|scope| Some((key(scope), scope.context.as_ref()?)))
+        .collect();
+    current
+        .scopes
+        .iter()
+        .filter_map(|scope| {
+            let old = *before.get(&key(scope))?;
+            let new = scope.context.as_ref()?;
+            (old != new).then(|| {
+                scoped(
+                    scope,
+                    format!("{} → {}", build_label(old), build_label(new)),
+                    current.is_composite(),
+                )
+            })
+        })
+        .collect()
+}
 
 #[derive(Debug, Tsify, Serialize)]
 pub struct Admission {
@@ -811,5 +875,43 @@ pub(crate) fn word(value: impl Serialize) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(value)) => value,
         _ => "unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Manifest, build_changes, builds};
+
+    #[test]
+    fn build_changes_require_two_recorded_contexts_and_match_composite_ids() {
+        let mut previous: Manifest = serde_json::from_str(include_str!(
+            "../../../fixtures/diff-basic/old/expected/manifest.json"
+        ))
+        .unwrap();
+        let mut current = previous.clone();
+        assert!(build_changes(&previous, &current).is_empty());
+        current.scopes[0].context = None;
+        assert!(builds(&current).is_empty());
+        assert!(build_changes(&previous, &current).is_empty());
+        previous.schema = gosanja_schema::snapshot::COMPOSITE_SCHEMA_VERSION.to_string();
+        previous.scopes[0].id = Some("api".into());
+        let mut extra = previous.scopes[0].clone();
+        extra.id = Some("worker".into());
+        extra.context.as_mut().unwrap().target = "linux/arm64".into();
+        previous.scopes.push(extra);
+        current = previous.clone();
+        current.scopes.reverse();
+        assert!(build_changes(&previous, &current).is_empty());
+        current.scopes[0]
+            .context
+            .as_mut()
+            .unwrap()
+            .features
+            .push("extra".into());
+        assert_eq!(builds(&current)[0], "worker · linux/arm64 [extra]");
+        assert_eq!(
+            build_changes(&previous, &current),
+            ["worker · linux/arm64 → linux/arm64 [extra]"]
+        );
     }
 }

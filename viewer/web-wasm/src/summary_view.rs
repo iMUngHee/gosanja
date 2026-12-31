@@ -305,6 +305,7 @@ fn project_policy(
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct SummarySnapshot {
+    builds: Vec<String>,
     project: String,
     schema: String,
     tool: String,
@@ -576,6 +577,7 @@ pub struct SummaryComparison {
 
 #[derive(Debug, Serialize, Tsify)]
 pub struct SummaryReply {
+    build_changes: Vec<String>,
     current: SummarySnapshot,
     previous: Option<SummarySnapshot>,
     comparison: Option<SummaryComparison>,
@@ -697,6 +699,7 @@ fn snapshot(
     });
     let gap_kinds = view.gap_kinds();
     Ok(SummarySnapshot {
+        builds: crate::dto::builds(manifest),
         scope_gaps,
         project: manifest.project.name.clone(),
         schema: manifest.schema.clone(),
@@ -938,6 +941,9 @@ pub(super) fn project(
     let current_summary = summary(model, report, rule)?;
     let current = current_summary.view(Scope::Snapshot, reference_filter(&current_summary))?;
     let current_result = snapshot(model, report, rule, &current_summary, &current, page)?;
+    let build_changes = previous
+        .map(|(old, _)| crate::dto::build_changes(old.manifest(), model.manifest()))
+        .unwrap_or_default();
     let (previous, comparison) = if let Some((model, report_before)) = previous {
         let before_rule = rule_name(report_before, rule);
         let previous_summary = summary(model, report_before, before_rule)?;
@@ -971,6 +977,7 @@ pub(super) fn project(
         (None, None)
     };
     Ok(SummaryReply {
+        build_changes,
         current: current_result,
         previous,
         comparison,

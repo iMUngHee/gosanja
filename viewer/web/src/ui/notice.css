@@ -71,3 +71,24 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.build-notice {
+  margin: 0;
+  padding: var(--space-1) var(--pane-inset);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--text);
+  font-size: var(--type-small);
+  overflow-wrap: anywhere;
+  max-block-size: 20vh;
+  overflow: auto;
+}
+
+.build-notice strong {
+  color: var(--amber);
+  margin-inline-end: var(--space-1);
+}
+
+.build-notice bdi {
+  margin-inline-end: var(--space-2);
+}

@@ -8,7 +8,8 @@ import {
   DialogTrigger,
   ProgressBar,
 } from "react-aria-components";
-import { StatePanel } from "../../ui/notice.tsx";
+import { useCompareText } from "../../i18n/compare-messages.ts";
+import { BuildNotice, StatePanel } from "../../ui/notice.tsx";
 import type {
   SummaryCycle,
   SummaryDirection,
@@ -133,6 +134,9 @@ export function Dashboard({ openMap }: DashboardProps) {
   const { messages } = useDisplay();
   const copy = useMapCopy();
   const scopeCopy = useScopeCopy();
+  const {
+    labels: { paired },
+  } = useCompareText();
   const t = (ko: string, en: string) => (korean ? ko : en);
   const format = new Intl.NumberFormat(korean ? "ko" : "en");
   const number = (value: number | string) =>
@@ -710,7 +714,13 @@ export function Dashboard({ openMap }: DashboardProps) {
             {t("비교 화면에서 보기", "Open in Compare")}
           </Button>
         )}
-        <span>
+        <span className="summary-metadata">
+          {current.builds.length > 0 && !result.build_changes.length && (
+            <>
+              {t("빌드", "Build")} <bdi>{current.builds.join(" · ")}</bdi>{" "}
+              ·{" "}
+            </>
+          )}
           {t("스냅샷", "Snapshot")} {current.schema} ·{" "}
           {current.indexers.join(" · ") || current.tool}
           {current.layers.length > 0 && " · " + current.layers.join(", ")}
@@ -766,6 +776,11 @@ export function Dashboard({ openMap }: DashboardProps) {
             </div>
           )}
       </header>
+      <BuildNotice
+        changes={result.build_changes}
+        title={paired.buildsDiffer}
+        reason={paired.buildEffect}
+      />
       <p id="summary-test-basis" className="summary-test-basis">
         {scopeGapNotice && <span>{scopeGapNotice} · </span>}
         {referenceBasis}{" "}

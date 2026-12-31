@@ -136,6 +136,12 @@ Open **Unindexed places** from the Summary to see kinds by count. Expand a kind
 to see its files in count order. Choose a file to open its recorded locations
 and verify the original when available.
 
+When a snapshot records a build, the Summary header names its target and lists
+any selected features in brackets. If both snapshots record different builds for
+the same scope, Summary and Compare show the previous and current builds above
+the results. Files and references may differ even when the source did not change.
+To isolate a code change, index both revisions with the same target and features.
+
 Use **Choose a snapshot to compare** to open a previous bundle or directory
 directly. The Summary can compare two snapshots without a diff. If a layer or
 tool affects comparability, both observations stay visible and the screen gives

@@ -93,3 +93,20 @@ export function Notice({
     </div>
   );
 }
+
+export function BuildNotice({
+  changes,
+  title,
+  reason,
+}: {
+  changes: string[];
+  title: string;
+  reason: string;
+}) {
+  if (!changes.length) return null;
+  return (
+    <p className="build-notice">
+      <strong>{title}</strong> <bdi>{changes.join(" · ")}</bdi> {reason}
+    </p>
+  );
+}

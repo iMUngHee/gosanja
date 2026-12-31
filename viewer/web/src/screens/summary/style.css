@@ -143,6 +143,13 @@
   font: 12px var(--mono);
 }
 
+.summary-metadata {
+  overflow-wrap: anywhere;
+}
+.summary-metadata bdi {
+  color: var(--text);
+}
+
 .summary-applied {
   margin-inline-start: auto;
 }

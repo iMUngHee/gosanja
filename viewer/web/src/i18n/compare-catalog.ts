@@ -276,6 +276,8 @@ export const englishCompare = {
       `${layer} layer · ${old} / ${current}`,
     layerOnly: (layer: string, snapshot: string) =>
       `${layer} layer only in ${snapshot}`,
+    buildsDiffer: "Different builds",
+    buildEffect: "The build can change which files and references appear.",
     toolsMatch: "Tools match",
     toolsDiffer: "Tools differ",
     layersMatch: "Layers match",
@@ -580,6 +582,8 @@ export const koreanCompare: typeof englishCompare = {
     },
     layerIssue: (layer, old, current) => `${layer} 계층 · ${old} / ${current}`,
     layerOnly: (layer, snapshot) => `${snapshot}에만 ${layer} 계층이 있습니다`,
+    buildsDiffer: "빌드가 다릅니다",
+    buildEffect: "빌드에 따라 포함되는 파일과 참조가 달라질 수 있습니다.",
     toolsMatch: "도구 일치",
     toolsDiffer: "도구가 다름",
     layersMatch: "계층 일치",

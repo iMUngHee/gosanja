@@ -47,7 +47,7 @@ import {
   GapKindComparison,
   GapKindDisclosure,
 } from "../../panels/gap-help.tsx";
-import { StatePanel } from "../../ui/notice.tsx";
+import { BuildNotice, StatePanel } from "../../ui/notice.tsx";
 import { MapWorkspace } from "../../ui/map-workspace.tsx";
 import { PairedDirectionPanel } from "./paired-direction.tsx";
 import type { EvidenceSummary } from "./evidence.tsx";
@@ -260,6 +260,17 @@ export function PairedWorkspace({
         bookmark?.diff,
       ),
   );
+
+  useEffect(() => {
+    if (!explorer || !readerOpen) return;
+    const narrow = matchMedia("(max-width: 760px)");
+    const collapse = () => {
+      if (narrow.matches) setExplorer(false);
+    };
+    collapse();
+    narrow.addEventListener("change", collapse);
+    return () => narrow.removeEventListener("change", collapse);
+  }, [explorer, readerOpen]);
   const [wideSource, setWideSource] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [result, setResult] = useState<{
@@ -1024,6 +1035,13 @@ export function PairedWorkspace({
       dismissDrawer={() => setReaderOpen(false)}
       dismissSource={() => setSources(undefined)}
     >
+      {status && (
+        <BuildNotice
+          changes={status.build_changes}
+          title={text.buildsDiffer}
+          reason={text.buildEffect}
+        />
+      )}
       {explorer && (
         <MapExplorer
           send={treeSend}
