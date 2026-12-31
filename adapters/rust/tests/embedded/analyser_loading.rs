@@ -391,3 +391,78 @@ fn a_target_selects_the_module_and_filters_inactive_references_even_in_base_only
         }
     }
 }
+
+#[test]
+fn platform_exclusions_follow_modules_and_distinguish_macro_arms() {
+    let case = project(&[
+        FORMATTED[0],
+        (
+            "src/lib.rs",
+            concat!(
+                "#[cfg(windows)] mod win;\n",
+                "#[cfg_attr(windows, path = \"win_impl.rs\")]\n",
+                "#[cfg_attr(unix, path = \"unix_impl.rs\")] mod imp;\n",
+                "mod inner;\n",
+                "cfg_select! { windows => { pub fn windows() {} } _ => { pub fn other() {} } }\n",
+                "mod normal;\n",
+                "pub fn used() {}\n",
+                "macro_rules! cfg_if { (if #[cfg($m:meta)] { $($a:item)* } else { $($b:item)* }) => { $(#[cfg($m)] $a)* $(#[cfg(not($m))] $b)* } }\n",
+                "cfg_if! { if #[cfg(windows)] { pub fn f() { used() } } else { pub fn f() {} } }\n",
+            ),
+        ),
+        (
+            "src/win.rs",
+            "mod deep; #[cfg(feature=\"optional\")] mod optional;",
+        ),
+        ("src/win/deep.rs", "#[path = \"../win.rs\"] mod cycle;"),
+        ("src/win/optional.rs", "pub fn optional() {}"),
+        ("src/win_impl.rs", "pub fn w() {}"),
+        ("src/unix_impl.rs", "pub fn u() {}"),
+        ("src/inner.rs", "#![cfg(windows)]\npub fn hidden() {}"),
+        ("src/normal.rs", "pub fn shown() {}"),
+    ]);
+    let _turn = analyser_turn();
+    let output = case
+        .command(shipped_binary())
+        .arg("index")
+        .arg("--root")
+        .arg(&case.root)
+        .arg("--out")
+        .arg(&case.out)
+        .args(["--layers", "base", "--target", "x86_64-unknown-linux-gnu"])
+        .output()
+        .expect("adapter");
+    let report = result(&case);
+    assert!(output.status.success(), "{report}");
+    let skipped = report["layers"]["base"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|skip| skip["file"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        skipped,
+        [
+            "src/inner.rs",
+            "src/win.rs",
+            "src/win/deep.rs",
+            "src/win_impl.rs"
+        ]
+    );
+    let regions = report["inactive"].as_array().expect("excluded arms");
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[0], serde_json::json!(["src/lib.rs", 4, 25, 4, 48]));
+    assert_eq!(regions[1][1], 8);
+    let index = published(&case);
+    let root = index
+        .documents
+        .iter()
+        .find(|d| d.relative_path == "src/lib.rs")
+        .unwrap();
+    assert!(
+        !root
+            .occurrences
+            .iter()
+            .any(|o| o.range[0] == 8 && o.symbol.ends_with("used()."))
+    );
+}

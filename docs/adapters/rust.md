@@ -181,12 +181,17 @@ Cargo features cannot be selected through the adapter.
 The base layer checks written `cfg` and `cfg_attr` predicates involving `windows`,
 `unix` or `target_*` against the analyser's crate configuration. It filters tokens
 inside disabled regions, including references the analyser could still resolve.
-For an external module the adapter looks for its direct source file, including a
-literal `#[path]` or a module directory's `mod.rs`. It reports the file if found
-inside the root and absent from the index. Otherwise it reports the inactive
-region in the containing file. Both appear as `build-constraint` gaps. This does
-not enumerate descendants of an unopened module, macro-generated declarations,
-or code gated only by features or custom cfgs. A target can have different build
+The adapter follows written external modules inside the root, including children
+of a disabled module, literal `path` alternatives in `cfg_attr`, a directory's
+`mod.rs` and a leading inner `#![cfg(...)]`. A file absent from the index gets a
+file gap. Disabled code within a document gets a range. Both are `build-constraint`
+gaps. For calls named `cfg_select!` and `cfg_if!` the adapter assumes the standard
+first-match semantics for braced arms and records disabled arms separately.
+
+This does not enumerate files introduced by macro expansion or `include!`,
+nonstandard macro syntax, or code gated only by features or custom cfgs. When the
+file inventories still disagree, `structure check --also` rejects the comparison.
+A target can have different build
 dependencies. Check any build diagnostics before relying on the index.
 
 ### Choosing build facts

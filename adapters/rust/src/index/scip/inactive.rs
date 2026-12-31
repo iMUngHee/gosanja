@@ -2,17 +2,14 @@
 //! out of this build's facts and report the part another platform may compile.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gosanja_schema::position::Site;
 use ra_ap_cfg::{CfgAtom, CfgExpr, CfgOptions};
 use ra_ap_hir::Crate;
 use ra_ap_ide::{Analysis, FileId, RootDatabase, TextRange};
 use ra_ap_ide_db::line_index::{LineIndex, WideEncoding};
-use ra_ap_syntax::{
-    AstNode, AstToken,
-    ast::{self, HasAttrs, HasName},
-};
+use ra_ap_syntax::{AstNode, ast};
 use ra_ap_vfs::AbsPath;
 use serde::{Deserialize, Serialize};
 
@@ -60,47 +57,8 @@ fn disabled(meta: ast::Meta, cfg: &CfgOptions, conditional: bool) -> bool {
     }
 }
 
-fn module_file(root: &Path, file: &str, is_root: bool, module: &ast::Module) -> Option<String> {
-    let source = Path::new(file);
-    let mut dir = source.parent()?.to_owned();
-    let parents: Vec<_> = module
-        .syntax()
-        .ancestors()
-        .skip(1)
-        .filter_map(ast::Module::cast)
-        .collect();
-    let explicit = module
-        .attrs()
-        .find(|attr| attr.simple_name().as_deref() == Some("path"));
-    if !is_root && source.file_name()? != "mod.rs" && (explicit.is_none() || !parents.is_empty()) {
-        dir.push(source.file_stem()?);
-    }
-    for parent in parents.iter().rev() {
-        dir.push(parent.name()?.text().trim_start_matches("r#"));
-    }
-    let path = if let Some(attr) = explicit {
-        let literal = attr
-            .syntax()
-            .descendants_with_tokens()
-            .filter_map(ra_ap_syntax::NodeOrToken::into_token)
-            .find_map(ast::String::cast)?;
-        dir.join(PathBuf::from(literal.value().ok()?.as_ref()))
-    } else {
-        let name = module.name()?;
-        let dir = dir.join(name.text().trim_start_matches("r#"));
-        let direct = dir.with_extension("rs");
-        if root.join(&direct).is_file() {
-            direct
-        } else {
-            dir.join("mod.rs")
-        }
-    };
-    let path = crate::path::canonical(root.join(path)).ok()?;
-    if !path.is_file() {
-        return None;
-    }
-    crate::path::document(path.strip_prefix(root).ok()?)
-}
+mod branches;
+mod files;
 
 struct Document<'a> {
     pub analysis: &'a Analysis,
@@ -110,6 +68,7 @@ struct Document<'a> {
     pub file: FileId,
     pub path: &'a str,
     pub lines: &'a LineIndex,
+    pub indexed: &'a BTreeSet<String>,
 }
 
 impl Excluded {
@@ -127,6 +86,10 @@ impl Excluded {
         files: &mut [ra_ap_ide::StaticIndexedFile],
     ) -> Self {
         let mut excluded = Self::default();
+        let paths = files
+            .iter()
+            .filter_map(|f| super::source::relative_path(vfs, root, f.file_id))
+            .collect();
         for indexed in files {
             let file = indexed.file_id;
             let Some(path) = super::source::relative_path(vfs, root, file) else {
@@ -139,6 +102,7 @@ impl Excluded {
                 unit,
                 file,
                 path: &path,
+                indexed: &paths,
                 lines: ra_ap_ide_db::line_index(db, file),
             });
             if !inactive.is_empty() {
@@ -158,10 +122,10 @@ impl Excluded {
             analysis,
             db,
             unit,
-            root,
             file,
             path,
             lines,
+            ..
         } = *doc;
         let syntax = analysis.parse(file).expect("the index is not cancelled");
         let mut ranges: Vec<TextRange> = Vec::new();
@@ -173,11 +137,28 @@ impl Excluded {
                         .expect("the index is not cancelled")
                         .into_iter()
                         .map(Crate::from)
-                        .collect()
+                        .collect::<Vec<_>>()
                 },
                 |krate| vec![krate],
             )
         });
+        let handled = self.modules(doc, syntax.syntax(), &crates);
+        let mut record = |range: TextRange| {
+            let position = |offset| {
+                lines
+                    .to_wide(WideEncoding::Utf32, lines.line_col(offset))
+                    .expect("syntax nodes end at character boundaries")
+            };
+            let start = position(range.start());
+            let end = position(range.end());
+            self.regions.insert(Site(
+                path.to_owned(),
+                start.line,
+                start.col,
+                end.line,
+                end.col,
+            ));
+        };
         for attr in syntax.syntax().descendants().filter_map(ast::Attr::cast) {
             let Some(meta @ (ast::Meta::CfgMeta(_) | ast::Meta::CfgAttrMeta(_))) = attr.meta()
             else {
@@ -198,33 +179,70 @@ impl Excluded {
                 continue;
             }
             ranges.push(range);
-            if let Some(module) = ast::Module::cast(owner)
-                && module.semicolon_token().is_some()
-                && let Some(other) = module_file(
-                    Path::new(root.as_str()),
-                    path,
-                    crates.iter().any(|krate| krate.root_file(db) == file),
-                    &module,
-                )
-            {
-                self.files.insert(other);
-            } else {
-                let position = |offset| {
-                    lines
-                        .to_wide(WideEncoding::Utf32, lines.line_col(offset))
-                        .expect("syntax nodes end at character boundaries")
-                };
-                let start = position(range.start());
-                let end = position(range.end());
-                self.regions.insert(Site(
-                    path.to_owned(),
-                    start.line,
-                    start.col,
-                    end.line,
-                    end.col,
-                ));
+            if !handled.contains(&range.start()) {
+                record(range);
             }
         }
+        for call in syntax
+            .syntax()
+            .descendants()
+            .filter_map(ast::MacroCall::cast)
+        {
+            let mut arms = crates
+                .iter()
+                .map(|krate| branches::excluded(&call, krate.cfg(db)).unwrap_or_default());
+            if let Some(mut common) = arms.next() {
+                for other in arms {
+                    common.retain(|arm| other.contains(arm));
+                }
+                for arm in common {
+                    if !ranges.iter().any(|r| r.contains_range(arm)) {
+                        record(arm);
+                        ranges.push(arm);
+                    }
+                }
+            }
+        }
+        ranges.sort_unstable_by_key(|range| range.start());
         ranges
+    }
+
+    fn modules(
+        &mut self,
+        doc: &Document<'_>,
+        syntax: &ra_ap_syntax::SyntaxNode,
+        crates: &[Crate],
+    ) -> BTreeSet<ra_ap_syntax::TextSize> {
+        let mut handled = BTreeSet::new();
+        for module in syntax
+            .descendants()
+            .filter_map(ast::Module::cast)
+            .filter(|module| module.semicolon_token().is_some())
+        {
+            for krate in crates {
+                let cfg = krate.cfg(doc.db);
+                let gated = module
+                    .syntax()
+                    .ancestors()
+                    .flat_map(|node| node.children().filter_map(ast::Attr::cast))
+                    .filter_map(|attr| attr.meta())
+                    .any(|meta| disabled(meta, cfg, false));
+                let modules = files::Modules {
+                    root: Path::new(doc.root.as_str()),
+                    indexed: doc.indexed,
+                    cfg,
+                };
+                if modules.follow(
+                    doc.path,
+                    krate.root_file(doc.db) == doc.file,
+                    &module,
+                    gated,
+                    &mut self.files,
+                ) {
+                    handled.insert(module.syntax().text_range().start());
+                }
+            }
+        }
+        handled
     }
 }
