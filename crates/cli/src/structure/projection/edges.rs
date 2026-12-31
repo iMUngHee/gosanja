@@ -14,7 +14,7 @@ pub(super) fn selected_sites<'a>(
     rule: &Rule,
     relation: &'a RelationRow,
 ) -> impl Iterator<Item = &'a Site> + use<'a> {
-    let limit = match SiteBasis::from(rule.reference_site) {
+    let limit = match SiteBasis::from(rule.reference_site()) {
         SiteBasis::First => 1,
         SiteBasis::All => usize::MAX,
     };
@@ -59,8 +59,7 @@ pub(super) fn add_edges<'a>(
         }) else {
             continue;
         };
-        let endpoint_test = index.tests.contains(relation.from.as_str())
-            || index.tests.contains(relation.to.as_str());
+        let endpoint_test = graph.tests.entity(&relation.from) || graph.tests.entity(&relation.to);
         if rule.exclude_tests && endpoint_test {
             continue;
         }
@@ -73,7 +72,7 @@ pub(super) fn add_edges<'a>(
         };
         for site in selected_sites(rule, relation) {
             let file = site.file();
-            if !policy.scope.contains(file) || rule.exclude_tests && rule.test_site(file) {
+            if !policy.scope.contains(file) || rule.exclude_tests && graph.tests.file(file) {
                 continue;
             }
             let matches = &graph.files[file];
@@ -110,8 +109,8 @@ pub(super) fn add_edges<'a>(
                 continue;
             };
             let pair = (from, *to);
-            if graph.test_classification_missing(pair, rule, endpoint_test || rule.test_site(file))
-            {
+            let test = endpoint_test || graph.tests.file(file);
+            if graph.may_be_test(pair, rule, test, Some((relation, file))) {
                 graph.impact.pairs.insert(pair);
                 record_notice(
                     &mut notices,
@@ -179,7 +178,7 @@ fn project_edges<'a>(
                     Some([id]) => Some(*id),
                     _ => None,
                 });
-            (source, rule.test_site(site.file()))
+            (source, graph.tests.file(site.file()))
         });
         graph.edges.extend(
             projection

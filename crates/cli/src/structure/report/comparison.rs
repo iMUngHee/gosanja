@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use gosanja_schema::snapshot::LayerState;
+use gosanja_schema::snapshot::Layer;
 use gosanja_structure_graph::{LayoutEdge, order};
 
 use super::{Comparison, Status, Totals, Violation, evidence};
 use crate::structure::policy::{Metric, Rule};
-use crate::structure::projection::{Graph, Pair};
+use crate::structure::projection::{Graph, Pair, layer_present};
 
 impl Totals {
     fn metric(self, metric: Metric) -> usize {
@@ -94,11 +94,10 @@ fn comparable(current: &Graph<'_>, previous: &Graph<'_>, rule: &Rule, tool_match
                 left.path == right.path
                     && left.adapter == right.adapter
                     && left.indexers == right.indexers
-                    && left.layers.base == LayerState::Present
-                    && right.layers.base == LayerState::Present
-                    && (rule.test_attribute_pattern.is_none()
-                        || left.layers.syntax == LayerState::Present
-                            && right.layers.syntax == LayerState::Present)
+                    && [Layer::Base]
+                        .iter()
+                        .chain(rule.test_layers())
+                        .all(|&layer| layer_present(left, layer) && layer_present(right, layer))
             })
         })
     };

@@ -14,6 +14,8 @@ mod inputs;
 mod review;
 #[path = "structure_policy/support.rs"]
 mod support;
+#[path = "structure_policy/test_marks.rs"]
+mod test_marks;
 #[path = "structure_policy/workspace.rs"]
 mod workspace;
 

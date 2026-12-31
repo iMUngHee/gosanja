@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, Scope};
 
-use super::{Graph, Source, constraint, entities::EntityIndex, group_ids};
+use super::{Graph, Source, constraint, entities::EntityIndex, group_ids, layer_present};
 use crate::structure::evidence::Notice;
 use crate::structure::policy::{GroupBy, Policy, Rule};
 
@@ -69,7 +69,7 @@ fn group_coverage<'a>(
             continue;
         };
         assigned.extend(ids.iter().copied());
-        if ids.len() != 1 && !(rule.exclude_tests && rule.test_site(file)) {
+        if ids.len() != 1 && !(rule.exclude_tests && graph.tests.file(file)) {
             let reason = if ids.is_empty() {
                 "unassigned-file"
             } else {
@@ -110,6 +110,27 @@ fn group_coverage<'a>(
     }
 }
 
+// A missing layer holds only the references it leaves in doubt, so the notice itself holds nothing.
+fn note_missing_marks(graph: &mut Graph<'_>, rule: &Rule) {
+    for scope in graph.scopes.clone() {
+        for &layer in rule.test_layers() {
+            if !layer_present(scope, layer) {
+                let groups = scope_groups(graph, scope.identity());
+                graph.notice(
+                    "required-layer-unavailable",
+                    Some(&scope.path),
+                    &groups,
+                    None,
+                );
+                if let Some(notice) = graph.notices.last_mut() {
+                    notice.scope_id = scope.id.as_deref();
+                    notice.layer = Some(layer);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn add_coverage<'a>(
     graph: &mut Graph<'a>,
     source: Source<'a>,
@@ -128,6 +149,9 @@ pub(super) fn add_coverage<'a>(
             &[],
             Some(("manifest.json", 1)),
         );
+    }
+    if rule.reads_test_marks() {
+        note_missing_marks(graph, rule);
     }
     let syntax_required = rule.test_attribute_pattern.is_some();
     for scope in graph.scopes.clone() {
@@ -215,10 +239,10 @@ fn add_gap_coverage<'a>(
             .or_default() += 1;
         let gap_in_tests = rule.exclude_tests
             && file.is_some_and(|file| {
-                rule.test_site(file)
+                graph.tests.file(file)
                     || constraint(gap)
                         && gap.range.is_some_and(|range| {
-                            index.tests.iter().any(|key| {
+                            graph.tests.entities().any(|key| {
                                 index.entities[key].def.as_ref().is_some_and(|def| {
                                     def.file == file
                                         && def.body.is_some_and(|body| body.contains(range))

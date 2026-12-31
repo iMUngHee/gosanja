@@ -185,7 +185,10 @@ with `test-file-paths`, the distinct bytewise-sorted paths from the current
 snapshot's file table that match it, including matches outside the rule
 scope. A path named only by a gap is outside this list. A present empty
 list means the pattern matched no indexed file. Both fields are omitted
-when there is no path pattern.
+when there is no path pattern. Without either pattern, test code is what
+the snapshot [marks](snapshot.md#test-code): `test-entity-and-ancestors` is
+then `true`, and `reference-site` is `all` unless the policy sets it. With
+a pattern it is `first` unless the policy sets it.
 
 The rule's `membership` gives a `basis` and `groups` in name order. Each
 group has a `name` and its distinct in-scope `files` in bytewise path order.

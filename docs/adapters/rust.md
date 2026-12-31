@@ -677,8 +677,9 @@ does a workspace member.
   statics have no outline.
 - **The attributes of `mod name;`** are in no syntax row, because the definition is the file.
   For `#[cfg(test)] mod checks;` the entities of that file get their `test` from the build
-  layer. A structure rule that recognises tests by `test-attribute-pattern` sees no attribute
-  there and needs the file in its `test-site-pattern`.
+  layer. A structure rule without a pattern of its own reads that mark. One that recognises tests
+  by `test-attribute-pattern` sees no attribute there and needs the file in its
+  `test-site-pattern`.
 - **A file that does not parse, is not UTF-8, cannot be read or starts with a byte-order
   mark** is reported as a `skipped-file` gap; the other files are unaffected. `syn` lags the
   compiler for the newest syntax, so a file using it may be skipped.

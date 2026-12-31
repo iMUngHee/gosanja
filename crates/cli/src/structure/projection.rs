@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gosanja_core::validate::ReadSnapshot;
 use gosanja_schema::position::Range;
-use gosanja_schema::snapshot::{GapKind, GapRow, Layer, Scope};
+use gosanja_schema::snapshot::{GapKind, GapRow, Layer, LayerState, RelationRow, Scope};
 use gosanja_structure_graph::Edge;
 
 use super::evidence::{Location, Notice};
@@ -11,12 +11,14 @@ use super::policy::{GroupBy, Kind, Policy, Rule, matches_path};
 mod coverage;
 mod edges;
 mod entities;
+mod test_code;
 pub(super) mod workspace;
 
 use coverage::{add_coverage, document_missing, scope_for, scope_overlaps};
 use edges::add_edges;
 pub(super) use entities::definition_paths;
 use entities::{index_entities, workspace_membership};
+use test_code::TestCode;
 use workspace::Observations;
 
 pub(super) type Pair = (usize, usize);
@@ -50,6 +52,7 @@ pub(super) struct Graph<'a> {
     pub scopes: Vec<&'a Scope>,
     pub edges: BTreeMap<Pair, Edge<'a>>,
     pub impact: Impact,
+    tests: TestCode<'a>,
     test_classification: Impact,
     pub notices: Vec<Notice<'a>>,
     gap_rows: BTreeMap<(Option<&'a str>, Option<&'a str>, GapKind), usize>,
@@ -137,10 +140,23 @@ impl<'a> Graph<'a> {
                 .is_some_and(|workspace| workspace.has_missing_site(pair))
     }
 
-    pub fn test_classification_missing(&self, pair: Pair, rule: &Rule, test: bool) -> bool {
+    pub fn is_test_file(&self, path: &str) -> bool {
+        self.tests.file(path)
+    }
+
+    /// Whether a direction, or one reference in it, may be test code that nothing says is, under
+    /// a rule for which that decides.
+    pub fn may_be_test(
+        &self,
+        pair: Pair,
+        rule: &Rule,
+        test: bool,
+        reference: Option<(&RelationRow, &str)>,
+    ) -> bool {
         pair.0 != pair.1
             && !test
-            && self.test_classification.contains(pair)
+            && (self.test_classification.contains(pair)
+                || reference.is_some_and(|(relation, file)| self.tests.unsure(relation, file)))
             && (rule.exclude_tests
                 || rule.permits(self.nodes[pair.0], self.nodes[pair.1], true)
                     && !rule.permits(self.nodes[pair.0], self.nodes[pair.1], false))
@@ -188,6 +204,18 @@ fn constraint(gap: &GapRow) -> bool {
         && gap.code.as_deref() == Some("build-constraint")
 }
 
+pub(super) fn layer_present(scope: &Scope, layer: Layer) -> bool {
+    let layers = &scope.layers;
+    let state = match layer {
+        Layer::Base => layers.base,
+        Layer::Syntax => layers.syntax,
+        Layer::Calls => layers.calls,
+        Layer::Build => layers.build,
+        Layer::Unknown => LayerState::Unknown,
+    };
+    state == LayerState::Present
+}
+
 // Other builds can establish that an excluded document was checked. They
 // supply neither nodes nor edges to this build's dependency graph.
 #[derive(Clone, Copy)]
@@ -232,6 +260,12 @@ pub(super) fn build<'a>(
     record_membership: bool,
 ) -> Graph<'a> {
     let snapshot = source.snapshot;
+    let entities = snapshot
+        .entities
+        .iter()
+        .map(|(_, entity)| (entity.key.as_str(), entity))
+        .collect();
+    let tests = TestCode::new(snapshot, rule, &entities);
     let graph_files: Vec<_> = snapshot
         .files
         .iter()
@@ -248,7 +282,7 @@ pub(super) fn build<'a>(
                         && !source.covered(gap)
                         && !(policy.scope.selected_builds_only && constraint(gap))
                         && policy.scope.contains(file)
-                        && !(rule.exclude_tests && rule.test_site(file))
+                        && !(rule.exclude_tests && tests.file(file))
                 })
             }))
             .collect()
@@ -298,6 +332,7 @@ pub(super) fn build<'a>(
         },
         edges: BTreeMap::new(),
         impact: Impact::default(),
+        tests,
         test_classification: Impact::default(),
         notices: Vec::new(),
         gap_rows: BTreeMap::new(),
@@ -305,7 +340,7 @@ pub(super) fn build<'a>(
         workspace: None,
         package_files: None,
     };
-    let index = index_entities(&graph, snapshot, policy, rule);
+    let index = index_entities(&graph, snapshot, policy, rule, entities);
     add_coverage(&mut graph, source, policy, rule, current, &index);
     add_edges(&mut graph, snapshot, policy, rule, &index);
     if record_membership && rule.group_by == GroupBy::WorkspacePackage {

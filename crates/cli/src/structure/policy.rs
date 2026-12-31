@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use gosanja_core::graph::is_valid_path;
-use gosanja_schema::snapshot::Rel;
+use gosanja_schema::snapshot::{Layer, Rel};
 use gosanja_structure_graph::SiteBasis;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -131,8 +131,7 @@ pub(super) struct Rule {
     pub group_by: GroupBy,
     #[serde(default = "refs")]
     pub relations: Vec<Rel>,
-    #[serde(default)]
-    pub reference_site: Sites,
+    reference_site: Option<Sites>,
     #[serde(default)]
     pub target_placement: TargetPlacement,
     #[serde(default)]
@@ -144,7 +143,7 @@ pub(super) struct Rule {
     #[serde(default, deserialize_with = "pattern")]
     pub test_attribute_pattern: Option<Regex>,
     #[serde(default)]
-    pub test_entity_and_ancestors: bool,
+    test_entity_and_ancestors: bool,
     pub allowed: Option<Vec<Allowed>>,
     pub non_increasing: Option<Vec<Metric>>,
 }
@@ -188,10 +187,48 @@ impl Module {
 }
 
 impl Rule {
-    pub fn test_site(&self, path: &str) -> bool {
-        self.test_site_pattern
-            .as_ref()
-            .is_some_and(|pattern| pattern.is_match(path))
+    /// Whether test code is what the snapshot marks. A pattern of the rule's own replaces that.
+    pub fn reads_test_marks(&self) -> bool {
+        self.test_site_pattern.is_none() && self.test_attribute_pattern.is_none()
+    }
+
+    /// Whether the verdict can depend on what is test code.
+    pub fn separates_tests(&self) -> bool {
+        self.exclude_tests
+            || self
+                .allowed
+                .iter()
+                .flatten()
+                .any(|allow| allow.scope.is_some())
+    }
+
+    /// The layers besides the base that the rule needs to tell tests from other code.
+    pub fn test_layers(&self) -> &'static [Layer] {
+        if !self.reads_test_marks() {
+            match self.test_attribute_pattern {
+                Some(_) => &[Layer::Syntax],
+                None => &[],
+            }
+        } else if self.separates_tests() {
+            &[Layer::Syntax, Layer::Build]
+        } else {
+            &[]
+        }
+    }
+
+    pub fn test_entity_and_ancestors(&self) -> bool {
+        self.test_entity_and_ancestors || self.reads_test_marks()
+    }
+
+    /// A relation can have its first site in a test and others in production code, as an import
+    /// in two files of a Go package. The first one stands for all only in a rule that says so or
+    /// describes its tests with patterns.
+    pub fn reference_site(&self) -> Sites {
+        self.reference_site.unwrap_or(if self.reads_test_marks() {
+            Sites::All
+        } else {
+            Sites::First
+        })
     }
 
     pub fn permits(&self, from: &str, to: &str, test: bool) -> bool {

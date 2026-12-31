@@ -47,7 +47,7 @@ pub(in crate::structure) fn incoming<'a>(
     }
     RuleGuidance {
         group_by: rule.group_by,
-        reference_site: rule.reference_site,
+        reference_site: rule.reference_site(),
         incoming,
         remaining_incoming,
     }

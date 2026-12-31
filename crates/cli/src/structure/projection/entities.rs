@@ -39,53 +39,10 @@ fn package_id(
     packages.get(&format!("{manager}:{package}")).copied()
 }
 
-fn test_entities<'a>(
-    snapshot: &'a ReadSnapshot,
-    rule: &Rule,
-    entities: &BTreeMap<&'a str, &'a EntityRow>,
-) -> BTreeSet<&'a str> {
-    let attributes: BTreeSet<_> = snapshot
-        .syntax
-        .iter()
-        .filter(|(_, row)| {
-            rule.test_attribute_pattern.as_ref().is_some_and(|pattern| {
-                row.attributes.iter().flatten().any(|attribute| {
-                    let normalized: String =
-                        attribute.chars().filter(|c| !c.is_whitespace()).collect();
-                    pattern.is_match(&normalized)
-                })
-            })
-        })
-        .map(|(_, row)| row.key.as_str())
-        .collect();
-    let direct_test = |entity: &EntityRow| {
-        let mut paths = definition_paths(entity).peekable();
-        attributes.contains(entity.key.as_str())
-            || rule.test_entity_and_ancestors
-                && paths.peek().is_some()
-                && paths.all(|path| rule.test_site(path))
-    };
-    entities
-        .iter()
-        .filter_map(|(&key, &entity)| {
-            std::iter::successors(Some(entity), |row| {
-                rule.test_entity_and_ancestors
-                    .then(|| {
-                        row.parent
-                            .as_deref()
-                            .and_then(|parent| entities.get(parent).copied())
-                    })
-                    .flatten()
-            })
-            .any(direct_test)
-            .then_some(key)
-        })
-        .collect()
-}
+pub(super) type Entities<'a> = BTreeMap<&'a str, &'a EntityRow>;
 
 pub(super) struct EntityIndex<'a> {
-    pub(super) entities: BTreeMap<&'a str, &'a EntityRow>,
-    pub(super) tests: BTreeSet<&'a str>,
+    pub(super) entities: Entities<'a>,
     pub(super) packages: BTreeMap<String, usize>,
     pub(super) packages_by_entity: BTreeMap<&'a str, usize>,
     members: BTreeMap<&'a str, Vec<&'a EntityRow>>,
@@ -97,13 +54,8 @@ pub(super) fn index_entities<'a>(
     snapshot: &'a ReadSnapshot,
     policy: &Policy,
     rule: &Rule,
+    entities: Entities<'a>,
 ) -> EntityIndex<'a> {
-    let entities: BTreeMap<_, _> = snapshot
-        .entities
-        .iter()
-        .map(|(_, entity)| (entity.key.as_str(), entity))
-        .collect();
-    let tests = test_entities(snapshot, rule, &entities);
     let packages: BTreeMap<_, _> = policy
         .modules
         .iter()
@@ -154,7 +106,6 @@ pub(super) fn index_entities<'a>(
     }
     EntityIndex {
         entities,
-        tests,
         packages,
         packages_by_entity,
         members,
@@ -177,8 +128,7 @@ pub(super) fn workspace_membership<'a>(
     for (_, relation) in &snapshot.relations {
         if !rule.relations.contains(&relation.rel)
             || rule.exclude_tests
-                && (index.tests.contains(relation.from.as_str())
-                    || index.tests.contains(relation.to.as_str()))
+                && (graph.tests.entity(&relation.from) || graph.tests.entity(&relation.to))
         {
             continue;
         }
@@ -188,7 +138,7 @@ pub(super) fn workspace_membership<'a>(
                     .map(Site::file)
                     .filter(|path| {
                         graph.files.contains_key(path)
-                            && !(rule.exclude_tests && rule.test_site(path))
+                            && !(rule.exclude_tests && graph.tests.file(path))
                     }),
             );
         }

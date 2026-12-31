@@ -216,10 +216,10 @@ fn same_basis(old: &Policy, new: &Policy, a: &Rule, b: &Rule) -> bool {
     let pattern = regex::Regex::as_str;
     a.kind == b.kind
         && a.group_by == b.group_by
-        && a.reference_site == b.reference_site
+        && a.reference_site() == b.reference_site()
         && a.target_placement == b.target_placement
         && a.exclude_tests == b.exclude_tests
-        && a.test_entity_and_ancestors == b.test_entity_and_ancestors
+        && a.test_entity_and_ancestors() == b.test_entity_and_ancestors()
         && a.test_site_pattern.as_ref().map(pattern) == b.test_site_pattern.as_ref().map(pattern)
         && a.test_attribute_pattern.as_ref().map(pattern)
             == b.test_attribute_pattern.as_ref().map(pattern)
@@ -265,7 +265,7 @@ fn permissions<'a>(
                     let to = graph.nodes.binary_search(&d.to).ok()?;
                     let pair = (from, to);
                     let edge = graph.edges.get(&pair)?;
-                    if graph.test_classification_missing(pair, before, d.scope == "test") {
+                    if graph.may_be_test(pair, before, d.scope == "test", None) {
                         return None;
                     }
                     Some(super::evidence(graph, edge, pair, d.scope).locations)

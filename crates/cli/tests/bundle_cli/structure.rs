@@ -123,6 +123,40 @@ fn index_pack_and_check_agree_with_a_real_policy_bearing_fixture() {
 }
 
 #[test]
+fn stored_reports_are_what_a_check_prints() {
+    let temp = tempfile::tempdir().unwrap();
+    let compared = temp.path().join("compared");
+    unpack(&fixture("comparison-bundle/example.gj"), &compared);
+    let scopes = fixture("multi-language");
+    for (snapshot, policy, report) in [
+        (
+            compared.join("new"),
+            compared.join("new").join(STRUCTURE_POLICY_NAME),
+            compared.join("new").join(STRUCTURE_REPORT_NAME),
+        ),
+        (
+            scopes.join("expected-partial"),
+            scopes.join(STRUCTURE_POLICY_NAME),
+            scopes
+                .join("expected-transport")
+                .join(STRUCTURE_REPORT_NAME),
+        ),
+    ] {
+        let check = run_bundle_cli([
+            Path::new("structure"),
+            Path::new("check"),
+            &snapshot,
+            Path::new("--config"),
+            &policy,
+            Path::new("--format"),
+            Path::new("json"),
+        ]);
+        let stored = fs::read_to_string(&report).unwrap();
+        assert_eq!(String::from_utf8_lossy(&check.stdout), stored);
+    }
+}
+
+#[test]
 fn attachment_consumers_verify_graph_policy_descriptor_and_one_input() {
     let temp = tempfile::tempdir().unwrap();
     let bundle = fixture("snapshot-structure-report/example.gj");

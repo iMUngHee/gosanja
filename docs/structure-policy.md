@@ -157,7 +157,7 @@ gosanja structure review candidate --previous baseline \
   dependency requires review even when gaps may hide other sites. The output
   includes up to three source sites per newly permitted direction under the
   previous rule, so you can inspect the uses that stopped failing. Widening a test-only permission affects just
-  production references. When required syntax is missing, the comparison
+  production references. When a layer that tells tests apart is missing, the comparison
   holds if it cannot distinguish production from test use. A new permission with no observed use is informational.
   Unresolved or held evidence cannot establish that the permission is unused.
   Rule names must match. Removing a rule or changing its observation basis
@@ -180,7 +180,7 @@ index again and validate the result against the checkout.
 
 ```sh
 gosanja structure explain --config-only src/bridge.ts
-gosanja index --root . --layers base,syntax --out ../candidate
+gosanja index --root . --layers base,syntax,build --out ../candidate
 gosanja validate ../candidate --root .
 gosanja structure review ../candidate --brief --require-file src/bridge.ts --require-file src/client.ts
 ```
@@ -192,10 +192,10 @@ same layers as the baseline and add `--previous BASE` for cycle rules.
 
 | Required file | Consequence |
 | --- | --- |
-| Outside `include`, explicitly excluded, or indexed but excluded as a test by every rule | Violation (1). Check the scope and test patterns. |
+| Outside `include`, explicitly excluded, or indexed but excluded as a test by every rule | Violation (1). Check the scope and what the rules take as [test code](#test-code). |
 | In scope but missing, or listed without a language, definition or declaration | Indeterminate (4). Check the index root, selected adapters and gaps. |
 | Indexed but no applicable rule places it | Indeterminate (4) unless there is a violation. A missing owner under a module rule remains a violation. |
-| Placed by at least one applicable rule | The other checks still decide the outcome. |
+| Placed by at least one applicable rule | The other checks still decide the outcome. A file that may be a test counts as placed, and its references that the policy does not allow are held (4). |
 
 Package rules use compiler evidence for placement. Membership does not prove
 that every reference was resolved or that the snapshot is current.
@@ -229,24 +229,47 @@ A rule with `group-by = "module"` treats their mutual references as internal to
 `foo`. A rule with `group-by = "file"` can report a cycle between the files.
 
 Each rule chooses `relations` from `ref` and `implements` (default `ref`).
-`reference-site = "first"` counts the first site of each relation and
-`reference-site = "all"` counts all recorded sites. `test-site-pattern` matches
-repository-relative paths. `test-attribute-pattern` matches syntax attributes
-after whitespace removal and requires the syntax layer. With
-`test-entity-and-ancestors = true` that classification also checks both endpoint
-definitions and their ancestors. An entity declared in several files, such as a
-Go package, is a test only when `test-site-pattern` matches all of them. An
-attribute written elsewhere, such as the gate of Rust's `#[cfg(test)] mod checks;`,
-belongs to no definition in `checks.rs`: add that file to `test-site-pattern`.
-`exclude-tests` removes classified test sites and endpoints. Combine it with
-`reference-site = "all"`: with `first`, a relation whose first site is a test is
-removed with its production sites, such as an import that a Go package has both in
-`aaa_test.go` and in `main.go`. `exclude-target-kinds` takes literal snapshot
-kinds. Use `target-placement = "direct-definition"` to count only targets with
+`reference-site = "all"` counts all recorded sites and
+`reference-site = "first"` the first one of each relation. The default is `all`, and `first` for a
+rule that describes its [tests](#test-code) with patterns. `exclude-target-kinds` takes
+literal snapshot kinds. Use `target-placement = "direct-definition"` to count only targets with
 `def.file`. The default `unique-group` also accepts multiple declarations that
 resolve to one group. For a virtual container, it checks the child definitions for
 agreement.
 Both rules examine internal edges between different groups.
+
+### Test code
+
+`exclude-tests = true` leaves out references from and to test code, and a permission with
+`scope = "test"` covers only those. Neither needs a description of the project's tests: the
+snapshot [marks the files and definitions](../spec/snapshot.md#test-code) that its adapter found to
+be test code. In Rust these are test and bench targets, files that only a test configuration
+compiles and items that only `cfg(test)` keeps, but not a `#[test]` function in other code. In Go
+they are `_test.go` files, and in TypeScript and JavaScript `*.test.*` and `*.spec.*` files and
+those under `__tests__/`.
+
+- The marks come from the build and syntax layers, which `gosanja index` includes unless
+  `--layers` leaves them out. A reference that may be a test although nothing marks it is held as
+  `test-classification-unavailable`, because the layer is missing or its gaps name the file.
+  Other references are judged. A comparison of cycles is held as a whole when a layer is missing.
+- With `reference-site = "first"`, a relation whose first site is a test counts as a test with its
+  production sites, such as an import that a Go package has both in `aaa_test.go` and in `main.go`.
+- A file that the selected build leaves out, such as `pipe_windows_test.go` on Linux, has no mark.
+  Index the other build too, or set `selected-builds-only = true` in `[scope]`.
+
+Declare a pattern when the project calls something else a test, such as helpers in `testutil/`. A
+rule with `test-site-pattern` or `test-attribute-pattern` does not read the marks, so the patterns
+have to describe all of its tests:
+
+- `test-site-pattern` matches repository-relative paths.
+- `test-attribute-pattern` matches syntax attributes after whitespace removal and requires the
+  syntax layer. An attribute written elsewhere, such as the gate of Rust's
+  `#[cfg(test)] mod checks;`, belongs to no definition in `checks.rs`: add that file to
+  `test-site-pattern`.
+- With `test-entity-and-ancestors = true` both endpoint definitions and their ancestors are
+  checked too. An entity declared in several files, such as a Go package, is a test only when
+  `test-site-pattern` matches all of them.
+- `reference-site` is `first` unless the rule says `all`.
 
 ## Rules and verdicts
 
@@ -271,13 +294,9 @@ name = "release-file-cycles"
 kind = "no-cycle-regression"
 group-by = "file"
 relations = ["ref"]
-reference-site = "all"
 target-placement = "direct-definition"
 exclude-target-kinds = ["rust:module"]
 exclude-tests = true
-test-site-pattern = '(^|/)tests/'
-test-attribute-pattern = '^#\[(test|cfg\(test\))\]$|^#\[tokio::test'
-test-entity-and-ancestors = true
 non-increasing = ["nodes-in-cycles", "edges-in-cycles"]
 ```
 

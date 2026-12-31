@@ -25,6 +25,27 @@ such as `["max-age"]` can define a member. These fixes keep references
 to the project's own properties out of the external symbol list.
 Re-index both sides of a comparison because literal numbers can change.
 
+### Structure rules and test code
+
+- `exclude-tests` and `scope = "test"` need no description of the project's tests any more. A rule
+  without `test-site-pattern` and `test-attribute-pattern` takes as test code what the snapshot
+  marks. See [test code](docs/structure-policy.md#test-code). Rules with a pattern work as before,
+  and a project can drop patterns that only described what the adapter already finds.
+- Such a rule holds just the references that may be a test without a mark, because a layer is missing
+  or its gaps name the file. `review --require-file` refuses a file that every rule leaves out as a
+  marked test.
+
+For rules without a pattern this changes three results:
+
+- Marked code is test code for `exclude-tests`, which used to leave out nothing, and for a permission
+  with `scope = "test"`, which used to cover nothing. Such rules now need the syntax and build layers.
+  Without them, a reference that the policy does not allow and whose test status is unknown is
+  indeterminate (exit 4), and so is every comparison of cycles with `exclude-tests`.
+- `reference-site` keeps the value that a rule sets. Its default is now `all`, so a direction that only
+  a later site of a relation shows is seen. Set `first` for the former count.
+- References from and to marked code appear under the scope `test`. In reports
+  `test-entity-and-ancestors` is `true`. No field or report version changed.
+
 ## 0.10.0
 
 Gosanja and its Rust adapter are 0.10.0. The Go and TypeScript adapters are

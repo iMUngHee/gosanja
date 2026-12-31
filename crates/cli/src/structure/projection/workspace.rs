@@ -85,8 +85,7 @@ impl<'a> Observations<'a> {
                 continue;
             };
             let key = relation.to.as_str();
-            let endpoint_test =
-                index.tests.contains(relation.from.as_str()) || index.tests.contains(key);
+            let endpoint_test = graph.tests.entity(&relation.from) || graph.tests.entity(key);
             if rule.exclude_tests && endpoint_test {
                 continue;
             }
@@ -112,12 +111,12 @@ impl<'a> Observations<'a> {
             for site in
                 selected_sites(rule, relation).filter(|site| policy.scope.contains(site.file()))
             {
-                let test = endpoint_test || rule.test_site(site.file());
+                let test = endpoint_test || graph.tests.file(site.file());
                 if rule.exclude_tests && test {
                     continue;
                 }
                 let location = Location::from(site);
-                if graph.test_classification_missing((from, to), rule, test) {
+                if graph.may_be_test((from, to), rule, test, Some((relation, site.file()))) {
                     graph.hold_test_classification((from, to), location);
                     continue;
                 }

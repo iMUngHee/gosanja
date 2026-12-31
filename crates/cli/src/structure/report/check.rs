@@ -24,6 +24,8 @@ pub(in crate::structure) struct RuleCheck<'a> {
     test_site_pattern: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     test_file_paths: Option<Vec<&'a str>>,
+    #[serde(skip)]
+    excluded_tests: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     non_increasing: Option<&'a [Metric]>,
     membership: Membership<'a>,
@@ -71,11 +73,7 @@ pub(in crate::structure) struct Observed<'a> {
 
 impl<'a> RuleCheck<'a> {
     pub(super) fn excludes_test_file(&self, file: &str) -> bool {
-        self.exclude_tests
-            && self
-                .test_file_paths
-                .as_ref()
-                .is_some_and(|paths| paths.binary_search(&file).is_ok())
+        self.excluded_tests.contains(file)
     }
 
     pub(super) fn placed_files(&self) -> impl Iterator<Item = &'a str> + '_ {
@@ -115,27 +113,34 @@ impl<'a> RuleCheck<'a> {
                 .map(|(name, files)| Group { name, files })
                 .collect(),
         };
+        let test_files: BTreeSet<_> = snapshot_paths
+            .iter()
+            .copied()
+            .filter(|path| graph.is_test_file(path))
+            .collect();
         Self {
             kind: rule.kind,
             group_by: rule.group_by,
             relations: &rule.relations,
-            reference_site: rule.reference_site,
+            reference_site: rule.reference_site(),
             target_placement: rule.target_placement,
             exclude_target_kinds: &rule.exclude_target_kinds,
             exclude_tests: rule.exclude_tests,
-            test_entity_and_ancestors: rule.test_entity_and_ancestors,
+            test_entity_and_ancestors: rule.test_entity_and_ancestors(),
             test_attribute_pattern: rule
                 .test_attribute_pattern
                 .as_ref()
                 .map(regex::Regex::as_str),
             test_site_pattern: rule.test_site_pattern.as_ref().map(regex::Regex::as_str),
-            test_file_paths: rule.test_site_pattern.as_ref().map(|_| {
-                snapshot_paths
-                    .iter()
-                    .copied()
-                    .filter(|path| rule.test_site(path))
-                    .collect()
-            }),
+            test_file_paths: rule
+                .test_site_pattern
+                .as_ref()
+                .map(|_| test_files.iter().copied().collect()),
+            excluded_tests: if rule.exclude_tests {
+                test_files
+            } else {
+                BTreeSet::new()
+            },
             non_increasing: rule.non_increasing.as_deref(),
             membership,
             directions,
