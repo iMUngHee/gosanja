@@ -6,36 +6,75 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
-- `gosanja index` prints what it wrote: the number of files, definitions and relations, the
-  adapters and, for one scope, the build. It then names what the snapshot lacks: scopes and
-  layers that gave nothing, files left out or unreadable, code that the build leaves out, and
-  unresolved imports. Until now it was silent, also when a layer had failed. The snapshot and
-  the exit status are unchanged. A script that expects no standard output has to discard it.
-  See [what a run prints](docs/adapters.md#what-a-run-prints).
-- `gosanja adapter list` escapes characters that reverse the direction of text, as it does
-  control characters.
-- `gosanja-schema` has `GapRow::explains_missing_document`.
-- The snapshot specification says that a `document-outside-root` gap with a `count` stands for
-  documents whose path is not valid, such as `./src/lib.rs`, and the viewer's help on this gap says
-  so too. What the engine records is the same.
-- A structure check holds the directions from and to a file with a `position-out-of-range` gap of the
-  base index. It held only those from the file, although the lost position can be that of a
-  definition which other files use. A check that passed with such a gap can now be indeterminate.
-- A structure policy can have a rule of `kind = "no-cycles"`. It refuses every group of modules, files
-  or packages that all reach each other, needs no previous snapshot and lets every other direction
-  pass. A violation has the kind `cycle` and names the `members` and one way around. The viewer's
-  summary lists them, and says what a rule about cycles refuses instead of showing an empty table of
-  permissions. See [refusing cycles](docs/structure-policy.md#refusing-cycles).
-- `gosanja structure explain` also names the missing evidence at the other end of a held direction. It
-  said that the direction is held and not why.
-- `gosanja structure explain --config-only` says for a rule about cycles what it refuses.
-- Structure reports with such a rule have `format-version` 4 and schema 0.4, and a structure attachment
-  with one declares `report-version` 4. Other reports are unchanged. Gosanja 0.13.0 and its viewer
-  refuse a policy, report or attachment with the new rule, so add it once every reader is updated. A
-  reader of reports has to accept revision 4, the rule kind `no-cycles` and the violation kind `cycle`.
-- In `gosanja-schema`, `SnapshotBundleProfile::structure_descriptor` takes the revision of the report and
-  returns an `Option`, and `SnapshotBundleProfile::report_version` is gone. Pass the report's
-  `format-version` to the first. This is an incompatible change of the Rust API.
+## 0.14.0
+
+Add a `kind = "no-cycles"` rule to refuse every cycle in a structure
+policy without a previous snapshot. `gosanja index` now says what it
+wrote and what the snapshot lacks.
+
+A script that expects no standard output from `gosanja index` has to
+discard it. A structure check that passed can now be indeterminate
+when the base index lost a position in a file. Install the new version
+everywhere a policy, report or bundle is read before adding a
+`no-cycles` rule.
+
+Gosanja and the Rust adapter are 0.14.0. The TypeScript adapter remains
+at 0.5.0, the Go adapter at 0.4.0 and the adapter contract at 0.9. The
+structure report schema 0.4 covers reports with a `no-cycles` rule. The
+snapshot, source set, bundle and diff formats are unchanged.
+
+### Refusing cycles
+
+- A structure policy can have a rule of `kind = "no-cycles"`. It refuses every
+  group of modules, files or packages that all reach each other, needs no
+  previous snapshot and lets every other direction pass. A violation has the
+  kind `cycle` and names the `members` and one way around. See
+  [refusing cycles](docs/structure-policy.md#refusing-cycles).
+- The viewer's summary lists the members of a refused cycle. It says what a
+  rule about cycles refuses instead of showing an empty table of permissions.
+- `gosanja structure explain --config-only` says for a rule about cycles what
+  it refuses.
+- Structure reports with such a rule have `format-version` 4 and schema 0.4,
+  and a structure attachment with one declares `report-version` 4. Other
+  reports are unchanged. Gosanja 0.13.0 and its viewer refuse a policy, report
+  or attachment with the new rule, so add it once every reader is updated. A
+  reader of reports has to accept revision 4, the rule kind `no-cycles` and the
+  violation kind `cycle`.
+
+### What an index run prints
+
+- `gosanja index` prints what it wrote: the number of files, definitions and
+  relations, the adapters and, for one scope, the build. It then names what the
+  snapshot lacks: scopes and layers that gave nothing, files left out or
+  unreadable, code that the build leaves out, and unresolved imports. Until now
+  it was silent, also when a layer had failed. The snapshot and the exit status
+  are unchanged. See [what a run prints](docs/adapters.md#what-a-run-prints).
+- `gosanja adapter list` and the messages about adapters and scopes escape
+  characters that reverse the direction of text, as they do control characters.
+
+### Files with a lost position
+
+- A structure check holds the directions from and to a file with a
+  `position-out-of-range` gap of the base index. It held only those from the
+  file, although the lost position can be that of a definition which other files
+  use. A check that passed with such a gap can now be indeterminate.
+- `gosanja structure explain` also names the missing evidence at the other end
+  of a held direction. It said that the direction is held and not why.
+- The snapshot specification says that a `document-outside-root` gap with a
+  `count` stands for documents whose path is not valid, such as `./src/lib.rs`,
+  and the viewer's help on this gap says so too. What the engine records is the
+  same.
+
+### Rust API
+
+- In `gosanja-schema`, `SnapshotBundleProfile::structure_descriptor` takes the
+  revision of the report and returns an `Option`, and
+  `SnapshotBundleProfile::report_version` is gone. Pass the report's
+  `format-version` to the first. This is an incompatible change.
+- `gosanja-schema` has `GapRow::explains_missing_document` and
+  `NO_CYCLES_STRUCTURE_DESCRIPTOR`.
+- In `gosanja-core`, `graph::CompositeSnapshot` has `scopes`, `entities`,
+  `relations` and `gaps`.
 
 ## 0.13.0
 
