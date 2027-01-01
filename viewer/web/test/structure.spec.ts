@@ -1916,3 +1916,28 @@ test("a bookmark shows the selected card in a large folder", async ({
   );
   await expect(canvas(page)).toHaveAttribute("data-card-visible", "card_66.rs");
 });
+
+test("closing the reader recenters the map with a file selected", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  await observeCard(page, "views.rs");
+  const target = await cardPoint(page);
+  await page.mouse.click(target.x, target.y);
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
+  const start = await cardPoint(page);
+  const width = (await canvas(page).boundingBox())!.width;
+  await page.getByRole("button", { name: "Toggle reader" }).click();
+  await expect
+    .poll(async () => (await canvas(page).boundingBox())!.width)
+    .toBeGreaterThan(width + 100);
+  await expect
+    .poll(async () => {
+      const extra = (await canvas(page).boundingBox())!.width - width;
+      return Math.abs((await cardPoint(page)).x - start.x - extra / 2);
+    })
+    .toBeLessThan(2);
+});
