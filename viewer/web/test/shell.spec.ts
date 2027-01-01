@@ -1427,3 +1427,93 @@ test("a small screen keeps map details above the source and status actions intac
     ).toBe(0);
   }
 });
+
+test("a question stays in view while following evidence and returning to the earlier step", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=ko");
+  await page.locator(".snapshot-example").click();
+  const board = page.getByRole("region", { name: "기술 논의" });
+  await expect(board).toContainText("빈 목록");
+  await board.getByRole("button", { name: /공개 API/ }).click();
+  await expect(page.locator(".code-line[data-anchor=true]")).toContainText(
+    "pub use views::render",
+  );
+  await board.getByRole("button", { name: /빈 목록 처리/ }).click();
+  await expect(page.locator(".code-line[data-anchor=true]")).toContainText(
+    'String::from("(none)")',
+  );
+  await page.reload();
+  await expect(
+    board.getByRole("button", { name: /빈 목록 처리/ }),
+  ).toHaveAttribute("aria-current", "step");
+  await page.goBack();
+  await expect(page.locator(".code-line[data-anchor=true]")).toContainText(
+    "pub use views::render",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await board.getByRole("button", { name: "접기" }).click();
+  await expect(board.getByRole("button", { name: /공개 API/ })).toBeHidden();
+  await expect(page.locator(".compound-map-controls")).toBeInViewport();
+  await board.getByRole("button", { name: "펼치기" }).click();
+  await expect(board.getByRole("button", { name: /공개 API/ })).toBeVisible();
+});
+
+test("an authored discussion follows only the matching graph and renders notes as text", async ({
+  page,
+}) => {
+  const { snapshotMemberDigest, snapshotIdentity } =
+    await import("../src/data/snapshot-identity.ts");
+  const names = [
+    "manifest.json",
+    "files.jsonl",
+    "entities.jsonl",
+    "externals.jsonl",
+    "relations.jsonl",
+    "syntax.jsonl",
+    "targets.jsonl",
+    "gaps.jsonl",
+  ];
+  const snapshot = await snapshotIdentity(
+    await Promise.all(
+      names.map(async (name) =>
+        snapshotMemberDigest(
+          name,
+          await readFile(
+            resolve(fixtures, "snapshot-bundle", "expected", name),
+          ),
+        ),
+      ),
+    ),
+  );
+  const link = (id: string) =>
+    "/viewer/?lang=en&snapshot=/bundle/example.gj#discussion=" +
+    encodeURIComponent(
+      JSON.stringify({
+        snapshot: id,
+        question: "Which branch?",
+        steps: [
+          {
+            title: "Render",
+            note: "<b>Text</b>",
+            file: "src/views.rs",
+            line: 4,
+          },
+        ],
+      }),
+    );
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(link(snapshot!));
+  const board = page.getByRole("region", { name: "Technical discussion" });
+  await expect(board).toContainText("<b>Text</b>");
+  await expect(board.locator("b")).toHaveCount(0);
+  await board.getByRole("button", { name: "src/views.rs:4" }).click();
+  await expect(page.locator(".code-line[data-anchor=true]")).toContainText(
+    "items.is_empty()",
+  );
+  await expect(page.locator(".code-line[data-anchor=true]")).toBeInViewport();
+  await page.goto(link("b".repeat(64)));
+  await expect(page.locator(".discussion")).toContainText("different snapshot");
+  await expect(board).toHaveCount(0);
+  await expect(page.locator(".compound-map-surface")).toBeVisible();
+});

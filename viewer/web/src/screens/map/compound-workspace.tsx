@@ -455,6 +455,19 @@ export function CompoundWorkspace({
   const restoredLegacy = useRef(false);
   const firstAddress = useRef(true);
   const workspace = useRef<HTMLElement>(null);
+  // An address that points to a line opens the reader below the map on phones.
+  // Keep the line in view without moving the surrounding application.
+  useLayoutEffect(() => {
+    const box = workspace.current;
+    if (
+      box &&
+      initialFile &&
+      initial?.focus &&
+      box.scrollHeight > box.clientHeight
+    ) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }, [initialFile, initial?.focus]);
   const mapArea = useRef<HTMLElement>(null);
   const toolbar = useRef<HTMLElement>(null);
   const selectedCard = useRef<MapKey | undefined>(undefined);

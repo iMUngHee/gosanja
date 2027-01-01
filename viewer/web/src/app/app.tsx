@@ -86,7 +86,8 @@ import {
 import type { CachedSource } from "../panels/source.js";
 import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import { shortcut } from "../ui/shortcut.ts";
-import example from "../../../../fixtures/snapshot-bundle/example.gj?url";
+import example from "../../../../fixtures/snapshot-structure-report/example.gj?url";
+import { DiscussionBar } from "./discussion-bar.tsx";
 import "./shell.css";
 
 const exampleInput = { bundleUrl: new URL(example, document.baseURI).href };
@@ -795,6 +796,8 @@ function Viewer({
         selection: { kind: "file", path: "src/views.rs" },
         panel: "source",
       },
+      undefined,
+      { file: "src/views.rs", line: 3 },
     );
   const reopen = (entry: RecentSnapshot) => {
     if (entry.kind === "url")
@@ -1174,6 +1177,29 @@ function Viewer({
             hidden={parked}
             inert={busy || Boolean(problem)}
           >
+            {activeSection === "Structure" && (
+              <DiscussionBar
+                locale={locale}
+                identity={snapshotIdentity}
+                example={base.current === exampleInput.bundleUrl}
+                focus={initialNavigation?.focus}
+                open={({ file, line }) => {
+                  const slash = file.lastIndexOf("/");
+                  void openMapSelection(
+                    {
+                      kind: "directory",
+                      path: slash < 0 ? "." : file.slice(0, slash),
+                    },
+                    {
+                      selection: { kind: "file", path: file },
+                      panel: "source",
+                    },
+                    undefined,
+                    { file, line: line - 1 },
+                  );
+                }}
+              />
+            )}
             <SummaryAccessContext.Provider value={summaryAccess}>
               <Snapshot
                 key={navigationRevision}

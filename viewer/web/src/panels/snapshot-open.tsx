@@ -13,6 +13,7 @@ import { ShellDialog } from "../ui/shell-dialog.tsx";
 import { StatePanel } from "../ui/notice.tsx";
 import "./snapshot-open.css";
 
+const exampleFolder = "src";
 function ExampleMap() {
   return (
     <svg className="example-map" viewBox="0 0 280 130" aria-hidden="true">
@@ -27,7 +28,7 @@ function ExampleMap() {
         fill="none"
       />
       <text x="15" y="26" fill="var(--muted)">
-        src
+        {exampleFolder}
       </text>
       {["lib.rs", "views.rs"].map((label, index) => (
         <g key={label} transform={`translate(${index ? 166 : 14} 54)`}>

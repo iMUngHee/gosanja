@@ -40,6 +40,47 @@ the URL field and waits for you to open it. For a local snapshot, choose the sam
 files again to resume the saved selection. The snapshot switcher retains opened
 inputs in memory for the current tab.
 
+## Discuss a feature
+
+Open the Rust example and choose a step above the map. Each step keeps the
+question in sight and opens the file at the line behind that part of the
+explanation. Use **Back** to revisit a step. On narrow screens the reader
+opens below the map. Collapse the question to give both panes more room.
+
+To prepare a discussion, index a snapshot directory with originals and use
+`gosanja context` to find the relevant definitions. Read the source and write
+a question with up to 12 steps. Use paths relative to the indexed root and
+line numbers starting at 1. For the two-file Rust example, save this as
+`notes.json`.
+
+```json
+{
+  "question": "What happens when the list is empty?",
+  "steps": [
+    { "title": "Choose a branch", "note": "render checks for an empty list.", "file": "src/views.rs", "line": 4 },
+    { "title": "Format the result", "note": "empty returns the text (none).", "file": "src/views.rs", "line": 12 }
+  ]
+}
+```
+
+With [the viewer built](#build-and-host-the-web-viewer) and `gosanja` on
+PATH, run these commands from the repository root. Choose a new directory
+outside the source tree.
+
+```sh
+npm --prefix viewer/web run discussion -- "$PWD/fixtures/snapshot-bundle/expected" "$PWD/notes.json" "$PWD/../discussion"
+python3 -m http.server 4174 --bind 127.0.0.1 --directory ../discussion
+```
+
+Open `http://127.0.0.1:4174/`. The command checks paths and lines, packages the
+snapshot, and copies the static viewer. The output includes the original
+sources when present. The address fragment contains the notes and a viewer
+identity for the graph. A link to another graph cannot activate the steps.
+The notes are the author's interpretation. The viewer verifies the source
+and does not check that the explanation follows from it. Share the directory
+and links only with people who may read both. Use localhost or HTTPS for
+the browser's integrity checks.
+
 ## Display language
 
 Use **Language** on the open screen or in the viewer header. **Browser default**

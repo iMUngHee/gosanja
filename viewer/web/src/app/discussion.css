@@ -1,0 +1,109 @@
+.viewer-shell .shell-host:has(> .discussion):not([hidden]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.discussion {
+  min-width: 0;
+  max-height: 35dvh;
+  overflow: auto;
+  padding: var(--space-2) var(--pane-inset);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--type-body);
+  overflow-wrap: anywhere;
+}
+.discussion header,
+.discussion-note,
+.discussion ol,
+.discussion li,
+.discussion button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.discussion h2,
+.discussion p,
+.discussion ol {
+  margin: 0;
+  padding: 0;
+}
+.discussion h2 {
+  font-size: 15px;
+  font-weight: var(--weight-strong);
+}
+.discussion header {
+  justify-content: space-between;
+}
+.discussion ol {
+  list-style: none;
+  flex-wrap: wrap;
+  margin-block: var(--space-1);
+}
+.discussion li {
+  min-width: 0;
+}
+.discussion li:not(:last-child)::after {
+  content: "";
+  width: 16px;
+  border-block-end: 1px solid var(--line);
+}
+.discussion button {
+  min-width: 0;
+  min-height: 28px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  background: transparent;
+  padding: 3px 6px;
+  text-align: start;
+}
+.discussion header button {
+  flex: none;
+}
+.discussion button:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+.discussion button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.discussion [aria-current="step"] {
+  border-color: var(--indigo);
+  color: var(--text);
+  background: var(--focus-fill);
+}
+.discussion li span {
+  color: var(--indigo);
+  font: 12px var(--mono);
+}
+.discussion-note {
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  color: var(--muted);
+}
+.discussion-note code {
+  white-space: normal;
+  font: 12px var(--mono);
+  color: var(--indigo);
+  text-decoration: underline;
+}
+@media (width < 720px) {
+  .discussion {
+    max-height: 30dvh;
+  }
+  .discussion h2 {
+    font-size: 13px;
+  }
+  .discussion ol {
+    gap: 2px;
+  }
+  .discussion li:not(:last-child)::after {
+    display: none;
+  }
+  .discussion button {
+    padding: 3px 4px;
+    gap: 4px;
+    min-height: 32px;
+  }
+}

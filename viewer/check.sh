@@ -78,8 +78,8 @@ mkdir -p "$scratch/npm-home" "$web" "$scratch/project/docs/assets"
 cp -R web/src web/test web/scripts web/index.html web/package.json web/package-lock.json \
     web/tsconfig.json web/vite.config.ts web/.prettierignore "$web/"
 cp -R ../docs/assets/icons "$scratch/project/docs/assets/"
-mkdir -p "$scratch/project/fixtures/snapshot-bundle"
-cp ../fixtures/snapshot-bundle/example.gj "$scratch/project/fixtures/snapshot-bundle/"
+mkdir -p "$scratch/project/fixtures/snapshot-structure-report"
+cp ../fixtures/snapshot-structure-report/example.gj "$scratch/project/fixtures/snapshot-structure-report/"
 
 npm_cache=$(npm config get cache)
 node_bin=$(dirname "$(node -p 'process.execPath')")
