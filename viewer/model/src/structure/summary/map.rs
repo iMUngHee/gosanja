@@ -127,9 +127,12 @@ pub(super) struct DirectionSites<'a> {
     pub(super) sites: Vec<EdgeReferenceSite<'a>>,
 }
 
+/// The card that shows each file, after the containers expanded around it.
+type CardPaths<'a> = BTreeMap<NodeId, Vec<MapItemId<'a>>>;
+
 #[derive(Debug)]
 pub(super) struct MapProjection<'a> {
-    pub(super) paths: BTreeMap<NodeId, Vec<MapItemId<'a>>>,
+    pub(super) paths: CardPaths<'a>,
     pub(super) items: BTreeMap<MapItemId<'a>, MapItem<'a>>,
     pub(super) directions: BTreeMap<(MapItemId<'a>, MapItemId<'a>), DirectionSites<'a>>,
     pub(super) hidden_test_files: usize,
@@ -268,6 +271,83 @@ impl SummaryView<'_, '_> {
         details
     }
 
+    /// Lists the containers that hold everything on this map by themselves, from the outside in.
+    ///
+    /// Expanding them shows the first items there is a choice between.
+    #[must_use]
+    pub fn lone_containers(&self, grouping: MapGrouping) -> Vec<MapItemId<'_>> {
+        let cards = self.map_cards(grouping, &[]);
+        let files = || {
+            cards
+                .iter()
+                .filter(|(node, _)| self.includes(**node))
+                .map(|(&node, path)| (path[0], self.summary.path(node)))
+        };
+        let gaps = self.unavailable_inside();
+        // A scope with something inside is a folder to open and not an item to choose.
+        let holds_items = |scope: &str| {
+            files()
+                .map(|(_, path)| path)
+                .chain(gaps.iter().map(|(_, other)| other.path))
+                .any(|path| relative_to(path, scope).is_some())
+        };
+        let places = files()
+            .map(|(top, path)| (top, Some(path)))
+            .chain(gaps.iter().map(|(base, scope)| {
+                let item = (!holds_items(scope.path)).then_some(scope.path);
+                (container(scope.path, base, None).0, item)
+            }));
+        let mut shared: Option<MapItemId<'_>> = None;
+        let mut inner: Option<&str> = None;
+        for (top, item) in places {
+            if *shared.get_or_insert(top) != top {
+                return Vec::new();
+            }
+            if let Some(folder) = item.map(directory) {
+                inner = Some(inner.map_or(folder, |inner| common_directory(inner, folder)));
+            }
+        }
+        let (Some(top), Some(inner)) = (shared, inner) else {
+            return Vec::new();
+        };
+        let (mut outer, module) = match top {
+            MapItemId::Directory(path) => (path, None),
+            MapItemId::PolicyModule(name) => (
+                self.map_directory(&self.summary.modules[name].files),
+                Some(name),
+            ),
+            MapItemId::File(_) | MapItemId::ModuleDirectory { .. } => return Vec::new(),
+        };
+        let mut containers = vec![top];
+        while relative_to(inner, outer).is_some_and(|rest| !matches!(rest, "" | ".")) {
+            let (id, path) = container(inner, outer, module);
+            containers.push(id);
+            outer = path;
+        }
+        containers
+    }
+
+    /// Unavailable scopes below this map's own directory, with that directory.
+    fn unavailable_inside(&self) -> Vec<(&str, UnavailableScope<'_>)> {
+        let base = match &self.selection {
+            Selection::Snapshot => ".",
+            Selection::Directory(path) => path,
+            Selection::PolicyModule(_) | Selection::Cycle => return Vec::new(),
+        };
+        if self.capture_filter.is_some() {
+            return Vec::new();
+        }
+        let snapshot = self.summary.graph.snapshot;
+        snapshot
+            .unavailable_scopes()
+            .into_iter()
+            .filter(|scope| {
+                scope.path != "." && scope.path != base && relative_to(scope.path, base).is_some()
+            })
+            .map(|scope| (base, scope))
+            .collect()
+    }
+
     pub(super) fn map_projection(&self, query: MapQuery<'_>) -> MapProjection<'_> {
         let paths = self.map_cards(query.grouping, query.expanded);
         let snapshot = self.summary.graph.snapshot;
@@ -295,40 +375,26 @@ impl SummaryView<'_, '_> {
                 parent = Some(id);
             }
         }
-        let base = match &self.selection {
-            Selection::Snapshot => Some("."),
-            Selection::Directory(path) => Some(path.as_str()),
-            Selection::PolicyModule(_) | Selection::Cycle => None,
-        };
-        if let Some(base) = base.filter(|_| self.capture_filter.is_none()) {
-            for scope in snapshot.unavailable_scopes() {
-                if scope.path == "."
-                    || scope.path == base
-                    || relative_to(scope.path, base).is_none()
-                {
-                    continue;
+        for (base, scope) in self.unavailable_inside() {
+            let mut directory = base;
+            let mut parent = None;
+            loop {
+                let (id, path) = container(scope.path, directory, None);
+                let expanded = path != scope.path && query.expanded.contains(&id);
+                let card = items.entry(id).or_insert(MapItem {
+                    id,
+                    parent,
+                    expanded,
+                    counts: ItemCounts::default(),
+                    scope_gap: None,
+                });
+                card.expanded |= expanded;
+                card.scope_gap.get_or_insert(scope);
+                if !expanded {
+                    break;
                 }
-                let mut directory = base;
-                let mut parent = None;
-                while let MapItemId::File(path) | MapItemId::Directory(path) =
-                    child(scope.path, directory, None)
-                {
-                    let id = MapItemId::Directory(path);
-                    let expanded = path != scope.path && query.expanded.contains(&id);
-                    let card = items.entry(id).or_insert(MapItem {
-                        id,
-                        parent,
-                        expanded,
-                        counts: ItemCounts::default(),
-                        scope_gap: None,
-                    });
-                    card.scope_gap.get_or_insert(scope);
-                    if !expanded {
-                        break;
-                    }
-                    directory = path;
-                    parent = Some(id);
-                }
+                directory = path;
+                parent = Some(id);
             }
         }
 
@@ -372,11 +438,7 @@ impl SummaryView<'_, '_> {
         }
     }
 
-    fn map_cards(
-        &self,
-        grouping: MapGrouping,
-        expanded: &[MapItemId<'_>],
-    ) -> BTreeMap<NodeId, Vec<MapItemId<'_>>> {
+    fn map_cards(&self, grouping: MapGrouping, expanded: &[MapItemId<'_>]) -> CardPaths<'_> {
         let base = match &self.selection {
             Selection::Snapshot | Selection::Cycle => ".",
             Selection::Directory(path) => path,
@@ -447,6 +509,18 @@ impl SummaryView<'_, '_> {
         dirs.next()
             .map_or(".", |first| dirs.fold(first, common_directory))
     }
+}
+
+/// The card that stands for a directory, or for the first directory on the way to it.
+fn container<'a>(path: &'a str, base: &str, module: Option<&'a str>) -> (MapItemId<'a>, &'a str) {
+    let path = match child(path, base, module) {
+        MapItemId::Directory(path) | MapItemId::ModuleDirectory { path, .. } => path,
+        _ => path,
+    };
+    let id = module.map_or(MapItemId::Directory(path), |module| {
+        MapItemId::ModuleDirectory { module, path }
+    });
+    (id, path)
 }
 
 fn child<'a>(path: &'a str, base: &str, module: Option<&'a str>) -> MapItemId<'a> {

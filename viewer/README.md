@@ -111,6 +111,11 @@ pixels apart at Fit. Scroll,
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
+While nothing is selected, **Overview** beside the map lists the largest
+dependencies between its items and the files most others depend on. Choose a row
+to follow it. A folder that holds everything in the scope starts open, and stays
+closed in the bookmark once you collapse it.
+
 Use **Ctrl+K** to find a package or another entity declared in several files.
 **Source** opens the first visible declaration. Choose a file and line under
 **Definitions** to open another. **Incoming** and **Outgoing** use references

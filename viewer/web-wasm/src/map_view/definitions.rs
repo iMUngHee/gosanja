@@ -321,6 +321,7 @@ impl<'a> FileGraph<'a> {
             scope_gap: None,
             gaps: map.gap_count,
             gap_kinds: vec![],
+            depended_files: vec![],
             test_files_available: tests_available,
             hidden_test_files: impact.tests.files + usize::from(map.file_hidden),
             hidden_test_definitions: Some(impact.tests.definitions),

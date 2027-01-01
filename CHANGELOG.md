@@ -12,6 +12,11 @@ change may break compatibility, and an entry here says so when it does.
 
 - The web viewer opens a bundled Rust example directly on the dependency
   between two files, with the selected file's source beside the map.
+- The map no longer starts as one closed card when a folder holds everything. It opens that
+  folder, as does the small map in Summary, and a bookmark keeps it closed once you collapse
+  it. With nothing selected, the panel beside the map lists the largest dependencies and the
+  files most others depend on, counted under the test and role filters. The whole snapshot
+  has no empty Definitions, Incoming and Outgoing tabs.
 
 ## 0.16.0
 

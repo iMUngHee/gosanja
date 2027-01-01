@@ -13,8 +13,10 @@ use gosanja_viewer_model::{Direction, PageRequest, SnapshotModel, diff::TestView
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{Location, LocationKind, ReportCountBasis};
+use crate::dto::{Location, LocationKind, ReportCountBasis, SummaryRank};
 use crate::structure_view::{self, StructureRole, StructureScope};
+
+const SHOWN_DEPENDED_FILES: usize = 5;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Tsify)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -194,8 +196,9 @@ pub struct MapRequest {
     roles: Vec<RefRole>,
     #[serde(default)]
     minimum_references: usize,
+    /// When absent, the map opens the containers that hold everything by themselves.
     #[serde(default)]
-    expanded: Vec<MapKey>,
+    expanded: Option<Vec<MapKey>>,
     #[serde(default)]
     collapsed_definitions: Option<Vec<String>>,
     #[serde(default)]
@@ -241,6 +244,27 @@ pub enum MapAction {
         path: String,
         key: String,
     },
+}
+
+impl MapAction {
+    /// Whether the answer depends on which cards are expanded.
+    fn draws_cards(&self) -> bool {
+        match self {
+            Self::Scene
+            | Self::Neighborhood { .. }
+            | Self::Neighborhoods { .. }
+            | Self::RestoreLegacy { .. } => true,
+            Self::Dependencies(dependency) => {
+                matches!(dependency.selection, MapSelectionKey::Direction { .. })
+            }
+            Self::DefinitionIdentity { .. }
+            | Self::Cycles { .. }
+            | Self::Gaps { .. }
+            | Self::GapEvidence { .. }
+            | Self::FileDefinitions { .. }
+            | Self::Outline { .. } => false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Tsify)]
@@ -505,9 +529,10 @@ pub enum MapReply {
         directions: Vec<MapDirectionRow>,
         counts: MapCounts,
         #[serde(skip_serializing_if = "Option::is_none")]
-        scope_gap: Option<crate::dto::ScopeGap>,
+        scope_gap: Option<Box<crate::dto::ScopeGap>>,
         gaps: usize,
         gap_kinds: Vec<MapGapPlace>,
+        depended_files: Vec<SummaryRank>,
         test_files_available: bool,
         hidden_test_files: usize,
         hidden_test_definitions: Option<usize>,
@@ -647,7 +672,11 @@ pub(crate) fn project(
         } else {
             MapGrouping::Children
         };
-        let expanded: Vec<_> = request.expanded.iter().filter_map(MapKey::native).collect();
+        let expanded = match &request.expanded {
+            Some(keys) => keys.iter().filter_map(MapKey::native).collect(),
+            None if request.action.draws_cards() => view.lone_containers(grouping),
+            None => Vec::new(),
+        };
         let query = MapQuery {
             grouping,
             expanded: &expanded,
@@ -955,6 +984,16 @@ fn scene(
         .max()
         .unwrap_or(1);
     let gap_kinds = view.gap_kinds();
+    let depended_files = if query.grouping == MapGrouping::Files {
+        Vec::new()
+    } else {
+        let request = PageRequest {
+            limit: SHOWN_DEPENDED_FILES,
+            ..PageRequest::default()
+        };
+        let ranked = view.filtered_file_fan_in(query.filter.roles, request)?;
+        ranked.items.into_iter().map(SummaryRank::from).collect()
+    };
     let details = view.map_card_details(query);
     let card_details = filtered
         .items
@@ -978,7 +1017,9 @@ fn scene(
             .map(MapDirectionRow::from)
             .collect(),
         counts: view.counts().into(),
-        scope_gap: view.selected_scope_gap().map(Into::into),
+        scope_gap: view
+            .selected_scope_gap()
+            .map(|scope| Box::new(scope.into())),
         test_files_available: summary.test_files_available(),
         gaps: gap_kinds.iter().map(|row| row.rows).sum(),
         gap_kinds: gap_kinds
@@ -990,6 +1031,7 @@ fn scene(
                 codes: row.codes,
             })
             .collect(),
+        depended_files,
         hidden_test_files: filtered.hidden.tests.files,
         hidden_test_definitions: None,
         hidden_snapshot_test_files,
@@ -1464,7 +1506,7 @@ mod tests {
     use gosanja_viewer_model::{Limits, SnapshotBuilder, Table};
 
     use super::{
-        MapGrouping, MapItemId, MapKey, MapPolicyFrame, MapQuery, MapReply, PolicyRule,
+        MapCard, MapGrouping, MapItemId, MapKey, MapPolicyFrame, MapQuery, MapReply, PolicyRule,
         ReferenceFilter, Scope, SummaryOptions, apply_policy, neighborhood, policy_evidence, scene,
     };
 
@@ -1644,6 +1686,95 @@ mod tests {
             panic!("expected both directions")
         };
         assert_eq!(incoming.outside_references, Some(0));
+    }
+
+    #[test]
+    fn the_first_map_opens_a_folder_that_holds_everything() {
+        let load = |fixture: &str| {
+            let tables = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures")
+                .join(fixture)
+                .join("expected");
+            let read = |name| fs::read(tables.join(name)).unwrap();
+            let mut builder =
+                SnapshotBuilder::begin(&read("manifest.json"), Limits::default()).unwrap();
+            for table in Table::ALL {
+                builder.read_table(table, &read(table.file_name())).unwrap();
+            }
+            builder.finish().unwrap()
+        };
+        let snapshot = load("rust-flow");
+        let map_of = |snapshot, request: serde_json::Value| {
+            let request: super::MapRequest = serde_json::from_value(request).unwrap();
+            let MapReply::Scene {
+                cards,
+                depended_files,
+                ..
+            } = super::project(snapshot, None, &request).unwrap()
+            else {
+                panic!("the query must return a scene")
+            };
+            let mut cards: Vec<_> = cards
+                .iter()
+                .map(|card| match card {
+                    MapCard {
+                        key: MapKey::Directory { path } | MapKey::File { path },
+                        expanded,
+                        ..
+                    } => (path.clone(), *expanded),
+                    _ => panic!("the fixture has no policy"),
+                })
+                .collect();
+            cards.sort();
+            (cards, serde_json::to_value(depended_files).unwrap())
+        };
+        let map = |request| map_of(&snapshot, request);
+        let card = |path: &str, expanded| (path.to_owned(), expanded);
+        let kit = serde_json::json!({ "kind": "directory", "path": "kit" });
+        let action = serde_json::json!({ "kind": "scene" });
+
+        let (cards, ranked) = map(serde_json::json!({ "scope": kit, "action": action }));
+        assert_eq!(
+            cards,
+            [
+                card("kit/src", true),
+                card("kit/src/function_items.rs", false),
+                card("kit/src/lib.rs", false),
+            ]
+        );
+        assert_eq!(ranked[0]["item"], "kit/src/lib.rs");
+        assert!(ranked[0]["files"].as_u64().unwrap() > 0);
+
+        let (closed, _) =
+            map(serde_json::json!({ "scope": kit, "expanded": [], "action": action }));
+        assert_eq!(closed, [card("kit/src", false)]);
+
+        let (root, _) =
+            map(serde_json::json!({ "scope": { "kind": "snapshot" }, "action": action }));
+        assert_eq!(
+            root,
+            [card("app", false), card("kit", false)],
+            "a choice between folders stays closed"
+        );
+
+        let (_, unrelated) = map(serde_json::json!({
+            "scope": kit, "roles": ["render"], "action": action
+        }));
+        assert_eq!(unrelated, serde_json::json!([]), "the kind filter applies");
+
+        let nested = load("ts-flow");
+        let (packages, _) = map_of(
+            &nested,
+            serde_json::json!({
+                "scope": { "kind": "directory", "path": "packages" }, "action": action
+            }),
+        );
+        assert_eq!(
+            packages[..2],
+            [card("packages/lib", true), card("packages/lib/src", true)],
+            "folders that hold everything open down to the first choice"
+        );
+        assert!(packages.len() > 2);
     }
 
     #[test]

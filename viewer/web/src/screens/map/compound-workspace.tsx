@@ -54,7 +54,6 @@ import {
   type Navigation,
 } from "../../data/navigation.ts";
 import { useDisplay } from "../../i18n/display-text.ts";
-import { CycleSplits } from "./cycle-splits.tsx";
 import { useMapCopy } from "../../i18n/map-copy.ts";
 import { useScopeCopy } from "../../i18n/scope-copy.ts";
 import { AtlasIcon } from "../../icons/icons.tsx";
@@ -72,10 +71,10 @@ import { MapExplorer } from "../../panels/map-explorer.tsx";
 import { MapPolicyEvidence } from "../../panels/map-policy-evidence.tsx";
 import { SourcePane, type CachedSource } from "../../panels/source.tsx";
 import { ProblemNotice } from "../../panels/problem-notice.tsx";
-import { GapHelp } from "../../panels/gap-help.tsx";
 import { Notice, StatePanel } from "../../ui/notice.js";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
+import { ScopeOverview } from "./scope-overview.tsx";
 import {
   definitionAddress,
   definitionExpansion,
@@ -116,6 +115,16 @@ type StoredPin = [key: string, x: number, y: number];
 const root: MapParentScope = { kind: "snapshot" };
 const rootRoute: Route = { kind: "files", directory: "" };
 const noKeys: MapKey[] = [];
+
+/** What the map has open now, so that one change keeps the rest. */
+function expandedKeys(scene: Scene | undefined) {
+  return (
+    scene?.cards.flatMap(({ key, expanded }, id) => {
+      const frame = scene.card_details[id]?.policy_frame;
+      return (frame ? frame === "expanded" : expanded) ? [key] : [];
+    }) ?? noKeys
+  );
+}
 const noPins: StoredPin[] = [];
 const concurrentProjectionRows = 256;
 const explorerLimits = { initial: 262, minimum: 200, maximum: 460 };
@@ -277,7 +286,7 @@ export function CompoundWorkspace({
   alwaysMapLabels: boolean;
   theme: string;
 }) {
-  const { messages, text, formatNumber, gapDescription } = useDisplay();
+  const { messages, text, formatNumber } = useDisplay();
   const copy = useMapCopy();
   const scopeCopy = useScopeCopy();
   const initialFile =
@@ -324,7 +333,9 @@ export function CompoundWorkspace({
     initial?.map?.roles ?? mapRoles.filter((role) => role === legacy?.role),
   );
   const [minimum, setMinimum] = useState(initial?.map?.minimum ?? 1);
-  const [panel, setPanel] = useState<Panel>(initial?.map?.panel ?? "source");
+  const [chosenPanel, setPanel] = useState<Panel>(
+    initial?.map?.panel ?? "source",
+  );
   const [projection, setProjection] = useState<{
     scope: string;
     model: Scene;
@@ -381,7 +392,7 @@ export function CompoundWorkspace({
   );
   const [directoryView, setDirectoryView] = useState<View>();
   const restoredRepresentative = useRef(false);
-  const [showAllDependencies, setShowAllDependencies] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [source, setSource] = useState<SourceHistory>(() => {
     const path =
       legacy?.site === undefined
@@ -605,6 +616,16 @@ export function CompoundWorkspace({
     [pinScope, pinStorage, savedPins],
   );
   const currentSource = source.entries[source.index];
+  const nothingSelected =
+    !fileScope && !selection && !route && !currentSource && !shared.length;
+  const overviewPanels: readonly Panel[] =
+    scope.kind === "snapshot"
+      ? ["source", "gaps"]
+      : ["source", "outgoing", "incoming", "gaps"];
+  const panel =
+    nothingSelected && !overviewPanels.includes(chosenPanel)
+      ? "source"
+      : chosenPanel;
   const neighborBasis = JSON.stringify([
     scope,
     selection,
@@ -625,7 +646,7 @@ export function CompoundWorkspace({
       minimum_references: minimum,
       policy_rule:
         selection?.kind === "policy-direction" ? selection.rule : policyRule,
-      expanded: expanded ?? noKeys,
+      expanded,
       collapsed_definitions: fileExpansion?.collapsed,
       collapsed_peer_files: fileExpansion?.peers,
     }),
@@ -1142,10 +1163,9 @@ export function CompoundWorkspace({
     setExpiredDefinition(false);
     selectedCard.current = undefined;
     setScope(next);
-    if (JSON.stringify(next) !== JSON.stringify(scope))
-      setShowAllDependencies(false);
+    if (JSON.stringify(next) !== JSON.stringify(scope)) setShowAll(false);
     setSelection(undefined);
-    setExpanded(next.kind === "snapshot" ? undefined : noKeys);
+    setExpanded(undefined);
     setRoute(undefined);
     setResultParent(undefined);
     setResultOffset(0);
@@ -1155,6 +1175,16 @@ export function CompoundWorkspace({
     setAddressFocus(undefined);
     setSource((history) => ({ ...history, index: -1 }));
     setPanel("source");
+  }
+
+  function changeTests(hide: boolean) {
+    setHideTests(hide);
+    // What the map opened by itself stays open, so a selection inside it survives.
+    setExpanded((previous) => {
+      if (previous) return previous;
+      const open = projection?.scope === scopeId ? expandedKeys(scene) : [];
+      return open.length ? open : undefined;
+    });
   }
 
   function openFileScope(path: string) {
@@ -1451,7 +1481,7 @@ export function CompoundWorkspace({
       if (!reader && innerWidth < 960) setExplorer(false);
     }
     if (action.kind === "tests" && testFilesAvailable) {
-      setHideTests((value) => !value);
+      changeTests(!hideTests);
     }
     if (action.kind === "gaps") {
       openScope(root);
@@ -1910,13 +1940,13 @@ export function CompoundWorkspace({
       current = false;
     };
   }, [neighborhoodKey, projectionPending, query, send]);
+  const directionTabs = (["outgoing", "incoming"] as const).filter(
+    (tab) => !nothingSelected || overviewPanels.includes(tab),
+  );
   const scopeSummary =
     scene &&
     projection?.scope === scopeId &&
-    !selection &&
-    !route &&
-    !currentSource &&
-    shared.length === 0 &&
+    nothingSelected &&
     panel === "source";
   const directoryFiles =
     directoryView?.rows.filter((row) => row.route?.kind === "file") ?? [];
@@ -1946,7 +1976,7 @@ export function CompoundWorkspace({
       {fileHidden && copy.hiddenDefinitionFile}{" "}
       {hiddenDefinitions > 0 &&
         copy.hiddenDefinitions(formatNumber(hiddenDefinitions))}{" "}
-      <button type="button" onClick={() => setHideTests(false)}>
+      <button type="button" onClick={() => changeTests(false)}>
         {messages.includeTests}
       </button>
     </p>
@@ -2231,7 +2261,7 @@ export function CompoundWorkspace({
                 aria-pressed={cardExpanded}
                 onClick={() =>
                   setExpanded((previous) => {
-                    const items = previous ?? noKeys;
+                    const items = previous ?? expandedKeys(scene);
                     return cardExpanded
                       ? items.filter(
                           (key) =>
@@ -2257,7 +2287,7 @@ export function CompoundWorkspace({
             hideTests={hideTests}
             roles={roles}
             minimum={minimum}
-            setHideTests={setHideTests}
+            setHideTests={changeTests}
             setRoles={setRoles}
             setMinimum={setMinimum}
             onOpenChange={setFilterOpen}
@@ -2323,7 +2353,7 @@ export function CompoundWorkspace({
         {fileMap?.hidden && (
           <p role="status">
             {copy.hiddenDefinitionFile}{" "}
-            <button type="button" onClick={() => setHideTests(false)}>
+            <button type="button" onClick={() => changeTests(false)}>
               {copy.clearFilters}
             </button>
           </p>
@@ -2593,19 +2623,23 @@ export function CompoundWorkspace({
             }}
           >
             <TabList aria-label={activeTitle}>
-              <Tab id="source">{copy.source}</Tab>
-              <Tab id="definitions" aria-label={copy.definitions}>
-                {copy.definitions}
-                <span className="map-tab-count" aria-hidden="true">
-                  {(selection?.kind === "file" ||
-                    selection?.kind === "definition") &&
-                  definitionDetail?.total !== undefined &&
-                  !fileHidden
-                    ? formatNumber(definitionDetail.total)
-                    : ""}
-                </span>
+              <Tab id="source">
+                {nothingSelected ? copy.overview : copy.source}
               </Tab>
-              {(["outgoing", "incoming"] as const).map((tab) => (
+              {!nothingSelected && (
+                <Tab id="definitions" aria-label={copy.definitions}>
+                  {copy.definitions}
+                  <span className="map-tab-count" aria-hidden="true">
+                    {(selection?.kind === "file" ||
+                      selection?.kind === "definition") &&
+                    definitionDetail?.total !== undefined &&
+                    !fileHidden
+                      ? formatNumber(definitionDetail.total)
+                      : ""}
+                  </span>
+                </Tab>
+              )}
+              {directionTabs.map((tab) => (
                 <Tab key={tab} id={tab} aria-label={copy[tab]}>
                   {copy[tab]}
                   <span className="map-tab-count" aria-hidden="true">
@@ -2835,91 +2869,30 @@ export function CompoundWorkspace({
             >
               {fileHidden && hiddenNotice}
               {scopeSummary && (
-                <div className="map-scope-summary">
-                  {scope.kind === "cycle" &&
+                <ScopeOverview
+                  scene={scene}
+                  scopeId={scopeId}
+                  cycleNote={
+                    scope.kind === "cycle" &&
                     !scene.expired_cycle &&
-                    !scene.cycle_analysis && (
-                      <p className="cycle-split-note">
-                        {roles.length || minimum > 1
-                          ? copy.splitFilters
-                          : copy.splitLimit}
-                      </p>
-                    )}
-                  {scene.cycle_analysis && (
-                    <CycleSplits
-                      key={scopeId}
-                      analysis={scene.cycle_analysis}
-                      directions={scene.directions}
-                      title={title}
-                      choose={(id) => choose({ kind: "edge", id })}
-                    />
-                  )}
-                  {scene.directions.length > 0 && (
-                    <section aria-label={copy.largestDependencies}>
-                      <h3>{copy.largestDependencies}</h3>
-                      <ul className="map-evidence-rows">
-                        {scene.directions
-                          .map((row, id) => ({ row, id }))
-                          .sort((a, b) => b.row.references - a.row.references)
-                          .slice(0, showAllDependencies ? undefined : 4)
-                          .map(({ row, id }) => (
-                            <li key={JSON.stringify(row.key)}>
-                              <button
-                                type="button"
-                                onClick={() => choose({ kind: "edge", id })}
-                              >
-                                <AtlasIcon name="outgoing" />
-                                <span>
-                                  {title(row.key.from)} → {title(row.key.to)}
-                                </span>
-                                <small>
-                                  {copy.siteCount(formatNumber(row.references))}
-                                </small>
-                                <AtlasIcon name="forward" />
-                              </button>
-                            </li>
-                          ))}
-                      </ul>
-                      {scene.directions.length > 4 && (
-                        <button
-                          type="button"
-                          className="map-more-dependencies"
-                          aria-expanded={showAllDependencies}
-                          onClick={() =>
-                            setShowAllDependencies(!showAllDependencies)
-                          }
-                        >
-                          {showAllDependencies
-                            ? copy.showFewerDependencies
-                            : copy.showAllDependencies}
-                        </button>
-                      )}
-                    </section>
-                  )}
-                  <section aria-label={copy.gapKinds}>
-                    <h3>{copy.gapKinds}</h3>
-                    {scene.gap_kinds.length > 0 ? (
-                      <ul className="map-scope-gap-kinds">
-                        {scene.gap_kinds.map((row) => (
-                          <GapHelp entry={row} key={row.kind}>
-                            <li tabIndex={0}>
-                              <span>
-                                {copy.gapNames[row.kind] ??
-                                  gapDescription(row.kind)}{" "}
-                                <code className="map-gap-code">{row.kind}</code>
-                              </span>
-                              <small>
-                                {copy.siteCount(formatNumber(row.rows))}
-                              </small>
-                            </li>
-                          </GapHelp>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>{copy.noGaps}</p>
-                    )}
-                  </section>
-                </div>
+                    !scene.cycle_analysis
+                      ? roles.length || minimum > 1
+                        ? copy.splitFilters
+                        : copy.splitLimit
+                      : undefined
+                  }
+                  title={title}
+                  choose={choose}
+                  openFile={(path) =>
+                    openRow({
+                      label: path,
+                      provenance: [],
+                      route: { kind: "file", path },
+                    })
+                  }
+                  showAll={showAll}
+                  setShowAll={setShowAll}
+                />
               )}
               {result && (
                 <section

@@ -260,10 +260,19 @@
 .map-scope-summary {
   container-type: inline-size;
   overflow: auto;
-  padding: 4px 12px 12px;
+  /* Rows keep room for their highlight while their text lines up with the facts above. */
+  margin-inline: calc(-1 * var(--space-2));
+  padding-block-end: 12px;
+}
+.map-scope-summary :is(h3, .cycle-split-note) {
+  margin-inline: var(--space-2);
+}
+.map-scope-summary .map-evidence-rows li button,
+.map-scope-summary .map-scope-gap-kinds li {
+  padding-inline: var(--space-2);
 }
 .map-scope-summary h3 {
-  margin: 12px 0 4px;
+  margin-block: 12px 4px;
   font-size: 12px;
   font-weight: 600;
 }
@@ -271,7 +280,7 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
-  margin: 4px 0;
+  margin-block: 4px;
 }
 .map-scope-summary .cycle-split-path {
   overflow-wrap: anywhere;

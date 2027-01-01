@@ -1088,6 +1088,210 @@ fn map_sites_and_hidden_counts_follow_the_same_ordered_filter() {
 }
 
 #[test]
+fn lone_containers_follow_the_shown_files_down_to_the_first_choice() {
+    let snapshot = fixture(true, "fixture", "present");
+    let hidden = [C, TEST_RS, TEST_GO, UNUSED, A, B];
+    let only_nested = summary(&snapshot, Some(&hidden));
+    let lib = MapItemId::Directory("lib");
+    let tests = MapItemId::Directory("lib/tests");
+    let containers = |summary: &Summary<'_>, scope, filter, grouping| {
+        let view = summary.view(scope, filter).unwrap();
+        let open = view.lone_containers(grouping);
+        let map = view.filtered_map(MapQuery {
+            grouping,
+            expanded: &open,
+            ..MapQuery::default()
+        });
+        assert!(
+            map.items
+                .iter()
+                .filter(|item| open.contains(&item.id))
+                .all(|item| item.expanded)
+        );
+        format!("{open:?}")
+    };
+    let children = MapGrouping::Children;
+    let without = ReferenceFilter::ExcludeTests;
+    assert_eq!(
+        containers(&only_nested, Scope::Snapshot, without, children),
+        format!("{:?}", [lib, tests])
+    );
+    assert_eq!(
+        containers(&only_nested, Scope::Directory("lib"), without, children),
+        format!("{:?}", [tests])
+    );
+    assert_eq!(
+        containers(
+            &only_nested,
+            Scope::Snapshot,
+            ReferenceFilter::All,
+            children
+        ),
+        "[]",
+        "hidden files count once they are shown"
+    );
+    assert_eq!(
+        containers(&only_nested, Scope::Snapshot, without, MapGrouping::Files),
+        "[]"
+    );
+
+    let library = [PolicyModule {
+        name: "library",
+        declaration: "lib/",
+        files: &[C, TEST, UNUSED],
+    }];
+    let grouped = snapshot
+        .summary(SummaryOptions {
+            modules: &library,
+            test_files: Some(PolicyTestFiles {
+                rule: "layers",
+                pattern: PATTERN,
+                files: &hidden,
+            }),
+        })
+        .unwrap();
+    assert_eq!(
+        containers(
+            &grouped,
+            Scope::Snapshot,
+            without,
+            MapGrouping::PolicyModules
+        ),
+        format!(
+            "{:?}",
+            [
+                MapItemId::PolicyModule("library"),
+                MapItemId::ModuleDirectory {
+                    module: "library",
+                    path: "lib/tests"
+                }
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_folder_that_could_not_be_indexed_still_opens_onto_the_files_inside_it() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/multi-language/expected-partial");
+    let load = |folder: &str, file: &str, missing: Option<&str>| {
+        let read = |name| {
+            let mut text = std::fs::read_to_string(tables.join(name)).unwrap();
+            let id = format!("go@{folder}");
+            for (old, new) in [
+                ("nested/main.go", file),
+                ("\"path\":\"nested\"", &format!("\"path\":\"{folder}\"")),
+                ("scope:9:go@nested", &format!("scope:{}:{id}", id.len())),
+                ("@nested", &format!("@{folder}")),
+            ] {
+                text = text.replace(old, new);
+            }
+            text
+        };
+        let mut manifest: Value = serde_json::from_str(&read("manifest.json")).unwrap();
+        let mut gaps = read("gaps.jsonl");
+        if let Some(path) = missing {
+            let scopes = manifest["scopes"].as_array_mut().unwrap();
+            let mut scope = scopes.last().unwrap().clone();
+            let id = format!("typescript@{path}");
+            let known = scope["id"].as_str().unwrap();
+            let rows = gaps.lines().filter(|row| row.contains(known));
+            let rows: String = rows.map(|row| row.replace(known, &id) + "\n").collect();
+            gaps += &rows;
+            scope["id"] = json!(id);
+            scope["path"] = json!(path);
+            scopes.push(scope);
+            let count = gaps.lines().count();
+            manifest["counts"]["gaps"] = json!(count);
+        }
+        let manifest = serde_json::to_vec(&manifest).unwrap();
+        let mut builder = SnapshotBuilder::begin(&manifest, Limits::default()).unwrap();
+        for table in Table::ALL {
+            let rows = match table {
+                Table::Gaps => gaps.clone(),
+                _ => read(table.file_name()),
+            };
+            builder.read_table(table, rows.as_bytes()).unwrap();
+        }
+        builder.finish().unwrap()
+    };
+    let opened = |snapshot: &SnapshotModel, hidden: &[&str]| {
+        let summary = snapshot
+            .summary(SummaryOptions {
+                modules: &[],
+                test_files: Some(PolicyTestFiles {
+                    rule: "layers",
+                    pattern: PATTERN,
+                    files: hidden,
+                }),
+            })
+            .unwrap();
+        let view = summary
+            .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)
+            .unwrap();
+        let open = view.lone_containers(MapGrouping::Children);
+        let map = view.filtered_map(MapQuery {
+            expanded: &open,
+            ..MapQuery::default()
+        });
+        assert!(
+            map.items
+                .iter()
+                .all(|item| item.expanded == open.contains(&item.id)),
+            "{:?}",
+            map.items
+        );
+        format!("{open:?}")
+    };
+    let folders = |paths: &[&'static str]| {
+        let folders: Vec<_> = paths.iter().copied().map(MapItemId::Directory).collect();
+        format!("{folders:?}")
+    };
+    let rust = ["src/lib.rs", "src/views.rs"];
+    let inside = "packages/app/cmd/main.go";
+    let holds_files = load("packages/app", inside, None);
+    assert_eq!(
+        opened(&holds_files, &rust),
+        folders(&["packages", "packages/app", "packages/app/cmd"])
+    );
+    assert_eq!(
+        opened(&holds_files, &[rust[0], rust[1], inside]),
+        folders(&["packages"]),
+        "with nothing else inside, the folder itself is the first item to choose"
+    );
+    let nested = load("packages/app", inside, Some("packages/app/web/client"));
+    assert_eq!(
+        opened(&nested, &[rust[0], rust[1], inside]),
+        folders(&["packages", "packages/app", "packages/app/web"])
+    );
+}
+
+#[test]
+fn filtered_fan_in_counts_only_files_that_use_a_selected_role() {
+    use gosanja_schema::snapshot::RefRole;
+
+    let snapshot = fixture(true, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let ranked = |filter, roles: &[RefRole]| {
+        let view = summary.view(Scope::Snapshot, filter).unwrap();
+        view.filtered_file_fan_in(roles, PageRequest::default())
+            .unwrap()
+            .items
+            .iter()
+            .map(|row| (row.item, row.depending_files))
+            .collect::<Vec<_>>()
+    };
+    let all = ReferenceFilter::All;
+    assert_eq!(ranked(all, &[])[0], (C, 5));
+    assert_eq!(ranked(all, &[RefRole::Read])[0], (C, 4));
+    assert_eq!(ranked(all, &[RefRole::Import]), [(C, 1)]);
+    assert_eq!(
+        ranked(ReferenceFilter::ExcludeTests, &[RefRole::Read])[0],
+        (A, 1)
+    );
+}
+
+#[test]
 fn cycle_identifier_reopens_the_same_membership_after_a_new_load() {
     let first = fixture(true, "fixture", "present");
     let second = fixture(true, "fixture", "present");
