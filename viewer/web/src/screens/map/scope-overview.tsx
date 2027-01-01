@@ -43,6 +43,9 @@ export function ScopeOverview({
       : scene.cards
           .map((card, id) => ({ card, id }))
           .filter(({ card }) => !card.expanded);
+  const modules = scene.cards
+    .map(({ key, counts }, id) => ({ key, counts, id }))
+    .filter(({ key }) => key.kind === "policy-module");
   const short = <Row,>(rows: Row[]) =>
     rows.slice(0, showAll ? undefined : SHORT_LIST);
   const more = (rows: unknown[]) =>
@@ -57,7 +60,7 @@ export function ScopeOverview({
       </button>
     );
   return (
-    <div className="map-scope-summary">
+    <>
       {cycleNote && <p className="cycle-split-note">{cycleNote}</p>}
       {scene.cycle_analysis && (
         <CycleSplits
@@ -67,6 +70,28 @@ export function ScopeOverview({
           title={title}
           choose={(id) => choose({ kind: "edge", id })}
         />
+      )}
+      {modules.length > 0 && (
+        <section aria-label={copy.modules}>
+          <h3>{copy.modules}</h3>
+          <ul className="map-evidence-rows">
+            {modules.map(({ key, counts, id }) => (
+              <OverviewRow
+                key={title(key)}
+                icon={<FileIcon path={title(key)} directory />}
+                count={counts && copy.cardFileCount(formatNumber(counts.files))}
+                open={() => choose({ kind: "card", id })}
+              >
+                {title(key)}
+                {scene.card_details[id]?.description && (
+                  <small className="map-part-names">
+                    {scene.card_details[id].description}
+                  </small>
+                )}
+              </OverviewRow>
+            ))}
+          </ul>
+        </section>
       )}
       {directions.length > 0 && (
         <section aria-label={copy.largestDependencies}>
@@ -147,7 +172,7 @@ export function ScopeOverview({
           </ul>
         </section>
       )}
-    </div>
+    </>
   );
 }
 

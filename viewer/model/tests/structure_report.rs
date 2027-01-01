@@ -74,6 +74,9 @@ fn reads_and_uses_the_cli_produced_report_from_one_bundle() {
         snapshot.policy_rule_names().collect::<Vec<_>>(),
         ["rendering"]
     );
+    let entry = snapshot.module_description("entry");
+    assert_eq!(entry, Some("Calls the renderer."));
+    assert_eq!(snapshot.module_description("views"), None);
     let summary = snapshot.summary("rendering").unwrap();
     let root = summary
         .view(Scope::Snapshot, ReferenceFilter::ExcludeTests)

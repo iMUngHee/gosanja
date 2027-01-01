@@ -52,6 +52,6 @@ export function countBasis(
       : count.without === "test-files"
         ? t("테스트 파일 제외", "without test files")
         : t("테스트 포함", "with tests"),
-    ...(count.roles ? [t("고른 역할만", "selected roles only")] : []),
+    ...(count.roles ? [t("고른 종류만", "selected roles only")] : []),
   ].join(" · ");
 }

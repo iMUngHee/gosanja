@@ -74,6 +74,15 @@ import { ProblemNotice } from "../../panels/problem-notice.tsx";
 import { Notice, StatePanel } from "../../ui/notice.js";
 import { ResizeHandle } from "../../ui/resize-handle.tsx";
 import { GapReader } from "./gap-reader.tsx";
+import {
+  HomePart,
+  homeOf,
+  PartOverview,
+  useParts,
+  type OpenPart,
+  type PartSubject,
+} from "./part-overview.tsx";
+import { policyMarks } from "./policy-marks.ts";
 import { ScopeOverview } from "./scope-overview.tsx";
 import {
   definitionAddress,
@@ -115,6 +124,11 @@ type StoredPin = [key: string, x: number, y: number];
 const root: MapParentScope = { kind: "snapshot" };
 const rootRoute: Route = { kind: "files", directory: "" };
 const noKeys: MapKey[] = [];
+
+/** A folder or module is read as a whole first, and a file from its source. */
+function defaultPanel(selection?: MapSelectionKey): Panel {
+  return selection?.kind === "boundary" ? "overview" : "source";
+}
 
 /** What the map has open now, so that one change keeps the rest. */
 function expandedKeys(scene: Scene | undefined) {
@@ -334,7 +348,7 @@ export function CompoundWorkspace({
   );
   const [minimum, setMinimum] = useState(initial?.map?.minimum ?? 1);
   const [chosenPanel, setPanel] = useState<Panel>(
-    initial?.map?.panel ?? "source",
+    initial?.map?.panel ?? defaultPanel(selection),
   );
   const [projection, setProjection] = useState<{
     scope: string;
@@ -353,6 +367,9 @@ export function CompoundWorkspace({
     basis: string;
     key: MapDirectionKey;
   }>();
+  const [openedPart, setOpenedPart] = useState<
+    OpenPart & { subject: string }
+  >();
   const [neighborhood, setNeighborhood] = useState<{
     incoming: Neighborhood;
     outgoing: Neighborhood;
@@ -616,16 +633,32 @@ export function CompoundWorkspace({
     [pinScope, pinStorage, savedPins],
   );
   const currentSource = source.entries[source.index];
-  const nothingSelected =
-    !fileScope && !selection && !route && !currentSource && !shared.length;
-  const overviewPanels: readonly Panel[] =
-    scope.kind === "snapshot"
-      ? ["source", "gaps"]
-      : ["source", "outgoing", "incoming", "gaps"];
-  const panel =
-    nothingSelected && !overviewPanels.includes(chosenPanel)
-      ? "source"
-      : chosenPanel;
+  const unselected = !fileScope && !selection && !route && !shared.length;
+  const nothingSelected = unselected && !currentSource;
+  const boundary = selection?.kind === "boundary" ? selection : undefined;
+  const partSubject: PartSubject | undefined =
+    selection?.kind === "file"
+      ? selection
+      : boundary ||
+        (unselected &&
+        (scope.kind === "policy-module" ||
+          (scope.kind === "directory" && scope.path !== "."))
+          ? { kind: "boundary", scope }
+          : !selection && fileScope && !activeDefinition
+            ? { kind: "file", path: fileScope.path }
+            : undefined);
+  const openPanels: Panel[] = [
+    ...(unselected || partSubject ? (["overview"] as const) : []),
+    ...(nothingSelected ? [] : (["source"] as const)),
+    ...(nothingSelected || boundary ? [] : (["definitions"] as const)),
+    ...(nothingSelected && scope.kind === "snapshot"
+      ? []
+      : (["outgoing", "incoming"] as const)),
+    "gaps",
+  ];
+  const panel = openPanels.includes(chosenPanel)
+    ? chosenPanel
+    : (openPanels[0] ?? "source");
   const neighborBasis = JSON.stringify([
     scope,
     selection,
@@ -661,6 +694,20 @@ export function CompoundWorkspace({
     ],
   );
   const queryKey = JSON.stringify(query);
+  const {
+    key: partKey,
+    parts,
+    unavailable: partsUnavailable,
+  } = useParts(
+    send,
+    partSubject ??
+      (fileScope ? { kind: "file", path: fileScope.path } : undefined),
+    query,
+  );
+  const partOpen =
+    panel === "overview" && openedPart?.subject === partKey
+      ? openedPart
+      : undefined;
   const desiredProjection = useRef(queryKey);
   desiredProjection.current = queryKey;
   const installedProjection = useRef(projection);
@@ -808,23 +855,37 @@ export function CompoundWorkspace({
           : openGapKind
             ? { kind: "gaps", gap_kind: openGapKind, offset: detailOffset }
             : undefined
-        : panel === "incoming" ||
-            panel === "outgoing" ||
-            selection?.kind === "direction" ||
-            selection?.kind === "policy-direction" ||
-            (group !== undefined && panel === "source")
-          ? {
-              kind: "dependencies",
-              selection: selectedMapDirection
-                ? { kind: "direction", direction: selectedMapDirection }
-                : (selection ?? { kind: "scope" }),
-              incoming:
-                panel === "incoming" || (panel === "source" && groupIncoming),
-              offset: detailOffset,
-              group,
-              grouping: neighborDirection ? "depending-file" : evidenceGrouping,
-            }
-          : undefined;
+        : panel === "overview"
+          ? partSubject && partOpen
+            ? {
+                kind: "dependencies",
+                selection: partSubject,
+                part: partOpen.part,
+                incoming: partOpen.incoming,
+                offset: detailOffset,
+                group,
+                grouping: "referenced-definition",
+              }
+            : undefined
+          : panel === "incoming" ||
+              panel === "outgoing" ||
+              selection?.kind === "direction" ||
+              selection?.kind === "policy-direction" ||
+              (group !== undefined && panel === "source")
+            ? {
+                kind: "dependencies",
+                selection: selectedMapDirection
+                  ? { kind: "direction", direction: selectedMapDirection }
+                  : (selection ?? { kind: "scope" }),
+                incoming:
+                  panel === "incoming" || (panel === "source" && groupIncoming),
+                offset: detailOffset,
+                group,
+                grouping: neighborDirection
+                  ? "depending-file"
+                  : evidenceGrouping,
+              }
+            : undefined;
     const openPendingGap = (location?: Location) => {
       if (
         request?.kind !== "gap-evidence" ||
@@ -866,6 +927,7 @@ export function CompoundWorkspace({
     detailOffset,
     neighborDirection,
     selectedMapDirection,
+    partOpen,
   ]);
 
   function changeGroup(next?: typeof group) {
@@ -1174,11 +1236,17 @@ export function CompoundWorkspace({
     setShared([]);
     setAddressFocus(undefined);
     setSource((history) => ({ ...history, index: -1 }));
-    setPanel("source");
+    setPanel(next.kind === "file" ? "source" : "overview");
+  }
+
+  function changeRoles(next: typeof roles) {
+    setRoles(next);
+    if (partOpen) changeGroup();
   }
 
   function changeTests(hide: boolean) {
     setHideTests(hide);
+    if (partOpen) changeGroup();
     // What the map opened by itself stays open, so a selection inside it survives.
     setExpanded((previous) => {
       if (previous) return previous;
@@ -1316,6 +1384,7 @@ export function CompoundWorkspace({
     openScope(fileScope.parent);
     setSelection({ kind: "file", path: fileScope.path });
     setRoute({ kind: "file", path: fileScope.path });
+    setPanel("source");
     openSource(fileScope.path);
   }
 
@@ -1418,7 +1487,7 @@ export function CompoundWorkspace({
     setResultOffset(row.offset ?? 0);
     setShared([]);
     changeGroup();
-    setPanel("source");
+    setPanel(next.kind === "files" ? "overview" : "source");
     if (next.kind === "files") {
       if (enter) {
         openScope(
@@ -1456,7 +1525,7 @@ export function CompoundWorkspace({
   }
 
   function clearSelection() {
-    if (scopeSummary && !activeDefinition) return;
+    if (nothingSelected && panel === "overview" && !activeDefinition) return;
     clearedDefinitionScope.current =
       fileScope?.view.kind === "focused" ? scopeId : undefined;
     selectedCard.current = undefined;
@@ -1466,7 +1535,7 @@ export function CompoundWorkspace({
     setShared([]);
     setAddressFocus(undefined);
     setSource((history) => ({ ...history, index: -1 }));
-    setPanel("source");
+    setPanel("overview");
   }
 
   useEffect(() => {
@@ -1604,7 +1673,7 @@ export function CompoundWorkspace({
     setRoles(map.roles ?? []);
     setMinimum(map.minimum ?? 1);
     setHideTests(navigation.hideTests ?? false);
-    setPanel(map.panel ?? "source");
+    setPanel(map.panel ?? defaultPanel(map.selection));
     setSelection(selection);
     setRoute(route);
     setSource(source);
@@ -1681,7 +1750,7 @@ export function CompoundWorkspace({
             }
           : { kind: "scope" },
       );
-      setPanel("source");
+      setPanel(key.kind === "policy-module" ? "overview" : "source");
       const representative = scene?.card_details[item.id]?.representative_file;
       if (representative) openSource(representative);
     }
@@ -1846,7 +1915,7 @@ export function CompoundWorkspace({
     if (!moduleSelected || restoredRepresentative.current) return;
     restoredRepresentative.current = true;
     if (
-      panel === "source" &&
+      (panel === "source" || panel === "overview") &&
       !currentSource &&
       !addressFocus &&
       representativeFile
@@ -1940,14 +2009,17 @@ export function CompoundWorkspace({
       current = false;
     };
   }, [neighborhoodKey, projectionPending, query, send]);
-  const directionTabs = (["outgoing", "incoming"] as const).filter(
-    (tab) => !nothingSelected || overviewPanels.includes(tab),
+  const directionTabs = (["outgoing", "incoming"] as const).filter((tab) =>
+    openPanels.includes(tab),
   );
   const scopeSummary =
     scene &&
     projection?.scope === scopeId &&
-    nothingSelected &&
-    panel === "source";
+    unselected &&
+    panel === "overview";
+  // The overview keeps the whole panel until one of its references is opened.
+  const readerSource =
+    panel === "overview" && siteIndex === undefined ? undefined : currentSource;
   const directoryFiles =
     directoryView?.rows.filter((row) => row.route?.kind === "file") ?? [];
   const noRepresentative =
@@ -1971,6 +2043,25 @@ export function CompoundWorkspace({
     : selection?.kind === "file" && hideTests
       ? (definitionDetail?.excluded ?? 0)
       : 0;
+  const homePart = homeOf(parts, partSubject);
+  function openPart(part: MapKey) {
+    if (part.kind === "file")
+      openRow({
+        label: part.path,
+        provenance: [],
+        route: { kind: "file", path: part.path },
+      });
+    else if (part.kind === "policy-module" && scene?.active_rule)
+      openScope({
+        kind: "policy-module",
+        rule: scene.active_rule,
+        name: part.name,
+      });
+    else if (part.kind === "directory" || part.kind === "module-directory")
+      openScope(
+        part.path === "." ? root : { kind: "directory", path: part.path },
+      );
+  }
   const hiddenNotice = (fileHidden || hiddenDefinitions > 0) && (
     <p className="map-panel-notice" role="status">
       {fileHidden && copy.hiddenDefinitionFile}{" "}
@@ -2006,22 +2097,16 @@ export function CompoundWorkspace({
               ? leaf(selectedDirectory)
               : selectedModel
                 ? title(selectedModel.key)
-                : scope.kind === "cycle"
-                  ? cycleTitle
-                  : scopeTitle(scope, copy.home);
+                : selection?.kind === "file"
+                  ? title(selection)
+                  : scope.kind === "cycle"
+                    ? cycleTitle
+                    : scopeTitle(boundary?.scope ?? scope, copy.home);
   const ink = useMemo(() => {
     const colours = new Map<number, string>();
     scene?.directions.forEach((row, id) => {
       if (row.policy?.verdict)
-        colours.set(
-          id,
-          {
-            allowed: "--green",
-            "test-only": "--amber",
-            violation: "--red",
-            held: "--tertiary",
-          }[row.policy.verdict],
-        );
+        colours.set(id, policyMarks[row.policy.verdict].color);
     });
     return colours;
   }, [scene]);
@@ -2029,12 +2114,7 @@ export function CompoundWorkspace({
     const marks = new Map<number, string>();
     scene?.directions.forEach((row, id) => {
       if (row.policy?.verdict)
-        marks.set(
-          id,
-          { allowed: "✓ ", "test-only": "◐ ", violation: "× ", held: "… " }[
-            row.policy.verdict
-          ],
-        );
+        marks.set(id, policyMarks[row.policy.verdict].mark + " ");
     });
     return marks;
   }, [scene]);
@@ -2065,6 +2145,42 @@ export function CompoundWorkspace({
         </button>
       </nav>
     ) : null;
+
+  const evidence = (grouping: MapEvidenceGrouping) => (
+    <MapDependencyEvidence
+      detail={detail}
+      splitBasis={
+        split && splitTotal && split.references !== splitTotal
+          ? copy.splitBasis(
+              formatNumber(split.references),
+              formatNumber(splitTotal),
+            )
+          : undefined
+      }
+      unavailable={detailUnavailable}
+      drawnDirection={drawnDirection || !!neighborDirection}
+      filesOnly={!!neighborDirection || !!partOpen}
+      grouping={evidenceGrouping ?? grouping}
+      setGrouping={(grouping) => {
+        setEvidenceGrouping(grouping);
+        changeGroup();
+      }}
+      offset={detailOffset}
+      paging={detailPaging}
+      selectedSite={siteIndex}
+      cachedSource={cachedSource}
+      sourceFolder={sourceFolder}
+      sourceRevision={sourceRevision}
+      send={send}
+      changeGroup={changeGroup}
+      chooseSite={chooseSite}
+      openTarget={(location) => {
+        if (partOpen) changeGroup();
+        openSource(location.file, location);
+        setPanel("source");
+      }}
+    />
+  );
 
   return (
     <section
@@ -2288,7 +2404,7 @@ export function CompoundWorkspace({
             roles={roles}
             minimum={minimum}
             setHideTests={changeTests}
-            setRoles={setRoles}
+            setRoles={changeRoles}
             setMinimum={setMinimum}
             onOpenChange={setFilterOpen}
           />
@@ -2569,30 +2685,29 @@ export function CompoundWorkspace({
               </li>
             )}
             {scene &&
-              (
-                [
-                  ["allowed", "✓ ", "--green"],
-                  ["test-only", "◐ ", "--amber"],
-                  ["violation", "× ", "--red"],
-                  ["held", "… ", "--tertiary"],
-                ] as const
-              ).map(([verdict, mark, color]) =>
-                legend?.verdicts.includes(mark) ? (
-                  <li key={verdict} style={{ color: `var(${color})` }}>
-                    <button
-                      type="button"
-                      aria-pressed={legendVerdict === mark}
-                      onClick={() =>
-                        setLegendFocus(
-                          legendVerdict === mark ? undefined : { scope, mark },
-                        )
-                      }
-                    >
-                      {mark}
-                      {copy.policyVerdict[verdict]}
-                    </button>
-                  </li>
-                ) : null,
+              (["allowed", "test-only", "violation", "held"] as const).map(
+                (verdict) => {
+                  const { color } = policyMarks[verdict];
+                  const mark = policyMarks[verdict].mark + " ";
+                  return legend?.verdicts.includes(mark) ? (
+                    <li key={verdict} style={{ color: `var(${color})` }}>
+                      <button
+                        type="button"
+                        aria-pressed={legendVerdict === mark}
+                        onClick={() =>
+                          setLegendFocus(
+                            legendVerdict === mark
+                              ? undefined
+                              : { scope, mark },
+                          )
+                        }
+                      >
+                        {mark}
+                        {copy.policyVerdict[verdict]}
+                      </button>
+                    </li>
+                  ) : null;
+                },
               )}
           </ul>
         </div>
@@ -2601,7 +2716,8 @@ export function CompoundWorkspace({
         <aside className="map-selection" aria-label={activeTitle}>
           <header className="map-panel-title">
             <h2 title={activeTitle}>{activeTitle}</h2>
-            {!currentSource && !scopeSummary && (
+            {homePart && <HomePart home={homePart} open={openPart} />}
+            {!readerSource && !scopeSummary && (
               <button
                 type="button"
                 className="map-reader-width"
@@ -2614,7 +2730,7 @@ export function CompoundWorkspace({
           </header>
           <Tabs
             className="react-aria-Tabs map-inspector-tabs"
-            data-source={Boolean(currentSource)}
+            data-source={Boolean(readerSource)}
             selectedKey={panel}
             onSelectionChange={(value) => {
               setPanel(value as Panel);
@@ -2623,10 +2739,13 @@ export function CompoundWorkspace({
             }}
           >
             <TabList aria-label={activeTitle}>
-              <Tab id="source">
-                {nothingSelected ? copy.overview : copy.source}
-              </Tab>
-              {!nothingSelected && (
+              {openPanels.includes("overview") && (
+                <Tab id="overview">{copy.overview}</Tab>
+              )}
+              {openPanels.includes("source") && (
+                <Tab id="source">{copy.source}</Tab>
+              )}
+              {openPanels.includes("definitions") && (
                 <Tab id="definitions" aria-label={copy.definitions}>
                   {copy.definitions}
                   <span className="map-tab-count" aria-hidden="true">
@@ -2689,53 +2808,57 @@ export function CompoundWorkspace({
                   )}
                 </div>
               )}
-              {!fileHidden && (neighborhood || totals) && (
-                <div className="map-selection-totals">
-                  {(["incoming", "outgoing"] as const).map((tab) => {
-                    const drawn = neighborhood?.[tab];
-                    const detail = totals?.[tab];
-                    if (drawn)
-                      return (
-                        <span key={tab}>
-                          {copy.mapDependencyTotal(
-                            copy[tab],
-                            formatNumber(drawn.items),
-                            formatNumber(drawn.references),
-                          )}
-                        </span>
-                      );
-                    if (detail && !neighborhoodKey)
-                      return (
-                        <span key={tab}>
-                          {fileScope
-                            ? [
-                                copy[tab],
-                                copy.siteCount(formatNumber(detail.references)),
-                                detail.unplaced
-                                  ? copy.unplacedTargetCount(
-                                      formatNumber(detail.unplaced),
-                                    )
-                                  : null,
-                                detail.unlocated
-                                  ? formatNumber(detail.unlocated) +
-                                    " " +
-                                    copy.unlocated
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")
-                            : copy.dependencyTotal(
-                                copy[tab],
-                                formatNumber(detail.groups),
-                                formatNumber(detail.references),
-                                tab === "incoming",
-                              )}
-                        </span>
-                      );
-                    return null;
-                  })}
-                </div>
-              )}
+              {!fileHidden &&
+                panel !== "overview" &&
+                (neighborhood || totals) && (
+                  <div className="map-selection-totals">
+                    {(["incoming", "outgoing"] as const).map((tab) => {
+                      const drawn = neighborhood?.[tab];
+                      const detail = totals?.[tab];
+                      if (drawn)
+                        return (
+                          <span key={tab}>
+                            {copy.mapDependencyTotal(
+                              copy[tab],
+                              formatNumber(drawn.items),
+                              formatNumber(drawn.references),
+                            )}
+                          </span>
+                        );
+                      if (detail && !neighborhoodKey)
+                        return (
+                          <span key={tab}>
+                            {fileScope
+                              ? [
+                                  copy[tab],
+                                  copy.siteCount(
+                                    formatNumber(detail.references),
+                                  ),
+                                  detail.unplaced
+                                    ? copy.unplacedTargetCount(
+                                        formatNumber(detail.unplaced),
+                                      )
+                                    : null,
+                                  detail.unlocated
+                                    ? formatNumber(detail.unlocated) +
+                                      " " +
+                                      copy.unlocated
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")
+                              : copy.dependencyTotal(
+                                  copy[tab],
+                                  formatNumber(detail.groups),
+                                  formatNumber(detail.references),
+                                  tab === "incoming",
+                                )}
+                          </span>
+                        );
+                      return null;
+                    })}
+                  </div>
+                )}
               {policy?.kind === "unavailable" && (
                 <p className="map-panel-notice" role="status">
                   {copy.policyUnavailable(policy.reason, policy.attachmentFile)}
@@ -2863,37 +2986,76 @@ export function CompoundWorkspace({
                 </section>
               )}
             </div>
+            {openPanels.includes("overview") && (
+              <EvidenceTabPanel
+                id="overview"
+                active={panel === "overview"}
+                hint={copy.moreBelow}
+              >
+                {hiddenNotice}
+                <div className="map-scope-summary">
+                  {partSubject && partsUnavailable && (
+                    <p className="map-panel-notice" role="status">
+                      {copy.evidenceUnavailable}
+                    </p>
+                  )}
+                  {!fileHidden && partSubject && parts && (
+                    <PartOverview
+                      key={partKey}
+                      subject={partSubject}
+                      parts={parts}
+                      opened={partOpen}
+                      toggle={(part) => {
+                        changeGroup();
+                        setPanel("overview");
+                        setOpenedPart(part && { ...part, subject: partKey });
+                      }}
+                      openPart={openPart}
+                      evidence={evidence("referenced-definition")}
+                    />
+                  )}
+                  {scopeSummary && (
+                    <ScopeOverview
+                      scene={scene}
+                      scopeId={scopeId}
+                      cycleNote={
+                        scope.kind === "cycle" &&
+                        !scene.expired_cycle &&
+                        !scene.cycle_analysis
+                          ? roles.length || minimum > 1
+                            ? copy.splitFilters
+                            : copy.splitLimit
+                          : undefined
+                      }
+                      title={title}
+                      choose={choose}
+                      openFile={(path) =>
+                        openRow({
+                          label: path,
+                          provenance: [],
+                          route: { kind: "file", path },
+                        })
+                      }
+                      showAll={showAll}
+                      setShowAll={setShowAll}
+                    />
+                  )}
+                </div>
+                {unselected && !scopeSummary && (
+                  <div className="map-source-empty">
+                    <span
+                      className="map-scope-count-placeholder"
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
+              </EvidenceTabPanel>
+            )}
             <TabPanel
               id="source"
               className="react-aria-TabPanel map-source-tab"
             >
               {fileHidden && hiddenNotice}
-              {scopeSummary && (
-                <ScopeOverview
-                  scene={scene}
-                  scopeId={scopeId}
-                  cycleNote={
-                    scope.kind === "cycle" &&
-                    !scene.expired_cycle &&
-                    !scene.cycle_analysis
-                      ? roles.length || minimum > 1
-                        ? copy.splitFilters
-                        : copy.splitLimit
-                      : undefined
-                  }
-                  title={title}
-                  choose={choose}
-                  openFile={(path) =>
-                    openRow({
-                      label: path,
-                      provenance: [],
-                      route: { kind: "file", path },
-                    })
-                  }
-                  showAll={showAll}
-                  setShowAll={setShowAll}
-                />
-              )}
               {result && (
                 <section
                   className="map-result-rows"
@@ -2963,7 +3125,6 @@ export function CompoundWorkspace({
                 </ul>
               )}
               {!currentSource &&
-                !scopeSummary &&
                 (noRepresentative || (!directoryFiles.length && !result)) && (
                   <div className="map-source-empty">
                     {!scopeCountsReady ? (
@@ -3075,45 +3236,6 @@ export function CompoundWorkspace({
               )}
             </EvidenceTabPanel>
             {(["incoming", "outgoing"] as const).map((tab) => {
-              const evidence = (
-                <MapDependencyEvidence
-                  detail={detail}
-                  splitBasis={
-                    split && splitTotal && split.references !== splitTotal
-                      ? copy.splitBasis(
-                          formatNumber(split.references),
-                          formatNumber(splitTotal),
-                        )
-                      : undefined
-                  }
-                  unavailable={detailUnavailable}
-                  drawnDirection={drawnDirection || !!neighborDirection}
-                  filesOnly={!!neighborDirection}
-                  grouping={
-                    evidenceGrouping ??
-                    (tab === "incoming" || drawnDirection
-                      ? "depending-file"
-                      : "referenced-definition")
-                  }
-                  setGrouping={(grouping) => {
-                    setEvidenceGrouping(grouping);
-                    changeGroup();
-                  }}
-                  offset={detailOffset}
-                  paging={detailPaging}
-                  selectedSite={siteIndex}
-                  cachedSource={cachedSource}
-                  sourceFolder={sourceFolder}
-                  sourceRevision={sourceRevision}
-                  send={send}
-                  changeGroup={changeGroup}
-                  chooseSite={chooseSite}
-                  openTarget={(location) => {
-                    openSource(location.file, location);
-                    setPanel("source");
-                  }}
-                />
-              );
               return (
                 <EvidenceTabPanel
                   id={tab}
@@ -3175,7 +3297,11 @@ export function CompoundWorkspace({
                             </button>
                             {active && (
                               <div className="map-neighbor-evidence">
-                                {evidence}
+                                {evidence(
+                                  tab === "incoming" || drawnDirection
+                                    ? "depending-file"
+                                    : "referenced-definition",
+                                )}
                               </div>
                             )}
                           </li>
@@ -3194,7 +3320,14 @@ export function CompoundWorkspace({
                   {neighborhood && !neighborDirection && (
                     <p className="map-detail-basis">{copy.drawnBasis}</p>
                   )}
-                  {fileHidden ? hiddenNotice : !neighborhoodKey && evidence}
+                  {fileHidden
+                    ? hiddenNotice
+                    : !neighborhoodKey &&
+                      evidence(
+                        tab === "incoming" || drawnDirection
+                          ? "depending-file"
+                          : "referenced-definition",
+                      )}
                 </EvidenceTabPanel>
               );
             })}
@@ -3232,7 +3365,7 @@ export function CompoundWorkspace({
               </TabPanel>
             )}
           </Tabs>
-          {currentSource && (
+          {readerSource && (
             <div className="map-reader-source">
               {siteIndex !== undefined && detail?.kind === "sites" && (
                 <nav className="map-source-sites" aria-label={copy.incoming}>

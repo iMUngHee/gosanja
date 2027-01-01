@@ -50,7 +50,8 @@ export type MapBookmark = {
   expanded?: MapKey[];
   roles?: NonNullable<MapRequest["roles"]>;
   minimum?: number;
-  panel?: "source" | "definitions" | "outgoing" | "incoming" | "gaps";
+  panel?:
+    "overview" | "source" | "definitions" | "outgoing" | "incoming" | "gaps";
 };
 
 export type MapOpenOptions = Omit<MapBookmark, "scope"> & {

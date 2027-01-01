@@ -17,6 +17,11 @@ change may break compatibility, and an entry here says so when it does.
   it. With nothing selected, the panel beside the map lists the largest dependencies and the
   files most others depend on, counted under the test and role filters. The whole snapshot
   has no empty Definitions, Incoming and Outgoing tabs.
+- A folder or module in the web viewer opens on Overview, with its role, the modules or
+  folders that use it and the ones it depends on. Each opens onto the definitions used and
+  their lines. A file links up to the module that owns it, or to its folder when no module
+  does. The source of a selected folder or module is now the second tab. A map of modules
+  starts with the list of them and their roles.
 
 ## 0.16.0
 

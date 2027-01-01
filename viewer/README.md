@@ -111,10 +111,21 @@ pixels apart at Fit. Scroll,
 drag, or use the visible controls to see the rest of a large map. Use the zoom buttons or Ctrl-scroll (Command-scroll on macOS) to zoom and
 **Reveal selection** to find the selected card or edge.
 
-While nothing is selected, **Overview** beside the map lists the largest
-dependencies between its items and the files most others depend on. Choose a row
-to follow it. A folder that holds everything in the scope starts open, and stays
-closed in the bookmark once you collapse it.
+While nothing is selected, **Overview** beside the map lists the modules with
+their roles when the map shows modules, the largest dependencies between its
+items and the files most others depend on. Choose a row to follow it. A folder
+that holds everything in the scope starts open, and stays closed in the bookmark
+once you collapse it.
+
+A selected folder or module opens on **Overview**, with the parts that use it
+and the parts it depends on. A part is the module that alone owns a file, or the
+file's folder when no module does, so this also works without a structure policy.
+With one, modules show the role it describes, and a dependency between two whole
+modules shows whether the rule allows it. Open a part to see which definitions
+are used, and a definition to reach the lines. A selected file opens on its
+source, and the link beside its name leads up to the module or folder that holds
+it. These counts follow the test and role filters and include imports, while
+`gosanja context` leaves imports out and counts lines.
 
 Use **Ctrl+K** to find a package or another entity declared in several files.
 **Source** opens the first visible declaration. Choose a file and line under

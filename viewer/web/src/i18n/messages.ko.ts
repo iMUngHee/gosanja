@@ -121,7 +121,7 @@ export function korean(): Catalog {
         roleFilter: "참조 역할",
         allRoles: "모든 역할",
         roles: {
-          roleless: "기록된 역할 없음",
+          roleless: "기록된 종류 없음",
           import: "가져오기",
           write: "쓰기",
           read: "읽기",
@@ -129,7 +129,7 @@ export function korean(): Catalog {
           generated: "생성된 코드",
           test: "테스트",
           "forward-definition": "전방 선언",
-          unknown: "알 수 없는 역할",
+          unknown: "알 수 없는 종류",
         },
         roleMatchedReferences: (count) =>
           "역할이 일치하는 참조 " + formatNumber(count) + "건",

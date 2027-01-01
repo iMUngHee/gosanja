@@ -41,6 +41,7 @@ pub(super) struct Input {
 #[derive(Debug, Deserialize)]
 pub(super) struct Module {
     pub name: String,
+    pub description: Option<String>,
     paths: Vec<String>,
 }
 

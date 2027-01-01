@@ -138,6 +138,7 @@ export function MapDependencyEvidence({
   const { formatNumber, messages } = useDisplay();
   const copy = useMapCopy();
   const roles: Readonly<Record<string, string>> = messages.structure.roles;
+  const [opened, setOpened] = useState<string>();
   const previews = useSourcePreviews(
     detail?.kind === "sites" ? detail.rows : undefined,
     { cachedSource, sourceFolder, sourceRevision, send },
@@ -218,7 +219,10 @@ export function MapDependencyEvidence({
                       " · " +
                       copy.siteCount(formatNumber(references))
                     }
-                    onClick={() => changeGroup(key)}
+                    onClick={() => {
+                      setOpened(label ?? undefined);
+                      changeGroup(key);
+                    }}
                   >
                     {key.kind === "file" && key.path ? (
                       <FileIcon path={key.path} />
@@ -255,8 +259,12 @@ export function MapDependencyEvidence({
       )}
       {detail?.kind === "sites" && (
         <>
-          <button type="button" onClick={() => changeGroup()}>
-            ←
+          <button
+            type="button"
+            className="map-evidence-back"
+            onClick={() => changeGroup()}
+          >
+            ← {opened}
           </button>
           <ul className="map-site-rows">
             {detail.rows.map((site, index) => {

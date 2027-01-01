@@ -5,7 +5,7 @@ use gosanja_schema::snapshot::RefRole;
 
 use crate::{Direction, PageRequest};
 
-use super::super::{DefinitionLocation, EdgeReferenceSite, StructureError, TestView};
+use super::super::{DefinitionLocation, EdgeReferenceSite, NodeId, StructureError, TestView};
 use super::references::{ReferencePair, directory};
 use super::{ItemCounts, SummaryError, SummaryPage, SummaryView};
 
@@ -300,33 +300,48 @@ impl<'a> SummaryView<'a, '_> {
             }
         } else {
             let file = if let DependencySelection::File(path) = selection {
-                Some(
-                    self.summary
-                        .node(path)
-                        .filter(|node| self.members.contains(node))
-                        .ok_or(SummaryError::UnknownScope)?,
-                )
+                Some(self.member(path)?)
             } else {
                 None
             };
-            let selected =
-                |node| file.map_or_else(|| self.members.contains(&node), |file| file == node);
-            for pair in self.shown_pairs() {
-                let (inside, outside) = match direction {
-                    Direction::Incoming => (pair.to, pair.from),
-                    Direction::Outgoing => (pair.from, pair.to),
-                };
-                if selected(inside) && !selected(outside) {
-                    for row in pair.evidence(self.summary) {
-                        if matches_roles(row.roles, roles) {
-                            result.push(DependencySite::from(row), grouping);
-                        }
-                    }
-                }
+            for (_, row) in self.crossing_sites(file, direction, roles) {
+                result.push(row, grouping);
             }
         }
         result.sort_groups();
         Ok(result)
+    }
+
+    pub(super) fn member(&self, path: &str) -> Result<NodeId, SummaryError> {
+        self.summary
+            .node(path)
+            .filter(|node| self.members.contains(node))
+            .ok_or(SummaryError::UnknownScope)
+    }
+
+    /// Visible references between a member file, or the whole scope, and the file on the other
+    /// side of its boundary.
+    pub(super) fn crossing_sites<'q>(
+        &'q self,
+        file: Option<NodeId>,
+        direction: Direction,
+        roles: &'q [RefRole],
+    ) -> impl Iterator<Item = (NodeId, DependencySite<'a>)> + 'q {
+        let selected =
+            move |node| file.map_or_else(|| self.members.contains(&node), |file| file == node);
+        self.shown_pairs()
+            .filter_map(move |pair| {
+                let (inside, outside) = match direction {
+                    Direction::Incoming => (pair.to, pair.from),
+                    Direction::Outgoing => (pair.from, pair.to),
+                };
+                (selected(inside) && !selected(outside)).then_some((outside, pair))
+            })
+            .flat_map(move |(outside, pair)| {
+                pair.evidence(self.summary)
+                    .filter(move |row| matches_roles(row.roles, roles))
+                    .map(move |row| (outside, DependencySite::from(row)))
+            })
     }
 
     // Multi-file declarations share one key. Query the key directly without

@@ -254,6 +254,7 @@ function mapFrom(value: unknown): MapBookmark | undefined {
     : undefined;
   const roles: unknown[] = Array.isArray(saved.roles) ? saved.roles : [];
   const panels = [
+    "overview",
     "source",
     "definitions",
     "outgoing",

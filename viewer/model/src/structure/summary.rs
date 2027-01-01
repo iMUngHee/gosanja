@@ -5,6 +5,7 @@ mod comparison;
 mod definitions;
 mod dependencies;
 mod map;
+mod parts;
 mod policy;
 mod references;
 mod report;
@@ -45,6 +46,7 @@ pub use map::{
     FilterHidden, FilterTally, FilteredDependency, FilteredMap, MapCardDetails, MapFilter,
     MapGrouping, MapItem, MapItemId, MapQuery,
 };
+pub use parts::PartRelation;
 pub use policy::{
     DeclaredDirection, EvidenceScope, ForbiddenDirectionCounts, GroupMembership, ObservationKind,
     ObservedDirection, PermissionScope, PolicyComparison, PolicyCountBasis, PolicyFindings,
