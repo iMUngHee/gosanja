@@ -6,6 +6,10 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- `gosanja context` follows a feature across one or more definitions or files.
+  It shows paths to read and separates uses within the selection from its
+  users, dependencies and tests.
+
 - The web viewer opens a bundled Rust example directly on the dependency
   between two files, with the selected file's source beside the map.
 

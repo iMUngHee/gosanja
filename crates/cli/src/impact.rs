@@ -6,12 +6,14 @@ use std::io::{self, Write as _};
 use crate::command::{Failure, Options, REFUSED, fail, usage, written};
 use crate::input::{Checked, checked_with_sources};
 
+mod context;
 mod graph;
 mod reach;
 mod target;
 mod text;
 mod unknown;
 
+pub(super) use context::context;
 use graph::Graph;
 use reach::Reach;
 use text::{Detail, Report};

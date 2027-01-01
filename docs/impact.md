@@ -15,6 +15,44 @@ gosanja impact ../map src/a.ts:12 src/b.ts:40  # several at once
 The snapshot is a directory or a bundle (`.gj`). The answer is as old as the snapshot:
 `gosanja validate ../map --root .` says whether the sources still are the ones it was made from.
 
+## Following a feature
+
+`gosanja context SNAPSHOT TARGET...` takes the same targets as `impact`. A single
+definition can show where a choice is made. Give several files together to look
+at the work they share. No policy or source attachment is required.
+
+For example, index the viewer workspace from the repository root and follow a map request.
+
+```sh
+gosanja index --root viewer --out ../viewer-map
+gosanja context ../viewer-map web-wasm/src/map_view.rs
+gosanja context ../viewer-map web-wasm/src/map_view.rs model/src/structure/summary/map.rs
+```
+
+The first file chooses a scope and a filter. The model groups the references and
+counts the matching sites. Adding the second file moves that handoff inside the
+selection. The browser sends the result to a separate layout engine. To understand
+placement, follow `map-scene/src/compound.rs` in the same snapshot. Verify the
+browser handoff in the host, which lies outside this Rust index.
+
+**Paths to read** joins uses by definition key. It shows up to six examples
+entering a function and continuing to another, preferring internal steps, with
+one possible further step out. Each location is the use on the corresponding
+arrow. A path can include a reference to a function passed as data. Different
+steps can depend on incompatible conditions.
+
+The four lists separate incoming, internal, outgoing and marked test uses.
+They show up to ten links each. `--all` expands those lists. A link identifies
+the use line and the first recorded definition location, even for a name with
+several declarations. A call takes precedence over a reference on the same
+line of the same definition. Test classification follows the use site.
+Imports, targets that are modules and targets without indexed definitions do
+not appear. A missing link can also mean that the index lacks a build, a
+generated binding, dynamic dispatch or code in another language.
+
+Use `structure explain` to check declared responsibilities and `impact` to
+follow indirect dependents and tests before changing a contract.
+
 ## Naming a definition
 
 A name can carry the names around it, from the outside in, separated by `.`, `::`, `#` or `/`:

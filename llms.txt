@@ -24,6 +24,12 @@ attachment or evaluates a bare policy in the input directory, or one
 selected with `--config` when there are no structure members. Use
 `--without-structure-report` to skip the policy and report on either
 export. See [snapshot bundles](spec/snapshot-bundle.md).
+`context SNAPSHOT TARGET...` follows a feature through the definitions that work together.
+Start with a name, file or file:line. Add related files to treat them as one selection.
+Follow the suggested paths, then inspect incoming, internal, outgoing and test links.
+Use --all for the complete lists. Arrows can be references. Check source before describing
+an algorithm or execution order. No structure policy is required.
+
 `impact SNAPSHOT TARGET...` prints what can depend on a definition or a file: the lines that use
 it, the definitions that reach those and the files whose tests do, nearest first. A target is
 `path:line`, a path or a name such as `Repository.Save`. Ask it before you change something and to

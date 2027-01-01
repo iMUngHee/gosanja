@@ -116,6 +116,19 @@ cd <gosanja checkout>/viewer/web
 npx --no-install vite preview
 ```
 
+## Follow a feature across files
+
+Start with a file or the name of a function. Add the files that work together to
+see which steps are internal and which go to another part of the program.
+
+```sh
+gosanja context ../project.gj src/store/save.go
+gosanja context ../project.gj src/store/save.go src/store/validate.go
+```
+
+[Read the paths](docs/impact.md#following-a-feature) as leads. Check the decisions
+in the source at each location. A reference alone cannot show which branch ran.
+
 ## Ask what a change can affect
 
 ```sh

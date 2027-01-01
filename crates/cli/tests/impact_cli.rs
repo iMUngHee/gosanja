@@ -812,3 +812,57 @@ fn a_missing_source_location_uses_the_most_specific_skip() {
     ]);
     assert!(message.contains("source-not-utf8"), "{message}");
 }
+
+fn context(name: &str, args: &[&str]) -> String {
+    let snapshot = fixture(name);
+    let output = gosanja(&[&["context", snapshot.to_str().expect("UTF-8")], args].concat());
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stderr, b"");
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+#[test]
+fn context_traces_a_file_from_its_user_to_the_work_it_delegates() {
+    let text = context("snapshot-bundle/example.gj", &["src/views.rs"]);
+    let paths = section(&text, "Paths to read");
+    assert!(paths.contains("render → empty"), "{text}");
+    let incoming = section(&text, "Into the selection");
+    assert!(
+        incoming.contains("src/lib.rs:5") && incoming.contains("render at src/views.rs:3"),
+        "{text}"
+    );
+    let inside = section(&text, "Within the selection");
+    assert!(
+        inside.contains("render at src/views.rs:5 references empty at src/views.rs:11"),
+        "{text}"
+    );
+    assert!(!text.contains(" calls "), "{text}");
+    assert!(text.contains("not execution order"));
+    let both = context(
+        "snapshot-bundle/example.gj",
+        &["src/views.rs", "src/lib.rs"],
+    );
+    assert!(section(&both, "Within the selection").contains("src/lib.rs:5"));
+    assert!(!section(&both, "Into the selection").contains("src/lib.rs:5"));
+}
+
+#[test]
+fn context_follows_an_exact_definition_and_distinguishes_calls_from_references() {
+    let text = context("go-flow/expected", &["flow.go:62", "--all"]);
+    assert!(
+        section(&text, "Out of the selection").contains("Flow at flow.go:62 calls Double at "),
+        "{text}"
+    );
+    assert_eq!(text, context("go-flow/expected", &["flow.go:62", "--all"]));
+    assert!(!text.contains("references Double at"));
+    let snapshot = expected("go-flow");
+    let path = snapshot.to_str().expect("UTF-8");
+    assert!(refusal(&["context", path, "absent.go"]).contains("absent.go"));
+    assert!(refusal(&["context", path]).contains("context"));
+}

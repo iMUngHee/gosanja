@@ -44,8 +44,8 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
         (Some("--help" | "-h" | "help"), []) => true,
         (
             Some(
-                "index" | "pack" | "unpack" | "validate" | "diff" | "impact" | "llms" | "adapter"
-                | "structure",
+                "index" | "pack" | "unpack" | "validate" | "diff" | "context" | "impact" | "llms"
+                | "adapter" | "structure",
             ),
             [flag],
         ) => help_flag(flag),
@@ -99,6 +99,7 @@ fn run(args: &[OsString]) -> Result<(), Failure> {
             &["--out"],
             &["--bundle"],
         )?),
+        Some("context") => impact::context(&Options::parse_with_switches(rest, &[], &["--all"])?),
         Some("impact") => impact::impact(&Options::parse_with_switches(
             rest,
             &["--depth"],
