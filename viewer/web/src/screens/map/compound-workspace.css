@@ -1,6 +1,8 @@
 .compound-workspace {
   --map-explorer-width: var(--shell-explorer, 262px);
-  --map-reader-width: var(--shell-reader, 500px);
+  /* Leave room for the overview and zoom controls even with saved pane widths. */
+  --map-reader-limit: calc(100% - var(--map-explorer-width) - 272px);
+  --map-reader-width: min(var(--shell-reader, 500px), var(--map-reader-limit));
   position: relative;
   display: grid;
   grid-template-columns: var(--map-explorer-width) minmax(0, 1fr) var(
@@ -33,7 +35,7 @@
   --map-reader-width: 0px;
 }
 .compound-workspace[data-reader-wide="true"][data-reader="true"] {
-  --map-reader-width: min(67%, 1040px);
+  --map-reader-width: min(67%, 1040px, var(--map-reader-limit));
 }
 .map-reader-width {
   margin-inline-start: auto;
@@ -63,6 +65,9 @@
 .compound-filter-popover button:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
+}
+.compound-workspace[data-reader] > .compound-workspace-center {
+  container: map-scene / inline-size;
 }
 .compound-workspace-center {
   grid-area: scene;
@@ -1196,8 +1201,11 @@
   );
 }
 @media (width < 1280px) {
+  .compound-workspace[data-explorer="true"][data-reader="true"] {
+    --map-explorer-width: min(var(--shell-explorer), 100% - 612px);
+  }
   .compound-workspace[data-reader="true"] {
-    --map-reader-width: min(44%, var(--shell-reader));
+    --map-reader-width: min(44%, var(--shell-reader), var(--map-reader-limit));
   }
   .map-selection {
     position: absolute;
@@ -1211,18 +1219,77 @@
   .compound-workspace[data-explorer="true"] {
     --map-explorer-width: min(48%, var(--shell-explorer));
   }
-  .map-explorer {
-    position: absolute;
-    z-index: 1;
-    inset-block: 0;
-    inset-inline-start: 0;
-    inline-size: var(--map-explorer-width);
-  }
   .compound-workspace[data-reader="true"] {
-    --map-reader-width: min(68%, var(--shell-reader));
+    --map-reader-width: min(53%, var(--shell-reader));
+  }
+  .compound-workspace[data-reader-wide="true"][data-reader="true"] {
+    --map-reader-width: calc(100% - 272px);
   }
   .compound-workspace .shell-panel-grip {
     display: none;
+  }
+}
+@media (width < 720px) {
+  /* Keep the scene mounted when a selection opens the reader. Short windows
+     scroll the workspace so both the map and the code still have usable space. */
+  .compound-workspace:is([data-reader="true"], [data-explorer="true"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "scene" "reader";
+    grid-template-rows: minmax(304px, 45fr) minmax(316px, 55fr);
+    overflow: auto;
+  }
+  .compound-workspace[data-explorer="true"] {
+    grid-template-areas: "explorer" "scene";
+    grid-template-rows: 180px minmax(304px, 1fr);
+  }
+  .compound-workspace[data-reader-wide="true"] .map-selection {
+    min-block-size: 75dvh;
+  }
+  .compound-workspace[data-reader] :is(.map-explorer, .map-selection) {
+    position: static;
+    inline-size: auto;
+    border-inline: 0;
+    border-block-start: 1px solid var(--line);
+  }
+}
+@media (width < 960px) {
+  /* Resizing can keep both desktop panels open. */
+  .compound-workspace[data-explorer="true"][data-reader="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "explorer" "scene" "reader";
+    grid-template-rows: 180px minmax(304px, 45fr) minmax(316px, 55fr);
+    overflow: auto;
+  }
+}
+@container map-scene (width < 456px) {
+  .compound-map-controls {
+    inset-inline-end: var(--space-2);
+    max-inline-size: calc(100% - 16px);
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .compound-map-controls button {
+    padding-inline: 5px;
+    min-inline-size: 24px;
+    white-space: nowrap;
+  }
+  /* The overview canvas occupies 146px including its border. */
+  .compound-map-mini {
+    inset-inline-start: var(--space-2);
+  }
+  .compound-map[data-overflow="true"] .compound-map-controls {
+    max-inline-size: calc(100% - 170px);
+    justify-content: center;
+  }
+}
+@container map-scene (width < 360px) {
+  .map-navigation {
+    gap: 2px;
+    padding-inline: var(--space-1);
+  }
+  .map-navigation button {
+    padding-inline: var(--space-1);
+    min-inline-size: 24px;
   }
 }
 .map-definition-modes {

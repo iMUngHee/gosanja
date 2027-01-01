@@ -1345,3 +1345,59 @@ test("the bundled example gives recovery advice without asking for a URL", async
   await page.getByRole("button", { name: "Explore Rust example" }).click();
   await expect(page.getByRole("alert")).toContainText("Check your connection");
 });
+
+test("a narrow map keeps its controls and the selected source reachable at every zoom", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/viewer/?lang=ko");
+  await page.getByRole("button", { name: "Rust 예제 열기" }).click();
+  const workspace = page.locator(".compound-workspace");
+  const surface = workspace.locator(".compound-map-surface");
+  const controls = workspace.locator(".compound-map-controls");
+  const reader = workspace.locator(".map-selection");
+  await expect(reader).toContainText("pub fn render");
+  for (const width of [390, 320, 640]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bounds = (await workspace.boundingBox())!;
+    expect((await surface.boundingBox())!.width).toBeCloseTo(bounds.width, 0);
+    expect((await reader.boundingBox())!.width).toBeCloseTo(bounds.width, 0);
+    await expect(controls).toBeInViewport({ ratio: 1 });
+    const zoom = controls.getByRole("textbox");
+    await zoom.fill("400");
+    await zoom.press("Enter");
+    const mini = workspace.locator(".compound-map-mini");
+    await expect(mini).toBeVisible();
+    const box = (await mini.boundingBox())!;
+    expect((await controls.boundingBox())!.x).toBeGreaterThanOrEqual(
+      box.x + box.width,
+    );
+    await expect(controls).toBeInViewport({ ratio: 1 });
+    await controls.getByRole("button", { name: "화면에 맞추기" }).click();
+  }
+  await page.setViewportSize({ width: 1366, height: 800 });
+  expect(
+    (await surface.boundingBox())!.x + (await surface.boundingBox())!.width,
+  ).toBeLessThanOrEqual((await reader.boundingBox())!.x);
+  await expect(reader).toContainText("pub fn render");
+});
+
+test("widening the reader preserves the map when the window shrinks", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  await page.getByRole("button", { name: "Explore Rust example" }).click();
+  await page.getByRole("button", { name: "Widen reader" }).click();
+  const surface = page.locator(".compound-map-surface");
+  for (const width of [1366, 970, 844, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect((await surface.boundingBox())!.width).toBeGreaterThanOrEqual(272);
+    await expect(page.locator(".compound-map-controls")).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(page.locator(".map-reader-source")).toContainText(
+      "pub fn render",
+    );
+  }
+});
