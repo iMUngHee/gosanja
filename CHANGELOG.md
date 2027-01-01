@@ -4,7 +4,17 @@ Changes to gosanja and to its interfaces. The interfaces are versioned separatel
 release; see [spec/README.md](spec/README.md). While an interface's major version is 0, a minor
 change may break compatibility, and an entry here says so when it does.
 
-## Unreleased
+## 0.17.0
+
+Start a question at a file, follow the responsibilities around it with
+`gosanja context`, and open the supporting source in the viewer. Existing
+snapshots still work. A verified structure report adds module names and
+descriptions. See [the feature workflow](docs/impact.md#following-a-feature)
+and [sharing a discussion](viewer/README.md#discuss-a-feature).
+
+Gosanja and the Rust adapter are 0.17.0, the Go adapter 0.5.0 and the
+TypeScript adapter 0.6.0. The adapter contract remains 0.9. The snapshot,
+source set, bundle, diff and structure report formats are unchanged.
 
 - `gosanja context` follows a feature across one or more definitions or files.
   It shows paths to read and separates uses within the selection from its
@@ -25,6 +35,12 @@ change may break compatibility, and an entry here says so when it does.
   it. With nothing selected, the panel beside the map lists the largest dependencies and the
   files most others depend on, counted under the test and role filters. The whole snapshot
   has no empty Definitions, Incoming and Outgoing tabs.
+
+- A folder or module in the web viewer opens on Overview, with its role, the modules or
+  folders that use it and the ones it depends on. Each opens onto the definitions used and
+  their lines. A file links up to the module that owns it, or to its folder when no module
+  does. The source of a selected folder or module is now the second tab. A map of modules
+  starts with the list of them and their roles.
 
 ## 0.16.0
 

@@ -24,7 +24,7 @@ test("a count names its sites, its tests and the roles it is limited to", () => 
       "관계별 첫 위치 · 테스트 포함",
       "관계별 첫 위치 · 테스트 제외",
       "모든 위치 · 테스트 파일 제외",
-      "모든 위치 · 테스트 파일 제외 · 고른 역할만",
+      "모든 위치 · 테스트 파일 제외 · 고른 종류만",
     ],
   );
 });

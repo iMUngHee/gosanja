@@ -172,6 +172,14 @@ impl ReportedSnapshot {
             .flat_map(|report| report.rules.iter().map(|rule| rule.name.as_str()))
     }
 
+    /// What a declared module is responsible for, in the words of the verified policy.
+    #[must_use]
+    pub fn module_description(&self, name: &str) -> Option<&str> {
+        let report = self.policy.as_ref().ok()?.as_ref()?;
+        let module = report.modules.iter().find(|module| module.name == name)?;
+        module.description.as_deref()
+    }
+
     /// Builds a Summary with the file membership and test classification of a verified rule.
     ///
     /// # Errors

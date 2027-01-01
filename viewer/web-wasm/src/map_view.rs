@@ -1,4 +1,5 @@
 mod definitions;
+mod parts;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -240,6 +241,10 @@ pub enum MapAction {
         bookmark: MapLegacySelection,
     },
     Dependencies(MapDependencyRequest),
+    /// The modules and folders a file, folder or module exchanges references with.
+    Parts {
+        selection: MapSelectionKey,
+    },
     DefinitionIdentity {
         path: String,
         key: String,
@@ -258,6 +263,7 @@ impl MapAction {
                 matches!(dependency.selection, MapSelectionKey::Direction { .. })
             }
             Self::DefinitionIdentity { .. }
+            | Self::Parts { .. }
             | Self::Cycles { .. }
             | Self::Gaps { .. }
             | Self::GapEvidence { .. }
@@ -275,6 +281,9 @@ pub struct MapDependencyRequest {
     group: Option<MapDependencyGroupKey>,
     #[serde(default)]
     grouping: Option<MapEvidenceGrouping>,
+    /// Keeps only references to or from one part that `Parts` lists for the selection.
+    #[serde(default)]
+    part: Option<MapKey>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Tsify)]
@@ -339,6 +348,9 @@ pub struct MapSceneCardDetails {
     hidden_test_files: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     representative_file: Option<String>,
+    /// What a declared module is responsible for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     policy_frame: Option<MapPolicyFrame>,
 }
@@ -596,6 +608,7 @@ pub enum MapReply {
         next: Option<usize>,
         total: usize,
     },
+    Parts(parts::MapParts),
     PolicyDirection {
         evidence: MapPolicyDirection,
     },
@@ -650,6 +663,22 @@ pub(crate) fn project(
         } else {
             ReferenceFilter::All
         };
+        let basis = parts::PartBasis {
+            summary: &summary,
+            tests,
+            roles: &request.roles,
+        };
+        match &request.action {
+            MapAction::Parts { selection } => {
+                return parts::relations(snapshot, basis, report, selection);
+            }
+            MapAction::Dependencies(dependency) => {
+                if let Some(part) = &dependency.part {
+                    return parts::dependencies(snapshot, basis, dependency, part);
+                }
+            }
+            _ => {}
+        }
         let parent_view = summary.view(parent.native(), tests)?;
         let chosen_cycle = cycle.and_then(|id| parent_view.cycle_by_id(id));
         let cycle_view = chosen_cycle.as_ref().map(Cycle::view);
@@ -686,7 +715,9 @@ pub(crate) fn project(
             },
         };
         match &request.action {
-            MapAction::DefinitionIdentity { .. } => Err(SummaryError::UnknownScope),
+            MapAction::DefinitionIdentity { .. } | MapAction::Parts { .. } => {
+                Err(SummaryError::UnknownScope)
+            }
             MapAction::Scene => scene(
                 &summary,
                 view,
@@ -1004,6 +1035,7 @@ fn scene(
                 recorded_gaps: detail.recorded_gaps,
                 hidden_test_files: detail.hidden_test_files,
                 representative_file: detail.representative_file.map(str::to_owned),
+                description: parts::description(report.map(|(report, _)| report), item.id),
                 policy_frame: None,
             }
         })
@@ -1243,6 +1275,7 @@ fn apply_policy(
                 recorded_gaps,
                 hidden_test_files,
                 representative_file: None,
+                description: None,
                 policy_frame: Some(MapPolicyFrame::Fixed),
             });
         }

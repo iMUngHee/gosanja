@@ -5,7 +5,7 @@ use gosanja_viewer_model::diff::TestView;
 use gosanja_viewer_model::structure::summary::{
     ComparisonIssue, CycleCounts, DependencyGrouping, DependencyItem, DependencySelection,
     ItemCounts, MapGrouping, MapItemId, MapQuery, PolicyModule, PolicyTestFiles, ReferenceBasis,
-    ReferenceFilter, Scope, Summary, SummaryOptions,
+    ReferenceFilter, Scope, Summary, SummaryError, SummaryOptions, SummaryView,
 };
 use gosanja_viewer_model::structure::summary::{
     DeclaredDirection, EvidenceScope, GroupMembership, ObservationKind, ObservedDirection,
@@ -1289,6 +1289,209 @@ fn filtered_fan_in_counts_only_files_that_use_a_selected_role() {
         ranked(ReferenceFilter::ExcludeTests, &[RefRole::Read])[0],
         (A, 1)
     );
+}
+
+/// A part, the references it exchanges and the definitions behind them.
+type PartRow = (String, usize, Vec<(String, usize)>);
+
+fn part_row(part: MapItemId<'_>, names: &[(&str, usize)]) -> PartRow {
+    let counted = names.iter().map(|&(key, count)| (key.to_owned(), count));
+    let references = names.iter().map(|(_, count)| count).sum();
+    (format!("{part:?}"), references, counted.collect())
+}
+
+fn part_rows(
+    view: &SummaryView<'_, '_>,
+    selection: DependencySelection<'_>,
+    direction: Direction,
+    roles: &[gosanja_schema::snapshot::RefRole],
+) -> Vec<PartRow> {
+    let rows = view.part_relations(selection, direction, roles).unwrap();
+    rows.into_iter()
+        .map(|row| {
+            let names = row.definitions.iter();
+            let names = names.map(|&(key, count)| (key.to_owned(), count));
+            (format!("{:?}", row.part), row.references, names.collect())
+        })
+        .collect()
+}
+
+#[test]
+fn neighbouring_parts_are_modules_then_folders_and_break_down_inside_the_same_module() {
+    use gosanja_schema::snapshot::RefRole;
+
+    let file = DependencySelection::File;
+    let scope = DependencySelection::Scope;
+    let (incoming, outgoing) = (Direction::Incoming, Direction::Outgoing);
+    let (module, folder) = (MapItemId::PolicyModule, MapItemId::Directory);
+
+    let snapshot = fixture(false, "fixture", "present");
+    let layered = summary(&snapshot, Some(&TEST_PATHS));
+    let all = layered.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    assert_eq!(all.home(scope), Ok(None));
+    assert_eq!(all.home(file(A)), Ok(Some(module("app"))));
+    assert_eq!(all.home(file(TEST)), Ok(Some(folder("lib/tests"))));
+    assert_eq!(all.home(file("absent.rs")), Err(SummaryError::UnknownScope));
+    assert_eq!(
+        part_rows(&all, file(A), outgoing, &[]),
+        [
+            part_row(module("service"), &[("c", 2), ("c2", 1)]),
+            part_row(MapItemId::File(B), &[("b", 2)]),
+        ]
+    );
+    assert_eq!(
+        part_rows(&all, file(A), outgoing, &[RefRole::Write]),
+        [
+            part_row(module("service"), &[("c2", 1)]),
+            part_row(MapItemId::File(B), &[("b", 2)]),
+        ],
+        "other parts come before the files around the selection"
+    );
+
+    let service = layered
+        .view(Scope::PolicyModule("service"), ReferenceFilter::All)
+        .unwrap();
+    assert_eq!(service.home(scope), Ok(Some(module("service"))));
+    assert_eq!(
+        part_rows(&service, scope, incoming, &[]),
+        [
+            part_row(module("app"), &[("c", 4), ("c2", 1)]),
+            part_row(folder("lib/tests"), &[("c", 1)]),
+            part_row(folder("other"), &[("c", 1)]),
+        ]
+    );
+    let shown = layered
+        .view(
+            Scope::PolicyModule("service"),
+            ReferenceFilter::ExcludeTests,
+        )
+        .unwrap();
+    assert_eq!(part_rows(&shown, scope, incoming, &[]).len(), 1);
+    assert_eq!(part_rows(&shown, scope, outgoing, &[]), []);
+
+    let lib = layered
+        .view(Scope::Directory("lib"), ReferenceFilter::All)
+        .unwrap();
+    assert_eq!(lib.home(scope), Ok(Some(folder("lib"))));
+    assert_eq!(
+        part_rows(&lib, scope, incoming, &[])[1].0,
+        format!("{:?}", folder("other"))
+    );
+    assert_eq!(
+        part_rows(&lib, scope, incoming, &[])[2].0,
+        format!("{:?}", module("service"))
+    );
+}
+
+#[test]
+fn a_part_is_the_module_that_alone_owns_every_selected_file() {
+    let snapshot = fixture(false, "fixture", "present");
+    let scope = DependencySelection::Scope;
+    let shared = PolicyModule {
+        name: "service",
+        declaration: "everything",
+        files: &[A, B, C],
+    };
+    let wide = snapshot
+        .summary(SummaryOptions {
+            modules: &[shared],
+            test_files: None,
+        })
+        .unwrap();
+    let app = wide
+        .view(Scope::Directory("app"), ReferenceFilter::All)
+        .unwrap();
+    assert_eq!(
+        app.home(scope),
+        Ok(Some(MapItemId::PolicyModule("service")))
+    );
+    assert_eq!(
+        part_rows(&app, scope, Direction::Outgoing, &[])[0].0,
+        format!("{:?}", MapItemId::Directory("lib"))
+    );
+
+    let twice = PolicyModule {
+        name: "app",
+        ..shared
+    };
+    let unclear = snapshot
+        .summary(SummaryOptions {
+            modules: &[shared, twice],
+            test_files: None,
+        })
+        .unwrap();
+    let view = unclear.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    assert_eq!(
+        view.home(DependencySelection::File(C)),
+        Ok(Some(MapItemId::Directory("lib")))
+    );
+}
+
+#[test]
+fn a_folder_that_the_module_shares_with_unowned_files_is_one_part() {
+    let snapshot = fixture(false, "fixture", "present");
+    let owner = PolicyModule {
+        name: "service",
+        declaration: "lib/ + other/tests.rs",
+        files: &[C, TEST, UNUSED, TEST_RS],
+    };
+    let summary = snapshot
+        .summary(SummaryOptions {
+            modules: &[owner],
+            test_files: None,
+        })
+        .unwrap();
+    let lib = summary
+        .view(Scope::Directory("lib"), ReferenceFilter::All)
+        .unwrap();
+    let (scope, incoming) = (DependencySelection::Scope, Direction::Incoming);
+    assert_eq!(
+        lib.home(scope),
+        Ok(Some(MapItemId::PolicyModule("service")))
+    );
+    let other = MapItemId::Directory("other");
+    assert_eq!(
+        part_rows(&lib, scope, incoming, &[]),
+        [
+            part_row(MapItemId::Directory("app"), &[("c", 4), ("c2", 1)]),
+            part_row(other, &[("c", 2)]),
+        ]
+    );
+    let grouping = DependencyGrouping::ReferencedDefinition;
+    let opened = lib.part_dependencies(scope, incoming, other, grouping, &[]);
+    assert_eq!(opened.unwrap().references, 2);
+}
+
+#[test]
+fn one_neighbouring_part_opens_exactly_the_references_it_counts() {
+    let snapshot = fixture(false, "fixture", "present");
+    let summary = summary(&snapshot, Some(&TEST_PATHS));
+    let view = summary.view(Scope::Snapshot, ReferenceFilter::All).unwrap();
+    for direction in [Direction::Incoming, Direction::Outgoing] {
+        for path in [A, B, C] {
+            let selection = DependencySelection::File(path);
+            let parts = view.part_relations(selection, direction, &[]).unwrap();
+            let mut references = 0;
+            for row in &parts {
+                let opened = view
+                    .part_dependencies(
+                        selection,
+                        direction,
+                        row.part,
+                        DependencyGrouping::ReferencedDefinition,
+                        &[],
+                    )
+                    .unwrap();
+                assert_eq!(opened.references, row.references);
+                let groups = opened.groups(PageRequest::default()).unwrap();
+                assert_eq!(groups.total, row.definitions.len());
+                references += row.references;
+            }
+            let grouping = DependencyGrouping::DependingFile;
+            let whole = view.dependencies(selection, direction, grouping).unwrap();
+            assert_eq!(references, whole.references);
+        }
+    }
 }
 
 #[test]

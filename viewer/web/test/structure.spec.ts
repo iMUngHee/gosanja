@@ -453,8 +453,10 @@ test("the overview opens the file most others depend on", async ({ page }) => {
   await first.focus();
   await first.press("Enter");
   await expect(source(page)).toBeVisible();
-  await expect(tabs.first()).toHaveText("Source");
-  await expect(tabs).toHaveCount(4);
+  await expect(panel(page).getByRole("tab", { selected: true })).toHaveText(
+    "Source",
+  );
+  await expect(tabs).toHaveCount(5);
   await expect
     .poll(() => address(page).map.selection)
     .toEqual({ kind: "file", path: "kit/src/lib.rs" });
@@ -534,7 +536,9 @@ test("selection paints in its first frame while the inspector waits for dependen
   await expect.poll(worker.count).toBeGreaterThan(0);
   const selectedFrame = await canvas(page).getAttribute("data-painted-frame");
   await worker.release();
-  await expect(panel(page).locator(".map-selection-totals")).toBeVisible();
+  await expect(
+    panel(page).getByRole("tab", { name: "Outgoing" }),
+  ).toContainText(/\d/);
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>
@@ -581,7 +585,9 @@ test("the map retains its canvas while projection and layout are pending", async
     panel(page).locator(".map-scope-facts .map-scope-count-placeholder"),
   ).toBeVisible();
   await expect(
-    panel(page).locator(".map-source-tab .map-scope-count-placeholder"),
+    panel(page)
+      .getByRole("tabpanel", { name: "Overview" })
+      .locator(".map-scope-count-placeholder"),
   ).toBeVisible();
   expect(await surface.boundingBox()).toEqual(initial);
   await worker.release();
@@ -615,6 +621,10 @@ test("the tree opens a directory entry and browser history restores the entered 
   await openSnapshotUrl(page, "/bundle/example.gj");
   await expect(canvas(page)).toHaveAttribute("data-ready", "true");
   await explorer(page).getByRole("row", { name: "src", exact: true }).click();
+  const tab = (name: string) => panel(page).getByRole("tab", { name });
+  await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+  await expect(source(page)).toHaveCount(0);
+  await tab("Source").click();
   await expect(source(page)).toContainText("src/lib.rs");
   await expect(page.getByText("SHA-256 verified")).toBeVisible();
   await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
@@ -1780,6 +1790,10 @@ test("choosing a policy module opens its verified representative and restores it
   await openSnapshotUrl(page, "/bundle/example.gj");
   await expect(canvas(page)).toHaveAttribute("data-ready", "true");
   await pick(page, "entry");
+  const tab = (name: string) => panel(page).getByRole("tab", { name });
+  await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page)).toContainText("Calls the renderer.");
+  await tab("Source").click();
   await expect(source(page)).toContainText("src/lib.rs");
   await expect(source(page)).toContainText("SHA-256 verified");
   const selection = {
@@ -1792,6 +1806,7 @@ test("choosing a policy module opens its verified representative and restores it
   await expect(source(page)).toContainText("SHA-256 verified");
   await expect.poll(() => address(page).map.selection).toEqual(selection);
   await pick(page, "views");
+  await tab("Source").click();
   await expect(
     panel(page).getByText(/No representative file could be determined/),
   ).toBeVisible();
@@ -1805,6 +1820,227 @@ test("choosing a policy module opens its verified representative and restores it
     page.locator(".map-explorer").getByRole("searchbox"),
   ).toBeFocused();
   await expect(source(page)).toBeHidden();
+});
+
+test("a file leads up to its module and each neighbour down to the lines that use it", async ({
+  page,
+}) => {
+  await page.route("**/bundle/example.gj", (route) =>
+    route.fulfill({
+      path: resolve(fixtures, "snapshot-structure-report/example.gj"),
+      contentType: "application/octet-stream",
+    }),
+  );
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+  const modules = panel(page).getByRole("region", {
+    name: "Modules and their roles",
+  });
+  await expect(modules.getByRole("button")).toHaveText([
+    /entry\s*Calls the renderer\./,
+    /views/,
+  ]);
+  await explorer(page).getByRole("button", { name: "Expand src" }).click();
+  await explorer(page)
+    .getByRole("row", { name: "views.rs", exact: true })
+    .click();
+  await expect(source(page)).toContainText("src/views.rs");
+  await panel(page).getByRole("tab", { name: "Overview" }).click();
+  await expect(source(page)).toHaveCount(0);
+
+  const users = panel(page).getByRole("region", {
+    name: "Where this file is used",
+  });
+  const entry = users.getByRole("button", { name: /^entry · / });
+  await expect(entry).toHaveAccessibleName(/definitions? · \d+ sites?$/);
+  await entry.focus();
+  await entry.press("Enter");
+  await expect(users).toContainText("Calls the renderer.");
+  const group = users
+    .locator(".map-neighbor-evidence .map-evidence-rows")
+    .getByRole("button")
+    .first();
+  const name = await group.locator("span").nth(1).innerText();
+  await group.click();
+  await expect(users.getByRole("button", { name: "← " + name })).toBeVisible();
+  await users
+    .getByRole("button", { name: /^src\/lib\.rs:\d+/ })
+    .first()
+    .click();
+  await expect(source(page)).toContainText("src/lib.rs");
+  await expect(entry).toHaveAttribute("aria-expanded", "true");
+
+  await panel(page).getByRole("button", { name: "In module views" }).click();
+  const scope = { kind: "policy-module", rule: "rendering", name: "views" };
+  await expect.poll(() => address(page).map.scope).toEqual(scope);
+  const whole = panel(page).getByRole("region", {
+    name: "Where this module is used",
+  });
+  await expect(
+    whole.getByRole("button", { name: /^entry · Allowed · / }),
+  ).toBeVisible();
+  await expect(
+    panel(page)
+      .getByRole("region", { name: "What this module depends on" })
+      .getByText("No references are recorded."),
+  ).toBeVisible();
+  await page.reload();
+  await expect(whole).toBeVisible();
+  await expect(source(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
+    "views.rs",
+  );
+});
+
+test("without a policy a file leads up to its folder and apart from its neighbours", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  await pick(page, "views.rs");
+  await expect(source(page)).toBeVisible();
+  await panel(page).getByRole("tab", { name: "Overview" }).click();
+  await expect(
+    panel(page)
+      .getByRole("region", { name: "Where this file is used" })
+      .getByRole("button", { name: /^src\/lib\.rs · / }),
+  ).toBeVisible();
+  await panel(page).getByRole("button", { name: "In folder src" }).click();
+  await expect.poll(() => address(page).map.selection).toBeUndefined();
+  await expect(
+    panel(page).getByRole("region", { name: "Where this folder is used" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: /^In folder/ }),
+  ).toHaveCount(0);
+});
+
+/** Opens the map again from a link with these parts of it changed. */
+async function relink(page: Page, map: object) {
+  const link = new URL(page.url());
+  const view = address(page);
+  link.searchParams.set(
+    "view",
+    JSON.stringify({ ...view, map: { ...view.map, ...map } }),
+  );
+  await page.goto(link.href);
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+}
+
+const folder = (path: string) => ({
+  kind: "boundary",
+  scope: { kind: "directory", path },
+});
+
+test("a linked selection keeps its name while the map shows only what holds it", async ({
+  page,
+}) => {
+  const heading = panel(page).getByRole("heading", { level: 2 });
+  await openMap(page, "", "rust-flow", []);
+  await relink(page, { selection: folder("app/src") });
+  await expect(
+    panel(page).getByRole("region", { name: "Where this folder is used" }),
+  ).toBeVisible();
+  await expect(heading).toHaveText("app/src");
+  await relink(page, { selection: { kind: "file", path: "app/src/main.rs" } });
+  await expect(heading).toHaveText("main.rs");
+});
+
+test("a linked folder that the snapshot lacks says so on Overview", async ({
+  page,
+}) => {
+  await openMap(page, "", "rust-flow");
+  await relink(page, { selection: folder("gone") });
+  await expect(
+    panel(page)
+      .getByRole("tabpanel", { name: "Overview" })
+      .getByText("Evidence is unavailable in this scope."),
+  ).toBeVisible();
+});
+
+for (const saved of [undefined, "source"])
+  test(`a folder linked with ${saved ?? "no"} panel stays on Overview while its lines open`, async ({
+    page,
+  }) => {
+    await openMap(page, "kit/src", "rust-flow");
+    await relink(page, { panel: saved });
+    const users = panel(page).getByRole("region", {
+      name: "Where this folder is used",
+    });
+    const user = users.getByRole("button", { name: /^app\/src · / });
+    const groups = users.locator(".map-neighbor-evidence .map-evidence-rows");
+    await user.click();
+    await groups.getByRole("button").first().click();
+    const line = users.getByRole("button", { name: /^app\/src\/main\.rs:\d+/ });
+    await line.first().click();
+    await expect(source(page)).toContainText("app/src/main.rs");
+    await expect(
+      panel(page).getByRole("tab", { name: "Overview" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(user).toHaveAttribute("aria-expanded", "true");
+
+    // Other references may leave the line out, so the part starts over.
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Filter" })
+      .getByRole("checkbox", { name: "Import", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(source(page)).toHaveCount(0);
+    await expect(user).toHaveAttribute("aria-expanded", "true");
+    await expect(line).toHaveCount(0);
+    await expect(groups.getByRole("button").first()).toBeVisible();
+  });
+
+test("a part that only tests use closes its line with the tests and returns with them", async ({
+  page,
+}) => {
+  await openMap(page, "calls-lib/src", "rust-calls");
+  const users = panel(page).getByRole("region", {
+    name: "Where this folder is used",
+  });
+  const tests = users.getByRole("button", { name: /^calls-lib\/tests · / });
+  const evidence = users.locator(".map-neighbor-evidence");
+  await tests.click();
+  await evidence.locator(".map-evidence-rows button").first().click();
+  await users
+    .getByRole("button", { name: /^calls-lib\/tests\/mount\.rs:\d+/ })
+    .first()
+    .click();
+  await expect(source(page)).toContainText("calls-lib/tests/mount.rs");
+
+  await page
+    .getByRole("button", { name: "Includes test files", exact: true })
+    .click();
+  await expect(tests).toHaveCount(0);
+  await expect(
+    users.getByRole("button", { name: /^calls-app\/src · / }),
+  ).toBeVisible();
+  await expect(evidence).toHaveCount(0);
+  await expect(source(page)).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
+  await expect(tests).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    evidence.locator(".map-evidence-rows button").first(),
+  ).toBeVisible();
+  await expect(source(page)).toHaveCount(0);
+});
+
+test("Escape leads from the unindexed places back to Overview", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  await panel(page)
+    .getByRole("button", { name: /^Unindexed places/ })
+    .click();
+  const overview = panel(page).getByRole("tab", { name: "Overview" });
+  await expect(overview).toHaveAttribute("aria-selected", "false");
+  await canvas(page).press("Escape");
+  await expect(overview).toHaveAttribute("aria-selected", "true");
 });
 
 test("the scope inspector exposes every filtered direction with its count", async ({

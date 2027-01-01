@@ -143,6 +143,28 @@ const en = {
   dependedFiles: "Most depended-on files",
   dependingFiles: (count: string) =>
     `${count} ${count === "1" ? "file depends" : "files depend"} on it`,
+  homeModule: "In module",
+  homeFolder: "In folder",
+  rootFolder: "Root folder",
+  modules: "Modules and their roles",
+  partUsers: {
+    file: "Where this file is used",
+    folder: "Where this folder is used",
+    module: "Where this module is used",
+  },
+  partReliance: {
+    file: "What this file depends on",
+    folder: "What this folder depends on",
+    module: "What this module depends on",
+  },
+  openPart: {
+    file: "Open this file",
+    folder: "Open this folder",
+    module: "Open this module",
+  },
+  noRecordedReferences: "No references are recorded.",
+  moreNames: (count: string) => `and ${count} more`,
+  showAllParts: (count: string) => `Show all ${count}`,
   showAllDependencies: "Show all",
   showFewerDependencies: "Show less",
   gapsIncludeHiddenTests: "Includes hidden test files",
@@ -260,7 +282,7 @@ const ko: typeof en = {
   cycleExclusions: (kinds) =>
     `순환 계산에서 ${kinds} 참조를 뺐습니다. 지도에는 그대로 표시합니다.`,
   splitFilters:
-    "순환을 나누는 방향을 보려면 참조 역할 필터를 해제하고 최소 참조 수를 1로 설정하세요.",
+    "순환을 나누는 방향을 보려면 참조 종류 필터를 해제하고 최소 참조 수를 1로 설정하세요.",
   splitLimit:
     "이 순환은 파일과 방향이 많아 화면에서 분리 효과를 계산하기 어렵습니다. 스냅샷에 gosanja structure cycles를 실행하세요.",
   splitTotal: (count) => `(전체 ${count}곳)`,
@@ -348,6 +370,28 @@ const ko: typeof en = {
   largestDependencies: "참조가 많은 의존",
   dependedFiles: "가장 많이 의존받는 파일",
   dependingFiles: (count) => `파일 ${count}개가 의존`,
+  homeModule: "속한 모듈",
+  homeFolder: "속한 폴더",
+  rootFolder: "최상위 폴더",
+  modules: "모듈과 역할",
+  partUsers: {
+    file: "이 파일을 쓰는 곳",
+    folder: "이 폴더를 쓰는 곳",
+    module: "이 모듈을 쓰는 곳",
+  },
+  partReliance: {
+    file: "이 파일이 의존하는 곳",
+    folder: "이 폴더가 의존하는 곳",
+    module: "이 모듈이 의존하는 곳",
+  },
+  openPart: {
+    file: "이 파일 열기",
+    folder: "이 폴더 열기",
+    module: "이 모듈 열기",
+  },
+  noRecordedReferences: "기록된 참조가 없습니다.",
+  moreNames: (count) => `외 ${count}개`,
+  showAllParts: (count) => `${count}개 모두 보기`,
   showAllDependencies: "모두 보기",
   showFewerDependencies: "접기",
   gapsIncludeHiddenTests: "숨긴 테스트 파일 포함",
