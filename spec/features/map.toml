@@ -1,0 +1,46 @@
+[[features]]
+id = "F-MAP-001"
+title = "Keep reference sites while filtering map lines"
+rfc = [1]
+scope = ["model"]
+related = ["F-MAP-002", "F-SOURCE-001"]
+description = "Filtering by the minimum number of references affects the lines, preserving the selected definition's sites."
+
+[[features.expectations]]
+input = "Raise the minimum on a focused map of reads with test sites excluded."
+output = "The focused definition keeps two incoming and three outgoing sites at both thresholds."
+case = "focuses_on_exact_peers_and_applies_minimum_only_to_lines"
+runner = "focus"
+
+[[features]]
+id = "F-MAP-002"
+title = "Route a connection across the boundaries it crosses"
+rfc = [1]
+scope = ["map-scene"]
+related = ["F-MAP-003"]
+description = "Nested paths enter and leave only the containers separating their endpoints. Invalid graphs are rejected before routing."
+
+[[features.expectations]]
+input = "Connect items inside different nested groups."
+output = "The route crosses only the separating group boundaries."
+case = "nested_paths_cross_only_the_borders_between_the_actual_endpoints"
+runner = "layout"
+
+[[features.expectations]]
+input = "Supply a containment cycle or a direction with a missing endpoint."
+output = "Reject the graph and identify the offending item or direction."
+case = "rejects_cycles_and_missing_direction_endpoints"
+runner = "layout"
+
+[[features]]
+id = "F-MAP-003"
+title = "Pin a map item at an exact position"
+rfc = [1]
+scope = ["map-scene"]
+description = "Pinning keeps the specified position when possible and reports a conflict instead of silently moving the pin."
+
+[[features.expectations]]
+input = "Pin one of three items at a free position and then try an overlapping position."
+output = "The free position is exact. The conflict is reported and a nearby drop can be found."
+case = "pin_is_exact_conflicts_are_typed_and_a_nearby_drop_is_available"
+runner = "layout"

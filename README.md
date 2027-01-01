@@ -192,6 +192,7 @@ The [structure policy guide](docs/structure-policy.md) has the rest.
 | [docs/diff.md](docs/diff.md) | Comparing two snapshots: the command, what a row claims, candidates |
 | [docs/structure-policy.md](docs/structure-policy.md) | Declaring a structure and checking a snapshot against it |
 | [viewer/README.md](viewer/README.md) | The web viewer: building it, hosting it and reading the map |
+| [tools/cycles/](tools/cycles/README.md) | Inspect viewer feature contracts and run their Rust cases |
 | [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Rules for changing the code |
 | [docs/research/](docs/research/README.md) | The papers, tools and measurements behind the design |
 | [docs/adapters.md](docs/adapters.md) | How the engine finds and chooses installed adapters, and how to limit a run's memory and time |

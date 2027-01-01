@@ -1,0 +1,40 @@
+[[features]]
+id = "F-SOURCE-001"
+title = "Only open a file that matches the snapshot"
+rfc = [1]
+scope = ["model"]
+related = ["F-SOURCE-002"]
+description = "Source navigation refuses missing files, mismatched bytes and invalid UTF-8."
+
+[[features.expectations]]
+input = "Request source with a missing path, changed length, equal length but changed bytes, or invalid UTF-8."
+output = "Return the corresponding missing-file, size, digest or encoding error without a source view."
+case = "trust_failures_do_not_offer_a_source_view"
+runner = "source"
+
+[[features]]
+id = "F-SOURCE-002"
+title = "Keep the cursor on the same character across encodings"
+rfc = [1]
+scope = ["model"]
+description = "Positions round-trip between byte, UTF-16 and scalar columns in verified source."
+
+[[features.expectations]]
+input = "Look up valid columns in a line containing an accent, an emoji, a combining mark and a CRLF ending."
+output = "All three representations resolve to the same byte offset."
+case = "round_trips_coordinates_for_crlf_and_unicode"
+runner = "source"
+
+[[features]]
+id = "F-COMPARE-001"
+title = "Compare the parts captured on both sides"
+rfc = [1]
+scope = ["model"]
+related = ["F-MAP-001"]
+description = "When one capture lacks a language, retain the comparable directions and identify the unavailable scope."
+
+[[features.expectations]]
+input = "Compare a complete Rust and TypeScript snapshot with one missing its nested TypeScript capture."
+output = "The shared view identifies the omitted TypeScript scope and reports zero removed directions in the shared capture."
+case = "paired_map_keeps_observed_rust_directions_when_typescript_is_unavailable"
+runner = "diff"

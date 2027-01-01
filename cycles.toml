@@ -1,0 +1,20 @@
+version = 1
+
+[paths]
+features = "spec/features"
+
+[runners.source]
+package = "gosanja-viewer-model"
+test = "source"
+
+[runners.diff]
+package = "gosanja-viewer-model"
+test = "diff"
+
+[runners.focus]
+package = "gosanja-viewer-model"
+test = "definition_map"
+
+[runners.layout]
+package = "gosanja-viewer-map-scene"
+test = "compound"

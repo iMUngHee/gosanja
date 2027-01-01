@@ -26,6 +26,8 @@ if [ "$mode" = fast ]; then
     export CARGO_NET_OFFLINE=true
     stage rust-format
     rustup run "$channel" cargo fmt --all -- --check
+    stage cycles-format
+    rustup run "$channel" cargo fmt --manifest-path tools/cycles/Cargo.toml -- --check
     stage viewer-format
     rustup run "$channel" cargo fmt --manifest-path viewer/Cargo.toml --all -- --check
     exit 0
@@ -47,6 +49,12 @@ stage rust-doctests
 cargo test --locked --workspace --doc
 stage rust-audit
 cargo deny --locked check
+stage cycles
+cargo deny --manifest-path tools/cycles/Cargo.toml --locked check
+cargo fmt --manifest-path tools/cycles/Cargo.toml -- --check
+cargo clippy --locked --manifest-path tools/cycles/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path tools/cycles/Cargo.toml
+cargo run --quiet --locked --manifest-path tools/cycles/Cargo.toml -- test
 viewer/check.sh
 
 # The TypeScript adapter, in a subshell of its own. Nothing here downloads: a package missing
