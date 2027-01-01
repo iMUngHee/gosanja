@@ -1888,7 +1888,7 @@ or regions and 4 overlapping bodies.
 ### Go and TypeScript adapters (0.16.0 to 0.17.0)
 
 Both adapter trees are unchanged. The Go module used adapter 0.5.0,
-Go 1.27.4 on linux-amd64 and embedded `scip-go 0.2.10+gosanja.3`.
+Go 1.27.3 on linux-amd64 and embedded `scip-go 0.2.10+gosanja.3`.
 The TypeScript package used adapter 0.6.0, Node 26.14.0, npm 11.21.3,
 TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.23` with each
 archive's own lock. Both diffs exclude `calls` and show zero entity,
