@@ -60,11 +60,13 @@ function hasOverview(map: CompoundMapScene, { width, height }: Viewport) {
   return show;
 }
 
+type CameraFocus = Pick<DefinitionFocus, "id" | "opening">;
+
 function openCamera(
   map: CompoundMapScene,
   width: number,
   height: number,
-  focus: DefinitionFocus | undefined,
+  focus: CameraFocus | undefined,
 ) {
   if (!map.fit_initial(width, height) || !focus) return;
   if (focus.opening) {
@@ -376,8 +378,14 @@ export function CompoundMap({
   const [zoomInput, setZoomInput] = useState<string>();
   const [overview, setOverview] = useState(false);
   const [peerCues, setPeerCues] = useState<PeerCue[]>([]);
-  const focusRequest = useRef(definitionFocus);
-  focusRequest.current = definitionFocus;
+  const focusRequest = useRef<CameraFocus | undefined>(undefined);
+  focusRequest.current =
+    definitionFocus ??
+    (!history &&
+    selected?.kind === "card" &&
+    items[selected.id]?.kind === "file"
+      ? selected
+      : undefined);
   const preview = useRef<HTMLSpanElement>(null);
   const previewFrame = useRef<number | undefined>(undefined);
   const localSelection = useRef<

@@ -72,6 +72,7 @@ async function openLargeFolderFixture(
   page: Page,
   fromAddress = false,
   hideTests = false,
+  selectedFile?: string,
 ) {
   const direct = Array.from({ length: 92 }, (_, index) => {
     const suffix = "x".repeat(index % 33);
@@ -170,6 +171,9 @@ async function openLargeFolderFixture(
       offset: 0,
       hideTests,
       map: {
+        selection: selectedFile
+          ? { kind: "file", path: selectedFile }
+          : undefined,
         scope: fromAddress
           ? { kind: "directory", path: directory }
           : { kind: "snapshot" },
@@ -1883,4 +1887,32 @@ test("an incomplete structure report names the missing file and lets the user op
   await showSummary(page);
   await expect(page.getByText(/Missing structure-report.json/)).toHaveCount(0);
   await expect(page.locator("table.summary-rules")).toBeVisible();
+});
+
+test("a bookmark shows the selected card in a large folder", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const paint = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, width) {
+      if (text.startsWith("card_66")) {
+        const point = this.getTransform().transformPoint({ x, y });
+        if (
+          point.x >= 0 &&
+          point.y >= 0 &&
+          point.x < this.canvas.width &&
+          point.y < this.canvas.height
+        )
+          this.canvas.dataset.cardVisible = text;
+      }
+      paint.call(this, text, x, y, width);
+    };
+  });
+  await openLargeFolderFixture(page, true, false, "wide/card_66.rs");
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
+  await expect(canvas(page)).toHaveAttribute("data-card-visible", "card_66.rs");
 });
