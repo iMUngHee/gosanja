@@ -882,6 +882,7 @@ fn context_leads_with_the_attached_modules_or_their_folders_and_compacts_repeate
     let plain = context("snapshot-bundle/example.gj", &["src/views.rs"]);
     assert!(plain.starts_with("Related parts · folders"));
     assert!(plain.contains("folder src/"), "{plain}");
+    assert!(plain.contains("file src/lib.rs → folder src/"), "{plain}");
     let all = context("go-flow/expected", &["flow.go", "--all"]);
     assert_eq!(
         section(&all, "Within the selection")

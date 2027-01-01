@@ -11,6 +11,7 @@ use crate::structure::Modules;
 enum Part<'a> {
     Module(&'a str),
     Folder(&'a str),
+    File(&'a str),
 }
 
 impl<'a> Part<'a> {
@@ -24,6 +25,7 @@ impl<'a> Part<'a> {
     fn label(self) -> String {
         match self {
             Self::Module(name) => format!("module {name}"),
+            Self::File(name) => format!("file {name}"),
             Self::Folder(name) => format!("folder {name}/"),
         }
     }
@@ -57,7 +59,17 @@ pub(super) fn write(
             site, file, target, ..
         } in links
         {
-            let pair = (Part::of(site.file, groups), Part::of(file, groups));
+            let from = Part::of(site.file, groups);
+            let to = Part::of(file, groups);
+            let pair = if from == to {
+                match name {
+                    "In" => (Part::File(site.file), to),
+                    "Out" => (from, Part::File(file)),
+                    _ => (Part::File(site.file), Part::File(file)),
+                }
+            } else {
+                (from, to)
+            };
             let counts: &mut Counts<'_> = pairs.entry(pair).or_default();
             counts.definitions.insert(target);
             counts.lines += 1;

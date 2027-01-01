@@ -37,7 +37,7 @@ browser handoff in the host, which lies outside this Rust index.
 
 **Related parts** groups directed links by the first module or workspace
 package rule of the verified attachment. A file with no unique owner uses
-its folder. Each row counts distinct target definitions and use lines per
+its folder. Inside one part, the other file is named. Each row counts distinct target definitions and use lines per
 definition pair. One line using two targets contributes twice. These are
 the context links, independent of which relations the rule checks. Marked
 test uses stay in their own list. The first five pairs per direction are
