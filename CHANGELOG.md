@@ -8,10 +8,17 @@ change may break compatibility, and an entry here says so when it does.
 
 - `gosanja context` follows a feature across one or more definitions or files.
   It shows paths to read and separates uses within the selection from its
-  users, dependencies and tests.
+  users, dependencies and tests. It groups them by verified module when
+  available and by folder otherwise, keeping files visible within a group.
 
 - The web viewer opens a bundled Rust example directly on the dependency
   between two files, with the selected file's source beside the map.
+  On narrow screens the map and the source each use the full panel width.
+
+- The viewer can follow a question through a sequence of source locations.
+  Use `npm run discussion` in the built web viewer to export the notes,
+  a packed snapshot and the viewer together. The notes belong to that
+  exact snapshot. The export can contain the original source files.
 
 ## 0.16.0
 
