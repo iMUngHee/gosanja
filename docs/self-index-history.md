@@ -1838,3 +1838,72 @@ compiler, the indexer, a sort or a destructuring reads, a class whose
 `new` counts for its constructor, two methods that the indexer calls
 through an interface, and names in the declarations of foreign modules.
 All gaps are open calls.
+
+## diff (0.16.0 -> 0.17.0, tool-version: 0.17.0)
+
+Measured on 2027-01-01 on Linux x86-64. The sources are `v0.16.0`
+(`0aa686833c509c8e3e4ee79aed60521419646911`) and the 0.17.0 engine
+and adapter source commit `4c76f660118216224979efa30b1d247176a476de`.
+Gosanja 0.17.0 and its explicit adapters indexed both Git archives with
+base and syntax, without sources or structure reports. Each run used
+a separate cache and output directory. The snapshot schema is 0.11,
+the diff schema 0.12 and the adapter contract 0.9.
+
+All 12 snapshots validated against their roots with both requested
+layers present. Both runs of each snapshot and each of the 3 diffs
+produced byte-identical output.
+
+### Rust workspace (0.16.0 to 0.17.0)
+
+Both sources used Rust adapter 0.17.0, Cargo and rustc 1.99.1 and
+`rust-analyzer 0.0.374+gosanja.1` on `x86_64-unknown-linux-gnu`.
+The separate viewer workspace and the vendored analyser contributed
+no files. The diff excludes `calls` and `test`.
+
+| Measure | 0.16.0 | 0.17.0 |
+| --- | ---: | ---: |
+| Indexed files | 278 | 280 |
+| Entities | 7,092 | 7,137 |
+| Externals | 2,348 | 2,353 |
+| Relations | 108,390 | 109,006 |
+| Source module pairs | 372 | 373 |
+| Unreferenced definition candidates | 81 | 84 |
+| Gaps | 7,673 | 7,719 |
+| Open calls | 108 | 108 |
+
+The two new files implement `gosanja context` in the CLI. The diff
+adds 45 entities, 5 externals and 616 relations, changes 8 entities
+and removes nothing. It finds no rename candidates. The impact module
+uses the structure command's verified module membership to group
+references by responsibility. This is the sole new source module pair.
+The three new unreferenced candidates are the payload fields of the
+module, folder and file variants of `Part`. The label formatter reads
+all three by destructuring them.
+
+Opaque regions rose from 7,529 to 7,575. The added regions are in
+the two context files (22), the input reader (1) and CLI tests (23).
+Both runs report 108 open calls, 17 unanchored rows, 15 skipped files
+or regions and 4 overlapping bodies.
+
+### Go and TypeScript adapters (0.16.0 to 0.17.0)
+
+Both adapter trees are unchanged. The Go module used adapter 0.5.0,
+Go 1.27.4 on linux-amd64 and embedded `scip-go 0.2.10+gosanja.3`.
+The TypeScript package used adapter 0.6.0, Node 26.14.0, npm 11.21.3,
+TypeScript 6.0.3 and `scip-typescript 0.6.2+gosanja.23` with each
+archive's own lock. Both diffs exclude `calls` and show zero entity,
+external or relation changes and no rename candidates.
+
+| Measure | Go 0.16.0 | Go 0.17.0 | TypeScript 0.16.0 | TypeScript 0.17.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed files | 60 | 60 | 81 | 81 |
+| Entities | 801 | 801 | 2,586 | 2,586 |
+| Externals | 695 | 695 | 798 | 798 |
+| Relations | 9,238 | 9,238 | 8,434 | 8,434 |
+| Source module pairs | 25 | 25 | 44 | 44 |
+| Unreferenced definition candidates | 0 | 0 | 61 | 61 |
+| Gaps | 37 | 37 | 15 | 15 |
+| Open calls | 23 | 23 | 15 | 15 |
+
+The remaining Go gaps are 13 overlapping bodies and one skipped file.
+All TypeScript gaps are open calls.
