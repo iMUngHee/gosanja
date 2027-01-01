@@ -86,6 +86,60 @@ fn parse_policy(config: &Path, bytes: String) -> Result<(Policy, String), Failur
     Ok((policy, bytes))
 }
 
+/// Group the files as in the first module rule. A file with multiple owners
+/// has no single module to speak for it.
+#[derive(Default)]
+pub(super) struct Modules {
+    pub rule: Option<String>,
+    pub owners: std::collections::BTreeMap<String, String>,
+    pub descriptions: std::collections::BTreeMap<String, String>,
+}
+
+pub(super) fn modules(
+    path: &Path,
+    input: &Checked,
+    bytes: Option<String>,
+) -> Result<Modules, Failure> {
+    let Some(bytes) = bytes else {
+        return Ok(Modules::default());
+    };
+    let (policy, _) = parse_policy(path, bytes)?;
+    let Some(rule) = policy
+        .rules
+        .iter()
+        .find(|rule| rule.group_by != policy::GroupBy::File)
+    else {
+        return Ok(Modules::default());
+    };
+    let graph = projection::build((&input.snapshot).into(), &policy, rule, true, true);
+    let mut groups = Modules {
+        rule: Some(rule.name.clone()),
+        ..Modules::default()
+    };
+    let mut membership = graph.files;
+    if let Some(packages) = graph.package_files {
+        membership.clear();
+        for (id, files) in packages.into_iter().enumerate() {
+            for file in files {
+                membership.entry(file).or_default().push(id);
+            }
+        }
+    }
+    for (file, ids) in membership {
+        if let [id] = ids.as_slice() {
+            groups
+                .owners
+                .insert(file.to_owned(), graph.nodes[*id].to_owned());
+        }
+    }
+    for module in policy.modules {
+        if let Some(description) = module.description {
+            groups.descriptions.insert(module.name, description);
+        }
+    }
+    Ok(groups)
+}
+
 struct Candidate {
     current: Checked,
     policy: Policy,

@@ -100,6 +100,8 @@ allowed = [
   { from = "input", to = "command" },
   { from = "impact", to = "command" },
   { from = "impact", to = "input" },
+  # Context uses the same verified module membership as the structure commands.
+  { from = "impact", to = "structure" },
   { from = "structure", to = "command" },
   { from = "structure", to = "input" },
   { from = "structure", to = "policy" },

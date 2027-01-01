@@ -866,3 +866,39 @@ fn context_follows_an_exact_definition_and_distinguishes_calls_from_references()
     assert!(refusal(&["context", path, "absent.go"]).contains("absent.go"));
     assert!(refusal(&["context", path]).contains("context"));
 }
+
+#[test]
+fn context_leads_with_the_attached_modules_or_their_folders_and_compacts_repeated_uses() {
+    let attached = context("snapshot-structure-report/example.gj", &["src/views.rs"]);
+    assert!(
+        attached.starts_with("Related parts · rendering"),
+        "{attached}"
+    );
+    assert!(
+        attached.contains("module entry → module views"),
+        "{attached}"
+    );
+    assert!(attached.contains("Calls the renderer."), "{attached}");
+    let plain = context("snapshot-bundle/example.gj", &["src/views.rs"]);
+    assert!(plain.starts_with("Related parts · folders"));
+    assert!(plain.contains("folder src/"), "{plain}");
+    let all = context("go-flow/expected", &["flow.go", "--all"]);
+    assert_eq!(
+        section(&all, "Within the selection")
+            .lines()
+            .filter(|line| line.contains("Flow at ") && line.contains("calls seed at "))
+            .count(),
+        8
+    );
+    let file = context("go-flow/expected", &["flow.go"]);
+    let internal = section(&file, "Within the selection");
+    assert_eq!(
+        internal
+            .lines()
+            .filter(|line| line.contains("Flow at ") && line.contains("calls seed at "))
+            .count(),
+        1,
+        "{internal}"
+    );
+    assert!(internal.contains("8 use lines"), "{internal}");
+}

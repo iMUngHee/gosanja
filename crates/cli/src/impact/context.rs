@@ -10,7 +10,9 @@ use super::graph::{Graph, Kind, Use, number};
 use super::target::{self, Targets};
 use super::unknown;
 use crate::command::{Failure, Options, REFUSED, fail, usage, written};
-use crate::input::checked;
+use crate::input::checked_with_optional_policy;
+
+mod parts;
 
 pub(crate) fn context(options: &Options) -> Result<(), Failure> {
     let [path, texts @ ..] = options.positional.as_slice() else {
@@ -26,14 +28,16 @@ pub(crate) fn context(options: &Options) -> Result<(), Failure> {
         .map(|text| text.to_str())
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| usage("a definition or file must be UTF-8"))?;
-    let input = checked(path)?;
+    let (input, bytes) = checked_with_optional_policy(path)?;
+    let modules = crate::structure::modules(path, &input, bytes)?;
     let graph = Graph::new(&input.snapshot);
     let selection =
         target::find(&input.snapshot, &graph, &texts).map_err(|why| fail(REFUSED, why))?;
     let view = Context::new(&input.snapshot, &graph, &selection);
     let mut out = io::stdout().lock();
     written(
-        view.write(&mut out, &graph, options.has("--all"))
+        parts::write(&mut out, &view, &modules, options.has("--all"))
+            .and_then(|()| view.write(&mut out, &graph, options.has("--all")))
             .and_then(|()| writeln!(out, "\nRead from snapshot {}", input.snapshot_id))
             .and_then(|()| out.flush()),
     )
@@ -135,26 +139,29 @@ impl<'a> Context<'a> {
             }
         }
         let mut shown = BTreeSet::new();
-        // Follow an internal step first, then include work delegated directly.
-        for step in self.internal.iter().chain(&self.outgoing) {
+        // Give each entry a turn before filling the remaining slots.
+        let mut used = BTreeSet::new();
+        let steps = self.internal.iter().chain(&self.outgoing);
+        let valid = steps.filter(|link| {
+            link.callable
+                && link.site.carries
+                && link.site.from != link.target
+                && entries
+                    .get(link.site.from)
+                    .is_some_and(|first| first.site.from != link.target)
+        });
+        for step in valid
+            .clone()
+            .filter(|step| used.insert(step.site.from))
+            .chain(valid)
+        {
             let from = step.site.from;
-            let Some(first) = entries.get(from) else {
-                continue;
-            };
-            if !step.callable
-                || !step.site.carries
-                || step.target == from
-                || step.target == first.site.from
-                || !shown.insert((from, step.target))
-            {
+            let first = entries[from];
+            if !shown.insert((from, step.target)) {
                 continue;
             }
             if shown.len() == 1 {
-                writeln!(
-                    out,
-                    "
-Paths to read · arrows include references"
-                )?;
+                writeln!(out, "\nPaths to read · arrows include references")?;
             }
             write!(
                 out,
@@ -187,7 +194,7 @@ Paths to read · arrows include references"
     fn write(&self, out: &mut impl Write, graph: &Graph<'a>, all: bool) -> io::Result<()> {
         writeln!(
             out,
-            "Recorded links between definitions, not execution order. Each location is a reading point."
+            "\nRecorded links between definitions, not execution order."
         )?;
         self.paths(out, graph)?;
         for (name, links) in [
@@ -197,8 +204,28 @@ Paths to read · arrows include references"
             ("From tests", &self.tests),
         ] {
             writeln!(out, "\n{name} ({})", links.len())?;
-            let limit = if all { links.len() } else { 10 };
-            for link in links.iter().take(limit) {
+            let key =
+                |link: &Link<'a>| (link.site.from, link.site.file, link.target, link.site.kind);
+            let mut counts = BTreeMap::new();
+            for link in links {
+                *counts.entry(key(link)).or_insert(0usize) += 1;
+            }
+            let mut seen = BTreeSet::new();
+            let mut displayed = 0;
+            for link in links {
+                if !all && !seen.insert(key(link)) {
+                    continue;
+                }
+                if !all && seen.len() > 10 {
+                    break;
+                }
+                let count = if all { 1 } else { counts[&key(link)] };
+                displayed += count;
+                let more = if count > 1 {
+                    format!(" · {count} use lines")
+                } else {
+                    String::new()
+                };
                 let site = link.site;
                 let action = match site.kind {
                     Kind::Call => "calls",
@@ -207,7 +234,7 @@ Paths to read · arrows include references"
                 };
                 writeln!(
                     out,
-                    "  {} at {}:{} {action} {} at {}:{}",
+                    "  {} at {}:{} {action} {} at {}:{}{more}",
                     graph.name(site.from),
                     site.file,
                     number(site.line),
@@ -216,8 +243,8 @@ Paths to read · arrows include references"
                     number(link.line)
                 )?;
             }
-            if links.len() > limit {
-                writeln!(out, "  {} more with --all", links.len() - limit)?;
+            if links.len() > displayed {
+                writeln!(out, "  {} more with --all", links.len() - displayed)?;
             }
         }
         writeln!(

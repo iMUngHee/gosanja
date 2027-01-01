@@ -20,6 +20,23 @@ pub(super) fn checked(path: &Path) -> Result<Checked, Failure> {
     read(path).map(|(snapshot, _, _)| snapshot)
 }
 
+/// Only graph-bound attachments can supply context. A loose policy next to a
+/// directory snapshot may have been written for a different revision.
+pub(super) fn checked_with_optional_policy(
+    path: &Path,
+) -> Result<(Checked, Option<String>), Failure> {
+    let (snapshot, mut input, files) = read(path)?;
+    let failed = |error| fail(INPUT_FAILED, format!("{}: {error}", path.display()));
+    let policy = if input.structure_layout().map_err(failed)?
+        == gosanja_core::bundle::StructureLayout::Attached
+    {
+        Some(input.attached_policy(&files).map_err(failed)?)
+    } else {
+        None
+    };
+    Ok((snapshot, policy))
+}
+
 pub(super) fn checked_with_policy(path: &Path) -> Result<(Checked, (Instant, String)), Failure> {
     let (snapshot, mut input, files) = read(path)?;
     let start = Instant::now();

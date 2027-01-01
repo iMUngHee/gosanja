@@ -35,6 +35,14 @@ selection. The browser sends the result to a separate layout engine. To understa
 placement, follow `map-scene/src/compound.rs` in the same snapshot. Verify the
 browser handoff in the host, which lies outside this Rust index.
 
+**Related parts** groups directed links by the first module or workspace
+package rule of the verified attachment. A file with no unique owner uses
+its folder. Each row counts distinct target definitions and use lines per
+definition pair. One line using two targets contributes twice. These are
+the context links, independent of which relations the rule checks. Marked
+test uses stay in their own list. The first five pairs per direction are
+shown in order of target count, then use count.
+
 **Paths to read** joins uses by definition key. It shows up to six examples
 entering a function and continuing to another, preferring internal steps, with
 one possible further step out. Each location is the use on the corresponding
@@ -42,7 +50,9 @@ arrow. A path can include a reference to a function passed as data. Different
 steps can depend on incompatible conditions.
 
 The four lists separate incoming, internal, outgoing and marked test uses.
-They show up to ten links each. `--all` expands those lists. A link identifies
+They show up to ten pairs each, grouping repeated uses of the same kind
+in a file by source and target definition. `--all` expands the lists to
+individual lines and shows every pair of parts. A link identifies
 the use line and the first recorded definition location, even for a name with
 several declarations. A call takes precedence over a reference on the same
 line of the same definition. Test classification follows the use site.
