@@ -2,6 +2,37 @@
 
 gosanja is a Rust engine that builds a deterministic map of a codebase from compiler facts: definitions, containment, references and calls, each with its source position and origin. No language model takes part in the analysis. Start at `docs/ARCHITECTURE.md` for how it is cut, `docs/CONVENTIONS.md` for the rules a change has to keep, and `docs/research/README.md` for the evidence behind the design.
 
+## Goals
+
+These say what to build toward, not what exists. When two goals conflict, the earlier one wins.
+
+1. **What gosanja shows is established.** Every statement in the command line or on the map comes from a
+   compiler, an indexer, Git or a file that the project keeps. What a file declares is shown as
+   declared, not as proved by the code. The same input gives the same result.
+2. **With the viewer open, people who have not read the code can talk about the program:** what it does
+   today, and what adding, changing or removing something would affect. This is where a specification
+   is reviewed.
+3. **A codebase written by agents keeps the structure its owners declared.** This is the command
+   line's work, where an implementation is reviewed.
+
+## Principles
+
+When options both work, choose by these and name the line that decided. When the owner overturns a
+choice, change the line in the same work.
+
+- **The program over its code, in the viewer.** Open on what someone can do with this particular
+  system and where that stops, clear even with sizes, code names and file names hidden. Module maps,
+  comparisons and cycles are the second view, for checking a claim or finding where to change the code.
+- **One map that stays open over a view for each question.** People bring the topics, and things keep
+  their places when the topic changes. When the scale changes, show what one unit stands for and how
+  it fits into the whole. Scenarios, simulations and explanations prepared for a meeting open
+  separately and name their source. The map itself never asks for a topic or proposes one.
+  [unchecked: the author reads every label on the opening view for a question or a suggestion]
+- **What the repository yields every time over a better picture made by hand.** Opening or refreshing
+  the map needs no agent. Use what the project wrote down, such as specifications, `gosanja.toml` and
+  database constraints, each only for what it states, and name the source. Where only structure is
+  established, start from that and say what is not written down.
+
 ## Editing and verification
 
 - Run `scripts/check.sh --fast` for guidance and formatting. The full gate is `scripts/check.sh` (also `--full`): format check, clippy with `-D warnings`, tests, doctests and `cargo deny`, then the viewer's, TypeScript adapter's and Go adapter's checks. Run it before calling a change done. For a change to code, also run `scripts/self-check.sh`, which maps the repository with gosanja itself before and after the change: read its report, fix what it shows (a layering edge, coupling between modules that should not know each other, a definition left with nothing referring to it, a gap kind that grew), and say in the handoff what remains and why; `docs/CONVENTIONS.md` describes each section. The tests read the indexes checked in under `fixtures/` and need no indexer on the host; those that run the Rust adapter's own analyser need the pinned toolchain's `rust-src` component, which `rust-toolchain.toml` names.
