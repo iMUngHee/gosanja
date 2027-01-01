@@ -1290,6 +1290,12 @@ test("a first visit can explore the bundled Rust example without supplying files
   await page.setViewportSize({ width: 1366, height: 800 });
   await page.goto("/viewer/?lang=en");
   const example = page.getByRole("button", { name: "Explore Rust example" });
+  await expect(example.locator("svg text")).toHaveText([
+    "src",
+    "lib.rs",
+    "views.rs",
+    "3",
+  ]);
   await expect(example).toBeVisible();
   expect(
     await page.evaluate(() =>
@@ -1305,8 +1311,10 @@ test("a first visit can explore the bundled Rust example without supplying files
   );
   const reader = page.getByRole("region", { name: "Source evidence" });
   await expect(reader).toContainText("pub fn render");
+  await expect(page.locator(".shell-project-name")).toHaveText("Rust example");
   await page.reload();
   await expect(reader).toContainText("pub fn render");
+  await expect(page.locator(".shell-project-name")).toHaveText("Rust example");
   await page.goBack();
   await expect(example).toBeVisible();
   await expect(
@@ -1327,4 +1335,13 @@ test("retrying a failed example download restores the example selection", async 
   await expect(page.locator(".map-reader-source")).toContainText(
     "pub fn render",
   );
+});
+
+test("the bundled example gives recovery advice without asking for a URL", async ({
+  page,
+}) => {
+  await page.route("**/*.gj", (route) => route.abort());
+  await page.goto("/viewer/?lang=en");
+  await page.getByRole("button", { name: "Explore Rust example" }).click();
+  await expect(page.getByRole("alert")).toContainText("Check your connection");
 });

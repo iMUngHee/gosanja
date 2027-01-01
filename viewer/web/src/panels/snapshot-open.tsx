@@ -16,29 +16,59 @@ import "./snapshot-open.css";
 function ExampleMap() {
   return (
     <svg className="example-map" viewBox="0 0 280 130" aria-hidden="true">
-      <g fill="none" stroke="var(--indigo)" strokeWidth="1.5">
-        <path d="M140 44v10q0 8-8 8H82q-8 0-8 8v16m66-32q0 8 8 8h50q8 0 8 8v16" />
-        <circle cx="140" cy="62" r="3" fill="var(--indigo)" />
-      </g>
-      {[
-        { x: 90, y: 12, label: "src", accent: "var(--map-kind-directory)" },
-        { x: 24, y: 86, label: "lib.rs", accent: "var(--map-kind-file)" },
-        { x: 156, y: 86, label: "views.rs", accent: "var(--map-kind-file)" },
-      ].map(({ x, y, label, accent }) => (
-        <g key={label} transform={`translate(${x} ${y})`}>
+      <rect
+        x="3"
+        y="5"
+        width="274"
+        height="120"
+        rx="8"
+        stroke="var(--quiet)"
+        strokeDasharray="4 4"
+        fill="none"
+      />
+      <text x="15" y="26" fill="var(--muted)">
+        src
+      </text>
+      {["lib.rs", "views.rs"].map((label, index) => (
+        <g key={label} transform={`translate(${index ? 166 : 14} 54)`}>
           <rect
             width="100"
-            height="32"
+            height="34"
             rx="5"
             fill="var(--map-card)"
-            stroke="var(--quiet)"
+            stroke={index ? "var(--indigo)" : "var(--map-kind-file)"}
           />
-          <rect x="9" y="12" width="8" height="8" rx="2" fill={accent} />
-          <text x="25" y="20" fill="var(--text)">
+          <rect
+            x="9"
+            y="13"
+            width="8"
+            height="8"
+            rx="2"
+            fill="var(--map-kind-file)"
+          />
+          <text x="25" y="21" fill="var(--text)">
             {label}
           </text>
         </g>
       ))}
+      <path
+        d="M114 71h50m-6-5 6 5-6 5"
+        stroke="var(--map-incoming)"
+        strokeWidth="2"
+        fill="none"
+      />
+      <rect
+        x="129"
+        y="60"
+        width="20"
+        height="22"
+        rx="4"
+        stroke="var(--quiet)"
+        fill="var(--chrome)"
+      />
+      <text x="139" y="76" textAnchor="middle" fill="var(--text)">
+        3
+      </text>
     </svg>
   );
 }

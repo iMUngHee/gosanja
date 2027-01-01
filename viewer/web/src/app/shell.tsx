@@ -43,6 +43,7 @@ export function ViewerShell({
   screen,
   select,
   overview,
+  projectName,
   compareStatus,
   openCommand,
   openSettings,
@@ -63,6 +64,7 @@ export function ViewerShell({
   screen: ShellScreen;
   select: (screen: ShellScreen) => void;
   overview?: View;
+  projectName?: string;
   compareStatus?: PairedStatus;
   openCommand: () => void;
   openSettings: () => void;
@@ -87,6 +89,7 @@ export function ViewerShell({
   );
   const fact = (id: string) =>
     overview?.facts.find(({ label }) => label.id === id)?.value;
+  const title = overview && (projectName ?? text(overview.title));
   const gaps = fact("gaps");
   const definitions = fact("recordedDefinitions");
   const relationships = fact("relationships");
@@ -97,8 +100,8 @@ export function ViewerShell({
           <AtlasIcon name="mark" />
           <strong>Gosanja</strong>
           {overview && (
-            <span className="shell-project-name" title={text(overview.title)}>
-              {text(overview.title)}
+            <span className="shell-project-name" title={title}>
+              {title}
             </span>
           )}
         </div>

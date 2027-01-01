@@ -6,6 +6,9 @@ change may break compatibility, and an entry here says so when it does.
 
 ## Unreleased
 
+- The web viewer opens a bundled Rust example directly on the dependency
+  between two files, with the selected file's source beside the map.
+
 ## 0.16.0
 
 `gosanja index` maps Svelte and Astro components with the TypeScript

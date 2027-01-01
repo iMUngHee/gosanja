@@ -18,9 +18,11 @@ export function useProblemDescription(problem?: Problem) {
 export function ProblemNotice({
   problem,
   contextInDetails,
+  description,
 }: {
   problem: Problem;
   contextInDetails?: boolean;
+  description?: string;
 }) {
   const { messages, formatNumber, limitName } = useDisplay();
   const { limit, diagnostic } = problem;
@@ -37,13 +39,13 @@ export function ProblemNotice({
     diagnostic && context
       ? `${context}: ${diagnostic}`
       : (diagnostic ?? (contextInDetails ? context : undefined));
-  const description = useProblemDescription(problem) ?? messages.requestFailed;
+  const reason = useProblemDescription(problem) ?? messages.requestFailed;
 
   return (
     <Notice
       file={contextInDetails ? undefined : file}
       detailFile={contextInDetails && diagnostic ? file : undefined}
-      description={description}
+      description={description ?? reason}
       limit={
         limit &&
         messages.limit(

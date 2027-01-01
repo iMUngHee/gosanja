@@ -1014,6 +1014,9 @@ function Viewer({
       screen={screen}
       select={changeScreen}
       overview={!comparing && !parked ? overview : undefined}
+      projectName={
+        base.current === exampleInput.bundleUrl ? copy.exampleName : undefined
+      }
       compareStatus={comparing ? compareStatus : undefined}
       openCommand={() => showOverlay("command")}
       openSettings={() => showOverlay("settings")}
@@ -1225,7 +1228,18 @@ function Viewer({
               notice={
                 problem && (
                   <div tabIndex={-1} ref={errorNotice}>
-                    <ProblemNotice problem={problem} contextInDetails />
+                    <ProblemNotice
+                      problem={problem}
+                      contextInDetails
+                      description={
+                        input.current &&
+                        snapshotAddress(input.current) ===
+                          exampleInput.bundleUrl &&
+                        problem.kind === "network"
+                          ? copy.exampleOffline
+                          : undefined
+                      }
+                    />
                   </div>
                 )
               }
