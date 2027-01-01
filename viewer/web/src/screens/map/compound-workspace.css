@@ -936,6 +936,7 @@
   flex: 0 1 auto;
   min-block-size: 0;
   max-block-size: none;
+  overflow: auto;
 }
 .map-inspector-tabs[data-source="true"] .react-aria-TabPanel:not(:empty) {
   border-block-end: 1px solid var(--line);

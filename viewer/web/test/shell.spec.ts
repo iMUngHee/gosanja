@@ -1401,3 +1401,29 @@ test("widening the reader preserves the map when the window shrinks", async ({
     );
   }
 });
+
+test("a small screen keeps map details above the source and status actions intact", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/viewer/?lang=en");
+  await page.locator(".snapshot-example").click();
+  await expect(page.locator(".map-reader-source")).toContainText(
+    "pub fn render",
+  );
+  const details = page.locator(".map-inspector-metadata");
+  await details.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const facts = (await details.locator(".map-scope-facts").boundingBox())!;
+  expect(facts.y + facts.height).toBeLessThanOrEqual(
+    (await page.locator(".map-reader-source").boundingBox())!.y + 1,
+  );
+  for (const status of [".shell-status-facts", ".shell-status-preferences"]) {
+    expect(
+      await page
+        .locator(status)
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBe(0);
+  }
+});

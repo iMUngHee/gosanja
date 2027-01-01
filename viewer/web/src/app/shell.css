@@ -864,3 +864,17 @@
     flex-wrap: wrap;
   }
 }
+@media (width < 540px) {
+  .shell-status-facts:has(.shell-gap-total) > span,
+  .shell-status-preferences > button:nth-last-child(2),
+  .shell-status-preferences > button[data-disabled] {
+    display: none;
+  }
+  .shell-status-preferences {
+    flex: none;
+  }
+  .shell-status-facts > .shell-gap-total {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
