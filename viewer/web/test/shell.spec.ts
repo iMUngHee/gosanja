@@ -1517,3 +1517,22 @@ test("an authored discussion follows only the matching graph and renders notes a
   await expect(board).toHaveCount(0);
   await expect(page.locator(".compound-map-surface")).toBeVisible();
 });
+
+test("leaving the anchored line clears the current step without losing the note", async ({
+  page,
+}) => {
+  await page.goto("/viewer/?lang=en");
+  await page.locator(".snapshot-example").click();
+  const bar = page.locator(".discussion");
+  await expect(bar.locator("[aria-current=step]")).toHaveText(
+    "1Choose a branch",
+  );
+  await bar.getByRole("button", { name: /Public API/ }).click();
+  await expect(bar.locator("[aria-current=step]")).toHaveText("3Public API");
+  await page
+    .locator(".map-navigation")
+    .getByRole("button", { name: "Snapshot", exact: true })
+    .click();
+  await expect(bar.locator("[aria-current=step]")).toHaveCount(0);
+  await expect(bar).toContainText("re-exports render");
+});

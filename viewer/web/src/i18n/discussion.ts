@@ -1,6 +1,7 @@
 export const discussionCopy = {
   en: {
     label: "Technical discussion",
+    author: "Author’s note",
     expand: "Expand",
     collapse: "Collapse",
     invalid: "This discussion link is incomplete or invalid.",
@@ -19,6 +20,7 @@ export const discussionCopy = {
   },
   ko: {
     label: "기술 논의",
+    author: "작성자 설명",
     expand: "펼치기",
     collapse: "접기",
     invalid: "논의 링크가 잘렸거나 형식이 잘못됐습니다.",

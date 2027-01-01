@@ -223,22 +223,44 @@ export function SourceCode({
     return marks;
   }, [gapNotes, highlightedGap, source, start, end]);
 
+  // Wrapped lines and gap explanations can move the anchor after the first
+  // measurement. Correct that estimate until the reader scrolls independently.
+  const placed = useRef<
+    | { line: number; top: number; source: typeof source; jump: typeof jump }
+    | undefined
+  >(undefined);
   useLayoutEffect(() => {
     const box = viewport.current;
-    if (!box || jumpLine === undefined) return;
+    if (!box || jumpLine === undefined) {
+      placed.current = undefined;
+      return;
+    }
+    const previous = placed.current;
+    if (
+      previous &&
+      previous.line === jumpLine &&
+      previous.source === source &&
+      previous.jump === jump &&
+      Math.abs(box.scrollTop - previous.top) > 1
+    )
+      return;
     const anchorTop = offsets?.[jumpLine] ?? jumpLine * rowHeight;
-    const anchorBottom = offsets?.[jumpLine + 1] ?? anchorTop + rowHeight;
+    const anchorBottom = anchorTop + rowHeight;
     if (
       !jump &&
       anchorTop >= logicalScroll &&
       anchorBottom <= logicalScroll + extent.height
     ) {
+      placed.current = { line: jumpLine, top: box.scrollTop, source, jump };
       return;
     }
     const line = Math.max(0, Math.min(count - 1, jumpLine) - 4);
-    box.scrollTop = (offsets?.[line] ?? line * rowHeight) / scale;
+    const contextTop = offsets?.[line] ?? line * rowHeight;
+    const space = Math.max(0, (box.clientHeight - rowHeight) / 2);
+    box.scrollTop = Math.max(contextTop, anchorTop - space) / scale;
+    placed.current = { line: jumpLine, top: box.scrollTop, source, jump };
     setScroll(box.scrollTop);
-  }, [layout, jump, jumpLine]);
+  }, [layout, jump, jumpLine, offsets, extent.height]);
 
   useLayoutEffect(() => {
     const box = viewport.current;

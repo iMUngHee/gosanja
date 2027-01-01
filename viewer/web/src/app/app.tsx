@@ -167,9 +167,8 @@ function Viewer({
   const [alwaysMapLabels, setAlwaysMapLabels] = useState(
     () => new URLSearchParams(location.search).get("map-labels") === "1",
   );
-  const [activeSection, setActiveSection] = useState<Navigation["section"]>(
-    bookmark.navigation?.section ?? "Structure",
-  );
+  const [activeNavigation, setActiveNavigation] = useState(bookmark.navigation);
+  const activeSection = activeNavigation?.section ?? "Structure";
   const [statusHideTests, setStatusHideTests] = useState(
     bookmark.navigation?.hideTests ?? false,
   );
@@ -365,7 +364,7 @@ function Viewer({
           JSON.stringify(previous.focus) !== JSON.stringify(next.focus) ||
           previous.site?.offset !== next.site?.offset);
       navigation.current = next;
-      setActiveSection(next.section);
+      setActiveNavigation(next);
       setStatusHideTests(next.hideTests ?? false);
       const sameSite =
         previous &&
@@ -476,7 +475,7 @@ function Viewer({
       setAlwaysMapLabels(
         new URLSearchParams(location.search).get("map-labels") === "1",
       );
-      setActiveSection(saved.navigation?.section ?? "Structure");
+      setActiveNavigation(saved.navigation);
       setStatusHideTests(saved.navigation?.hideTests ?? false);
       setAction(undefined);
       setMapDirection(saved.mapDirection);
@@ -625,7 +624,7 @@ function Viewer({
         const start = originalSelection.current ?? initialMap();
         navigation.current = start;
         setInitialNavigation(start);
-        setActiveSection(start.section);
+        setActiveNavigation(start);
         setStatusHideTests(start.hideTests ?? false);
         setTestFilesAvailable(undefined);
         setAction(undefined);
@@ -743,7 +742,7 @@ function Viewer({
           hideTests: navigation.current?.hideTests ?? false,
         };
         navigation.current = next;
-        setActiveSection(next.section);
+        setActiveNavigation(next);
         setInitialNavigation(next);
         setNavigationRevision((revision) => revision + 1);
         url.searchParams.set("view", JSON.stringify(next));
@@ -1177,29 +1176,29 @@ function Viewer({
             hidden={parked}
             inert={busy || Boolean(problem)}
           >
-            {activeSection === "Structure" && (
-              <DiscussionBar
-                locale={locale}
-                identity={snapshotIdentity}
-                example={base.current === exampleInput.bundleUrl}
-                focus={initialNavigation?.focus}
-                open={({ file, line }) => {
-                  const slash = file.lastIndexOf("/");
-                  void openMapSelection(
-                    {
-                      kind: "directory",
-                      path: slash < 0 ? "." : file.slice(0, slash),
-                    },
-                    {
-                      selection: { kind: "file", path: file },
-                      panel: "source",
-                    },
-                    undefined,
-                    { file, line: line - 1 },
-                  );
-                }}
-              />
-            )}
+            <DiscussionBar
+              key={snapshotIdentity}
+              visible={activeSection === "Structure"}
+              locale={locale}
+              identity={snapshotIdentity}
+              example={base.current === exampleInput.bundleUrl}
+              focus={activeNavigation?.focus}
+              open={({ file, line }) => {
+                const slash = file.lastIndexOf("/");
+                void openMapSelection(
+                  {
+                    kind: "directory",
+                    path: slash < 0 ? "." : file.slice(0, slash),
+                  },
+                  {
+                    selection: { kind: "file", path: file },
+                    panel: "source",
+                  },
+                  undefined,
+                  { file, line: line - 1 },
+                );
+              }}
+            />
             <SummaryAccessContext.Provider value={summaryAccess}>
               <Snapshot
                 key={navigationRevision}

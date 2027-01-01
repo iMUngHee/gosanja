@@ -1011,6 +1011,9 @@
   padding-inline: 0;
   list-style: none;
 }
+.map-reader-source .source-code {
+  min-block-size: 64px;
+}
 .map-reader-source .source {
   flex: 1;
 }

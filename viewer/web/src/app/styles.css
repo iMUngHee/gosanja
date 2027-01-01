@@ -453,6 +453,9 @@ progress {
   font-weight: 600;
 }
 .source-code {
+  /* The virtual window positions rows from measured heights. Native scroll
+     anchoring would apply the same correction a second time. */
+  overflow-anchor: none;
   position: relative;
   overflow: auto;
   flex: 1;
