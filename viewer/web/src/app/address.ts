@@ -263,6 +263,12 @@ function mapFrom(value: unknown): MapBookmark | undefined {
   ] as const;
   return {
     scope,
+    board:
+      scope.kind === "snapshot" &&
+      Array.isArray(saved.board) &&
+      saved.board.every((name: unknown) => typeof name === "string")
+        ? [...new Set<string>(saved.board)]
+        : undefined,
     policyRule:
       typeof saved.policyRule === "string" && saved.policyRule.length > 0
         ? saved.policyRule
@@ -326,7 +332,7 @@ export function readAddress(query = location.search) {
             offset < total
               ? { route, offset, total }
               : undefined,
-          hideTests: data.hideTests === true,
+          hideTests: data.hideTests !== false,
           structure: structureFrom(data.structure),
           map:
             section === "Confidence"

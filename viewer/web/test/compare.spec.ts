@@ -488,6 +488,11 @@ test("the Compare cycle tile follows the test basis switch", async ({
   const cycle = page
     .locator(".paired-figures > div")
     .filter({ hasText: "Files in cycles" });
+  await expect(cycle).toContainText("Excludes test files");
+  await page
+    .locator(".shell-status")
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .press("Enter");
   await expect(cycle).toContainText("Includes test files");
   await page
     .locator(".shell-status")

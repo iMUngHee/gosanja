@@ -183,7 +183,7 @@ export function PairedWorkspace({
     Partial<Record<Side, SourceTarget>> | undefined
   >(bookmark?.sources);
   const [expanded, setExpanded] = useState<MapKey[]>(bookmark?.expanded ?? []);
-  const [hideTests, setHideTests] = useState(bookmark?.hideTests ?? false);
+  const [hideTests, setHideTests] = useState(bookmark?.hideTests ?? true);
   const [summaryTestBasis, setSummaryTestBasis] = useState(
     bookmark?.summaryTestBasis ?? false,
   );
@@ -299,7 +299,7 @@ export function PairedWorkspace({
     select(saved.selection);
     setSources(saved.sources);
     setExpanded(saved.expanded ?? []);
-    setHideTests(saved.hideTests ?? false);
+    setHideTests(saved.hideTests ?? true);
     setSummaryTestBasis(saved.summaryTestBasis ?? false);
     setRoles(saved.roles ?? []);
     setMinimum(saved.minimum ?? 1);
@@ -546,6 +546,16 @@ export function PairedWorkspace({
         reply.kind !== "comparePairedMapResult"
       )
         return;
+      if (
+        request.hide_tests &&
+        !request.summary_test_basis &&
+        !reply.map.test_files.some(Boolean)
+      ) {
+        // Without either file list the comparison cannot compute filtered deltas.
+        firstNavigation.current = true;
+        setHideTests(false);
+        return;
+      }
       const map = await newSend({
         kind: "map",
         query: { ...request, minimum_references: 1, action: { kind: "scene" } },
@@ -593,7 +603,7 @@ export function PairedWorkspace({
       basis: JSON.stringify([
         previous.scope,
         previous.expanded ?? [],
-        previous.hideTests ?? false,
+        previous.hideTests ?? true,
         previous.roles ?? [],
         previous.minimum ?? 1,
         previous.changes ?? [],

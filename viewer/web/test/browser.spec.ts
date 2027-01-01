@@ -591,12 +591,24 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await page.goto("/viewer/?lang=en");
   await openUrl(page, "/snap/go-flow/");
   const testStatus = page.locator(".shell-status-preferences");
+  const excluding = testStatus.getByRole("button", {
+    name: "Excludes test files",
+    exact: true,
+  });
+  await expect(excluding).toBeEnabled();
+  const tree = await openExplorer(page);
+  await expect(
+    tree.getByRole("row", { name: "flow_test.go", exact: true }),
+  ).toHaveCount(0);
+  await excluding.click();
   const including = testStatus.getByRole("button", {
     name: "Includes test files",
     exact: true,
   });
   await expect(including).toBeEnabled();
-  const tree = await openExplorer(page);
+  await page.reload();
+  await expect(including).toHaveAttribute("aria-pressed", "true");
+  await openExplorer(page);
   await expect(
     tree.getByRole("row", { name: "flow_test.go", exact: true }),
   ).toBeVisible();
@@ -612,10 +624,6 @@ test("targets, test filters, external uses and whole-snapshot gaps remain access
   await expect(
     page.getByRole("button", { name: "2 test files hidden" }),
   ).toBeVisible();
-  const excluding = testStatus.getByRole("button", {
-    name: "Excludes test files",
-    exact: true,
-  });
   await expect(excluding).toHaveAttribute("aria-pressed", "false");
   await excluding.click();
   await expect(
@@ -1526,6 +1534,9 @@ test("a multi-file package opens its declarations and dependency evidence", asyn
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/viewer/?lang=en");
   await openUrl(page, "/snap/go-flow/");
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
   await searchDefinition(page, "example.com/goflow");
   const panel = page.locator(".map-selection");
   await panel.getByRole("tab", { name: "Definitions", exact: true }).click();

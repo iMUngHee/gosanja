@@ -1599,6 +1599,9 @@ test("map cards name the gaps recorded against their indexed files", async ({
     Reflect.set(window, "paintedMapPaths", painted);
   });
   await openMap(page, "src", "ts-flow");
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -1684,6 +1687,9 @@ for (const input of [
       await openMap(page, "", "go-flow");
     }
     await page
+      .getByRole("button", { name: "Excludes test files", exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "Includes test files", exact: true })
       .click();
     await expect(
@@ -1737,6 +1743,9 @@ test("the filter keeps the line on hidden tests while the map redraws", async ({
 }) => {
   const worker = await controlWorker(page);
   await openMap(page, "src", "ts-flow");
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   const filter = page.getByRole("dialog", { name: "Filter" });
   const minimum = filter.getByRole("slider", { name: "Minimum references" });
@@ -1997,6 +2006,9 @@ test("a part that only tests use closes its line with the tests and returns with
   page,
 }) => {
   await openMap(page, "calls-lib/src", "rust-calls");
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
   const users = panel(page).getByRole("region", {
     name: "Where this folder is used",
   });
@@ -2047,6 +2059,9 @@ test("the scope inspector exposes every filtered direction with its count", asyn
   page,
 }) => {
   await openMap(page, "src", "ts-flow");
+  await page
+    .getByRole("button", { name: "Excludes test files", exact: true })
+    .click();
   const dependencies = panel(page).getByRole("region", {
     name: "Largest dependencies",
   });
@@ -2176,4 +2191,50 @@ test("closing the reader recenters the map with a file selected", async ({
       return Math.abs((await cardPoint(page)).x - start.x - extra / 2);
     })
     .toBeLessThan(2);
+});
+
+test("the layer map keeps both ends in place while their boundary changes", async ({
+  page,
+}) => {
+  await page.route("**/bundle/example.gj", (route) =>
+    route.fulfill({
+      path: resolve(fixtures, "snapshot-structure-report/example.gj"),
+      contentType: "application/octet-stream",
+    }),
+  );
+  await page.goto("/viewer/?lang=en");
+  await openSnapshotUrl(page, "/bundle/example.gj");
+  await page
+    .getByRole("button", { name: "Layer map", exact: true })
+    .click({ timeout: 3500 });
+  const board = page.getByRole("region", { name: "Layer map", exact: true });
+  const entry = board.getByRole("button", { name: "entry", exact: true });
+  const views = board.getByRole("button", { name: "views", exact: true });
+  await expect(entry).toBeVisible();
+  const start = await entry.boundingBox();
+  await entry.click();
+  await expect(board).toContainText("Calls the renderer.");
+  await expect(
+    board.locator('[data-flow="outgoing"] button').first(),
+  ).toContainText("views");
+  await views.click();
+  await expect(
+    board.locator('[data-flow="inside"] button').first(),
+  ).toContainText("views");
+  expect(await entry.boundingBox()).toEqual(start);
+  await page.reload();
+  await expect(entry).toHaveAttribute("aria-pressed", "true");
+  await expect(views).toHaveAttribute("aria-pressed", "true");
+  await board.locator('[data-flow="inside"] button').first().click();
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^edge:/,
+  );
+  await page.goBack();
+  await expect(views).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(entry).toBeInViewport();
+  await expect(views).toBeInViewport();
+  await entry.press("Escape");
+  await expect(views).toHaveAttribute("aria-pressed", "false");
 });

@@ -4,6 +4,13 @@ Changes to gosanja and to its interfaces. The interfaces are versioned separatel
 release; see [spec/README.md](spec/README.md). While an interface's major version is 0, a minor
 change may break compatibility, and an entry here says so when it does.
 
+## Unreleased
+
+- The viewer opens Map and direct comparisons without classified tests.
+  Links with an explicit test setting retain it.
+- With a verified module policy, Layer map lets readers select a group
+  of modules and inspect references across its boundary.
+
 ## 0.17.0
 
 Start a question at a file, follow the responsibilities around it with

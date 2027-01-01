@@ -40,6 +40,21 @@ the URL field and waits for you to open it. For a local snapshot, choose the sam
 files again to resume the saved selection. The snapshot switcher retains opened
 inputs in memory for the current tab.
 
+## Discuss a boundary
+
+Open **Layer map** in Map with a verified module policy. Select one or more
+modules to see which references enter, leave or stay within the selection.
+The map starts at the snapshot root with all reference roles and no minimum
+above one. Select a direction to see its evidence, then use Back to restore
+the boundary. The URL carries the selection. A module description comes from
+the snapshot. A reference does not establish execution order or traffic.
+
+The map covers links between displayed modules. It sums placed observations
+when the active rule supplies them, omitting test observations by default.
+Otherwise it uses the detailed map counts. The two views can differ in their
+reference kinds, treatment of inline tests and target placement. A held
+verdict leaves observed counts visible without establishing conformance.
+
 ## Discuss a feature
 
 Open the Rust example and choose a step above the map. Each step keeps the
@@ -261,8 +276,9 @@ observations. The filters use the available test-file classifications, the
 selected reference roles and the minimum count. The comparison explains when
 the two snapshots have incompatible tools, layers or classifications.
 The status bar names both snapshots, shows tool and layer agreement, and
-can switch test inclusion. Direct comparisons start with tests included,
-as Map does. Comparisons opened from Summary use its recorded test basis
+can switch test inclusion. Map and direct comparisons start with classified tests hidden.
+An explicit choice to include tests survives a bookmarked address.
+Without a test list, the viewer keeps the files visible. Comparisons opened from Summary use its recorded test basis
 for each snapshot.
 
 With no item selected or change filter applied, **First changed file** opens

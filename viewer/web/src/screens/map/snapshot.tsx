@@ -168,7 +168,7 @@ export function Snapshot({
   const [problem, setProblem] = useState<Problem>();
   const [target, setTarget] = useState(initial?.target);
   const [structure, setStructure] = useState(initial?.structure);
-  const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
+  const [hideTests, setHideTests] = useState(initial?.hideTests ?? true);
   const [hidden, setHidden] = useState<number | undefined>(0);
   const [hiddenPending, setHiddenPending] = useState(false);
   const [bookmarkTooLong, setBookmarkTooLong] = useState(false);

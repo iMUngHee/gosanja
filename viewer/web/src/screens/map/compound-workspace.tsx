@@ -83,6 +83,7 @@ import {
   type PartSubject,
 } from "./part-overview.tsx";
 import { policyMarks } from "./policy-marks.ts";
+import { LayerMap } from "./layer-map.tsx";
 import { ScopeOverview } from "./scope-overview.tsx";
 import {
   definitionAddress,
@@ -342,7 +343,8 @@ export function CompoundWorkspace({
   const [expanded, setExpanded] = useState<MapKey[] | undefined>(
     initial?.map?.expanded ?? (legacy?.edge ? noKeys : undefined),
   );
-  const [hideTests, setHideTests] = useState(initial?.hideTests ?? false);
+  const [board, setBoard] = useState(initial?.map?.board);
+  const [hideTests, setHideTests] = useState(initial?.hideTests ?? true);
   const [roles, setRoles] = useState(
     initial?.map?.roles ?? mapRoles.filter((role) => role === legacy?.role),
   );
@@ -600,7 +602,6 @@ export function CompoundWorkspace({
   useEffect(() => {
     if (testFilesAvailable === undefined) return;
     onTestFilesAvailable(testFilesAvailable);
-    if (!testFilesAvailable) setHideTests(false);
   }, [testFilesAvailable, onTestFilesAvailable]);
   const cycleDirectory = useMemo(() => {
     if (scope.kind !== "cycle" || !scene || scene.expired_cycle)
@@ -1218,6 +1219,7 @@ export function CompoundWorkspace({
   }
 
   function openScope(next: MapScope) {
+    setBoard(undefined);
     definitionPick.current++;
     definitionOpening.current = undefined;
     restoredLegacy.current = true;
@@ -1443,6 +1445,7 @@ export function CompoundWorkspace({
     : sourceReference;
 
   function openRow(row: Row, enter = false) {
+    setBoard(undefined);
     if (row.target) {
       openTarget(row);
       return;
@@ -1541,6 +1544,12 @@ export function CompoundWorkspace({
   useEffect(() => {
     if (!action || lastAction.current === action.id) return;
     lastAction.current = action.id;
+    if (board && action.kind === "clear") {
+      setBoard([]);
+      return;
+    }
+    if (action.kind === "explorer" || action.kind === "reader")
+      setBoard(undefined);
     if (action.kind === "explorer") {
       setExplorer(!explorer);
       if (!explorer && innerWidth < 960) setReader(false);
@@ -1605,6 +1614,7 @@ export function CompoundWorkspace({
       parent: resultParent,
       map: {
         scope,
+        board,
         policyRule,
         selection:
           fileScope?.view.kind === "focused" && selection?.kind === "definition"
@@ -1619,6 +1629,7 @@ export function CompoundWorkspace({
     [
       scope,
       fileScope,
+      board,
       policyRule,
       route,
       selection,
@@ -1669,10 +1680,11 @@ export function CompoundWorkspace({
     definitionPick.current++;
     selectedCard.current = card;
     setScope(map.scope);
+    setBoard(map.board);
     setExpanded(map.expanded);
     setRoles(map.roles ?? []);
     setMinimum(map.minimum ?? 1);
-    setHideTests(navigation.hideTests ?? false);
+    setHideTests(navigation.hideTests ?? true);
     setPanel(map.panel ?? defaultPanel(map.selection));
     setSelection(selection);
     setRoute(route);
@@ -2182,6 +2194,28 @@ export function CompoundWorkspace({
     />
   );
 
+  if (
+    board &&
+    !problem &&
+    scope.kind === "snapshot" &&
+    (projectionPending || scene?.active_rule)
+  ) {
+    return (
+      <LayerMap
+        send={send}
+        hideTests={hideTests}
+        scene={projection?.scope === scopeId ? scene : undefined}
+        pending={projectionPending}
+        selected={board}
+        select={setBoard}
+        close={() => setBoard(undefined)}
+        open={(item) => {
+          setBoard(undefined);
+          choose(item);
+        }}
+      />
+    );
+  }
   return (
     <section
       className="compound-workspace"
@@ -2266,6 +2300,20 @@ export function CompoundWorkspace({
           <button type="button" onClick={() => openScope(root)}>
             {copy.home}
           </button>
+          {scene?.active_rule && (
+            <button
+              type="button"
+              onClick={() => {
+                openScope(root);
+                setExpanded([]);
+                setRoles([]);
+                setMinimum(1);
+                setBoard([]);
+              }}
+            >
+              {copy.board}
+            </button>
+          )}
           <DialogTrigger>
             <Button aria-label={copy.browseEvidence}>⋯</Button>
             <Popover className="compound-filter-popover">

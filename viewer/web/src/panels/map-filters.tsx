@@ -49,15 +49,18 @@ export function MapFilters({
 
   return (
     <div className="map-filters">
-      {hideTests && scene && testFilesAvailable && (
-        <button type="button" onClick={() => setHideTests(false)}>
-          {scene.hidden_test_definitions === undefined
-            ? copy.hiddenTestFiles(formatNumber(scene.hidden_test_files))
-            : copy.hiddenDefinitions(
-                formatNumber(scene.hidden_test_definitions),
-              )}
-        </button>
-      )}
+      {hideTests &&
+        scene &&
+        testFilesAvailable &&
+        (scene.hidden_test_definitions ?? scene.hidden_test_files) > 0 && (
+          <button type="button" onClick={() => setHideTests(false)}>
+            {scene.hidden_test_definitions === undefined
+              ? copy.hiddenTestFiles(formatNumber(scene.hidden_test_files))
+              : copy.hiddenDefinitions(
+                  formatNumber(scene.hidden_test_definitions),
+                )}
+          </button>
+        )}
       {!!roles.length && (
         <button type="button" onClick={() => setRoles([])}>
           {copy.hiddenOtherRoles(

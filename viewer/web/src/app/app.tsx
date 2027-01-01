@@ -170,7 +170,7 @@ function Viewer({
   const [activeNavigation, setActiveNavigation] = useState(bookmark.navigation);
   const activeSection = activeNavigation?.section ?? "Structure";
   const [statusHideTests, setStatusHideTests] = useState(
-    bookmark.navigation?.hideTests ?? false,
+    bookmark.navigation?.hideTests ?? true,
   );
   const [testFilesAvailable, setTestFilesAvailable] = useState<boolean>();
   const [overlay, setOverlay] = useState<"command" | "settings" | "url">();
@@ -365,7 +365,7 @@ function Viewer({
           previous.site?.offset !== next.site?.offset);
       navigation.current = next;
       setActiveNavigation(next);
-      setStatusHideTests(next.hideTests ?? false);
+      setStatusHideTests(next.hideTests ?? true);
       const sameSite =
         previous &&
         next.site &&
@@ -476,7 +476,7 @@ function Viewer({
         new URLSearchParams(location.search).get("map-labels") === "1",
       );
       setActiveNavigation(saved.navigation);
-      setStatusHideTests(saved.navigation?.hideTests ?? false);
+      setStatusHideTests(saved.navigation?.hideTests ?? true);
       setAction(undefined);
       setMapDirection(saved.mapDirection);
       const selection = explicitLanguage.current;
@@ -625,7 +625,7 @@ function Viewer({
         navigation.current = start;
         setInitialNavigation(start);
         setActiveNavigation(start);
-        setStatusHideTests(start.hideTests ?? false);
+        setStatusHideTests(start.hideTests ?? true);
         setTestFilesAvailable(undefined);
         setAction(undefined);
         originalSelection.current = undefined;
@@ -677,7 +677,7 @@ function Viewer({
     scope: MapScope,
     {
       snapshot,
-      hideTests = navigation.current?.hideTests ?? false,
+      hideTests = navigation.current?.hideTests ?? true,
       ...map
     }: MapOpenOptions = {},
     expectedIdentity?: string,
@@ -739,7 +739,7 @@ function Viewer({
               ? { kind: "gaps", file: undefined, entity: undefined }
               : { kind: "files", directory: "" },
           offset: 0,
-          hideTests: navigation.current?.hideTests ?? false,
+          hideTests: navigation.current?.hideTests ?? true,
         };
         navigation.current = next;
         setActiveNavigation(next);

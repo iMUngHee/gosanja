@@ -44,6 +44,7 @@ export const mapRoles = [
 ] as const satisfies NonNullable<MapRequest["roles"]>;
 
 export type MapBookmark = {
+  board?: string[];
   scope: MapScope;
   policyRule?: string;
   selection?: MapSelectionKey;
