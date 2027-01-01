@@ -754,21 +754,6 @@
   color: var(--tertiary);
   font-size: 11px;
 }
-.shell-open-page {
-  display: grid;
-  min-height: 100%;
-  place-items: center;
-  font-size: var(--type-body);
-  padding: var(--dialog-inset);
-  background: var(--chrome);
-}
-.shell-open-card {
-  width: min(560px, 100%);
-  text-align: center;
-}
-.shell-drop-target.active .viewer-state {
-  border-color: var(--indigo);
-}
 .shell-open-actions {
   display: flex;
   flex-wrap: wrap;

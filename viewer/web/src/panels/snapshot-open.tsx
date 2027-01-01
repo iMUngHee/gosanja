@@ -11,12 +11,44 @@ import type { ShellCopy } from "../i18n/shell-copy.ts";
 import { AtlasIcon } from "../icons/icons.tsx";
 import { ShellDialog } from "../ui/shell-dialog.tsx";
 import { StatePanel } from "../ui/notice.tsx";
+import "./snapshot-open.css";
+
+function ExampleMap() {
+  return (
+    <svg className="example-map" viewBox="0 0 280 130" aria-hidden="true">
+      <g fill="none" stroke="var(--indigo)" strokeWidth="1.5">
+        <path d="M140 44v10q0 8-8 8H82q-8 0-8 8v16m66-32q0 8 8 8h50q8 0 8 8v16" />
+        <circle cx="140" cy="62" r="3" fill="var(--indigo)" />
+      </g>
+      {[
+        { x: 90, y: 12, label: "src", accent: "var(--map-kind-directory)" },
+        { x: 24, y: 86, label: "lib.rs", accent: "var(--map-kind-file)" },
+        { x: 156, y: 86, label: "views.rs", accent: "var(--map-kind-file)" },
+      ].map(({ x, y, label, accent }) => (
+        <g key={label} transform={`translate(${x} ${y})`}>
+          <rect
+            width="100"
+            height="32"
+            rx="5"
+            fill="var(--map-card)"
+            stroke="var(--quiet)"
+          />
+          <rect x="9" y="12" width="8" height="8" rx="2" fill={accent} />
+          <text x="25" y="20" fill="var(--text)">
+            {label}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
 
 export function SnapshotOpen({
   copy,
   files,
   folder,
   openUrl,
+  openExample,
   recents,
   dragging,
   onDrag,
@@ -34,6 +66,7 @@ export function SnapshotOpen({
   files: () => void;
   folder: () => void;
   openUrl: () => void;
+  openExample: () => void;
   recents: readonly {
     label: string;
     detail: string;
@@ -128,26 +161,35 @@ export function SnapshotOpen({
                 dragging ? "shell-drop-target active" : "shell-drop-target"
               }
             >
-              <StatePanel
-                heading="h1"
-                title={copy.choosePrompt}
-                reason={copy.drop}
+              <div className="snapshot-choices">
+                <h1>{copy.openSnapshot}</h1>
+                <p>{copy.drop}</p>
+                <Button className="shell-button shell-primary" onPress={files}>
+                  <AtlasIcon name="open" />
+                  {copy.openFile}
+                </Button>
+                <Button className="shell-button" onPress={folder}>
+                  <AtlasIcon name="folder" />
+                  {copy.openFolder}
+                </Button>
+                <Button className="shell-text-button" onPress={openUrl}>
+                  <AtlasIcon name="reference" />
+                  {copy.openUrl}
+                </Button>
+              </div>
+              <Button
+                className="snapshot-example"
+                onPress={openExample}
+                aria-label={copy.openExample}
+                aria-description={copy.exampleHint}
               >
-                <div className="shell-open-actions shell-snapshot-actions">
-                  <Button
-                    className="shell-button shell-primary"
-                    onPress={files}
-                  >
-                    {copy.openFile}
-                  </Button>
-                  <Button className="shell-button" onPress={folder}>
-                    {copy.openFolder}
-                  </Button>
-                  <Button className="shell-button" onPress={openUrl}>
-                    {copy.openUrl}
-                  </Button>
-                </div>
-              </StatePanel>
+                <ExampleMap />
+                <span className="example-label">
+                  {copy.openExample}
+                  <AtlasIcon name="forward" />
+                </span>
+                <span className="example-hint">{copy.exampleHint}</span>
+              </Button>
             </section>
             {!!recents.length && (
               <div className="shell-recent">

@@ -86,7 +86,10 @@ import {
 import type { CachedSource } from "../panels/source.js";
 import type { PairedStatus } from "../screens/compare/paired-workspace.tsx";
 import { shortcut } from "../ui/shortcut.ts";
+import example from "../../../../fixtures/snapshot-bundle/example.gj?url";
 import "./shell.css";
+
+const exampleInput = { bundleUrl: new URL(example, document.baseURI).href };
 
 const initialMap = (): Navigation => ({
   section: "Structure",
@@ -633,8 +636,10 @@ function Viewer({
             ? previous
             : [...previous, { input: next, title: reply.view.title }],
         );
-        const recent = recentSnapshot(next, text(reply.view.title));
-        setRecentEntries((previous) => saveRecent(recent, previous));
+        if (base.current !== exampleInput.bundleUrl) {
+          const recent = recentSnapshot(next, text(reply.view.title));
+          setRecentEntries((previous) => saveRecent(recent, previous));
+        }
         if (record) {
           writeAddress(
             theme,
@@ -782,6 +787,15 @@ function Viewer({
   };
   const showFiles = () => fileInput.current?.click();
   const showFolder = () => folderInput.current?.click();
+  const openExample = () =>
+    void openMapSelection(
+      { kind: "directory", path: "src" },
+      {
+        snapshot: exampleInput,
+        selection: { kind: "file", path: "src/views.rs" },
+        panel: "source",
+      },
+    );
   const reopen = (entry: RecentSnapshot) => {
     if (entry.kind === "url")
       void open(remoteSnapshotInput(entry.address, document.baseURI));
@@ -1192,6 +1206,7 @@ function Viewer({
               files={showFiles}
               folder={showFolder}
               openUrl={() => showOverlay("url")}
+              openExample={openExample}
               recents={recentEntries.map((entry) => ({
                 label: entry.label,
                 detail:
@@ -1215,7 +1230,8 @@ function Viewer({
                 )
               }
               retry={() => {
-                if (input.current) void open(input.current, !parked);
+                if (input.current === exampleInput) openExample();
+                else if (input.current) void open(input.current, !parked);
                 else {
                   setProblem(undefined);
                   showOverlay("url");

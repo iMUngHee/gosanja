@@ -638,7 +638,7 @@ test("opens a hosted bundle, searches definitions and edits a scheme under CSP",
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/viewer/?lang=en");
   await expect(
-    page.getByRole("heading", { name: "Choose files" }),
+    page.getByRole("heading", { name: "Open snapshot" }),
   ).toBeVisible();
   await openSnapshotUrl(page, "/bundle/example.gj");
   await expect(
@@ -1282,4 +1282,49 @@ test("Summary inventory opens a removed definition from the previous snapshot", 
   await expect(
     reader.locator("mark").filter({ hasText: "old_name" }),
   ).toHaveCount(1);
+});
+
+test("a first visit can explore the bundled Rust example without supplying files", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await page.goto("/viewer/?lang=en");
+  const example = page.getByRole("button", { name: "Explore Rust example" });
+  await expect(example).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .some((entry) => entry.name.endsWith(".gj")),
+    ),
+  ).toBe(false);
+  await example.press("Enter");
+  await expect(page.locator(".compound-map-surface canvas")).toHaveAttribute(
+    "data-ready",
+    "true",
+  );
+  const reader = page.getByRole("region", { name: "Source evidence" });
+  await expect(reader).toContainText("pub fn render");
+  await page.reload();
+  await expect(reader).toContainText("pub fn render");
+  await page.goBack();
+  await expect(example).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Recently opened snapshots" }),
+  ).toHaveCount(0);
+});
+
+test("retrying a failed example download restores the example selection", async ({
+  page,
+}) => {
+  await page.route("**/*.gj", (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  await page.goto("/viewer/?lang=ko");
+  await page.getByRole("button", { name: "Rust 예제 열기" }).click();
+  await expect(page.getByRole("alert")).toContainText("503");
+  await page.locator(".shell-open-card .shell-primary").click();
+  await expect(page.locator(".map-reader-source")).toContainText(
+    "pub fn render",
+  );
 });

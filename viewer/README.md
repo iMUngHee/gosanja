@@ -1,6 +1,9 @@
 # Gosanja viewer
 
-The static web viewer opens individual snapshots and release comparisons. The overview starts with the
+The static web viewer opens individual snapshots and release comparisons.
+Choose **Explore Rust example** to try the map and source reader with the bundled
+two-file project. The viewer fetches the example from its own site on demand.
+It stays out of the recent snapshots list. The overview starts with the
 project's file tree and recorded counts at each path. Open a file to reach its
 definitions, then follow relationships or inspect gaps. Browse targets, layers and
 external package uses separately. Attach the original file to inspect code

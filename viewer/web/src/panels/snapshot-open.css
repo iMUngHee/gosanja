@@ -1,0 +1,111 @@
+.shell-open-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  overflow: auto;
+  place-items: center;
+  padding: var(--dialog-inset);
+  background: var(--chrome);
+  container-type: inline-size;
+}
+.shell-open-card {
+  width: min(680px, 100%);
+  font-size: var(--type-body);
+  text-align: center;
+}
+.shell-drop-target {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  align-items: center;
+  padding: 32px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.shell-drop-target.active {
+  outline: 2px dashed var(--indigo);
+  background: var(--focus-fill);
+}
+.snapshot-choices {
+  display: grid;
+  gap: var(--space-2);
+  text-align: start;
+}
+.snapshot-choices h1 {
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.snapshot-choices p {
+  color: var(--muted);
+  margin: 0 0 var(--space-2);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.viewer-shell .snapshot-choices button {
+  min-height: 40px;
+  font-weight: var(--weight-medium);
+}
+.viewer-shell .snapshot-choices .shell-text-button {
+  color: var(--indigo);
+}
+.viewer-shell .snapshot-example {
+  display: grid;
+  align-content: center;
+  align-self: stretch;
+  justify-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  padding: var(--space-4);
+  font: inherit;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.viewer-shell .snapshot-example[data-hovered] {
+  border-color: var(--indigo);
+}
+.example-map {
+  width: 100%;
+  max-width: 280px;
+  font: 13px var(--mono);
+  background-image: radial-gradient(var(--canvas-grid) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+.example-label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--indigo);
+  font-weight: var(--weight-strong);
+}
+.example-hint {
+  font-size: var(--type-small);
+  color: var(--muted);
+  text-wrap: balance;
+}
+@container (max-width: 590px) {
+  .shell-open-card {
+    max-width: 364px;
+  }
+  .shell-drop-target {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-4);
+    gap: var(--space-3);
+  }
+  .viewer-shell .snapshot-choices button {
+    min-height: 44px;
+  }
+  .viewer-shell .snapshot-example {
+    padding: var(--space-3);
+  }
+  .example-map {
+    max-width: 232px;
+  }
+}
