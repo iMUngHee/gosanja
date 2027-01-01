@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
+use gosanja_schema::snapshot::RefRole;
 use gosanja_structure_graph::{Counts, DEFAULT_EXCLUDED_KINDS, LayoutEdge, order, splits};
 
 use crate::{PageRequest, SnapshotModel, query::page_window};
 
 use super::super::tree::common_directory;
 use super::super::{EdgeReferenceSite, NodeId, StructureError, StructureModel};
+use super::dependencies::matches_roles;
 use super::{
     ReferenceFilter, Selection, Summary, SummaryError, SummaryPage, SummaryView, digest_label,
 };
@@ -371,13 +373,34 @@ impl<'a, 'snapshot> SummaryView<'a, 'snapshot> {
         &self,
         request: PageRequest,
     ) -> Result<SummaryPage<FanIn<'a>>, SummaryError> {
-        let items = self.file_fan_in_rows();
+        self.filtered_file_fan_in(&[], request)
+    }
+
+    /// Lists the most depended-on files, counting only references of the selected roles.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid page size.
+    pub fn filtered_file_fan_in(
+        &self,
+        roles: &[RefRole],
+        request: PageRequest,
+    ) -> Result<SummaryPage<FanIn<'a>>, SummaryError> {
+        let items = self.fan_in_rows(|pair| {
+            roles.is_empty()
+                || pair
+                    .evidence(self.summary)
+                    .any(|row| matches_roles(row.roles, roles))
+        });
         SummaryPage::new(items, request)
     }
 
     pub(super) fn file_fan_in_rows(&self) -> Vec<FanIn<'a>> {
+        self.fan_in_rows(|_| true)
+    }
+
+    fn fan_in_rows(&self, counts_pair: impl Fn(&ReferencePair) -> bool) -> Vec<FanIn<'a>> {
         let mut counts = BTreeMap::new();
-        for pair in self.incoming_pairs() {
+        for pair in self.incoming_pairs().filter(|pair| counts_pair(pair)) {
             *counts.entry(pair.to).or_insert(0) += 1;
         }
         let items = counts

@@ -60,11 +60,13 @@ function hasOverview(map: CompoundMapScene, { width, height }: Viewport) {
   return show;
 }
 
+type CameraFocus = Pick<DefinitionFocus, "id" | "opening">;
+
 function openCamera(
   map: CompoundMapScene,
   width: number,
   height: number,
-  focus: DefinitionFocus | undefined,
+  focus: CameraFocus | undefined,
 ) {
   if (!map.fit_initial(width, height) || !focus) return;
   if (focus.opening) {
@@ -378,6 +380,11 @@ export function CompoundMap({
   const [peerCues, setPeerCues] = useState<PeerCue[]>([]);
   const focusRequest = useRef(definitionFocus);
   focusRequest.current = definitionFocus;
+  const fileRequest = useRef<CameraFocus | undefined>(undefined);
+  fileRequest.current =
+    !history && selected?.kind === "card" && items[selected.id]?.kind === "file"
+      ? selected
+      : undefined;
   const preview = useRef<HTMLSpanElement>(null);
   const previewFrame = useRef<number | undefined>(undefined);
   const localSelection = useRef<
@@ -477,7 +484,12 @@ export function CompoundMap({
           !previous.width ||
           !previous.height
         ) {
-          openCamera(map, next.width, next.height, focus);
+          openCamera(
+            map,
+            next.width,
+            next.height,
+            focus ?? fileRequest.current,
+          );
         } else if (paired && Math.abs(next.height - previous.height) >= 90) {
           map.fit(next.width, next.height);
         } else if (!focus) {
@@ -632,7 +644,13 @@ export function CompoundMap({
         });
         const { map } = first;
         const previous = active.current;
-        if (!fitAll) openCamera(map, width, height, focusRequest.current);
+        if (!fitAll)
+          openCamera(
+            map,
+            width,
+            height,
+            focusRequest.current ?? fileRequest.current,
+          );
         const sameScope = lastScope.current === scope;
         const saved =
           !fitAll &&

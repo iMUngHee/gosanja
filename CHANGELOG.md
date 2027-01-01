@@ -20,6 +20,12 @@ change may break compatibility, and an entry here says so when it does.
   a packed snapshot and the viewer together. The notes belong to that
   exact snapshot. The export can contain the original source files.
 
+- The map no longer starts as one closed card when a folder holds everything. It opens that
+  folder, as does the small map in Summary, and a bookmark keeps it closed once you collapse
+  it. With nothing selected, the panel beside the map lists the largest dependencies and the
+  files most others depend on, counted under the test and role filters. The whole snapshot
+  has no empty Definitions, Incoming and Outgoing tabs.
+
 ## 0.16.0
 
 `gosanja index` maps Svelte and Astro components with the TypeScript

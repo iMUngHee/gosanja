@@ -724,6 +724,22 @@ impl From<&GapRow> for GapInfo {
     }
 }
 
+/// A file or module and the number of files that depend on it.
+#[derive(Debug, Serialize, Tsify)]
+pub struct SummaryRank {
+    item: String,
+    files: usize,
+}
+
+impl From<gosanja_viewer_model::structure::summary::FanIn<'_>> for SummaryRank {
+    fn from(row: gosanja_viewer_model::structure::summary::FanIn<'_>) -> Self {
+        Self {
+            item: row.item.into(),
+            files: row.depending_files,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Tsify)]
 pub struct ScopeGap {
     path: String,

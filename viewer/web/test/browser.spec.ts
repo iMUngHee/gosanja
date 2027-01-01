@@ -466,7 +466,7 @@ test("snapshot detail and verified source are keyboard reachable and preserve ev
     .press("Enter");
   await page
     .getByRole("navigation", { name: "Map scope" })
-    .getByRole("link", { name: "src", exact: true })
+    .getByRole("link", { name: "lib.rs", exact: true })
     .press("Enter");
   await expect
     .poll(

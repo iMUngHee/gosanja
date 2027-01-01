@@ -72,6 +72,7 @@ async function openLargeFolderFixture(
   page: Page,
   fromAddress = false,
   hideTests = false,
+  selectedFile?: string,
 ) {
   const direct = Array.from({ length: 92 }, (_, index) => {
     const suffix = "x".repeat(index % 33);
@@ -170,6 +171,9 @@ async function openLargeFolderFixture(
       offset: 0,
       hideTests,
       map: {
+        selection: selectedFile
+          ? { kind: "file", path: selectedFile }
+          : undefined,
         scope: fromAddress
           ? { kind: "directory", path: directory }
           : { kind: "snapshot" },
@@ -280,35 +284,216 @@ test("a failed map gives recovery advice and the worker's reason", async ({
   await expect(canvas(page)).toHaveAttribute("aria-busy", "false");
 });
 
-test("a physical root keeps directories collapsed and restores explicit expansion", async ({
+test("a folder that holds everything starts open and remembers being collapsed", async ({
   page,
 }) => {
+  const file = mapRows(page).getByRole("button", {
+    name: "views.rs",
+    exact: true,
+  });
+  const reload = async () => {
+    await page.reload();
+    await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+  };
   await openMap(page);
-  await expect(
-    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
-  ).toHaveCount(0);
+  await expect(file).toHaveCount(1);
+  expect(address(page).map.expanded).toBeUndefined();
+  await pick(page, "src");
+  await scopeBar(page).getByRole("button", { name: "−", exact: true }).click();
+  await expect(file).toHaveCount(0);
+  await reload();
+  expect(address(page).map.expanded).toEqual([]);
+  await expect(file).toHaveCount(0);
+
   await pick(page, "src");
   await scopeBar(page).getByRole("button", { name: "+", exact: true }).click();
-  await expect(
-    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
-  ).toHaveCount(1);
-  await page.reload();
-  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+  await expect(file).toHaveCount(1);
+  await reload();
   expect(address(page).map.expanded).toContainEqual({
     kind: "directory",
     path: "src",
   });
-  await expect(
-    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
-  ).toHaveCount(1);
+  await expect(file).toHaveCount(1);
   await pick(page, "src");
   await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
   await expect
     .poll(() => address(page).map.scope)
     .toEqual({ kind: "directory", path: "src" });
+  await expect(file).toHaveCount(1);
+});
+
+test("collapsing one folder keeps the folders around it open", async ({
+  page,
+}) => {
+  await openMap(page, "packages", "ts-flow");
+  await pick(page, "src");
+  await scopeBar(page).getByRole("button", { name: "−", exact: true }).click();
+  await expect
+    .poll(() => address(page).map.expanded)
+    .toEqual([{ kind: "directory", path: "packages/lib" }]);
   await expect(
-    mapRows(page).getByRole("button", { name: "views.rs", exact: true }),
+    mapRows(page).getByRole("button", { name: "src", exact: true }),
   ).toHaveCount(1);
+  await expect(
+    mapRows(page).getByRole("button", { name: /^index\.ts/ }),
+  ).toHaveCount(0);
+});
+
+async function openWithTests(page: Page, hideTests: boolean) {
+  const table = (name: string) =>
+    readFile(resolve(fixtures, "rust-basic/expected", name), "utf8");
+  const manifest = JSON.parse(await table("manifest.json"));
+  manifest.scopes[0].layers.build = "present";
+  manifest.counts.files++;
+  const check = {
+    path: "tests/check.rs",
+    language: "rust",
+    test: "file",
+    bytes: 0,
+    lines: 0,
+    sha256: createHash("sha256").digest("hex"),
+  };
+  const changed = new Map([
+    ["manifest.json", JSON.stringify(manifest)],
+    [
+      "files.jsonl",
+      (await table("files.jsonl")) + JSON.stringify(check) + "\n",
+    ],
+  ]);
+  await page.route(/\/snap\/with-tests\/[^/]+$/, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const body =
+      changed.get(name) ?? (await table(name).catch(() => undefined));
+    await route.fulfill({ status: body === undefined ? 404 : 200, body });
+  });
+  const query = new URLSearchParams({
+    lang: "en",
+    snapshot: "/snap/with-tests/",
+    view: JSON.stringify({
+      section: "Structure",
+      directory: "",
+      route: { kind: "files", directory: "" },
+      offset: 0,
+      hideTests,
+      map: { scope: { kind: "snapshot" } },
+    }),
+  });
+  await page.goto("/viewer/?" + query.toString());
+  await expect(canvas(page)).toHaveAttribute("data-ready", "true");
+}
+
+test("showing the tests keeps a folder that opened by itself and its evidence", async ({
+  page,
+}) => {
+  await openWithTests(page, true);
+  await pick(page, /lib\.rs → views\.rs/);
+  const evidence = panel(page).getByRole("button", { name: /src\/lib\.rs/ });
+  await expect(evidence.first()).toBeVisible();
+  await scopeBar(page).getByRole("button", { name: "Filter" }).click();
+  await page.getByRole("button", { name: "Include tests" }).click();
+  await expect(
+    mapRows(page).getByRole("button", { name: "tests", exact: true }),
+  ).toHaveCount(1);
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^edge:/,
+  );
+  await expect(panel(page)).not.toContainText("Evidence is unavailable");
+  await expect(evidence.first()).toBeVisible();
+});
+
+test("a test filter changed while a scope opens keeps the new scope's own folders", async ({
+  page,
+}) => {
+  const worker = await controlWorker(page);
+  await openWithTests(page, true);
+  await pick(page, "src");
+  await worker.hold({ kind: "map", actions: ["scene"], scope: "directory" });
+  await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
+  await expect.poll(worker.count).toBe(1);
+  await page.getByRole("button", { name: "Excludes test files" }).click();
+  await worker.release();
+  await expect(canvas(page)).toHaveAttribute("aria-busy", "false");
+  await expect.poll(() => address(page).hideTests).toBe(false);
+  expect(address(page).map.scope).toEqual({ kind: "directory", path: "src" });
+  expect(address(page).map.expanded).toBeUndefined();
+});
+
+test("a choice between folders stays collapsed until one is entered", async ({
+  page,
+}) => {
+  await openMap(page, "", "rust-flow");
+  const file = mapRows(page).getByRole("button", {
+    name: /^function_items\.rs/,
+  });
+  const kit = /^kit · Unindexed places/;
+  await expect(mapRows(page).getByRole("button", { name: kit })).toHaveCount(1);
+  await expect(file).toHaveCount(0);
+  await pick(page, kit);
+  await scopeBar(page).getByRole("button", { name: "Enter scope" }).click();
+  await expect(file).toHaveCount(1);
+  expect(address(page).map.expanded).toBeUndefined();
+});
+
+test("the overview opens the file most others depend on", async ({ page }) => {
+  await openMap(page, "", "rust-flow");
+  const tabs = panel(page).getByRole("tab");
+  await expect(tabs).toHaveText(["Overview"]);
+  const headings = panel(page).getByRole("heading", { level: 3 });
+  await expect(headings).toHaveText([
+    "Largest dependencies",
+    "Most depended-on files",
+    "Unindexed places by kind",
+  ]);
+  const first = panel(page)
+    .getByRole("region", { name: "Most depended-on files" })
+    .getByRole("button")
+    .first();
+  await expect(first).toContainText("kit/src/lib.rs");
+  await first.focus();
+  await first.press("Enter");
+  await expect(source(page)).toBeVisible();
+  await expect(tabs.first()).toHaveText("Source");
+  await expect(tabs).toHaveCount(4);
+  await expect
+    .poll(() => address(page).map.selection)
+    .toEqual({ kind: "file", path: "kit/src/lib.rs" });
+
+  await page.goBack();
+  await expect(tabs).toHaveText(["Overview"]);
+});
+
+test("a scope without dependencies still leads to its files", async ({
+  page,
+}) => {
+  await openMap(page, "", "go-basic");
+  await expect(panel(page)).not.toContainText("No unindexed places");
+  const items = panel(page).getByRole("region", { name: "Map items" });
+  await items.getByRole("button").first().click();
+  await expect(source(page)).toBeVisible();
+});
+
+test("the boundary tabs belong to a folder and not to the whole snapshot", async ({
+  page,
+}) => {
+  await openMap(page, "kit", "rust-flow");
+  const tabs = panel(page).getByRole("tab");
+  await expect(tabs).toHaveText([/^Overview$/, /^Outgoing/, /^Incoming/]);
+  await tabs.nth(2).click();
+  await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page)).toContainText("app/src/main.rs");
+
+  const url = new URL(page.url());
+  const view = address(page);
+  url.searchParams.set(
+    "view",
+    JSON.stringify({ ...view, map: { ...view.map, panel: "definitions" } }),
+  );
+  await page.goto(url.toString());
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(
+    panel(page).getByRole("region", { name: "Most depended-on files" }),
+  ).toBeVisible();
 });
 
 test("selection paints in its first frame while the inspector waits for dependencies", async ({
@@ -1702,4 +1887,57 @@ test("an incomplete structure report names the missing file and lets the user op
   await showSummary(page);
   await expect(page.getByText(/Missing structure-report.json/)).toHaveCount(0);
   await expect(page.locator("table.summary-rules")).toBeVisible();
+});
+
+test("a bookmark shows the selected card in a large folder", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const paint = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, width) {
+      if (text.startsWith("card_66")) {
+        const point = this.getTransform().transformPoint({ x, y });
+        if (
+          point.x >= 0 &&
+          point.y >= 0 &&
+          point.x < this.canvas.width &&
+          point.y < this.canvas.height
+        )
+          this.canvas.dataset.cardVisible = text;
+      }
+      paint.call(this, text, x, y, width);
+    };
+  });
+  await openLargeFolderFixture(page, true, false, "wide/card_66.rs");
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
+  await expect(canvas(page)).toHaveAttribute("data-card-visible", "card_66.rs");
+});
+
+test("closing the reader recenters the map with a file selected", async ({
+  page,
+}) => {
+  await openMap(page, "src");
+  await observeCard(page, "views.rs");
+  const target = await cardPoint(page);
+  await page.mouse.click(target.x, target.y);
+  await expect(canvas(page)).toHaveAttribute(
+    "data-painted-selection",
+    /^card:/,
+  );
+  const start = await cardPoint(page);
+  const width = (await canvas(page).boundingBox())!.width;
+  await page.getByRole("button", { name: "Toggle reader" }).click();
+  await expect
+    .poll(async () => (await canvas(page).boundingBox())!.width)
+    .toBeGreaterThan(width + 100);
+  await expect
+    .poll(async () => {
+      const extra = (await canvas(page).boundingBox())!.width - width;
+      return Math.abs((await cardPoint(page)).x - start.x - extra / 2);
+    })
+    .toBeLessThan(2);
 });

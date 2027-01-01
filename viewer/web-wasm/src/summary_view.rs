@@ -12,7 +12,7 @@ use gosanja_viewer_model::{PageRequest, SnapshotModel};
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
-use crate::dto::{GapKindSummary, ReportCountBasis, ScopeGap};
+use crate::dto::{GapKindSummary, ReportCountBasis, ScopeGap, SummaryRank};
 use crate::map_view::MapParentScope;
 
 const FIRST: PageRequest = PageRequest {
@@ -96,12 +96,6 @@ fn last(path: &str, parts: usize) -> &str {
     path.rmatch_indices('/')
         .nth(parts - 1)
         .map_or(path, |(at, _)| &path[at + 1..])
-}
-
-#[derive(Debug, Serialize, Tsify)]
-pub struct SummaryRank {
-    item: String,
-    files: usize,
 }
 
 #[derive(Debug, Serialize, Tsify)]
@@ -788,10 +782,7 @@ fn snapshot(
         gaps: gap_kinds.iter().map(|kind| kind.rows).sum(),
         gap_kinds: gap_kinds.into_iter().map(Into::into).collect(),
         group_gaps: group_gaps(summary, &map.items, rule)?,
-        fan_in: SummaryRows::project(view.file_fan_in(page)?, |row| SummaryRank {
-            item: row.item.into(),
-            files: row.depending_files,
-        }),
+        fan_in: SummaryRows::project(view.file_fan_in(page)?, SummaryRank::from),
         rules: report
             .into_iter()
             .flat_map(ReportedSnapshot::policy_rule_names)
